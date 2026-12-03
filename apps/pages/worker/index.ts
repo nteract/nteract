@@ -480,6 +480,7 @@ import {
   leafRefusalOf,
   contentMarker,
   INDEX_REPORT_PENDING,
+  TRASH_INDEX_REVISION,
   TITLE_PROJECTION_KEY,
   ACTIVITY_EPOCH_KEY,
   PROJECTION_PENDING,
@@ -4962,6 +4963,12 @@ export class Page {
     // Looking up an unknown page must not create plain storage or a repo.
     if (!this.metadata && !creation) return;
     if (creation && this.metadata) logCreationIntentConflict(creation.metadata, this.metadata);
+    // Trash retirement needs only the durable record. A document or comment
+    // repository that cannot open must not leave the index listing it active.
+    if (this.metadata && pageState(this.metadata) === "trashed") {
+      await this.retireCatalogIndex(this.metadata);
+      this.assertNotAbandoned();
+    }
     await this.initializeRepo(this.metadata ?? creation?.metadata);
     this.assertNotAbandoned();
     // The commit phase lived only in memory: the durable record and any
@@ -7429,20 +7436,35 @@ export class Page {
     }
   }
 
+  /** Project a committed lifecycle revision to D1. The durable Trash record
+   * is the work to do; a matching acknowledgment lets a retry or cold boot
+   * skip it. A timed-out D1 write is fenced by the same lifecycle revision. */
+  async retireCatalogIndex(metadata: PageHostRecord) {
+    const epoch = catalogIndexEpoch(this.env);
+    if (!epoch) return;
+    try {
+      const trash = pageState(metadata) === "trashed" ? metadata.trash : undefined;
+      const revision = metadata.lifecycleRevision ?? 0;
+      if (trash) {
+        const ack = await this.ctx.storage.get<{ epoch: string; revision: number }>(
+          TRASH_INDEX_REVISION,
+        );
+        if (ack?.epoch === epoch && ack.revision === revision) return;
+      }
+      await withTimeout(
+        retirePageIndex(this.env, this.ctx, metadata, trash?.trashed_at),
+        catalogIndexTimeouts.write,
+      );
+      if (trash) await this.ctx.storage.put(TRASH_INDEX_REVISION, { epoch, revision });
+    } catch (error) {
+      // The host record still governs listings while D1 is unavailable.
+      logFailure(error, "catalog-index-retire");
+    }
+  }
+
   /** Lifecycle state for the index, after the host record is durable. */
   async retireIndex() {
-    if (catalogIndexEpoch(this.env)) {
-      try {
-        await withTimeout(
-          retirePageIndex(this.env, this.ctx, loadedPageValue(this.metadata, "metadata")),
-          catalogIndexTimeouts.write,
-        );
-      } catch (error) {
-        // Owner rows are confirmed against the Catalog and non-owner rows were
-        // removed before commit, so a missed retirement cannot list the Page.
-        logFailure(error, "catalog-index-retire");
-      }
-    }
+    await this.retireCatalogIndex(loadedPageValue(this.metadata, "metadata"));
     // A permanent deletion deletes the Page's tag rows itself, after the
     // tombstone above fences late tag writes, and whether or not the catalog
     // index is on. Unlike the projection it is not best-effort: the rows are
@@ -9876,10 +9898,17 @@ export class Page {
     switch (response.reply) {
       case "receipt":
         return this.lifecycleResponse(context.receipt);
-      case "recorded":
-        return this.lifecycleResponse(
-          loadedPageValue(context.recorded, "recorded receipt").receipt,
-        );
+      case "recorded": {
+        const recorded = loadedPageValue(context.recorded, "recorded receipt");
+        if (
+          recorded.operation === "trash_page" &&
+          this.metadata &&
+          pageState(this.metadata) === "trashed" &&
+          recorded.revision === (this.metadata.lifecycleRevision ?? 0)
+        )
+          await this.retireCatalogIndex(this.metadata);
+        return this.lifecycleResponse(recorded.receipt);
+      }
       case "deletion":
         return this.lifecycleResponse(this.deletionReceipt());
       case "superseded":

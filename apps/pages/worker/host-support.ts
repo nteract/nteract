@@ -286,6 +286,9 @@ export const leafRefusalOf = (error: unknown) =>
 /** A Project content document's Catalog marker. It has no location: it is
  * not a Page in the tree (catalog-location.ts). */
 export const contentMarker = <T>(spaceId: T) => ({ project_content: spaceId });
+/** The index epoch and lifecycle revision whose Trash retirement D1 acknowledged.
+ * The Page host's durable trashed record still owes retirement for any other pair. */
+export const TRASH_INDEX_REVISION = "host/index/trashed-revision";
 export const INDEX_REPORT_PENDING = "host/index/report-pending";
 /** `{ title, observed_at, keep }`: the title this Page host last projected to
  * the Catalogs and the index, when it first observed it, and whether writers

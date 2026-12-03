@@ -125,10 +125,6 @@ function differences(actual, expected) {
 }
 
 /** Where a replayed run may differ from its uncut reference, and why:
- * - indexRetirement: the process died after the record committed and before
- *   it retired the index. Only the index rows may differ.
- * - index: a D1 write rejected. Index writes are best-effort; a failed report
- *   stores the repair marker, and listings verify rows with the Page.
  * - prune: a receipt landed but its prune did not. The store holds one
  *   receipt over the limit until the next receipt write prunes it, and the
  *   receipt horizon the prune raises first stays where it was.
@@ -136,21 +132,10 @@ function differences(actual, expected) {
  *   heads come from an edit with its own actor in each run, and a restart
  *   can lose that edit, so the handle records differ; the lifecycle never
  *   reads them. */
-function allowance(key, run, row, committed, reference) {
-  const cutD1 = run.cut && run.mutations[run.cut.index]?.startsWith("d1 ");
-  if (key.startsWith("index ") && cutD1) return "index";
-  if (key === "page host/index/report-pending") return cutD1 ? "index" : undefined;
+function allowance(key) {
   if (key.startsWith("page host/lifecycle/seed-") || key === "page host/receipt-horizon")
     return "prune";
   if (key.startsWith("page host/revision/")) return "revisionTable";
-  if (
-    run.mode === "crash" &&
-    committed &&
-    key.startsWith("index ") &&
-    row.expect.effects.some((entry) => entry.type === "retireIndex") &&
-    !run.effects.includes("retireIndex")
-  )
-    return "indexRetirement";
   return undefined;
 }
 
@@ -171,10 +156,9 @@ function judge(run, reference, row, tally) {
   if (!absent && ["active", "trashed"].includes(run.booted.name) && !run.document)
     problems.push(`a ${run.booted.name} record without its document`);
   if (run.view !== "written") return problems;
-  const committed = isDeepStrictEqual(run.booted, reference.booted);
   const reasons = new Set();
   for (const key of differences(run.final, reference.final)) {
-    const reason = allowance(key, run, row, committed, reference);
+    const reason = allowance(key);
     if (reason) reasons.add(reason);
     else problems.push(`replay differs at ${key}`);
   }
@@ -232,11 +216,10 @@ test("every mutation the lifecycle makes can reject before or after it applies, 
     {
       // A restore commits the title and its delivery mark in the record
       // and receipt write. Every cut converges on the same title and listings.
-      cuts: 276,
-      runs: 1056,
-      indexRetirement: 27,
+      // Trash also converges when D1 or its acknowledgment fails.
+      cuts: 286,
+      runs: 1088,
       prune: 66,
-      index: 6,
       revisionTable: 9,
     },
   );
@@ -297,6 +280,51 @@ test("a tombstone whose write or sync rejected repeats its barrier on retry, so 
     assert.deepEqual(run.booted, { name: "deleting", revision: 2 });
     assert.equal(run.document, false);
   }
+});
+
+test("a trashed Page retries D1 retirement on boot and remembers the acknowledged index epoch", async (t) => {
+  const s = await suite(t);
+  const h = await host(s);
+  await walk(h, 0);
+  // Leave the host with an old build's durable Trash record and no D1
+  // acknowledgment. A lifecycle cut after the combined put has exactly this shape.
+  const ackKey = "host/index/trashed-revision";
+  h.trace.start({ crash: (effect) => effect.type === "refreshAccess" });
+  const moved = await h.f.catalogCall("owner", "delete_page", {
+    page_id: pageId,
+    nonce: "trash-index",
+  });
+  h.trace.stop();
+  assert.ok(moved.status >= 500);
+  const row = () =>
+    h.db.rows(
+      "SELECT state, lifecycle_revision FROM pages_catalog_pages WHERE page_id = ?",
+      pageId,
+    )[0];
+  assert.deepEqual(row(), { state: "active", lifecycle_revision: 0 });
+
+  // A failed projection leaves the Page bootable and the retry still owed.
+  const batch = t.mock.method(h.db, "batch", () =>
+    Promise.reject(Error("D1 unavailable during retirement")),
+  );
+  await boot(h, { type: "boot" }, { check: false });
+  assert.equal(await h.f.storage.get(ackKey), undefined);
+  batch.mock.restore();
+  // The D1 projection can recover even if the document repository cannot.
+  const restarting = h.f.build(await h.f.storage.get("host/document"));
+  restarting.initializeRepo = async () => {
+    throw Error("repository unavailable");
+  };
+  await assert.rejects(restarting.bootHost(), /repository unavailable/);
+  assert.deepEqual(row(), { state: "trashed", lifecycle_revision: 1 });
+  assert.deepEqual(await h.f.storage.get(ackKey), { epoch: "lifecycle-drive", revision: 1 });
+  const writes = t.mock.method(h.db, "batch");
+  await boot(h, { type: "boot" }, { check: false });
+  assert.equal(writes.mock.callCount(), 0, "the acknowledged revision needs no D1 rewrite");
+  h.f.env.PAGES_CATALOG_INDEX = "rebuilt";
+  await boot(h, { type: "boot" }, { check: false });
+  assert.equal(writes.mock.callCount(), 1);
+  assert.deepEqual(await h.f.storage.get(ackKey), { epoch: "rebuilt", revision: 1 });
 });
 
 /** Owner Trash, a member listing while it is trashed, then a restore through
