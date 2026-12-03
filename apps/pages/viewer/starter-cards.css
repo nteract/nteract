@@ -40,7 +40,7 @@
 .starter-card::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 0.5rem;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
@@ -137,6 +137,9 @@
     column-gap: 1rem;
     align-content: center;
     padding: 1rem;
+  }
+  .starter-card::before {
+    inset: 0.25rem 0.375rem;
   }
   .starter-preview {
     grid-row: span 2;
