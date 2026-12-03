@@ -421,7 +421,9 @@ try {
     await expect(owner.locator(".library-view")).toBeVisible({ timeout: 60000 });
     const landed = (await probe(owner)).titles;
     await owner.goto(`${origin}/?grid=1`);
-    await expect(owner.locator(".library-empty")).toBeVisible({ timeout: 30000 });
+    await expect(owner.getByRole("region", { name: "Starter Pages" })).toBeVisible({
+      timeout: 30000,
+    });
     const session = (await api(owner, "/api/auth/session")).body.identity.principal;
     assert.notEqual(session, ownerPrincipal);
     const seen = [...landed, ...(await probe(owner)).titles];
