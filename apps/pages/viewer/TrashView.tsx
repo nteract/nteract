@@ -64,6 +64,7 @@ export function TrashView({
   const [pages, setPages] = useState(null as TrashedPage[] | null);
   const [error, setError] = useState("");
   const [purgeError, setPurgeError] = useState("");
+  const [stalePreview, setStalePreview] = useState(false);
   const [busy, setBusy] = useState(null as string | null);
   const [preview, setPreview] = useState(null as TrashPurgePreview | null);
   const returnFocus = useRef(null as HTMLElement | null);
@@ -108,6 +109,7 @@ export function TrashView({
   const review = (page: TrashedPage, trigger?: HTMLElement | null) => {
     returnFocus.current = trigger ?? null;
     setPurgeError("");
+    setStalePreview(false);
     return run(page.page_id, async () => {
       setPreview(await previewPurge(tool, page.page_id, principal));
     });
@@ -115,10 +117,11 @@ export function TrashView({
   const closePreview = () => {
     if (preview && busy === preview.page_id) return;
     setPurgeError("");
+    setStalePreview(false);
     setPreview(null);
   };
   const purge = () => {
-    if (!preview || busy === preview.page_id) return;
+    if (!preview || stalePreview || busy === preview.page_id) return;
     const currentPreview = preview;
     const pageId = currentPreview.page_id;
     setBusy(pageId);
@@ -158,10 +161,12 @@ export function TrashView({
         ) {
           try {
             setPreview(await previewPurge(tool, pageId, principal));
+            setStalePreview(false);
             setPurgeError(
               "This Page changed since you opened this dialog. Review the updated summary and confirm again.",
             );
           } catch (refreshCause) {
+            setStalePreview(true);
             setPurgeError(exceptionMessage(refreshCause));
           }
         } else {
@@ -290,7 +295,7 @@ export function TrashView({
         <ContainerDialog
           id="purge-page-dialog-title"
           title={`Delete “${preview.title || "Untitled"}”`}
-          className="purge-confirmation"
+          className="purge-confirmation max-w-[460px]"
           role="alertdialog"
           describedBy="purge-page-dialog-desc"
           busy={busy === preview.page_id}
@@ -306,11 +311,13 @@ export function TrashView({
               Delete <strong>“{preview.title || "Untitled"}”</strong> permanently? This cannot be
               undone.
             </p>
-            <ul className="dialog-impact-list">
-              {purgeSummary(preview).map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
+            {!stalePreview && (
+              <ul className="dialog-impact-list">
+                {purgeSummary(preview).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
             {purgeError && (
               <p role="alert" className="error">
                 {purgeError}
@@ -328,9 +335,10 @@ export function TrashView({
               <button
                 type="button"
                 className="primary danger-action"
-                disabled={busy === preview.page_id}
+                disabled={stalePreview || busy === preview.page_id}
                 onClick={purge}
               >
+                <Trash2 size={16} aria-hidden="true" />{" "}
                 {busy === preview.page_id ? "Deleting…" : "Delete permanently"}
               </button>
             </div>

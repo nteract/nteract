@@ -462,7 +462,12 @@ export function Library({
 
     const focusSearch = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey) return;
-      if (event.altKey || typing(event.target) || document.querySelector("dialog[open]")) return;
+      if (
+        event.altKey ||
+        typing(event.target) ||
+        document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]')
+      )
+        return;
       event.preventDefault();
       search.current?.focus();
     };

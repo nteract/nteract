@@ -666,6 +666,14 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   );
   assert.ok(starterCards, "the first-visit picker loads only for an empty library");
   assert.equal(shell.includes("viewer/StarterCards.tsx"), false);
+  // The shared shadcn/Radix modal shell loads only when a ContainerDialog opens.
+  const [dialogSurface] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/DialogSurface.tsx",
+  );
+  assert.ok(dialogSurface, "DialogSurface.tsx is its own chunk");
+  assert.equal(shell.includes("viewer/DialogSurface.tsx"), false);
+  const dialogLoads = [...staticClosure(dialogSurface)];
+  assert.equal(dialogLoads.includes(editor), false, "the dialog chunk doesn't load the editor");
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -677,7 +685,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
         ),
       ),
     ].sort(),
-    [editor, shrink, bodySearch, inbox, nextWaiting, starterCards].sort(),
+    [editor, shrink, bodySearch, inbox, nextWaiting, starterCards, dialogSurface].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within

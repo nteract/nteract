@@ -1,0 +1,88 @@
+import { useEffect, useRef } from "react";
+import { X } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import type { ContainerDialogProps } from "./ContainerDialog.tsx";
+
+export default function DialogSurface({
+  title,
+  className = "",
+  role,
+  describedBy,
+  dispatch,
+  busy = false,
+  returnFocus,
+  children,
+}: ContainerDialogProps) {
+  const returnFocusRef = useRef(returnFocus);
+  returnFocusRef.current = returnFocus;
+  useEffect(() => {
+    return () => {
+      const target = returnFocusRef.current?.();
+      if (target?.isConnected) target.focus();
+    };
+  }, []);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) dispatch({ type: "close" });
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        overlayClassName="z-[200]"
+        {...(role ? { role } : {})}
+        aria-describedby={describedBy}
+        className={cn(
+          "container-dialog z-[200] max-h-[min(76dvh,660px)] w-[min(520px,calc(100vw-2rem))] max-w-none gap-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-0 text-popover-foreground shadow-[var(--shadow-modal)]",
+          className,
+        )}
+        onEscapeKeyDown={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onOpenAutoFocus={(event) => {
+          const target = event.currentTarget;
+          if (!(target instanceof HTMLElement)) return;
+          const firstInput = target.querySelector<HTMLElement>("input, select");
+          if (firstInput) {
+            event.preventDefault();
+            firstInput.focus();
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = returnFocusRef.current?.();
+          if (target?.isConnected) {
+            event.preventDefault();
+            target.focus();
+          }
+        }}
+      >
+        <DialogHeader className="flex flex-row items-center justify-between space-y-0 px-5 pt-4 pb-2 text-left">
+          <DialogTitle className="m-0 text-base font-semibold leading-snug tracking-tight">
+            {title}
+          </DialogTitle>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Close ${title}`}
+            disabled={busy}
+            onClick={() => {
+              if (!busy) dispatch({ type: "close" });
+            }}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}

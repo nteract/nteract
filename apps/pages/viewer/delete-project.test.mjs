@@ -127,15 +127,29 @@ function mountDialog(t, props) {
     window: globalThis.window,
     document: globalThis.document,
     Node: globalThis.Node,
+    NodeFilter: globalThis.NodeFilter,
+    Element: globalThis.Element,
     HTMLElement: globalThis.HTMLElement,
+    HTMLInputElement: globalThis.HTMLInputElement,
     HTMLDialogElement: globalThis.HTMLDialogElement,
+    Event: globalThis.Event,
+    CustomEvent: globalThis.CustomEvent,
+    MutationObserver: globalThis.MutationObserver,
+    getComputedStyle: globalThis.getComputedStyle,
     IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
   };
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   globalThis.Node = dom.window.Node;
+  globalThis.NodeFilter = dom.window.NodeFilter;
+  globalThis.Element = dom.window.Element;
   globalThis.HTMLElement = dom.window.HTMLElement;
+  globalThis.HTMLInputElement = dom.window.HTMLInputElement;
   globalThis.HTMLDialogElement = dom.window.HTMLDialogElement;
+  globalThis.Event = dom.window.Event;
+  globalThis.CustomEvent = dom.window.CustomEvent;
+  globalThis.MutationObserver = dom.window.MutationObserver;
+  globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   if (!dom.window.HTMLDialogElement.prototype.showModal) {
     dom.window.HTMLDialogElement.prototype.showModal = function () {
@@ -147,9 +161,9 @@ function mountDialog(t, props) {
   }
   const container = dom.window.document.getElementById("root");
   const root = createRoot(container);
-  t.after(() => {
+  t.after(async () => {
     act(() => root.unmount());
-    Object.assign(globalThis, saved);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     dom.window.close();
   });
   act(() => {
@@ -197,7 +211,7 @@ test("DeleteProjectDialog shows non-empty blocker, recovers from purge_preview_i
     throw Error(`unexpected ${name}`);
   };
 
-  const { dom, container } = mountDialog(t, {
+  const { dom } = mountDialog(t, {
     tool,
     projectId: PROJECT_ID,
     title: "UISDK Design System",
@@ -207,48 +221,51 @@ test("DeleteProjectDialog shows non-empty blocker, recovers from purge_preview_i
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
   });
+  const scope = () => dom.window.document.body;
 
   // 1. Blocked with project_not_empty -> Check again loads preview #2.
-  assert.match(container.textContent, /still has 5 Pages/);
+  assert.match(scope().textContent, /still has 5 Pages/);
   await act(async () => {
-    [...container.querySelectorAll("button")]
+    [...scope().querySelectorAll("button")]
       .find((b) => b.textContent.includes("Check again"))
       .click();
     await new Promise((r) => setTimeout(r, 0));
   });
-  assert.match(container.textContent, /2 comments will be deleted/);
-  assert.match(container.textContent, /1 collaborator will lose access: Ivan/);
+  assert.match(scope().textContent, /2 comments will be deleted/);
+  assert.match(scope().textContent, /1 collaborator will lose access: Ivan/);
 
   // 2. First confirm hits purge_preview_invalid -> shows Retry -> loads fresh preview #3.
   await act(async () => {
-    [...container.querySelectorAll("button")]
+    [...scope().querySelectorAll("button")]
       .find((b) => b.textContent.includes("Delete permanently"))
       .click();
     await new Promise((r) => setTimeout(r, 0));
   });
-  assert.match(container.textContent, /Preview expired/);
+  assert.match(scope().textContent, /Preview expired/);
   await act(async () => {
-    [...container.querySelectorAll("button")].find((b) => b.textContent === "Retry").click();
+    [...scope().querySelectorAll("button")].find((b) => b.textContent === "Retry").click();
     await new Promise((r) => setTimeout(r, 0));
   });
 
-  // 3. Second confirm hits NETWORK_ERROR -> preserves nonce on third confirm, ignores cancel while in flight.
+  // 3. Second confirm hits NETWORK_ERROR -> preserves nonce on third confirm, ignores Escape while in flight.
   await act(async () => {
-    [...container.querySelectorAll("button")]
+    [...scope().querySelectorAll("button")]
       .find((b) => b.textContent.includes("Delete permanently"))
       .click();
     await new Promise((r) => setTimeout(r, 0));
   });
-  assert.match(container.textContent, /Network error/);
+  assert.match(scope().textContent, /Network error/);
   await act(async () => {
-    [...container.querySelectorAll("button")]
+    [...scope().querySelectorAll("button")]
       .find((b) => b.textContent.includes("Delete permanently"))
       .click();
     await new Promise((r) => setTimeout(r, 0));
   });
-  const dialog = container.querySelector("dialog");
+  const dialog = dom.window.document.querySelector('[role="alertdialog"]');
   act(() => {
-    dialog.dispatchEvent(new dom.window.Event("cancel", { cancelable: true }));
+    dialog.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
   });
   assert.equal(closed.length, 0, "cancel is ignored while deletion is in flight");
   assert.equal(deleted.length, 0);
