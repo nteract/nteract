@@ -16,6 +16,7 @@ import { readRegistration } from "./registration.ts";
 import { DEFAULT_PAGE_QUOTA } from "./page-quota.ts";
 import { REPLAYED_RECEIPT_HEADER } from "./usage.ts";
 import { fingerprint, operationKey } from "./mutations.ts";
+import { cardBucket } from "./card-bucket-fixture.mjs";
 import { plainStub } from "./plain-stub.mjs";
 
 class Storage {
@@ -853,3 +854,91 @@ test("registration rejects the create-only starter argument before reserving a P
   assert.equal((await response.json()).code, "invalid_arguments");
   assert.equal(f.pages.size, 0);
 });
+
+for (const refused of ["set_view", "insert_node"]) {
+  test(`Dashboard ${refused} rejection leaves room and its retry charges once at publication`, async (t) => {
+    const f = await fixture(t);
+    f.env.PAGES_DEFAULT_PAGE_QUOTA = "1";
+    const bucket = cardBucket();
+    f.env.PAGES_ASSETS = {
+      head: (key) => bucket.head(key),
+      async put(key, bytes, options) {
+        const written = await bucket.put(key, bytes, options);
+        return written && bucket.head(key);
+      },
+    };
+    const pages = f.env.PAGES;
+    const calls = [];
+    let rejectStage = true;
+    f.env.PAGES = {
+      getByName(id) {
+        const host = pages.getByName(id);
+        return {
+          async fetch(request) {
+            const path = new URL(request.url).pathname;
+            if (
+              path === "/internal/create" &&
+              (await request.clone().json()).title === "Dashboard"
+            ) {
+              return Response.json({ page_id: id, title: "Dashboard", revision: "r1" });
+            }
+            if (path === "/internal/tool") {
+              const body = await request.clone().json();
+              if (body.operation === "edit_page") {
+                const { operations, nonce } = body.arguments;
+                calls.push({ id, nonce, op: operations[0].op });
+                if (rejectStage && operations[0].op === refused)
+                  return Response.json({ error: "fixture stage rejected" }, { status: 422 });
+                return Response.json({ revision: "r2" });
+              }
+            }
+            return host.fetch(request);
+          },
+        };
+      },
+    };
+    const tool = (operation, args) =>
+      f.send({ operation, arguments: args }, { path: "/api/tools" });
+    const args = { starter: "dashboard", nonce: "retry-dashboard" };
+    assert.equal((await tool("create_page", args)).status, 422);
+    const list = async () => (await tool("list_pages", {})).json();
+    const hidden = await list();
+    assert.equal(hidden.quota.count, 0);
+    assert.equal(hidden.pages.length, 0);
+    const staged = calls[0].id;
+    if (refused === "set_view") {
+      // Older builds wrote a counted, pending row for this same journal entry.
+      await f.catalog().storage.put(`page/${staged}`, { page_id: staged, pending: true });
+      assert.equal((await tool("create_page", args)).status, 422);
+      assert.equal((await list()).quota.count, 0);
+    }
+    const focus = await tool("create_page", { starter: "focus", nonce: "choose-focus" });
+    assert.equal(focus.status, 200, await focus.text());
+    const attempts = calls.length;
+    rejectStage = false;
+    const full = await tool("create_page", args);
+    assert.equal(full.status, 409);
+    assert.equal((await full.json()).code, "page_quota_exceeded");
+    assert.equal(calls.length, attempts);
+    f.env.PAGES_DEFAULT_PAGE_QUOTA = "2";
+    const completed = await tool("create_page", args);
+    assert.equal(completed.status, 200, await completed.clone().text());
+    const receipt = await completed.json();
+    assert.equal(receipt.page_id, staged);
+    const landed = calls.slice(attempts);
+    assert.deepEqual(
+      landed.map((call) => call.op),
+      ["set_source", "set_view", "insert_node"],
+    );
+    for (const call of calls.slice(0, attempts))
+      assert.deepEqual(
+        call,
+        landed.find((next) => call.op === next.op),
+      );
+    assert.deepEqual(await (await tool("create_page", args)).json(), receipt);
+    const visible = await list();
+    assert.equal(visible.quota.count, 2);
+    assert.equal(visible.pages.length, 2);
+    assert.equal(bucket.puts, 1);
+  });
+}
