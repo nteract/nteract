@@ -2532,11 +2532,14 @@ jobs:
             '{embeds: [{title: $title, description: $description, url: $url, color: 3066993}]}' \
             | curl -H "Content-Type: application/json" --data-binary @- "$DISCORD_WEBHOOK"
 
-  # The three checksum jobs below are additive hardening. They run once the
-  # GitHub release exists, even if a later prerelease step failed. Each has
-  # job-level continue-on-error, so a failure leaves the release unsigned or
-  # unattested without failing the run that npm, WASM and editor publishing
-  # wait on. Each failure prints an ::error:: naming the job to rerun.
+  # The three checksum and attestation jobs below are required release gates.
+  # They run once the GitHub release exists, even if a later prerelease step
+  # failed. A failure here fails the release run so PyPI (`publish-pypi`) and
+  # downstream publishers (`publish-npm`, `build-wasm-npm`, `build-editor-assets`)
+  # do not publish behind an unsigned or unattested release. Desktop updater
+  # channel metadata (`latest.json`) is updated earlier inside `prerelease` and
+  # is verified separately by the updater's minisign + OS signature checks. Each
+  # failure also prints an ::error:: naming the job to rerun.
   #
   # The checksum signing key lives only in the signing environments and only
   # sign-release-checksums reads it. That job can read the repository but not
@@ -2546,7 +2549,6 @@ jobs:
     name: Sign release checksums
     needs: [compute-version, prerelease]
     if: ${{ !cancelled() && needs.compute-version.result == 'success' && needs.prerelease.outputs.release_published == 'true' }}
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -2599,9 +2601,8 @@ jobs:
           path: release-checksums/SHA256SUMS.minisig
           if-no-files-found: error
 
-      # publish-release-checksums-signature runs only on this output. A job
-      # with continue-on-error does not fail the run, so its result alone does
-      # not prove a signature exists.
+      # publish-release-checksums-signature runs only when this output confirms
+      # the signature artifact was generated and verified.
       - name: Record the signature
         id: signed
         run: echo "signed=true" >> "$GITHUB_OUTPUT"
@@ -2615,7 +2616,6 @@ jobs:
     name: Publish release checksums signature
     needs: [compute-version, prerelease, sign-release-checksums]
     if: ${{ !cancelled() && needs.sign-release-checksums.outputs.signed == 'true' }}
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -2665,7 +2665,6 @@ jobs:
     name: Attest release assets
     needs: [compute-version, prerelease]
     if: ${{ !cancelled() && needs.compute-version.result == 'success' && needs.prerelease.outputs.release_published == 'true' }}
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

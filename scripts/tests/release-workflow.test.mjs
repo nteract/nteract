@@ -621,7 +621,8 @@ test("release checksums are written before publication, signed apart from publis
   assert.ok(sign.needs.includes("prerelease") && publish.needs.includes("sign-release-checksums") && attest.needs.includes("prerelease"));
 
   // A public release is signed and attested even when a later prerelease
-  // step fails, and these jobs never fail the run downstream publishers watch.
+  // step fails, and signing/attestation failures fail the release run rather
+  // than letting downstream publishers proceed behind an unsigned release.
   assert.equal(parsedRelease.jobs.prerelease.outputs.release_published, "${{ steps.release-published.outputs.release_published }}");
   const recorded = prerelease.indexOf("      - name: Record that the GitHub release is published\n");
   assert.ok(recorded > create && recorded < prerelease.indexOf("      - name: Verify published release tag still matches built source\n"), "the publication output is set right after the release is created");
@@ -632,10 +633,16 @@ test("release checksums are written before publication, signed apart from publis
   assert.equal(sign.outputs.signed, "${{ steps.signed.outputs.signed }}");
   assert.equal(sign.steps.at(-2).id, "signed", "the signed output is the last step that can fail");
   for (const [id, job] of [["sign-release-checksums", sign], ["publish-release-checksums-signature", publish], ["attest-release-assets", attest]]) {
-    assert.equal(job["continue-on-error"], true, `${id} must not fail the release run`);
+    assert.equal(job["continue-on-error"], undefined, `${id} must fail the release run on error`);
     const report = job.steps.at(-1);
     assert.equal(report.if, "failure()", `${id} reports its failure`);
     assert.match(report.run, /::error::.*rerun /, `${id} failure names the job to rerun`);
+  }
+  for (const caller of ["release-stable", "release-nightly"]) {
+    const parsedCaller = parseYaml(workflow(caller));
+    const pypi = parsedCaller.jobs["publish-pypi"];
+    assert.ok(pypi.needs === "release" || (Array.isArray(pypi.needs) && pypi.needs.includes("release")), `${caller} publish-pypi depends on release`);
+    assert.match(String(pypi.if), /needs\.release\.result == 'success'/, `${caller} publish-pypi requires release success`);
   }
 
   // Only the sign job reads the checksum key, and it checks the signature

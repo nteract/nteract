@@ -181,11 +181,14 @@ EOF
   chmod 0755 "$dir/wget"
 }
 
+# Layout fixture tests below install from unsigned synthetic directories; reset
+# to empty before the checksum, signature and download verification suites.
+LAYOUT_EXTRA_ARGS=(--allow-unsigned)
 run_installer() {
   local home="$1"
   shift
   mkdir -p "$home"
-  HOME="$home" XDG_DATA_HOME="" bash "${INSTALLER_UNDER_TEST:-$INSTALLER}" "$@"
+  HOME="$home" XDG_DATA_HOME="" bash "${INSTALLER_UNDER_TEST:-$INSTALLER}" ${LAYOUT_EXTRA_ARGS[@]+"${LAYOUT_EXTRA_ARGS[@]}"} "$@"
 }
 
 note "linux desktop install"
@@ -801,6 +804,7 @@ for channel in stable nightly; do
   done
 done
 
+LAYOUT_EXTRA_ARGS=()
 note "release checksums: manifest tool"
 CHECKSUMS_TOOL="$SCRIPT_DIR/ci/release-checksums.sh"
 STABLE_KEY="RWQ++KyX5QK7Kad7qdUsSgK1wSX8tyP9oi0E9izCzqYTkppp4Gf0UUF8"  # 29BB02E597ACF83E
@@ -903,10 +907,11 @@ stamp_installer "$UNSIGNED_INSTALLER" "$VERIFY_TAG" "$STABLE_KEY" "$NIGHTLY_KEY"
 CASE_INSTALLER="$UNSIGNED_INSTALLER"
 CASE_PATH="$NO_MINISIGN_PATH"
 make_linux_fixtures "$WORK/verify-no-sums" "$WORK/verify-calls.log"
-verify_case "no checksum file" pass "Warning: this release has no SHA256SUMS" "$WORK/verify-no-sums"
+verify_case "no checksum file fails closed" fail "Refusing to install unverified assets" "$WORK/verify-no-sums"
+verify_case "no checksum file allow unsigned" pass "Warning: this release has no SHA256SUMS; downloads were not checked (--allow-unsigned)" "$WORK/verify-no-sums" --allow-unsigned
 make_checksum_fixture "$WORK/verify-good-sums"
 verify_case "good checksums" pass "Checked 4 downloads against SHA256SUMS" "$WORK/verify-good-sums"
-grep -Fq "no SHA256SUMS.minisig; the signature was not checked" "$WORK/verify-out-good-checksums.log" || fail "good checksums: should note the unchecked signature"
+grep -Fq "no SHA256SUMS.minisig and minisign is not on PATH" "$WORK/verify-out-good-checksums.log" || fail "good checksums: should note the unchecked signature"
 make_checksum_fixture "$WORK/verify-tampered"
 printf 'tampered\n' >> "$WORK/verify-tampered/runtimed-linux-x64"
 verify_case "tampered asset" fail "SHA-256 mismatch for runtimed-linux-x64" "$WORK/verify-tampered"
@@ -916,11 +921,13 @@ mv "$WORK/verify-missing-line/SHA256SUMS.new" "$WORK/verify-missing-line/SHA256S
 verify_case "missing checksum line" fail "SHA256SUMS has no single entry for nteract-mcp-linux-x64" "$WORK/verify-missing-line"
 verify_case "require without checksum file" fail "has no SHA256SUMS; --require-signature" "$WORK/verify-no-sums" --require-signature
 verify_case "require without signature" fail "has no SHA256SUMS.minisig; --require-signature" "$WORK/verify-good-sums" --require-signature
+verify_case "require conflicts with allow unsigned" fail "Cannot combine --require-signature" "$WORK/verify-good-sums" --require-signature --allow-unsigned
+NTERACT_REQUIRE_SIGNATURE=1 verify_case "env require conflicts with allow unsigned" fail "Cannot combine --require-signature" "$WORK/verify-good-sums" --allow-unsigned
 for value in TRUE True true; do
   NTERACT_REQUIRE_SIGNATURE="$value" verify_case "env require $value" fail "has no SHA256SUMS.minisig; --require-signature" "$WORK/verify-good-sums"
 done
 for value in 0 false FALSE ""; do
-  NTERACT_REQUIRE_SIGNATURE="$value" verify_case "env require off ${value:-empty}" pass "no SHA256SUMS.minisig; the signature was not checked" "$WORK/verify-good-sums"
+  NTERACT_REQUIRE_SIGNATURE="$value" verify_case "env require off ${value:-empty}" pass "no SHA256SUMS.minisig and minisign is not on PATH" "$WORK/verify-good-sums"
 done
 for value in yes 2 on; do
   NTERACT_REQUIRE_SIGNATURE="$value" verify_case "env require invalid $value" fail "NTERACT_REQUIRE_SIGNATURE must be 1, true, 0, false or empty, not '$value'" "$WORK/verify-good-sums"
@@ -965,6 +972,8 @@ else
   CASE_PATH="$WITH_MINISIGN_PATH"
   verify_case "good signature" pass "Verified SHA256SUMS signature for $VERIFY_TAG" "$WORK/verify-signed"
   verify_case "good signature required" pass "Verified SHA256SUMS signature for $VERIFY_TAG" "$WORK/verify-signed" --require-signature
+  verify_case "minisign present without signature fails closed" fail "Refusing to install an unsigned release" "$WORK/verify-good-sums"
+  verify_case "minisign present without signature allow unsigned" pass "the signature was not checked (--allow-unsigned)" "$WORK/verify-good-sums" --allow-unsigned
   NTERACT_REQUIRE_SIGNATURE=1 verify_case "env require without signature" fail "has no SHA256SUMS.minisig; --require-signature" "$WORK/verify-good-sums"
 
   make_checksum_fixture "$WORK/verify-bad-sig"
@@ -1156,8 +1165,10 @@ for client in curl gnu-wget busybox-wget; do
   esac
   rm -f "$DOWNLOAD_ASSETS/.status-SHA256SUMS"
   # No --tag and no stamped tag: the latest release is resolved once, and
-  # every asset comes from that tag.
-  download_case "$client latest tag and 404 checksums" pass "Warning: this release has no SHA256SUMS" "$tools"
+  # every asset comes from that tag. Missing SHA256SUMS fails closed unless
+  # --allow-unsigned is passed.
+  download_case "$client latest tag and 404 checksums fails closed" fail "Refusing to install unverified assets" "$tools"
+  download_case "$client latest tag and 404 checksums allow unsigned" pass "Warning: this release has no SHA256SUMS" "$tools" --allow-unsigned
   grep -q "/releases/download/$DOWNLOAD_TAG/runt-linux-x64" "$log" || fail "$client: assets should come from the resolved latest tag"
   grep -q "/releases/download/$DOWNLOAD_TAG/SHA256SUMS" "$log" || fail "$client: SHA256SUMS should come from the resolved latest tag"
   for code in 503 403 429; do
