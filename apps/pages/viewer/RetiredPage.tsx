@@ -49,7 +49,7 @@ export function RetiredPage({
       : RETIRING_COPY;
   return (
     <main className="welcome retired-page">
-      <div className="access-notice retired-notice" role={failed ? "alert" : "status"}>
+      <div className="access-notice" role={failed ? "alert" : "status"}>
         <h1>{session.deleted ? "This Page was deleted" : "You no longer have access"}</h1>
         <p>
           {session.deleted

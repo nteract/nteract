@@ -1269,7 +1269,7 @@ dialog::backdrop {
   font-size: 0.875rem;
   line-height: 1.5;
 }
-.error button {
+.error button:not(.subtle-button) {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -1282,7 +1282,7 @@ dialog::backdrop {
   font-size: 0.8rem;
   font-weight: 500;
 }
-.error button:hover:not(:disabled) {
+.error button:not(.subtle-button):hover:not(:disabled) {
   background: var(--accent);
 }
 .app > .error {
@@ -2066,13 +2066,6 @@ span.unknown-node {
 .access-notice button:not(.primary):not(.danger-action):hover:not(:disabled) {
   background: var(--accent);
 }
-.access-notice button.danger:not(.primary):not(.danger-action) {
-  color: var(--destructive);
-  border-color: color-mix(in oklab, var(--destructive) 35%, var(--border));
-}
-.access-notice button.danger:not(.primary):not(.danger-action):hover:not(:disabled) {
-  background: var(--error-soft);
-}
 /* Full-page states (NoAccess, RetiredPage, UnopenedPage): a neutral card stands in for the Page. */
 .welcome .access-notice {
   padding: 1.5rem 1.75rem;
@@ -2086,9 +2079,9 @@ span.unknown-node {
   font-size: 1.4rem;
   letter-spacing: -0.02em;
 }
-/* No access: the heading takes focus on arrival only to be announced; it is
-   not a control, so it draws no focus ring. */
-.no-access h1:focus {
+/* Headings focused programmatically for screen-reader announcements draw no focus ring. */
+.no-access h1:focus,
+.trash-view h1:focus {
   outline: none;
 }
 .welcome .access-notice p {

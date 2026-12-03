@@ -113,6 +113,11 @@ export function DeleteProjectDialog({
       title={`Delete “${shownTitle}”`}
       className="delete-project-dialog"
       role="alertdialog"
+      describedBy={
+        state.name === "ready" || state.name === "deleting"
+          ? "delete-project-dialog-desc"
+          : undefined
+      }
       dispatch={dispatch}
       busy={busy}
       returnFocus={returnFocus}
@@ -165,7 +170,7 @@ export function DeleteProjectDialog({
         )}
         {(state.name === "ready" || state.name === "deleting") && (
           <>
-            <p className="dialog-lead">
+            <p id="delete-project-dialog-desc" className="dialog-lead">
               <strong>Delete “{shownTitle}” permanently?</strong> Its content document, comments,
               and sharing will be removed. This cannot be undone.
             </p>

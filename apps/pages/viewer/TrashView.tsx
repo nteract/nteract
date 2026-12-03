@@ -66,6 +66,7 @@ export function TrashView({
   const [busy, setBusy] = useState(null as string | null);
   const [preview, setPreview] = useState(null as TrashPurgePreview | null);
   const returnFocus = useRef(null as HTMLElement | null);
+  const headingRef = useRef(null as HTMLHeadingElement | null);
   const generation = useRef(0);
   const load = async () => {
     const revision = ++generation.current;
@@ -128,6 +129,9 @@ export function TrashView({
         const grant = await purgeGrant(identity, pageId);
         await confirmPurge(tool, currentPreview, principal);
         confirmed = true;
+        // The trashed row will be removed by load(); hand focus to the Trash
+        // heading so closing the dialog does not leave focus on a removed row.
+        returnFocus.current = null;
         setPreview(null);
         // The host's copy is gone; this browser's copy moves to the recovery
         // archive. A failed archive is reported after the listing refreshes.
@@ -144,8 +148,24 @@ export function TrashView({
             `The Page was deleted, but this browser couldn't move its copy to the recovery archive: ${exceptionMessage(kept)}`,
           );
       } catch (cause) {
-        if (confirmed) setError(exceptionMessage(cause));
-        else setPurgeError(exceptionMessage(cause));
+        if (confirmed) {
+          setError(exceptionMessage(cause));
+        } else if (
+          cause &&
+          typeof cause === "object" &&
+          (cause as { code?: unknown }).code === "purge_preview_invalid"
+        ) {
+          try {
+            setPreview(await previewPurge(tool, pageId, principal));
+            setPurgeError(
+              "This Page changed since you opened this dialog. Review the updated summary and confirm again.",
+            );
+          } catch (refreshCause) {
+            setPurgeError(exceptionMessage(refreshCause));
+          }
+        } else {
+          setPurgeError(exceptionMessage(cause));
+        }
       } finally {
         setBusy(null);
       }
@@ -155,7 +175,9 @@ export function TrashView({
     <main className="page-library index-view library-view trash-view">
       {onSelectTab ? (
         <>
-          <h1 className="sr-only">Trash</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="sr-only">
+            Trash
+          </h1>
           <div className="library-workspace-bar">
             <ProjectFilterBar
               projects={projects}
@@ -203,7 +225,9 @@ export function TrashView({
         </>
       ) : (
         <div className="library-heading">
-          <h1>Trash</h1>
+          <h1 ref={headingRef} tabIndex={-1}>
+            Trash
+          </h1>
           <button className="subtle-button" onClick={onBack}>
             Back to pages
           </button>
@@ -257,17 +281,20 @@ export function TrashView({
       {preview && (
         <ContainerDialog
           id="purge-page-dialog-title"
-          title="Delete permanently"
+          title={`Delete “${preview.title || "Untitled"}”`}
           className="purge-confirmation"
           role="alertdialog"
+          describedBy="purge-page-dialog-desc"
           busy={busy === preview.page_id}
-          returnFocus={() => returnFocus.current}
+          returnFocus={() =>
+            returnFocus.current?.isConnected ? returnFocus.current : headingRef.current
+          }
           dispatch={({ type }) => {
             if (type === "close") closePreview();
           }}
         >
           <div className="container-form">
-            <p className="dialog-lead">
+            <p id="purge-page-dialog-desc" className="dialog-lead">
               Delete <strong>“{preview.title || "Untitled"}”</strong> permanently? This cannot be
               undone.
             </p>
