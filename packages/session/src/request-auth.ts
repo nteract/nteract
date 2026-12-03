@@ -22,6 +22,7 @@ import {
   loadOidcMetadata,
   OIDC_DISCOVERY_ATTEMPT_MS,
   OIDC_JWKS_ATTEMPT_MS,
+  parseOidcSigningAlgorithms,
   verifyOidcIdTokenClaims,
   verifyOidcJwtSignature,
   type JwtPayload,
@@ -79,6 +80,7 @@ export interface IdentityEnvironment {
   NOTEBOOK_CLOUD_OIDC_REQUIRED_CLIENT_ID?: string;
   NOTEBOOK_CLOUD_OIDC_ISSUER?: string;
   NOTEBOOK_CLOUD_OIDC_JWKS_JSON?: string;
+  NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS?: string;
   NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE?: string;
   NOTEBOOK_CLOUD_OIDC_USERINFO?: string;
   NOTEBOOK_CLOUD_OIDC_USERINFO_ORIGIN?: string;
@@ -118,6 +120,7 @@ interface OidcConfig {
   requiredClientId?: string;
   issuer: string;
   jwksJson?: string;
+  signingAlgorithms?: string;
   principalNamespace: string;
   userInfoEnabled: boolean;
   userInfoOrigin?: string;
@@ -947,7 +950,15 @@ function hasPartialOidcConfig(env: IdentityEnvironment): boolean {
   const audience = env.NOTEBOOK_CLOUD_OIDC_AUDIENCE?.trim();
   const jwksJson = env.NOTEBOOK_CLOUD_OIDC_JWKS_JSON?.trim();
   const requiredClientId = env.NOTEBOOK_CLOUD_OIDC_REQUIRED_CLIENT_ID?.trim();
-  if (!issuer && !clientId && !audience && !jwksJson && !requiredClientId) {
+  const hasSigningAlgorithms = env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS !== undefined;
+  if (
+    !issuer &&
+    !clientId &&
+    !audience &&
+    !jwksJson &&
+    !requiredClientId &&
+    !hasSigningAlgorithms
+  ) {
     return false;
   }
   return !issuer || !clientId;
@@ -960,12 +971,16 @@ function oidcConfigFromEnv(env: IdentityEnvironment): OidcConfig | undefined {
     return undefined;
   }
 
+  // Validate signingAlgorithms eagerly so misconfigured deployments fail closed with 503.
+  parseOidcSigningAlgorithms(env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS);
+
   return {
     audiences: oidcAudiencesFromEnv(env.NOTEBOOK_CLOUD_OIDC_AUDIENCE, clientId),
     clientId,
     requiredClientId: env.NOTEBOOK_CLOUD_OIDC_REQUIRED_CLIENT_ID?.trim() || undefined,
     issuer: normalizeOidcIssuer(rawIssuer),
     jwksJson: env.NOTEBOOK_CLOUD_OIDC_JWKS_JSON,
+    signingAlgorithms: env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS,
     principalNamespace: normalizePrincipalNamespace(env.NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE),
     userInfoEnabled: env.NOTEBOOK_CLOUD_OIDC_USERINFO === "true",
     userInfoOrigin: env.NOTEBOOK_CLOUD_OIDC_USERINFO_ORIGIN?.trim() || undefined,

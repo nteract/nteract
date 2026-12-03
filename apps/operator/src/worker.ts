@@ -7,7 +7,7 @@ import {
 } from "../../notebook-cloud/src/server-oidc.ts";
 import type { ExecutionContext } from "../../notebook-cloud/src/cloudflare-types.ts";
 import { AuthError } from "../../notebook-cloud/src/identity.ts";
-import { sessionKeyring } from "@nteract/session";
+import { parseOidcSigningAlgorithms, sessionKeyring } from "@nteract/session";
 import {
   allowedEmails,
   authorizeOperator,
@@ -80,6 +80,11 @@ function configured(env: OperatorEnvironment, request: Request, localDevelopment
     allowedEmails(env);
   } catch {
     configurationFailure("OPERATOR_ALLOWED_EMAILS");
+  }
+  try {
+    parseOidcSigningAlgorithms(env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS);
+  } catch {
+    configurationFailure("NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS");
   }
   return origin.origin;
 }

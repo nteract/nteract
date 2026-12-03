@@ -1,9 +1,28 @@
 import { createSettledLookup } from "./settled-lookup.ts";
 
+export type OidcSigningAlgorithm = "RS256" | "ML-DSA-65" | "ML-DSA-87";
+export const DEFAULT_OIDC_SIGNING_ALGORITHM: OidcSigningAlgorithm = "RS256";
+export const MAX_OIDC_JWT_LENGTH = 16 * 1024;
+
+const SUPPORTED_OIDC_SIGNING_ALGORITHMS: ReadonlySet<string> = new Set<OidcSigningAlgorithm>([
+  "RS256",
+  "ML-DSA-65",
+  "ML-DSA-87",
+]);
+// FIPS 204 public keys are rho (32 B) || t1 (1920 B for ML-DSA-65, 2560 B for
+// ML-DSA-87); zero bytes encode cleanly as base64url 'A' characters for a
+// zero-secret runtime capability probe.
+const ML_DSA_PROBE_PUB: Record<Exclude<OidcSigningAlgorithm, "RS256">, string> = {
+  "ML-DSA-65": "A".repeat(2603),
+  "ML-DSA-87": "A".repeat(3456),
+};
+const JWKS_MISS_REFRESH_COOLDOWN_MS = 30_000;
+
 interface OidcClient {
   issuer: string;
   clientId: string;
   jwksJson?: string;
+  signingAlgorithms?: string;
 }
 
 interface JsonWebKeySet {
@@ -93,6 +112,87 @@ const jwksLookup = createSettledLookup<string, JsonWebKeySet>({
   waitMs: OIDC_JWKS_ATTEMPT_MS,
   timeoutError: () => new AuthError("OIDC JWKS fetch timed out", 503),
 });
+const jwksRefreshCooldown = new Map<string, number>();
+const importedKeyCache = new WeakMap<JsonWebKey, Map<OidcSigningAlgorithm, CryptoKey>>();
+const algorithmSupportCache = new Map<OidcSigningAlgorithm, boolean>();
+
+function isOidcSigningAlgorithm(value: unknown): value is OidcSigningAlgorithm {
+  return typeof value === "string" && SUPPORTED_OIDC_SIGNING_ALGORITHMS.has(value);
+}
+
+function errorName(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "name" in error) {
+    const name = (error as { name?: unknown }).name;
+    return typeof name === "string" ? name : undefined;
+  }
+  return undefined;
+}
+
+function isNotSupportedError(error: unknown): boolean {
+  return errorName(error) === "NotSupportedError";
+}
+
+/**
+ * Parses a comma-separated OIDC signing algorithm allowlist. Unset defaults to
+ * `RS256`; an empty or unknown entry fails closed with HTTP 503.
+ */
+export function parseOidcSigningAlgorithms(value: string | undefined): OidcSigningAlgorithm[] {
+  if (value === undefined) return [DEFAULT_OIDC_SIGNING_ALGORITHM];
+  const entries = value.split(",").map((alg) => alg.trim());
+  const parsed: OidcSigningAlgorithm[] = [];
+  for (const entry of entries) {
+    if (!isOidcSigningAlgorithm(entry)) {
+      throw new AuthError("OIDC signing algorithm configuration is invalid", 503);
+    }
+    if (!parsed.includes(entry)) parsed.push(entry);
+  }
+  return parsed;
+}
+
+/**
+ * Verifies that this JavaScript runtime can import RFC 9964 AKP public JWKs for
+ * every configured post-quantum signing algorithm. Results are cached per
+ * isolate so callers can fail fast before spending single-use refresh tokens.
+ */
+export async function assertOidcSigningAlgorithmsSupported(
+  algorithms: readonly OidcSigningAlgorithm[],
+): Promise<void> {
+  for (const alg of algorithms) {
+    if (alg === "RS256") continue;
+    const cached = algorithmSupportCache.get(alg);
+    if (cached === true) continue;
+    if (cached === false) {
+      throw new AuthError("OIDC signing algorithm is unavailable in this runtime", 503);
+    }
+    try {
+      await crypto.subtle.importKey(
+        "jwk",
+        { kty: "AKP", alg, pub: ML_DSA_PROBE_PUB[alg] } as JsonWebKey,
+        alg,
+        false,
+        ["verify"],
+      );
+      algorithmSupportCache.set(alg, true);
+    } catch (error) {
+      if (isNotSupportedError(error)) {
+        algorithmSupportCache.set(alg, false);
+        throw new AuthError("OIDC signing algorithm is unavailable in this runtime", 503);
+      }
+      // DataError means the runtime recognizes the algorithm and AKP format but
+      // rejected the zero-byte probe key material.
+      if (errorName(error) === "DataError") {
+        algorithmSupportCache.set(alg, true);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+/** Clears cached runtime algorithm-support probe results (for unit tests). */
+export function resetOidcSigningAlgorithmSupportCache(): void {
+  algorithmSupportCache.clear();
+}
 export class AuthError extends Error {
   readonly status: number;
 
@@ -205,13 +305,30 @@ export async function verifyOidcJwtSignature(
   token: string,
   config: OidcClient,
 ): Promise<JwtPayload> {
+  const allowed = parseOidcSigningAlgorithms(config.signingAlgorithms);
   const { header, payload, signingInput, signature } = decodeJwt(token, "OIDC");
-  if (header.alg !== "RS256") {
-    throw new AuthError("OIDC token must use RS256", 401);
+  const alg = header.alg;
+  if (!isOidcSigningAlgorithm(alg) || !allowed.includes(alg)) {
+    throw new AuthError("OIDC token signing algorithm is not allowed", 401);
   }
+  await assertOidcSigningAlgorithmsSupported([alg]);
 
-  const keys = selectJwks(await loadOidcJwks(config), header, "OIDC");
-  const verified = await verifyWithAnySigningKey(keys, signingInput, signature);
+  let jwks = await loadOidcJwks(config);
+  let keys = selectJwks(jwks, header, alg);
+  if (keys.length === 0 && !config.jwksJson?.trim()) {
+    const now = Date.now();
+    const lastRefresh = jwksRefreshCooldown.get(config.issuer) ?? 0;
+    if (now - lastRefresh >= JWKS_MISS_REFRESH_COOLDOWN_MS) {
+      jwksRefreshCooldown.set(config.issuer, now);
+      jwksLookup.evict(config.issuer, jwks);
+      jwks = await loadOidcJwks(config);
+      keys = selectJwks(jwks, header, alg);
+    }
+  }
+  if (keys.length === 0) {
+    throw new AuthError("OIDC signing key was not found", 401);
+  }
+  const verified = await verifyWithAnySigningKey(keys, alg, signingInput, signature);
   if (!verified) {
     throw new AuthError("OIDC token signature is invalid", 401);
   }
@@ -228,6 +345,9 @@ function decodeJwt(
   signingInput: string;
   signature: Uint8Array<ArrayBuffer>;
 } {
+  if (token.length > MAX_OIDC_JWT_LENGTH) {
+    throw new AuthError(`${label} token exceeds maximum length`, 401);
+  }
   const parts = token.split(".");
   if (parts.length !== 3) {
     throw new AuthError(`${label} token must be a JWT`, 401);
@@ -352,45 +472,67 @@ function parseJwks(value: string, label: "OIDC"): JsonWebKeySet {
   }
 }
 
-function selectJwks(jwks: JsonWebKeySet, header: JwtHeader, label: "OIDC"): JsonWebKey[] {
+function selectJwks(
+  jwks: JsonWebKeySet,
+  header: JwtHeader,
+  alg: OidcSigningAlgorithm,
+): JsonWebKey[] {
   const keys = jwks.keys ?? [];
   const candidates = keys.filter((key) => {
-    if (key.kty !== "RSA") return false;
-    if (key.alg && key.alg !== "RS256") return false;
+    if (!key || typeof key !== "object") return false;
+    if (alg === "ML-DSA-65" || alg === "ML-DSA-87") {
+      // RFC 9964 requires an algorithm-bound AKP public key with a non-empty `pub` and no `priv`.
+      const akp = key as JsonWebKey & { pub?: unknown };
+      if (
+        key.kty !== "AKP" ||
+        key.alg !== alg ||
+        typeof akp.pub !== "string" ||
+        akp.pub.length === 0 ||
+        "priv" in key
+      ) {
+        return false;
+      }
+    } else if (key.kty !== "RSA" || (key.alg !== undefined && key.alg !== alg) || "d" in key) {
+      return false;
+    }
     if (key.use && key.use !== "sig") return false;
     if (key.key_ops && !key.key_ops.includes("verify")) return false;
     if (header.kid && (key as JsonWebKey & { kid?: string }).kid !== header.kid) return false;
     return true;
   });
 
-  if (candidates.length === 0) {
-    throw new AuthError(`${label} signing key was not found`, 401);
+  // Require `kid` when multiple ML-DSA keys match so an unauthenticated bearer
+  // cannot force verification across every key in a rotated JWKS.
+  if (alg !== "RS256" && !header.kid && candidates.length > 1) {
+    throw new AuthError("OIDC signing key identifier is required", 401);
   }
   return candidates;
 }
 
+async function importSigningKey(key: JsonWebKey, alg: OidcSigningAlgorithm): Promise<CryptoKey> {
+  const byAlg = importedKeyCache.get(key);
+  const cached = byAlg?.get(alg);
+  if (cached) return cached;
+  const algorithm = alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } : alg;
+  const cryptoKey = await crypto.subtle.importKey("jwk", key, algorithm, false, ["verify"]);
+  const next = byAlg ?? new Map<OidcSigningAlgorithm, CryptoKey>();
+  next.set(alg, cryptoKey);
+  if (!byAlg) importedKeyCache.set(key, next);
+  return cryptoKey;
+}
+
 async function verifyWithAnySigningKey(
   keys: JsonWebKey[],
+  alg: OidcSigningAlgorithm,
   signingInput: string,
   signature: Uint8Array<ArrayBuffer>,
 ): Promise<boolean> {
+  const algorithm = alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } : alg;
+  const encodedInput = new TextEncoder().encode(signingInput);
   for (const key of keys) {
     try {
-      const cryptoKey = await crypto.subtle.importKey(
-        "jwk",
-        key,
-        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-        false,
-        ["verify"],
-      );
-      if (
-        await crypto.subtle.verify(
-          "RSASSA-PKCS1-v1_5",
-          cryptoKey,
-          signature,
-          new TextEncoder().encode(signingInput),
-        )
-      ) {
+      const cryptoKey = await importSigningKey(key, alg);
+      if (await crypto.subtle.verify(algorithm, cryptoKey, signature, encodedInput)) {
         return true;
       }
     } catch {

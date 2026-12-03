@@ -31,3 +31,22 @@ renewal that calls a `ServerSessionProvider`, lives in
 Pages imports `@nteract/session` as a workspace dependency. Its editor,
 typecheck, build, and tests resolve the same package source through the
 [Pages TypeScript configs](../../apps/pages/AGENTS.md#shared-source).
+
+## OIDC signing algorithms
+
+OIDC ID and access token verification defaults to `RS256`. Set
+`NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS` to a comma-separated list of
+`RS256`, `ML-DSA-65`, and `ML-DSA-87` for an issuer migrating to post-quantum
+signatures (Pages' `authsu` adapter reads `PAGES_AUTHSU_SIGNING_ALGORITHMS`):
+
+1. Confirm native Web Crypto support for RFC 9964 AKP public JWKs on the
+   target runtime before enabling `ML-DSA-*`. Cloudflare Workers requires
+   `compatibility_flags = ["webcrypto_modern_algorithms"]`; Node 24.7+ supports
+   it natively. Unsupported runtimes fail closed with HTTP `503` before
+   spending authorization codes or single-use refresh tokens.
+2. Set `RS256,ML-DSA-65` (or `RS256,ML-DSA-87`) while the issuer publishes
+   both keys with fresh `kid` values and rolls over. Remote JWKS misses
+   trigger at most one refresh per 30 seconds per isolate. Toggling signing
+   algorithms does not alter stored session or OAuth context hashes; setting
+   the variable to an empty string fails closed with HTTP `503`.
+3. Set `ML-DSA-65` (or `ML-DSA-87`) once the issuer retires RSA keys.

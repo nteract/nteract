@@ -1918,3 +1918,27 @@ test("the directory route takes exchanged tokens only, never the app token", asy
   assert.equal((await ask(subject)).status, 401);
   assert.equal((await ask("susu_at_unknown")).status, 401);
 });
+
+test("PAGES_AUTHSU_SIGNING_ALGORITHMS validates eagerly and enforces algorithm policy", async (t) => {
+  const f = await fixture(t);
+  for (const invalid of ["", "ES384", "RS256,none", "HS256"]) {
+    const env = { ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: invalid };
+    assert.throws(() => authsuSignIn(env, f.request("/")), AuthsuConfigError, invalid);
+    const failed = authsuConfigFailure(env);
+    assert.equal(failed?.status, 500, invalid);
+  }
+  assert.equal(
+    authsuConfigFailure({ ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: "RS256,ML-DSA-65" }),
+    null,
+  );
+  // Requiring ML-DSA-65 rejects the local RS256 fixture ID token during callback.
+  const pqEnv = { ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: "ML-DSA-65" };
+  const started = await begin({ ...f, env: pqEnv });
+  const done = await callback(
+    { ...f, env: pqEnv },
+    await throughAuthsu(started.authorize),
+    started.cookie,
+  );
+  assert.equal(done.status, 403);
+  assert.equal(reasons(f.lines).at(-1)?.reason, "id_token_invalid");
+});

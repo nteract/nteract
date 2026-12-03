@@ -9,7 +9,7 @@
  * confidential client (authsu-http.ts), so the sign-in client never holds a
  * secret. */
 
-import { issuerProfilePicture } from "@nteract/session";
+import { issuerProfilePicture, parseOidcSigningAlgorithms } from "@nteract/session";
 import { identityProvider } from "../identity-provider.ts";
 import { isLoopbackHost } from "./http-safety.ts";
 
@@ -22,6 +22,7 @@ export type AuthsuSignInConfig = {
   callback: string;
   resource: string;
   namespace: string;
+  signingAlgorithms?: string;
 };
 export type AuthsuClaims = {
   sub: string;
@@ -107,6 +108,22 @@ export function authsuResource(env: PagesEnv | null | undefined, origin: string)
   return origin;
 }
 
+export function authsuSigningAlgorithms(env: PagesEnv | null | undefined): string | undefined {
+  const raw = env?.PAGES_AUTHSU_SIGNING_ALGORITHMS;
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") {
+    throw new AuthsuConfigError("PAGES_AUTHSU_SIGNING_ALGORITHMS must be a string");
+  }
+  try {
+    parseOidcSigningAlgorithms(raw);
+  } catch {
+    throw new AuthsuConfigError(
+      "PAGES_AUTHSU_SIGNING_ALGORITHMS must list only RS256, ML-DSA-65, or ML-DSA-87",
+    );
+  }
+  return raw;
+}
+
 /**
  * This deployment's authsu sign-in settings, or null when it doesn't use
  * authsu. The resource is the Pages public origin (`authsuResource`). A set
@@ -120,6 +137,7 @@ export function authsuSignIn(env: PagesEnv, request: Request): AuthsuSignInConfi
     typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string" ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN : "";
   const origin = new URL(configuredOrigin || request.url).origin;
   const resource = authsuResource(env, origin);
+  const signingAlgorithms = authsuSigningAlgorithms(env);
   return {
     issuer,
     origin,
@@ -127,24 +145,26 @@ export function authsuSignIn(env: PagesEnv, request: Request): AuthsuSignInConfi
     callback: `${origin}${AUTHSU_CALLBACK_PATH}`,
     resource,
     namespace: authsuPrincipalNamespace(env),
+    ...(signingAlgorithms !== undefined ? { signingAlgorithms } : {}),
   };
 }
 
 /**
  * A 500 for every request past the library route while `PAGES_AUTHSU_URL` is
- * unusable, or while `PAGES_AUTHSU_RESOURCE` differs from
- * `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`; null otherwise, including for a deployment
- * without authsu. It reads `env` alone, as `sessionKeysFailure` does: a
- * deployment that takes its origin from each request has no single origin to
- * compare, so its resource is checked only by the sign-in that meets it.
- * Checking here turns a bad setting into a failed health check, and the log
- * names the setting. An error other than `AuthsuConfigError` (two sign-in
- * providers, an unparseable public origin) is left to the request that meets
- * it.
+ * unusable, while `PAGES_AUTHSU_SIGNING_ALGORITHMS` is invalid, or while
+ * `PAGES_AUTHSU_RESOURCE` differs from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`; null
+ * otherwise, including for a deployment without authsu. It reads `env` alone,
+ * as `sessionKeysFailure` does: a deployment that takes its origin from each
+ * request has no single origin to compare, so its resource is checked only by
+ * the sign-in that meets it. Checking here turns a bad setting into a failed
+ * health check, and the log names the setting. An error other than
+ * `AuthsuConfigError` (two sign-in providers, an unparseable public origin) is
+ * left to the request that meets it.
  */
 export function authsuConfigFailure(env: PagesEnv): Response | null {
   try {
     if (!authsuIssuer(env)) return null;
+    authsuSigningAlgorithms(env);
     const rawOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
     const publicOrigin = typeof rawOrigin === "string" ? rawOrigin.trim() : "";
     if (publicOrigin) authsuResource(env, new URL(publicOrigin).origin);

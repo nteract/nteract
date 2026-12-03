@@ -45,6 +45,11 @@ import {
   verifyOidcIdToken,
   type IdentityEnvironment,
 } from "./request-auth.ts";
+import {
+  assertOidcSigningAlgorithmsSupported,
+  parseOidcSigningAlgorithms,
+  type OidcSigningAlgorithm,
+} from "./oidc-token.ts";
 import { OidcUserInfoError } from "./oidc-userinfo.ts";
 import type { SessionDatabase } from "./session-database.ts";
 import {
@@ -94,6 +99,7 @@ interface Config {
   callback: string;
   context: string;
   authMethod: "none" | "client_secret_basic" | "client_secret_post";
+  signingAlgorithms: OidcSigningAlgorithm[];
 }
 interface LoginTransaction {
   verifier: string;
@@ -118,10 +124,12 @@ interface ProviderMetadata {
 }
 class ProviderUnavailable extends Error {
   readonly status?: number;
+  readonly reason?: string;
 
-  constructor(status?: number) {
+  constructor(status?: number, reason?: string) {
     super("Provider unavailable");
     this.status = status;
+    this.reason = reason;
   }
 }
 /**
@@ -310,7 +318,11 @@ const VALIDATION_FAILURE_REASONS = new Map<string, string>([
   ["OIDC ID token not-before time is invalid", "id_token_not_before_invalid"],
   ["OIDC ID token expected nonce is invalid", "id_token_expected_nonce_invalid"],
   ["OIDC ID token nonce is invalid", "id_token_nonce_invalid"],
-  ["OIDC token must use RS256", "token_algorithm_invalid"],
+  ["OIDC token signing algorithm is not allowed", "token_algorithm_invalid"],
+  ["OIDC signing algorithm configuration is invalid", "token_signing_algorithm_config_invalid"],
+  ["OIDC signing algorithm is unavailable in this runtime", "token_signing_algorithm_unavailable"],
+  ["OIDC token exceeds maximum length", "token_too_large"],
+  ["OIDC signing key identifier is required", "token_signing_key_id_missing"],
   ["OIDC token signature is invalid", "token_signature_invalid"],
   ["OIDC signing key was not found", "token_signing_key_missing"],
   ["OIDC token must be a JWT", "token_format_invalid"],
@@ -349,6 +361,22 @@ const VALIDATION_FAILURE_REASONS = new Map<string, string>([
   ["OIDC UserInfo picture is invalid", "userinfo_picture_invalid"],
 ]);
 
+function failureReason(error: unknown): string | undefined {
+  if (error instanceof CallbackRejected) return error.reason;
+  if (error instanceof ProviderUnavailable) return error.reason;
+  if (error instanceof Error) {
+    return (
+      VALIDATION_FAILURE_REASONS.get(error.message) ??
+      (error instanceof AuthError
+        ? "oidc_auth_validation_failed"
+        : error instanceof OidcUserInfoError
+          ? "oidc_userinfo_validation_failed"
+          : undefined)
+    );
+  }
+  return undefined;
+}
+
 function logFailure(
   event: string,
   phase: string,
@@ -356,17 +384,7 @@ function logFailure(
   log?: ServerOidcSessionOptions["log"],
 ): { kind: string; reason?: string } {
   // Provider bodies, exception messages, URLs, subjects and tokens never enter logs.
-  const reason =
-    error instanceof CallbackRejected
-      ? error.reason
-      : error instanceof Error
-        ? (VALIDATION_FAILURE_REASONS.get(error.message) ??
-          (error instanceof AuthError
-            ? "oidc_auth_validation_failed"
-            : error instanceof OidcUserInfoError
-              ? "oidc_userinfo_validation_failed"
-              : undefined))
-        : undefined;
+  const reason = failureReason(error);
   const kind =
     error instanceof CallbackRejected
       ? "callback_rejected"
@@ -426,6 +444,7 @@ function configFor(env: Env, request: Request): Config {
     (authMethod !== "none" && !env.NOTEBOOK_CLOUD_OIDC_CLIENT_SECRET)
   )
     throw new Error("Invalid token authentication configuration");
+  const signingAlgorithms = parseOidcSigningAlgorithms(env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS);
   return {
     issuer,
     clientId,
@@ -433,6 +452,7 @@ function configFor(env: Env, request: Request): Config {
     callback,
     context: serverSessionContext(env, origin),
     authMethod: authMethod as Config["authMethod"],
+    signingAlgorithms,
   };
 }
 
@@ -515,6 +535,7 @@ export async function beginServerOidcLogin(
   let phase = "configuration";
   try {
     const config = configFor(env, request);
+    await assertOidcSigningAlgorithmsSupported(config.signingAlgorithms);
     const origin = request.headers.get("Origin");
     if (
       (origin && origin !== config.origin) ||
@@ -678,6 +699,7 @@ export async function completeServerOidcLogin(
   try {
     const config = configFor(env, request);
     origin = config.origin;
+    await assertOidcSigningAlgorithmsSupported(config.signingAlgorithms);
     phase = "callback_transaction";
     const params = new URL(request.url).searchParams;
     const state = params.get("state"),
@@ -872,6 +894,8 @@ async function refreshOidcGrant(
   config: Config,
   bundle: TokenBundle,
 ): Promise<ServerSessionGrant> {
+  // Verify runtime capability before spending a single-use rotating refresh token.
+  await assertOidcSigningAlgorithmsSupported(config.signingAlgorithms);
   const metadata = await providerMetadata(config);
   const tokens = await exchangeToken(
     env,
@@ -1094,7 +1118,9 @@ async function refreshSession(
               [Math.floor(Date.now() / 1000) + 15],
             );
             transientUnavailable =
-              error instanceof ProviderUnavailable ? error : new ProviderUnavailable();
+              error instanceof ProviderUnavailable
+                ? error
+                : new ProviderUnavailable(undefined, failureReason(error));
             const failNow = Math.floor(Date.now() / 1000);
             observedRow = await loadServerSession(env, request, failNow).catch(() => null);
             transition = stepRefresh(state, {

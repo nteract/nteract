@@ -1588,7 +1588,10 @@ describe("OIDC identity", () => {
           }),
           env,
         ),
-      (error) => error instanceof AuthError && error.status === 401 && /RS256/.test(error.message),
+      (error) =>
+        error instanceof AuthError &&
+        error.status === 401 &&
+        /signing algorithm is not allowed/.test(error.message),
     );
   });
 
