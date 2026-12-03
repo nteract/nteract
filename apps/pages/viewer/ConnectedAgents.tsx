@@ -96,7 +96,6 @@ export function ConnectedAgents({
   const { list } = state;
   return (
     <ContainerDialog
-      id="connected-agents-title"
       title="Connected agents"
       className="connected-agents-dialog"
       dispatch={dispatch}

@@ -8,7 +8,8 @@ const IMPORT_SPECIFIER =
   /(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 const STRING_LITERAL =
   /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`/g;
-const TOKEN_SEPARATOR = /[\s"'`{};,<>]+/;
+const TOKEN_SEPARATOR = /[\s"'`{};<>]+/;
+const EDGE_COMMA = /^,+|,+$/g;
 const VIEWER_SOURCE_FILE = /\.[jt]sx?$/;
 const TEST_FILE = /\.test\./;
 const EXTENSIONS = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs"];
@@ -90,7 +91,8 @@ export function tailwindSourceFiles(app, root) {
 export function collectTailwindCandidates(source, out) {
   for (const match of source.matchAll(STRING_LITERAL)) {
     const literal = match[1] ?? match[2] ?? match[3] ?? "";
-    for (const raw of literal.split(TOKEN_SEPARATOR)) {
+    for (const part of literal.split(TOKEN_SEPARATOR)) {
+      const raw = part.replace(EDGE_COMMA, "");
       if (!raw || raw.length > 160) continue;
       out.add(raw);
     }

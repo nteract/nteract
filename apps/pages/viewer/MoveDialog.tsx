@@ -80,7 +80,6 @@ export function MoveDialog({
   const parentRows = parents.rows as ParentChoiceRow[];
   return (
     <ContainerDialog
-      id="move-dialog-title"
       title={`Move “${title || "Untitled"}”`}
       className="move-dialog"
       dispatch={dispatch}

@@ -2158,9 +2158,6 @@ span.unknown-node {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
-.purge-confirmation {
-  width: min(460px, calc(100vw - 2rem));
-}
 .picker-trash {
   margin: 0.5rem 1.2rem 1rem;
   color: var(--muted-foreground);
@@ -4339,13 +4336,7 @@ a.library-matching-project-link:hover {
   }
 }
 
-/* New Project and Move to… (ContainerDialog.tsx). */
-.container-dialog .picker-content {
-  max-height: inherit;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
+/* New Project, Move to…, Connected agents, and delete modals (ContainerDialog.tsx). */
 .container-form {
   display: flex;
   flex-direction: column;

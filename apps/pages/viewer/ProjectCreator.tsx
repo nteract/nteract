@@ -41,7 +41,7 @@ export function ProjectCreator({ tool, onClose, onCreated }: ProjectCreatorProps
   );
   const submitting = state.name !== "editing";
   return (
-    <ContainerDialog id="project-creator-title" title="New Project" dispatch={dispatch}>
+    <ContainerDialog title="New Project" dispatch={dispatch}>
       <form
         className="container-form"
         onSubmit={(event) => {

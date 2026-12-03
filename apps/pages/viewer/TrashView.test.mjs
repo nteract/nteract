@@ -27,8 +27,16 @@ for (const [key, value] of Object.entries({
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  Node: dom.window.Node,
+  NodeFilter: dom.window.NodeFilter,
+  Element: dom.window.Element,
   HTMLElement: dom.window.HTMLElement,
+  HTMLInputElement: dom.window.HTMLInputElement,
   HTMLDialogElement: dom.window.HTMLDialogElement,
+  Event: dom.window.Event,
+  CustomEvent: dom.window.CustomEvent,
+  MutationObserver: dom.window.MutationObserver,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
   location: dom.window.location,
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
@@ -43,7 +51,8 @@ if (!dom.window.HTMLDialogElement.prototype.showModal) {
     this.open = false;
   };
 }
-after(() => {
+after(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
   dom.window.close();
   for (const [key, descriptor] of saved)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -145,9 +154,9 @@ test("a permanent deletion from Trash moves this browser's copy to the recovery 
   await settle();
   await click(button(host, "Delete permanently"));
   await settle();
-  const dialog = host.querySelector('[role="alertdialog"]');
+  const dialog = document.querySelector('[role="alertdialog"]');
   assert.ok(dialog, "the confirmation shows");
-  await click(button(host, "Delete permanently", dialog));
+  await click(button(document, "Delete permanently", dialog));
   // The purge awaits IndexedDB writes (archive, then marker) before onPurged,
   // so wait for that outcome rather than a fixed number of ticks.
   for (let i = 0; i < 200 && !purged.length; i++) await settle();
@@ -227,31 +236,37 @@ test("permanent deletion confirmation opens as a modal dialog, returns focus on 
   const trigger = button(host, "Delete permanently");
   await click(trigger);
   await settle();
-  const dialog = host.querySelector('dialog.purge-confirmation[role="alertdialog"]');
-  assert.ok(dialog, "renders as a native modal alertdialog");
-  assert.equal(dialog.open, true);
-  assert.equal(dialog.getAttribute("aria-describedby"), "purge-page-dialog-desc");
+  const dialog = document.querySelector('.purge-confirmation[role="alertdialog"]');
+  assert.ok(dialog, "renders as a modal alertdialog");
+  assert.equal(dialog.getAttribute("data-state"), "open");
+  assert.equal(dialog.getAttribute("aria-modal"), "true");
+  const descId = dialog.getAttribute("aria-describedby");
+  assert.ok(
+    descId && document.getElementById(descId),
+    "aria-describedby points to DialogDescription",
+  );
   assert.match(dialog.textContent, /2 comments will be deleted\./);
-  await click(button(host, "Cancel", dialog));
+  await click(button(document, "Cancel", dialog));
   await settle();
-  assert.equal(host.querySelector("dialog.purge-confirmation"), null, "Cancel closes the modal");
+  assert.equal(document.querySelector(".purge-confirmation"), null, "Cancel closes the modal");
   assert.equal(document.activeElement, trigger, "Cancel returns focus to the triggering button");
 
-  // Re-open, start confirm, and verify Escape/backdrop/X cannot dismiss mid-flight.
+  // Re-open, start confirm, and verify Escape/X cannot dismiss mid-flight.
   await click(trigger);
   await settle();
-  const busyDialog = host.querySelector('dialog.purge-confirmation[role="alertdialog"]');
-  await click(button(host, "Delete permanently", busyDialog));
+  const busyDialog = document.querySelector('.purge-confirmation[role="alertdialog"]');
+  await click(button(document, "Delete permanently", busyDialog));
   await settle();
   const closeButton = busyDialog.querySelector('button[aria-label^="Close "]');
   assert.equal(closeButton.disabled, true, "close button is disabled while deleting");
   await act(async () => {
-    busyDialog.dispatchEvent(new dom.window.Event("cancel", { cancelable: true }));
-    busyDialog.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    busyDialog.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
   });
   await settle();
   assert.ok(
-    host.querySelector("dialog.purge-confirmation"),
+    document.querySelector(".purge-confirmation"),
     "dialog stays open while purge confirm is in flight",
   );
   releaseConfirm();
@@ -259,7 +274,7 @@ test("permanent deletion confirmation opens as a modal dialog, returns focus on 
   const alert = busyDialog.querySelector('[role="alert"]');
   assert.match(alert?.textContent ?? "", /host busy/);
   assert.equal(
-    button(host, "Delete permanently", busyDialog).disabled,
+    button(document, "Delete permanently", busyDialog).disabled,
     false,
     "confirm button re-enables after a failure",
   );
@@ -314,18 +329,78 @@ test("purge_preview_invalid refreshes the preview token in place so a second con
   await settle();
   await click(button(host, "Delete permanently"));
   await settle();
-  const dialog = host.querySelector('dialog.purge-confirmation[role="alertdialog"]');
-  await click(button(host, "Delete permanently", dialog));
+  const dialog = document.querySelector('.purge-confirmation[role="alertdialog"]');
+  await click(button(document, "Delete permanently", dialog));
   await settle();
   assert.match(
     dialog.querySelector('[role="alert"]')?.textContent ?? "",
     /changed since you opened this dialog/i,
   );
   assert.match(dialog.textContent, /2 comments will be deleted\./);
-  await click(button(host, "Delete permanently", dialog));
+  await click(button(document, "Delete permanently", dialog));
   for (let i = 0; i < 40 && !/Trash is empty/.test(host.textContent ?? ""); i++) await settle();
-  assert.equal(host.querySelector("dialog.purge-confirmation"), null);
+  assert.equal(document.querySelector(".purge-confirmation"), null);
   assert.match(host.textContent, /Trash is empty/);
   assert.deepEqual(confirmTokens, ["token-1", "token-2"]);
+  await act(() => root.unmount());
+});
+
+test("failed preview refresh after purge_preview_invalid hides stale counts and disables confirm", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const pageId = crypto.randomUUID();
+  const trashed = [{ page_id: pageId, title: "Stale page", trashed_at: new Date().toISOString() }];
+  let previews = 0;
+  const tool = async (name, args = {}) => {
+    if (name === "list_pages") return { pages: trashed, next_cursor: null };
+    if (name === "purge_page" && args.action === "preview") {
+      previews++;
+      if (previews === 2) throw Error("preview endpoint unreachable");
+      return {
+        page_id: pageId,
+        title: "Stale page",
+        preview_token: "token-stale",
+        comment_count: 3,
+        collaborators: [],
+        invitations: [],
+      };
+    }
+    if (name === "purge_page" && args.action === "confirm") {
+      throw Object.assign(Error("Preview expired"), { code: "purge_preview_invalid" });
+    }
+    throw Error(`unexpected ${name}:${args.action}`);
+  };
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  await act(() =>
+    root.render(
+      createElement(TrashView, {
+        tool,
+        principal: identity.principal,
+        identity,
+        onOpen: () => {},
+        onRestored: () => {},
+        onPurged: () => {},
+        onBack: () => {},
+      }),
+    ),
+  );
+  await settle();
+  await click(button(host, "Delete permanently"));
+  await settle();
+  const dialog = document.querySelector('.purge-confirmation[role="alertdialog"]');
+  assert.match(dialog.textContent, /3 comments will be deleted\./);
+  await click(button(document, "Delete permanently", dialog));
+  await settle();
+  assert.match(
+    dialog.querySelector('[role="alert"]')?.textContent ?? "",
+    /preview endpoint unreachable/,
+  );
+  assert.equal(dialog.querySelector(".dialog-impact-list"), null, "stale impact list is hidden");
+  assert.equal(
+    button(document, "Delete permanently", dialog).disabled,
+    true,
+    "confirm button is disabled while preview is stale",
+  );
   await act(() => root.unmount());
 });

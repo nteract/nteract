@@ -2,8 +2,9 @@
 // Connected agents dialogs. The machine (container-dialog-machine.ts, or the
 // one a dialog passes) decides every step; this file only runs its effects
 // and renders.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+
+const DialogSurface = lazy(() => import("./DialogSurface.tsx"));
 
 export type DialogMachine<S, E, F> = {
   transition: (state: S, event: E) => { state: S; effects: F[] };
@@ -11,16 +12,42 @@ export type DialogMachine<S, E, F> = {
 };
 
 export type ContainerDialogProps = {
-  id: string;
   title: string;
   className?: string;
   role?: "dialog" | "alertdialog";
-  describedBy?: string;
+  description?: import("react").ReactNode;
   dispatch: (event: { type: "close" }) => void;
   busy?: boolean;
   returnFocus?: () => HTMLElement | null | undefined;
   children?: import("react").ReactNode;
 };
+
+class DialogChunkBoundary extends Component<
+  { title: string; onClose: () => void; children?: import("react").ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="access-notice" role="alert">
+        <p>
+          Couldn&apos;t load the {this.props.title} dialog. Reload the page to pick up the latest
+          version.
+        </p>
+        <button type="button" className="primary" onClick={() => location.reload()}>
+          Reload
+        </button>
+        <button type="button" onClick={this.props.onClose}>
+          Dismiss
+        </button>
+      </div>
+    );
+  }
+}
 
 /**
  * Run a dialog machine from `initial`. `run(effect, dispatch)` performs one
@@ -61,82 +88,24 @@ export function useContainerDialog<S, E, F>(
 }
 
 /**
- * A modal <dialog> that asks the machine before it closes: Escape and the
- * backdrop dispatch `close`, which a write in flight ignores. If the browser
- * closes the dialog anyway (the native `close` event) while `busy`, it opens
- * again so the write's answer, a failure included, stays visible. When the
- * dialog goes away, focus returns to `returnFocus()`, the control that
- * opened it, as SharingControls' `returnFocus` does.
+ * Lazy-loaded modal shell backed by `@/components/ui/dialog` (`DialogSurface`).
+ * Escape, outside clicks, and the close button dispatch `close` unless `busy`,
+ * in which case Radix dismissal events are prevented so an in-flight write's
+ * outcome stays visible. A chunk load failure stays scoped to this dialog
+ * instead of tearing down the viewer. On unmount or close, focus returns to
+ * `returnFocus()`.
  */
-export function ContainerDialog({
-  id,
-  title,
-  className = "",
-  role,
-  describedBy,
-  dispatch,
-  busy = false,
-  returnFocus,
-  children,
-}: ContainerDialogProps) {
-  const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
-  const leaving = useRef(false);
-  const state = useRef({ busy, dispatch, returnFocus });
-  state.current = { busy, dispatch, returnFocus };
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    leaving.current = false;
-    if (!element.open) element.showModal();
-    const firstInput = element.querySelector("input, select") as HTMLElement | null;
-    firstInput?.focus();
-    return () => {
-      leaving.current = true;
-      if (element.open) element.close();
-      const target = state.current.returnFocus?.();
-      if (target?.isConnected) target.focus();
-    };
-  }, []);
+export function ContainerDialog(props: ContainerDialogProps) {
   return (
-    <dialog
-      ref={dialog}
-      role={role}
-      className={`page-picker container-dialog ${className}`.trim()}
-      aria-labelledby={id}
-      aria-describedby={describedBy}
-      onCancel={(event) => {
-        event.preventDefault();
-        dispatch({ type: "close" });
-      }}
+    <DialogChunkBoundary
+      title={props.title}
       onClose={() => {
-        if (leaving.current) return;
-        const element = dialog.current;
-        // A write in flight can't be taken back: keep its answer on screen.
-        if (state.current.busy) {
-          if (element && !element.open) element.showModal();
-          return;
-        }
-        state.current.dispatch({ type: "close" });
-      }}
-      onClick={(event) => {
-        if (event.target === dialog.current) dispatch({ type: "close" });
+        if (!props.busy) props.dispatch({ type: "close" });
       }}
     >
-      <div className="picker-content">
-        <div className="picker-heading">
-          <h2 id={id}>{title}</h2>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Close ${title}`}
-            disabled={busy}
-            onClick={() => dispatch({ type: "close" })}
-          >
-            <X size={20} aria-hidden="true" />
-          </button>
-        </div>
-        {children}
-      </div>
-    </dialog>
+      <Suspense fallback={null}>
+        <DialogSurface {...props} />
+      </Suspense>
+    </DialogChunkBoundary>
   );
 }

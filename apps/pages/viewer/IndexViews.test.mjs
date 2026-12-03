@@ -17,7 +17,15 @@ for (const [key, value] of Object.entries({
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  Node: dom.window.Node,
+  NodeFilter: dom.window.NodeFilter,
+  Element: dom.window.Element,
   HTMLElement: dom.window.HTMLElement,
+  HTMLInputElement: dom.window.HTMLInputElement,
+  Event: dom.window.Event,
+  CustomEvent: dom.window.CustomEvent,
+  MutationObserver: dom.window.MutationObserver,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
   location: dom.window.location,
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
@@ -32,7 +40,8 @@ dom.window.HTMLDialogElement.prototype.showModal = function () {
 dom.window.HTMLDialogElement.prototype.close = function () {
   this.open = false;
 };
-after(() => {
+after(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
   dom.window.close();
   for (const [key, descriptor] of saved)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -41,7 +50,6 @@ after(() => {
 // jsdom can't follow a link. Modified clicks reach here only after React's
 // handlers have left them alone, so stopping them here keeps that check real.
 document.addEventListener("click", (event) => event.preventDefault());
-const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:
@@ -54,16 +62,24 @@ const bundle = await build({
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  tsconfig: fileURLToPath(new URL("../tsconfig.runtime.json", import.meta.url)),
   // The inbox draws the Comments panel's rows; their styles don't matter here.
   loader: { ".css": "empty" },
   plugins: [
     {
       name: "test-component",
       setup(build) {
-        build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
-          path: pathToFileURL(require.resolve(path)).href,
-          external: true,
-        }));
+        build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
+          if (path.startsWith("@/") || path.startsWith("@radix-ui/")) return;
+          return {
+            path: pathToFileURL(
+              createRequire(
+                resolveDir ? pathToFileURL(resolveDir + "/package.json") : import.meta.url,
+              ).resolve(path),
+            ).href,
+            external: true,
+          };
+        });
       },
     },
   ],
@@ -1421,10 +1437,12 @@ test("/projects New Project button opens the ProjectCreator dialog", async () =>
   const createBtn = host.querySelector("button.primary");
   assert.equal(createBtn?.textContent.trim(), "New Project");
   await click(createBtn);
-  await settle();
-  const dialog = host.querySelector("dialog[open]") ?? document.querySelector("dialog[open]");
+  for (let i = 0; i < 20 && !document.querySelector('[role="dialog"].container-dialog'); i++)
+    await settle();
+  const dialog = document.querySelector('[role="dialog"].container-dialog');
   assert.ok(dialog, "clicking New Project on /projects opens the creation dialog");
   await unmount();
+  await settle();
 });
 
 test("/projects lists each Project with its description and opens it", async () => {
