@@ -293,11 +293,15 @@ export function TrashView({
       </ul>
       {preview && (
         <ContainerDialog
-          id="purge-page-dialog-title"
           title={`Delete “${preview.title || "Untitled"}”`}
           className="purge-confirmation max-w-[460px]"
           role="alertdialog"
-          describedBy="purge-page-dialog-desc"
+          description={
+            <>
+              Delete <strong>“{preview.title || "Untitled"}”</strong> permanently? This cannot be
+              undone.
+            </>
+          }
           busy={busy === preview.page_id}
           returnFocus={() =>
             returnFocus.current?.isConnected ? returnFocus.current : headingRef.current
@@ -307,10 +311,6 @@ export function TrashView({
           }}
         >
           <div className="container-form">
-            <p id="purge-page-dialog-desc" className="dialog-lead">
-              Delete <strong>“{preview.title || "Untitled"}”</strong> permanently? This cannot be
-              undone.
-            </p>
             {!stalePreview && (
               <ul className="dialog-impact-list">
                 {purgeSummary(preview).map((line) => (

@@ -165,6 +165,7 @@ function mountDialog(t, props) {
     act(() => root.unmount());
     await new Promise((resolve) => setTimeout(resolve, 0));
     dom.window.close();
+    Object.assign(globalThis, saved);
   });
   act(() => {
     root.render(createElement(DeleteProjectDialog, props));

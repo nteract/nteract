@@ -239,7 +239,12 @@ test("permanent deletion confirmation opens as a modal dialog, returns focus on 
   const dialog = document.querySelector('.purge-confirmation[role="alertdialog"]');
   assert.ok(dialog, "renders as a modal alertdialog");
   assert.equal(dialog.getAttribute("data-state"), "open");
-  assert.equal(dialog.getAttribute("aria-describedby"), "purge-page-dialog-desc");
+  assert.equal(dialog.getAttribute("aria-modal"), "true");
+  const descId = dialog.getAttribute("aria-describedby");
+  assert.ok(
+    descId && document.getElementById(descId),
+    "aria-describedby points to DialogDescription",
+  );
   assert.match(dialog.textContent, /2 comments will be deleted\./);
   await click(button(document, "Cancel", dialog));
   await settle();
@@ -387,7 +392,10 @@ test("failed preview refresh after purge_preview_invalid hides stale counts and 
   assert.match(dialog.textContent, /3 comments will be deleted\./);
   await click(button(document, "Delete permanently", dialog));
   await settle();
-  assert.match(dialog.querySelector('[role="alert"]')?.textContent ?? "", /preview endpoint unreachable/);
+  assert.match(
+    dialog.querySelector('[role="alert"]')?.textContent ?? "",
+    /preview endpoint unreachable/,
+  );
   assert.equal(dialog.querySelector(".dialog-impact-list"), null, "stale impact list is hidden");
   assert.equal(
     button(document, "Delete permanently", dialog).disabled,

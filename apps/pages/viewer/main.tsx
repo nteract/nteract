@@ -1300,7 +1300,9 @@ function App() {
           target.isContentEditable)
       )
         return;
-      if (document.querySelector<HTMLElement>('dialog[open], [role="dialog"], [role="alertdialog"]'))
+      if (
+        document.querySelector<HTMLElement>('dialog[open], [role="dialog"], [role="alertdialog"]')
+      )
         return;
       event.preventDefault();
       headerSearchInput.current?.focus();

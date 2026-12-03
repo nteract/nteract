@@ -2,7 +2,7 @@
 // Connected agents dialogs. The machine (container-dialog-machine.ts, or the
 // one a dialog passes) decides every step; this file only runs its effects
 // and renders.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 const DialogSurface = lazy(() => import("./DialogSurface.tsx"));
 
@@ -12,16 +12,42 @@ export type DialogMachine<S, E, F> = {
 };
 
 export type ContainerDialogProps = {
-  id: string;
   title: string;
   className?: string;
   role?: "dialog" | "alertdialog";
-  describedBy?: string;
+  description?: import("react").ReactNode;
   dispatch: (event: { type: "close" }) => void;
   busy?: boolean;
   returnFocus?: () => HTMLElement | null | undefined;
   children?: import("react").ReactNode;
 };
+
+class DialogChunkBoundary extends Component<
+  { title: string; onClose: () => void; children?: import("react").ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="access-notice" role="alert">
+        <p>
+          Couldn&apos;t load the {this.props.title} dialog. Reload the page to pick up the latest
+          version.
+        </p>
+        <button type="button" className="primary" onClick={() => location.reload()}>
+          Reload
+        </button>
+        <button type="button" onClick={this.props.onClose}>
+          Dismiss
+        </button>
+      </div>
+    );
+  }
+}
 
 /**
  * Run a dialog machine from `initial`. `run(effect, dispatch)` performs one
@@ -62,17 +88,24 @@ export function useContainerDialog<S, E, F>(
 }
 
 /**
- * A modal <dialog> that asks the machine before it closes: Escape and the
- * backdrop dispatch `close`, which a write in flight ignores. If the browser
- * closes the dialog anyway (the native `close` event) while `busy`, it opens
- * again so the write's answer, a failure included, stays visible. When the
- * dialog goes away, focus returns to `returnFocus()`, the control that
- * opened it, as SharingControls' `returnFocus` does.
+ * Lazy-loaded modal shell backed by `@/components/ui/dialog` (`DialogSurface`).
+ * Escape, outside clicks, and the close button dispatch `close` unless `busy`,
+ * in which case Radix dismissal events are prevented so an in-flight write's
+ * outcome stays visible. A chunk load failure stays scoped to this dialog
+ * instead of tearing down the viewer. On unmount or close, focus returns to
+ * `returnFocus()`.
  */
 export function ContainerDialog(props: ContainerDialogProps) {
   return (
-    <Suspense fallback={null}>
-      <DialogSurface {...props} />
-    </Suspense>
+    <DialogChunkBoundary
+      title={props.title}
+      onClose={() => {
+        if (!props.busy) props.dispatch({ type: "close" });
+      }}
+    >
+      <Suspense fallback={null}>
+        <DialogSurface {...props} />
+      </Suspense>
+    </DialogChunkBoundary>
   );
 }
