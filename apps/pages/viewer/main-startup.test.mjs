@@ -193,7 +193,11 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   return {
     requests,
     banners: () =>
-      [...document.querySelectorAll(".error[role=alert]")].map((node) => node.textContent),
+      [
+        ...document.querySelectorAll(
+          '.error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
+        ),
+      ].map((node) => node.textContent),
   };
 }
 

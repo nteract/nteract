@@ -8,7 +8,7 @@ const IMPORT_SPECIFIER =
   /(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 const STRING_LITERAL =
   /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`/g;
-const CLASS_SITE = /\b(?:[A-Za-z]*[cC]lassName\s*=\s*|(?:cn|cva)\s*\()/g;
+const CLASS_SITE = /\b(?:[A-Za-z]*[cC]lassName\s*[=:]\s*|(?:cn|cva)\s*\()/g;
 const TOKEN_SEPARATOR = /[\s"'`{};<>]+/;
 const EDGE_COMMA = /^,+|,+$/g;
 const VIEWER_SOURCE_FILE = /\.[jt]sx?$/;
@@ -105,6 +105,18 @@ function scanBalanced(source, start, open, close) {
       }
       continue;
     }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      if (nl < 0) return source.length;
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      if (end < 0) return source.length;
+      i = end + 1;
+      continue;
+    }
     if (ch === '"' || ch === "'" || ch === "`") {
       quote = ch;
     } else if (ch === open) {
@@ -150,7 +162,7 @@ export function collectViewerClassCandidates(source, out) {
     if (ch === "{") {
       const end = scanBalanced(source, endOfMatch, "{", "}");
       collectTailwindCandidates(source.slice(endOfMatch, end), out);
-    } else if (ch === '"' || ch === "'") {
+    } else if (ch === '"' || ch === "'" || ch === "`") {
       let i = endOfMatch + 1;
       while (i < source.length) {
         if (source[i] === "\\") i += 2;

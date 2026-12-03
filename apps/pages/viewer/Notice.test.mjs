@@ -23,8 +23,26 @@ test("Notice defaults role and Design Law attributes per tone and variant", () =
     assert.equal(el.getAttribute("data-tone"), tone);
     assert.equal(el.getAttribute("data-variant"), "card");
     assert.equal(el.getAttribute("role"), expectedRole);
-    assert.ok(el.querySelector("svg"), `${tone} renders a default severity icon`);
+    const iconWrap = el.querySelector('[data-slot="notice-icon"]');
+    assert.equal(iconWrap?.getAttribute("aria-hidden"), "true");
+    assert.ok(iconWrap?.querySelector("svg"), `${tone} renders a default severity icon`);
   }
+
+  assert.notEqual(
+    render({ tone: "info" }).querySelector("svg")?.outerHTML,
+    render({ tone: "warning" }).querySelector("svg")?.outerHTML,
+    "warning and info carry distinct severity icons",
+  );
+
+  const custom = render({
+    tone: "success",
+    className: "root-cls",
+    iconClassName: "icon-cls",
+    bodyClassName: "body-cls",
+  });
+  assert.equal(custom.className, "root-cls");
+  assert.equal(custom.querySelector('[data-slot="notice-icon"]')?.className, "icon-cls");
+  assert.equal(custom.querySelector('[data-slot="notice-body"]')?.className, "body-cls");
 
   const strip = render({ tone: "info", variant: "strip", role: "alert", icon: null });
   assert.equal(strip.getAttribute("data-variant"), "strip");

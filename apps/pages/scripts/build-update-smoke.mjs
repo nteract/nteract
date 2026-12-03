@@ -48,7 +48,9 @@ const recordBanners = () => {
   window.__pagesBanners = [];
   const seen = new WeakSet();
   new MutationObserver(() => {
-    for (const alert of document.querySelectorAll(".error[role=alert]")) {
+    for (const alert of document.querySelectorAll(
+      '.error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
+    )) {
       if (seen.has(alert)) continue;
       seen.add(alert);
       window.__pagesBanners.push(alert.textContent);
