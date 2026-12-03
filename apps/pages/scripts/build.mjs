@@ -1,4 +1,5 @@
 // @ts-check
+import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
@@ -212,6 +213,11 @@ await writeFile(
   path.join(dist, OUTPUT_WORKER),
   await bundleOutputWorker(app, buildDefine, { skipFrameHtml: true }),
 );
+for (const state of EMPTY_STATE_ART)
+  await copyFile(
+    path.join(app, "viewer/empty-states", state + ".webp"),
+    path.join(dist, "public" + emptyArtPath(state)),
+  );
 await copyFile(path.join(app, "viewer/connect-agent.js"), path.join(dist, "public/connect.js"));
 await writeFile(
   path.join(dist, "public/index.html"),

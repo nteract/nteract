@@ -1,4 +1,5 @@
 // @ts-check
+import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -23,6 +24,7 @@ export const releaseArtifacts = Object.freeze([
   "build-receipt.json",
   "public/index.html",
   "public/connect.js",
+  ...EMPTY_STATE_ART.map((state) => "public" + emptyArtPath(state)),
   "public/_headers",
 ]);
 

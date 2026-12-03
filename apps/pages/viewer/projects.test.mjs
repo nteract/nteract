@@ -157,7 +157,7 @@ test("Project content lists its Pages from top-level roots, then a New Page row"
   assert.equal(
     renderToStaticMarkup(
       createElement(ProjectPages, { pages: [], onOpen() {}, onCreate() {} }),
-    ).match(/<li/g).length,
+    ).match(/<li\b/g).length,
     1,
     "an empty Project shows only the New Page row",
   );

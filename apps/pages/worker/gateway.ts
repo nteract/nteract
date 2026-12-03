@@ -1,3 +1,4 @@
+import { emptyStateArt } from "./empty-state-art.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { isMap } from "../model/view-record.ts";
 import {
@@ -992,6 +993,10 @@ const gateway = {
         if (local) return local;
       }
       if (url.pathname === "/connect") return connectAgentResponse(request, env);
+      if (url.pathname.startsWith("/empty-")) {
+        const art = await emptyStateArt(request, url, env);
+        if (art) return art;
+      }
       if (url.pathname === SOCIAL_CARD_PATH) return await socialCardResponse(request, env);
       if (url.pathname === "/api/slack/events") return await handleSlackPreview(request, env);
       if (url.pathname === "/llms.txt" || url.pathname.startsWith("/llms/"))

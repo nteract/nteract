@@ -1,3 +1,4 @@
+import { EMPTY_STATE_ART } from "../shared/empty-state-art.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -155,6 +156,12 @@ for (const fails of [true, false])
       try {
         // Execute the actual build entry point; only bundling and receipts are
         // stubbed. The fixture never supplies deployment bindings or triggers.
+        write(
+          "shared/empty-state-art.ts",
+          readFileSync(new URL("../shared/empty-state-art.ts", import.meta.url)),
+        );
+        for (const state of EMPTY_STATE_ART)
+          write("viewer/empty-states/" + state + ".webp", "fixture image");
         write("scripts/build.mjs", readFileSync(new URL("./build.mjs", import.meta.url), "utf8"));
         write("scripts/celld-cbor.mjs", "export const celldCborPlugin = () => ({});");
         write(

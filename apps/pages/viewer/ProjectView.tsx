@@ -1,3 +1,4 @@
+import { EmptyStateArt } from "./EmptyStateArt.tsx";
 import { useEffect, useState } from "react";
 import { ListingFooter, useConnected } from "./IndexViews.tsx";
 import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.ts";
@@ -53,15 +54,21 @@ export function ProjectPages({
   creating = false,
 }: {
   title?: string;
-  pages: ProjectPageRow[];
+  pages: ProjectPageRow[] | null;
   onOpen: PageOpenHandler;
   onCreate?: () => void;
   creating?: boolean;
 }) {
-  const rows: ProjectTreeRow[] = projectTree(pages);
+  const rows: ProjectTreeRow[] = projectTree(pages ?? []);
   return (
     <section className="project-pages" aria-label={`Pages in ${title || "Project"}`}>
       <h2 className="project-pages-heading">Pages</h2>
+      {pages?.length === 0 && (
+        <p className="muted illustrated-empty">
+          <EmptyStateArt state="project" />
+          No Pages in this Project.
+        </p>
+      )}
       <ul className="page-list page-cards">
         <PageRows rows={rows} onOpen={onOpen} />
         {onCreate && (

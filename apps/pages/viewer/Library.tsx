@@ -1,3 +1,4 @@
+import { EmptyStateArt } from "./EmptyStateArt.tsx";
 // The Pages library, at / and /pages: every Page the account can open, with
 // tabs for All, Your items and Shared with you, a Project filter, a sort, and
 // group sections over the rows it has loaded. It renders from the shell
@@ -565,6 +566,23 @@ export function Library({
   }, [projects, normalizedQuery, chosen.projectId, chosen.access]);
   const Rows = display === "grid" ? PageGrid : PageList;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
+  const completedSearch =
+    bodyState?.name === "unavailable" ||
+    (bodyState?.name === "shown" &&
+      bodyState.request.query === normalizedQuery &&
+      bodyState.request.projectId === params.projectId &&
+      bodyState.request.access === params.access &&
+      body.available &&
+      !textSection);
+  const illustration = params.query
+    ? completedSearch && params.query === normalizedQuery && !matchingProjects.length
+      ? "search"
+      : null
+    : params.projectId
+      ? "project"
+      : params.access === "shared"
+        ? "shared"
+        : null;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   const activeProjectTitle = activeProject ? activeProject.title || "Untitled" : null;
@@ -850,15 +868,17 @@ export function Library({
             </button>
           </p>
         )}
-        {empty &&
-          (params.query && body.available && textModule ? (
-            <div className="library-state library-empty-state">
-              <p className="muted index-status library-empty">{emptyMessage(params)}</p>
+        {empty && (
+          <div className="library-state library-empty-state">
+            {illustration && !view.canLoadMore && !view.refreshing && (
+              <EmptyStateArt state={illustration} />
+            )}
+            <p className="muted index-status library-empty">{emptyMessage(params)}</p>
+            {params.query && body.available && textModule && (
               <p className="muted library-empty-note">{textModule.SEARCH_COVERAGE}</p>
-            </div>
-          ) : (
-            <p className="muted index-status library-empty library-state">{emptyMessage(params)}</p>
-          ))}
+            )}
+          </div>
+        )}
         {visibleRows.length > 0 && (
           <section aria-labelledby={showTitlesHeading ? titlesHeadingId : undefined}>
             {showTitlesHeading && (

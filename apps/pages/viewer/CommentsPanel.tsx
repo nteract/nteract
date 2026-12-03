@@ -1,3 +1,4 @@
+import { EmptyStateArt } from "./EmptyStateArt.tsx";
 import { editorErrorMessage } from "./error-message.ts";
 import {
   useEffect,
@@ -809,6 +810,9 @@ export function CommentsPanel({
                 )}
                 {!visible.length && (
                   <p className="muted comments-empty">
+                    {threads.length === 0 && filter === "open" && (
+                      <EmptyStateArt state="comments" />
+                    )}
                     {emptyText(
                       filter,
                       threads.length,

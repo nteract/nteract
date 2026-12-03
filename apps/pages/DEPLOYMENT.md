@@ -1801,6 +1801,27 @@ built-in card for five minutes, and the isolate logs
 `site.social_card_unavailable` with the key and `missing` or `read_failed`.
 Unset the variable to go back to the built-in card.
 
+## Empty-state illustrations
+
+Pages bundles drawings for search, trash, project, shared, unread and comments.
+Set an HTTPS asset URL for any state in the deployment’s Wrangler vars. For
+example, a deployment serving its own search illustration can set:
+
+```json
+{
+  "PAGES_EMPTY_STATE_SEARCH_URL": "https://cdn.example.org/pages/search.03c46a.webp"
+}
+```
+
+Use the same naming pattern for the other states, such as
+`PAGES_EMPTY_STATE_TRASH_URL` or `PAGES_EMPTY_STATE_UNREAD_URL`.
+The Pages image route redirects the browser to the configured URL for that
+state. Use versioned URLs so a CDN can cache each illustration independently.
+Browsers can cache the redirect for five minutes. Unconfigured states use the
+bundled drawing, as does the viewer when a custom image fails to load.
+Each view fits the illustration inside 176 × 112 CSS pixels, smaller in
+the comments panel. The viewer supplies the accessible text.
+
 ## Copying a Project to a new target
 
 Deployment never copies data. When a new target needs a Project from an older

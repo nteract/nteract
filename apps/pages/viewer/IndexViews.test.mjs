@@ -892,8 +892,13 @@ test("a new view keeps the results in place: no status line above them, and one 
   assert.equal(progress.dataset.active, "false");
   assert.equal(body.dataset.stale, "false");
   assert.equal(body.querySelector(".sr-only[role=status]").textContent, "");
-  const empty = body.querySelector(".library-state.library-empty");
+  const empty = body.querySelector(".library-state .library-empty");
   assert.equal(empty.textContent, "Nothing is shared with you yet.");
+  const art = body.querySelector(".empty-state-art");
+  assert.equal(art.getAttribute("src"), "/empty-shared.webp");
+  assert.equal(art.getAttribute("referrerpolicy"), "no-referrer");
+  art.dispatchEvent(new window.Event("error"));
+  assert.equal(art.getAttribute("src"), "/empty-shared.webp?default");
 
   // Back to All: nothing to dim, so Loading… takes the empty message's box.
   await click(tab(host, "All"));
@@ -2065,6 +2070,7 @@ test("an empty search says what search covers, and a body match replaces the emp
   await searchFor(host, "zzz");
   assert.equal(host.querySelector(".library-text"), null);
   assert.equal(host.querySelector(".library-empty").textContent, "No Pages match “zzz”.");
+  assert.equal(host.querySelector(".empty-state-art").getAttribute("src"), "/empty-search.webp");
   assert.equal(
     host.querySelector(".library-empty-note").textContent,
     "Search covers titles, and text in Pages you own or that are shared with you directly.",
@@ -2091,7 +2097,7 @@ test("a deployment without body search is asked once per tab and looks as it alw
   assert.equal(memory.get("user:alice"), false);
   assert.equal(app.host.querySelector(".library-text"), null);
   assert.equal(
-    app.host.querySelector("p.library-empty.library-state").textContent,
+    app.host.querySelector(".library-state .library-empty").textContent,
     "No Pages match “heron”.",
   );
   assert.equal(app.host.querySelector(".library-empty-note"), null);
