@@ -524,29 +524,19 @@ describe("OIDC signing algorithm policy", () => {
     }
   });
 
-  it("refreshes remote JWKS once on unknown kid during key rotation, bounded by cooldown", async (ctx) => {
-    let pq1: CryptoKeyPair;
-    let pq2: CryptoKeyPair;
-    try {
-      pq1 = (await crypto.subtle.generateKey("ML-DSA-65", true, [
-        "sign",
-        "verify",
-      ])) as CryptoKeyPair;
-      pq2 = (await crypto.subtle.generateKey("ML-DSA-65", true, [
-        "sign",
-        "verify",
-      ])) as CryptoKeyPair;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "NotSupportedError") {
-        ctx.skip();
-        return;
-      }
-      throw error;
-    }
+  it("refreshes remote JWKS once on unknown kid, preserves cache on outage, and respects cooldown", async () => {
+    const rsaParams = {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    };
+    const k1 = await crypto.subtle.generateKey(rsaParams, true, ["sign", "verify"]);
+    const k2 = await crypto.subtle.generateKey(rsaParams, true, ["sign", "verify"]);
 
     const issuer = `https://rotate-${Date.now()}.example.test`;
-    const jwk1 = { ...(await crypto.subtle.exportKey("jwk", pq1.publicKey)), kid: "k1" };
-    const jwk2 = { ...(await crypto.subtle.exportKey("jwk", pq2.publicKey)), kid: "k2" };
+    const jwk1 = { ...(await crypto.subtle.exportKey("jwk", k1.publicKey)), kid: "k1" };
+    const jwk2 = { ...(await crypto.subtle.exportKey("jwk", k2.publicKey)), kid: "k2" };
 
     let jwksFetches = 0;
     let activeKeys = [jwk1];
@@ -573,13 +563,12 @@ describe("OIDC signing algorithm policy", () => {
       const env: IdentityEnvironment = {
         NOTEBOOK_CLOUD_OIDC_ISSUER: issuer,
         NOTEBOOK_CLOUD_OIDC_CLIENT_ID: CLIENT_ID,
-        NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS: "ML-DSA-65",
       };
       const token1 = await signJwt(
-        { alg: "ML-DSA-65", kid: "k1", typ: "JWT" },
+        { alg: "RS256", kid: "k1", typ: "JWT" },
         idTokenClaims({ iss: issuer }),
-        pq1.privateKey,
-        "ML-DSA-65",
+        k1.privateKey,
+        "RSASSA-PKCS1-v1_5",
       );
       assert.equal(
         (await verifyOidcIdToken(env, token1, { nonce: NONCE, nowSeconds: NOW })).sub,
@@ -587,12 +576,13 @@ describe("OIDC signing algorithm policy", () => {
       );
       assert.equal(jwksFetches, 1);
 
+      // Issuer rotates to k2; warm JWKS cache misses k2 and refetches once.
       activeKeys = [jwk1, jwk2];
       const token2 = await signJwt(
-        { alg: "ML-DSA-65", kid: "k2", typ: "JWT" },
+        { alg: "RS256", kid: "k2", typ: "JWT" },
         idTokenClaims({ iss: issuer }),
-        pq2.privateKey,
-        "ML-DSA-65",
+        k2.privateKey,
+        "RSASSA-PKCS1-v1_5",
       );
       assert.equal(
         (await verifyOidcIdToken(env, token2, { nonce: NONCE, nowSeconds: NOW })).sub,
@@ -600,11 +590,12 @@ describe("OIDC signing algorithm policy", () => {
       );
       assert.equal(jwksFetches, 2);
 
+      // An unknown kid within the 30s cooldown window does not trigger another JWKS fetch.
       const unknownKidToken = await signJwt(
-        { alg: "ML-DSA-65", kid: "k-unknown", typ: "JWT" },
+        { alg: "RS256", kid: "k-unknown", typ: "JWT" },
         idTokenClaims({ iss: issuer }),
-        pq2.privateKey,
-        "ML-DSA-65",
+        k2.privateKey,
+        "RSASSA-PKCS1-v1_5",
       );
       await assert.rejects(
         verifyOidcIdToken(env, unknownKidToken, { nonce: NONCE, nowSeconds: NOW }),
@@ -614,6 +605,72 @@ describe("OIDC signing algorithm policy", () => {
           error.message === "OIDC signing key was not found",
       );
       assert.equal(jwksFetches, 2);
+
+      // A failing miss-refetch leaves the healthy cached JWKS intact with no extra fetch on retry.
+      const outageIssuer = `https://outage-${Date.now()}.example.test`;
+      let outageJwksFetches = 0;
+      let failOutageJwks = false;
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === `${outageIssuer}/.well-known/openid-configuration`) {
+          return new Response(
+            JSON.stringify({ issuer: outageIssuer, jwks_uri: `${outageIssuer}/jwks.json` }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === `${outageIssuer}/jwks.json`) {
+          outageJwksFetches += 1;
+          if (failOutageJwks) return new Response("upstream down", { status: 503 });
+          return new Response(JSON.stringify({ keys: [jwk1] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return prevFetch(input);
+      }) as typeof fetch;
+
+      const outageEnv: IdentityEnvironment = {
+        NOTEBOOK_CLOUD_OIDC_ISSUER: outageIssuer,
+        NOTEBOOK_CLOUD_OIDC_CLIENT_ID: CLIENT_ID,
+      };
+      const goodOutageToken = await signJwt(
+        { alg: "RS256", kid: "k1", typ: "JWT" },
+        idTokenClaims({ iss: outageIssuer }),
+        k1.privateKey,
+        "RSASSA-PKCS1-v1_5",
+      );
+      const missOutageToken = await signJwt(
+        { alg: "RS256", kid: "missing", typ: "JWT" },
+        idTokenClaims({ iss: outageIssuer }),
+        k1.privateKey,
+        "RSASSA-PKCS1-v1_5",
+      );
+      assert.equal(
+        (await verifyOidcIdToken(outageEnv, goodOutageToken, { nonce: NONCE, nowSeconds: NOW }))
+          .sub,
+        "alice",
+      );
+      assert.equal(outageJwksFetches, 1);
+
+      failOutageJwks = true;
+      await assert.rejects(
+        verifyOidcIdToken(outageEnv, missOutageToken, { nonce: NONCE, nowSeconds: NOW }),
+        (error: unknown) =>
+          error instanceof AuthError &&
+          error.status === 401 &&
+          error.message === "OIDC signing key was not found",
+      );
+      assert.equal(outageJwksFetches, 2);
+
+      // Healthy cached k1 still verifies with no extra fetch despite the failed miss-refetch.
+      assert.equal(
+        (await verifyOidcIdToken(outageEnv, goodOutageToken, { nonce: NONCE, nowSeconds: NOW }))
+          .sub,
+        "alice",
+      );
+      assert.equal(outageJwksFetches, 2);
     } finally {
       globalThis.fetch = originalFetch;
     }

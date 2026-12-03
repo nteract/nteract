@@ -317,16 +317,23 @@ export async function verifyOidcJwtSignature(
       jwksRefreshCooldown.set(config.issuer, now);
       // Fetch before evicting so a transient JWKS outage on an unknown `kid`
       // never drops a healthy cached key set.
+      let fresh: JsonWebKeySet | null = null;
       try {
-        const fresh = await fetchRemoteOidcJwks(config.issuer);
-        jwksLookup.evict(config.issuer, jwks);
-        await jwksLookup.get(config.issuer, async (_signal, startedAt) => ({
-          value: fresh,
-          expiresAt: startedAt + JWKS_CACHE_TTL_MS,
-        }));
-        keys = selectJwks(fresh, header, alg);
+        fresh = await fetchRemoteOidcJwks(config.issuer);
       } catch {
         // Leave the existing cache intact and fail this token with key-not-found.
+      }
+      if (fresh) {
+        keys = selectJwks(fresh, header, alg);
+        jwksLookup.evict(config.issuer, jwks);
+        try {
+          await jwksLookup.get(config.issuer, async (_signal, startedAt) => ({
+            value: fresh,
+            expiresAt: startedAt + JWKS_CACHE_TTL_MS,
+          }));
+        } catch {
+          // Another caller populated or timed out; still verify with `fresh`.
+        }
       }
     }
   }
