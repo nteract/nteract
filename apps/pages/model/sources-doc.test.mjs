@@ -468,6 +468,10 @@ test("a refusal names the rule the field broke", () => {
     "set_source uses media_type (e.g. text/csv, text/javascript), not type",
   );
   assert.equal(refusal({ title: "Metrics" }), "set_source uses name, not title");
+  assert.equal(
+    refusal({ type: "paragraph", attrs: {} }),
+    "set_source does not take type, attrs; only pass op, source_id, name?, source_revision?, and either text + media_type or asset_id",
+  );
   assert.match(refusal({ source_id: "latency.csv" }), /no dots or spaces/);
 });
 
