@@ -2051,7 +2051,7 @@ test("search deduplicates Pages already shown in In the text and labels remainin
   await dedup.unmount();
 });
 
-test("an empty search says what search covers, and a body match replaces the empty message", async () => {
+test("a completed empty search shows one caption, and a body match replaces it", async () => {
   const calls = [];
   const app = await mount(
     createElement(
@@ -2071,10 +2071,7 @@ test("an empty search says what search covers, and a body match replaces the emp
   assert.equal(host.querySelector(".library-text"), null);
   assert.equal(host.querySelector(".library-empty").textContent, "No Pages match “zzz”.");
   assert.equal(host.querySelector(".empty-state-art").getAttribute("src"), "/empty-search.webp");
-  assert.equal(
-    host.querySelector(".library-empty-note").textContent,
-    "Search covers titles, and text in Pages you own or that are shared with you directly.",
-  );
+  assert.equal(host.querySelector(".pages-empty").textContent, "No Pages match “zzz”.");
   await app.unmount();
 });
 
@@ -2100,7 +2097,6 @@ test("a deployment without body search is asked once per tab and looks as it alw
     app.host.querySelector(".library-state .library-empty").textContent,
     "No Pages match “heron”.",
   );
-  assert.equal(app.host.querySelector(".library-empty-note"), null);
   await searchFor(app.host, "egret");
   await app.unmount();
   // Another visit in the same tab asks nothing either.
@@ -2405,7 +2401,6 @@ test("an account remembered as having no body search never loads the chunk", asy
   await searchFor(app.host, "egret");
   assert.equal(chunk.loads, 0);
   assert.deepEqual(searches(calls), []);
-  assert.equal(app.host.querySelector(".library-empty-note"), null);
   await app.unmount();
 });
 
@@ -2793,6 +2788,22 @@ const inboxProps = (overrides) => ({
   onOpen: () => {},
   onError: () => {},
   ...overrides,
+});
+
+test("every completed empty Inbox tab pairs its caption with the tray", async () => {
+  for (const [view, caption] of Object.entries(INBOX_EMPTY)) {
+    const { host, unmount } = await mount(
+      createElement(Inbox, inboxProps({ view, tool: async () => inboxAnswer([]) })),
+    );
+    try {
+      await settle();
+      const empty = host.querySelector(".pages-empty");
+      assert.equal(empty.querySelector("img").getAttribute("src"), "/empty-unread.webp");
+      assert.equal(empty.querySelector(".pages-empty-caption").textContent, caption);
+    } finally {
+      await unmount();
+    }
+  }
 });
 
 test("the inbox groups threads by Page in the server's order and draws each as the panel's row", async () => {

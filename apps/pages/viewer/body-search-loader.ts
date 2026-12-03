@@ -29,8 +29,7 @@ export type BodySearchChunk = typeof import("./body-search-chunk.ts");
 export const BODY_SEARCH_MEMORY: Map<string, boolean> = new Map();
 
 /**
- * The body-search chunk: BodySearch, bodySearchView, BodySearchSection and
- * SEARCH_COVERAGE.
+ * The body-search chunk: BodySearch, bodySearchView and BodySearchSection.
  */
 export const loadBodySearchChunk = () => import("./body-search-chunk.ts");
 
