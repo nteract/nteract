@@ -708,6 +708,17 @@ details.document-actions > div button {
   background: var(--background);
   padding: 1rem 1.5rem 3rem;
 }
+/* Give the continuation target the rest of the writing column, including
+   the bottom padding that would otherwise leave an unclickable strip. */
+.document:has(> article > .writing-continuation) {
+  padding-bottom: 0;
+}
+.document article:has(> .writing-continuation) {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - var(--page-header-height) - 1rem);
+  padding-bottom: 0;
+}
 /* Desktop comments dock against the Page's right edge. The Page stays centered
    while the right gutter fits the panel, then moves left, then narrows. Main
    and article padding separate prose from the panel by 3rem. Percentages
@@ -1007,7 +1018,9 @@ details.document-actions > div button {
 /* Blank click target below the last block (main.tsx). Its label shows only
    under keyboard focus. */
 .writing-continuation {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  flex: 1 0 7rem;
   width: 100%;
   min-height: 7rem;
   margin-top: 0.25rem;
@@ -1434,6 +1447,9 @@ span.unknown-node {
     padding: 1rem 1.2rem 3rem;
     box-shadow: none;
   }
+  .document article:has(> .writing-continuation) {
+    min-height: calc(100dvh - var(--page-header-height));
+  }
   .document-meta {
     font-size: 0.75rem;
   }
@@ -1523,6 +1539,10 @@ span.unknown-node {
     padding: 0;
     border: 0;
     box-shadow: none;
+  }
+  .document article:has(> .writing-continuation) {
+    display: block;
+    min-height: 0;
   }
   .document-print-title {
     position: static;

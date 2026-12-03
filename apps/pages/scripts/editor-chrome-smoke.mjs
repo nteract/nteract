@@ -1,7 +1,8 @@
 // Editor chrome against the local Wordgard fixture: the reload banner stays in
 // view while a Page scrolls, a person in the browser is labeled by name, a
-// final code block can be left from the keyboard, and task-list checkboxes sit
-// in the list indent. Real local OIDC; no public Pages mutations.
+// final code block can be left from the keyboard, blank space below the text
+// accepts a caret, and task-list checkboxes sit in the list indent.
+// Real local OIDC; no public Pages mutations.
 import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -108,6 +109,59 @@ const blockTypes = (page) =>
 
 try {
   a = await signIn();
+
+  stage = "blank space below the text continues writing";
+  const continuationId = await create(
+    a,
+    "Click below the text",
+    "## Board leadership\n\nTools to navigate",
+  );
+  await openPage(a, continuationId, "Tools to navigate");
+  const continuation = a.getByRole("button", { name: "Continue writing", exact: true });
+  for (const viewport of [
+    { width: 1600, height: 1200 },
+    { width: 390, height: 844 },
+  ]) {
+    await a.setViewportSize(viewport);
+    await a.evaluate(() => window.scrollTo(0, 0));
+    // Real coordinate clicks catch the old dead zone: clicking the button by
+    // locator would pass even when it covered only the first seven rem.
+    for (const distanceFromBottom of [180, 8]) {
+      const point = await content(a)
+        .first()
+        .evaluate((element, y) => {
+          const box = element.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y };
+        }, viewport.height - distanceFromBottom);
+      assert.equal(
+        await a.evaluate(
+          ({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".writing-continuation"),
+          point,
+        ),
+        true,
+        `blank space is clickable at ${viewport.width}px wide, ${distanceFromBottom}px from bottom`,
+      );
+      await a.mouse.click(point.x, point.y);
+      await expect(content(a).first()).toBeFocused();
+      assert.deepEqual(await blockTypes(a), ["Heading", "Paragraph", "Paragraph"]);
+      await expect(content(a).first().locator("p").last()).toBeEmpty();
+    }
+    await expect(continuation.locator(".writing-continuation-label")).toHaveCSS("opacity", "0");
+    await shot(a, `click-below-text-${viewport.width}`);
+  }
+  await a.keyboard.type("Writing from below the text.");
+  await expect(content(a).first().locator("p").last()).toHaveText("Writing from below the text.");
+  await expect
+    .poll(async () => markdownOf(await read(a, continuationId)))
+    .toBe("## Board leadership\n\nTools to navigate\n\nWriting from below the text.");
+  // Keyboard access still reaches the same continuation action.
+  await continuation.focus();
+  await expect(continuation.locator(".writing-continuation-label")).toHaveCSS("opacity", "1");
+  await continuation.press("Enter");
+  await expect(content(a).first()).toBeFocused();
+  await expect(content(a).first().locator("p").last()).toBeEmpty();
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("Blank space to the viewport bottom accepts a caret at desktop and phone widths");
 
   stage = "reload banner stays visible when scrolled";
   const longId = await create(
