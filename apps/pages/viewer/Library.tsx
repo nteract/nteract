@@ -49,7 +49,8 @@ import { ListingEmptyState } from "./EmptyStateArt.tsx";
 // answers for it. A deployment without body search shows nothing of it and
 // is never asked again in this tab for that account, nor is the chunk
 // loaded for it.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { StarterId } from "../shared/starter-pages.ts";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
   ArrowUpRight,
@@ -142,6 +143,7 @@ export type ListingParams = import("./listing-machine.ts").ListingParams;
 export type LibraryOpenOptions = { slug?: string | null; anchor?: string | null };
 export type LibraryViewChangeOptions = { replace?: boolean };
 export type LibraryListInfo = { id: string | undefined; folded: boolean };
+const StarterCards = lazy(() => import("./StarterCards.tsx"));
 export type LibraryProps = {
   tool: ToolCaller;
   principal?: string | null;
@@ -153,6 +155,7 @@ export type LibraryProps = {
   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
   onOpenProject: (projectId: string) => void;
+  onStarter?: (starter: StarterId) => void;
   onCreate: () => void;
   onCreateInProject?: (projectId: string) => void;
   onCreateProject?: () => void;
@@ -239,6 +242,7 @@ export function Library({
   onViewChange,
   onOpen,
   onOpenProject,
+  onStarter,
   onCreate,
   onCreateInProject,
   onCreateProject,
@@ -868,14 +872,29 @@ export function Library({
             </button>
           </p>
         )}
-        {empty && (
-          <ListingEmptyState
-            state={view.canLoadMore || view.refreshing ? null : illustration}
-            className="library-state"
-            captionClassName="library-empty"
-          >
-            {emptyMessage(params)}
-          </ListingEmptyState>
+        {empty &&
+        onStarter &&
+        !params.query &&
+        !params.access &&
+        !params.projectId &&
+        !normalizedQuery &&
+        !chosen.access &&
+        !chosen.projectId &&
+        !view.canLoadMore &&
+        !drafts?.length ? (
+          <Suspense fallback={null}>
+            <StarterCards onChoose={onStarter} disabled={creating} />
+          </Suspense>
+        ) : (
+          empty && (
+            <ListingEmptyState
+              state={view.canLoadMore || view.refreshing ? null : illustration}
+              className="library-state"
+              captionClassName="library-empty"
+            >
+              {emptyMessage(params)}
+            </ListingEmptyState>
+          )
         )}
         {visibleRows.length > 0 && (
           <section aria-labelledby={showTitlesHeading ? titlesHeadingId : undefined}>

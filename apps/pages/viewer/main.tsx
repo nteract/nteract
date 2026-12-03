@@ -86,7 +86,7 @@ import { ConnectedAgents } from "./ConnectedAgents.tsx";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { TrashView } from "./TrashView.tsx";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
-import { pageCreations } from "./page-create-machine.ts";
+import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
 import { ProjectsIndex } from "./IndexViews.tsx";
 import { InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
@@ -111,6 +111,7 @@ import { ProjectList } from "./project-list.ts";
 import { quotaNotice } from "./quota.ts";
 import { AppearanceControls } from "./AppearanceControls.tsx";
 import "./style.css";
+import "./starter-cards.css";
 import "./formatting-toolbar.css";
 import "./card-image.css";
 import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
@@ -1579,7 +1580,7 @@ function App() {
    * `{ parent_id }`), then open it. A cancellable draft like create(): a
    * navigation or account change before create_page writes nothing, and one
    * during it leaves the new Page closed (page-create-machine.ts). */
-  async function createIn(placement: { project_id?: string; parent_id?: string }) {
+  async function createIn(placement: PagePlacement) {
     const principal = authentication.current?.identity?.principal;
     if (creations.pending || host.current?.authRequired || !principal) return;
     setCreating(true);
@@ -1594,7 +1595,7 @@ function App() {
         call: tool,
         current,
         // A new Page names itself first, like create()'s draft.
-        open: (pageId) => open(pageId, { nameIt: true }),
+        open: (pageId) => open(pageId, { nameIt: !placement.starter }),
         refresh: () => {
           // The account's own views may gain the new Page.
           listingCache.forgetOwnedViews();
@@ -3093,6 +3094,11 @@ function App() {
               }}
               onOpenProject={(id) => openProject(id)}
               onCreate={create}
+              onStarter={
+                authentication.current?.canWrite && projectsReady && !projects.length
+                  ? (starter) => void createIn({ starter })
+                  : undefined
+              }
               onCreateInProject={(projectId) => void createIn({ project_id: projectId })}
               onCreateProject={() => setContainerDialog({ kind: "create" })}
               onTrash={showTrash}

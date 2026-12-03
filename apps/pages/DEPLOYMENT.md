@@ -1822,6 +1822,21 @@ bundled drawing, as does the viewer when a custom image fails to load.
 Each view fits the illustration inside 176 × 112 CSS pixels, smaller in
 the comments panel. The viewer supplies the accessible text.
 
+## First-visit starter Pages
+
+An empty library offers Focus Page, Design Doc and Dashboard. Selecting one
+creates a private Page in the signed-in account. Dashboard includes a copy of
+a four-week fictional cohort dataset in the new Page’s asset storage. Its chart
+and table both follow the Page’s named source.
+
+Set the Wrangler variable `PAGES_STARTERS` to a comma-separated list to choose
+and order the cards, for example `dashboard,focus`. The default is
+`focus,design,dashboard`. An empty string disables the picker. Dashboard
+requires the `PAGES_ASSETS` bucket binding. To supply your own opening
+content, set `PAGES_STARTER_FOCUS_MARKDOWN`, `PAGES_STARTER_DESIGN_MARKDOWN`
+or `PAGES_STARTER_DASHBOARD_MARKDOWN`. A new Dashboard appends the chart and
+table after that Markdown. Changes apply to future copies.
+
 ## Copying a Project to a new target
 
 Deployment never copies data. When a new target needs a Project from an older
