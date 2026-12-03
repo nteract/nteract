@@ -502,7 +502,7 @@ button.anchor-chip:hover {
   border: 0;
   border-top: 1px solid var(--border);
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--shadow-sheet);
   padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
 }
 .comments .comment-kept-draft {

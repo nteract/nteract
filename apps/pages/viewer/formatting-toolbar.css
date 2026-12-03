@@ -107,7 +107,7 @@
   padding-bottom: max(4px, calc(var(--safe-area-bottom) - var(--vv-keyboard, 0px)));
   border-top: 1px solid var(--border);
   background: var(--background);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-sheet);
 }
 .mobile-bar-button {
   position: relative;
@@ -173,7 +173,7 @@
   overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-popover);

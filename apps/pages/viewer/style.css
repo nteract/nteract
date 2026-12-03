@@ -496,7 +496,7 @@ a.subtle-button:hover {
   overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-popover);
@@ -552,7 +552,7 @@ details.document-actions > div {
   background: var(--popover);
   color: var(--popover-foreground);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
 }
 .appearance-controls {
@@ -897,12 +897,12 @@ details.document-actions > div button {
   max-width: calc(100vw - 2rem);
   /* Keep the normal row's box size so placement cannot toggle on resize. */
   padding: 0.1rem 0;
-  background: var(--background);
-  border-radius: 0.7rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border-radius: var(--radius-md);
   box-shadow:
     inset 0 0 0 1px var(--border),
-    0 4px 24px #00000014,
-    0 1px 3px #0000000a;
+    var(--shadow-popover);
 }
 .toolbar-host:has(.is-floating) {
   border-bottom-color: transparent;
@@ -1469,7 +1469,7 @@ span.unknown-node {
     border: 0;
     border-top: 1px solid var(--border);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    box-shadow: var(--shadow-modal);
+    box-shadow: var(--shadow-sheet);
     padding-bottom: env(safe-area-inset-bottom);
   }
   .comments-heading {
@@ -3629,7 +3629,7 @@ a.library-matching-project-link:hover {
   overscroll-behavior: contain;
   padding: 0.3rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-popover);

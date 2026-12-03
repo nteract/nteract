@@ -672,10 +672,10 @@ main {
   max-width: 320px;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--card, var(--background));
-  color: var(--card-foreground, var(--foreground));
-  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--popover, var(--card, var(--background)));
+  color: var(--popover-foreground, var(--card-foreground, var(--foreground)));
+  box-shadow: var(--shadow-popover, 0 4px 16px rgb(0 0 0 / 12%));
   font: 12px/1.4 var(--output-ui-font, system-ui, sans-serif);
   pointer-events: none;
   white-space: pre-line;

@@ -198,11 +198,17 @@ test("the iOS caret fallback is gated to iOS and leaves collaborator carets alon
 
 test("viewer stylesheets use canonical shadcn tokens instead of retired legacy aliases", async () => {
   const dir = new URL(".", import.meta.url);
-  const files = (await readdir(dir)).filter((name) => name.endsWith(".css")).sort();
+  const files = (await readdir(dir))
+    .filter((name) => name.endsWith(".css") || name === "card-shell.ts")
+    .sort();
   assert.ok(files.includes("style.css"));
-  const retired = /--(?:surface|canvas|paper|line|accent-soft|focus)\b/;
+  assert.ok(files.includes("card-shell.ts"));
+  const retired = /--(?:surface|canvas|paper|line|accent-soft|focus)(?![\w-])/;
   for (const name of files) {
-    const css = (await readFile(new URL(name, dir), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+    const css = (await readFile(new URL(name, dir), "utf8")).replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+      "",
+    );
     assert.doesNotMatch(css, retired, `${name} must use canonical notebook-tokens.css names`);
   }
 });
