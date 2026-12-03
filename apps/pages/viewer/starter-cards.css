@@ -44,9 +44,7 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background:
-    linear-gradient(225deg, transparent 14px, var(--mark) 15px) top right / 21px 21px no-repeat,
-    linear-gradient(225deg, transparent 14px, var(--paper) 15px);
+  background: var(--paper);
   transform: rotate(var(--tilt));
 }
 .starter-design {
