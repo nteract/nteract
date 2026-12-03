@@ -28,11 +28,20 @@ for (const [key, value] of Object.entries({
   document: dom.window.document,
   navigator: dom.window.navigator,
   HTMLElement: dom.window.HTMLElement,
+  HTMLDialogElement: dom.window.HTMLDialogElement,
   location: dom.window.location,
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+if (!dom.window.HTMLDialogElement.prototype.showModal) {
+  dom.window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  dom.window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
 }
 after(() => {
   dom.window.close();
@@ -164,5 +173,58 @@ test("a permanent deletion from Trash moves this browser's copy to the recovery 
   const archived = A.load(decodeSnapshot(record.snapshot));
   assert.equal(archived.title, "Trashed plans");
   assert.match(JSON.stringify(archived), /Only this browser still holds this sentence\./);
+  await act(() => root.unmount());
+});
+
+test("permanent deletion confirmation opens as a modal dialog and closes cleanly on Cancel", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const pageId = crypto.randomUUID();
+  const trashed = [{ page_id: pageId, title: "Keep me", trashed_at: new Date().toISOString() }];
+  const calls = [];
+  const tool = async (name, args = {}) => {
+    calls.push([name, args.action]);
+    if (name === "list_pages") return { pages: trashed, next_cursor: null };
+    if (name === "purge_page" && args.action === "preview")
+      return {
+        page_id: pageId,
+        title: "Keep me",
+        preview_token: "preview",
+        comment_count: 2,
+        collaborators: [],
+        invitations: [],
+      };
+    throw Error(`unexpected ${name}:${args.action}`);
+  };
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  await act(() =>
+    root.render(
+      createElement(TrashView, {
+        tool,
+        principal: identity.principal,
+        identity,
+        onOpen: () => {},
+        onRestored: () => {},
+        onPurged: () => {},
+        onBack: () => {},
+      }),
+    ),
+  );
+  await settle();
+  const trigger = button(host, "Delete permanently");
+  await click(trigger);
+  await settle();
+  const dialog = host.querySelector('dialog.purge-confirmation[role="alertdialog"]');
+  assert.ok(dialog, "renders as a native modal alertdialog");
+  assert.equal(dialog.open, true);
+  assert.match(dialog.textContent, /2 comments will be deleted\./);
+  await click(button(host, "Cancel", dialog));
+  await settle();
+  assert.equal(host.querySelector("dialog.purge-confirmation"), null, "Cancel closes the modal");
+  assert.deepEqual(
+    calls.filter(([name]) => name === "purge_page"),
+    [["purge_page", "preview"]],
+  );
   await act(() => root.unmount());
 });

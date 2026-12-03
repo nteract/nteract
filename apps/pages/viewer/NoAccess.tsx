@@ -24,9 +24,11 @@ export function NoAccess({ kind, accountName, onHome }: NoAccessProps) {
           {NO_ACCESS_HEADING}
         </h1>
         <p id={message}>{noAccessMessage(kind, accountName)}</p>
-        <a className="primary" href="/" onClick={onHome}>
-          Go to your Pages
-        </a>
+        <div className="notice-actions">
+          <a className="primary" href="/" onClick={onHome}>
+            Go to your Pages
+          </a>
+        </div>
       </div>
     </main>
   );

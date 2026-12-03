@@ -14,6 +14,7 @@ export type ContainerDialogProps = {
   id: string;
   title: string;
   className?: string;
+  role?: "dialog" | "alertdialog";
   dispatch: (event: { type: "close" }) => void;
   busy?: boolean;
   returnFocus?: () => HTMLElement | null | undefined;
@@ -70,6 +71,7 @@ export function ContainerDialog({
   id,
   title,
   className = "",
+  role,
   dispatch,
   busy = false,
   returnFocus,
@@ -96,7 +98,8 @@ export function ContainerDialog({
   return (
     <dialog
       ref={dialog}
-      className={`page-picker container-dialog ${className}`}
+      role={role}
+      className={`page-picker container-dialog ${className}`.trim()}
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();

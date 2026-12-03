@@ -2,7 +2,7 @@
    Scope every rule to this host; notebook hosts own their own appearance. */
 .page-sharing-popover .sharing-panel {
   --sharing-line: var(--line, #e8e8e8);
-  --sharing-muted: var(--muted, #737373);
+  --sharing-muted: var(--muted-foreground, #737373);
   --sharing-surface: var(--surface, #fff);
   font:
     14px/1.45 ui-sans-serif,
@@ -187,14 +187,14 @@
   grid-column: 1 / -1;
 }
 .page-sharing-popover .sharing-panel :is([role="alert"], [data-kind="error"]) {
-  color: #a1261c;
-  background: #fff5f3;
+  color: var(--destructive);
+  background: var(--error-soft);
 }
 .page-sharing-popover .sharing-panel [data-tone="success"] {
-  color: #22734a;
+  color: var(--success);
 }
 .page-sharing-popover .sharing-panel [data-tone="pending"] {
-  color: #936116;
+  color: var(--warning);
 }
 @media (max-width: 520px) {
   .page-sharing-popover .sharing-panel [data-sharing-copy-full] {

@@ -33,7 +33,7 @@
 .build-update[data-tone="warning"] {
   --notice: #f59e0b;
   --notice-ink: #451a03;
-  --notice-icon: #d97706;
+  --notice-icon: var(--warning, #b45309);
 }
 :root.dark .build-update {
   --notice-ink: #e0f2fe;
@@ -41,7 +41,7 @@
 }
 :root.dark .build-update[data-tone="warning"] {
   --notice-ink: #fef3c7;
-  --notice-icon: #fcd34d;
+  --notice-icon: var(--warning, #fbbf24);
 }
 .build-update-icon {
   display: flex;

@@ -2682,8 +2682,14 @@ function App() {
                 {!!session.trash && (
                   <div className="access-notice trash-notice" role="status">
                     <p>This Page is in Trash. It is read-only and hidden from collaborators.</p>
-                    {session.canRestore && <button onClick={restoreCurrent}>Restore</button>}
-                    <button onClick={showTrash}>Open Trash</button>
+                    {session.canRestore && (
+                      <button type="button" className="primary" onClick={restoreCurrent}>
+                        Restore
+                      </button>
+                    )}
+                    <button type="button" onClick={showTrash}>
+                      Open Trash
+                    </button>
                   </div>
                 )}
                 {/* Edits the host refuses can only wait in this browser's checkpoint;

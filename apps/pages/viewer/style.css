@@ -17,9 +17,12 @@
   --line: var(--border);
   --accent-soft: var(--accent);
   --focus: var(--ring);
-  --warning: #947022;
-  --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
-  --error-soft: color-mix(in srgb, var(--destructive) 10%, var(--surface));
+  --warning: #b45309;
+  --warning-soft: color-mix(in oklab, var(--warning) 9%, var(--surface));
+  --warning-border: color-mix(in oklab, var(--warning) 28%, var(--border));
+  --error-soft: color-mix(in oklab, var(--destructive) 10%, var(--surface));
+  --danger-action: var(--destructive);
+  --danger-action-foreground: #ffffff;
   --success: #22734a;
   --page-header-height: 64px;
   /* Highlight palette (marks.json). In light mode a highlight is a tint over
@@ -29,8 +32,8 @@
   --highlight-blue: #4b9cf5;
   --highlight-pink: #f0609e;
   --highlight-strength: 38%;
-  /* Comment anchors: an orange tint and underline. Their own hue, so they
-     read apart from yellow highlights, and never the olive of --warning. */
+  /* Comment anchors: an orange tint and underline that read apart from yellow
+     highlights and warning accents. */
   --comment-anchor: #ffa156;
   --comment-anchor-line: #e16c10;
   --comment-anchor-fill: 20%;
@@ -40,7 +43,8 @@
   --selection-foreground: var(--foreground);
 }
 :root.dark {
-  --warning: #dec179;
+  --warning: #fbbf24;
+  --danger-action: #dc2626;
   --success: #8bcba9;
   --comment-anchor: #fb9d59;
   --comment-anchor-line: #f99549;
@@ -1041,6 +1045,11 @@ dialog::backdrop {
   box-shadow: 0 24px 100px #00000024;
   background: var(--surface);
 }
+:root.dark .page-picker {
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.65),
+    0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent);
+}
 .picker-heading {
   display: flex;
   align-items: center;
@@ -1185,7 +1194,7 @@ dialog::backdrop {
   padding-bottom: 1rem;
 }
 .composer-context {
-  border-left: 2px solid var(--warning);
+  border-left: 2px solid var(--comment-anchor-line);
   padding: 0.35rem 0.65rem;
   color: var(--muted-foreground);
   font-size: 0.8rem;
@@ -1216,7 +1225,7 @@ dialog::backdrop {
 .quote {
   display: block;
   width: 100%;
-  border-left: 2px solid var(--warning);
+  border-left: 2px solid var(--comment-anchor-line);
   text-align: left;
   border-radius: 0;
   padding: 0.3rem 0.6rem;
@@ -1225,7 +1234,7 @@ dialog::backdrop {
   margin-bottom: 0.8rem;
   font-size: 0.8rem;
   color: var(--foreground);
-  background: var(--warning-soft);
+  background: color-mix(in oklab, var(--comment-anchor) 12%, var(--surface));
 }
 .thread-actions {
   display: flex;
@@ -1259,6 +1268,22 @@ dialog::backdrop {
   white-space: pre-wrap;
   font-size: 0.875rem;
   line-height: 1.5;
+}
+.error button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid color-mix(in oklab, var(--destructive) 35%, var(--border));
+  border-radius: 0.45rem;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.error button:hover:not(:disabled) {
+  background: var(--accent);
 }
 .app > .error {
   margin: 1rem 1.5rem;
@@ -1315,8 +1340,12 @@ dialog::backdrop {
 /* The passage an open inline composer is commenting on. Focus sits in the
    popover, so this stands in for the selection it replaced. */
 .comment-draft-passage {
-  background: color-mix(in srgb, var(--warning) 28%, transparent);
-  border-bottom: 2px solid var(--warning);
+  background: color-mix(
+    in oklab,
+    var(--comment-anchor) calc(var(--comment-anchor-fill) * 1.4),
+    transparent
+  );
+  border-bottom: 2px solid var(--comment-anchor-line);
 }
 /* A thread the inline composer just created pulses once, then rests. */
 .comment-passage-created {
@@ -1324,7 +1353,11 @@ dialog::backdrop {
 }
 @keyframes comment-created {
   from {
-    background: color-mix(in srgb, var(--warning) 48%, transparent);
+    background: color-mix(
+      in oklab,
+      var(--comment-anchor) calc(var(--comment-anchor-fill) * 2.4),
+      transparent
+    );
   }
 }
 /* Images and charts carry discussions in the corner control. The node still
@@ -1607,8 +1640,8 @@ span.unknown-node {
   font-size: 0.8rem;
 }
 .thread.thread-active {
-  border-color: var(--warning);
-  box-shadow: 0 0 0 2px var(--warning-soft);
+  border-color: var(--comment-anchor-line);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--comment-anchor) 20%, transparent);
 }
 .comments-empty {
   font-size: 0.85rem;
@@ -1776,8 +1809,10 @@ span.unknown-node {
   border-radius: 12px;
   box-shadow: 0 8px 32px #0002;
 }
-.page-sharing-popover .sharing-panel {
-  --sharing-muted: var(--muted-foreground);
+:root.dark .page-sharing-popover {
+  box-shadow:
+    0 16px 48px rgba(0, 0, 0, 0.55),
+    0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 .page-sharing-popover [data-sharing-invite] button[type="submit"]:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 14%, var(--surface));
@@ -1787,16 +1822,6 @@ span.unknown-node {
 }
 .page-sharing-popover [data-sharing-invite] button[type="submit"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 22%, var(--surface));
-}
-.page-sharing-popover .sharing-panel :is([role="alert"], [data-kind="error"]) {
-  color: var(--destructive);
-  background: var(--error-soft);
-}
-.page-sharing-popover .sharing-panel [data-tone="success"] {
-  color: var(--success);
-}
-.page-sharing-popover .sharing-panel [data-tone="pending"] {
-  color: var(--warning);
 }
 /* The panel takes focus on open so Tab starts inside it; that is not a
    keyboard focus target worth ringing. */
@@ -1871,6 +1896,7 @@ span.unknown-node {
   gap: 6px;
   margin: 0;
   padding: 8px 10px;
+  border: 1px solid var(--warning-border);
   border-radius: 7px;
   background: var(--warning-soft);
   color: inherit;
@@ -1885,6 +1911,11 @@ span.unknown-node {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+}
+.page-domain-sharing-actions .subtle-button {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--foreground);
 }
 .member-picker {
   display: grid;
@@ -1999,38 +2030,84 @@ span.unknown-node {
 
 .access-notice {
   margin: 12px 0 24px;
-  padding: 12px;
+  padding: 0.9rem 1.05rem;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.access-notice.schema-notice {
   background: var(--warning-soft);
-  border: 1px solid var(--warning);
-  border-radius: 8px;
+  border-color: var(--warning-border);
 }
 .access-notice p {
-  margin: 0 0 8px;
+  margin: 0 0 0.65rem;
+}
+.access-notice p:last-child {
+  margin-bottom: 0;
 }
 .access-notice button {
-  margin: 0 8px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0.5rem 0 0;
+  min-height: 36px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  vertical-align: middle;
 }
-/* A Page the host refused or deleted: the notice stands in for the Page. */
-.retired-notice {
-  padding: 1.25rem 1.5rem;
+.access-notice button:not(.primary):not(.danger-action) {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--foreground);
 }
-.retired-notice h1 {
-  margin: 0 0 0.75rem;
-  font-size: 1.5rem;
+.access-notice button:not(.primary):not(.danger-action):hover:not(:disabled) {
+  background: var(--accent);
+}
+.access-notice button.danger:not(.primary):not(.danger-action) {
+  color: var(--destructive);
+  border-color: color-mix(in oklab, var(--destructive) 35%, var(--border));
+}
+.access-notice button.danger:not(.primary):not(.danger-action):hover:not(:disabled) {
+  background: var(--error-soft);
+}
+/* Full-page states (NoAccess, RetiredPage, UnopenedPage): a neutral card stands in for the Page. */
+.welcome .access-notice {
+  padding: 1.5rem 1.75rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  font-size: 0.9375rem;
+}
+.welcome .access-notice h1 {
+  margin: 0 0 0.65rem;
+  font-size: 1.4rem;
+  letter-spacing: -0.02em;
 }
 /* No access: the heading takes focus on arrival only to be announced; it is
    not a control, so it draws no focus ring. */
 .no-access h1:focus {
   outline: none;
 }
-.no-access .access-notice p {
-  margin-bottom: 1rem;
+.welcome .access-notice p {
+  margin: 0 0 0.85rem;
+  color: var(--muted-foreground);
 }
-.retired-notice button {
-  display: inline-flex;
+.welcome .access-notice p.error {
+  color: var(--destructive);
+}
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.375rem;
-  vertical-align: middle;
+  gap: 0.5rem;
+  margin-top: 1.1rem;
+}
+.notice-actions button,
+.notice-actions a.primary {
+  margin: 0;
 }
 
 /* Trash reuses library rows; a permanent-deletion review spans the row. */
@@ -2097,12 +2174,7 @@ span.unknown-node {
   gap: 0.25rem;
 }
 .purge-confirmation {
-  flex-basis: 100%;
-  margin: 0 0 0.75rem;
-}
-.purge-confirmation ul {
-  margin: 0 0 8px;
-  padding-left: 1.25rem;
+  width: min(460px, calc(100vw - 2rem));
 }
 .picker-trash {
   margin: 0.5rem 1.2rem 1rem;
@@ -2969,7 +3041,7 @@ html:has(main.workspace.document) {
   --chart-5: #327a36;
   --chart-6: #be2f55;
   --group-shared: #1d68a8;
-  --group-device: #806020;
+  --group-device: #915608;
 }
 :root.dark {
   --chart-1: #a3abff;
@@ -2979,7 +3051,7 @@ html:has(main.workspace.document) {
   --chart-5: #93d597;
   --chart-6: #ff94b1;
   --group-shared: #82c3f3;
-  --group-device: #dec179;
+  --group-device: #f0be67;
 }
 .library-workspace-bar {
   display: flex;
@@ -4046,9 +4118,10 @@ a.library-matching-project-link:hover {
   align-items: center;
   min-height: 24px;
   padding: 0 0.5rem;
+  border: 1px solid var(--border);
   border-radius: 1rem;
-  background: var(--warning-soft);
-  color: var(--foreground);
+  background: var(--muted);
+  color: var(--muted-foreground);
   font-size: 0.75rem;
   white-space: nowrap;
 }
@@ -4335,6 +4408,44 @@ a.library-matching-project-link:hover {
 .container-form > p {
   margin: 0;
 }
+.dialog-lead {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.dialog-lead strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.dialog-impact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.dialog-impact-list li {
+  position: relative;
+  padding-left: 0.85rem;
+}
+.dialog-impact-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.52em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.65;
+}
 .container-note {
   font-size: 0.8rem;
 }
@@ -4342,9 +4453,14 @@ a.library-matching-project-link:hover {
   display: flex;
   justify-content: flex-end;
   gap: 0.6rem;
+  margin-top: 0.25rem;
 }
 .container-actions button {
   min-height: 40px;
+}
+.container-actions .subtle-button {
+  border-color: var(--border);
+  color: var(--foreground);
 }
 @media (max-width: 640px) {
   .container-actions button {
@@ -4401,11 +4517,11 @@ a.library-matching-project-link:hover {
   margin: 0;
 }
 .primary.danger-action {
-  background: var(--destructive);
-  color: #fff;
+  background: var(--danger-action);
+  color: var(--danger-action-foreground);
 }
 .primary.danger-action:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--destructive) 85%, var(--surface));
+  background: color-mix(in oklab, var(--danger-action) 88%, var(--foreground));
 }
 .picker-section-heading {
   display: flex;

@@ -112,6 +112,7 @@ export function DeleteProjectDialog({
       id="delete-project-dialog-title"
       title={`Delete “${shownTitle}”`}
       className="delete-project-dialog"
+      role="alertdialog"
       dispatch={dispatch}
       busy={busy}
       returnFocus={returnFocus}
@@ -164,11 +165,11 @@ export function DeleteProjectDialog({
         )}
         {(state.name === "ready" || state.name === "deleting") && (
           <>
-            <p>
+            <p className="dialog-lead">
               <strong>Delete “{shownTitle}” permanently?</strong> Its content document, comments,
               and sharing will be removed. This cannot be undone.
             </p>
-            <ul>
+            <ul className="dialog-impact-list">
               {purgeSummary(state.preview).map((line) => (
                 <li key={line}>{line}</li>
               ))}
@@ -189,7 +190,7 @@ export function DeleteProjectDialog({
               </button>
               <button
                 type="button"
-                className="subtle-button danger"
+                className="primary danger-action"
                 disabled={busy}
                 onClick={() => dispatch({ type: "confirm", nonce: crypto.randomUUID() })}
               >
