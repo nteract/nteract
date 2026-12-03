@@ -1629,24 +1629,35 @@ div.pages-equation .pages-equation-rendered {
 wg-content sup[data-footnote-id] {
   cursor: pointer;
   color: var(--primary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.2rem;
-  min-height: 1.5rem;
+  position: relative;
+  display: inline-block;
   font-size: 0;
-  vertical-align: super;
+  line-height: 0.8rem;
+  vertical-align: 0.35rem;
 }
 wg-content sup[data-footnote-id]::after {
   content: "*";
-  font-size: 0.75rem;
-  padding-inline: 0.12em;
+  position: relative;
+
+  font-size: 0.72rem;
+  margin-inline: 0.08em;
   text-decoration: underline;
+}
+@media (pointer: coarse) {
+  wg-content sup[data-footnote-id]::before {
+    content: "";
+    position: absolute;
+    inset: -0.35rem -0.38rem;
+  }
 }
 .page-footnotes {
   margin-block: 2rem;
   border-top: 1px solid var(--border);
   padding-top: 1rem;
+}
+.page-footnotes h2 {
+  font-size: 1rem;
+  color: var(--muted-foreground);
 }
 .page-footnotes ol {
   list-style: decimal;
@@ -1662,7 +1673,10 @@ wg-content sup[data-footnote-id]::after {
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: 0.85rem 1rem;
+  padding: 0.75rem 2.8rem 0.75rem 0.875rem;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-popover);
   width: min(22rem, calc(100vw - 1rem));
   max-height: 70vh;
   overflow: auto;
@@ -1671,12 +1685,23 @@ wg-content sup[data-footnote-id]::after {
   background: var(--popover);
   color: var(--popover-foreground);
 }
-.page-footnote-popup footer {
-  margin-top: 0.6rem;
-  display: flex;
-  gap: 1rem;
-}
-.page-footnote-popup button {
-  min-height: 2.75rem;
+.page-footnote-popup .footnote-close {
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  color: var(--muted-foreground);
   cursor: pointer;
+}
+.page-footnote-popup .footnote-delete {
+  display: block;
+  margin-top: 0.5rem;
+  padding-inline: 0;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.page-footnote-popup .footnote-close:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -5px;
 }

@@ -41,6 +41,17 @@ function Body({ doc, id }: { doc: PageDoc; id: string }) {
   );
 }
 
+function removeReference(marker: HTMLElement) {
+  const editor = editorFor(marker.closest("wg-content"));
+  if (!editor?.editable || !marker.isConnected) return;
+  const found = editor.nodeFromDOM(marker);
+  if (found?.node.type !== FootnoteRef || found.node.tag.param !== marker.dataset.footnoteId)
+    return;
+  const from = found.pos;
+  editor.dispatch({ changes: { from, to: from + 1, insert: [] }, userEvent: "delete.selection" });
+  editor.focus();
+}
+
 export function PageFootnotes({
   article,
   doc,
@@ -51,45 +62,96 @@ export function PageFootnotes({
   editable: boolean;
 }) {
   const ids = useMemo(() => referencedFootnotes(doc), [doc]);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState<{ marker: HTMLElement; pinned: boolean } | null>(null);
+  const anchor = open?.marker;
+  const id = anchor?.dataset.footnoteId;
+  const visible = !!(anchor?.isConnected && id && ids.includes(id));
+  const notes = useRef<HTMLElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = article.current;
     if (!root) return;
+    let timer: number;
+    const markerAt = (target: EventTarget | null) =>
+      target instanceof Element
+        ? target.closest<HTMLElement>("wg-content sup[data-footnote-id]")
+        : null;
+    function hover(event: PointerEvent) {
+      if (event.pointerType !== "mouse" || event.buttons) return;
+      const marker = markerAt(event.target);
+      const inside = event.target instanceof Node && popup.current?.contains(event.target);
+      if (!marker && !inside) return;
+      window.clearTimeout(timer);
+      if (event.type === "pointerover" && marker)
+        timer = window.setTimeout(() => {
+          if (marker.isConnected)
+            setOpen((current) => (current?.pinned ? current : { marker, pinned: false }));
+        }, 180);
+      if (event.type === "pointerout")
+        timer = window.setTimeout(
+          () => setOpen((current) => (current?.pinned ? current : null)),
+          240,
+        );
+    }
     function activate(event: Event) {
       const marker = (event.target as Element)?.closest<HTMLElement>(
         "wg-content sup[data-footnote-id]",
       );
+      if (
+        marker &&
+        editable &&
+        event instanceof KeyboardEvent &&
+        ["Delete", "Backspace"].includes(event.key)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(null);
+        removeReference(marker);
+        return;
+      }
       if (!marker || (event instanceof KeyboardEvent && !["Enter", " "].includes(event.key)))
         return;
       event.preventDefault();
+      if (event instanceof KeyboardEvent) event.stopPropagation();
       const editor = editorFor(marker.closest("wg-content"));
       if (editor?.editable) {
         const found = editor.nodeFromDOM(marker);
         if (found?.node.type === FootnoteRef)
           editor.dispatch({ selection: GardSelection.node(found.pos, found.node) });
       }
-      setAnchor(marker);
+      window.clearTimeout(timer);
+      setOpen({ marker, pinned: true });
     }
+    root.addEventListener("pointerover", hover);
+    root.addEventListener("pointerout", hover);
     root.addEventListener("click", activate);
-    root.addEventListener("keydown", activate);
+    root.addEventListener("keydown", activate, true);
     return () => {
+      window.clearTimeout(timer);
+      root.removeEventListener("pointerover", hover);
+      root.removeEventListener("pointerout", hover);
       root.removeEventListener("click", activate);
-      root.removeEventListener("keydown", activate);
+      root.removeEventListener("keydown", activate, true);
     };
-  }, [article]);
+  }, [article, editable]);
   useEffect(() => {
     const el = popup.current;
-    if (!anchor || !el) return;
+    if (!visible || !anchor || !el) {
+      if (anchor) setOpen(null);
+      return;
+    }
     el.showPopover();
     const place = () => {
       if (!anchor.isConnected) {
-        setAnchor(null);
+        setOpen(null);
         return;
       }
       const viewport = window.visualViewport;
       const left = viewport?.offsetLeft ?? 0,
         top = viewport?.offsetTop ?? 0;
+      const column = notes.current?.getBoundingClientRect();
+      const narrow = window.matchMedia("(max-width: 600px)").matches && column;
+      el.style.width = narrow ? column.width + "px" : "";
       const point = commentPopoverPosition({
         anchor: anchor.getBoundingClientRect(),
         width: el.offsetWidth,
@@ -101,10 +163,10 @@ export function PageFootnotes({
           bottom: top + (viewport?.height ?? innerHeight),
         },
         margin: 8,
-        gap: 4,
+        gap: 10,
       });
       if (point) {
-        el.style.left = point.left + "px";
+        el.style.left = (narrow ? column.left : point.left) + "px";
         el.style.top = point.top + "px";
       }
     };
@@ -114,35 +176,34 @@ export function PageFootnotes({
     window.visualViewport?.addEventListener("resize", place);
     window.visualViewport?.addEventListener("scroll", place);
     place();
-    el.querySelector("button")?.focus({ preventScroll: true });
-    function toggle(event: Event) {
-      if ((event as ToggleEvent).newState === "closed") setAnchor(null);
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !el?.matches(":popover-open")) return;
+      event.preventDefault();
+      setOpen(null);
+      if (open?.pinned && anchor?.isConnected) {
+        el.hidePopover();
+        anchor.focus({ preventScroll: true });
+      }
     }
-    el.addEventListener("toggle", toggle);
+    document.addEventListener("keydown", escape, true);
+    if (open?.pinned) el.querySelector("button")?.focus({ preventScroll: true });
+    function toggle(event: Event) {
+      if ((event as ToggleEvent).newState === "closed") setOpen(null);
+    }
+    el.addEventListener("beforetoggle", toggle);
     return () => {
-      el.removeEventListener("toggle", toggle);
+      el.removeEventListener("beforetoggle", toggle);
+      document.removeEventListener("keydown", escape, true);
       resize.disconnect();
       window.removeEventListener("scroll", place, true);
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
       el.hidePopover();
     };
-  }, [anchor]);
+  }, [anchor, visible, open?.pinned]);
   if (!ids.length) return null;
-  const id = anchor?.dataset.footnoteId;
-  function removeReference() {
-    if (!editable || !anchor) return;
-    const editor = editorFor(anchor.closest("wg-content"));
-    if (!editor?.editable || !anchor.isConnected) return;
-    const found = editor.nodeFromDOM(anchor);
-    if (found?.node.type !== FootnoteRef || found.node.tag.param !== id) return;
-    const from = found.pos;
-    editor.dispatch({ changes: { from, to: from + 1, insert: [] }, userEvent: "delete.selection" });
-    setAnchor(null);
-    editor.focus();
-  }
   return (
-    <section className="page-footnotes" aria-label="Footnotes">
+    <section ref={notes} className="page-footnotes" aria-label="Footnotes">
       <style>
         {ids
           .map(
@@ -162,12 +223,13 @@ export function PageFootnotes({
           </li>
         ))}
       </ol>
-      {anchor?.isConnected && id && ids.includes(id) && (
+      {visible && id && (
         <div
           onKeyDown={(event) => {
-            if (editable && (event.key === "Backspace" || event.key === "Delete")) {
+            if (editable && open?.pinned && (event.key === "Backspace" || event.key === "Delete")) {
               event.preventDefault();
-              removeReference();
+              setOpen(null);
+              if (anchor) removeReference(anchor);
             }
           }}
           ref={popup}
@@ -177,22 +239,30 @@ export function PageFootnotes({
           className="page-footnote-popup"
         >
           <Body doc={doc} id={id} />
-          <footer>
+
+          <button
+            type="button"
+            className="footnote-close"
+            aria-label="Close"
+            onClick={() => {
+              setOpen(null);
+              returnFocus(anchor);
+            }}
+          >
+            ×
+          </button>
+          {editable && open?.pinned && (
             <button
+              className="footnote-delete"
               type="button"
               onClick={() => {
-                setAnchor(null);
-                returnFocus(anchor);
+                setOpen(null);
+                if (anchor) removeReference(anchor);
               }}
             >
-              Close
+              Delete reference
             </button>
-            {editable && (
-              <button type="button" onClick={removeReference}>
-                Delete reference
-              </button>
-            )}
-          </footer>
+          )}
         </div>
       )}
     </section>

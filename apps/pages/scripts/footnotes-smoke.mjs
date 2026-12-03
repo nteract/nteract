@@ -27,7 +27,7 @@ try {
     nonce: crypto.randomUUID(),
     title: "Timing notes",
     markdown:
-      "# Results\n\nThe warm cache reopened in under a second.[^timing]\n\n[^timing]: Initial timing method.",
+      "# Results\n\nThe warm cache reopened in under a second.[^timing] The next run was faster.\n\n[^timing]: Initial timing method.",
   });
   const read = await call("read_page", { page_id });
   const id = read.footnotes[0].note_id;
@@ -50,6 +50,15 @@ try {
   await expect
     .poll(() => marker.evaluate((el) => getComputedStyle(el, "::after").content))
     .toBe('"1"');
+  await marker.hover();
+  await expect(popup).toBeVisible();
+  await popup.getByRole("link").hover();
+  await page.waitForTimeout(350);
+  await expect(popup).toBeVisible();
+  await expect(popup.getByRole("button", { name: "Delete reference" })).toHaveCount(0);
+  await page.screenshot({ path: output + "/hover.png" });
+  await page.mouse.move(1, 1);
+  await expect(popup).toBeHidden();
   await marker.click();
   await expect(popup.getByRole("link", { name: "timing method" })).toHaveAttribute(
     "href",
@@ -70,6 +79,8 @@ try {
   await marker.focus();
   await page.keyboard.press("Enter");
   await expect(popup).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(popup).toBeHidden();
   await page.keyboard.press("Delete");
   await expect(marker).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
@@ -94,7 +105,28 @@ try {
   const readOnly = reader.getByRole("dialog", { name: "Footnote 1" });
   await expect(readOnly.getByRole("link", { name: "timing method" })).toBeVisible();
   await expect(readOnly.getByRole("button", { name: "Delete reference" })).toHaveCount(0);
+  const card = await readOnly.boundingBox();
+  const sentence = reader.locator("wg-content p").filter({ hasText: "warm cache" });
+  const line = await sentence.evaluate((p) => {
+    const range = document.createRange();
+    range.selectNodeContents(p.firstChild);
+    return range.getClientRects()[0].toJSON();
+  });
+  const column = await reader.locator(".page-footnotes").boundingBox();
+  assert.ok(Math.abs(card.x - column.x) < 2 && Math.abs(card.width - column.width) < 2);
+  assert.ok(card.y >= line.y + line.height - 2 || card.y + card.height <= line.y + 2);
   await reader.screenshot({ path: output + "/reader-phone.png" });
+  const beforeDismiss = await sentence.boundingBox();
+  await reader.getByRole("heading", { name: "Results" }).tap();
+  await expect(readOnly).toBeHidden();
+  assert.deepEqual(await sentence.boundingBox(), beforeDismiss);
+  const readerMarker = reader.getByRole("button", { name: "Footnote 1." });
+  await readerMarker.focus();
+  await expect(readerMarker).toBeFocused();
+  await reader.keyboard.press("Enter");
+  await expect(readOnly).toBeVisible();
+  await reader.keyboard.press("Escape");
+  await expect(readerMarker).toBeFocused();
 } finally {
   await browser.close();
 }
