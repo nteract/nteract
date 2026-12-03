@@ -761,7 +761,7 @@ mod windows {
             identity_result
         }
 
-        pub(super) fn verify_windows_update(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        pub(in super::super) fn verify_windows_update(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
             let exe = std::env::current_exe()
                 .map_err(|e| format!("Failed to locate running executable: {e}"))?;
             let expected = match verify_authenticode_identity(&exe) {
