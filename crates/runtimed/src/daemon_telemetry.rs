@@ -15,8 +15,16 @@ async fn daemon_heartbeat_loop(daemon: Arc<Daemon>) {
         return;
     }
 
+    let tls = match notebook_cloud_transport::cloud_rustls_client_config() {
+        Ok(tls) => tls,
+        Err(e) => {
+            tracing::warn!("[telemetry] failed to configure cloud TLS: {e}");
+            return;
+        }
+    };
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
+        .use_preconfigured_tls(tls)
         .build()
     {
         Ok(c) => c,

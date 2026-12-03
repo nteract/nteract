@@ -160,7 +160,12 @@ pub async fn list_hosted_notebooks(
         "{}/api/n?limit={limit}",
         domain.base_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::new();
+    let tls = notebook_cloud_transport::cloud_rustls_client_config()
+        .map_err(|e| format!("Failed to configure cloud TLS: {e}"))?;
+    let client = reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .build()
+        .map_err(|e| format!("Failed to build cloud HTTP client: {e}"))?;
     let request = apply_reqwest_auth(client.get(url), &domain.resolve_auth()?, "viewer")
         .header(reqwest::header::ACCEPT, "application/json");
     let response = request

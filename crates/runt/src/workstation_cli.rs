@@ -1206,8 +1206,11 @@ fn systemctl_probe(args: &[&str]) -> String {
 // ---------------------------------------------------------------------------
 
 fn http_client() -> Result<reqwest::Client> {
+    let tls =
+        notebook_cloud_transport::cloud_rustls_client_config().context("configure cloud TLS")?;
     reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
+        .use_preconfigured_tls(tls)
         .build()
         .context("build HTTP client")
 }

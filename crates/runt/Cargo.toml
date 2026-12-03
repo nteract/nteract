@@ -22,6 +22,7 @@ runt-publish = { path = "../runt-publish" }
 runtimed-client = { path = "../runtimed-client" }
 runtimed-service = { path = "../runtimed-service" }
 nteract-telemetry = { path = "../nteract-telemetry" }
+notebook-cloud-transport = { path = "../notebook-cloud-transport" }
 notebook-doc = { path = "../notebook-doc", features = ["persistence"] }
 notebook-sync = { path = "../notebook-sync" }
 runt-workspace = { path = "../runt-workspace" }
@@ -30,7 +31,7 @@ kernel-env = { path = "../kernel-env", default-features = false }
 rmcp = { workspace = true, features = ["server", "transport-io"] }
 clap = { workspace = true, features = ["color"] }
 colored = "3"
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls-manual-roots-no-provider"] }
 tokio = { workspace = true, features = ["full"] }
 dirs = { workspace = true }
 tabled = "0.20"

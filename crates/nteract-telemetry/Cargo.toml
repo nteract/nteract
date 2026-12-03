@@ -10,12 +10,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+notebook-cloud-transport = { path = "../notebook-cloud-transport" }
 runtimed-client = { path = "../runtimed-client" }
 runtimed-settings-sync = { path = "../runtimed-settings-sync" }
 runt-workspace = { path = "../runt-workspace" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls-manual-roots-no-provider"] }
 tokio = { workspace = true, features = ["full"] }
 uuid = { workspace = true }

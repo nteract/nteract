@@ -350,8 +350,9 @@ async fn create_publish_target(
         source_notebook_id: source.source_notebook_id.as_deref(),
         source_notebook_name: source.source_notebook_name.as_deref(),
     };
+    let client = cloud_http_client()?;
     let request = add_identity_headers(
-        reqwest::Client::new().post(url.clone()).json(&body),
+        client.post(url.clone()).json(&body),
         publish_auth,
         &args.user,
         &args.operator,
@@ -500,6 +501,15 @@ async fn ensure_active_room_exists(socket_path: &Path, notebook_id: &str) -> Res
     )
 }
 
+fn cloud_http_client() -> Result<reqwest::Client> {
+    let tls =
+        notebook_cloud_transport::cloud_rustls_client_config().context("configure cloud TLS")?;
+    reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .build()
+        .context("build cloud HTTP client")
+}
+
 impl Publisher {
     fn new(
         args: Args,
@@ -510,7 +520,7 @@ impl Publisher {
     ) -> Result<Self> {
         let base_url = cloud_base_url(&args.cloud_url)?;
         Ok(Self {
-            client: reqwest::Client::new(),
+            client: cloud_http_client()?,
             base_url,
             notebook_id: publish_target.notebook_id,
             viewer_url: publish_target.viewer_url,
@@ -1854,7 +1864,7 @@ mod tests {
     #[test]
     fn publisher_reads_catalog_by_notebook_id() {
         let publisher = Publisher {
-            client: reqwest::Client::new(),
+            client: cloud_http_client().unwrap(),
             base_url: Url::parse("https://cloud.test/").unwrap(),
             notebook_id: "topic-viz".to_string(),
             viewer_url: "https://cloud.test/n/topic-viz/topic-viz".to_string(),

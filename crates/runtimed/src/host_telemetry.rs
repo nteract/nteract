@@ -74,12 +74,22 @@ impl Backend for DaemonBackend {
     }
     fn send(&self, payload: TelemetryPayload) -> BoxFuture<()> {
         Box::pin(async move {
-            if let Ok(client) = reqwest::Client::builder()
-                .timeout(Duration::from_secs(3))
-                .build()
-            {
-                if let Err(error) = nteract_telemetry::send_telemetry(&client, &payload).await {
-                    tracing::debug!("[host-telemetry] send failed: {error}");
+            match notebook_cloud_transport::cloud_rustls_client_config() {
+                Ok(tls) => {
+                    if let Ok(client) = reqwest::Client::builder()
+                        .timeout(Duration::from_secs(3))
+                        .use_preconfigured_tls(tls)
+                        .build()
+                    {
+                        if let Err(error) =
+                            nteract_telemetry::send_telemetry(&client, &payload).await
+                        {
+                            tracing::debug!("[host-telemetry] send failed: {error}");
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!("[host-telemetry] failed to configure cloud TLS: {error}");
                 }
             }
         })

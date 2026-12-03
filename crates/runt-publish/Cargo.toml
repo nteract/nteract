@@ -15,9 +15,10 @@ anyhow = { workspace = true }
 automerge = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 hex = { workspace = true }
+notebook-cloud-transport = { path = "../notebook-cloud-transport" }
 notebook-doc = { path = "../notebook-doc" }
 notebook-sync = { path = "../notebook-sync" }
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls-manual-roots-no-provider"] }
 runtimed-client = { path = "../runtimed-client" }
 runtime-doc = { path = "../runtime-doc" }
 serde = { workspace = true }
