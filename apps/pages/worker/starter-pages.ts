@@ -16,15 +16,19 @@ export const starterMarkdown: Record<StarterId, string> = {
 const weeklyParquet =
   "UEFSMRUEFVAVUEwVCBUAEgAABgAAAFdlZWsgMQYAAABXZWVrIDIGAAAAV2VlayAzBgAAAFdlZWsgNBUAFRQVFCwVCBUQFQYVBhw2ACgGV2VlayA0GAZXZWVrIDEREQAAAAIAAAAIAQID5AAVBBVAFUBMFQgVABIAABQAAAAAAAAAGQAAAAAAAAAeAAAAAAAAACgAAAAAAAAAFQAVFBUULBUIFRAVBhUGHBgIKAAAAAAAAAAYCBQAAAAAAAAAFgAoCCgAAAAAAAAAGAgUAAAAAAAAABERAAAAAgAAAAgBAgPkABUEFUAVQEwVCBUAEgAACgAAAAAAAAAPAAAAAAAAABUAAAAAAAAAIAAAAAAAAAAVABUUFRQsFQgVEBUGFQYcGAggAAAAAAAAABgICgAAAAAAAAAWACgIIAAAAAAAAAAYCAoAAAAAAAAAEREAAAACAAAACAECA+QAFQQZTDUAGAZzY2hlbWEVBgAVDCUCGAR3ZWVrJQBMHAAAABUEJQIYB2ludml0ZWQAFQQlAhgJYWN0aXZhdGVkABYIGRwZPCYAHBUMGTUABhAZGAR3ZWVrFQAWCBbOARbOASZ0JggcNgAoBldlZWsgNBgGV2VlayAxEREAGSwVBBUAFQIAFQAVEBUCADwWMBkGGSYACAAAACYAHBUEGTUABhAZGAdpbnZpdGVkFQAWCBbuARbuASayAibWARwYCCgAAAAAAAAAGAgUAAAAAAAAABYAKAgoAAAAAAAAABgIFAAAAAAAAAAREQAZLBUEFQAVAgAVABUQFQIAPCkGGSYACAAAACYAHBUEGTUABhAZGAlhY3RpdmF0ZWQVABYIFu4BFu4BJqAEJsQDHBgIIAAAAAAAAAAYCAoAAAAAAAAAFgAoCCAAAAAAAAAAGAgKAAAAAAAAABERABksFQQVABUCABUAFRAVAgA8KQYZJgAIAAAAFqoFFggmCBaqBQAoIHBhcnF1ZXQtY3BwLWFycm93IHZlcnNpb24gMjYuMC4xGTwcAAAcAAAcAAAAqgEAAFBBUjE=";
 
+export async function storeDashboardDataset(bucket: AssetR2Bucket, pageId: string) {
+  const bytes = Uint8Array.from(atob(weeklyParquet), (ch) => ch.charCodeAt(0));
+  const { asset } = await persistPageAsset(bucket, { pageId, bytes });
+  return asset.asset_id;
+}
+
 export async function populateStarterDashboard(
   request: Request,
   host: { fetch(request: Request): Promise<Response> },
-  bucket: AssetR2Bucket,
+  assetId: string,
   pageId: string,
   revision: string,
 ) {
-  const bytes = Uint8Array.from(atob(weeklyParquet), (ch) => ch.charCodeAt(0));
-  const { asset } = await persistPageAsset(bucket, { pageId, bytes });
   const source = { source_id: "cohorts" };
   const stages = [
     [
@@ -32,7 +36,7 @@ export async function populateStarterDashboard(
         op: "set_source",
         ...source,
         name: "Weekly cohorts",
-        asset_id: asset.asset_id,
+        asset_id: assetId,
         source_revision: null,
       },
     ],

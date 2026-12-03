@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { isStarter, starters, type StarterId } from "../shared/starter-pages.ts";
 
 function Preview({ id }: { id: StarterId }) {
@@ -31,25 +32,37 @@ function Preview({ id }: { id: StarterId }) {
 
 export default function StarterCards({
   onChoose,
+  fallback,
   disabled,
 }: {
-  onChoose: (id: StarterId) => void;
+  fallback: ReactNode;
+  onChoose: (id: StarterId) => Promise<void>;
   disabled?: boolean;
 }) {
-  const [ids, setIds] = useState<StarterId[]>([]);
+  const [ids, setIds] = useState<StarterId[] | null>(null);
+  const [active, setActive] = useState<StarterId | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/starters", { signal: controller.signal })
       .then(async (response) => {
-        if (response.ok) {
-          const value: unknown = await response.json();
-          if (!controller.signal.aborted && Array.isArray(value)) setIds(value.filter(isStarter));
-        }
+        const value: unknown = response.ok ? await response.json() : [];
+        if (!controller.signal.aborted) setIds(Array.isArray(value) ? value.filter(isStarter) : []);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setIds([]);
+      });
     return () => controller.abort();
   }, []);
-  if (!ids.length) return <p className="library-empty">Start a page and write together.</p>;
+  if (ids === null) return null;
+  if (!ids.length) return fallback;
+  async function choose(id: StarterId) {
+    setActive(id);
+    try {
+      await onChoose(id);
+    } finally {
+      setActive(null);
+    }
+  }
   return (
     <section className="starter-picker" aria-label="Starter Pages">
       <h2>Get started</h2>
@@ -63,12 +76,15 @@ export default function StarterCards({
             type="button"
             className={"starter-card starter-" + id}
             key={id}
-            disabled={disabled}
-            onClick={() => onChoose(id)}
+            disabled={disabled || active !== null}
+            aria-busy={active === id}
+            onClick={() => void choose(id)}
           >
             <Preview id={id} />
             <strong>{starters[id].title}</strong>
-            <span>{starters[id].detail}</span>
+            <span role={active === id ? "status" : undefined}>
+              {active === id ? "Creating Page…" : starters[id].detail}
+            </span>
           </button>
         ))}
       </div>

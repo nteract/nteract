@@ -354,7 +354,28 @@ export function pageCreations({ run = runPageCreation }: { run?: typeof runPageC
       const key = placementKey(placement);
       const result = await exclusive(async () => {
         account(principal);
-        const state = await run({ placement, attempt: attempts.get(key) ?? null, ...deps });
+        let attempt = attempts.get(key) ?? null;
+        // Dashboard creates several documents before publication. Keep its nonce
+        // through reloads so a retry can finish the reserved Page.
+        const storedKey =
+          placement.starter === "dashboard" ? `pages.dashboard-attempt.${principal}` : null;
+        if (storedKey) {
+          try {
+            attempt ??= { nonce: localStorage.getItem(storedKey) || crypto.randomUUID() };
+            localStorage.setItem(storedKey, attempt.nonce);
+          } catch {
+            /* The in-memory attempt still supports same-tab retries. */
+          }
+        }
+        const state = await run({ placement, attempt, ...deps });
+        if (storedKey && !replayAttempt(state)) {
+          try {
+            if (localStorage.getItem(storedKey) === attempt?.nonce)
+              localStorage.removeItem(storedKey);
+          } catch {
+            /* Storage can be disabled. */
+          }
+        }
         if (owner !== principal) return state;
         const next = replayAttempt(state);
         if (next) attempts.set(key, next);

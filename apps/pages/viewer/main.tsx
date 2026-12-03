@@ -3096,7 +3096,7 @@ function App() {
               onCreate={create}
               onStarter={
                 authentication.current?.canWrite && projectsReady && !projects.length
-                  ? (starter) => void createIn({ starter })
+                  ? (starter) => createIn({ starter })
                   : undefined
               }
               onCreateInProject={(projectId) => void createIn({ project_id: projectId })}

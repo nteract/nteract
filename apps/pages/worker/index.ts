@@ -1,5 +1,9 @@
 import { configuredStarters, isStarter, starters } from "../shared/starter-pages.ts";
-import { populateStarterDashboard, starterMarkdown } from "./starter-pages.ts";
+import {
+  populateStarterDashboard,
+  starterMarkdown,
+  storeDashboardDataset,
+} from "./starter-pages.ts";
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
@@ -668,6 +672,10 @@ type MoveRun = ReturnType<typeof validateMoveInput> & {
   trashedDescendants?: string[];
 };
 type Inspection = Awaited<ReturnType<typeof inspectOperation>>;
+// A Catalog serializes creations. Until the dataset is confirmed, every Dashboard
+// attempt reuses this unassigned Page ID. An uncertain R2 write therefore
+// consumes neither a Page slot nor a second asset key after a reload.
+const DASHBOARD_STAGE = "host/starter-dashboard-stage";
 type Creation = OperationEntry & { pageId: string; receipt?: CatalogObject };
 type ProjectCreation = Creation & {
   spaceId: string;
@@ -1389,11 +1397,20 @@ export class Catalog {
             typeof configured === "string" ? configured : starterMarkdown[args.starter];
           validateCreateInput({ markdown: templateBody });
         }
+        let pageId = registering ? requirePageIdArgument(args.page_id) : crypto.randomUUID();
+        let dataset: string | undefined;
+        if (args.starter === "dashboard" && this.env.PAGES_ASSETS) {
+          const staged = await this.storage.get<string>(DASHBOARD_STAGE);
+          if (staged) pageId = staged;
+          else await this.storage.put(DASHBOARD_STAGE, pageId);
+          dataset = await storeDashboardDataset(this.env.PAGES_ASSETS, pageId);
+        }
         intent = {
           fingerprint: digest,
           pending: true,
+          ...(dataset && { dataset }),
           ...(templateBody !== undefined && { templateBody }),
-          pageId: body.operation === "create_page" ? crypto.randomUUID() : args.page_id,
+          pageId,
           createdAt: new Date().toISOString(),
         };
         intent = await reserveOperation(this.storage, { key, entry: intent });
@@ -1401,6 +1418,7 @@ export class Catalog {
         // Page's location, commit together. A retry reads the location back.
         await this.storage.put({
           ...(await rekeyedEntries(this.storage, rekeyed)),
+          ...(dataset && { [DASHBOARD_STAGE]: null }),
           [key]: intent,
           [`page/${intent.pageId}`]: {
             page_id: intent.pageId,
@@ -1489,7 +1507,9 @@ export class Catalog {
       const result = await populateStarterDashboard(
         request,
         this.env.PAGES.getByName(pageId),
-        this.env.PAGES_ASSETS,
+        typeof intent.dataset === "string"
+          ? intent.dataset
+          : await storeDashboardDataset(this.env.PAGES_ASSETS, pageId),
         pageId,
         createdReceipt.revision,
       );

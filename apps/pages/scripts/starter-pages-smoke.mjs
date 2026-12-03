@@ -24,6 +24,12 @@ try {
   await owner.screenshot({ path: output + "/starter-desktop.png" });
   await owner.setViewportSize({ width: 390, height: 844 });
   await owner.screenshot({ path: output + "/starter-narrow.png", fullPage: true });
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await expect(owner.locator("html")).toHaveClass(/dark/);
+  await owner.screenshot({ path: output + "/starter-dark-narrow.png", fullPage: true });
+  await owner.setViewportSize({ width: 1280, height: 900 });
+  await owner.screenshot({ path: output + "/starter-dark-desktop.png" });
+  await owner.emulateMedia({ colorScheme: "light" });
   await picker.getByRole("button", { name: /Dashboard/ }).click();
   await owner.waitForURL(/\/p\//, { timeout: 30000 });
   const id = new URL(owner.url()).pathname.split("/")[2];

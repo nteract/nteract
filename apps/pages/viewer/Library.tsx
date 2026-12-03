@@ -155,7 +155,7 @@ export type LibraryProps = {
   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
   onOpenProject: (projectId: string) => void;
-  onStarter?: (starter: StarterId) => void;
+  onStarter?: (starter: StarterId) => Promise<void>;
   onCreate: () => void;
   onCreateInProject?: (projectId: string) => void;
   onCreateProject?: () => void;
@@ -587,6 +587,15 @@ export function Library({
       : params.access === "shared"
         ? "shared"
         : null;
+  const emptyState = empty && (
+    <ListingEmptyState
+      state={view.canLoadMore || view.refreshing ? null : illustration}
+      className="library-state"
+      captionClassName="library-empty"
+    >
+      {emptyMessage(params)}
+    </ListingEmptyState>
+  );
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   const activeProjectTitle = activeProject ? activeProject.title || "Untitled" : null;
@@ -883,18 +892,10 @@ export function Library({
         !view.canLoadMore &&
         !drafts?.length ? (
           <Suspense fallback={null}>
-            <StarterCards onChoose={onStarter} disabled={creating} />
+            <StarterCards fallback={emptyState} onChoose={onStarter} disabled={creating} />
           </Suspense>
         ) : (
-          empty && (
-            <ListingEmptyState
-              state={view.canLoadMore || view.refreshing ? null : illustration}
-              className="library-state"
-              captionClassName="library-empty"
-            >
-              {emptyMessage(params)}
-            </ListingEmptyState>
-          )
+          emptyState
         )}
         {visibleRows.length > 0 && (
           <section aria-labelledby={showTitlesHeading ? titlesHeadingId : undefined}>

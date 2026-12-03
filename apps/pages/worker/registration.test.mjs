@@ -821,3 +821,26 @@ test("a draft from before the comments stamp replays once registered, and is ref
   assert.equal(fromPage.status, 200, await fromPage.clone().text());
   assert.equal((await fromPage.json()).document_id, args.document_id);
 });
+
+test("an interrupted Dashboard asset write leaves quota available for another starter", async (t) => {
+  const f = await fixture(t);
+  f.env.PAGES_DEFAULT_PAGE_QUOTA = "1";
+  const attemptedKeys = [];
+  f.env.PAGES_ASSETS = {
+    async head(key) {
+      attemptedKeys.push(key);
+      throw Error("fixture storage outage");
+    },
+  };
+  const tool = (operation, args) => f.send({ operation, arguments: args }, { path: "/api/tools" });
+  for (const nonce of ["before-reload", "after-reload"]) {
+    const refused = await tool("create_page", { starter: "dashboard", nonce });
+    assert.equal(refused.status, 500);
+  }
+  assert.equal(attemptedKeys.length, 2);
+  assert.equal(attemptedKeys[0], attemptedKeys[1]);
+  const list = await (await tool("list_pages", {})).json();
+  assert.equal(list.quota.count, 0);
+  const focus = await tool("create_page", { starter: "focus", nonce: "choose-focus" });
+  assert.equal(focus.status, 200, await focus.text());
+});
