@@ -55,8 +55,8 @@ rattler = { workspace = true }
 rattler_cache = { workspace = true }
 rattler_conda_types = { workspace = true }
 rattler_solve = { workspace = true }
-reqwest = { workspace = true, features = ["json"] }
-tokio-tungstenite = { workspace = true, features = ["native-tls"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls-manual-roots-no-provider"] }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 
 # Content-addressed blob store
 sha2 = { workspace = true }

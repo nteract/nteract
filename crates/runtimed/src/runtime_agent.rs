@@ -305,7 +305,8 @@ pub async fn run_cloud_runtime_agent(
     // `oidc` with no refresh-token cache, keeps the static token from
     // `config.auth` on both paths; `resolve_token_refresher` decided that
     // upstream.
-    let output_blob_publisher = OutputBlobPublisher::cloud(&config, token_refresher.clone());
+    let output_blob_publisher = OutputBlobPublisher::cloud(&config, token_refresher.clone())
+        .map_err(|e| anyhow::anyhow!("configure cloud output blob publisher: {e}"))?;
     let transport = match token_refresher {
         Some(refresher) => {
             notebook_cloud_transport::CloudWsFrameTransport::with_token_refresher(config, refresher)
