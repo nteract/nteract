@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Info, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
+import { Notice } from "@/components/ui/notice";
 import { observeResponses, request } from "./request.ts";
 import { BuildMonitor, reloadGate } from "./build-freshness.ts";
 import { EDITOR_UNAVAILABLE } from "./editor-loader.ts";
@@ -108,92 +109,89 @@ export function BuildUpdate({
     : editorUnavailable
       ? EDITOR_UNAVAILABLE
       : BUILD_UPDATE_MESSAGES.available;
-  const Icon = warning ? AlertTriangle : Info;
   return (
-    <div
-      className={warning ? "build-update build-update--required" : "build-update"}
-      data-tone={warning ? "warning" : "info"}
+    <Notice
+      variant="strip"
+      tone={warning ? "warning" : "info"}
       role={warning ? "alert" : "status"}
+      className={warning ? "build-update build-update--required" : "build-update"}
+      iconClassName="build-update-icon"
+      bodyClassName="build-update-body"
     >
-      <span className="build-update-icon" aria-hidden="true">
-        <Icon size={16} />
-      </span>
-      <div className="build-update-body">
-        <div className="build-update-row">
-          <p className="build-update-message">{message}</p>
-          {!outcome?.reason && (
-            <button type="button" onClick={() => reload()} disabled={reloading}>
-              <RefreshCw size={14} aria-hidden="true" />
-              {reloading ? "Saving edits…" : "Reload"}
-            </button>
-          )}
-        </div>
-        {outcome?.message && (
-          <p
-            className={
-              outcome.reason === "checkpointed" ? "build-update-note" : "build-update-problem"
-            }
+      <div className="build-update-row">
+        <p className="build-update-message">{message}</p>
+        {!outcome?.reason && (
+          <button type="button" onClick={() => reload()} disabled={reloading}>
+            <RefreshCw size={14} aria-hidden="true" />
+            {reloading ? "Saving edits…" : "Reload"}
+          </button>
+        )}
+      </div>
+      {outcome?.message && (
+        <p
+          className={
+            outcome.reason === "checkpointed" ? "build-update-note" : "build-update-problem"
+          }
+        >
+          {outcome.message}
+        </p>
+      )}
+      {outcome?.reason === "checkpointed" && (
+        <div className="build-update-actions">
+          <button
+            type="button"
+            disabled={reloading}
+            onClick={() => reload({ acceptCheckpoints: true })}
           >
-            {outcome.message}
-          </p>
-        )}
-        {outcome?.reason === "checkpointed" && (
-          <div className="build-update-actions">
-            <button
-              type="button"
-              disabled={reloading}
-              onClick={() => reload({ acceptCheckpoints: true })}
-            >
-              Reload anyway
-            </button>
-            {pages
-              .filter((page) => page.account === principal)
-              .map((page) => (
-                <button
-                  type="button"
-                  key={page.key}
-                  disabled={reloading}
-                  onClick={() => onOpenPage(page.pageId)}
-                >
-                  Open {page.title}
-                </button>
-              ))}
-          </div>
-        )}
-        {outcome?.reason === "unsaved" && (
-          <div className="build-update-actions">
-            {pages.map((page) => (
+            Reload anyway
+          </button>
+          {pages
+            .filter((page) => page.account === principal)
+            .map((page) => (
               <button
                 type="button"
                 key={page.key}
-                onClick={() => {
-                  downloadMarkdown(page);
-                  setDownloaded((previous) => new Set(previous).add(page.key));
-                }}
+                disabled={reloading}
+                onClick={() => onOpenPage(page.pageId)}
               >
-                Download edits and comments (Markdown)
-                {pages.length > 1 ? ` (${page.title})` : ""}
+                Open {page.title}
               </button>
             ))}
-            <label>
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(event) => setAcknowledged(event.target.checked)}
-              />{" "}
-              I don't need these edits
-            </label>
+        </div>
+      )}
+      {outcome?.reason === "unsaved" && (
+        <div className="build-update-actions">
+          {pages.map((page) => (
             <button
               type="button"
-              className="danger"
-              disabled={reloading || !canDiscard}
-              onClick={discardAndReload}
+              key={page.key}
+              onClick={() => {
+                downloadMarkdown(page);
+                setDownloaded((previous) => new Set(previous).add(page.key));
+              }}
             >
-              Discard unsaved edits and reload
+              Download edits and comments (Markdown)
+              {pages.length > 1 ? ` (${page.title})` : ""}
             </button>
-          </div>
-        )}
-      </div>
-    </div>
+          ))}
+          <label>
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />{" "}
+            I don't need these edits
+          </label>
+          <button
+            type="button"
+            className="danger"
+            disabled={reloading || !canDiscard}
+            onClick={discardAndReload}
+          >
+            Discard unsaved edits and reload
+          </button>
+        </div>
+      )}
+    </Notice>
   );
 }

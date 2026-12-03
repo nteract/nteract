@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import {
   browserTailwindPlugin,
   collectTailwindCandidates,
+  collectViewerClassCandidates,
   compilePagesTailwind,
   tailwindSourceFiles,
 } from "./browser-tailwind.mjs";
@@ -92,6 +93,19 @@ test("tailwindSourceFiles follows @/components/ui/* transitively and skips tests
   assert.ok(candidates.has("[&_svg]:size-4"));
   assert.ok(candidates.has("w-[min(520px,calc(100vw-2rem))]"));
   assert.ok(candidates.has("max-h-[min(76dvh,660px)]"));
+
+  const scoped = new Set();
+  collectViewerClassCandidates(
+    `const msg = "container table start";
+     const el = <div className="my-3 rounded-md" overlayClassName={cn("z-[200]", x && "w-[calc(100vw-2rem)]")} />;`,
+    scoped,
+  );
+  assert.equal(scoped.has("container"), false, "prose strings are ignored");
+  assert.equal(scoped.has("table"), false, "prose strings are ignored");
+  assert.ok(scoped.has("my-3"));
+  assert.ok(scoped.has("rounded-md"));
+  assert.ok(scoped.has("z-[200]"));
+  assert.ok(scoped.has("w-[calc(100vw-2rem)]"));
 });
 
 test("tsx runtime resolves @/components/ui/button and @/lib/utils aliases", () => {

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { Notice } from "@/components/ui/notice";
 
 export type SchemaReloadResult = { ok?: boolean; cancelled?: boolean; message?: string };
 export type SchemaNoticeProps = {
@@ -29,13 +30,13 @@ export function SchemaNotice({ gate, reload }: SchemaNoticeProps) {
     }
   }
   return (
-    <div className="access-notice schema-notice" role="alert">
+    <Notice tone="warning" role="alert" className="schema-notice my-3 mb-6">
       <p>{SCHEMA_UNSUPPORTED}</p>
       <button type="button" className="primary" onClick={onReload} disabled={reloading}>
         <RefreshCw size={15} aria-hidden="true" />
         {reloading ? "Saving edits…" : "Reload"}
       </button>
       {problem && <p className="build-update-problem">{problem}</p>}
-    </div>
+    </Notice>
   );
 }

@@ -12,50 +12,15 @@
   top: auto;
 }
 
-/* Status banner in the notebook's notice style (NotebookNotice): a full-width
-   strip with a tinted 1px rule, a tint of about 10%, and severity carried by
-   the icon. The tint is mixed into the surface so text scrolling under the
-   sticky strip doesn't show through. */
-.build-update {
-  --notice: #0ea5e9;
-  --notice-ink: #082f49;
-  --notice-icon: #0284c7;
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 0.5rem 1.5rem;
-  color: var(--notice-ink);
-  background: color-mix(in srgb, var(--notice) 10%, var(--background));
-  border-block: 1px solid color-mix(in srgb, var(--notice) 28%, var(--background));
-  font-size: 0.875rem;
-  line-height: 1.45;
-}
-.build-update[data-tone="warning"] {
-  --notice: #f59e0b;
-  --notice-ink: #451a03;
-  --notice-icon: var(--warning, #b45309);
-}
-:root.dark .build-update {
-  --notice-ink: #e0f2fe;
-  --notice-icon: #7dd3fc;
-}
-:root.dark .build-update[data-tone="warning"] {
-  --notice-ink: #fef3c7;
-  --notice-icon: var(--warning, #fbbf24);
-}
+/* Surface, border, tint, and severity icon color come from @/components/ui/notice.
+   This file owns only the BuildUpdate strip's inner layout and compact controls. */
 .build-update-icon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
   height: 1.75rem;
-  color: var(--notice-icon);
 }
 .build-update-body {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: 0.35rem;
-  min-width: 0;
 }
 .build-update-row {
   display: flex;
@@ -87,7 +52,7 @@
   min-height: 1.75rem;
   padding: 0 0.6rem;
   border: 0;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, currentColor 10%, transparent);
   color: inherit;
   font-size: 0.8125rem;
@@ -109,11 +74,6 @@
   align-items: center;
   gap: 0.35rem;
   font-size: 0.8125rem;
-}
-@media (max-width: 600px) {
-  .build-update {
-    padding-inline: 0.75rem;
-  }
 }
 @media (pointer: coarse) {
   .build-update button {
