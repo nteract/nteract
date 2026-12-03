@@ -7190,18 +7190,20 @@ export class Page {
     this.advanceTitleProjection({ type: "restore", record: storedTitleProjection(stored) });
     // A member whose listing dropped this Page in Trash cannot discover it
     // to trigger a repair. Resume its owed delivery as soon as the host boots.
-    if (pending && pageState(this.metadata) === "active") {
-      // The recorder may not have booted (and an unsupported document format
-      // never starts it). A newly relisted member needs the original edit time.
-      const activity = await this.ctx.storage.get<{ content_updated_at?: string }>(
-        CONTENT_ACTIVITY_KEY,
-      );
-      this.cacheTitle(undefined, {
-        contentUpdatedAt: validTime(activity?.content_updated_at)
-          ? activity.content_updated_at
-          : null,
-      });
+    if (pending && pageState(this.metadata) === "active") await this.deliverTitleProjection();
+  }
+
+  async deliverTitleProjection() {
+    // A host still booting, or one that cannot open the document format,
+    // has no recorder. Preserve the last edit time on every delivery attempt.
+    if (this.contentActivity) {
+      this.cacheTitle();
+      return;
     }
+    const activity = await this.ctx.storage.get<{ content_updated_at?: string }>(
+      CONTENT_ACTIVITY_KEY,
+    );
+    this.cacheTitle(undefined, { contentUpdatedAt: acceptedTime(activity?.content_updated_at) });
   }
 
   /** Advance before effects. Local writes run in order, including clears:
@@ -7739,10 +7741,9 @@ export class Page {
         (url.pathname === "/internal/restore" || url.pathname === "/internal/lifecycle-state") &&
         !this.pendingLifecycle &&
         pageState(this.metadata) === "active" &&
-        this.titleProjection?.name === "pending" &&
-        this.titleProjection.delivery.name === "needed"
+        this.titleProjection?.name === "pending"
       )
-        this.cacheTitle();
+        await this.deliverTitleProjection();
       // Host-only routes for the owner's Catalog. The gateway never forwards
       // /internal/* paths, so only the host namespace reaches them.
       if (url.pathname === "/internal/lifecycle-state") {
@@ -9708,7 +9709,7 @@ export class Page {
       case "projectTitle":
         // The restore commit already recorded the observation. Deliver it
         // with its original time, including after a retry or a restart.
-        this.cacheTitle();
+        await this.deliverTitleProjection();
         this.searchPush?.request();
         this.searchPush?.pump();
         this.commentInbox?.request();

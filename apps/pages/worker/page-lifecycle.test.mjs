@@ -379,6 +379,8 @@ for (const recovery of ["exact retry", "fresh nonce", "Catalog reconciliation"])
       listed.body.pages.some((row) => row.page_id === pageId),
       false,
     );
+    const contentTime = new Date(Date.now() - 60_000).toISOString();
+    await f.storage.put("host/content-activity", { content_updated_at: contentTime });
     const member = f.catalogOf(f.member).catalog;
     const send = member.fetch.bind(member);
     const refused = t.mock.method(member, "fetch", (request) =>
@@ -407,6 +409,8 @@ for (const recovery of ["exact retry", "fresh nonce", "Catalog reconciliation"])
     await settle(h);
     assert.deepEqual(await f.storage.get("host/title-projection"), original);
     assert.equal(await f.storage.get("host/title-projection/pending"), undefined);
+    const listing = await f.catalogOf(f.member).storage.get(`shared/${pageId}`);
+    assert.equal(listing.content_updated_at, contentTime);
     const healed = await f.catalogCall("member", "list_pages");
     assert.equal(
       healed.body.pages.some((row) => row.page_id === pageId),
