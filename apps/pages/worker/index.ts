@@ -7183,12 +7183,14 @@ export class Page {
   /** Read the title this host last projected and when it observed it. Call
    * once the serving document is loaded, before the first projection. */
   async restoreTitleProjection() {
-    const stored = storedTitleProjection(
-      await this.ctx.storage.get<import("./page-startup.ts").StoredTitleProjection>(
-        TITLE_PROJECTION_KEY,
-      ),
-    );
-    this.advanceTitleProjection({ type: "restore", record: stored });
+    const [stored, pending] = await Promise.all([
+      this.ctx.storage.get<import("./page-startup.ts").StoredTitleProjection>(TITLE_PROJECTION_KEY),
+      this.ctx.storage.get<boolean>(PROJECTION_PENDING),
+    ]);
+    this.advanceTitleProjection({ type: "restore", record: storedTitleProjection(stored) });
+    // A member whose listing dropped this Page in Trash cannot discover it
+    // to trigger a repair. Resume its owed delivery as soon as the host boots.
+    if (pending) this.cacheTitle();
   }
 
   /** Advance before effects. Local writes run in order, including clears:
@@ -9677,9 +9679,9 @@ export class Page {
         this.activity?.prune();
         return;
       case "projectTitle":
-        // A restore is a lifecycle observation: listings move it now, and
-        // the readers' search indexes take the Page back.
-        this.cacheTitle(undefined, { observe: true });
+        // The restore commit already recorded the observation. Deliver it
+        // with its original time, including after a retry or a restart.
+        this.cacheTitle();
         this.searchPush?.request();
         this.searchPush?.pump();
         this.commentInbox?.request();
@@ -9843,10 +9845,17 @@ export class Page {
     switch (response.reply) {
       case "receipt":
         return this.lifecycleResponse(context.receipt);
-      case "recorded":
-        return this.lifecycleResponse(
-          loadedPageValue(context.recorded, "recorded receipt").receipt,
-        );
+      case "recorded": {
+        const recorded = loadedPageValue(context.recorded, "recorded receipt");
+        if (
+          recorded.operation === "restore_page" &&
+          recorded.receipt.restored &&
+          recorded.revision === this.metadata?.lifecycleRevision &&
+          this.titleProjection?.name === "pending"
+        )
+          this.cacheTitle();
+        return this.lifecycleResponse(recorded.receipt);
+      }
       case "deletion":
         return this.lifecycleResponse(this.deletionReceipt());
       case "superseded":
@@ -9920,9 +9929,27 @@ export class Page {
    */
   async commitLifecycle(key: string, record: LifecycleJournalEntry, metadata?: PageHostRecord) {
     const storage = this.ctx.storage;
+    const restoredTitle =
+      metadata && record.operation === "restore_page" && record.receipt.restored
+        ? {
+            title: catalogTitle(record.receipt.title),
+            observed_at: new Date(record.at).toISOString(),
+            keep: false,
+          }
+        : undefined;
+    if (restoredTitle) {
+      // Supersede older observations before waiting for any issued write.
+      // Their queued writes and late Catalog acknowledgments are token-fenced.
+      this.titleProjection = titleProjection(undefined, {
+        type: "restore",
+        record: restoredTitle,
+      }).state;
+      await this.titleStorageTail;
+    }
     await storage.put({
       [lifecycleReceiptKey(key)]: { ...record, at: await journalTime(storage) },
       ...(metadata && { "host/document": metadata }),
+      ...(restoredTitle && { [TITLE_PROJECTION_KEY]: restoredTitle, [PROJECTION_PENDING]: true }),
     });
     const records = await storage.list<LifecycleJournalEntry>({ prefix: "host/lifecycle/" });
     if (records.size <= LIFECYCLE_RECEIPT_LIMIT) return;
