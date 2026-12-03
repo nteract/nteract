@@ -696,10 +696,11 @@ ${part.accessEndpointParagraph}
 ${richContentGuide()}
 ## Images
 
-Images are private Page assets, separate from Automerge history. The document
-contains a stable relative URL and alt text, never image bytes or an expiring
-signed URL. Each image read checks the Page's current permissions. Do not
-replace these URLs with public hosting or put base64 image data in Markdown.
+Markdown accepts external HTTPS images such as ![Diagram](https://example.org/diagram.png).
+The reader's browser loads that URL from the external host. For an image whose
+access follows the Page's permissions, upload it to the Page and use insert_image
+with the returned asset_id. The document stores the asset's stable relative URL
+and alt text. Keep base64 image data out of Markdown.
 
 ${VISUAL_CHOICE_ADVICE}
 
@@ -1652,8 +1653,9 @@ that would lose content: an image inside a link or formatting, a table row with
 more cells than its header, a link with no text, a reference definition no
 link uses, or anything else that would drop a link, image or text
 ("unrepresentable"). Put it in a code
-span or code block, or escape $ as \\$ and < as \\<, then retry. Reads escape
-literal $ and < the same way, so Markdown you read is always writable.
+span or code block, or escape $ as \\$ and < as \\<, then retry. When literal text looks like math or an HTML tag,
+reads backslash-escape $ and < as needed to preserve the text on the next write.
+Ordinary prices like $5 and comparisons like x < y usually read back unchanged.
 
 Pages numbers every ordered list from 1. A list written as 3. 4. 5. keeps its
 items and reads back as 1. 2. 3. The write succeeds, and its receipt carries a
