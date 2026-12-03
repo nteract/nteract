@@ -1504,6 +1504,7 @@ span.unknown-node {
 }
 @media print {
   .app-header,
+  .status-stack,
   .toolbar-host,
   .document-title,
   .document-meta,

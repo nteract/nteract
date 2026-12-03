@@ -115,7 +115,6 @@ export function BuildUpdate({
       tone={warning ? "warning" : "info"}
       role={warning ? "alert" : "status"}
       className={warning ? "build-update build-update--required" : "build-update"}
-      iconClassName="build-update-icon"
       bodyClassName="build-update-body"
     >
       <div className="build-update-row">
