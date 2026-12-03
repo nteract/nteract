@@ -62,7 +62,7 @@ const emptyRect = () => ({
   x: 0,
   y: 0,
 });
-dom.window.Range.prototype.getClientRects = () => [];
+dom.window.Range.prototype.getClientRects = () => [emptyRect()];
 dom.window.Range.prototype.getBoundingClientRect = emptyRect;
 dom.window.document.elementFromPoint = () => null;
 
@@ -77,7 +77,6 @@ const {
   closeMathEditor,
   collapseDisplayMath,
   commitMathEditor,
-  deleteMathEditorNode,
   editingDisplayMath,
   mathEditorField,
   mathInputRule,
@@ -367,43 +366,119 @@ test("single-line $$x = 2$$ creates a collapsed DisplayMath textblock with caret
   }
 });
 
-test("inline math mounts active preview target, updates draft live, and commits or cancels", () => {
+test("inline math reveals $<input>$ in prose flow, supports ArrowLeft/ArrowRight handoff, Enter, Escape, and Backspace delete", async () => {
+  await preloadKatex();
   const editor = createMathEditor();
   try {
-    const inlineTrigger = editor.dom.querySelector(
-      '.pages-equation-inline [role="button"][aria-label="Edit equation: x^2"]',
+    const info = findInlineMath(editor.state.doc);
+
+    // ArrowRight from immediately before InlineMath opens at entrySide "start" (caret 0).
+    editor.dispatch({ selection: GardSelection.cursor(info.pos) });
+    editor.flush();
+    editor.contentDOM.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     );
-    assert.ok(inlineTrigger);
-    inlineTrigger.click();
     editor.flush();
 
-    const state = editor.state.field(mathEditorField);
+    let state = editor.state.field(mathEditorField);
     assert.equal(state.name, "editing");
+    assert.equal(state.entrySide, "start");
     const target = activeInlineMathTarget(editor);
-    assert.ok(target, "inline active preview target is registered");
+    assert.ok(target, "inline reveal input is mounted");
+    assert.equal(target.inputEl.value, "x^2");
+    assert.equal(target.inputEl.selectionStart, 0);
 
-    updateMathDraft(editor, "x^3");
-    editor.flush();
-    assert.equal(editor.state.field(mathEditorField).draft, "x^3");
-    assert.equal(target.previewEl.dataset.tex, "x^3");
-
-    closeMathEditor(editor);
+    // ArrowLeft at index 0 commits/closes and steps back out BEFORE the equation (`info.pos`).
+    target.inputEl.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+    );
     editor.flush();
     assert.equal(editor.state.field(mathEditorField).name, "idle");
-    assert.equal(findInlineMath(editor.state.doc).tex, "x^2");
+    assert.equal(editor.state.selection.head, info.pos);
 
-    const info = findInlineMath(editor.state.doc);
-    openMathEditor(editor, info.pos);
-    updateMathDraft(editor, "x^4");
-    assert.equal(commitMathEditor(editor), true);
+    // ArrowLeft from immediately after InlineMath opens at entrySide "end" (caret at end).
+    editor.dispatch({ selection: GardSelection.cursor(info.pos + 1) });
     editor.flush();
-    assert.equal(findInlineMath(editor.state.doc).tex, "x^4");
+    editor.contentDOM.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+    );
+    editor.flush();
 
-    // Backspace on empty inline deletes it cleanly.
-    const nextInfo = findInlineMath(editor.state.doc);
-    openMathEditor(editor, nextInfo.pos);
-    updateMathDraft(editor, "");
-    assert.equal(deleteMathEditorNode(editor), true);
+    state = editor.state.field(mathEditorField);
+    assert.equal(state.name, "editing");
+    assert.equal(state.entrySide, "end");
+    const endTarget = activeInlineMathTarget(editor);
+    assert.ok(endTarget);
+    assert.equal(endTarget.inputEl.selectionStart, 3);
+
+    // Edit in the inline input and step out with ArrowRight at end to commit.
+    endTarget.inputEl.value = "x^3";
+    endTarget.inputEl.setSelectionRange(3, 3);
+    endTarget.inputEl.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    editor.flush();
+    assert.equal(editor.state.field(mathEditorField).draft, "x^3");
+
+    endTarget.inputEl.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    editor.flush();
+    assert.equal(editor.state.field(mathEditorField).name, "idle");
+    assert.equal(findInlineMath(editor.state.doc).tex, "x^3");
+    assert.equal(editor.state.selection.head, info.pos + 1);
+
+    // IME composing Enter and Escape inside the inline reveal input do not commit or cancel.
+    openMathEditor(editor, info.pos);
+    editor.flush();
+    const imeInput = activeInlineMathTarget(editor).inputEl;
+    imeInput.value = "x^4";
+    imeInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    imeInput.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+    );
+    imeInput.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }),
+    );
+    editor.flush();
+    assert.equal(editor.state.field(mathEditorField).name, "editing");
+    assert.equal(findInlineMath(editor.state.doc).tex, "x^3");
+
+    // Plain Escape discards draft and closes cleanly.
+    imeInput.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    editor.flush();
+    assert.equal(editor.state.field(mathEditorField).name, "idle");
+    assert.equal(findInlineMath(editor.state.doc).tex, "x^3");
+
+    // Enter during conflict never silently overwrites peer's edit.
+    openMathEditor(editor, info.pos);
+    editor.flush();
+    const conflictInput = activeInlineMathTarget(editor).inputEl;
+    conflictInput.value = "mine";
+    conflictInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    editor.dispatch({
+      changes: { from: info.pos, to: info.pos + 1, insert: [InlineMath.of("peer")] },
+    });
+    editor.flush();
+    assert.equal(editor.state.field(mathEditorField).name, "conflict");
+    activeInlineMathTarget(editor).inputEl.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    editor.flush();
+    assert.equal(editor.state.field(mathEditorField).name, "conflict");
+    assert.equal(findInlineMath(editor.state.doc).tex, "peer");
+    closeMathEditor(editor);
+    editor.flush();
+
+    // Backspace on an empty inline reveal input deletes the node cleanly.
+    openMathEditor(editor, info.pos);
+    editor.flush();
+    const delInput = activeInlineMathTarget(editor).inputEl;
+    delInput.value = "";
+    delInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    delInput.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true }),
+    );
     editor.flush();
     assert.equal(findInlineMath(editor.state.doc), null);
   } finally {
@@ -446,13 +521,15 @@ test("deleting the first of two adjacent identical inline equations never target
   }
 });
 
-test("MathPopover ignores IME composition keys and reserves forceOverwrite for the Overwrite button", () => {
+test("MathPopover renders floating live preview pill and reserves forceOverwrite for the Overwrite button", async () => {
+  await preloadKatex();
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   const commits = [];
   const cancels = [];
+  let refocused = 0;
 
   try {
     const baseState = {
@@ -460,99 +537,109 @@ test("MathPopover ignores IME composition keys and reserves forceOverwrite for t
       session: 1,
       pos: 5,
       originalTex: "x^2",
-      draft: "\\text{日本}",
+      draft: "\\frac{1}{2}",
       entrySide: "end",
       error: null,
       remoteTex: null,
     };
 
+    const anchorRect = () => ({
+      top: 120,
+      bottom: 140,
+      left: 80,
+      right: 140,
+      width: 60,
+      height: 20,
+      x: 80,
+      y: 120,
+      toJSON: () => ({}),
+    });
+
     act(() => {
       root.render(
         React.createElement(MathPopover, {
           state: baseState,
-          getAnchorRect: () => ({
-            top: 40,
-            bottom: 60,
-            left: 40,
-            right: 80,
-            width: 40,
-            height: 20,
-            x: 40,
-            y: 40,
-            toJSON: () => ({}),
-          }),
-          onDraftChange: () => null,
+          getAnchorRect: anchorRect,
           onCommit: (opts) => {
             commits.push(opts);
-            return true;
+            return false;
           },
-          onDelete: () => {},
           onCancel: (focus) => cancels.push(focus),
+          onRefocus: () => {
+            refocused++;
+          },
         }),
       );
     });
 
-    const input = document.body.querySelector(".math-popover-input");
-    assert.ok(input);
+    const pill = document.body.querySelector(".math-preview-pill");
+    assert.ok(pill, "floating preview pill mounts");
+    assert.ok(pill.querySelector("mfrac"), "KaTeX MathML preview renders live inside pill");
 
-    act(() => {
-      input.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
-          key: "Enter",
-          isComposing: true,
-          bubbles: true,
-        }),
-      );
-      input.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
-          key: "Escape",
-          isComposing: true,
-          bubbles: true,
-        }),
-      );
-    });
-    assert.equal(commits.length, 0);
-    assert.equal(cancels.length, 0);
+    // Outside click when commit is rejected refocuses the inline input and suppresses the paired click.
+    let leakedClicks = 0;
+    const onHostClick = () => {
+      leakedClicks++;
+    };
+    host.addEventListener("click", onHostClick);
+    try {
+      act(() => {
+        host.dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true }));
+        host.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+    } finally {
+      host.removeEventListener("click", onHostClick);
+    }
+    assert.equal(commits.length, 1);
+    assert.equal(commits[0].rejectSyntaxError, true);
+    assert.equal(refocused, 1);
+    assert.equal(leakedClicks, 0, "paired click is suppressed after rejected click-away");
 
+    // Conflict state exposes Discard and Overwrite buttons; Overwrite passes forceOverwrite: true.
     act(() => {
       root.render(
         React.createElement(MathPopover, {
           state: { ...baseState, name: "conflict", remoteTex: "peer" },
-          getAnchorRect: () => ({
-            top: 40,
-            bottom: 60,
-            left: 40,
-            right: 80,
-            width: 40,
-            height: 20,
-            x: 40,
-            y: 40,
-            toJSON: () => ({}),
-          }),
-          onDraftChange: () => null,
+          getAnchorRect: anchorRect,
           onCommit: (opts) => {
             commits.push(opts);
             return true;
           },
-          onDelete: () => {},
           onCancel: (focus) => cancels.push(focus),
+          onRefocus: () => {},
         }),
       );
     });
 
-    act(() => {
-      input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    });
-    assert.equal(commits.length, 1);
-    assert.equal(commits[0].forceOverwrite, false);
-
-    const overwriteBtn = document.body.querySelector(".math-popover .pages-equation-btn-primary");
+    const overwriteBtn = document.body.querySelector(
+      ".math-preview-pill .pages-equation-btn-primary",
+    );
     assert.equal(overwriteBtn.textContent, "Overwrite");
     act(() => {
       overwriteBtn.click();
     });
     assert.equal(commits.length, 2);
     assert.equal(commits[1].forceOverwrite, true);
+
+    // Deleted-node conflict shows read-only copyable input and Close button.
+    act(() => {
+      root.render(
+        React.createElement(MathPopover, {
+          state: { ...baseState, name: "conflict", pos: null, remoteTex: null },
+          getAnchorRect: () => null,
+          onCommit: () => false,
+          onCancel: (focus) => cancels.push(focus),
+          onRefocus: () => {},
+        }),
+      );
+    });
+    const copyInput = document.body.querySelector(".math-preview-pill-copy");
+    assert.ok(copyInput);
+    assert.equal(copyInput.value, "\\frac{1}{2}");
+    assert.equal(
+      document.body.querySelector(".math-preview-pill .pages-equation-btn-primary"),
+      null,
+    );
   } finally {
     act(() => root.unmount());
     host.remove();

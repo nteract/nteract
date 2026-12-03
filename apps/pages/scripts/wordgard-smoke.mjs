@@ -568,16 +568,25 @@ try {
   await expect(math).toHaveCount(2);
   await expect(content(a)).toContainText("It costs $5 and $10.");
   await expect(content(a).locator(".pages-equation mfrac")).toHaveCount(1);
-  // Inline equation edits in an anchored popover with live in-place preview.
+  // Inline equation reveals `$<input>$` in prose flow with a floating MathML preview pill.
   await a.getByRole("button", { name: "Edit equation: x^2", exact: true }).click();
   await expect(a.locator("dialog[open]")).toHaveCount(0);
-  const inlinePopover = a.locator(".math-popover");
-  await expect(inlinePopover).toBeVisible();
-  await inlinePopover.getByLabel("LaTeX equation").fill("x^3");
-  await expect(content(a).locator(".pages-equation-inline annotation").first()).toHaveText("x^3");
-  await inlinePopover.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(inlinePopover).toHaveCount(0);
+  const inlineReveal = content(a).locator(".pages-equation-reveal");
+  const previewPill = a.locator(".math-preview-pill");
+  await expect(inlineReveal).toBeVisible();
+  await expect(previewPill).toBeVisible();
+  await inlineReveal.getByLabel("LaTeX equation").fill("x^3");
+  await expect(previewPill.locator("annotation").first()).toHaveText("x^3");
+  await inlineReveal.getByLabel("LaTeX equation").press("Enter");
+  await expect(inlineReveal).toHaveCount(0);
+  await expect(previewPill).toHaveCount(0);
   await expect(content(b).locator(".pages-equation annotation").first()).toHaveText("x^3");
+  // ArrowLeft from immediately after an inline equation steps right back into `$x^3$`.
+  await a.keyboard.press("ArrowLeft");
+  await expect(inlineReveal).toBeVisible();
+  await expect(inlineReveal.getByLabel("LaTeX equation")).toHaveValue("x^3");
+  await inlineReveal.getByLabel("LaTeX equation").press("ArrowRight");
+  await expect(inlineReveal).toHaveCount(0);
   // Display equation opens as a realtime Wordgard textblock with live multiline preview.
   await a.getByRole("button", { name: "Edit equation: \\frac{a}{b}", exact: true }).click();
   const displayPreview = content(a).locator(".pages-equation-live-preview");

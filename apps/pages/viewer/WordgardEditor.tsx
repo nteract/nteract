@@ -5,11 +5,10 @@ import {
   activeInlineMathTarget,
   closeMathEditor,
   commitMathEditor,
-  deleteMathEditorNode,
+  focusInlineMathInput,
   mathEditorField,
   mathInputRule,
   tripleDollarInputRule,
-  updateMathDraft,
   wordgardMathEditing,
   type ActiveMathEditorState,
 } from "./wordgard-math.ts";
@@ -1779,12 +1778,6 @@ export function WordgardEditor(props: WordgardEditorProps) {
     return dom instanceof Element ? dom.getBoundingClientRect() : null;
   }, []);
 
-  const handleMathDraftChange = useCallback(
-    (draft: string, onAsyncError?: (error: string | null) => void) =>
-      view.current ? updateMathDraft(view.current, draft, onAsyncError) : null,
-    [],
-  );
-
   const handleMathCommit = useCallback(
     (options: {
       allowEmptyRevert: boolean;
@@ -1795,12 +1788,12 @@ export function WordgardEditor(props: WordgardEditorProps) {
     [],
   );
 
-  const handleMathDelete = useCallback(() => {
-    if (view.current) deleteMathEditorNode(view.current);
-  }, []);
-
   const handleMathCancel = useCallback((returnFocus: boolean) => {
     if (view.current) closeMathEditor(view.current, { returnFocus });
+  }, []);
+
+  const handleMathRefocus = useCallback(() => {
+    if (view.current) focusInlineMathInput(view.current);
   }, []);
 
   return (
@@ -2087,10 +2080,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
         <MathPopover
           state={mathEdit}
           getAnchorRect={getMathAnchorRect}
-          onDraftChange={handleMathDraftChange}
           onCommit={handleMathCommit}
-          onDelete={handleMathDelete}
           onCancel={handleMathCancel}
+          onRefocus={handleMathRefocus}
         />
       )}
     </div>
