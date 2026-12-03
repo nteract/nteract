@@ -172,7 +172,6 @@ export function exchangeKiloCode(
   ) as Promise<KiloCodeExchangeResult>;
 }
 
-
 export async function exchangeScopedKiloCode(
   fetcher: KiloFetcher,
   binding: unknown,
@@ -203,8 +202,10 @@ export async function exchangeScopedKiloCode(
         throw new KiloUnavailable();
       token = entry.token;
     } finally {
-      if (result && typeof result === "object" && Symbol.dispose in result &&
-          typeof result[Symbol.dispose] === "function") result[Symbol.dispose]();
+      if (result && typeof result === "object" && Symbol.dispose in result) {
+        const dispose = result[Symbol.dispose];
+        if (typeof dispose === "function") dispose.call(result);
+      }
     }
   } catch {
     throw new KiloUnavailable();
