@@ -336,8 +336,16 @@ async function restoreDiscovery(t, { interrupt }) {
       "its receipt is durable",
     );
     assert.equal(await f.storage.get("host/title-projection/pending"), true);
+    const contentTime = new Date(Date.now() - 60_000).toISOString();
+    await f.storage.put("host/content-activity", { content_updated_at: contentTime });
     await boot(h, { type: "boot" }, { check: false });
     await settle(h);
+    const listing = await f.catalogOf(f.member).storage.get(`shared/${pageId}`);
+    assert.equal(
+      listing.content_updated_at,
+      contentTime,
+      "recovery carries the Page's last content edit",
+    );
     assert.equal(await listed(), true, "boot delivers the title before the owner retries");
     assert.equal(await f.storage.get("host/title-projection/pending"), undefined);
   }
@@ -354,6 +362,58 @@ test("a member finds a restored Page", async (t) => {
 test("a member finds a restored Page after a restart interrupted its title projection", async (t) => {
   assert.equal(await restoreDiscovery(t, { interrupt: true }), true);
 });
+
+for (const recovery of ["exact retry", "fresh nonce", "Catalog reconciliation"]) {
+  test(`a failed member title delivery resumes on ${recovery}`, async (t) => {
+    const h = await host(await suite(t));
+    await walk(h, 0);
+    const { f } = h;
+    const trash = await f.catalogCall("owner", "delete_page", {
+      page_id: pageId,
+      nonce: "retry-delivery-trash",
+    });
+    assert.equal(trash.status, 200);
+    await settle(h);
+    const listed = await f.catalogCall("member", "list_pages");
+    assert.equal(
+      listed.body.pages.some((row) => row.page_id === pageId),
+      false,
+    );
+    const member = f.catalogOf(f.member).catalog;
+    const send = member.fetch.bind(member);
+    const refused = t.mock.method(member, "fetch", (request) =>
+      new URL(request.url).pathname === "/internal/projection"
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : send(request),
+    );
+    const restore = { page_id: pageId, nonce: "retry-delivery-restore" };
+    f.network.lost = 1;
+    const lost = await f.catalogCall("owner", "restore_page", restore);
+    assert.equal(lost.status, 500);
+    await settle(h);
+    assert.equal(pageState(f.page.metadata), "active");
+    assert.equal(await f.storage.get("host/title-projection/pending"), true);
+    const original = await f.storage.get("host/title-projection");
+    refused.mock.restore();
+    const retry =
+      recovery === "Catalog reconciliation"
+        ? await f.page.fetch(new Request("https://pages.internal/internal/lifecycle-state"))
+        : await f.catalogCall(
+            "owner",
+            "restore_page",
+            recovery === "fresh nonce" ? { ...restore, nonce: "retry-delivery-fresh" } : restore,
+          );
+    assert.equal(retry.status, 200);
+    await settle(h);
+    assert.deepEqual(await f.storage.get("host/title-projection"), original);
+    assert.equal(await f.storage.get("host/title-projection/pending"), undefined);
+    const healed = await f.catalogCall("member", "list_pages");
+    assert.equal(
+      healed.body.pages.some((row) => row.page_id === pageId),
+      true,
+    );
+  });
+}
 
 // The browser counts this answer as the Page being in Trash
 // (viewer/trash.ts inTrash), so a second Move to Trash clears its copy.

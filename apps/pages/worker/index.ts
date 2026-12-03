@@ -7190,7 +7190,18 @@ export class Page {
     this.advanceTitleProjection({ type: "restore", record: storedTitleProjection(stored) });
     // A member whose listing dropped this Page in Trash cannot discover it
     // to trigger a repair. Resume its owed delivery as soon as the host boots.
-    if (pending) this.cacheTitle();
+    if (pending && pageState(this.metadata) === "active") {
+      // The recorder may not have booted (and an unsupported document format
+      // never starts it). A newly relisted member needs the original edit time.
+      const activity = await this.ctx.storage.get<{ content_updated_at?: string }>(
+        CONTENT_ACTIVITY_KEY,
+      );
+      this.cacheTitle(undefined, {
+        contentUpdatedAt: validTime(activity?.content_updated_at)
+          ? activity.content_updated_at
+          : null,
+      });
+    }
   }
 
   /** Advance before effects. Local writes run in order, including clears:
@@ -7229,7 +7240,13 @@ export class Page {
   /** Project this Page's title to the Catalogs that list it, and report its
    * row to the index. `observe` marks a new observation of an unchanged
    * title: an ACL commit or a restore. */
-  cacheTitle(identity?: Partial<CompactIdentity> | null, { observe = false } = {}) {
+  cacheTitle(
+    identity?: Partial<CompactIdentity> | null,
+    {
+      observe = false,
+      contentUpdatedAt = this.contentActivity?.value ?? null,
+    }: { observe?: boolean; contentUpdatedAt?: string | null } = {},
+  ) {
     // A trashed Page must not relist itself in owner or member catalogs.
     if (pageState(this.metadata) !== "active") return;
     // A Page whose documents this host doesn't open sends the title it last
@@ -7265,7 +7282,6 @@ export class Page {
     const record = loadedPageValue(this.titleProjection?.record, "observed title");
     const observedAt = fanout ? record.observed_at : new Date().toISOString();
     const keepTime = fanout ? record.keep !== false : false;
-    const contentUpdatedAt = this.contentActivity?.value ?? null;
     const projections = recipients.map((principal) =>
       withTimeout(
         this.env.CATALOGS.getByName(principal).fetch(
@@ -7716,6 +7732,17 @@ export class Page {
       this.searchPush?.pump();
       this.commentInbox?.pump();
       flushUsage(this.env, this.ctx);
+      // Both an owner retry and Catalog reconciliation can be the next request
+      // after a member Catalog refused delivery. Retry the current observation
+      // without disturbing a newer transition or sending a settled title.
+      if (
+        (url.pathname === "/internal/restore" || url.pathname === "/internal/lifecycle-state") &&
+        !this.pendingLifecycle &&
+        pageState(this.metadata) === "active" &&
+        this.titleProjection?.name === "pending" &&
+        this.titleProjection.delivery.name === "needed"
+      )
+        this.cacheTitle();
       // Host-only routes for the owner's Catalog. The gateway never forwards
       // /internal/* paths, so only the host namespace reaches them.
       if (url.pathname === "/internal/lifecycle-state") {
@@ -9845,17 +9872,10 @@ export class Page {
     switch (response.reply) {
       case "receipt":
         return this.lifecycleResponse(context.receipt);
-      case "recorded": {
-        const recorded = loadedPageValue(context.recorded, "recorded receipt");
-        if (
-          recorded.operation === "restore_page" &&
-          recorded.receipt.restored &&
-          recorded.revision === this.metadata?.lifecycleRevision &&
-          this.titleProjection?.name === "pending"
-        )
-          this.cacheTitle();
-        return this.lifecycleResponse(recorded.receipt);
-      }
+      case "recorded":
+        return this.lifecycleResponse(
+          loadedPageValue(context.recorded, "recorded receipt").receipt,
+        );
       case "deletion":
         return this.lifecycleResponse(this.deletionReceipt());
       case "superseded":
@@ -9929,11 +9949,12 @@ export class Page {
    */
   async commitLifecycle(key: string, record: LifecycleJournalEntry, metadata?: PageHostRecord) {
     const storage = this.ctx.storage;
+    const at = await journalTime(storage, record.at);
     const restoredTitle =
       metadata && record.operation === "restore_page" && record.receipt.restored
         ? {
             title: catalogTitle(record.receipt.title),
-            observed_at: new Date(record.at).toISOString(),
+            observed_at: new Date(at).toISOString(),
             keep: false,
           }
         : undefined;
@@ -9947,7 +9968,7 @@ export class Page {
       await this.titleStorageTail;
     }
     await storage.put({
-      [lifecycleReceiptKey(key)]: { ...record, at: await journalTime(storage) },
+      [lifecycleReceiptKey(key)]: { ...record, at },
       ...(metadata && { "host/document": metadata }),
       ...(restoredTitle && { [TITLE_PROJECTION_KEY]: restoredTitle, [PROJECTION_PENDING]: true }),
     });
