@@ -12,6 +12,10 @@ try {
   await owner.goto(origin + "/pages");
   const picker = owner.getByRole("region", { name: "Starter Pages" });
   await expect(picker.getByRole("button")).toHaveCount(3);
+  await picker.getByRole("link", { name: "Connect an agent" }).click();
+  await expect(owner.getByRole("heading", { name: "Connect an agent", exact: true })).toBeVisible();
+  await owner.goBack();
+  await expect(picker).toBeVisible();
   await owner.getByRole("searchbox", { name: "Search Pages" }).fill("unmatched");
   await expect(owner.getByText("No Pages match “unmatched”.")).toBeVisible();
   await expect(picker).toHaveCount(0);

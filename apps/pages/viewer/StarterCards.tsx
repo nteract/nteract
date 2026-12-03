@@ -12,7 +12,9 @@ function Preview({ id }: { id: StarterId }) {
         </span>
       ) : id === "design" ? (
         <span className="starter-options">
-          <i>Invites</i>
+          <i>
+            <mark>Invites</mark>
+          </i>
           <i>Signup</i>
         </span>
       ) : (
@@ -50,8 +52,11 @@ export default function StarterCards({
   if (!ids.length) return <p className="library-empty">Start a page and write together.</p>;
   return (
     <section className="starter-picker" aria-label="Starter Pages">
-      <h2>Pick a starting point</h2>
-      <p>Choose a template to create your own editable Page.</p>
+      <h2>Get started</h2>
+      <p>
+        Pick a template to create your first Page. <a href="/connect">Connect an agent</a> to draft,
+        edit, and comment.
+      </p>
       <div>
         {ids.map((id) => (
           <button

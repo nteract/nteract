@@ -12,6 +12,12 @@
 .starter-picker > p {
   margin: 0.5rem 0 1.5rem;
 }
+.starter-picker > p a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.17em;
+  white-space: nowrap;
+}
 .starter-picker > div {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
@@ -101,6 +107,11 @@
   border: 1px solid var(--mark);
   font-style: normal;
   font-size: 0.6rem;
+}
+.starter-options mark {
+  color: inherit;
+  background: linear-gradient(-2deg, transparent 9%, #ffe080 10% 75%, transparent 76%);
+  padding-inline: 0.08em;
 }
 .starter-bars {
   height: 2rem;
