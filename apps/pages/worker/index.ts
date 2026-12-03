@@ -1391,7 +1391,6 @@ export class Catalog {
             "Page already has another creation request",
             "creation_conflict",
           );
-        const { location, rekeyed } = await this.resolveLocation(request, registering ? {} : args);
         let templateBody: string | undefined;
         if (isStarter(args.starter)) {
           const configured = this.env[`PAGES_STARTER_${args.starter.toUpperCase()}_MARKDOWN`];
@@ -1415,24 +1414,40 @@ export class Catalog {
           pageId,
           createdAt: new Date().toISOString(),
         };
+        const placement = dataset
+          ? undefined
+          : await this.resolveLocation(request, registering ? {} : args);
         intent = await reserveOperation(this.storage, { key, entry: intent });
-        // The intent and the pending entry, which alone records the new
-        // Page's location, commit together. A retry reads the location back.
-        await this.storage.put({
-          ...(await rekeyedEntries(this.storage, rekeyed)),
-          ...(dataset && { [DASHBOARD_STAGE]: null }),
-          [key]: intent,
-          [`page/${intent.pageId}`]: {
-            page_id: intent.pageId,
-            title: catalogTitle(args.title),
-            created_at: intent.createdAt,
-            updated_at: intent.createdAt,
-            pending: true,
-            ...location,
-          },
-        });
+        if (!placement) {
+          // Dashboard has no parent or Project. Its journal holds the ID, dataset
+          // and body until every document is ready. Only a published Dashboard
+          // gets a page/ key, which is what consumes the account's Page quota.
+          await this.storage.put({ [key]: intent, [DASHBOARD_STAGE]: null });
+        } else {
+          const { location, rekeyed } = placement;
+          await this.storage.put({
+            ...(await rekeyedEntries(this.storage, rekeyed)),
+            [key]: intent,
+            [`page/${intent.pageId}`]: {
+              page_id: intent.pageId,
+              title: catalogTitle(args.title),
+              created_at: intent.createdAt,
+              updated_at: intent.createdAt,
+              pending: true,
+              ...location,
+            },
+          });
+        }
       }
       if (!hasCreationId(intent)) throw new Error("Missing creation page ID");
+      if (inspected.entry && args.starter === "dashboard") {
+        // Earlier starter builds reserved a counted row before the rich edits.
+        // Its journal already has everything needed to resume without the row.
+        const pageKey = `page/${intent.pageId}`;
+        const previous = await this.storage.get<CatalogEntry>(pageKey);
+        if (previous?.pending) await this.storage.delete(pageKey);
+        await this.requirePageRoom(limit);
+      }
       return await this.completeCreation(request, {
         key,
         intent,
@@ -1470,14 +1485,13 @@ export class Catalog {
     },
   ) {
     const pageId = intent.pageId;
-    const pending = await this.storage.get<CatalogEntry>(`page/${pageId}`);
-    if (!pending) throw new Error("A pending creation has no Catalog entry");
-    // A resumed creation checks its parent again: the parent may have
-    // moved to Trash since the intent was reserved. The intent stays
-    // pending; restoring the parent and retrying finishes it.
-    if (resumed && pending.parent_id) await this.activeParent(pending.parent_id);
-    const delegated = typeof pending.creator === "string";
     const starter = !registering && isStarter(args.starter) ? args.starter : null;
+    const pending =
+      starter === "dashboard" ? undefined : await this.storage.get<CatalogEntry>(`page/${pageId}`);
+    if (!pending && starter !== "dashboard")
+      throw new Error("A pending creation has no Catalog entry");
+    if (resumed && pending?.parent_id) await this.activeParent(pending.parent_id);
+    const delegated = typeof pending?.creator === "string";
     // The Page learns its content and owner, never its location.
     const response = await this.env.PAGES.getByName(pageId).fetch(
       forwarded(
@@ -1518,18 +1532,32 @@ export class Catalog {
       if (result instanceof Response) return result;
       createdReceipt.revision = result;
     }
+    // The Catalog serializes creates through publication. An interrupted
+    // Dashboard joins the current root order when it finally succeeds.
+    const placement = pending ? undefined : await this.resolveLocation(request, {});
+    const recorded: CatalogEntry = pending ?? {
+      page_id: pageId,
+      ...(typeof intent.createdAt === "string" && {
+        created_at: intent.createdAt,
+        updated_at: intent.createdAt,
+      }),
+      ...placement?.location,
+    };
     intent.receipt = {
       ...createdReceipt,
-      ...receiptLocation(await locationEntries(this.storage), pageId),
+      ...(pending && receiptLocation(await locationEntries(this.storage), pageId)),
     };
     intent.pending = false;
-    // The owner's display name only served the Page host's check.
-    const { pending: _pending, owner_name: _ownerName, ...created } = pending;
+    const { pending: _pending, owner_name: _ownerName, ...created } = recorded;
     const entry = { ...created, title: catalogTitle(intent.receipt?.title) };
     // The mark lands before the entry, so no listing reads D1 without the
     // new Page; the owner's row is written after the response.
     const marks = await markPagesForIndex(this.env, this.storage, [pageId]);
-    await this.storage.put({ [key]: intent, [`page/${pageId}`]: entry });
+    await this.storage.put({
+      ...(placement && (await rekeyedEntries(this.storage, placement.rekeyed))),
+      [key]: intent,
+      [`page/${pageId}`]: entry,
+    });
     await this.storage.sync();
     this.indexInBackground(owner, [{ entry, state: "active" }], marks);
     return json(intent.receipt);
