@@ -661,6 +661,11 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.equal(nextLoads.includes(editor), false, "the next-thread chunk doesn't load the editor");
   for (const input of inputsOf(nextLoads))
     assert.doesNotMatch(input, /wordgard|CommentRichText/, `the next-thread chunk loads ${input}`);
+  const starterCards = chunks.find(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/StarterCards.tsx",
+  );
+  assert.ok(starterCards, "the first-visit picker loads only for an empty library");
+  assert.equal(shell.includes("viewer/StarterCards.tsx"), false);
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -672,7 +677,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
         ),
       ),
     ].sort(),
-    [editor, shrink, bodySearch, inbox, nextWaiting].sort(),
+    [editor, shrink, bodySearch, inbox, nextWaiting, starterCards].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within

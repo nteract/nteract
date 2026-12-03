@@ -1,3 +1,4 @@
+import { configuredStarters } from "../shared/starter-pages.ts";
 import { emptyStateArt } from "./empty-state-art.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { isMap } from "../model/view-record.ts";
@@ -992,6 +993,12 @@ const gateway = {
         const local = await handleLocalOidcRequest(request, env, { store: localOidcStore(env.DB) });
         if (local) return local;
       }
+      if (url.pathname === "/api/starters" && request.method === "GET")
+        return Response.json(
+          configuredStarters(env.PAGES_STARTERS).filter(
+            (id) => id !== "dashboard" || !!env.PAGES_ASSETS,
+          ),
+        );
       if (url.pathname === "/connect") return connectAgentResponse(request, env);
       if (url.pathname.startsWith("/empty-")) {
         const art = await emptyStateArt(request, url, env);

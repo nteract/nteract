@@ -51,7 +51,8 @@
 // `pageCreations()` below holds what outlives one run: the one-at-a-time
 // guard and the attempts to replay, per placement, for one account.
 
-export type PagePlacement = { project_id?: string; parent_id?: string };
+import type { StarterId } from "../shared/starter-pages.ts";
+export type PagePlacement = { starter?: StarterId; project_id?: string; parent_id?: string };
 export type PageCreateAttempt = { nonce: string; [key: string]: unknown };
 export type PageCreateReceipt = { page_id: string; [key: string]: unknown };
 export type PageCreateStateName =
@@ -107,9 +108,8 @@ const RUNNING = Object.freeze(["preparing", "writing", "writingDetached", "openi
 /**
  * create_page's placement arguments.
  */
-export function placementArguments(
-  placement: PagePlacement | null | undefined,
-): { parent_id: string } | { project_id: string } {
+export function placementArguments(placement: PagePlacement | null | undefined) {
+  if (placement?.starter) return { starter: placement.starter };
   if (placement?.parent_id) return { parent_id: placement.parent_id };
   if (placement?.project_id) return { project_id: placement.project_id };
   throw new TypeError("A Page created here needs a Project or a parent Page");
@@ -120,6 +120,7 @@ export function placementArguments(
  */
 export function placementKey(placement: PagePlacement | null | undefined): string {
   const args = placementArguments(placement);
+  if (args.starter) return `starter:${args.starter}`;
   return "parent_id" in args ? `parent:${args.parent_id}` : `project:${args.project_id}`;
 }
 
@@ -265,7 +266,7 @@ export async function runPageCreation({
         event = { type: "prepared", attempt: effect.attempt ?? { nonce: crypto.randomUUID() } };
       } else if (effect.type === "write") {
         const receipt = await call("create_page", {
-          title: "Untitled",
+          ...(!effect.placement.starter && { title: "Untitled" }),
           ...placementArguments(effect.placement),
           ...effect.attempt,
         });
@@ -353,7 +354,28 @@ export function pageCreations({ run = runPageCreation }: { run?: typeof runPageC
       const key = placementKey(placement);
       const result = await exclusive(async () => {
         account(principal);
-        const state = await run({ placement, attempt: attempts.get(key) ?? null, ...deps });
+        let attempt = attempts.get(key) ?? null;
+        // Dashboard creates several documents before publication. Keep its nonce
+        // through reloads so a retry can finish the reserved Page.
+        const storedKey =
+          placement.starter === "dashboard" ? `pages.dashboard-attempt.${principal}` : null;
+        if (storedKey) {
+          try {
+            attempt ??= { nonce: localStorage.getItem(storedKey) || crypto.randomUUID() };
+            localStorage.setItem(storedKey, attempt.nonce);
+          } catch {
+            /* The in-memory attempt still supports same-tab retries. */
+          }
+        }
+        const state = await run({ placement, attempt, ...deps });
+        if (storedKey && !replayAttempt(state)) {
+          try {
+            if (localStorage.getItem(storedKey) === attempt?.nonce)
+              localStorage.removeItem(storedKey);
+          } catch {
+            /* Storage can be disabled. */
+          }
+        }
         if (owner !== principal) return state;
         const next = replayAttempt(state);
         if (next) attempts.set(key, next);

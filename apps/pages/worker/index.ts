@@ -1,3 +1,9 @@
+import { configuredStarters, isStarter, starters } from "../shared/starter-pages.ts";
+import {
+  populateStarterDashboard,
+  starterMarkdown,
+  storeDashboardDataset,
+} from "./starter-pages.ts";
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
@@ -666,6 +672,10 @@ type MoveRun = ReturnType<typeof validateMoveInput> & {
   trashedDescendants?: string[];
 };
 type Inspection = Awaited<ReturnType<typeof inspectOperation>>;
+// A Catalog serializes creations. Until the dataset is confirmed, every Dashboard
+// attempt reuses this unassigned Page ID. An uncertain R2 write therefore
+// consumes neither a Page slot nor a second asset key after a reload.
+const DASHBOARD_STAGE = "host/starter-dashboard-stage";
 type Creation = OperationEntry & { pageId: string; receipt?: CatalogObject };
 type ProjectCreation = Creation & {
   spaceId: string;
@@ -1286,8 +1296,25 @@ export class Catalog {
             "purge_preview_required",
           );
       }
-      if (body.operation === "create_page") validateCreateInput(args);
+      if (body.operation === "create_page") {
+        validateCreateInput(args);
+        if (
+          args.starter !== undefined &&
+          (!isStarter(args.starter) ||
+            args.project_id ||
+            args.space_id ||
+            args.parent_id ||
+            args.title !== undefined ||
+            args.markdown !== undefined)
+        )
+          throw new HttpError(
+            400,
+            "A starter creates a personal Page with its own title and content",
+          );
+      }
       if (registering) {
+        if (args.starter !== undefined)
+          throw new HttpError(400, "Only create_page accepts a starter", "invalid_arguments");
         requireRegistrationAccount(args, identity);
         // A retry of a registration this Catalog already recorded resends the
         // bytes the browser saved with the draft, which this build may no
@@ -1347,6 +1374,12 @@ export class Catalog {
         return replay;
       }
       if (!intent) {
+        if (
+          isStarter(args.starter) &&
+          (!configuredStarters(this.env.PAGES_STARTERS).includes(args.starter) ||
+            (args.starter === "dashboard" && !this.env.PAGES_ASSETS))
+        )
+          throw new HttpError(400, "This starter is unavailable");
         await this.requirePageRoom(limit);
         if (
           registering &&
@@ -1359,10 +1392,27 @@ export class Catalog {
             "creation_conflict",
           );
         const { location, rekeyed } = await this.resolveLocation(request, registering ? {} : args);
+        let templateBody: string | undefined;
+        if (isStarter(args.starter)) {
+          const configured = this.env[`PAGES_STARTER_${args.starter.toUpperCase()}_MARKDOWN`];
+          templateBody =
+            typeof configured === "string" ? configured : starterMarkdown[args.starter];
+          validateCreateInput({ markdown: templateBody });
+        }
+        let pageId = registering ? requirePageIdArgument(args.page_id) : crypto.randomUUID();
+        let dataset: string | undefined;
+        if (args.starter === "dashboard" && this.env.PAGES_ASSETS) {
+          const staged = await this.storage.get<string>(DASHBOARD_STAGE);
+          if (staged) pageId = staged;
+          else await this.storage.put(DASHBOARD_STAGE, pageId);
+          dataset = await storeDashboardDataset(this.env.PAGES_ASSETS, pageId);
+        }
         intent = {
           fingerprint: digest,
           pending: true,
-          pageId: body.operation === "create_page" ? crypto.randomUUID() : args.page_id,
+          ...(dataset && { dataset }),
+          ...(templateBody !== undefined && { templateBody }),
+          pageId,
           createdAt: new Date().toISOString(),
         };
         intent = await reserveOperation(this.storage, { key, entry: intent });
@@ -1370,6 +1420,7 @@ export class Catalog {
         // Page's location, commit together. A retry reads the location back.
         await this.storage.put({
           ...(await rekeyedEntries(this.storage, rekeyed)),
+          ...(dataset && { [DASHBOARD_STAGE]: null }),
           [key]: intent,
           [`page/${intent.pageId}`]: {
             page_id: intent.pageId,
@@ -1426,6 +1477,7 @@ export class Catalog {
     // pending; restoring the parent and retrying finishes it.
     if (resumed && pending.parent_id) await this.activeParent(pending.parent_id);
     const delegated = typeof pending.creator === "string";
+    const starter = !registering && isStarter(args.starter) ? args.starter : null;
     // The Page learns its content and owner, never its location.
     const response = await this.env.PAGES.getByName(pageId).fetch(
       forwarded(
@@ -1434,8 +1486,8 @@ export class Catalog {
         registering
           ? { ...args, page_id: pageId }
           : {
-              title: args.title,
-              markdown: args.markdown,
+              title: starter ? starters[starter].title : args.title,
+              markdown: starter ? intent.templateBody : args.markdown,
               page_id: pageId,
               ...(delegated && { owner }),
             },
@@ -1450,8 +1502,24 @@ export class Catalog {
     }
     if (!response.ok) return response;
     // The receipt reports the location this Catalog recorded.
+    const createdReceipt = await response.json();
+    if (starter === "dashboard") {
+      if (!this.env.PAGES_ASSETS)
+        throw new HttpError(503, "Dashboard asset storage is unavailable");
+      const result = await populateStarterDashboard(
+        request,
+        this.env.PAGES.getByName(pageId),
+        typeof intent.dataset === "string"
+          ? intent.dataset
+          : await storeDashboardDataset(this.env.PAGES_ASSETS, pageId),
+        pageId,
+        createdReceipt.revision,
+      );
+      if (result instanceof Response) return result;
+      createdReceipt.revision = result;
+    }
     intent.receipt = {
-      ...(await response.json()),
+      ...createdReceipt,
       ...receiptLocation(await locationEntries(this.storage), pageId),
     };
     intent.pending = false;

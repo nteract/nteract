@@ -92,6 +92,7 @@ const browserSession = (identity: Partial<PagesCompactIdentity> | null | undefin
 export const API_ARGUMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   // The library grid's cards. No MCP tool describes it.
   page_cards: ["page_ids"],
+  create_page: ["starter"],
   // The comment inbox's read marks (comment-inbox-read.ts). No MCP tool
   // describes the operation. A mark names the account whose rows it read;
   // another signed-in account is refused before anything is written.
