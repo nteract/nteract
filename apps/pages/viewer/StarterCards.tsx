@@ -54,8 +54,8 @@ export default function StarterCards({
     <section className="starter-picker" aria-label="Starter Pages">
       <h2>Get started</h2>
       <p>
-        Pick a template to create your first Page. <a href="/connect">Connect an agent</a> to draft,
-        edit, and comment.
+        Pick a template to see what you and your agents can make together. Or just{" "}
+        <a href="/connect">connect your agent</a> and start using Pages right away.
       </p>
       <div>
         {ids.map((id) => (
