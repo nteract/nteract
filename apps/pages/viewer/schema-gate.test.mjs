@@ -151,7 +151,6 @@ test("a remote change that adds an unknown feature makes the open Page read-only
   assert.equal(s.doc.title, "Peer rename", "sync continues");
 });
 
-const require = createRequire(import.meta.url);
 const bundled = await build({
   entryPoints: [fileURLToPath(new URL("./SchemaNotice.tsx", import.meta.url))],
   bundle: true,
@@ -159,14 +158,22 @@ const bundled = await build({
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  tsconfig: fileURLToPath(new URL("../tsconfig.runtime.json", import.meta.url)),
   plugins: [
     {
       name: "test-component",
       setup(build) {
-        build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
-          path: pathToFileURL(require.resolve(path)).href,
-          external: true,
-        }));
+        build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
+          if (path.startsWith("@/")) return;
+          return {
+            path: pathToFileURL(
+              createRequire(
+                resolveDir ? pathToFileURL(resolveDir + "/package.json") : import.meta.url,
+              ).resolve(path),
+            ).href,
+            external: true,
+          };
+        });
       },
     },
   ],

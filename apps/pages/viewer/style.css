@@ -2020,26 +2020,25 @@ span.unknown-node {
   }
 }
 
+/* Full-page state cards (.access-notice) and in-page Design-Law card notices
+   ([data-slot="notice"][data-variant="card"]) share inner typography and
+   secondary button framing while @/components/ui/notice owns notice surfaces. */
 .access-notice {
   margin: 12px 0 24px;
   padding: 0.9rem 1.05rem;
   background: var(--muted);
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-md);
   font-size: 0.875rem;
   line-height: 1.5;
 }
-.access-notice.schema-notice {
-  background: var(--warning-soft);
-  border-color: var(--warning-border);
-}
-.access-notice p {
+:is(.access-notice, [data-slot="notice"][data-variant="card"]) p {
   margin: 0 0 0.65rem;
 }
-.access-notice p:last-child {
+:is(.access-notice, [data-slot="notice"][data-variant="card"]) p:last-child {
   margin-bottom: 0;
 }
-.access-notice button {
+:is(.access-notice, [data-slot="notice"][data-variant="card"]) button {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
@@ -2050,12 +2049,14 @@ span.unknown-node {
   font-weight: 500;
   vertical-align: middle;
 }
-.access-notice button:not(.primary):not(.danger-action) {
+:is(.access-notice, [data-slot="notice"][data-variant="card"])
+  button:not(.primary):not(.danger-action) {
   border-color: var(--border);
   background: var(--background);
   color: var(--foreground);
 }
-.access-notice button:not(.primary):not(.danger-action):hover:not(:disabled) {
+:is(.access-notice, [data-slot="notice"][data-variant="card"])
+  button:not(.primary):not(.danger-action):hover:not(:disabled) {
   background: var(--accent);
 }
 /* Full-page states (NoAccess, RetiredPage, UnopenedPage): a neutral card stands in for the Page. */
@@ -2063,7 +2064,7 @@ span.unknown-node {
   padding: 1.5rem 1.75rem;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 1rem;
+  border-radius: var(--radius-lg);
   font-size: 0.9375rem;
 }
 .welcome .access-notice h1 {

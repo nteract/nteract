@@ -8,6 +8,7 @@ const IMPORT_SPECIFIER =
   /(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 const STRING_LITERAL =
   /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`/g;
+const CLASS_SITE = /\b(?:[A-Za-z]*[cC]lassName\s*[=:]\s*|(?:cn|cva)\s*\()/g;
 const TOKEN_SEPARATOR = /[\s"'`{};<>]+/;
 const EDGE_COMMA = /^,+|,+$/g;
 const VIEWER_SOURCE_FILE = /\.[jt]sx?$/;
@@ -84,6 +85,50 @@ export function tailwindSourceFiles(app, root) {
   return [...files].sort();
 }
 
+/** Advance past a balanced delimited expression (quotes or `{...}` / `(...)`)
+ * starting at `start`, returning the exclusive end index.
+ * @param {string} source
+ * @param {number} start
+ * @param {string} open
+ * @param {string} close
+ */
+function scanBalanced(source, start, open, close) {
+  let depth = 0;
+  let quote = "";
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\") {
+        i++;
+      } else if (ch === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      if (nl < 0) return source.length;
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      if (end < 0) return source.length;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === open) {
+      depth++;
+    } else if (ch === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return source.length;
+}
+
 /** Extract candidate Tailwind utility tokens from string and template literals.
  * @param {string} source
  * @param {Set<string>} out
@@ -95,6 +140,38 @@ export function collectTailwindCandidates(source, out) {
       const raw = part.replace(EDGE_COMMA, "");
       if (!raw || raw.length > 160) continue;
       out.add(raw);
+    }
+  }
+}
+
+/** Extract candidates only from `className` / `*ClassName` attributes and
+ * `cn(...)` / `cva(...)` calls so plain prose strings in `apps/pages/viewer/`
+ * do not emit unused Tailwind utilities (such as `.container` or `.table`).
+ * @param {string} source
+ * @param {Set<string>} out
+ */
+export function collectViewerClassCandidates(source, out) {
+  for (const match of source.matchAll(CLASS_SITE)) {
+    const endOfMatch = match.index + match[0].length;
+    if (match[0].endsWith("(")) {
+      const end = scanBalanced(source, endOfMatch - 1, "(", ")");
+      collectTailwindCandidates(source.slice(endOfMatch - 1, end), out);
+      continue;
+    }
+    const ch = source[endOfMatch];
+    if (ch === "{") {
+      const end = scanBalanced(source, endOfMatch, "{", "}");
+      collectTailwindCandidates(source.slice(endOfMatch, end), out);
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      let i = endOfMatch + 1;
+      while (i < source.length) {
+        if (source[i] === "\\") i += 2;
+        else if (source[i] === ch) {
+          i++;
+          break;
+        } else i++;
+      }
+      collectTailwindCandidates(source.slice(endOfMatch, i), out);
     }
   }
 }
@@ -134,8 +211,12 @@ export async function compilePagesTailwind(entryFile, app, options = {}) {
 
   /** @type {Set<string>} */
   const candidates = new Set();
-  for (const file of tailwindSourceFiles(app, root))
-    collectTailwindCandidates(readFileSync(file, "utf8"), candidates);
+  const uiRoot = path.resolve(root, "src/components/ui") + path.sep;
+  for (const file of tailwindSourceFiles(app, root)) {
+    const src = readFileSync(file, "utf8");
+    if (file.startsWith(uiRoot)) collectTailwindCandidates(src, candidates);
+    else collectViewerClassCandidates(src, candidates);
+  }
   if (options.extraCandidates) for (const token of options.extraCandidates) candidates.add(token);
 
   return compiler.build([...candidates]);

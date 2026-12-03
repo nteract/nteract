@@ -29,6 +29,7 @@ import {
   Unplug,
   X,
 } from "lucide-react";
+import { Notice } from "@/components/ui/notice";
 import { useCommentAuthorPictures } from "./comment-author-pictures.ts";
 import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
@@ -2622,28 +2623,37 @@ function App() {
                   />
                 )}
                 {session.authRequired && (
-                  <p className="error" role="alert">
-                    {session.authProblem}{" "}
-                    <a href="/api/auth/login" target="_blank" rel="noopener noreferrer">
-                      Sign in
-                    </a>{" "}
-                    <button onClick={() => session.retryConnection({ retryReceipt: true })}>
+                  <Notice tone="error" role="alert" className="my-3">
+                    <p>
+                      {session.authProblem}{" "}
+                      <a href="/api/auth/login" target="_blank" rel="noopener noreferrer">
+                        Sign in
+                      </a>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => session.retryConnection({ retryReceipt: true })}
+                    >
                       Retry connection
                     </button>
-                  </p>
+                  </Notice>
                 )}
                 {session.accessProblem && (
-                  <div className="access-notice" role="status">
+                  <Notice tone="warning" role="status" className="my-3 mb-6">
                     <p>{session.accessProblem}</p>
-                    <button onClick={() => downloadDraft()}>Download local draft</button>
+                    <button type="button" onClick={() => downloadDraft()}>
+                      Download local draft
+                    </button>
                     {session.accessReloadRequired && (
-                      <button onClick={() => reloadAccess()}>Reload current Page</button>
+                      <button type="button" onClick={() => reloadAccess()}>
+                        Reload current Page
+                      </button>
                     )}
-                  </div>
+                  </Notice>
                 )}
                 {(session.refusalEvidence || session.recoveryCapture?.state.name !== "idle") &&
                   session.recoveryCapture && (
-                    <div className="access-notice" role="status">
+                    <Notice tone="warning" role="status" className="my-3 mb-6">
                       {session.refusalEvidence && (
                         <p>
                           Sync returned {session.refusalEvidence.code}. This does not identify an
@@ -2667,6 +2677,7 @@ function App() {
                         </p>
                       ) : null}
                       <button
+                        type="button"
                         onClick={saveRecoveryCopy}
                         disabled={["capturing", "persisting"].includes(
                           session.recoveryCapture.state.name,
@@ -2677,14 +2688,19 @@ function App() {
                           : "Save recovery copy"}
                       </button>
                       {recoveryState?.name === "archived" && (
-                        <button onClick={() => downloadDraft(recoveryState.record)}>
+                        <button type="button" onClick={() => downloadDraft(recoveryState.record)}>
                           Download recovery copy
                         </button>
                       )}
-                    </div>
+                    </Notice>
                   )}
                 {!!session.trash && (
-                  <div className="access-notice trash-notice" role="status">
+                  <Notice
+                    tone="neutral"
+                    icon={<Trash2 size={16} />}
+                    role="status"
+                    className="trash-notice my-3 mb-6"
+                  >
                     <p>This Page is in Trash. It is read-only and hidden from collaborators.</p>
                     {session.canRestore && (
                       <button type="button" className="primary" onClick={restoreCurrent}>
@@ -2694,7 +2710,7 @@ function App() {
                     <button type="button" onClick={showTrash}>
                       Open Trash
                     </button>
-                  </div>
+                  </Notice>
                 )}
                 {/* Edits the host refuses can only wait in this browser's checkpoint;
                     the notice's Reload accepts that. */}

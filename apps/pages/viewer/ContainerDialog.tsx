@@ -3,6 +3,7 @@
 // one a dialog passes) decides every step; this file only runs its effects
 // and renders.
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Notice } from "@/components/ui/notice";
 
 const DialogSurface = lazy(() => import("./DialogSurface.tsx"));
 
@@ -33,7 +34,7 @@ class DialogChunkBoundary extends Component<
   override render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="access-notice" role="alert">
+      <Notice tone="warning" role="alert" className="my-3">
         <p>
           Couldn&apos;t load the {this.props.title} dialog. Reload the page to pick up the latest
           version.
@@ -44,7 +45,7 @@ class DialogChunkBoundary extends Component<
         <button type="button" onClick={this.props.onClose}>
           Dismiss
         </button>
-      </div>
+      </Notice>
     );
   }
 }

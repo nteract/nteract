@@ -100,6 +100,63 @@
   --sev-ok: var(--live-ink, #4ade80);
 }
 
+/* Shared Design-Law Notice surface tokens (1px tinted border, <=8% background
+   tint mixed into --background so sticky strips stay opaque over scrolled
+   content, severity carried by the icon). */
+[data-slot="notice"] {
+  --notice-accent: var(--muted-foreground);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--foreground);
+  border-style: solid;
+  border-color: var(--border);
+  background: var(--muted);
+}
+[data-slot="notice"][data-variant="card"] {
+  border-width: 1px;
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.9rem;
+}
+[data-slot="notice"][data-variant="strip"] {
+  border-width: 1px 0;
+  padding: 0.5rem 1.5rem;
+}
+@media (max-width: 600px) {
+  [data-slot="notice"][data-variant="strip"] {
+    padding-inline: 0.75rem;
+  }
+}
+[data-slot="notice"][data-tone="info"] {
+  --notice-accent: var(--sev-info);
+}
+[data-slot="notice"][data-tone="warning"] {
+  --notice-accent: var(--sev-warn);
+}
+[data-slot="notice"][data-tone="error"] {
+  --notice-accent: var(--sev-error);
+}
+[data-slot="notice"][data-tone="success"] {
+  --notice-accent: var(--sev-ok);
+}
+[data-slot="notice"]:not([data-tone="neutral"]) {
+  border-color: color-mix(in oklab, var(--notice-accent) 28%, var(--border));
+  background: color-mix(in oklab, var(--notice-accent) 7%, var(--background));
+}
+[data-slot="notice"] > [data-slot="notice-icon"] {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 1.5rem;
+  color: var(--notice-accent);
+}
+[data-slot="notice"] > [data-slot="notice-body"] {
+  min-width: 0;
+  flex: 1;
+}
+
 @keyframes queue-breathe {
   0%,
   100% {
