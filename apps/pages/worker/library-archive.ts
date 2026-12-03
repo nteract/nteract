@@ -11,9 +11,10 @@
 // manifest.json is written last. A reader fetches the manifest first and
 // checks its sha256 against the revision, so a reader never starts on a
 // revision with no manifest in the bucket: a copy that stopped part way
-// gives no view a library map, and a retry puts the same bytes again. The
-// files of such a copy still answer by path; each matched its digest before
-// it was put. Nothing deletes an archived revision.
+// gives no view a library map, and a retry lists existing keys under the
+// revision prefix to copy only what is missing before writing manifest.json.
+// The files of an incomplete copy still answer by path; each matched its
+// digest before it was put. Nothing deletes an archived revision.
 import { LIBRARY_PATH, LIBRARY_REVISION, libraryPath } from "../shared/library-catalog.ts";
 
 export type PagesR2Bucket = import("../types/pages.d.ts").PagesR2Bucket;
@@ -38,8 +39,13 @@ export type ArchiveRequestIo = {
   bucket: ArchiveBucket;
   origin: string;
 };
+export type CopyRevisionOptions = ArchiveRequestIo & { concurrency?: number };
 
 export const LIBRARY_MANIFEST = "manifest.json";
+/** Concurrent file copies per revision, matching Workers' 6 outbound slots. */
+export const ARCHIVE_COPY_CONCURRENCY = 6;
+/** Listing pages read before skipping already-archived files (1,000 keys/page). */
+const ARCHIVE_LIST_PAGES = 16;
 
 /**
  * The bucket key of one catalog file: catalog/<revision>/<name>.
@@ -164,17 +170,42 @@ async function readAsset(
 }
 
 /**
+ * Keys already present under `prefix`, or empty when the bucket lacks `list`
+ * or listing fails (copying falls back to uploading every file).
+ */
+async function listExistingKeys(bucket: ArchiveBucket, prefix: string): Promise<Set<string>> {
+  const keys = new Set<string>();
+  if (typeof bucket.list !== "function") return keys;
+  let cursor: string | undefined;
+  try {
+    for (let page = 0; page < ARCHIVE_LIST_PAGES; page++) {
+      const listed = await bucket.list(cursor !== undefined ? { prefix, cursor } : { prefix });
+      for (const object of listed.objects ?? []) {
+        if (typeof object.key === "string") keys.add(object.key);
+      }
+      if (!listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+  } catch {
+    return new Set();
+  }
+  return keys;
+}
+
+/**
  * Copy `revision` from the build's assets into the bucket: every file the
- * manifest lists, each checked against its sha256 there, then the manifest,
- * checked against the revision. Throws ArchiveRefusal on a mismatch or a
- * missing file, before the manifest is written.
+ * manifest lists not already under the revision prefix, copied with bounded
+ * concurrency after checking each file's sha256 against the manifest, then
+ * the manifest itself, checked against the revision. Throws ArchiveRefusal
+ * on a mismatch or a missing file, before the manifest is written.
  */
 export async function copyRevision({
   assets,
   bucket,
   origin,
   revision,
-}: ArchiveRequestIo): Promise<void> {
+  concurrency = ARCHIVE_COPY_CONCURRENCY,
+}: CopyRevisionOptions): Promise<void> {
   const manifestBytes = await readAsset(assets, origin, revision, LIBRARY_MANIFEST);
   if ((await sha256Hex(manifestBytes)) !== revision) throw new ArchiveRefusal("manifest_digest");
 
@@ -186,15 +217,54 @@ export async function copyRevision({
   }
   if (!files || typeof files !== "object" || Array.isArray(files))
     throw new ArchiveRefusal("manifest_shape");
+
+  const entries: Array<[string, string]> = [];
   for (const [name, digest] of Object.entries(files)) {
     if (name === LIBRARY_MANIFEST || !LIBRARY_PATH.test(libraryPath(revision, name)))
       throw new ArchiveRefusal("file_name");
     if (typeof digest !== "string" || !LIBRARY_REVISION.test(digest))
       throw new ArchiveRefusal("manifest_shape");
-    const bytes = await readAsset(assets, origin, revision, name);
-    if ((await sha256Hex(bytes)) !== digest) throw new ArchiveRefusal("file_digest");
-    await bucket.put(archiveKey(revision, name), bytes);
+    entries.push([name, digest]);
   }
+
+  if (entries.length > 0) {
+    const existing = await listExistingKeys(bucket, archiveKey(revision, ""));
+    const pending = entries.filter(([name]) => !existing.has(archiveKey(revision, name)));
+    if (pending.length > 0) {
+      const maxWorkers = Number.isFinite(concurrency)
+        ? Math.max(1, Math.floor(concurrency))
+        : ARCHIVE_COPY_CONCURRENCY;
+      const workerCount = Math.min(maxWorkers, pending.length);
+      let nextIndex = 0;
+      let failed = false;
+      let firstError: unknown;
+
+      const worker = async (): Promise<void> => {
+        while (!failed) {
+          const index = nextIndex++;
+          if (index >= pending.length) return;
+          const [name, digest] = pending[index];
+          try {
+            const bytes = await readAsset(assets, origin, revision, name);
+            if (failed) return;
+            if ((await sha256Hex(bytes)) !== digest) throw new ArchiveRefusal("file_digest");
+            if (failed) return;
+            await bucket.put(archiveKey(revision, name), bytes);
+          } catch (error) {
+            if (!failed) {
+              failed = true;
+              firstError = error;
+            }
+            return;
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, worker));
+      if (failed) throw firstError;
+    }
+  }
+
   await bucket.put(archiveKey(revision, LIBRARY_MANIFEST), manifestBytes);
 }
 
@@ -217,7 +287,10 @@ function logArchiveFailure(revision: string, error: unknown): void {
  * if any, has run; it never rejects. `archive.state(revision)` reads the
  * current state. `now` is the clock the failure waits use.
  */
-export function libraryArchive({ now = Date.now }: { now?: () => number } = {}) {
+export function libraryArchive({
+  now = Date.now,
+  concurrency = ARCHIVE_COPY_CONCURRENCY,
+}: { now?: () => number; concurrency?: number } = {}) {
   const states: Map<string, ArchiveState> = new Map();
 
   const state = (revision: string): ArchiveState => states.get(revision) ?? { kind: "unknown" };
@@ -234,7 +307,7 @@ export function libraryArchive({ now = Date.now }: { now?: () => number } = {}) 
           ? { type: "present" }
           : { type: "absent", now: now() };
       } else {
-        await copyRevision({ ...io, revision });
+        await copyRevision({ ...io, revision, concurrency });
         event = { type: "copied" };
       }
     } catch (error) {

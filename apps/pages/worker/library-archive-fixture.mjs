@@ -82,4 +82,18 @@ export class Bucket {
     this.objects.set(key, new Uint8Array(bytes));
     return { key };
   }
+  async list({ prefix = "", cursor, limit = 1000 } = {}) {
+    this.calls.push(["list", prefix]);
+    if (this.fail === "list") throw Error("bucket unavailable");
+    const matching = [...this.objects.keys()].filter((key) => key.startsWith(prefix)).sort();
+    const start = cursor ? Number(cursor) : 0;
+    const page = matching.slice(start, start + limit);
+    const next = start + page.length;
+    const truncated = next < matching.length;
+    return {
+      objects: page.map((key) => this.#object(key)),
+      truncated,
+      ...(truncated ? { cursor: String(next) } : {}),
+    };
+  }
 }
