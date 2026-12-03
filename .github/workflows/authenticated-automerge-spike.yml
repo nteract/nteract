@@ -16,6 +16,8 @@ on:
       - packages/sharing-panel/**
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
+      - src/components/ui/**
+      - src/lib/utils.ts
       - src/styles/notebook-tokens.css
       - .github/workflows/authenticated-automerge-spike.yml
   push:
@@ -31,6 +33,8 @@ on:
       - packages/sharing-panel/**
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
+      - src/components/ui/**
+      - src/lib/utils.ts
       - src/styles/notebook-tokens.css
       - .github/workflows/authenticated-automerge-spike.yml
   workflow_dispatch:

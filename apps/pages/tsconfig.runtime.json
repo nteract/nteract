@@ -17,6 +17,12 @@
       "@nteract/mermaid-renderer": [
         "../../packages/mermaid-renderer/src/index.ts"
       ],
+      "@/components/ui/*": [
+        "../../src/components/ui/*"
+      ],
+      "@/lib/utils": [
+        "../../src/lib/utils.ts"
+      ],
       "dompurify": [
         "./node_modules/dompurify/dist/purify.es.mjs"
       ],

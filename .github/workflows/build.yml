@@ -203,6 +203,8 @@ jobs:
               - "packages/output-frame/**"
               - "packages/session/**"
               - "packages/sharing-panel/**"
+              - "src/components/ui/**"
+              - "src/lib/utils.ts"
               - "src/styles/notebook-tokens.css"
               - "scripts/licenses/katex-fonts.txt"
               - "pnpm-workspace.yaml"

@@ -93,7 +93,11 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
                       ? path.join(root, "packages/sharing-panel/src/index.ts")
                       : name === "@nteract/mermaid-renderer"
                         ? path.join(root, "packages/mermaid-renderer/src/index.ts")
-                        : undefined;
+                        : name.startsWith("@/components/ui/")
+                          ? path.join(root, "src/components/ui", name.slice(16))
+                          : name === "@/lib/utils"
+                            ? path.join(root, "src/lib/utils.ts")
+                            : undefined;
         // An import into a generated directory, such as the frame runtime in
         // .output-dist, is not source: the files that generate it are.
         if (base && generated(base)) base = undefined;
@@ -169,6 +173,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "scripts/licenses/katex-fonts.txt",
+    "src/styles/notebook-tokens.css",
   ])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(

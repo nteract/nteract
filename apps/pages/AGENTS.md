@@ -93,6 +93,22 @@ to load the renderer packages’ JavaScript entry points.
   that leaves `apps/pages`, and don't reach into `apps/notebook-cloud/src`.
   When Pages needs shared code, move it into a package under `packages/` first
   and import the package from both apps.
+- **Shared shadcn UI primitives (`@/components/ui/*` and `@/lib/utils`)**: per
+  [ADR: Shared UI Primitives](../../docs/adr/shared-ui-primitives-package.md),
+  Pages aliases the monorepo's `src/components/ui/*` and `src/lib/utils.ts`
+  directly (just as `packages/sift` does) rather than vendoring copies.
+  `scripts/browser-tailwind.mjs` compiles only the Tailwind v4 utilities
+  referenced by `apps/pages/viewer/` and imported `src/components/ui/*` files
+  into `app.css` without preflight, so Wordgard prose styles are untouched.
+- **Design Law**: Pages chrome follows the ratified Design Law in
+  [src/components/ui/AGENTS.md](../../src/components/ui/AGENTS.md#design-law-ratified-2026-07-07)
+  (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with
+  no offset, ≤8% banner tints with a 1px tinted border and severity icon, and
+  skeleton-first loading). Use semantic tokens from `src/styles/notebook-tokens.css`
+  (`--background`, `--card`, `--popover`, `--border`, `--accent`, `--ring`,
+  `--radius-sm/md/lg`, `--shadow-sm/popover/modal`, `--sev-*`). Do not add new
+  hardcoded hex colors, light-only shadows, or legacy aliases (`--surface`,
+  `--canvas`, `--paper`, `--line`, `--accent-soft`, `--focus`).
 
 When adding a shared source directory, include all three items in one pull
 request:

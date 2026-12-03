@@ -27,6 +27,8 @@
       "@nteract/session": ["../../packages/session/src/index.ts"],
       "@nteract/sharing-panel": ["../../packages/sharing-panel/src/index.ts"],
       "@nteract/mermaid-renderer": ["../../packages/mermaid-renderer/src/index.ts"],
+      "@/components/ui/*": ["../../src/components/ui/*"],
+      "@/lib/utils": ["../../src/lib/utils.ts"],
       "dompurify": ["./node_modules/dompurify"],
       "pele": ["./node_modules/pele"]
     }

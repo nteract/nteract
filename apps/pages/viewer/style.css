@@ -140,66 +140,68 @@ mark[data-highlight] {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-}
-input,
-textarea,
-select {
-  color: var(--foreground);
-  background: var(--surface);
-}
-button,
-input,
-textarea,
-select {
-  font: inherit;
-}
-button,
-a,
-summary {
-  touch-action: manipulation;
-}
-button,
-summary {
-  -webkit-tap-highlight-color: transparent;
-}
-button {
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
-  padding: 0.55rem 0.75rem;
-  border-radius: 0.5rem;
-  cursor: pointer;
-}
-button:hover:not(:disabled),
-summary:hover {
-  background: var(--accent);
-}
-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-button:focus-visible,
-a:focus-visible,
-summary:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-}
-a {
-  color: inherit;
-}
-button svg,
-summary svg {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+  }
+  input,
+  textarea,
+  select {
+    color: var(--foreground);
+    background: var(--surface);
+  }
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+  button,
+  a,
+  summary {
+    touch-action: manipulation;
+  }
+  button,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button {
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.5rem;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled),
+  summary:hover {
+    background: var(--accent);
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+  }
+  a {
+    color: inherit;
+  }
+  button svg,
+  summary svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
 }
 .icon-button {
   display: inline-flex;

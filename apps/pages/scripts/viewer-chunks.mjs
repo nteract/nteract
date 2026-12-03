@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import { SIFT_CSV_WASM_URL, SIFT_WASM_URL, browserSiftPlugin } from "./browser-sift.mjs";
+import { browserTailwindPlugin } from "./browser-tailwind.mjs";
 import { BROWSER_WASM_URLS, browserWasmPlugin, wasmUrlDefine } from "./browser-wasm.mjs";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
@@ -132,6 +133,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
     metafile: true,
     define: { "process.env.NODE_ENV": '"production"', ...wasmUrlDefine(wasm), ...define },
     plugins: [
+      browserTailwindPlugin(app),
       browserMermaidPlugin(app, urls["mermaid.js"]),
       browserSiftPlugin(
         app,
