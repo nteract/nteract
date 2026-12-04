@@ -110,6 +110,7 @@ import "./formatting-toolbar.css";
 import "./card-image.css";
 import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
 import { BuildUpdate, buildMonitor } from "./BuildUpdate.tsx";
+import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
 import { SessionGate } from "./SessionGate.tsx";
 import { NO_ACCESS_INITIAL, noAccessRefusal, noAccessStep } from "./no-access.ts";
@@ -175,20 +176,13 @@ type ContainerDialog =
 const loadAccountDialogs = () => import("./AccountDialogs.tsx");
 const lazyDialog = <P extends object>(
   pick: (module: Awaited<ReturnType<typeof loadAccountDialogs>>) => React.ComponentType<P>,
-) =>
-  lazy(() =>
-    loadAccountDialogs()
-      .then((module) => ({ default: pick(module) }))
-      .catch(() => ({ default: (() => null) as React.ComponentType<P> })),
-  );
+) => lazy(() => loadAccountDialogs().then((module) => ({ default: pick(module) })));
 
 const LazyTrashView = lazy(() =>
   import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
 );
-const LazyPagePicker = lazy<React.ComponentType<import("./PagePicker.tsx").PagePickerProps>>(() =>
-  import("./PagePicker.tsx")
-    .then((module) => ({ default: module.PagePicker }))
-    .catch(() => ({ default: () => null })),
+const LazyPagePicker = lazy(() =>
+  import("./PagePicker.tsx").then((module) => ({ default: module.PagePicker })),
 );
 const LazyProjectCreator = lazyDialog((module) => module.ProjectCreator);
 const LazyConnectedAgents = lazyDialog((module) => module.ConnectedAgents);
@@ -476,8 +470,14 @@ function App() {
     !!account?.principal && projectState.principal === account.principal && projectState.ready;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
+  // Latch it mounted after its first open so closing keeps <dialog> connected
+  // while native `close()` restores focus to the switcher trigger.
   const pickerSnapshot = useStore(picker.store);
   const pickerOpen = pickerSnapshot.state.name !== "closed";
+  const [pickerMounted, setPickerMounted] = useState(false);
+  useEffect(() => {
+    if (pickerOpen) setPickerMounted(true);
+  }, [pickerOpen]);
   const pickerLoading =
     pickerSnapshot.state.name === "loading" || pickerSnapshot.state.name === "refreshing";
   const pickerFailed =
@@ -2479,14 +2479,14 @@ function App() {
             </details>
           )}
           {account && agentsOpen && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary label="Connected agents" onClose={() => setAgentsOpen(false)}>
               <LazyConnectedAgents
                 returnFocus={() => accountDisclosure.current?.querySelector<HTMLElement>("summary")}
                 onClose={() => setAgentsOpen(false)}
                 onSignedOut={() => void leaveSignedOut().catch(showError)}
                 onUnavailable={() => setAgentsMissing(true)}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
         </div>
       </header>
@@ -2554,11 +2554,12 @@ function App() {
         </main>
       ) : (
         <>
-          {pickerOpen && (
-            <Suspense fallback={null}>
+          {(pickerMounted || pickerOpen) && (
+            <LazyDialogBoundary label="the page switcher" onClose={() => picker.close()}>
               <LazyPagePicker
-                open
+                open={pickerOpen}
                 subPages={
+                  pickerOpen &&
                   placement?.kind === "page" &&
                   session &&
                   !session.authRequired &&
@@ -2602,10 +2603,13 @@ function App() {
                 creating={creating || !!session?.authRequired}
                 error={pickerError}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
           {containerDialog?.kind === "create" && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary
+              label="the New Project dialog"
+              onClose={() => setContainerDialog(null)}
+            >
               <LazyProjectCreator
                 tool={tool}
                 onClose={() => setContainerDialog(null)}
@@ -2619,10 +2623,10 @@ function App() {
                     projectCreated(receipt.project_id);
                 }}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
           {containerDialog?.kind === "move" && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary label="the Move dialog" onClose={() => setContainerDialog(null)}>
               <LazyMoveDialog
                 key={containerDialog.pageId}
                 tool={tool}
@@ -2635,10 +2639,13 @@ function App() {
                 onClose={() => setContainerDialog(null)}
                 onMoved={moved}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
           {containerDialog?.kind === "delete-project" && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary
+              label="the Delete Project dialog"
+              onClose={() => setContainerDialog(null)}
+            >
               <LazyDeleteProjectDialog
                 key={containerDialog.projectId}
                 tool={tool}
@@ -2648,7 +2655,7 @@ function App() {
                 onClose={() => setContainerDialog(null)}
                 onDeleted={(id) => projectDeleted(id, containerDialog.documentId)}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
           {hasDocument(session) && page && editorModule ? (
             <main className={sidePanel ? "workspace document with-comments" : "workspace document"}>

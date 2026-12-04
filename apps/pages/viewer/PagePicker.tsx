@@ -69,9 +69,6 @@ export function PagePicker({
       element.showModal();
       element.querySelector("input")?.focus();
     } else if (!open && element.open) element.close();
-    return () => {
-      if (element.open) element.close();
-    };
   }, [open]);
 
   const matches: PickerPage[] = matchingPages(pages, query);
