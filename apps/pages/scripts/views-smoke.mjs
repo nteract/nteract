@@ -749,7 +749,17 @@ try {
   const following = embed(reader, "follows");
   const maximize = chartOf(following).getByRole("button", { name: "Maximize chart" });
   await maximize.click();
-  await expect(chartOf(following)).toHaveJSProperty("popover", "auto");
+  const dialog = following.getByRole("dialog", { name: "Chart follows" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close expanded view" }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toHaveCount(1);
+  await reader.keyboard.press("Shift+Tab");
+  await expect
+    .poll(() => dialog.evaluate((el) => el.contains(el.ownerDocument.activeElement)))
+    .toBe(true);
   const width = () =>
     chartOf(following)
       .locator("iframe")

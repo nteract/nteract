@@ -10,11 +10,15 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
   button.setAttribute("aria-expanded", "false");
   stage.classList.add("live-view-stage");
 
+  let endSession: (() => void) | undefined;
   button.onclick = () => {
     if (root.matches(":popover-open")) {
       root.hidePopover();
       return;
     }
+    // A native close queues its toggle notification. Restore inline layout
+    // before measuring even if another click arrives in the same task.
+    root.removeAttribute("popover");
     const frame = stage.querySelector("iframe");
     if (!frame) return;
     const size = frame.getBoundingClientRect();
@@ -31,7 +35,12 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     button.before(zoom);
     root.popover = "auto";
     stage.style.setProperty("--live-view-width", `${size.width}px`);
+    const inlineLabel = root.getAttribute("aria-label");
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-label", inlineLabel || frame.title || "Interactive view");
     root.showPopover();
+
     button.title = "Close expanded view";
     button.setAttribute("aria-label", button.title);
     button.setAttribute("aria-expanded", "true");
@@ -65,12 +74,19 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     const observer = new ResizeObserver(resize);
     observer.observe(stage);
 
-    function onToggle() {
-      if (root.matches(":popover-open")) return;
-      root.removeEventListener("toggle", onToggle);
+    const keepFocus = (event: FocusEvent) => {
+      if (!event.composedPath().includes(root)) button.focus({ preventScroll: true });
+    };
+    doc.addEventListener("focusin", keepFocus);
+    const end = () => {
+      endSession = undefined;
+      root.removeEventListener("beforetoggle", end);
+      doc.removeEventListener("focusin", keepFocus);
       observer.disconnect();
       zoom.remove();
-      root.removeAttribute("popover");
+      root.removeAttribute("role");
+      root.removeAttribute("aria-modal");
+      if (inlineLabel === null) root.removeAttribute("aria-label");
       stage.style.removeProperty("--live-view-width");
       stage.style.removeProperty("--live-view-scale");
       stage.scrollTo(0, 0);
@@ -78,9 +94,15 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
       button.setAttribute("aria-label", label);
       button.setAttribute("aria-expanded", "false");
       button.replaceChildren(diagramIcon("maximize", doc));
-      if (doc.activeElement === doc.body) button.focus({ preventScroll: true });
-    }
-    root.addEventListener("toggle", onToggle);
+      queueMicrotask(() => {
+        if (root.matches(":popover-open")) return;
+        root.removeAttribute("popover");
+        if (root.isConnected && doc.activeElement === doc.body)
+          button.focus({ preventScroll: true });
+      });
+    };
+    endSession = end;
+    root.addEventListener("beforetoggle", end);
   };
-  return button;
+  return { button, destroy: () => endSession?.() };
 }

@@ -257,12 +257,12 @@ const chartDrawn = (dom: HTMLElement): boolean =>
   );
 
 /**
- * Whether a chart or diagram is open in the expanded viewer
- * (diagram-viewer.ts): a modal over the Page that hides the root's
- * overflow, so the Page behind it isn't laid out as a reader sees it.
+ * Expanded charts and diagrams change the Page layout temporarily.
  */
 const maximized = (dom: HTMLElement): boolean =>
-  !!dom.ownerDocument?.querySelector?.(".diagram-viewer[open]");
+  !!dom.ownerDocument?.querySelector?.(
+    ".diagram-viewer[open], .pages-chart[popover], .pages-anywidget-view[popover]",
+  );
 
 /**
  * Remembers the height an embed's chart draws at in `heights`

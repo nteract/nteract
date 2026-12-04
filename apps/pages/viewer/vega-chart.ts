@@ -293,7 +293,8 @@ export function mount(
   const comment = comments && embedDiscussion(actions, "chart", comments);
   const frame = figure.appendChild(doc.createElement("div"));
   frame.className = "pages-chart-frame";
-  const maximize = actions.appendChild(liveViewMaximize(figure, frame, "Maximize chart"));
+  const expanded = liveViewMaximize(figure, frame, "Maximize chart");
+  const maximize = actions.appendChild(expanded.button);
   const canvas = frame.appendChild(doc.createElement("div"));
   canvas.className = "pages-chart-canvas";
   const message = frame.appendChild(doc.createElement("p"));
@@ -332,6 +333,7 @@ export function mount(
 
   const cleanup = () => {
     destroyed = true;
+    expanded.destroy();
     teardownOutput();
     figure.remove();
   };

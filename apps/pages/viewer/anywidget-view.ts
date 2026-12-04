@@ -274,7 +274,8 @@ export function mount(
   button.type = "button";
   button.textContent = "Retry interactive view";
   const output = root.appendChild(doc.createElement("div"));
-  const maximize = actions.appendChild(liveViewMaximize(root, output, "Maximize view"));
+  const expanded = liveViewMaximize(root, output, "Maximize view");
+  const maximize = actions.appendChild(expanded.button);
 
   const plans$: Observable<PlanOutcome> = view$.pipe(
     switchMap((projection) => {
@@ -702,6 +703,7 @@ export function mount(
   return {
     destroy() {
       subscription.unsubscribe();
+      expanded.destroy();
       root.remove();
     },
   };
