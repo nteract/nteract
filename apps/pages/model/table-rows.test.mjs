@@ -381,14 +381,17 @@ test("row ids are refused with wrong_address_kind by non-row ops and comments; c
     (e) => e.editReason === "column_not_found",
   );
 
-  const dupHeader = makePage("| Status | Status |\n| --- | --- |\n| a | b |");
+  const dupHeader = makePage("| Status | Status | Status |\n| --- | --- | --- |\n| a | b | c |");
   const dupRows = tableInfo(dupHeader).rowIds;
   assert.throws(
     () =>
       edit(dupHeader, [
         { op: "replace_match", node_id: dupRows[1], column: "Status", replacement: "x" },
       ]),
-    (e) => e.editReason === "column_ambiguous",
+    {
+      editReason: "column_ambiguous",
+      message: /Column "Status" appears 3 times in the table header/,
+    },
   );
 });
 

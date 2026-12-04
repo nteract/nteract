@@ -173,11 +173,10 @@ export function resolveTableCell(
     : blockAddresses(A.spans(doc, textPath(blockId)));
   const { byTable } = tableRowsInBlock(doc, blockId, addresses);
   const tableRows = byTable.get(rowTarget.tableIndex);
-  if (!tableRows?.length)
+  const header = tableRows?.[0];
+  const row = tableRows?.[rowTarget.rowIndex];
+  if (!header || !row)
     throw refused("node_type_mismatch", "Target does not name a table row", "node_id");
-  const header = tableRows[0];
-  const row = tableRows[rowTarget.rowIndex];
-  if (!row) throw refused("node_type_mismatch", "Target does not name a table row", "node_id");
   const headerWidth = header.cells.length;
   if (row.cells.length > headerWidth)
     throw refused(
@@ -186,23 +185,26 @@ export function resolveTableCell(
       "node_id",
     );
   const wanted = column.trim();
-  const matches = [];
-  for (let i = 0; i < headerWidth; i++) {
-    if (header.cells[i].text.trim() === wanted) matches.push(i);
+  let colIndex: number | undefined;
+  let matchCount = 0;
+  for (const cell of header.cells) {
+    if (cell.text.trim() === wanted) {
+      colIndex = cell.index;
+      matchCount++;
+    }
   }
-  if (!matches.length)
+  if (colIndex === undefined)
     throw refused(
       "column_not_found",
       `Column "${wanted}" was not found in the table header`,
       "column",
     );
-  if (matches.length > 1)
+  if (matchCount > 1)
     throw refused(
       "column_ambiguous",
-      `Column "${wanted}" appears ${matches.length} times in the table header`,
+      `Column "${wanted}" appears ${matchCount} times in the table header`,
       "column",
     );
-  const colIndex = matches[0];
   const cell = row.cells[colIndex] ?? null;
   return {
     colIndex,
@@ -362,13 +364,14 @@ export function insertTableRows(
   const beforeAddresses = r.addresses(key);
   const beforeTables = tableRowsInBlock(doc, key, beforeAddresses);
   const beforeRows = beforeTables.byTable.get(anchor.tableIndex);
-  if (!beforeRows?.length || !beforeRows[anchor.rowIndex])
+  const header = beforeRows?.[0];
+  const row = beforeRows?.[anchor.rowIndex];
+  if (!header || !row)
     throw Object.assign(Error("Table row not found"), {
       code: "node_not_found",
       editField: "after_node_id",
     });
-  const header = beforeRows[0];
-  if (beforeRows[anchor.rowIndex].cells.length > header.cells.length)
+  if (row.cells.length > header.cells.length)
     throw refused(
       "ragged_table",
       "This table row has more cells than the header row; repair the table with replace_nodes on the table's node_id.",
@@ -378,7 +381,7 @@ export function insertTableRows(
   const { spans, rowCount } = parseInsertedTableRows(markdown, header);
 
   const path = textPath(key);
-  const start = beforeRows[anchor.rowIndex].end;
+  const start = row.end;
   let at = start;
 
   const runs: Array<{ at: number; length: number; marks: A.MarkSet }> = [];
