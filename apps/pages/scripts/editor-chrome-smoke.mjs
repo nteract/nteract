@@ -250,6 +250,20 @@ try {
   assert.ok(geometry.onTop, "the banner is not covered by the document");
   assert.equal(await surface(a.locator("#page-formatting")), noticeSurface);
   await shot(a, "banner-under-toolbar");
+  await a.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(a.locator("#page-comments")).toBeVisible();
+  const pinnedComment = a.locator("#page-formatting .toolbar-comment");
+  await expect
+    .poll(() =>
+      pinnedComment.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return button.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        );
+      }),
+    )
+    .toBe(true);
+  await a.getByRole("button", { name: "Close comments", exact: true }).click();
   // A phone-sized window keeps it under the header too.
   await a.keyboard.press("Alt+F10");
   await a.setViewportSize({ width: 390, height: 760 });

@@ -448,6 +448,20 @@ function App() {
   const session = useStore(host.store, installedSession);
   const commentsOpen = sidePanel === "comments";
   const sourcesOpen = sidePanel === "sources";
+  const statusStack = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const stack = statusStack.current;
+    const app = stack?.parentElement;
+    if (!sidePanel || !stack || !app) return;
+    const measure = () => app.style.setProperty("--status-stack-height", `${stack.offsetHeight}px`);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(stack);
+    return () => {
+      observer?.disconnect();
+      app.style.removeProperty("--status-stack-height");
+    };
+  }, [sidePanel]);
   const sourceOpener = useRef<HTMLElement | null>(null);
   function setCommentsOpen(open: boolean) {
     if (open) setPickingParagraph(false);
@@ -2485,7 +2499,7 @@ function App() {
         </div>
       </header>
       {/* Sticks under the header: the pinned toolbar, reload strip, and page-level chrome banners. */}
-      <div className="status-stack">
+      <div className="status-stack" ref={statusStack}>
         {page && <div id="page-formatting" className="toolbar-host" ref={setToolbar} />}
         <BuildUpdate
           session={session}

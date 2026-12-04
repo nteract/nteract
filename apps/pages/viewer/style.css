@@ -855,11 +855,15 @@ details.document-actions > div button {
     --comments-width: min(680px, max(360px, 100% - 600px));
   }
   .document.with-comments > .comments {
-    /* The dock sits beside the writing column, over the sticky strip’s empty gutter. */
-    z-index: 5;
     left: calc(var(--document-left) + var(--document-width));
     right: auto;
     width: var(--comments-width);
+  }
+  .document.with-comments > .comments[open]:not(.comments-review) {
+    top: calc(var(--page-header-height) + var(--status-stack-height, 0px) + 16px);
+    bottom: 24px;
+    height: auto;
+    max-height: none;
   }
 }
 .document-meta {
