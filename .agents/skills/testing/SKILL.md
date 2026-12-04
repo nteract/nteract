@@ -10,6 +10,8 @@ description: Run tests, verify changes, and collect diagnostics. Use when runnin
 | Type | Location | Command | Framework |
 |------|----------|---------|-----------|
 | Browser E2E | `apps/notebook/e2e/` | `pnpm --filter notebook-ui test:e2e:browser` | Playwright |
+| Pages unit & model | `apps/pages/{worker,model,shared,viewer,sync,test,scripts}/*.test.mjs` | `pnpm --dir apps/pages test` | Node test runner (`tsx`) |
+| Pages browser E2E | `apps/pages/scripts/*-smoke.{mjs,ts}` | `node apps/pages/scripts/local-sharing-e2e.mjs --dashboard` | Playwright + local `celld` |
 | Native E2E | `e2e/specs/` | `cargo xtask e2e test` | WebdriverIO + Mocha |
 | Frontend unit | `src/**/__tests__/`, `apps/notebook/src/**/__tests__/` | `pnpm test` | Vitest + jsdom |
 | Rust unit | inline `#[cfg(test)]` | `cargo test` | built-in |
@@ -36,7 +38,10 @@ After making changes, run the narrowest credible test first, then broader checks
 | `crates/runtimed-py/src/**` | `up rebuild=true` |
 | `crates/runtimed-wasm/**` | `cargo xtask wasm` then `deno test --allow-read --allow-env --no-check` |
 | `apps/notebook/src/**` | `pnpm test:run` |
+| `apps/pages/**` | `pnpm --dir apps/pages exec npx tsx --tsconfig tsconfig.runtime.json --test <file>.test.mjs` then `pnpm --dir apps/pages run typecheck && pnpm --dir apps/pages run build` |
 | `python/runtimed/src/**` | `pytest python/runtimed/tests/test_session_unit.py -v` |
+
+For `apps/pages`, run `pnpm --dir apps/pages run setup` after any install, and run unit suites and local `celld` browser E2Es one at a time unthrottled (running them concurrently or under `taskpolicy` causes false timing failures).
 
 Multiple crates: `cargo test -p runtimed -p notebook-doc`.
 
