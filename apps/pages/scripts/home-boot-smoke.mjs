@@ -28,8 +28,8 @@ const ROWS = ".index-row-link, .index-card-link";
 const signIn = (email) => signInLocal(browser, origin, email, { viewport: WIDE });
 
 /** A signed-in tab with an empty HTTP cache. */
-async function fresh(storageState, viewport) {
-  const context = await browser.newContext({ storageState, viewport });
+async function fresh(storageState, viewport, options = {}) {
+  const context = await browser.newContext({ storageState, viewport, ...options });
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.message));
   return page;
@@ -227,13 +227,35 @@ try {
     release();
     await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    await expect(page.locator(".error.app-error")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();
     await page.screenshot({ path: path.join(output, `startup-session-failed-${name}.png`) });
+    await page.locator(".session-gate-details summary").click();
+    await expect(page.locator(".session-gate-details p")).toHaveText(
+      "Pages can't reach the server. Try again in a moment.",
+    );
 
     failSession = false;
     // A fragment must not turn Reload into an in-document anchor jump.
-    await page.getByRole("link", { name: "Reload this page" }).click();
+    await page.getByRole("button", { name: "Reload this page" }).click();
     await expect(page.getByRole("heading", { name: "Sign in to open this Page." })).toBeVisible();
     await expect(page).toHaveURL(address);
+    await page.context().close();
+  }
+  for (const [name, viewport] of [
+    ["wide", WIDE],
+    ["narrow", NARROW],
+  ]) {
+    const page = await fresh(undefined, viewport, { colorScheme: "dark" });
+    const address = `${origin}/p/${pages[0]}/shared?from=link`;
+    await page.route("**/api/auth/session", (route) =>
+      route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } }),
+    );
+    await page.goto(address, { waitUntil: "domcontentloaded" });
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();
+    await page.screenshot({ path: path.join(output, `startup-session-failed-${name}-dark.png`) });
     await page.context().close();
   }
   complete(

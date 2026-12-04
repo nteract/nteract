@@ -120,6 +120,7 @@ import { RetiredPage } from "./RetiredPage.tsx";
 import { UnopenedPage } from "./UnopenedPage.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
 import { NoAccess } from "./NoAccess.tsx";
+import { SessionGate } from "./SessionGate.tsx";
 import { NO_ACCESS_INITIAL, noAccessRefusal, noAccessStep } from "./no-access.ts";
 import { reloadGate } from "./build-freshness.ts";
 import { EditorLoader } from "./editor-loader.ts";
@@ -1405,9 +1406,14 @@ function App() {
         pageId: routedDocument(),
         principal: account?.principal,
       });
-  // The screen's one banner region (screenBanners). The sign-in prompt and
-  // access notice beside the Page show their own messages with their actions.
-  const banners = screenBanners({ error, sessionNotice, page: page ? session : null });
+  // The screen's one banner region (screenBanners). The sign-in prompt,
+  // access notice beside the Page, and the initial session gate show their own
+  // messages with their actions.
+  const banners = screenBanners({
+    error,
+    sessionNotice: account === undefined ? null : sessionNotice,
+    page: page ? session : null,
+  });
   useEffect(() => {
     if (!titleFocusRequest) return;
     const frame = requestAnimationFrame(() => {
@@ -2490,28 +2496,11 @@ function App() {
         </p>
       )}
       {account === undefined ? (
-        <main className="welcome">
-          {sessionNotice ? (
-            <>
-              <h1>Couldn't check your session</h1>
-              <p>Reload to try again. Your sign-in status hasn't been confirmed.</p>
-            </>
-          ) : (
-            <p role="status">Checking your session…</p>
-          )}
-          <p>
-            {!sessionNotice && "Taking a while? "}
-            <a
-              href={location.href}
-              onClick={(event) => {
-                event.preventDefault();
-                location.reload();
-              }}
-            >
-              Reload this page
-            </a>
-          </p>
-        </main>
+        <SessionGate
+          errorMessage={sessionNotice ? sessionNotice.message : null}
+          href={location.href}
+          onReload={() => location.reload()}
+        />
       ) : !account ? (
         <main className="welcome">
           <h1>
