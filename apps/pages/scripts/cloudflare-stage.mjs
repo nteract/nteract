@@ -48,7 +48,7 @@ export function structuralConfig() {
     main: "worker/index.js",
     ...shape,
     preview_urls: false,
-    observability: { enabled: true },
+    observability: { enabled: true, traces: { enabled: false } },
     vars: { ...shape.vars },
   };
 }
