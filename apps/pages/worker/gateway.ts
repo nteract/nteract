@@ -1065,7 +1065,7 @@ const gateway = {
       const oauth = await handleOAuth(request, env, ctx, () =>
         browserSessionProvider(env, request),
       );
-      if (oauth) return await decorateHtmlResponse(oauth, env, url);
+      if (oauth) return await decorateHtmlResponse(oauth, env, url, { anyStatus: true });
       if (url.pathname === "/whoami") {
         if (request.method !== "GET") {
           const response = json({ error: "Use GET" }, 405);

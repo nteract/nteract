@@ -13,33 +13,47 @@ const DEFAULT_BRAND: ViewerBrand = Object.freeze({
   markDark: BRAND_MARK_DARK_HREF,
 });
 
+const VALID_MARK_HREF = /^\/brand-mark(?:-dark)?\.svg(?:[?#]|$)/;
+const brandCache = new WeakMap<Document, ViewerBrand>();
+
 function validMarkHref(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  if (value.startsWith("/brand-mark.svg") || value.startsWith("/brand-mark-dark.svg")) return value;
-  return null;
+  return VALID_MARK_HREF.test(value) ? value : null;
 }
 
 /**
  * Read deployment brand overrides from `<meta name="pages-brand" content="...">`
- * injected by `worker/deployment-brand.ts`, falling back to built-in Pages
- * defaults when unconfigured or running without a DOM.
+ * injected by `worker/deployment-brand.ts`, cached per `Document` so renders do
+ * not repeat DOM queries or JSON parsing.
  */
 export function readDeploymentBrand(
   doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
 ): ViewerBrand {
-  const raw = doc?.querySelector('meta[name="pages-brand"]')?.getAttribute("content");
-  if (!raw) return DEFAULT_BRAND;
+  if (!doc) return DEFAULT_BRAND;
+  const cached = brandCache.get(doc);
+  if (cached) return cached;
+  const raw = doc.querySelector('meta[name="pages-brand"]')?.getAttribute("content");
+  if (!raw) {
+    brandCache.set(doc, DEFAULT_BRAND);
+    return DEFAULT_BRAND;
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_BRAND;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      brandCache.set(doc, DEFAULT_BRAND);
+      return DEFAULT_BRAND;
+    }
     const record = parsed as Record<string, unknown>;
     const name =
       typeof record.name === "string" && record.name.trim() ? record.name.trim() : PRODUCT_NAME;
     const mark = validMarkHref(record.mark) ?? BRAND_MARK_HREF;
     const markDark =
       validMarkHref(record.markDark) ?? validMarkHref(record.mark) ?? BRAND_MARK_DARK_HREF;
-    return { name, mark, markDark };
+    const resolved: ViewerBrand = Object.freeze({ name, mark, markDark });
+    brandCache.set(doc, resolved);
+    return resolved;
   } catch {
+    brandCache.set(doc, DEFAULT_BRAND);
     return DEFAULT_BRAND;
   }
 }

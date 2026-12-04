@@ -39,11 +39,14 @@ test("readDeploymentBrand reads validated overrides and rejects arbitrary mark U
   const badDom = new JSDOM(
     `<!doctype html><html><head><meta name="pages-brand" content='${JSON.stringify({
       name: "Kilo",
-      mark: "javascript:alert(1)",
+      mark: "/brand-mark.svg/traversal",
+      markDark: "javascript:alert(1)",
     })}'></head><body></body></html>`,
   );
   const safe = readDeploymentBrand(badDom.window.document);
   assert.equal(safe.name, "Kilo");
-  assert.equal(safe.mark, BRAND_MARK_HREF, "rejects non-same-origin mark href");
+  assert.equal(safe.mark, BRAND_MARK_HREF, "rejects path-traversal mark href");
+  assert.equal(safe.markDark, BRAND_MARK_DARK_HREF, "rejects non-same-origin dark mark href");
+  assert.equal(readDeploymentBrand(badDom.window.document), safe, "memoizes per Document");
   badDom.window.close();
 });

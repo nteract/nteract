@@ -130,30 +130,34 @@ export function deploymentBrandAssetResponse(
         "Content-Type": "image/svg+xml; charset=utf-8",
         "Cache-Control": "public, max-age=300",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     },
   );
 }
 
 /**
- * True when the response's CSP restricts `img-src` to `data:` only (such as
- * OAuth consent screens), so external/same-origin mark URLs must not replace
- * the inlined `data:` mark.
+ * True when the response's CSP allows same-origin or HTTPS images (evaluating
+ * `img-src`, or `default-src` when `img-src` is omitted), so external/same-origin
+ * mark URLs do not replace an inlined `data:` mark on restricted pages.
  */
 function cspAllowsSameOriginImages(headers: Headers): boolean {
   const csp = headers.get("content-security-policy");
   if (!csp) return true;
-  const imgDirective = csp
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => /^img-src\b/i.test(part));
-  if (!imgDirective) return true;
-  return /\s(?:'self'|https:|\*)(?:\s|$)/i.test(imgDirective);
+  const directives = csp.split(";").map((part) => part.trim());
+  const effective =
+    directives.find((part) => /^img-src\b/i.test(part)) ??
+    directives.find((part) => /^default-src\b/i.test(part));
+  if (!effective) return true;
+  return /\s(?:'self'|https:|\*)(?:\s|$)/i.test(effective);
 }
 
 const TITLE_SUFFIX = new RegExp(`(<title>(?:[^<]*· )?)${PRODUCT_NAME}(</title>)`);
 const OG_SITE_NAME = new RegExp(`(<meta property="og:site_name" content=")${PRODUCT_NAME}(">)`);
+const OG_TITLE = new RegExp(`(<meta property="og:title" content=")${PRODUCT_NAME}(">)`);
+const TWITTER_TITLE = new RegExp(`(<meta name="twitter:title" content=")${PRODUCT_NAME}(">)`);
 const HEADER_BRAND = `>${BRAND_MARK_HTML}${PRODUCT_NAME}</a>`;
+const TEXT_ONLY_HEADER_BRAND = `<a class="brand" href="/">${PRODUCT_NAME}</a>`;
 
 /**
  * Rewrite an HTML response with deployment brand overrides (wordmark, `<title>`,
@@ -201,6 +205,14 @@ export async function injectDeploymentBrand(
       OG_SITE_NAME,
       (_m, before: string, after: string) => `${before}${escapedName}${after}`,
     );
+    body = body.replace(
+      OG_TITLE,
+      (_m, before: string, after: string) => `${before}${escapedName}${after}`,
+    );
+    body = body.replace(
+      TWITTER_TITLE,
+      (_m, before: string, after: string) => `${before}${escapedName}${after}`,
+    );
   }
   if (markHref) {
     const customFavicon = `<link rel="icon" href="${escapeHtml(markHref)}">`;
@@ -216,6 +228,11 @@ export async function injectDeploymentBrand(
         : BRAND_MARK_HTML;
     const renderedName = escapedName ?? PRODUCT_NAME;
     body = body.replace(HEADER_BRAND, () => `>${renderedMark}${renderedName}</a>`);
+  } else if (escapedName && body.includes(TEXT_ONLY_HEADER_BRAND)) {
+    body = body.replace(
+      TEXT_ONLY_HEADER_BRAND,
+      () => `<a class="brand" href="/">${escapedName}</a>`,
+    );
   }
   if (body.includes("</head>")) {
     const meta = `<meta name="pages-brand" content="${escapeHtml(JSON.stringify(payload))}">`;

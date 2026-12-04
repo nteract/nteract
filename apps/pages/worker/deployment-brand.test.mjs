@@ -17,7 +17,8 @@ import {
 } from "./deployment-brand.ts";
 
 const sampleShell = () =>
-  `<!doctype html><html><head><title>Pages</title>${FAVICON_LINK}<meta property="og:site_name" content="Pages"></head>` +
+  `<!doctype html><html><head><title>Pages</title>${FAVICON_LINK}` +
+  `<meta property="og:site_name" content="Pages"><meta property="og:title" content="Pages"><meta name="twitter:title" content="Pages"></head>` +
   `<body><header class="app-header"><a href="/" class="brand">${BRAND_MARK_HTML}Pages</a></header></body></html>`;
 
 test("resolveDeploymentBrand validates name and HTTPS mark URLs, falling back dark mark to light mark", () => {
@@ -128,22 +129,53 @@ test("injectDeploymentBrand is zero-overhead when unset, rewrites brand safely, 
   const html = await rewritten.text();
   assert.match(html, /<title>Quill &amp; &quot;Co&quot; &lt;3<\/title>/);
   assert.match(html, /<meta property="og:site_name" content="Quill &amp; &quot;Co&quot; &lt;3">/);
+  assert.match(html, /<meta property="og:title" content="Quill &amp; &quot;Co&quot; &lt;3">/);
+  assert.match(html, /<meta name="twitter:title" content="Quill &amp; &quot;Co&quot; &lt;3">/);
   assert.match(html, /<link rel="icon" href="\/brand-mark\.svg\?v=[0-9a-f]{8}">/);
   assert.match(html, /src="\/brand-mark\.svg\?v=[0-9a-f]{8}"/);
   assert.match(html, /src="\/brand-mark-dark\.svg\?v=[0-9a-f]{8}"/);
   assert.match(html, /<meta name="pages-brand" content="[^"]+">/);
   assert.doesNotMatch(html, /<3<\/title>/, "HTML-escapes brand name");
 
-  // OAuth responses restrict img-src to data: only; keep the data: favicon & mark.
-  const oauthRes = new Response(sampleShell(), {
+  // OAuth responses restrict img-src to data: only and use text-only header brand.
+  const oauthRes = new Response(
+    `<!doctype html><html><head><title>Sign in · Pages</title>${FAVICON_LINK}</head>` +
+      `<body><header><a class="brand" href="/">Pages</a></header></body></html>`,
+    {
+      status: 401,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'; img-src data:; style-src 'self'",
+      },
+    },
+  );
+  const oauthOut = await injectDeploymentBrand(oauthRes, env, { anyStatus: true });
+  assert.equal(oauthOut.status, 401);
+  const oauthHtml = await oauthOut.text();
+  assert.match(oauthHtml, /<title>Sign in · Quill &amp; &quot;Co&quot; &lt;3<\/title>/);
+  assert.match(oauthHtml, /<a class="brand" href="\/">Quill &amp; &quot;Co&quot; &lt;3<\/a>/);
+  assert.doesNotMatch(oauthHtml, /\/brand-mark\.svg/, "keeps data: mark under img-src data: CSP");
+
+  // CSP with default-src 'none' and no img-src also skips external mark URLs.
+  const strictCspRes = new Response(sampleShell(), {
+    status: 503,
     headers: {
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": "default-src 'none'; img-src data:; style-src 'self'",
+      "content-security-policy": "default-src 'none'; style-src 'self'",
     },
   });
-  const oauthHtml = await (await injectDeploymentBrand(oauthRes, env)).text();
-  assert.match(oauthHtml, /<title>Quill &amp; &quot;Co&quot; &lt;3<\/title>/);
-  assert.doesNotMatch(oauthHtml, /\/brand-mark\.svg/, "keeps data: mark under img-src data: CSP");
+  const strictHtml = await (
+    await injectDeploymentBrand(strictCspRes, env, { anyStatus: true })
+  ).text();
+  assert.match(strictHtml, /<title>Quill &amp; &quot;Co&quot; &lt;3<\/title>/);
+  assert.doesNotMatch(strictHtml, /\/brand-mark\.svg/, "respects default-src 'none' fallback");
+
+  // Bodyless HEAD response passes through untouched.
+  const headRes = new Response(null, {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  assert.equal(await injectDeploymentBrand(headRes, env), headRes);
 });
 
 test("gateway serves /brand-mark.svg and rewrites shell HTML when PAGES_BRAND_* is configured", async (t) => {
