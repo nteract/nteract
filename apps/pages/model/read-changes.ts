@@ -12,7 +12,7 @@ import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { commentMessageState, commentThreadState } from "./comment-content.ts";
 import {
-  nativeReadSpans,
+  nativeRead,
   readMarkdown,
   readKind,
   readVisibleText,
@@ -149,13 +149,16 @@ function nativeNodes(
   if (blockId.includes("/")) return null;
   const block = doc.blocks[blockId];
   const path = textPath(blockId);
-  const spans = A.spans(block, ["richText"]);
-  const tree = nativeReadSpans(spans, doc.page_id);
+  const tree = nativeRead(block, doc.page_id);
   const objectId = A.getObjectId(block, "richText");
   const entries: NativeNodeEntry[] = [];
+  let spans;
   let addresses;
   let ids;
   try {
+    // A historical view can still read this block by object ID after the
+    // live map has lost its key. Confirm the path before naming its nodes.
+    spans = A.spans(doc, path);
     addresses = blockAddresses(spans);
     ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses));
   } catch {

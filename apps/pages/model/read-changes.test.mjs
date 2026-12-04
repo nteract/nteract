@@ -79,6 +79,29 @@ test("a block key containing a slash still yields a whole-block change", () => {
   ]);
 });
 
+test("a past view still reports a markerless block deleted from the live document", () => {
+  const before = A.from({
+    ...createPageData({ pageId: "changes-fixture" }),
+    blocks: { one: { position: new A.RawString("a0"), richText: "First" } },
+  });
+  const after = A.change(before, (doc) => A.splice(doc.blocks.one, ["richText"], 5, 0, " edit"));
+  const live = A.change(after, (doc) => {
+    delete doc.blocks.one;
+  });
+  const view = A.view(live, A.getHeads(after));
+  assert.deepEqual(
+    projectReadChanges(view, { since_heads: A.getHeads(before), comments: "none" }).changes,
+    [
+      {
+        node_id: blockAddress(after, "one"),
+        scope: "block",
+        change: "updated",
+        markdown: "First edit",
+      },
+    ],
+  );
+});
+
 test("read and change feed agree on bounded nested image occurrences", () => {
   const before = page("Before");
   const src = `/api/pages/${crypto.randomUUID()}/assets/${"b".repeat(64)}`;
