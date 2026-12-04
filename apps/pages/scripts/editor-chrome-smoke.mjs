@@ -173,10 +173,17 @@ try {
     ).join("\n\n"),
   );
   await openPage(a, longId, "Paragraph 60");
-  // A deploy under an open tab: the next receipt advertises another build.
+  // A deploy under an open tab: an optional update shows a compact header action
+  // with no layout shift; when reload blocks on unsaved edits it escalates to a
+  // sticky full-bleed strip while the Page stays editable.
   const current = await a.evaluate(async () => (await fetch("/health")).json());
   const nextBuild = current.build === "b".repeat(12) ? "c".repeat(12) : "b".repeat(12);
+  let blockSaves = false;
   await a.route("**/api/**", async (route) => {
+    if (blockSaves && route.request().url().includes("/api/saved")) {
+      await route.abort();
+      return;
+    }
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -185,33 +192,30 @@ try {
   });
   await caretAt(a, { type: "Paragraph", offset: 3 });
   await a.keyboard.insertText("!");
+  await expect(a.locator(".build-update-action")).toContainText("Reload to update", {
+    timeout: 30000,
+  });
+  await expect(banner(a)).toHaveCount(0);
+
+  // Block saves and click Reload to escalate to the full-bleed strip while editable.
+  blockSaves = true;
+  await caretAt(a, { type: "Paragraph", offset: 4 });
+  await a.keyboard.insertText("!");
+  await a.locator(".build-update-action").click();
   await expect(banner(a).locator(".build-update-message")).toHaveText(
     "App updated. Reload to use the latest version.",
     { timeout: 30000 },
   );
-  await expect(banner(a).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
   await expect(banner(a)).toHaveAttribute("role", "status");
-  async function checkBannerAlignment() {
-    const [icon, title] = await Promise.all([
-      banner(a).locator('[data-slot="notice-icon"]').boundingBox(),
-      a.locator(".document-title").boundingBox(),
-    ]);
-    assert.ok(Math.abs(icon.x - title.x) <= 1, "the notice icon aligns with the Page title");
-  }
   const surface = (locator) =>
     locator.evaluate((element) => getComputedStyle(element).backgroundColor);
   const noticeSurface = await surface(banner(a));
-  assert.equal(await surface(a.locator(".app-header")), noticeSurface);
+  assert.notEqual(await surface(a.locator(".app-header")), noticeSurface);
   assert.notEqual(await surface(a.locator(".document article")), noticeSurface);
-  await checkBannerAlignment();
-  await a.getByRole("button", { name: "Comments", exact: true }).click();
-  await expect(a.locator(".document.with-comments")).toBeVisible();
-  await checkBannerAlignment();
-  await a.getByRole("button", { name: "Close comments", exact: true }).click();
-  const message = await banner(a).locator(".build-update-message").boundingBox();
-  const reload = await banner(a).getByRole("button", { name: "Reload", exact: true }).boundingBox();
-  const gap = reload.x - (message.x + message.width);
-  assert.ok(Math.abs(gap - 24) <= 1, "Reload follows its message");
+  const headerBorderBottom = await a
+    .locator(".app-header")
+    .evaluate((element) => getComputedStyle(element).borderBottomWidth);
+  assert.equal(headerBorderBottom, "1px", "header keeps a 1px hairline above the strip");
   await a.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => a.evaluate(() => scrollY)).toBeGreaterThan(400);
   const stuck = async () =>
@@ -248,7 +252,7 @@ try {
     .toBe(true);
   assert.ok(geometry.toolbarBottom > geometry.headerBottom, JSON.stringify(geometry));
   assert.ok(geometry.onTop, "the banner is not covered by the document");
-  assert.equal(await surface(a.locator("#page-formatting")), noticeSurface);
+  assert.notEqual(await surface(a.locator("#page-formatting")), noticeSurface);
   await shot(a, "banner-under-toolbar");
   await a.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(a.locator("#page-comments")).toBeVisible();
@@ -267,7 +271,6 @@ try {
       return geometry.onTop && geometry.top >= geometry.headerBottom - 1;
     })
     .toBe(true);
-  await checkBannerAlignment();
   await shot(a, "banner-phone");
   await a.unrouteAll({ behavior: "wait" });
   await a.setViewportSize({ width: 1280, height: 900 });

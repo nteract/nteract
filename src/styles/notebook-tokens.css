@@ -106,8 +106,8 @@
   --sev-ok: var(--live-ink, #4ade80);
 }
 
-/* Shared Notice chrome: neutral surface with a 1px hairline border, severity
-   carried inside a tinted icon badge, and single-row right-aligned actions. */
+/* Shared Notice chrome: subtle tinted surface with a 1px hairline border,
+   severity carried in the icon and tint, and single-row right-aligned actions. */
 [data-slot="notice"] {
   --notice-accent: var(--muted-foreground);
   font-size: 0.84375rem;
@@ -126,11 +126,15 @@
 }
 [data-slot="notice"][data-variant="strip"] {
   border-width: 0 0 1px;
-  padding: 0.5rem 1.25rem;
+  padding: 0.5rem 1.5rem;
 }
-@media (max-width: 600px) {
+[data-slot="notice"][data-variant="strip"]:not([data-tone="neutral"]) {
+  background: color-mix(in oklab, var(--notice-accent) 7%, var(--background));
+  border-color: color-mix(in oklab, var(--notice-accent) 24%, var(--border));
+}
+@media (max-width: 900px) {
   [data-slot="notice"][data-variant="strip"] {
-    padding-inline: 0.75rem;
+    padding-inline: 0.8rem;
   }
 }
 [data-slot="notice"][data-tone="info"] {
@@ -153,8 +157,7 @@
   gap: 0.5rem 0.75rem;
 }
 [data-slot="notice"][data-variant="strip"] > [data-slot="notice-inner"] {
-  max-width: 46rem;
-  margin-inline: auto;
+  width: 100%;
 }
 [data-slot="notice-main"] {
   display: flex;

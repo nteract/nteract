@@ -100,7 +100,7 @@ import { AppearanceControls } from "./AppearanceControls.tsx";
 import "./style.css";
 import "./card-image.css";
 import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
-import { BuildUpdate, buildMonitor } from "./BuildUpdate.tsx";
+import { BuildUpdate, BuildUpdateAction, buildMonitor, useBuildUpdate } from "./BuildUpdate.tsx";
 import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
 import { SessionGate } from "./SessionGate.tsx";
@@ -2297,6 +2297,10 @@ function App() {
     : [];
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
+  const buildUpdate = useBuildUpdate({
+    session,
+    editorUnavailable: editorUnavailable && !!account,
+  });
   const body = (
     <div className={page ? "app has-document" : "app"} onKeyDownCapture={formattingShortcut}>
       <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
@@ -2367,6 +2371,7 @@ function App() {
           </form>
         )}
         <div className="header-actions">
+          <BuildUpdateAction controller={buildUpdate} compact={phoneHeader} />
           {dashboardScreen && inbox.name !== "unavailable" && (
             <InboxLink
               waiting={
@@ -2502,10 +2507,9 @@ function App() {
       <div className="status-stack" ref={statusStack}>
         {page && <div id="page-formatting" className="toolbar-host" ref={setToolbar} />}
         <BuildUpdate
-          session={session}
+          controller={buildUpdate}
           principal={authentication.current?.identity?.principal}
           onOpenPage={(id) => void open(id)}
-          editorUnavailable={editorUnavailable && !!account}
         />
         {account && hasDocument(session) && page && editorModule?.PageNotices && (
           <editorModule.PageNotices

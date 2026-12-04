@@ -111,13 +111,16 @@ to load the renderer packages’ JavaScript entry points.
 - **Design Law**: Pages chrome follows the ratified Design Law in
   [src/components/ui/AGENTS.md](../../src/components/ui/AGENTS.md#design-law-ratified-2026-07-07)
   (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with
-  no offset, and skeleton-first loading). Page-level banners render in
-  `.status-stack` via `@/components/ui/notice` (`variant="strip"`) as full-bleed
-  monochrome chrome strips with a 1px bottom hairline. Align the tinted
-  `--sev-*` icon badge with the document margin. Place actions beside the
-  message and let them wrap on narrow screens. While a strip is visible, the
-  header, pinned formatting controls and strip share one surface with a
-  hairline below the notice. Use semantic tokens from
+  no offset, and skeleton-first loading). Optional build updates render as a
+  compact `.build-update-action` button in `.header-actions` (icon + dot on
+  phone widths) with zero vertical shift, escalating to a strip only if reload
+  blocks on unsaved edits or the protocol floor rises. Blocking page-level
+  banners render in `.status-stack` via `@/components/ui/notice`
+  (`variant="strip"`) as full-bleed tinted chrome strips (≤8% `--sev-*` tint,
+  1px bottom hairline) aligned edge-to-edge with `.app-header`. Keep
+  `.app-header` on `--background` with a 1px bottom hairline above any visible
+  strip so header, toolbar, banner and document stay visually distinct. Use
+  semantic tokens from
   `src/styles/notebook-tokens.css` (`--background`, `--card`, `--popover`,
   `--border`, `--accent`, `--ring`, `--radius-sm/md/lg`,
   `--shadow-sm/popover/modal/sheet`, `--sev-*`). Do not add new hardcoded hex

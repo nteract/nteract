@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { observeResponses, request } from "./request.ts";
 import { BuildMonitor, reloadGate } from "./build-freshness.ts";
@@ -7,11 +8,28 @@ import { EDITOR_UNAVAILABLE } from "./editor-loader.ts";
 import "./build-update.css";
 
 type ReloadOutcome = import("./reload-gate-machine.ts").ReloadBlockedOutcome;
+export type BuildUpdateState = {
+  state: import("./build-freshness.ts").BuildState;
+  blocking: boolean;
+  warning: boolean;
+  editorUnavailable: boolean;
+  reloading: boolean;
+  outcome: ReloadOutcome | null;
+  downloaded: Set<string>;
+  acknowledged: boolean;
+  setDownloaded: import("react").Dispatch<import("react").SetStateAction<Set<string>>>;
+  setAcknowledged: import("react").Dispatch<import("react").SetStateAction<boolean>>;
+  reload: (options?: { acceptCheckpoints?: boolean; discard?: string[] }) => Promise<void>;
+  discardAndReload: () => void;
+};
 export type BuildUpdateProps = {
-  session?: { pauseEdits?: (reason: string) => void } | null;
+  controller: BuildUpdateState;
   principal?: string | null;
   onOpenPage: (pageId: string) => void;
-  editorUnavailable?: boolean;
+};
+export type BuildUpdateActionProps = {
+  controller: BuildUpdateState;
+  compact?: boolean;
 };
 
 // One monitor per tab. It outlives Page sessions: a deploy can land while the
@@ -45,17 +63,13 @@ export const BUILD_UPDATE_MESSAGES = Object.freeze({
   required: "App updated. This tab can't edit until you reload.",
 });
 
-/**
- * principal: the signed-in account, so Open is offered only for its Pages.
- * onOpenPage(pageId) opens a Page in this tab. editorUnavailable: the editor
- * chunk failed to load, so this tab can't open Pages until it reloads.
- */
-export function BuildUpdate({
+export function useBuildUpdate({
   session,
-  principal,
-  onOpenPage,
   editorUnavailable = false,
-}: BuildUpdateProps) {
+}: {
+  session?: { pauseEdits?: (reason: string) => void } | null;
+  editorUnavailable?: boolean;
+}): BuildUpdateState {
   const { state } = useSyncExternalStore(buildMonitor.subscribe, buildMonitor.getSnapshot);
   const [reloading, setReloading] = useState(false);
 
@@ -83,7 +97,6 @@ export function BuildUpdate({
   }, [required, session]);
   // Opening another Page changes what Reload covers; ask again on the next click.
   useEffect(() => setOutcome(null), [session]);
-  if (state === "current" && !editorUnavailable) return null;
 
   async function reload(options?: { acceptCheckpoints?: boolean; discard?: string[] }) {
     setReloading(true);
@@ -99,11 +112,78 @@ export function BuildUpdate({
   function discardAndReload() {
     void reload({ discard: (outcome?.pages ?? []).map((page) => page.key) });
   }
+  const warning = blocking || editorUnavailable;
+  return {
+    state,
+    blocking,
+    warning,
+    editorUnavailable,
+    reloading,
+    outcome,
+    downloaded,
+    acknowledged,
+    setDownloaded,
+    setAcknowledged,
+    reload,
+    discardAndReload,
+  };
+}
+
+/**
+ * Compact header control for optional build updates. Keeps routine deploys out
+ * of the vertical layout; escalates to the full-bleed strip if reload blocks on
+ * unsaved/checkpointed edits or the protocol floor rises.
+ */
+export function BuildUpdateAction({ controller, compact = false }: BuildUpdateActionProps) {
+  const { state, blocking, editorUnavailable, outcome, reloading, reload } = controller;
+  if (state !== "update" || blocking || editorUnavailable || outcome) return null;
+  const label = reloading ? "Saving edits…" : "Reload to update";
+  return (
+    <button
+      type="button"
+      className={
+        compact ? "build-update-action build-update-action--compact" : "build-update-action"
+      }
+      title={BUILD_UPDATE_MESSAGES.available}
+      aria-label={compact ? `${label} — ${BUILD_UPDATE_MESSAGES.available}` : undefined}
+      disabled={reloading}
+      onClick={() => void reload()}
+    >
+      <span className="build-update-dot" aria-hidden="true" />
+      <RefreshCw size={14} aria-hidden="true" />
+      {!compact && <span className="build-update-action-label">{label}</span>}
+    </button>
+  );
+}
+
+/**
+ * Full-bleed chrome strip for blocking build updates, unavailable editor
+ * chunks, and unsaved/checkpointed reload recovery.
+ */
+export function BuildUpdate({ controller, principal, onOpenPage }: BuildUpdateProps) {
+  const {
+    state,
+    blocking,
+    warning,
+    editorUnavailable,
+    reloading,
+    outcome,
+    downloaded,
+    acknowledged,
+    setDownloaded,
+    setAcknowledged,
+    reload,
+    discardAndReload,
+  } = controller;
+  if (
+    (state === "current" && !editorUnavailable) ||
+    (!blocking && !editorUnavailable && !outcome)
+  ) {
+    return null;
+  }
   const pages = outcome?.pages ?? [];
   const canDiscard =
     acknowledged || (pages.length > 0 && pages.every((page) => downloaded.has(page.key)));
-  // An optional update is information; a tab that can't edit is a warning.
-  const warning = blocking || editorUnavailable;
   const message = blocking
     ? BUILD_UPDATE_MESSAGES.required
     : editorUnavailable
@@ -116,16 +196,22 @@ export function BuildUpdate({
       role={warning ? "alert" : "status"}
       className={warning ? "build-update build-update--required" : "build-update"}
       bodyClassName="build-update-body"
-    >
-      <div className="build-update-row">
-        <p className="build-update-message">{message}</p>
-        {!outcome?.reason && (
-          <button type="button" onClick={() => reload()} disabled={reloading}>
+      actions={
+        !outcome?.reason ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void reload()}
+            disabled={reloading}
+          >
             <RefreshCw size={14} aria-hidden="true" />
             {reloading ? "Saving edits…" : "Reload"}
-          </button>
-        )}
-      </div>
+          </Button>
+        ) : undefined
+      }
+    >
+      <p className="build-update-message">{message}</p>
       {outcome?.message && (
         <p
           className={
@@ -137,32 +223,38 @@ export function BuildUpdate({
       )}
       {outcome?.reason === "checkpointed" && (
         <div className="build-update-actions">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             disabled={reloading}
-            onClick={() => reload({ acceptCheckpoints: true })}
+            onClick={() => void reload({ acceptCheckpoints: true })}
           >
             Reload anyway
-          </button>
+          </Button>
           {pages
             .filter((page) => page.account === principal)
             .map((page) => (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 key={page.key}
                 disabled={reloading}
                 onClick={() => onOpenPage(page.pageId)}
               >
                 Open {page.title}
-              </button>
+              </Button>
             ))}
         </div>
       )}
       {outcome?.reason === "unsaved" && (
         <div className="build-update-actions">
           {pages.map((page) => (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               key={page.key}
               onClick={() => {
                 downloadMarkdown(page);
@@ -171,7 +263,7 @@ export function BuildUpdate({
             >
               Download edits and comments (Markdown)
               {pages.length > 1 ? ` (${page.title})` : ""}
-            </button>
+            </Button>
           ))}
           <label>
             <input
@@ -181,14 +273,15 @@ export function BuildUpdate({
             />{" "}
             I don't need these edits
           </label>
-          <button
+          <Button
             type="button"
-            className="danger"
+            variant="destructive"
+            size="sm"
             disabled={reloading || !canDiscard}
             onClick={discardAndReload}
           >
             Discard unsaved edits and reload
-          </button>
+          </Button>
         </div>
       )}
     </Notice>
