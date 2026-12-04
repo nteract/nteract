@@ -285,7 +285,10 @@ test("a first visit that can't reach the server keeps the account unknown and of
     alert?.textContent ?? "",
     /We haven’t confirmed who’s signed in yet\. Give it another go\./,
   );
-  assert.equal(gate?.querySelector("button.primary")?.textContent, "Reload this page");
+  assert.equal(
+    gate?.querySelector(".session-gate-actions button")?.textContent,
+    "Reload this page",
+  );
   assert.equal(gate?.querySelector("details summary")?.textContent, "What happened?");
   assert.equal(gate?.querySelector("details p")?.textContent, SERVER_UNREACHABLE_ACTION);
   const emblem = gate?.querySelector(".session-gate-emblem");

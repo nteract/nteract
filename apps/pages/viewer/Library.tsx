@@ -690,33 +690,43 @@ export function Library({
           </div>
           <div className="library-project-banner-actions">
             {canCreateInActiveProject && (
-              <button
+              <Button
                 type="button"
-                className="subtle-button library-project-add"
+                variant="outline"
+                size="sm"
+                className="library-project-add bg-card whitespace-nowrap max-sm:h-10"
                 disabled={creating}
                 onClick={() => onCreateInProject?.(activeProject.project_id)}
               >
                 <Plus size={15} aria-hidden="true" /> Add Page
-              </button>
+              </Button>
             )}
             {onOpenProject && (
-              <a
-                className="subtle-button library-project-open"
-                href={projectPath(activeProject.project_id)}
-                onClick={follow(() => onOpenProject(activeProject.project_id))}
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="library-project-open bg-card whitespace-nowrap no-underline max-sm:h-10"
               >
-                Open Project <ArrowUpRight size={15} aria-hidden="true" />
-              </a>
+                <a
+                  href={projectPath(activeProject.project_id)}
+                  onClick={follow(() => onOpenProject(activeProject.project_id))}
+                >
+                  Open Project <ArrowUpRight size={15} aria-hidden="true" />
+                </a>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
-              className="icon-button library-project-clear"
+              variant="ghost"
+              size="icon"
+              className="library-project-clear h-8 w-8 text-muted-foreground hover:text-foreground max-sm:h-10 max-sm:w-10"
               aria-label="Clear Project filter"
               title="Clear Project filter"
               onClick={() => choose({ projectId: null })}
             >
               <X size={15} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         </div>
       )}

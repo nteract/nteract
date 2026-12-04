@@ -4,6 +4,7 @@
 // that store, and React keeps only local UI state.
 import { lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Boxes, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { isPlainNavigation } from "../shared/routes.ts";
 import { Listing, listingView, projectRow, projectsRequest } from "./listing.ts";
 import { useStore } from "./store.ts";
@@ -92,21 +93,33 @@ export function ListingFooter({
 }) {
   if (view.loadingMore)
     return (
-      <button className="subtle-button index-more" disabled>
+      <Button type="button" variant="outline" size="sm" className="index-more" disabled>
         Loading…
-      </button>
+      </Button>
     );
   if (view.stalled)
     return (
-      <button className="subtle-button index-more" onClick={() => onRetry(() => listing.more())}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="index-more"
+        onClick={() => onRetry(() => listing.more())}
+      >
         Try again
-      </button>
+      </Button>
     );
   if (view.canLoadMore)
     return (
-      <button className="subtle-button index-more" onClick={() => listing.more()}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="index-more"
+        onClick={() => listing.more()}
+      >
         Load more {label}
-      </button>
+      </Button>
     );
   return null;
 }
@@ -129,9 +142,14 @@ function ListingStatus({
   if (view.failed)
     return (
       <p className="index-status">
-        <button className="subtle-button" onClick={() => onRetry(() => listing.load(view.params))}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onRetry(() => listing.load(view.params))}
+        >
           Try again
-        </button>
+        </Button>
       </p>
     );
   if (view.empty) return <p className="muted index-status">{empty}</p>;
@@ -194,9 +212,9 @@ export function ProjectsIndex({
       )}
       <div className="library-heading">
         <h1>Projects</h1>
-        <button className="primary" onClick={() => setCreating(true)}>
+        <Button type="button" onClick={() => setCreating(true)}>
           <Plus size={18} aria-hidden="true" /> New Project
-        </button>
+        </Button>
       </div>
       <ListingStatus
         view={view}

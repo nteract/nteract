@@ -1,4 +1,5 @@
 import { Component, Suspense } from "react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 
 export type LazyDialogBoundaryProps = {
@@ -31,18 +32,20 @@ export class LazyDialogBoundary extends Component<LazyDialogBoundaryProps, { fai
         className="my-3"
         actions={
           <>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => {
                 this.setState({ failed: false });
                 this.props.onClose();
               }}
             >
               Dismiss
-            </button>
-            <button type="button" className="primary" onClick={() => location.reload()}>
+            </Button>
+            <Button type="button" size="sm" onClick={() => location.reload()}>
               Reload
-            </button>
+            </Button>
           </>
         }
       >
