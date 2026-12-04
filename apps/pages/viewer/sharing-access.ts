@@ -6,7 +6,7 @@ export type SharingSessionLike = {
   pageId: string;
   alive?: boolean;
   identity?: { principal?: string } | null;
-  access?: { canRead?: boolean } | null;
+  access?: { canRead?: boolean } | null | undefined;
   canManageAccess?: boolean;
   authRequired?: boolean;
   accessDenied?: boolean;

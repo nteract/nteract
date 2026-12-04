@@ -7,7 +7,7 @@ export type RetiredPageSession = {
   deleted?: boolean;
   revoked?: boolean;
   retireFailed?: boolean;
-  retireProblem?: string;
+  retireProblem?: string | undefined;
   recoveryArchived?: boolean;
   closedRecovery?: unknown;
   unarchivedCopy?: unknown;
