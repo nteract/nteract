@@ -1,3 +1,4 @@
+import { blockReads, type BlockReads } from "./block-reads.ts";
 import { footnoteDefinitions } from "./footnotes.ts";
 import { validAlignment } from "./node-registry.ts";
 import { orderedBlockIds } from "./order.ts";
@@ -10,7 +11,6 @@ import { readViewNode } from "../shared/views.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.ts";
 import { quotableNodeType } from "./richtext-notices.ts";
 import {
-  nativeRead,
   readMarkdown,
   readKind,
   readTableRow,
@@ -156,9 +156,8 @@ function validateSelectors(input: unknown): asserts input is ReadArgs {
  * each `{ id, kind, index }` with the row's or item's index in it. A block's
  * id selects the block, a node's, row's or item's id that one thing. With
  * section or search it names blocks only, which scope them. */
-function namedAddresses(doc: PageDoc, args: ReadArgs) {
+function namedAddresses(doc: PageDoc, args: ReadArgs, index = addressIndex(doc)) {
   if (args.node_ids === undefined) return null;
-  const index = addressIndex(doc);
   const blocks = new Set<string>(),
     nodes = new Set<string | null>(),
     children = new Map<string, { id: string; kind: "table-row" | "list-item"; index: number }[]>();
@@ -221,14 +220,15 @@ const markdownFor = readMarkdown;
 export function* readNodeEntries(
   doc: PageDoc,
   trees?: Map<string, NativeReadResult>,
+  reads: BlockReads = blockReads(doc),
 ): Generator<NodeEntry> {
   const headings: { heading: string; level: number }[] = [],
-    anchorsByBlock = headingAnchorsByBlock(doc);
+    anchorsByBlock = headingAnchorsByBlock(doc, (key) => reads.spans(key));
   for (const blockId of orderedBlockIds(doc)) {
-    const tree = nativeRead(doc.blocks[blockId], doc.page_id),
+    const tree = reads.tree(blockId),
       block = blockAddress(doc, blockId),
-      ids = readableNodeIds(doc, blockId, tree),
-      imageIds = readableImageIds(doc, blockId, tree),
+      ids = readableNodeIds(doc, blockId, tree, () => reads.nodeIds(blockId)),
+      imageIds = readableImageIds(doc, blockId, tree, reads.spans(blockId)),
       anchors = blockAnchors(tree, anchorsByBlock.get(blockId) ?? []);
     let tableRowsByIndex;
     let listItemsByIndex;
@@ -238,7 +238,7 @@ export function* readNodeEntries(
     if (ids.some((entry) => entry.at !== null)) {
       if (tree.nodes.some((n) => readKind(n) === "table")) {
         try {
-          tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
+          tableRowsByIndex = tableRowsInBlock(doc, blockId, reads.addresses(blockId)).byTable;
         } catch {
           tableRowsByIndex = undefined;
         }
@@ -249,7 +249,7 @@ export function* readNodeEntries(
         )
       ) {
         try {
-          listItemsByIndex = listItemsInBlock(doc, blockId).byList;
+          listItemsByIndex = listItemsInBlock(doc, blockId, reads.addresses(blockId)).byList;
         } catch {
           listItemsByIndex = undefined;
         }
@@ -286,11 +286,26 @@ export function* readNodeEntries(
   }
 }
 
-function indexNodes(doc: PageDoc) {
+/** A read-only derived index of one immutable content version. View documents,
+ * presence and authorization are deliberately joined by each request. */
+export function prepareReadContent(doc: PageDoc) {
+  const reads = blockReads(doc);
   const trees = new Map<string, NativeReadResult>();
-  const nodes = [...readNodeEntries(doc, trees)];
-  return { nodes, trees };
+  const nodes = [...readNodeEntries(doc, trees, reads)];
+  const addresses = addressIndex(doc, reads);
+  const blocks = new Map([...trees].map(([key, tree]) => [key, agentBlock(doc, key, tree)]));
+  // A representation budget, not a V8 heap measurement. This charges stored
+  // markers/attributes as well as text; assets and dataset bytes never enter it.
+  const bytes = [...trees.keys()].reduce(
+    (n, key) =>
+      n +
+      utf8.encode(JSON.stringify(reads.spans(key))).byteLength +
+      utf8.encode(blocks.get(key)!.markdown).byteLength,
+    0,
+  );
+  return { nodes, trees, addresses, blocks, bytes };
 }
+export type ReadContentProjection = ReturnType<typeof prepareReadContent>;
 
 /** Each top-level heading's anchor (model/heading-anchors.ts), by node
  * index. Anchors count every heading in the block's spans, nested ones too,
@@ -494,7 +509,7 @@ function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSumma
     ...(entry.nodeIndex === 0 && { block: entry.block }),
     // The agent-facing name set_node and insert_node take (node-registry.ts).
     type: readKind(entry.node),
-    heading_path: entry.headingPath,
+    heading_path: [...entry.headingPath],
     // Bytes of this node's standalone Markdown projection, excluding inter-node separators.
     markdown_bytes: utf8.encode(markdownFor([entry.node])).byteLength,
     ...(entry.heading !== undefined
@@ -576,10 +591,10 @@ function selectedNodes(nodes: NodeEntry[], args: ReadArgs, inScope: (entry: Node
 }
 
 /** A whole block as an agent reads it. */
-export const agentBlock = (doc: PageDoc, key: string) => ({
+export const agentBlock = (doc: PageDoc, key: string, tree?: NativeReadResult) => ({
   node_id: blockAddress(doc, key),
   position: doc.blocks[key].position,
-  markdown: blockMarkdown(doc.blocks[key], doc.page_id),
+  markdown: tree ? readMarkdown(tree.nodes) : blockMarkdown(doc.blocks[key], doc.page_id),
 });
 
 /** Runs of consecutive selected nodes in one block, as partial blocks: the
@@ -609,7 +624,7 @@ const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary)
   node_id: entry.nodeId,
   block: entry.block,
   type: readKind(entry.node),
-  heading_path: entry.headingPath,
+  heading_path: [...entry.headingPath],
   markdown: markdownFor([entry.node]),
   ...nodeFields(entry.node, {
     pageId,
@@ -630,7 +645,7 @@ function namedTableRow(entry: NodeEntry, id: string, rowIndex: number) {
     node_id: id,
     block: entry.block,
     type: "table-row",
-    heading_path: entry.headingPath,
+    heading_path: [...entry.headingPath],
     table: entry.nodeId,
     row: rowIndex,
     ...readTableRow(entry.node, rowIndex),
@@ -646,7 +661,7 @@ function namedListItem(entry: NodeEntry, id: string, itemIndex: number) {
     node_id: id,
     block: entry.block,
     type: "list-item",
-    heading_path: entry.headingPath,
+    heading_path: [...entry.headingPath],
     list: entry.nodeId,
     index: itemIndex,
     markdown: markdownFor([(entry.node as Plot).tag.create([item])]),
@@ -795,11 +810,15 @@ function selectedImageManifest(
 export function projectReadContent(
   doc: PageDoc,
   args: unknown = {},
-  { viewSummary }: { viewSummary?: ViewSummary } = {},
+  {
+    viewSummary,
+    projection,
+  }: { viewSummary?: ViewSummary; projection?: ReadContentProjection } = {},
 ) {
   validateSelectors(args);
-  const named = namedAddresses(doc, args),
-    { nodes, trees } = indexNodes(doc),
+  const prepared = projection ?? prepareReadContent(doc);
+  const named = namedAddresses(doc, args, prepared.addresses),
+    { nodes, trees } = prepared,
     inScope = (entry: NodeEntry) =>
       !named ||
       named.blocks.has(entry.blockId) ||
@@ -822,7 +841,7 @@ export function projectReadContent(
       ? projectedSlices(doc, chosen.nodes)
       : [...trees.keys()]
           .filter((key) => !named || named.blocks.has(key))
-          .map((key) => agentBlock(doc, key));
+          .map((key) => ({ ...prepared.blocks.get(key)! }));
   const notes = new Set<string>();
   if (content)
     visitSelection(chosen.nodes, named, (node) => {

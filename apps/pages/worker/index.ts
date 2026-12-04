@@ -417,6 +417,7 @@ import { locationScanMemo } from "./catalog-scan-memo.ts";
 import { accessBasis, projectReads } from "./project-read-memo.ts";
 import { boundedMap } from "./bounded-map.ts";
 import { readTool } from "./tool-reads.ts";
+import { RoomReadProjection } from "../model/room-read-projection.ts";
 import { DatasetSummaries } from "./dataset-summary.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { readChangesTool } from "./tool-changes.ts";
@@ -4748,6 +4749,8 @@ export class Page {
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
   declare views?: Map<string, ViewEntry>;
+  readonly readProjection = new RoomReadProjection();
+  readonly readHeadsChanged = () => this.readProjection.invalidate();
   declare contentListener?: (event: HostChange) => void;
   declare commentsListener?: () => void;
 
@@ -6331,10 +6334,12 @@ export class Page {
       this.unwatchContent();
       this.contentHandle = this.handle;
       this.contentListener ??= ({ patches }) => {
+        this.readProjection.invalidate();
         if (changesContent(patches))
           loadedPageValue(this.contentActivity, "content activity").changed();
       };
       this.handle.on("change", this.contentListener);
+      this.handle.on("heads-changed", this.readHeadsChanged);
     }
     this.watchComments();
   }
@@ -6611,6 +6616,8 @@ export class Page {
   /** Detach the content listener, and the comments listener
    * (watchComments), from the handles they were attached to. */
   unwatchContent() {
+    this.readProjection.invalidate();
+    this.contentHandle?.off?.("heads-changed", this.readHeadsChanged);
     if (this.contentListener) this.contentHandle?.off?.("change", this.contentListener);
     this.contentHandle = undefined;
     this.unwatchComments();
@@ -8356,6 +8363,7 @@ export class Page {
           this.cacheTitle(identity);
           const options: import("./tool-reads.ts").ReadToolOptions &
             import("./tool-changes.ts").ReadChangesOptions = {
+            contentProjection: this.readProjection,
             recovery: this.recoveryBlocked,
             historyIncomplete: incompleteHistory(
               pageDocument(loadedPageValue(this.handle, "document handle").doc()),

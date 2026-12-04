@@ -727,3 +727,98 @@ test("a malformed widget keeps Page reads and its repair revision available", as
   assert.deepEqual(full.body.view.spec, {});
   assert.equal(full.body.view.revision, "7");
 });
+
+test("reads capture view versions before awaits and refresh joins at unchanged content heads", async (t) => {
+  const { doc, comments, revisions } = fixture(t);
+  const { RoomReadProjection } = await import("../model/room-read-projection.ts");
+  const placed = A.change(doc, (d) =>
+    applyPageOperation(d, {
+      operation: "edit_page",
+      arguments: {
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "widget" } }],
+      },
+    }),
+  );
+  const contentProjection = new RoomReadProjection();
+  let current = {
+    title: "Before",
+    media_type: ANYWIDGET_MEDIA_TYPE,
+    revision: "1",
+    data: {},
+    spec: "{}",
+    producer: { kind: "edit_page", at: "2026-11-15T00:00:00.000Z", by: { displayName: "Test" } },
+  };
+  const context = {
+    commentsDoc: comments,
+    revisions,
+    contentProjection,
+    views: { ids: () => ["widget"], doc: () => current },
+  };
+  const pending = readTool(placed, "read_page", { include_content: false, views: true }, context);
+  current = { ...current, title: "After", revision: "2" };
+  const captured = await pending;
+  assert.equal(captured.status, 200, JSON.stringify(captured.body));
+  assert.equal(captured.body.views[0].title, "Before");
+  assert.equal(
+    captured.body.outline.entries.find((e) => e.type === "view").summary.title,
+    "Before",
+  );
+  const projection = contentProjection.read(placed);
+  const refreshed = await readTool(
+    placed,
+    "read_page",
+    { include_content: false, views: true },
+    context,
+  );
+  assert.equal(refreshed.body.views[0].title, "After");
+  assert.equal(
+    refreshed.body.outline.entries.find((e) => e.type === "view").summary.title,
+    "After",
+  );
+  assert.equal(contentProjection.read(placed), projection);
+});
+
+test("source replacement during an awaited read keeps bytes and revision paired to the captured source", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const oldAsset = "a".repeat(64),
+    newAsset = "b".repeat(64);
+  const by = authorOf({ principal: "user:one", displayName: "One", driver: "Test" });
+  const original = A.change(A.clone(sourcesGenesis("5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f51")), (d) =>
+    setSources(
+      d,
+      [
+        {
+          op: "set_source",
+          source_id: "data",
+          name: "Data",
+          asset_id: oldAsset,
+          source_revision: null,
+        },
+      ],
+      { mediaTypes: new Map([[oldAsset, "text/csv"]]), by },
+    ),
+  );
+  const context = {
+    revisions,
+    sourcesDoc: original,
+    sourceText: async (id) => ({ text: id, truncated: false }),
+  };
+  const pending = readTool(doc, "read_page", { source_id: "data" }, context);
+  context.sourcesDoc = A.change(original, (d) =>
+    setSources(
+      d,
+      [{ op: "set_source", source_id: "data", asset_id: newAsset, source_revision: "1" }],
+      { mediaTypes: new Map([[newAsset, "text/csv"]]), by },
+    ),
+  );
+  const captured = await pending;
+  assert.equal(captured.body.source.asset_id, oldAsset);
+  assert.equal(captured.body.source.text, oldAsset);
+  assert.deepEqual(
+    await revisions.heads("sources", captured.body.sources_revision),
+    A.getHeads(original),
+  );
+  const fresh = await readTool(doc, "read_page", { source_id: "data" }, context);
+  assert.equal(fresh.body.source.asset_id, newAsset);
+  assert.equal(fresh.body.source.text, newAsset);
+});

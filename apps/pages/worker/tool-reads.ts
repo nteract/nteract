@@ -1,3 +1,4 @@
+import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
 import { orderedBlockIds } from "../model/order.ts";
@@ -40,6 +41,7 @@ export type OutlinePage = {
 };
 export type ReadToolOptions = {
   revisions: RevisionTable;
+  contentProjection?: RoomReadProjection;
   recovery?: unknown;
   historyIncomplete?:
     | ReturnType<typeof import("./history-admission.ts").incompleteHistory>
@@ -329,6 +331,7 @@ export async function readTool(
   args: unknown,
   {
     revisions,
+    contentProjection,
     recovery,
     historyIncomplete,
     libraries,
@@ -340,6 +343,11 @@ export async function readTool(
     sourceText,
   }: ReadToolOptions = {} as ReadToolOptions,
 ): Promise<{ status: number; body: Record<string, unknown>; heads: string[] }> {
+  // Capture every owner before the first await. These versions are a read
+  // snapshot, not a transaction across the independent documents.
+  const capturedViews = new Map((views?.ids() ?? []).map((id) => [id, views!.doc(id)]));
+  views = { ids: () => [...capturedViews.keys()], doc: (id) => capturedViews.get(id) };
+  const capturedPresence = getPresence ? structuredClone(getPresence(doc)) : undefined;
   const heads = A.getHeads(doc);
   const commentHeads = commentsDoc ? A.getHeads(commentsDoc) : undefined;
   const sourceHeads = sourcesDoc ? A.getHeads(sourcesDoc) : undefined;
@@ -369,6 +377,11 @@ export async function readTool(
     viewSummary: (id: string) =>
       views?.ids().includes(id) ? viewSummary(views.doc(id), id) : undefined,
   };
+  const project = (args: unknown) =>
+    projectReadContent(doc, args, {
+      ...summaries,
+      projection: contentProjection?.read(doc),
+    });
   let settings = { maxBytes: DEFAULT_READ_BYTES, offset: 0, limit: 100 },
     legacy = false,
     // A read of sources alone has no outline to offer when it is too large.
@@ -377,14 +390,14 @@ export async function readTool(
     payload: Record<string, unknown>,
     status = 200;
   const outline = () => {
-    content ??= projectReadContent(doc, { include_content: false }, summaries);
+    content ??= project({ include_content: false });
     return outlinePage(content.outline, settings.offset, settings.limit);
   };
   // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
 
   const activePresence = (blocks: Array<{ node_id?: string | null; [key: string]: unknown }>) => {
     if (!getPresence) return undefined;
-    const presence = getPresence(doc);
+    const presence = capturedPresence;
     return presence &&
       ((presence.participants?.length ?? 0) > 0 ||
         (presence.progress?.length ?? 0) > 0 ||
@@ -416,7 +429,9 @@ export async function readTool(
       // A read with no selector: every block whole and every thread with its
       // messages, without an outline or a budget.
       legacy = true;
-      const blocks = orderedBlockIds(doc).map((key) => agentBlock(doc, key));
+      const blocks = contentProjection
+        ? [...contentProjection.read(doc).blocks.values()].map((block) => ({ ...block }))
+        : orderedBlockIds(doc).map((key) => agentBlock(doc, key));
       const presence = activePresence(blocks);
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
       const imageManifest = projectReadContent(doc, { include_content: false }).image_manifest;
@@ -430,7 +445,7 @@ export async function readTool(
         ...(presence && { presence }),
       };
     } else {
-      content = projectReadContent(doc, contentArgs, summaries);
+      content = project(contentArgs);
       const mode = argObj.comments ?? (argObj.include_content === false ? "none" : "summary");
       // A read without content has no presence.
       const presence =

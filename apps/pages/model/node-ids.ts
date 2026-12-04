@@ -134,9 +134,10 @@ export function readableNodeIds(
   doc: A.Doc<unknown>,
   blockId: string,
   tree: NodeIdTree,
+  ids?: () => NodeIdEntry[],
 ): ReadableNodeIdEntry[] {
   try {
-    return nodeIds(doc, blockId, tree);
+    return nodeIds(doc, blockId, tree, ids?.());
   } catch {
     return Array.from({ length: tree.nodes ? tree.nodes.length : tree.content.length }, () => ({
       id: null,
