@@ -324,28 +324,11 @@ const bounded = <T>(name: string, values: readonly T[], max: number) =>
  *
  * Nested lists read as their own Markdown. `maxItems` bounds per-item
  * arrays. */
-export function nodeFields(
-  node: Node,
-  {
-    pageId,
-    maxItems = Infinity,
-    imageIds,
-    tableRowIds,
-    listItemIds,
-    metadata,
-    viewSummary,
-  }: FieldsOptions = {},
-) {
+export function nodeFields(node: Node, options: FieldsOptions = {}) {
+  const { pageId, maxItems = Infinity, imageIds } = options;
   // Child-index paths are relative to this top-level node at the read revision,
   // not stable identities. Image occurrences stay bounded even in change feeds.
-  const fields = ownNodeFields(node, {
-    pageId,
-    maxItems,
-    tableRowIds,
-    listItemIds,
-    metadata,
-    viewSummary,
-  });
+  const fields = ownNodeFields(node, options, maxItems);
   const images: Record<string, unknown>[] = [];
   let count = 0;
   const limit = Math.min(maxItems, OUTLINE_MAX_ITEMS);
@@ -391,14 +374,8 @@ export function nodeFields(
 
 function ownNodeFields(
   node: Node,
-  {
-    pageId,
-    maxItems,
-    tableRowIds,
-    listItemIds,
-    metadata,
-    viewSummary,
-  }: FieldsOptions & { maxItems: number },
+  { pageId, tableRowIds, listItemIds, metadata, viewSummary }: FieldsOptions,
+  maxItems: number,
 ): NodeFields {
   switch (readKind(node)) {
     case "view": {
