@@ -214,6 +214,20 @@ try {
   await viewer.goto(`${origin}/p/${pageId}`);
   await expect(content(editor)).toContainText("shared garden");
   await expect(content(viewer)).toContainText("shared garden");
+  // Refresh the owner's ledger after the invitations have been claimed.
+  await owner.reload();
+  await owner.getByRole("button", { name: "Share", exact: true }).click();
+  const editorName = identities[1].body.identity.displayName;
+  const editorRole = owner.getByLabel(`Role for ${editorName}`, { exact: true });
+  await expect(editorRole).toHaveValue("editor");
+  await editorRole.selectOption("commenter");
+  await expect(editorRole).toBeEnabled();
+  assert.equal((await api(editor, `/api/connect?page=${pageId}`)).body.access.role, "commenter");
+  await editorRole.selectOption("editor");
+  await expect(editorRole).toBeEnabled();
+  report.completed.push(
+    "Owner changes a collaborator's role in Current access without searching again",
+  );
   const editorAccess = await api(editor, `/api/connect?page=${pageId}`),
     viewerAccess = await api(viewer, `/api/connect?page=${pageId}`);
   assert.equal(editorAccess.body.access.role, "editor");

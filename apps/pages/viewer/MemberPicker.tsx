@@ -96,7 +96,6 @@ export function MemberPicker({
       : (organizations[0]?.id ?? ""),
   );
   const [query, setQuery] = useState("");
-  const [role, setRole] = useState("viewer" as ShareRole);
   const [granting, setGranting] = useState(null as string | null);
   const organization =
     organizations.find((candidate) => candidate.id === chosen) ?? organizations[0];
@@ -107,7 +106,7 @@ export function MemberPicker({
     picker.type(organizationId, value);
   };
 
-  async function grant(member: MemberResult) {
+  async function grant(member: MemberResult, role: ShareRole) {
     if (busy || granting || !organization) return;
     setGranting(member.id);
     try {
@@ -161,20 +160,6 @@ export function MemberPicker({
           aria-controls={`${id}-results`}
           onChange={(event) => type(organization.id, event.target.value)}
         />
-        <select
-          aria-label="Access for the person you add"
-          value={role}
-          onChange={(event) => {
-            const next = event.target.value;
-            if (next === "viewer" || next === "commenter" || next === "editor") setRole(next);
-          }}
-        >
-          {Object.entries(ROLE_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
       </div>
       <p id={`${id}-status`} className="member-picker-status" role="status" aria-live="polite">
         {status}
@@ -189,34 +174,74 @@ export function MemberPicker({
       </p>
       <ul id={`${id}-results`} className="member-picker-results" aria-label="People found">
         {members.map((member) => (
-          <li key={member.id}>
-            <button
-              type="button"
-              disabled={!!busy || !!granting}
-              aria-label={`Add ${member.name}${member.accountId ? `, account ${member.accountId}` : ""}, ${ROLE_LABELS[role]}`}
-              onClick={() => void grant(member)}
-            >
-              <ProfilePicture
-                imageUrl={member.imageUrl}
-                fallback={
-                  <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
-                    {initials(member.name)}
-                  </span>
-                }
-              />
-              <span className="member-picker-name">
-                {member.name}
-                {member.accountId && (
-                  <small className="member-picker-account">Account {member.accountId}</small>
-                )}
-              </span>
-              <span className="member-picker-add" aria-hidden="true">
-                {granting === member.id ? "Adding…" : "Add"}
-              </span>
-            </button>
-          </li>
+          <MemberResultRow
+            key={organization.id + ":" + member.id}
+            member={member}
+            disabled={!!busy || !!granting}
+            granting={granting === member.id}
+            onGrant={grant}
+          />
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Each result owns its draft role; selecting one never changes another person's access. */
+function MemberResultRow({
+  member,
+  disabled,
+  granting,
+  onGrant,
+}: {
+  member: MemberResult;
+  disabled: boolean;
+  granting: boolean;
+  onGrant: (member: MemberResult, role: ShareRole) => Promise<void>;
+}) {
+  const [role, setRole] = useState<ShareRole>("viewer");
+  const name = member.name + (member.accountId ? `, account ${member.accountId}` : "");
+  return (
+    <li>
+      <ProfilePicture
+        imageUrl={member.imageUrl}
+        fallback={
+          <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
+            {initials(member.name)}
+          </span>
+        }
+      />
+      <span className="member-picker-name">
+        {member.name}
+        {member.accountId && (
+          <small className="member-picker-account">Account {member.accountId}</small>
+        )}
+      </span>
+      <div className="member-picker-actions">
+        <select
+          aria-label={`Access for ${name}`}
+          value={role}
+          disabled={disabled}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next === "viewer" || next === "commenter" || next === "editor") setRole(next);
+          }}
+        >
+          {Object.entries(ROLE_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={`Add ${name}, ${ROLE_LABELS[role]}`}
+          onClick={() => void onGrant(member, role)}
+        >
+          {granting ? "Adding…" : "Add"}
+        </button>
+      </div>
+    </li>
   );
 }

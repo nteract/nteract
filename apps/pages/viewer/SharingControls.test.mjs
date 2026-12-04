@@ -720,15 +720,20 @@ test("an owner finds a colleague by name and adds them; the grant names only the
   assert.deepEqual(searches, [{ organization_id: acme.id, query: "jes" }]);
   const results = [...f.container.querySelectorAll(".member-picker-results button")];
   assert.deepEqual(
-    results.map((button) => button.querySelector(".member-picker-name").textContent),
+    results.map((button) => button.closest("li").querySelector(".member-picker-name").textContent),
     ["Jesse Doe", "Jessica Roe"],
   );
-  const avatar = results[0].querySelector("img");
+  const avatar = results[0].closest("li").querySelector("img");
   assert.equal(avatar.getAttribute("referrerpolicy"), "no-referrer");
   assert.equal(avatar.getAttribute("alt"), "");
-  assert.equal(results[1].querySelector("img"), null);
-  assert.equal(results[1].querySelector(".member-picker-initials").textContent, "JR");
+  assert.equal(results[1].closest("li").querySelector("img"), null);
+  assert.equal(results[1].closest("li").querySelector(".member-picker-initials").textContent, "JR");
   await choose(f.container.querySelector('.member-picker select[aria-label^="Access"]'), "editor");
+  assert.equal(
+    results[1].closest("li").querySelector("select").value,
+    "viewer",
+    "each person has their own draft role",
+  );
   await act(() => results[0].click());
   await flush();
   assert.equal(posts.length, 1);
@@ -744,6 +749,19 @@ test("an owner finds a colleague by name and adds them; the grant names only the
   assert.match(f.container.textContent, /Access updated/);
   assert.match(f.container.textContent, /Jesse Doe/);
   assert.equal(pickerInput(f.container).value, "", "a grant clears the search");
+  const access = f.container.querySelector('select[aria-label="Role for Jesse Doe"]');
+  assert.equal(access.value, "editor");
+  await choose(access, "commenter");
+  await flush();
+  assert.equal(posts[1].action, "set_role");
+  assert.equal(posts[1].principal, "user:kilo:jesse-person");
+  assert.equal(posts[1].role, "commenter");
+  assert.equal(posts[1].expected_revision, 2);
+  assert.equal(
+    f.container.querySelector('select[aria-label="Role for Jesse Doe"]').value,
+    "commenter",
+  );
+  assert.equal(searches.length, 1, "changing current access needs no second search");
 });
 
 test("an outage fails one search and keeps the picker; no organization search hides it", async (t) => {
@@ -876,7 +894,7 @@ test("the picker distinguishes equal names and adds the selected account as view
   await afterPause();
   const buttons = [...f.container.querySelectorAll(".member-picker-results button")];
   assert.deepEqual(
-    buttons.map((b) => b.querySelector("small").textContent),
+    buttons.map((b) => b.closest("li").querySelector("small").textContent),
     ids.map((id) => `Account ${id}`),
   );
   assert.deepEqual(
@@ -1019,4 +1037,26 @@ test("Page sharing rows render profile pictures and fall back to the person icon
   await act(async () => reactProps.onError());
   assert.equal(rows[1].querySelector("img[data-sharing-avatar]"), null);
   assert.ok(rows[1].querySelector("svg"), "errored avatar falls back to the person icon");
+});
+
+test("a role change disables controls and a refusal preserves confirmed access", async (t) => {
+  const response = deferred();
+  const current = {
+    ...ledger(),
+    members: [{ principal: "colleague", displayName: "Jesse Doe", role: "viewer" }],
+  };
+  const f = await fixture(t, (_url, options) =>
+    options.method === "POST" ? response.promise : json(current),
+  );
+  await f.toggle();
+  await flush();
+  const role = () => f.container.querySelector('select[aria-label="Role for Jesse Doe"]');
+  await choose(role(), "editor");
+  assert.equal(role().disabled, true);
+  await act(() => response.resolve(json({ error: "Access changed. Try again." }, 409)));
+  await flush();
+  assert.equal(role().value, "viewer");
+  assert.equal(role().disabled, false);
+  assert.match(f.container.textContent, /Access changed/);
+  assert.equal(f.container.querySelector('select[aria-label$="owner"]'), null);
 });
