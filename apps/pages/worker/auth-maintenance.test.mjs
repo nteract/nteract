@@ -279,8 +279,8 @@ test("the row budget bounds each run and the next run resumes where it stopped",
     oidc_server_sessions: 2,
     pages_project_invitations: 1,
   });
-  // It stopped in the invitation phase; the next turn belongs to logins.
-  assert.equal(logs[0].next_phase, "oidc_login_transactions");
+  // It stopped in the invitation phase; the next turn belongs to profile pictures.
+  assert.equal(logs[0].next_phase, "pages_profile_pictures");
   assert.equal(db.count("oidc_login_transactions"), 0);
   assert.equal(db.count("oidc_server_sessions"), 0);
   assert.equal(db.count("pages_project_invitations"), 0);

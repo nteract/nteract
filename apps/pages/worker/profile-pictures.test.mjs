@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
+  PROFILE_PICTURE_TTL_MS,
+  deleteExpiredProfilePictures,
   enrichAccessProfilePictures,
   lookupProfilePictures,
   recordProfilePicture,
@@ -47,11 +49,11 @@ test("recordProfilePicture upserts, updates, clears on explicit null, and ignore
 
   // Upsert inserts and updates image_url + updated_at.
   await recordProfilePicture(db, "user:kilo:ada", "https://avatars.example/ada-1.png", 1_000);
-  let found = await lookupProfilePictures(db, ["user:kilo:ada", "user:kilo:missing"]);
+  let found = await lookupProfilePictures(db, ["user:kilo:ada", "user:kilo:missing"], 5_000);
   assert.deepEqual([...found], [["user:kilo:ada", "https://avatars.example/ada-1.png"]]);
 
   await recordProfilePicture(db, "user:kilo:ada", "https://avatars.example/ada-2.png", 2_000);
-  found = await lookupProfilePictures(db, ["user:kilo:ada", "user:kilo:ada"]);
+  found = await lookupProfilePictures(db, ["user:kilo:ada", "user:kilo:ada"], 5_000);
   assert.deepEqual([...found], [["user:kilo:ada", "https://avatars.example/ada-2.png"]]);
   const stored = db.sqlite
     .prepare("SELECT image_url, updated_at FROM pages_profile_pictures WHERE principal = ?")
@@ -62,14 +64,14 @@ test("recordProfilePicture upserts, updates, clears on explicit null, and ignore
   );
 
   // Omitted (undefined) or invalid non-null URL does not erase an existing picture.
-  await recordProfilePicture(db, "user:kilo:ada", undefined);
-  await recordProfilePicture(db, "user:kilo:ada", "http://insecure.example/ada.png");
-  found = await lookupProfilePictures(db, ["user:kilo:ada"]);
+  await recordProfilePicture(db, "user:kilo:ada", undefined, 5_000);
+  await recordProfilePicture(db, "user:kilo:ada", "http://insecure.example/ada.png", 5_000);
+  found = await lookupProfilePictures(db, ["user:kilo:ada"], 5_000);
   assert.deepEqual([...found], [["user:kilo:ada", "https://avatars.example/ada-2.png"]]);
 
   // Explicit null clears the cached row.
-  await recordProfilePicture(db, "user:kilo:ada", null);
-  found = await lookupProfilePictures(db, ["user:kilo:ada"]);
+  await recordProfilePicture(db, "user:kilo:ada", null, 5_000);
+  found = await lookupProfilePictures(db, ["user:kilo:ada"], 5_000);
   assert.deepEqual([...found], []);
 });
 
@@ -87,9 +89,9 @@ test("lookupProfilePictures chunks batches over 100, re-validates stored URLs, a
     .prepare(
       "INSERT INTO pages_profile_pictures (principal, image_url, updated_at) VALUES (?, ?, ?)",
     )
-    .run("user:kilo:bad", "http://evil.example/x.png", 1);
+    .run("user:kilo:bad", "http://evil.example/x.png", 200);
 
-  const found = await lookupProfilePictures(db, [...principals, "user:kilo:bad"]);
+  const found = await lookupProfilePictures(db, [...principals, "user:kilo:bad"], 1_000);
   assert.equal(found.size, 125);
   assert.equal(found.get("user:kilo:person-0"), "https://avatars.example/0.png");
   assert.equal(found.get("user:kilo:person-124"), "https://avatars.example/124.png");
@@ -165,4 +167,43 @@ test("enrichAccessProfilePictures attaches imageUrl to Page and Project access r
   // Non-OK response passes through untouched.
   const denied = new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
   assert.equal((await enrichAccessProfilePictures(db, denied, "user:kilo:owner")).status, 403);
+});
+
+test("cached profile pictures expire after PROFILE_PICTURE_TTL_MS and sweep deletes expired rows using the index", async (t) => {
+  const db = sqliteD1(t).open();
+  const now = 1_800_000_000_000;
+  await recordProfilePicture(
+    db,
+    "user:kilo:expired",
+    "https://avatars.example/old.png",
+    now - PROFILE_PICTURE_TTL_MS,
+  );
+  await recordProfilePicture(
+    db,
+    "user:kilo:fresh",
+    "https://avatars.example/new.png",
+    now - PROFILE_PICTURE_TTL_MS + 1,
+  );
+
+  // Read-time TTL hides expired rows before the sweep runs.
+  const found = await lookupProfilePictures(db, ["user:kilo:expired", "user:kilo:fresh"], now);
+  assert.deepEqual([...found], [["user:kilo:fresh", "https://avatars.example/new.png"]]);
+
+  // Sweep removes only expired rows and uses the updated_at index.
+  const deleted = await deleteExpiredProfilePictures({ DB: db }, { now, limit: 10 });
+  assert.equal(deleted, 1);
+  const remaining = db.sqlite
+    .prepare("SELECT principal FROM pages_profile_pictures")
+    .all()
+    .map((r) => r.principal);
+  assert.deepEqual(remaining, ["user:kilo:fresh"]);
+
+  const plan = db.sqlite
+    .prepare(
+      "EXPLAIN QUERY PLAN SELECT principal FROM pages_profile_pictures WHERE updated_at <= ? ORDER BY updated_at LIMIT 10",
+    )
+    .all(now - PROFILE_PICTURE_TTL_MS)
+    .map((row) => row.detail)
+    .join(" ");
+  assert.match(plan, /pages_profile_pictures_updated_at/);
 });

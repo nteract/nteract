@@ -2,12 +2,16 @@ import { migrateSchema } from "./d1-schema.ts";
 import { isolateSetup } from "./isolate-setup.ts";
 
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
+export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 
 const MAX_IMAGE_URL_LENGTH = 2048;
 const MAX_LOOKUP_BATCH = 100;
+/** Cached profile pictures expire after 30 days without a fresh sign-in or grant. */
+export const PROFILE_PICTURE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Kilo owns each account's profile picture. D1 caches Pages' latest observed
-// HTTPS image URL from Kilo sign-in exchanges and organization member grants.
+// HTTPS image URL from Kilo sign-in exchanges and organization member grants
+// for PROFILE_PICTURE_TTL_MS so active users stay fast while stale rows expire.
 const ready = isolateSetup((db: PagesD1Database) =>
   migrateSchema(db, {
     table: "pages_profile_pictures_schema",
@@ -21,6 +25,8 @@ const ready = isolateSetup((db: PagesD1Database) =>
             image_url TEXT NOT NULL,
             updated_at INTEGER NOT NULL
           )`,
+          `CREATE INDEX IF NOT EXISTS pages_profile_pictures_updated_at
+            ON pages_profile_pictures (updated_at)`,
         ],
       },
     ],
@@ -85,18 +91,21 @@ export async function recordProfilePicture(
 }
 
 /**
- * Looks up cached HTTPS profile picture URLs for `principals`, querying at
- * most 100 principals per D1 statement and re-validating every stored URL.
- * Best-effort: returns an empty Map on missing storage or D1 read errors.
+ * Looks up unexpired cached HTTPS profile picture URLs for `principals`,
+ * querying at most 100 principals per D1 statement and re-validating every
+ * stored URL. Best-effort: returns an empty Map on missing storage or D1 read
+ * errors.
  */
 export async function lookupProfilePictures(
   db: PagesD1Database | undefined,
   principals: readonly string[],
+  now: number = Date.now(),
 ): Promise<Map<string, string>> {
   const pictures = new Map<string, string>();
   if (!db || !principals.length) return pictures;
   const unique = [...new Set(principals.filter((p) => typeof p === "string" && p.length > 0))];
   if (!unique.length) return pictures;
+  const minUpdatedAt = now - PROFILE_PICTURE_TTL_MS;
   try {
     await ready(db);
     for (let start = 0; start < unique.length; start += MAX_LOOKUP_BATCH) {
@@ -104,9 +113,10 @@ export async function lookupProfilePictures(
       const { results } = await db
         .prepare(
           `SELECT principal, image_url FROM pages_profile_pictures
-           WHERE principal IN (${group.map(() => "?").join(",")})`,
+           WHERE principal IN (${group.map(() => "?").join(",")})
+             AND updated_at > ?`,
         )
-        .bind(...group)
+        .bind(...group, minUpdatedAt)
         .all();
       for (const row of results ?? []) {
         const { principal, image_url } = row as { principal?: unknown; image_url?: unknown };
@@ -119,6 +129,32 @@ export async function lookupProfilePictures(
     // Profile pictures are optional UI decoration and never fail reads.
   }
   return pictures;
+}
+
+/**
+ * Deletes up to `limit` cached profile pictures whose TTL has elapsed at `now`
+ * (epoch ms). Called from the scheduled auth maintenance sweep.
+ */
+export async function deleteExpiredProfilePictures(
+  env: PagesEnv,
+  { now, limit }: { now: number; limit: number },
+): Promise<number> {
+  if (!Number.isSafeInteger(now) || now < 0)
+    throw new Error("Invalid profile picture cleanup time");
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
+    throw new Error("Invalid profile picture cleanup limit");
+  const db = env.DB as PagesD1Database | undefined;
+  if (!db) throw new Error("Profile picture cleanup requires database storage");
+  await ready(db);
+  const cutoff = now - PROFILE_PICTURE_TTL_MS;
+  const result = await db
+    .prepare(
+      `DELETE FROM pages_profile_pictures WHERE principal IN
+    (SELECT principal FROM pages_profile_pictures WHERE updated_at <= ? ORDER BY updated_at LIMIT ?)`,
+    )
+    .bind(cutoff, limit)
+    .run();
+  return typeof result.meta?.changes === "number" ? result.meta.changes : 0;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
