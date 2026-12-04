@@ -621,11 +621,19 @@ async function completeLogin(
       response.headers.append("Set-Cookie", bindingCookie(scopedName, "", 0));
     return response;
   };
-  if (params.has("error")) return clearScoped(signInFailed(400, "provider_error"), hadScopedCookie);
-  if (!validState || !code || code.length > MAX_CODE_LENGTH || params.getAll("code").length !== 1)
+  const cancelled =
+    params.get("error") === "access_denied" &&
+    params.getAll("error").length === 1 &&
+    !params.has("code");
+  if (params.has("error") && !cancelled)
+    return clearScoped(signInFailed(400, "provider_error"), hadScopedCookie);
+  if (
+    !validState ||
+    (!cancelled && (!code || code.length > MAX_CODE_LENGTH || params.getAll("code").length !== 1))
+  )
     return signInFailed(400, "callback_malformed");
   // RFC 9207: a response that names another issuer is a mix-up attempt.
-  if (params.has("iss") && params.get("iss") !== config.issuer)
+  if (params.getAll("iss").length > 1 || (params.has("iss") && params.get("iss") !== config.issuer))
     return signInFailed(400, "issuer_mismatch");
   try {
     await assertOidcSigningAlgorithmsSupported(
@@ -654,7 +662,7 @@ async function completeLogin(
     try {
       session = await readServerAppSession(sessionEnv, request, now);
     } catch {}
-    if (session)
+    if (session && !cancelled)
       return clearScoped(
         noStore(new Response(null, { status: 303, headers: { Location: "/" } })),
         hadScopedCookie,
@@ -691,6 +699,22 @@ async function completeLogin(
     if (transaction.issuer !== config.issuer || !sameClient(transaction.client, config))
       return finish(signInFailed(400, "deployment_changed"));
     returnTo = safeReturnTo(transaction.returnTo, config.origin);
+    // A denial is not a sign-in. Only the consumed, browser-bound transaction
+    // can recover its destination; the provider response supplies no return URL.
+    if (cancelled) {
+      return finish(
+        noStore(
+          new Response(null, {
+            status: 303,
+            headers: {
+              Location: returnTo === "/" ? "/pages" : returnTo,
+              "Referrer-Policy": "no-referrer",
+            },
+          }),
+        ),
+      );
+    }
+    if (!code) return finish(signInFailed(400, "callback_malformed"));
     let endpoints;
     let grant;
     let tokens;
