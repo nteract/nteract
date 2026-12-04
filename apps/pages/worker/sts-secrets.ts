@@ -33,6 +33,7 @@ const ATTEMPT_TIMEOUT_MS = 5_000;
 
 /** A bundle the timeout or a transport failure ended, as opposed to a shape
  * this build cannot read. Only this outcome may serve the last good bundle. */
+const UNAVAILABLE = Symbol("sts-secrets-unavailable");
 const TIMED_OUT = Symbol("sts-secrets-timed-out");
 
 /** A bundle this Worker cannot read. It never carries a secret value. */
@@ -53,7 +54,8 @@ type Cached = {
 /** A resolved bundle per STS binding, shared by every request and Durable
  * Object in the isolate. Only values and their expiry live here: an in-flight
  * RPC belongs to the request that started it and is never cached. */
-const loaded = new WeakMap<BundleBinding, Cached>();
+type BindingState = { issued: number; confirmed: number; bundle?: Cached };
+const loaded = new WeakMap<BundleBinding, BindingState>();
 
 /** True when this deployment reads its Pages secrets from STS. */
 export function hasSts(env: object | null | undefined): env is { STS: BundleBinding } {
@@ -64,7 +66,8 @@ export function hasSts(env: object | null | undefined): env is { STS: BundleBind
 }
 
 function stsBinding(env: object): BundleBinding | null {
-  if (!hasSts(env)) return null;
+  if (!("STS" in env)) return null;
+  if (!hasSts(env)) throw new PagesSecretsError("invalid STS binding");
   return Reflect.get(env, "STS") as BundleBinding;
 }
 
@@ -86,7 +89,7 @@ function release(result: unknown): void {
 
 type Attempt =
   | { kind: "ok"; etag?: string; stale: boolean; values: Map<PagesSecretName, string> }
-  | { kind: "not_modified"; stale: boolean }
+  | { kind: "not_modified"; etag: unknown; stale: boolean }
   | { kind: "denied" }
   | { kind: "unavailable" };
 
@@ -100,7 +103,8 @@ function parseResult(result: unknown): Attempt {
   // A copy the manager had to serve from its last-known state is not safe for
   // a keyring: a rotation may already have moved past it.
   const stale = Reflect.get(result, "stale") !== false;
-  if (status === "not_modified") return { kind: "not_modified", stale };
+  if (status === "not_modified")
+    return { kind: "not_modified", etag: Reflect.get(result, "etag"), stale };
   if (status !== "ok") throw new PagesSecretsError("bundle failed");
 
   const secrets: unknown = Reflect.get(result, "secrets");
@@ -111,18 +115,12 @@ function parseResult(result: unknown): Attempt {
   const values = new Map<PagesSecretName, string>();
   const lacking: PagesSecretName[] = [];
   for (const name of PAGES_SECRET_NAMES) {
-    const entry: unknown = Object.hasOwn(secrets, name)
-      ? Reflect.get(secrets, name)
-      : undefined;
+    const entry: unknown = Object.hasOwn(secrets, name) ? Reflect.get(secrets, name) : undefined;
     const value: unknown =
       typeof entry === "object" && entry !== null && !Array.isArray(entry)
         ? Reflect.get(entry, "value")
         : undefined;
-    if (
-      lackingNames.includes(name) ||
-      typeof value !== "string" ||
-      value === ""
-    )
+    if (lackingNames.includes(name) || typeof value !== "string" || value === "")
       lacking.push(name);
     else values.set(name, value);
   }
@@ -137,9 +135,7 @@ function parseResult(result: unknown): Attempt {
 function parseAttempt(binding: BundleBinding, ifNoneMatch?: string): Promise<Attempt> {
   return Promise.resolve()
     .then(() =>
-      ifNoneMatch === undefined
-        ? binding.getBundle({})
-        : binding.getBundle({ ifNoneMatch }),
+      ifNoneMatch === undefined ? binding.getBundle({}) : binding.getBundle({ ifNoneMatch }),
     )
     .then(
       (result) => {
@@ -161,67 +157,79 @@ function lastGood(cached: Cached | undefined): Cached | null {
 }
 
 function settle(
-  binding: BundleBinding,
   cached: Cached | undefined,
-  attempt: Attempt,
+  attempt: Exclude<Attempt, { kind: "unavailable" }>,
 ): Cached {
   switch (attempt.kind) {
     case "denied":
       throw new PagesSecretsError("bundle returned denied");
-    case "unavailable": {
-      const stale = lastGood(cached);
-      if (stale) return stale;
-      throw new PagesSecretsError("bundle returned unavailable");
-    }
     case "not_modified": {
       if (attempt.stale) throw new PagesSecretsError("bundle is stale");
-      if (cached === undefined)
-        throw new PagesSecretsError("bundle not modified without a copy");
-      const refreshed = {
+      if (cached === undefined) throw new PagesSecretsError("bundle not modified without a copy");
+      if (!cached.etag || attempt.etag !== cached.etag)
+        throw new PagesSecretsError("bundle validator mismatch");
+      return {
         ...cached,
         fetchedAt: Date.now(),
         expiresAt: Date.now() + CACHE_TTL_MS,
       };
-      loaded.set(binding, refreshed);
-      return refreshed;
     }
     case "ok": {
       if (attempt.stale) throw new PagesSecretsError("bundle is stale");
       const keyring = attempt.values.get(SESSION_KEYS_NAME);
-      if (keyring === undefined)
-        throw new PagesSecretsError("bundle session keyring is missing");
+      if (keyring === undefined) throw new PagesSecretsError("bundle session keyring is missing");
       try {
         assertSessionKeyring({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: keyring });
       } catch {
         throw new PagesSecretsError("bundle session keyring is invalid");
       }
-      const snapshot: Cached = {
+      return {
         etag: attempt.etag,
         values: attempt.values,
         fetchedAt: Date.now(),
         expiresAt: Date.now() + CACHE_TTL_MS,
       };
-      loaded.set(binding, snapshot);
-      return snapshot;
     }
   }
 }
 
-function readBundle(binding: BundleBinding): Promise<Cached> {
-  const cached = loaded.get(binding);
-  if (cached !== undefined && Date.now() < cached.expiresAt)
-    return Promise.resolve(cached);
-  return withTimeout(parseAttempt(binding, cached?.etag)).then(
-    (attempt) => settle(binding, cached, attempt),
-    (error: unknown) => {
-      // Only a timeout or transport failure may fall back to the last good
-      // copy; a shape this build cannot read stays a failure.
-      if (error !== TIMED_OUT) throw error;
-      const stale = lastGood(cached);
-      if (stale) return stale;
-      throw new PagesSecretsError("bundle timed out");
-    },
-  );
+async function readBundle(binding: BundleBinding): Promise<Cached> {
+  let state = loaded.get(binding);
+  if (!state) {
+    state = { issued: 0, confirmed: 0 };
+    loaded.set(binding, state);
+  }
+  const cached = state.bundle;
+  if (cached && Date.now() < cached.expiresAt) return cached;
+  const sequence = ++state.issued;
+  try {
+    const attempt = await withTimeout(parseAttempt(binding, cached?.etag));
+    if (attempt.kind === "unavailable") {
+      throw UNAVAILABLE;
+    }
+    const bundle = settle(cached, attempt);
+    if (sequence >= state.confirmed) {
+      state.confirmed = sequence;
+      state.bundle = bundle;
+    }
+  } catch (error) {
+    if (error !== TIMED_OUT && error !== UNAVAILABLE) {
+      if (sequence >= state.confirmed) {
+        state.confirmed = sequence;
+        delete state.bundle;
+      }
+      throw error instanceof PagesSecretsError ? error : new PagesSecretsError("bundle failed");
+    }
+    const fallback = lastGood(state.bundle);
+    if (fallback) return fallback;
+    throw new PagesSecretsError(
+      error === TIMED_OUT ? "bundle timed out" : "bundle returned unavailable",
+    );
+  }
+  // An overlapping request may already have observed rotation or denial.
+  const current = lastGood(state.bundle);
+  if (!current) throw new PagesSecretsError("bundle is no longer current");
+  return current;
 }
 
 function applyBundle<T extends object>(env: T, { values }: Cached): T {
@@ -249,16 +257,27 @@ export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
 export function prepareQueuedPagesSecrets<T extends object>(
   env: T,
 ): (() => Promise<T>) | undefined {
-  const binding = stsBinding(env);
-  if (binding === null) return undefined;
-  const pending = readBundle(binding);
+  if (!hasSts(env)) return "STS" in env ? () => withPagesSecrets(env) : undefined;
+  const binding = env.STS;
+  const pending = readBundle(binding).then((bundle) => {
+    // A refresh that just used the outage allowance has already waited for STS.
+    // Give this queue slot a bounded window without refreshing the shared cache.
+    const now = Date.now();
+    const useUntil =
+      bundle.expiresAt > now
+        ? bundle.expiresAt
+        : Math.min(now + CACHE_TTL_MS, bundle.fetchedAt + MAX_STALE_MS);
+    return { bundle, useUntil };
+  });
   // Refusal can arrive before the queued handler starts.
   void pending.catch(() => {});
   return async () => {
-    const bundle = await pending;
+    const { bundle, useUntil } = await pending;
     return applyBundle(
       env,
-      Date.now() < bundle.expiresAt ? bundle : await readBundle(binding),
+      loaded.get(binding)?.bundle === bundle && Date.now() < useUntil
+        ? bundle
+        : await readBundle(binding),
     );
   };
 }

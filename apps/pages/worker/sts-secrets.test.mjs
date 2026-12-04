@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Space } from "./spaces.ts";
 import worker from "./index.ts";
-import { PagesSecretsError, hasSts, withPagesSecrets } from "./sts-secrets.ts";
+import {
+  PagesSecretsError,
+  hasSts,
+  prepareQueuedPagesSecrets,
+  withPagesSecrets,
+} from "./sts-secrets.ts";
 
 const KEYRING = JSON.stringify({ active: "k2", keys: { k1: "a".repeat(32), k2: "b".repeat(32) } });
 const OTHER_KEYRING = JSON.stringify({ active: "k1", keys: { k1: "c".repeat(40) } });
@@ -27,7 +32,11 @@ function bundle(values = {}, overrides = {}) {
 }
 
 function full(values = {}) {
-  return bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING, PAGES_KILO_EXCHANGE_SECRET: EXCHANGE, ...values });
+  return bundle({
+    NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+    PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+    ...values,
+  });
 }
 
 function binding(result, calls = { count: 0, requests: [] }) {
@@ -112,9 +121,7 @@ test("a bundle that lacks a governed name refuses the read and names only that n
   const calls = { count: 0, requests: [] };
   const sts = binding(
     (request, count) =>
-      count === 1
-        ? bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING })
-        : full(),
+      count === 1 ? bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING }) : full(),
     calls,
   );
   const env = legacyEnv({ STS: sts });
@@ -133,9 +140,7 @@ test("a bundle that lacks a governed name refuses the read and names only that n
 
 test("a name the bundle lists as missing refuses the read the same way", async () => {
   const env = legacyEnv({
-    STS: binding(
-      full({ PAGES_KILO_EXCHANGE_SECRET: "" }),
-    ),
+    STS: binding(full({ PAGES_KILO_EXCHANGE_SECRET: "" })),
   });
   await assert.rejects(withPagesSecrets(env), /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
 
@@ -228,7 +233,12 @@ test("a not-modified answer revalidates with the cached etag and keeps the value
     (request, count) =>
       count === 1
         ? full()
-        : { status: "not_modified", etag: `"${"a".repeat(24)}"`, stale: false, fetchedAt: new Date().toISOString() },
+        : {
+            status: "not_modified",
+            etag: `"${"a".repeat(24)}"`,
+            stale: false,
+            fetchedAt: new Date().toISOString(),
+          },
     calls,
   );
   const env = legacyEnv({ STS: sts });
@@ -255,7 +265,10 @@ test("an unavailable bundle serves the last good values for 24 hours, then fails
   const clock = frozenClock();
   t.after(clock.restore);
   const calls = { count: 0, requests: [] };
-  const sts = binding((request, count) => (count === 1 ? full() : { status: "unavailable", reason: "internal" }), calls);
+  const sts = binding(
+    (request, count) => (count === 1 ? full() : { status: "unavailable", reason: "internal" }),
+    calls,
+  );
   const env = legacyEnv({ STS: sts });
   await withPagesSecrets(env);
 
@@ -268,6 +281,18 @@ test("an unavailable bundle serves the last good values for 24 hours, then fails
   await assert.rejects(withPagesSecrets(env), /bundle returned unavailable/);
 });
 
+test("queued work consumes its own completed refresh during an outage", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const sts = binding((request, count) => (count === 1 ? full() : { status: "unavailable" }));
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000);
+  const consume = prepareQueuedPagesSecrets(env);
+  assert.equal((await consume()).PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+  assert.equal(sts.calls.count, 2);
+});
+
 test("a denied bundle never serves the last good values", async (t) => {
   const clock = frozenClock();
   t.after(clock.restore);
@@ -276,6 +301,51 @@ test("a denied bundle never serves the last good values", async (t) => {
   await withPagesSecrets(env);
   clock.advance(5 * 60 * 1000);
   await assert.rejects(withPagesSecrets(env), /bundle returned denied/);
+});
+
+test("a refusal clears the cached grant until a fresh bundle confirms recovery", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  for (const refusal of [
+    denied(),
+    full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: "invalid" }),
+    { status: "not_modified", stale: false, etag: "other" },
+  ]) {
+    const env = legacyEnv({ STS: binding(() => result) });
+    let result = full();
+    await withPagesSecrets(env);
+    clock.advance(5 * 60 * 1000);
+    result = refusal;
+    await assert.rejects(withPagesSecrets(env), PagesSecretsError);
+    result = { status: "unavailable" };
+    await assert.rejects(withPagesSecrets(env), /unavailable/);
+    result = full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING });
+    assert.equal((await withPagesSecrets(env)).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+  }
+});
+
+test("overlapping refreshes and queued work respect the latest confirmed keyring", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const earlier = Promise.withResolvers();
+  let result = full();
+  const env = legacyEnv({ STS: binding(() => result) });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000);
+  result = earlier.promise;
+  const queued = prepareQueuedPagesSecrets(env);
+  await Promise.resolve();
+  result = full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING });
+  await withPagesSecrets(env);
+  earlier.resolve(full());
+  assert.equal((await queued()).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+  assert.equal((await withPagesSecrets(env)).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+});
+
+test("a present but invalid binding fails configuration for direct and queued work", async () => {
+  const env = legacyEnv({ STS: {} });
+  await assert.rejects(withPagesSecrets(env), /invalid STS binding/);
+  await assert.rejects(prepareQueuedPagesSecrets(env)(), /invalid STS binding/);
 });
 
 test("health refuses a missing, empty, or malformed broker keyring and retries after recovery", async () => {
