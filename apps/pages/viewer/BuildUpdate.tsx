@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { observeResponses, request } from "./request.ts";
 import { BuildMonitor, reloadGate } from "./build-freshness.ts";
@@ -197,10 +198,16 @@ export function BuildUpdate({ controller, principal, onOpenPage }: BuildUpdatePr
       bodyClassName="build-update-body"
       actions={
         !outcome?.reason ? (
-          <button type="button" onClick={() => void reload()} disabled={reloading}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void reload()}
+            disabled={reloading}
+          >
             <RefreshCw size={14} aria-hidden="true" />
             {reloading ? "Saving edits…" : "Reload"}
-          </button>
+          </Button>
         ) : undefined
       }
     >
@@ -216,32 +223,38 @@ export function BuildUpdate({ controller, principal, onOpenPage }: BuildUpdatePr
       )}
       {outcome?.reason === "checkpointed" && (
         <div className="build-update-actions">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             disabled={reloading}
             onClick={() => void reload({ acceptCheckpoints: true })}
           >
             Reload anyway
-          </button>
+          </Button>
           {pages
             .filter((page) => page.account === principal)
             .map((page) => (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 key={page.key}
                 disabled={reloading}
                 onClick={() => onOpenPage(page.pageId)}
               >
                 Open {page.title}
-              </button>
+              </Button>
             ))}
         </div>
       )}
       {outcome?.reason === "unsaved" && (
         <div className="build-update-actions">
           {pages.map((page) => (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               key={page.key}
               onClick={() => {
                 downloadMarkdown(page);
@@ -250,7 +263,7 @@ export function BuildUpdate({ controller, principal, onOpenPage }: BuildUpdatePr
             >
               Download edits and comments (Markdown)
               {pages.length > 1 ? ` (${page.title})` : ""}
-            </button>
+            </Button>
           ))}
           <label>
             <input
@@ -260,14 +273,15 @@ export function BuildUpdate({ controller, principal, onOpenPage }: BuildUpdatePr
             />{" "}
             I don't need these edits
           </label>
-          <button
+          <Button
             type="button"
-            className="danger"
+            variant="destructive"
+            size="sm"
             disabled={reloading || !canDiscard}
             onClick={discardAndReload}
           >
             Discard unsaved edits and reload
-          </button>
+          </Button>
         </div>
       )}
     </Notice>

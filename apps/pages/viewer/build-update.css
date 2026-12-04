@@ -23,6 +23,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.375rem;
   min-height: 2rem;
   padding: 0 0.65rem;
@@ -54,17 +55,10 @@
   background: var(--sev-info);
   flex-shrink: 0;
 }
-.build-update-action svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
 .build-update-action--compact {
   width: 2.25rem;
-  min-width: 2.25rem;
   height: 2.25rem;
   padding: 0;
-  justify-content: center;
 }
 .build-update-action--compact .build-update-dot {
   position: absolute;
@@ -94,36 +88,6 @@
   align-items: center;
   gap: 0.35rem 0.5rem;
 }
-.build-update button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-height: 1.75rem;
-  padding: 0 0.65rem;
-  border: 1px solid color-mix(in oklab, var(--notice-accent) 32%, var(--border));
-  border-radius: var(--radius-md);
-  background: var(--background);
-  color: inherit;
-  font-size: 0.8125rem;
-  font-weight: 550;
-  text-align: start;
-  cursor: pointer;
-}
-.build-update button:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--notice-accent) 10%, var(--background));
-}
-.build-update button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 1px var(--ring);
-}
-.build-update button.danger {
-  color: var(--destructive);
-  border-color: color-mix(in oklab, var(--destructive) 36%, var(--border));
-}
-.build-update button svg {
-  width: 14px;
-  height: 14px;
-}
 .build-update label {
   display: inline-flex;
   align-items: center;
@@ -131,16 +95,11 @@
   font-size: 0.8125rem;
 }
 @media (pointer: coarse) {
-  .build-update button {
-    min-height: 36px;
-  }
   .build-update-action--compact {
     width: 40px;
-    min-width: 40px;
     height: 40px;
   }
 }
-
 @media (max-width: 600px) {
   .build-update [data-slot="notice-main"] {
     align-items: flex-start;
