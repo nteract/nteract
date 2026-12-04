@@ -498,7 +498,7 @@ function insertAnchor(
   op: Input,
   at: Targets,
   spans: A.Span[],
-  context: Omit<EditContext, "trace" | "touched">,
+  context: Pick<EditContext, "budget" | "reads" | "replaced">,
 ) {
   if (inPlace(at.after_node_id)) return at.after_node_id;
   const edge = flowEdge(op);
@@ -537,7 +537,8 @@ const withListWarning = <T extends object>(result: T, markdown: unknown) => {
 // key. It never enters the result, so stored receipts and retries are
 // unchanged. `touched` collects the keys of the blocks an operation wrote,
 // added, moved or deleted, which the caller's address index forgets.
-function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...context }: EditContext) {
+function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
+  const { trace, touched } = context;
   if (op.op === "set_footnote") return setFootnote(doc, op.note_id, op.markdown);
   if (op.op === "set_title") {
     // null clears an image's title; a Page always has a title, "" included.
@@ -563,12 +564,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
   if (op.op === "insert_markdown") {
     const markdown = op.markdown as string; // validateEditFields checked every Markdown input before the batch.
     if (at.after_node_id?.kind === "table-row") {
-      const { nodes } = insertTableRows(doc, at.after_node_id, markdown, {
-        trace,
-        touched,
-        budget: context.budget,
-        reads: context.reads,
-      });
+      const { nodes } = insertTableRows(doc, at.after_node_id, markdown, context);
       return {
         op: "insert_markdown",
         block: blockAddress(doc, at.after_node_id.key),
@@ -577,12 +573,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
       };
     }
     if (at.after_node_id?.kind === "list-item") {
-      const { nodes } = insertListItems(doc, at.after_node_id, markdown, {
-        trace,
-        touched,
-        budget: context.budget,
-        reads: context.reads,
-      });
+      const { nodes } = insertListItems(doc, at.after_node_id, markdown, context);
       return {
         op: "insert_markdown",
         block: blockAddress(doc, at.after_node_id.key),
@@ -597,19 +588,11 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
     };
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
-      const placed = writeBlank(doc, anchor.key, write, {
-        trace,
-        touched,
-      });
+      const placed = writeBlank(doc, anchor.key, write, context);
       return withListWarning({ op: "insert_markdown", ...placed }, markdown);
     }
     if (anchor) {
-      const { block, nodes } = writeInPlace(doc, anchor, spans, op.op, {
-        trace,
-        touched,
-        budget: context.budget,
-        reads: context.reads,
-      });
+      const { block, nodes } = writeInPlace(doc, anchor, spans, op.op, context);
       return withListWarning({ op: "insert_markdown", block, nodes }, markdown);
     }
     const key = crypto.randomUUID();
@@ -628,18 +611,15 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
     const spans = imageSpans(image);
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
-      const { block, nodes } = writeBlank(doc, anchor.key, (d, k) => setRichImage(d, k, image), {
-        trace,
-        touched,
-      });
+      const { block, nodes } = writeBlank(
+        doc,
+        anchor.key,
+        (d, k) => setRichImage(d, k, image),
+        context,
+      );
       placed = { op: "insert_image", block, nodes, image: imageIds(doc, anchor.key)[0].id };
     } else if (anchor) {
-      const { block, nodes, start, end } = writeInPlace(doc, anchor, spans, op.op, {
-        trace,
-        touched,
-        budget: context.budget,
-        reads: context.reads,
-      });
+      const { block, nodes, start, end } = writeInPlace(doc, anchor, spans, op.op, context);
       const key = anchor.key;
       const id = spanImageIds(doc, textPath(key), context.reads.spans(key)).find(
         (entry) => entry.at >= start && entry.at < end,
@@ -672,18 +652,15 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
     const spans = nodeSpans(node);
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
-      const { block, nodes } = writeBlank(doc, anchor.key, (d, k) => setRichNode(d, k, node), {
-        trace,
-        touched,
-      });
+      const { block, nodes } = writeBlank(
+        doc,
+        anchor.key,
+        (d, k) => setRichNode(d, k, node),
+        context,
+      );
       placed = { op: "insert_node", block, nodes };
     } else if (anchor) {
-      const { block, nodes } = writeInPlace(doc, anchor, spans, op.op, {
-        trace,
-        touched,
-        budget: context.budget,
-        reads: context.reads,
-      });
+      const { block, nodes } = writeInPlace(doc, anchor, spans, op.op, context);
       placed = { op: "insert_node", block, nodes };
     } else {
       const key = crypto.randomUUID();
@@ -843,15 +820,14 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
     const last = at.through_node_id ?? target;
     if (target.kind !== "node" || last.kind !== "node")
       throw Error("Expected top-level node addresses");
-    if (op.op === "replace_nodes")
-      return replaceNodes(doc, op, { first: target, last }, { trace, ...context });
+    if (op.op === "replace_nodes") return replaceNodes(doc, op, { first: target, last }, context);
     const anchor = at.after_node_id ?? null;
     if (anchor && anchor.kind !== "node") throw Error("Expected a top-level anchor");
     return moveNodes(
       doc,
       { after_node_id: op.after_node_id as string | null | undefined },
       { first: target, last, anchor },
-      { trace, touched, ...context },
+      context,
     );
   }
   throw refused("op_unknown", "Unsupported edit operation");
