@@ -85,7 +85,7 @@ test("the startup shell keeps agent guidance out of the JavaScript loading surfa
   const visible = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, "");
   assert.match(visible, /class="app-header"/);
   assert.match(visible, /role="status">Loading Pages…/);
-  assert.match(visible, /<a href="">Reload this page<\/a>/);
+  assert.match(visible, /<a href="" data-startup-reload>Reload this page<\/a>/);
   assert.match(visible, /rel="describedby" type="text\/plain" href="\/llms.txt"/);
   assert.doesNotMatch(visible, /Connecting an agent|API-key clients|Opening the editor/);
 });

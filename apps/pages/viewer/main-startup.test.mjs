@@ -226,7 +226,8 @@ test("a first visit whose session check answers 401 lands signed out with no ban
 
 test("a signed-out visit to a Page link asks to sign in to that Page and returns to it", async () => {
   const pageId = "44444444-4444-4444-8444-444444444444";
-  history.replaceState(null, "", `/p/${pageId}`);
+  const address = `/p/${pageId}/shared?from=link#comment-1`;
+  history.replaceState(null, "", address);
   try {
     await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
     assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
@@ -243,7 +244,7 @@ test("a signed-out visit to a Page link asks to sign in to that Page and returns
     );
     assert.equal(
       signIn?.getAttribute("href"),
-      `/api/auth/login?return_to=${encodeURIComponent(`/p/${pageId}`)}`,
+      `/api/auth/login?return_to=${encodeURIComponent(address)}`,
     );
   } finally {
     history.replaceState(null, "", "/");

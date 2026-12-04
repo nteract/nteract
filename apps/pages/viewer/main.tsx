@@ -2529,7 +2529,7 @@ function App() {
           <div className="welcome-actions">
             <a
               className="primary"
-              href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search)}`}
+              href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash)}`}
             >
               Sign in
             </a>

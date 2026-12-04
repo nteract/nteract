@@ -196,7 +196,7 @@ try {
     ["narrow", NARROW],
   ]) {
     const page = await fresh(undefined, viewport);
-    const address = `${origin}/p/${pages[0]}/shared?from=link`;
+    const address = `${origin}/p/${pages[0]}/shared?from=link#comment-1`;
     // Even a failed app bundle leaves a native link that can reload the
     // requested Page. No account or editor is needed for this recovery.
     await page.route(/\/app-[A-Z2-7]{8}\.js$/, (route) => route.abort());
@@ -231,10 +231,9 @@ try {
 
     failSession = false;
     // A fragment must not turn Reload into an in-document anchor jump.
-    await page.evaluate(() => history.replaceState(null, "", `${location.href}#comment-1`));
     await page.getByRole("link", { name: "Reload this page" }).click();
     await expect(page.getByRole("heading", { name: "Sign in to open this Page." })).toBeVisible();
-    await expect(page).toHaveURL(`${address}#comment-1`);
+    await expect(page).toHaveURL(address);
     await page.context().close();
   }
   complete(

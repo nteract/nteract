@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import { enableStartupReload } from "./startup-reload.ts";
+
+test("the head script reloads the shell even when its app never loads", () => {
+  const { window } = new JSDOM("<!doctype html><body></body>", {
+    url: "https://pages.test/p/shared?from=link#comment-1",
+  });
+  let reloads = 0;
+  enableStartupReload(window.document, () => {
+    reloads++;
+  });
+  // The shell is parsed after the head script runs.
+  window.document.body.innerHTML =
+    '<a href="" data-startup-reload><span>Reload this page</span></a>';
+  const click = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  window.document.querySelector("span").dispatchEvent(click);
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(reloads, 1);
+  assert.equal(window.location.href, "https://pages.test/p/shared?from=link#comment-1");
+
+  for (const modifier of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) {
+    const event = new window.MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      [modifier]: true,
+    });
+    // A detached link avoids jsdom's unimplemented navigation on these native clicks.
+    window.document.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, false);
+  }
+  // The app replaces the shell; its own controls are not intercepted.
+  window.document.body.innerHTML = "<button>Open a Page</button>";
+  const other = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  window.document.querySelector("button").dispatchEvent(other);
+  assert.equal(other.defaultPrevented, false);
+  assert.equal(reloads, 1);
+  window.close();
+});
