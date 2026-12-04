@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
+import { SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { safeReturnTo } from "../worker/http-safety.ts";
@@ -277,8 +277,25 @@ test("a first visit that can't reach the server keeps the account unknown and of
   );
   assert.equal(document.querySelector("h1")?.textContent, "Couldn't check your session");
   assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
-  assert.equal(document.querySelector(".welcome a")?.textContent, "Reload this page");
-  assert.deepEqual(app.banners(), [SERVER_UNREACHABLE_ACTION]);
+  const gate = document.querySelector("main.session-gate");
+  assert.equal(gate?.dataset.state, "failed");
+  const alert = gate?.querySelector('[role="alert"]');
+  assert.match(alert?.textContent ?? "", /Couldn't check your session/);
+  assert.match(
+    alert?.textContent ?? "",
+    /We haven’t confirmed who’s signed in yet\. Give it another go\./,
+  );
+  assert.equal(gate?.querySelector("button.primary")?.textContent, "Reload this page");
+  assert.equal(gate?.querySelector("details summary")?.textContent, "What happened?");
+  assert.equal(gate?.querySelector("details p")?.textContent, SERVER_UNREACHABLE_ACTION);
+  const emblem = gate?.querySelector(".session-gate-emblem");
+  assert.equal(emblem?.getAttribute("aria-hidden"), "true");
+  assert.deepEqual(
+    [...(emblem?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("alt")),
+    ["", ""],
+  );
+  assert.ok(emblem?.querySelector(".session-gate-badge"));
+  assert.deepEqual(app.banners(), []);
 });
 
 test("a slow first session check offers reload at the shared address, then settles signed out", async () => {
@@ -292,6 +309,8 @@ test("a slow first session check offers reload at the shared address, then settl
     const app = await boot(() => pending);
     assert.equal(document.querySelector('[role="status"]')?.textContent, "Checking your session…");
     assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
+    assert.equal(document.querySelector("main.session-gate")?.dataset.state, "pending");
+    assert.equal(document.querySelector(".session-gate-badge"), null);
     assert.equal(document.querySelector(".welcome a")?.href, `http://localhost${path}`);
     assert.deepEqual(app.banners(), []);
     await act(async () => {
@@ -312,6 +331,7 @@ test("a failed first session check can recover on the next visibility check", as
       : Response.json({ identity: null, canWrite: false }),
   );
   assert.equal(document.querySelector("h1")?.textContent, "Couldn't check your session");
+  assert.deepEqual(app.banners(), []);
   unavailable = false;
   await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
@@ -329,6 +349,34 @@ const catalog = {
 const settle = async () => {
   for (let i = 0; i < 10; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
 };
+
+test("initial session error detail stays in disclosure while signed-in renewal banners remain", async () => {
+  const initial = await boot(() =>
+    Response.json({ error: "Storage is read-only" }, { status: 500 }),
+  );
+  assert.equal(
+    document.querySelector("main.session-gate details p")?.textContent,
+    "Storage is read-only",
+  );
+  assert.deepEqual(initial.banners(), []);
+
+  let step = 0;
+  const app = await boot(() => {
+    if (step === 0) return signedIn();
+    if (step === 1) return Response.json({ error: "Storage is read-only" }, { status: 500 });
+    return Response.json({ error: "Session expired" }, { status: 401 });
+  }, catalog);
+  await settle();
+  assert.deepEqual(app.banners(), []);
+  step = 1;
+  await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+  await settle();
+  assert.deepEqual(app.banners(), ["Storage is read-only"]);
+  step = 2;
+  await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+  await settle();
+  assert.deepEqual(app.banners(), [SESSION_ENDED]);
+});
 
 test("/pages and /projects render from the shell without importing the editor", async () => {
   for (const [path, heading, tab, listing] of [

@@ -621,6 +621,107 @@ details.document-actions > div button {
 .welcome-actions {
   margin-top: 1.75rem;
 }
+.session-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.session-gate-emblem {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 1.5rem;
+}
+.session-gate-emblem .session-gate-mark {
+  width: 56px;
+  height: 56px;
+}
+.session-gate[data-state="failed"] .session-gate-mark {
+  transform: rotate(-5deg);
+}
+.session-gate-badge {
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 0 0 2px var(--background),
+    var(--shadow-sm);
+}
+.session-gate-copy {
+  max-width: 100%;
+}
+.session-gate-copy h1 {
+  margin: 0 0 0.75rem;
+}
+.session-gate-copy p {
+  margin: 0;
+  max-width: 34rem;
+}
+.session-gate-actions {
+  margin-top: 1.5rem;
+}
+.session-gate-details {
+  margin-top: 1.25rem;
+  width: 100%;
+  max-width: 34rem;
+}
+.session-gate-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.5rem;
+  margin-left: -0.5rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.session-gate-details summary::-webkit-details-marker {
+  display: none;
+}
+.session-gate-details summary:hover {
+  color: var(--foreground);
+}
+.session-gate-details summary svg {
+  width: 14px;
+  height: 14px;
+}
+.session-gate-details[open] summary svg {
+  transform: rotate(180deg);
+}
+.session-gate .session-gate-details p {
+  margin: 0.5rem 0 0;
+  padding: 0.15rem 0 0.15rem 0.85rem;
+  border-left: 2px solid var(--border);
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.session-gate p.session-gate-status {
+  margin: 0 0 0.5rem;
+  color: var(--foreground);
+  font-size: 1rem;
+  font-weight: 500;
+}
+.session-gate p.session-gate-fallback {
+  margin: 0;
+  font-size: 0.9375rem;
+}
 .library-heading {
   display: flex;
   align-items: center;
