@@ -11,7 +11,7 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground shadow hover:bg-primary/90",
         destructive:
-          "bg-[var(--danger-action,var(--destructive))] text-[var(--danger-action-foreground,var(--destructive-foreground))] shadow-sm hover:bg-[var(--danger-action,var(--destructive))]/90",
+          "bg-danger-action text-danger-action-foreground shadow-sm hover:bg-danger-action/90",
         outline:
           "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground",
         secondary: "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",

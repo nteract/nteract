@@ -81,7 +81,7 @@ export default function DialogSurface({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground max-sm:h-10 max-sm:w-10"
             aria-label={`Close ${title}`}
             disabled={busy}
             onClick={() => {

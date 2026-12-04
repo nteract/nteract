@@ -145,6 +145,7 @@ export function LinkPopover({
             Link address
             <Input
               type="text"
+              className="text-base sm:text-sm"
               value={href}
               onChange={(event) => {
                 setHref(event.target.value);

@@ -49,23 +49,10 @@
 .link-popover-actions > button:not([class*="bg-"]):not([class*="border-input"]):hover {
   background: var(--accent);
 }
-.link-popover :focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: 0;
-}
 .link-popover label {
   display: grid;
   gap: 6px;
   min-width: min(300px, calc(100vw - 48px));
-}
-.link-popover input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: inherit;
 }
 .link-popover-actions {
   flex-wrap: wrap;

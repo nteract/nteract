@@ -68,7 +68,7 @@ export function ProjectCreator({ tool, onClose, onCreated }: ProjectCreatorProps
             Description <span className="muted">(optional)</span>
           </span>
           <Textarea
-            className="text-base sm:text-sm"
+            className="resize-y text-base sm:text-sm"
             rows={3}
             maxLength={2000}
             value={state.form.description}

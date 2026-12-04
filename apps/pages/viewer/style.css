@@ -2166,6 +2166,8 @@ span.unknown-node {
 :is(.access-notice, [data-slot="notice"]) p:last-child {
   margin-bottom: 0;
 }
+/* Applies only to raw <button> actions inside PageNotices/ContainerDialog
+   notices (not shadcn <Button>, whose @layer utilities would lose to unlayered rules). */
 [data-slot="notice"]:not(.build-update) button {
   display: inline-flex;
   align-items: center;
@@ -2217,10 +2219,6 @@ span.unknown-node {
   align-items: center;
   gap: 0.5rem;
   margin-top: 1.1rem;
-}
-.notice-actions button,
-.notice-actions a.primary {
-  margin: 0;
 }
 
 /* Trash reuses library rows; a permanent-deletion review spans the row. */
@@ -4583,13 +4581,6 @@ a.library-matching-project-link:hover {
 }
 .connected-agents-everywhere > p {
   margin: 0;
-}
-.primary.danger-action {
-  background: var(--danger-action);
-  color: var(--danger-action-foreground);
-}
-.primary.danger-action:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--danger-action) 88%, var(--foreground));
 }
 .picker-section-heading {
   display: flex;

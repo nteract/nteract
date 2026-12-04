@@ -27,6 +27,8 @@ test("compilePagesTailwind compiles tokens and referenced utilities without pref
       "bg-primary",
       "text-primary-foreground",
       "hover:bg-primary/90",
+      "bg-danger-action",
+      "hover:bg-danger-action/90",
       "focus-visible:ring-1",
       "focus-visible:ring-ring",
       "dark:bg-popover",
@@ -40,6 +42,12 @@ test("compilePagesTailwind compiles tokens and referenced utilities without pref
   assert.match(css, /--sev-warn:/);
   assert.match(css, /\.rounded-md\b/);
   assert.match(css, /\.bg-primary\b/);
+  assert.match(css, /\.bg-danger-action\b/);
+  assert.match(
+    css,
+    /\.hover\\:bg-danger-action\\\/90\s*\{[\s\S]*?color-mix\(in oklab, var\(--danger-action\) 90%, transparent\)/,
+    "destructive button hover opacity compiles cleanly",
+  );
   assert.match(css, /\.focus-visible\\:ring-1\b/);
   assert.match(css, /\.dark\\:bg-popover\b/);
   assert.match(css, /\.\\\[\\&_svg\\\]\\:size-4\b/);
