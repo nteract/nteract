@@ -4,13 +4,15 @@ import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "./order.ts";
 import { projectReadComments } from "./read-comments.ts";
 import { nodeFields } from "./read-content.ts";
-import { nodeIds } from "./node-ids.ts";
+import { textPath } from "./richtext-format.ts";
+import { blockAddresses } from "./node-addresses.ts";
+import { addressedNodeIds, nodeIds } from "./node-ids.ts";
 import { readableImageIds } from "./image-ids.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { commentMessageState, commentThreadState } from "./comment-content.ts";
 import {
-  nativeRead,
+  nativeReadSpans,
   readMarkdown,
   readKind,
   readVisibleText,
@@ -142,29 +144,28 @@ function nativeNodes(
   headings: { level: number; text: string }[],
 ): NativeNodeEntry[] | null {
   const block = doc.blocks[blockId],
-    tree = nativeRead(block, doc.page_id),
+    path = textPath(blockId),
+    spans = A.spans(doc, path),
+    tree = nativeReadSpans(spans, doc.page_id),
     objectId = A.getObjectId(block, "richText");
 
   const entries: NativeNodeEntry[] = [];
-  const idTree = tree as unknown as import("./node-ids.ts").NodeIdTree;
+  let addresses;
   let ids;
   try {
-    ids = nodeIds(doc, blockId, idTree);
+    addresses = blockAddresses(spans);
+    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses));
   } catch {
     return null;
   }
-  const imageTree = tree as unknown as {
-    nodes: readonly import("wordgard/doc").Node[];
-    source: { get(node: import("wordgard/doc").Node): number | undefined };
-  };
-  const imageIds = readableImageIds(doc, blockId, imageTree);
+  const imageIds = readableImageIds(doc, blockId, tree, spans);
 
   let tableRowsByIndex: Map<number, import("./table-rows.ts").TableRowInfo[]> | undefined;
 
   let listItemsByIndex: Map<number, import("./list-items.ts").ListItemInfo[]> | undefined;
   if (tree.nodes.some((n) => readKind(n) === "table")) {
     try {
-      tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
+      tableRowsByIndex = tableRowsInBlock(doc, blockId, addresses).byTable;
     } catch {
       tableRowsByIndex = undefined;
     }
@@ -176,7 +177,7 @@ function nativeNodes(
     })
   ) {
     try {
-      listItemsByIndex = listItemsInBlock(doc, blockId).byList;
+      listItemsByIndex = listItemsInBlock(doc, blockId, addresses).byList;
     } catch {
       listItemsByIndex = undefined;
     }
@@ -324,30 +325,33 @@ function contentChanges(
   };
   // An inserted or moved block's place: the id of the block after it at this
   // revision, null when it is last.
-  const order = [...current.values()].map((entry) => entry.address);
-
-  const placed = (entry: IndexedBlockEntry) => ({
-    before_node_id: order[order.indexOf(entry.address) + 1] ?? null,
-  });
+  const following = current.values();
+  following.next();
   // A block is named by its id; a deleted one by the id it had at the
   // baseline, which is the id it always had.
   for (const [id, prior] of previous)
     if (!current.has(id)) push(id, { node_id: prior.address, scope: "block", change: "deleted" });
   for (const [id, entry] of current) {
     const prior = previous.get(id);
+    const beforeNodeId = following.next().value?.address ?? null;
     if (!prior) {
       push(id, {
         node_id: entry.address,
         scope: "block",
         change: "inserted",
-        ...placed(entry),
+        before_node_id: beforeNodeId,
         ...(entry.nodes ? {} : { markdown: blockMarkdown(entry.block, entry.pageId) }),
       });
       if (entry.nodes) push(id, ...nodeChanges(entry.address, [], entry.nodes));
       continue;
     }
     if (String(prior.block.position ?? "") !== String(entry.block.position ?? ""))
-      push(id, { node_id: entry.address, scope: "block", change: "moved", ...placed(entry) });
+      push(id, {
+        node_id: entry.address,
+        scope: "block",
+        change: "moved",
+        before_node_id: beforeNodeId,
+      });
     if (prior.nodes && entry.nodes)
       push(id, ...nodeChanges(entry.address, prior.nodes, entry.nodes));
     else if (blockMarkdown(prior.block, prior.pageId) !== blockMarkdown(entry.block, entry.pageId))

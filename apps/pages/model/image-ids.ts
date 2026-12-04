@@ -39,6 +39,7 @@ export function readableImageIds<T>(
   doc: A.Doc<unknown>,
   blockId: string,
   tree: { nodes: readonly T[]; source: { get(node: T): number | null | undefined } },
+  spans?: readonly A.Span[],
 ): Map<T, A.Cursor> {
   const result: Map<T, A.Cursor> = new Map();
 
@@ -49,7 +50,8 @@ export function readableImageIds<T>(
       if (readKind(node) === "image") nodes.push(node);
     });
   }
-  const ids = imageIds(doc, blockId);
+  if (!nodes.length) return result;
+  const ids = spans ? spanImageIds(doc, textPath(blockId), spans) : imageIds(doc, blockId);
   // Unknown-node projections can change the tree. Never guess an identity.
   if (nodes.length !== ids.length) return result;
   const byOffset = new Map(ids.map((entry) => [entry.at, entry.id]));

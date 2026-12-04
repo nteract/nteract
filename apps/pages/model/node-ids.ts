@@ -88,16 +88,24 @@ export function spanNodeIds(
   path: A.Prop[],
   spans: readonly A.Span[],
 ): NodeIdEntry[] {
-  const { nodes, placed, tree, opening } = blockAddresses(spans);
+  return addressedNodeIds(doc, path, blockAddresses(spans));
+}
+
+/** Resolve cursors against the same revision that supplied the addresses. */
+export function addressedNodeIds(
+  doc: A.Doc<unknown>,
+  path: A.Prop[],
+  { nodes, placed, tree, opening }: ReturnType<typeof blockAddresses>,
+): NodeIdEntry[] {
   if (!placed) throw Error("This block holds a node this build can't place");
 
-  const childByWgStart: Map<number, any> = new Map();
+  const childByWgStart = new Map<number, (typeof tree.content)[number]>();
   let wg = 0;
   for (const child of tree.content) {
     childByWgStart.set(wg, child);
     wg += child.length;
   }
-  return nodes.map(({ at, end, wgStart }: { at: number | null; end: number; wgStart: number }) => {
+  return nodes.map(({ at, end, wgStart }) => {
     const child = childByWgStart.get(wgStart);
     const isList = child && LIST_NODE_NAMES.has(child.name);
     const marker = at === null ? null : opening.get(at);
