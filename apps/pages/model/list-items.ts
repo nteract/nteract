@@ -58,23 +58,21 @@ export function listItemsInBlock(
   const byList: Map<number, ListItemInfo[]> = new Map();
   if (!addr.placed) return { items, byList };
 
-  const childByWgStart: Map<number, Node> = new Map();
   let wg = 0;
+  let nextAddress = 0;
   for (const child of addr.tree.content) {
-    childByWgStart.set(wg, child);
+    const start = wg;
     wg += child.length;
-  }
-
-  for (let listIndex = 0; listIndex < addr.nodes.length; listIndex++) {
-    const nodeEntry = addr.nodes[listIndex];
-    const list = childByWgStart.get(nodeEntry.wgStart);
-    const listKind = listKindOf(list);
-    if (!list?.isPlot || !listKind) continue;
+    // A decoded paragraph containing an unknown block's trailing text shares
+    // that block's address. Skip it without consuming the next outline entry.
+    if (addr.nodes[nextAddress]?.wgStart !== start) continue;
+    const listIndex = nextAddress++;
+    const listKind = listKindOf(child);
+    if (!child.isPlot || !listKind) continue;
 
     const listItems: ListItemInfo[] = [];
-    let itemWg = nodeEntry.wgStart + 1;
-    for (let itemIndex = 0; itemIndex < list.content.length; itemIndex++) {
-      const item = list.content[itemIndex];
+    let itemWg = start + 1;
+    for (const item of child.content) {
       const is = addr.map.wgToAm[itemWg];
       const ie = addr.map.wgToAm[itemWg + item.length];
       const hasOuter = addr.map.wgToAm[itemWg + 1] > is && addr.opening.has(is);
@@ -95,7 +93,7 @@ export function listItemsInBlock(
         start: is,
         end: ie,
         listIndex,
-        itemIndex,
+        itemIndex: listItems.length,
         listKind,
       };
       listItems.push(info);
