@@ -15,7 +15,7 @@ export type MarkdownToken = {
   attrGet(name: string): string | null;
 };
 export type LostContent =
-  | { kind: "text"; value?: undefined }
+  | { kind: "text"; value?: never }
   | { kind: "link" | "image"; value: string | null };
 
 export function agentTokens(
@@ -33,7 +33,7 @@ export function agentTokens(
   return { text, tokens };
 }
 
-export function refuseLoss(text: string, lost: { value?: string | null }): never {
+export function refuseLoss(text: string, lost: LostContent): never {
   const at = lost.value ? Math.max(0, text.indexOf(lost.value)) : 0;
   throw unsupportedMarkdownError(
     locate(text, { construct: "unrepresentable", start: at, end: at + 40 }),
