@@ -5,6 +5,7 @@ import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.ts";
 import { ContainerDialog } from "./ContainerDialog.tsx";
+import { ListSkeleton } from "./ListSkeleton.tsx";
 import { LIBRARY_TABS } from "./Library.tsx";
 import { ProjectFilterBar } from "./ProjectFilterBar.tsx";
 import {
@@ -252,7 +253,7 @@ export function TrashView({
           {error}
         </p>
       )}
-      {pages === null && !error && <p role="status">Loading…</p>}
+      {pages === null && !error && <ListSkeleton variant="list" count={3} />}
       {pages?.length === 0 && !error && (
         <p className="muted illustrated-empty" role="status">
           <EmptyStateArt state="trash" />

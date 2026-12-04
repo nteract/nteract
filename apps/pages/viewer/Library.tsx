@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
+import { ListSkeleton } from "./ListSkeleton.tsx";
 // The Pages library, at / and /pages: every Page the account can open, with
 // tabs for All, Your items and Shared with you, a Project filter, a sort, and
 // group sections over the rows it has loaded. It renders from the shell
@@ -880,9 +881,10 @@ export function Library({
             device) it would push them down when the first page lands. The
             bar along the control row still runs. */}
         {view.loading && rows.length === 0 && (
-          <p role="status" className="muted index-status library-state">
-            Loading…
-          </p>
+          <ListSkeleton
+            variant={display === "grid" ? "grid" : "list"}
+            className="index-status library-state"
+          />
         )}
         {view.failed && !unknownProject && (
           <p className="index-status library-state">
