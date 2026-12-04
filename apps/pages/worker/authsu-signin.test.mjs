@@ -410,7 +410,7 @@ test("a callback that isn't one authsu sends is refused before the row is touche
     [`?code=${code}&state=${state}&state=${state}`, "callback_malformed"],
     [`?code=${code}&code=${code}&state=${state}`, "callback_malformed"],
     [`?code=${"c".repeat(2049)}&state=${state}`, "callback_malformed"],
-    [`?error=access_denied&state=${state}`, "provider_error"],
+    [`?error=server_error&state=${state}`, "provider_error"],
     [`?code=${code}&state=${state}&iss=https%3A%2F%2Fevil.example`, "issuer_mismatch"],
   ]) {
     f.lines.length = 0;
@@ -1540,7 +1540,7 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   const providerErrState = new URL(providerErr.authorize).searchParams.get("state");
   const providerErrWithCookie = await callback(
     f,
-    `/oidc?error=access_denied&state=${providerErrState}`,
+    `/oidc?error=server_error&state=${providerErrState}`,
     providerErr.cookie,
   );
   assert.equal(providerErrWithCookie.status, 400);
@@ -1548,7 +1548,7 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   clearsCookie(providerErrWithCookie, providerErr.cookie);
   const providerErrNoCookie = await callback(
     f,
-    `/oidc?error=access_denied&state=${providerErrState}`,
+    `/oidc?error=server_error&state=${providerErrState}`,
     undefined,
   );
   assert.equal(providerErrNoCookie.status, 400);
@@ -1950,4 +1950,105 @@ test("PAGES_AUTHSU_SIGNING_ALGORITHMS validates eagerly and enforces algorithm p
   );
   assert.equal(done.status, 403);
   assert.equal(reasons(f.lines).at(-1)?.reason, "id_token_invalid");
+});
+
+function denial(started) {
+  const authorize = new URL(started.authorize);
+  const url = new URL(authorize.searchParams.get("redirect_uri"));
+  url.searchParams.set("error", "access_denied");
+  url.searchParams.set("state", authorize.searchParams.get("state"));
+  url.searchParams.set("iss", authorize.origin);
+  return url.href;
+}
+
+test("cancelling keeps each shared destination and consumes only its own transaction", async (t) => {
+  const f = await fixture(t);
+  const destinations = ["/p/first?view=compact#passage", "/p/second", "/"];
+  const started = await Promise.all(destinations.map((returnTo) => begin(f, { returnTo })));
+  const cookie = started.map((entry) => entry.cookie).join("; ");
+  for (const [index, entry] of started.entries()) {
+    const response = await callback(f, denial(entry), cookie);
+    assert.equal(response.status, 303);
+    assert.equal(
+      response.headers.get("location"),
+      destinations[index] === "/" ? "/pages" : destinations[index],
+    );
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(setCookie(response, SERVER_SESSION_COOKIE), undefined);
+    assert.match(response.headers.getSetCookie().join(";"), /Max-Age=0/i);
+    assert.equal(rows(f.env).length, destinations.length - index - 1);
+    assert.equal((await callback(f, denial(entry), cookie)).status, 400);
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("cancellation cannot recover a destination without its browser binding", async (t) => {
+  const f = await fixture(t);
+  const other = await begin(f);
+  for (const cookie of [undefined, other.cookie]) {
+    const started = await begin(f, { returnTo: "/p/private#passage" });
+    const response = await callback(f, denial(started), cookie);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(reasons(f.lines).at(-1).reason, "binding_mismatch");
+    assert.doesNotMatch(await response.text(), /private|passage/);
+    assert.equal((await callback(f, denial(started), started.cookie)).status, 400);
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("expired and malformed cancellations cannot redirect or exchange a code", async (t) => {
+  const f = await fixture(t);
+  const started = await begin(f);
+  for (const mutate of [
+    (url) => url.searchParams.delete("state"),
+    (url) => url.searchParams.append("state", url.searchParams.get("state")),
+    (url) => url.searchParams.append("error", "access_denied"),
+    (url) => url.searchParams.set("code", "not-a-code"),
+    (url) => url.searchParams.set("iss", "https://another-issuer.example"),
+  ]) {
+    const url = new URL(denial(started));
+    mutate(url);
+    const response = await callback(f, url.href, started.cookie);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(rows(f.env).length, 1);
+  }
+  f.env.DB.sqlite.exec("UPDATE authsu_login_transactions SET expires_at = 0");
+  assert.equal((await callback(f, denial(started), started.cookie)).status, 400);
+  assert.equal(reasons(f.lines).at(-1).reason, "transaction_expired");
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("cancellation refuses unreadable or changed-deployment transactions", async (t) => {
+  const { sealServerSecret } = await import("@nteract/session");
+  const f = await fixture(t);
+  for (const field of ["sealed", "issuer", "client"]) {
+    const started = await begin(f, { returnTo: "/p/private" });
+    const [row] = rows(f.env);
+    let sealed = "unreadable";
+    if (field !== "sealed") {
+      const transaction = await openServerSecret(
+        f.env,
+        row.sealed,
+        `authsu-login:${row.state_hash}`,
+      );
+      if (field === "issuer") transaction.issuer = "https://another-issuer.example";
+      else transaction.client.namespace = "another-deployment";
+      sealed = await sealServerSecret(f.env, transaction, `authsu-login:${row.state_hash}`);
+    }
+    f.env.DB.sqlite
+      .prepare("UPDATE authsu_login_transactions SET sealed = ? WHERE state_hash = ?")
+      .run(sealed, row.state_hash);
+    const response = await callback(f, denial(started), started.cookie);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(
+      reasons(f.lines).at(-1).reason,
+      field === "sealed" ? "transaction_unreadable" : "deployment_changed",
+    );
+    assert.equal(rows(f.env).length, 0);
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
 });
