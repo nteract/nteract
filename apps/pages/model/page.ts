@@ -76,7 +76,8 @@ type EditContext = {
   budget: MarkBudget & { inPlace?: number };
   comments?: MoveCommentsState | null;
   reads: BlockReads;
-  replaced: Set<string>;
+  lastBlockUse: ReadonlyMap<string, number>;
+  operationIndex: number;
 };
 type EditOptions = {
   operation: string;
@@ -498,7 +499,7 @@ function insertAnchor(
   op: Input,
   at: Targets,
   spans: A.Span[],
-  context: Pick<EditContext, "budget" | "reads" | "replaced">,
+  context: Pick<EditContext, "budget" | "reads" | "lastBlockUse" | "operationIndex">,
 ) {
   if (inPlace(at.after_node_id)) return at.after_node_id;
   const edge = flowEdge(op);
@@ -991,18 +992,15 @@ function applyOperation(
     const target = starts[i].node_id!;
     return forOperation(i, op, () => anchorOccurrence(doc, target.key, scoped(op, target), reads));
   });
-  // For each operation, the blocks a later operation in the batch names by
-  // the block's own id, in node_id or after_node_id: an insert with no anchor
-  // never writes into one. That later operation acts on the whole block, so
-  // content appended into it would be deleted, rewritten, moved with it, or
-  // put before what the later operation places after the block.
-  const replaced = operations.map(() => new Set<string>());
-  for (let i = operations.length - 1; i > 0; i--) {
-    const op = operations[i];
-    for (const key of replaced[i]) replaced[i - 1].add(key);
-    for (const address of [op.node_id, op.after_node_id]) {
+  // An edge insert must stay out of a block that a later operation names
+  // by its own id. Capture the last such use before the batch starts writing.
+  const lastBlockUse = new Map<string, number>();
+  const blockAddressFields = ["node_id", "after_node_id"] as const;
+  for (const [i, op] of operations.entries()) {
+    for (const field of blockAddressFields) {
+      const address = op[field];
       const key = typeof address === "string" ? index.block(address) : undefined;
-      if (key !== undefined) replaced[i - 1].add(key);
+      if (key !== undefined) lastBlockUse.set(key, i);
     }
   }
   const budget = { writes: 0 };
@@ -1019,7 +1017,8 @@ function applyOperation(
         budget,
         comments,
         reads,
-        replaced: replaced[i],
+        lastBlockUse,
+        operationIndex: i,
       }),
     );
     reads.settle(touched);

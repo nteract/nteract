@@ -85,8 +85,7 @@ export function flowBlock(
  * anchor, at `edge` of the Page: `{ kind: "node", key, index, start, end }`
  * for insertInPlace (index -1 before the block's first node), `{ blank:
  * true, key }` for a blank edge block, or null for a new block.
- * `reads` are the batch's reads (model/block-reads.ts). `replaced` holds
- * the keys of blocks a later operation in the batch names by the block's id.
+ * `lastBlockUse` records the final operation naming each block by its own id.
  */
 export function flowAnchor(
   doc: FlowDoc,
@@ -95,18 +94,24 @@ export function flowAnchor(
   {
     budget,
     reads,
-    replaced,
-  }: { budget?: { inPlace?: number }; reads: BatchReads; replaced?: ReadonlySet<string> },
+    lastBlockUse,
+    operationIndex,
+  }: {
+    budget?: { inPlace?: number };
+    reads: BatchReads;
+    lastBlockUse: ReadonlyMap<string, number>;
+    operationIndex: number;
+  },
 ): FlowAnchor | null {
   const keys = orderedBlockIds(doc);
-  if (!keys.length) return null;
-  const key = edge === "end" ? keys[keys.length - 1] : keys[0];
-  if (replaced?.has(key)) return null;
-  const length = doc.blocks[key].richText.length;
+  const key = edge === "end" ? keys.at(-1) : keys[0];
+  if (key === undefined || (lastBlockUse.get(key) ?? -1) > operationIndex) return null;
+  const block = doc.blocks[key];
+  const length = block.richText.length;
   const adding = spans.reduce((sum, span) => sum + width(span), 0);
   if (length + adding > MAX_PASSAGE_BLOCK_LENGTH) return null;
   if ((budget?.inPlace ?? 0) + length > MAX_BATCH_IN_PLACE_UNITS) return null;
-  if (isBlankBlock(doc.blocks[key])) return { blank: true, key };
+  if (isBlankBlock(block)) return { blank: true, key };
   let tree, nodes;
   try {
     if (reads.decoded(key).lossy) return null;
