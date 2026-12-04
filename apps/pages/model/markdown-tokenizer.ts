@@ -389,13 +389,35 @@ tokenizer.block.ruler.at(
 tokenizer.block.ruler.at(
   "reference",
   (state: BlockState, startLine: number, endLine: number, silent: boolean) => {
-    const before = new Set(Object.keys(state.env.references ?? {}));
-    if (!referenceRule(state, startLine, endLine, silent)) return false;
-    if (silent) return true;
-    const added = Object.keys(state.env.references ?? {}).filter((label) => !before.has(label));
     const offset = lineOffset(state, startLine);
-    if (!added.length) lossy(state.env, "definition", offset);
-    else (state.env.pagesDefinitions ??= new Map()).set(added[0], offset);
+    if (silent || state.src[offset] !== "[")
+      return referenceRule(state, startLine, endLine, silent);
+
+    // markdown-it normalizes the label and writes at most one entry. Observe that
+    // write so a duplicate keeps its first destination, without walking past labels.
+    const env = state.env;
+    const references = env.references;
+    let added: string | undefined;
+    if (references === undefined) {
+      if (!referenceRule(state, startLine, endLine, false)) return false;
+      added = Object.keys(env.references ?? {})[0];
+    } else {
+      env.references = new Proxy(references, {
+        set(target, label, value: unknown) {
+          const isNew = typeof label === "string" && !Object.hasOwn(target, label);
+          const written = Reflect.set(target, label, value);
+          if (written && isNew) added = label;
+          return written;
+        },
+      });
+      try {
+        if (!referenceRule(state, startLine, endLine, false)) return false;
+      } finally {
+        env.references = references;
+      }
+    }
+    if (added === undefined) lossy(env, "definition", offset);
+    else (env.pagesDefinitions ??= new Map()).set(added, offset);
     return true;
   },
   { alt: [...referenceAlt] },
