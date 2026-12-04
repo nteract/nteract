@@ -633,7 +633,7 @@ async function completeLogin(
   )
     return signInFailed(400, "callback_malformed");
   // RFC 9207: a response that names another issuer is a mix-up attempt.
-  if (params.has("iss") && params.get("iss") !== config.issuer)
+  if (params.getAll("iss").length > 1 || (params.has("iss") && params.get("iss") !== config.issuer))
     return signInFailed(400, "issuer_mismatch");
   try {
     await assertOidcSigningAlgorithmsSupported(

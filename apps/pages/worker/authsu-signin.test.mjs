@@ -2007,6 +2007,7 @@ test("expired and malformed cancellations cannot redirect or exchange a code", a
     (url) => url.searchParams.append("error", "access_denied"),
     (url) => url.searchParams.set("code", "not-a-code"),
     (url) => url.searchParams.set("iss", "https://another-issuer.example"),
+    (url) => url.searchParams.append("iss", "https://another-issuer.example"),
   ]) {
     const url = new URL(denial(started));
     mutate(url);
