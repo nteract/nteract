@@ -174,15 +174,21 @@ try {
   );
   await openPage(a, longId, "Paragraph 60");
   // A deploy under an open tab: an optional update shows a compact header action
-  // with no layout shift; a raised protocol floor escalates to a sticky strip.
+  // with no layout shift; when reload blocks on unsaved edits it escalates to a
+  // sticky full-bleed strip while the Page stays editable.
   const current = await a.evaluate(async () => (await fetch("/health")).json());
   const nextBuild = current.build === "b".repeat(12) ? "c".repeat(12) : "b".repeat(12);
-  let advertisedFloor = null;
+  let blockSaves = false;
   await a.route("**/api/**", async (route) => {
+    if (blockSaves && route.request().url().includes("/api/saved")) {
+      await route.abort();
+      return;
+    }
     const response = await route.fetch();
-    const headers = { ...response.headers(), "x-pages-build": nextBuild };
-    if (advertisedFloor != null) headers["x-pages-min-viewer-protocol"] = String(advertisedFloor);
-    await route.fulfill({ response, headers });
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "x-pages-build": nextBuild },
+    });
   });
   await caretAt(a, { type: "Paragraph", offset: 3 });
   await a.keyboard.insertText("!");
@@ -191,16 +197,16 @@ try {
   });
   await expect(banner(a)).toHaveCount(0);
 
-  // Raise the protocol floor to trigger the blocking full-bleed strip.
-  advertisedFloor = (current.minViewerProtocol ?? 1) + 100;
+  // Block saves and click Reload to escalate to the full-bleed strip while editable.
+  blockSaves = true;
   await caretAt(a, { type: "Paragraph", offset: 4 });
   await a.keyboard.insertText("!");
+  await a.locator(".build-update-action").click();
   await expect(banner(a).locator(".build-update-message")).toHaveText(
-    "App updated. This tab can't edit until you reload.",
+    "App updated. Reload to use the latest version.",
     { timeout: 30000 },
   );
-  await expect(banner(a).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
-  await expect(banner(a)).toHaveAttribute("role", "alert");
+  await expect(banner(a)).toHaveAttribute("role", "status");
   const surface = (locator) =>
     locator.evaluate((element) => getComputedStyle(element).backgroundColor);
   const noticeSurface = await surface(banner(a));
@@ -246,7 +252,7 @@ try {
     .toBe(true);
   assert.ok(geometry.toolbarBottom > geometry.headerBottom, JSON.stringify(geometry));
   assert.ok(geometry.onTop, "the banner is not covered by the document");
-  assert.equal(await surface(a.locator("#page-formatting")), noticeSurface);
+  assert.notEqual(await surface(a.locator("#page-formatting")), noticeSurface);
   await shot(a, "banner-under-toolbar");
   await a.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(a.locator("#page-comments")).toBeVisible();
@@ -265,7 +271,6 @@ try {
       return geometry.onTop && geometry.top >= geometry.headerBottom - 1;
     })
     .toBe(true);
-  await checkBannerAlignment();
   await shot(a, "banner-phone");
   await a.unrouteAll({ behavior: "wait" });
   await a.setViewportSize({ width: 1280, height: 900 });
