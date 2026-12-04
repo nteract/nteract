@@ -109,9 +109,11 @@ to load the renderer packages’ JavaScript entry points.
   (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with
   no offset, and skeleton-first loading). Page-level banners render in
   `.status-stack` via `@/components/ui/notice` (`variant="strip"`) as full-bleed
-  monochrome chrome strips with a 1px bottom hairline, a tinted `--sev-*` icon
-  badge carrying severity, and single-row right-aligned actions so chrome stays
-  visually distinct from document prose. Use semantic tokens from
+  monochrome chrome strips with a 1px bottom hairline. Align the tinted
+  `--sev-*` icon badge with the document margin. Place actions beside the
+  message and let them wrap on narrow screens. While a strip is visible, the
+  header, pinned formatting controls and strip share one surface with a
+  hairline below the notice. Use semantic tokens from
   `src/styles/notebook-tokens.css` (`--background`, `--card`, `--popover`,
   `--border`, `--accent`, `--ring`, `--radius-sm/md/lg`,
   `--shadow-sm/popover/modal/sheet`, `--sev-*`). Do not add new hardcoded hex
