@@ -191,6 +191,22 @@ try {
   );
   await expect(banner(a).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
   await expect(banner(a)).toHaveAttribute("role", "status");
+  async function checkBannerAlignment() {
+    const [icon, title] = await Promise.all([
+      banner(a).locator('[data-slot="notice-icon"]').boundingBox(),
+      a.locator(".document-title").boundingBox(),
+    ]);
+    assert.ok(Math.abs(icon.x - title.x) <= 1, "the notice icon aligns with the Page title");
+  }
+  await checkBannerAlignment();
+  await a.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(a.locator(".document.with-comments")).toBeVisible();
+  await checkBannerAlignment();
+  await a.getByRole("button", { name: "Close comments", exact: true }).click();
+  const message = await banner(a).locator(".build-update-message").boundingBox();
+  const reload = await banner(a).getByRole("button", { name: "Reload", exact: true }).boundingBox();
+  const gap = reload.x - (message.x + message.width);
+  assert.ok(Math.abs(gap - 24) <= 1, "Reload follows its message");
   await a.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => a.evaluate(() => scrollY)).toBeGreaterThan(400);
   const stuck = async () =>
@@ -238,6 +254,7 @@ try {
       return geometry.onTop && geometry.top >= geometry.headerBottom - 1;
     })
     .toBe(true);
+  await checkBannerAlignment();
   await shot(a, "banner-phone");
   await a.unrouteAll({ behavior: "wait" });
   await a.setViewportSize({ width: 1280, height: 900 });
