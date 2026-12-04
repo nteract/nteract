@@ -56,8 +56,9 @@ try {
     },
   });
 
-  const css = await readFile(path.join(app, "viewer/wordgard.css"), "utf8");
-  await writeFile(path.join(site, "styles.css"), css);
+  const prose = await readFile(path.join(app, "viewer/wordgard-prose.css"), "utf8");
+  const editor = await readFile(path.join(app, "viewer/wordgard.css"), "utf8");
+  await writeFile(path.join(site, "styles.css"), prose + "\n" + editor);
   await writeFile(
     path.join(site, "code-highlight.css"),
     await readFile(path.join(app, "viewer/code-highlight.css"), "utf8"),

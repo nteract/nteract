@@ -95,6 +95,7 @@ const baseStyle = await readFile(
   new URL(import.meta.resolve("@nteract/output-frame/styles.css")),
   "utf8",
 );
+const proseStyle = await readFile(new URL("../viewer/wordgard-prose.css", import.meta.url), "utf8");
 const editorStyle = await readFile(new URL("../viewer/wordgard.css", import.meta.url), "utf8");
 const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
   /```js\n(import Plotly [\s\S]*?)\n```/,
@@ -486,7 +487,7 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === "/styles.css") {
     res.setHeader("Content-Type", "text/css");
-    res.end(baseStyle + "\n" + tokens + "\n" + editorStyle);
+    res.end(baseStyle + "\n" + tokens + "\n" + editorStyle + "\n" + proseStyle);
     return;
   }
   if (req.url === "/app.js") {

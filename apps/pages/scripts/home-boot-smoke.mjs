@@ -134,6 +134,9 @@ try {
       editor_chunk_start: round(editorStart),
       wasm_start: round(found[0].startTime),
     };
+    // Wait for the warmed editor module to evaluate its toolbar stylesheet.
+    await expect(page.locator('style[data-pages-style="formatting-toolbar.css"]')).toHaveCount(1);
+    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(0);
     await page.screenshot({ path: path.join(output, `home-${name}.png`) });
     await page.context().close();
   }
@@ -150,6 +153,7 @@ try {
     await row.click();
     await expect(page).toHaveURL(/\/p\//, { timeout: 30000 });
     await expect(page.locator("wg-content").first()).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(1);
     assert.ok((await entries(page, editorChunk)).length > 0);
     assert.equal((await entries(page, wasm)).length, 1, "the open downloads the WASM once");
     await page.context().close();

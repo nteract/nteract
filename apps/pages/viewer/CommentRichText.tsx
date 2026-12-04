@@ -68,7 +68,6 @@ import {
   commentDraftText,
   commentSpansMeasure,
 } from "../model/comment-text.ts";
-import "./wordgard.css";
 
 export type WordgardEditor = import("wordgard/editor").Wordgard;
 export type GardStateInstance = import("wordgard/state").GardState;

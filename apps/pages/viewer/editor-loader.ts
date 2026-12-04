@@ -16,6 +16,8 @@ export class EditorLoader<T = Record<string, unknown>> {
 
   #load: () => T | PromiseLike<T>;
 
+  #loadStyles: (() => Promise<unknown>) | undefined;
+
   #checkBuild: () => unknown;
   /**
    * `load` runs once, on the first `start()` or `ready()`. `checkBuild` runs
@@ -23,12 +25,15 @@ export class EditorLoader<T = Record<string, unknown>> {
    */
   constructor({
     load,
+    loadStyles,
     checkBuild = () => {},
   }: {
     load: () => T | PromiseLike<T>;
+    loadStyles?: () => Promise<unknown>;
     checkBuild?: () => unknown;
   }) {
     this.#load = load;
+    this.#loadStyles = loadStyles;
     this.#checkBuild = checkBuild;
   }
   /** Begin the import if nothing has yet. Later calls do nothing. */
@@ -56,14 +61,29 @@ export class EditorLoader<T = Record<string, unknown>> {
     });
   }
   /**
-   * Waits for the editor, then hands it over only if `stillCurrent()` holds.
+   * Waits for the editor and its render styles, then hands it over only if `stillCurrent()` holds.
    *  Resolves null when the caller's navigation or account moved on during the
    *  wait, so nothing it would have done with the module runs. Rejects with
    *  EDITOR_UNAVAILABLE like `ready()`.
    */
   async readyWhile(stillCurrent: () => boolean): Promise<T | null> {
-    const module = await this.ready();
+    const [module] = await Promise.all([this.ready(), this.#styles()]);
     return stillCurrent() ? module : null;
+  }
+
+  async #styles() {
+    try {
+      await this.#loadStyles?.();
+    } catch {
+      this.#requestBuildCheck();
+      throw unavailable();
+    }
+  }
+
+  #requestBuildCheck() {
+    try {
+      void Promise.resolve(this.#checkBuild()).catch(() => {});
+    } catch {}
   }
 
   #dispatch(event: import("./editor-load-machine.ts").EditorLoadEvent) {
@@ -72,11 +92,8 @@ export class EditorLoader<T = Record<string, unknown>> {
     this.store.update(() => result.state);
     for (const effect of result.effects) {
       if (effect.type === "import") this.#import();
-      else if (effect.type === "checkBuild") {
-        try {
-          void Promise.resolve(this.#checkBuild()).catch(() => {});
-        } catch {}
-      } else {
+      else if (effect.type === "checkBuild") this.#requestBuildCheck();
+      else {
         const unknownEffect = effect as { type?: unknown };
         throw new Error(`unknown effect ${unknownEffect.type}`);
       }

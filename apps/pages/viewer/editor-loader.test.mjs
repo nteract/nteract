@@ -81,6 +81,40 @@ test("waiting for the editor starts an import nothing started yet", async () => 
   assert.equal(loads, 1);
 });
 
+test("Home can warm the editor without styles, and a canceled open never installs it", async () => {
+  const styles = deferred();
+  let loads = 0;
+  let current = true;
+  const loader = new EditorLoader({
+    load: async () => ({}),
+    loadStyles: () => (loads++, styles.promise),
+  });
+  loader.start();
+  await loader.ready();
+  assert.equal(loads, 0);
+  const opening = loader.readyWhile(() => current);
+  assert.equal(loads, 1);
+  current = false;
+  styles.resolve();
+  assert.equal(await opening, null);
+});
+
+test("an unavailable editor stylesheet checks for an update before the Page opens", async () => {
+  let checks = 0;
+  const loader = new EditorLoader({
+    load: async () => ({}),
+    loadStyles: async () => {
+      throw new Error("offline");
+    },
+    checkBuild: () => checks++,
+  });
+  await assert.rejects(
+    loader.readyWhile(() => true),
+    { code: "EDITOR_UNAVAILABLE" },
+  );
+  assert.equal(checks, 1);
+});
+
 for (const [label, load] of [
   ["rejects", () => Promise.reject(new TypeError("Failed to fetch dynamically imported module"))],
   [

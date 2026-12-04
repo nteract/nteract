@@ -71,10 +71,8 @@ import { HeadingScroll } from "./heading-scroll.ts";
 import { followTitleInAddress, sessionTitle } from "./address-slug.ts";
 import { openPageWithRetry } from "./page-open.ts";
 import { editorFor } from "./editor-focus.ts";
-// wordgard.css stays in app.css so PagePreview cold-open and library card
-// previews paint without layout shift; editor/comments/sources/sharing/toolbar/
-// starter CSS load on demand through scripts/browser-lazy-styles.mjs.
-import "./wordgard.css";
+// The cold Page preview and the live editor share these prose rules.
+import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
@@ -245,6 +243,8 @@ const editor = new EditorLoader({
       return module;
     });
   },
+  // Home warms the editor code. Only opening or creating a Page needs its styles.
+  loadStyles: () => import("./wordgard.css"),
   checkBuild: () => buildMonitor.check(),
 });
 if (editorBoot(readPageRoute(location.href)).start) editor.start();
