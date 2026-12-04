@@ -822,3 +822,46 @@ test("source replacement during an awaited read keeps bytes and revision paired 
   assert.equal(fresh.body.source.asset_id, newAsset);
   assert.equal(fresh.body.source.text, newAsset);
 });
+
+test("presence cannot fail reads that omit it or mask invalid selectors", async (t) => {
+  const { doc, revisions, comments } = fixture(t);
+  const context = {
+    revisions,
+    commentsDoc: comments,
+    getPresence() {
+      throw Error("Presence roster too large");
+    },
+  };
+  for (const [operation, args, status] of [
+    ["list_page_comments", {}, 200],
+    ["read_page", { include_content: false }, 200],
+    ["read_page", { sources: true }, 200],
+    ["read_page", { views: true }, 200],
+    ["read_page", { max_bytes: -1 }, 400],
+    ["read_page", { section: 42 }, 400],
+    ["read_page", { include_content: "no" }, 400],
+  ]) {
+    const result = await readTool(doc, operation, args, context);
+    assert.equal(result.status, status, JSON.stringify(result.body));
+  }
+  await assert.rejects(readTool(doc, "read_page", {}, context), /Presence roster too large/);
+});
+
+test("content reads freeze presence before the first await", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const presence = {
+    heads: A.getHeads(doc),
+    observed_at: 1,
+    participants: [{ principal: "user:one", displayName: "Before" }],
+    progress: [],
+  };
+  const pending = readTool(
+    doc,
+    "read_page",
+    { comments: "none" },
+    { revisions, getPresence: () => presence },
+  );
+  presence.participants[0].displayName = "After";
+  const result = await pending;
+  assert.equal(result.body.presence.participants[0].displayName, "Before");
+});

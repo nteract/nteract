@@ -87,7 +87,7 @@ function missing(message: string): never {
 const boundedString = (value: unknown, max: number) =>
   typeof value === "string" && value.length > 0 && value.length <= max;
 
-function validateSelectors(input: unknown): asserts input is ReadArgs {
+export function validateReadSelectors(input: unknown): asserts input is ReadArgs {
   const args = input as Record<string, unknown> | undefined;
   if (!args || typeof args !== "object" || Array.isArray(args))
     invalid("Read arguments must be an object");
@@ -815,7 +815,7 @@ export function projectReadContent(
     projection,
   }: { viewSummary?: ViewSummary; projection?: ReadContentProjection } = {},
 ) {
-  validateSelectors(args);
+  validateReadSelectors(args);
   const prepared = projection ?? prepareReadContent(doc);
   const named = namedAddresses(doc, args, prepared.addresses),
     { nodes, trees } = prepared,

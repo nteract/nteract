@@ -2,7 +2,7 @@ import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
 import { orderedBlockIds } from "../model/order.ts";
-import { agentBlock, projectReadContent } from "../model/read-content.ts";
+import { agentBlock, projectReadContent, validateReadSelectors } from "../model/read-content.ts";
 import { projectReadComments } from "../model/read-comments.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
@@ -347,7 +347,7 @@ export async function readTool(
   // snapshot, not a transaction across the independent documents.
   const capturedViews = new Map((views?.ids() ?? []).map((id) => [id, views!.doc(id)]));
   views = { ids: () => [...capturedViews.keys()], doc: (id) => capturedViews.get(id) };
-  const capturedPresence = getPresence ? structuredClone(getPresence(doc)) : undefined;
+  let capturedPresence: PresenceSnapshot | null | undefined;
   const heads = A.getHeads(doc);
   const commentHeads = commentsDoc ? A.getHeads(commentsDoc) : undefined;
   const sourceHeads = sourcesDoc ? A.getHeads(sourcesDoc) : undefined;
@@ -407,6 +407,17 @@ export async function readTool(
   };
   try {
     settings = validate(operation, args);
+    sourcesOnly =
+      operation === "read_page" &&
+      (readsSources || readsViews) &&
+      Object.keys(contentArgs).every((key) => ["page_id", "max_bytes", "revision"].includes(key));
+    if (operation === "read_page" && !sourcesOnly) {
+      validateReadSelectors(contentArgs);
+      // Presence is an owner read with its own limits. Capture it only for
+      // responses that can expose it, still before the first await.
+      if (getPresence && argObj.include_content !== false)
+        capturedPresence = structuredClone(getPresence(doc));
+    }
     await checkRevision(argObj, heads, settings.offset, revisions);
     if (operation === "list_page_comments") {
       const { page_id: _id, max_bytes: _bytes, revision: _revision, ...filters } = argObj;
@@ -415,11 +426,7 @@ export async function readTool(
         title: doc.title,
         comments: projectReadComments(doc, { state: "open", ...filters }, commentsDoc),
       };
-    } else if (
-      (readsSources || readsViews) &&
-      Object.keys(contentArgs).every((key) => ["page_id", "max_bytes", "revision"].includes(key))
-    ) {
-      sourcesOnly = true;
+    } else if (sourcesOnly) {
       payload = {
         page_id: doc.page_id,
         title: doc.title,
