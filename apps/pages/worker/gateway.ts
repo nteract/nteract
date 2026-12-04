@@ -1568,7 +1568,7 @@ const gateway = {
       const starting = startingPage(request, error);
       if (starting) {
         logFailure(error, "gateway");
-        return await injectDeploymentTheme(starting, env.PAGES_THEME_TOKENS);
+        return await injectDeploymentTheme(starting, env.PAGES_THEME_TOKENS, { anyStatus: true });
       }
       const response = errorResponse(error, "gateway");
       return new URL(request.url).pathname === "/mcp" && response.status === 401

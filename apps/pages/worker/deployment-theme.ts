@@ -123,23 +123,31 @@ export function deploymentThemeLink(raw: unknown): string {
 }
 
 /**
- * Inject the deployment theme `<link>` before `</head>` on `200 text/html`
- * responses when `PAGES_THEME_TOKENS` is configured. Unconfigured deployments
- * or non-HTML responses pass through untouched without reading the body.
+ * Inject the deployment theme `<link>` before `</head>` on `text/html`
+ * responses when `PAGES_THEME_TOKENS` is configured. Unconfigured deployments,
+ * bodyless (`HEAD`) responses, and non-HTML responses pass through untouched
+ * without reading the body. Defaults to `status === 200`; pass
+ * `{ anyStatus: true }` for intentionally themed non-200 HTML (such as the
+ * 503 starting page).
  */
-export async function injectDeploymentTheme(response: Response, raw: unknown): Promise<Response> {
+export async function injectDeploymentTheme(
+  response: Response,
+  raw: unknown,
+  options: { anyStatus?: boolean } = {},
+): Promise<Response> {
   const link = deploymentThemeLink(raw);
   if (!link) return response;
-  if (response.status !== 200) return response;
+  if (!options.anyStatus && response.status !== 200) return response;
+  if (response.body === null) return response;
   if (!(response.headers.get("content-type") ?? "").startsWith("text/html")) return response;
   const body = await response.text();
-  if (!body.includes("</head>")) {
-    return new Response(body, { status: response.status, headers: response.headers });
-  }
-  const updated = body.replace("</head>", () => `${link}</head>`);
   const headers = new Headers(response.headers);
   for (const name of ["content-length", "content-encoding", "etag", "last-modified"])
     headers.delete(name);
+  if (!body.includes("</head>")) {
+    return new Response(body, { status: response.status, headers });
+  }
+  const updated = body.replace("</head>", () => `${link}</head>`);
   return new Response(updated, { status: response.status, headers });
 }
 

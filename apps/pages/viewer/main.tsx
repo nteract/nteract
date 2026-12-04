@@ -177,18 +177,24 @@ type ContainerDialog =
     >)
   | { kind: "delete-project"; projectId: string; documentId: string; title: string };
 
+// Dialogs are user-initiated; a stale deploy chunk degrades cleanly instead of
+// blanking the whole app through ScreenBoundary.
+const loadAccountDialogs = () => import("./AccountDialogs.tsx");
+const lazyDialog = <P extends object>(
+  pick: (module: Awaited<ReturnType<typeof loadAccountDialogs>>) => React.ComponentType<P>,
+) =>
+  lazy(() =>
+    loadAccountDialogs()
+      .then((module) => ({ default: pick(module) }))
+      .catch(() => ({ default: (() => null) as React.ComponentType<P> })),
+  );
+
 const LazyTrashView = lazy(() =>
   import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
 );
-const LazyConnectedAgents = lazy(() =>
-  import("./AccountDialogs.tsx").then((module) => ({ default: module.ConnectedAgents })),
-);
-const LazyMoveDialog = lazy(() =>
-  import("./AccountDialogs.tsx").then((module) => ({ default: module.MoveDialog })),
-);
-const LazyDeleteProjectDialog = lazy(() =>
-  import("./AccountDialogs.tsx").then((module) => ({ default: module.DeleteProjectDialog })),
-);
+const LazyConnectedAgents = lazyDialog((module) => module.ConnectedAgents);
+const LazyMoveDialog = lazyDialog((module) => module.MoveDialog);
+const LazyDeleteProjectDialog = lazyDialog((module) => module.DeleteProjectDialog);
 type Target = { reveal?: boolean; id: string; state: string; request: number; source: string };
 type HistoryMode = "push" | "replace" | "none";
 type OpenOptions = {
