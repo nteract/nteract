@@ -728,7 +728,10 @@ test("an owner finds a colleague by name and adds them; the grant names only the
   assert.equal(avatar.getAttribute("alt"), "");
   assert.equal(results[1].closest("li").querySelector("img"), null);
   assert.equal(results[1].closest("li").querySelector(".member-picker-initials").textContent, "JR");
-  await choose(f.container.querySelector('.member-picker select[aria-label^="Access"]'), "editor");
+  await choose(
+    f.container.querySelector('.member-picker select[aria-label="Access for Jesse Doe"]'),
+    "editor",
+  );
   assert.equal(
     results[1].closest("li").querySelector("select").value,
     "viewer",
@@ -1060,3 +1063,29 @@ test("a role change disables controls and a refusal preserves confirmed access",
   assert.match(f.container.textContent, /Access changed/);
   assert.equal(f.container.querySelector('select[aria-label$="owner"]'), null);
 });
+
+for (const role of ["viewer", "commenter"]) {
+  test(`a ${role} sees current access without role editing controls`, async (t) => {
+    const current = {
+      ...session(),
+      canManageAccess: false,
+      access: { canRead: true, role, revision: 1 },
+    };
+    const f = await fixture(
+      t,
+      () =>
+        json({
+          ...ledger(),
+          access: { canManageAccess: false, revision: 1 },
+          members: [{ principal: "colleague", displayName: "Jesse Doe", role: "editor" }],
+        }),
+      { current },
+    );
+    await f.toggle();
+    await flush();
+    assert.match(f.container.textContent, /Jesse Doe/);
+    assert.match(f.container.textContent, /Can edit/);
+    assert.equal(f.container.querySelector('select[aria-label^="Role for"]'), null);
+    assert.equal(f.container.querySelector(".member-picker"), null);
+  });
+}
