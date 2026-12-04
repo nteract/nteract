@@ -101,6 +101,13 @@ import {
   uploadScreen,
   verifyAssetUpload,
 } from "./asset-uploads.ts";
+import { assetReadArguments } from "./asset-reads.ts";
+import {
+  DOWNLOAD_AUTHORIZE_PATH,
+  verifyAssetDownload,
+  downloadIdentity,
+  issueAssetDownload,
+} from "./asset-downloads.ts";
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
@@ -5221,8 +5228,21 @@ export class Page {
    * stands for then meets the same checks as any other. */
   async identify(request: Request) {
     const capability = hostUploadCapability(request);
-    const identity =
-      capability === undefined
+    const download = new URL(request.url).pathname === DOWNLOAD_AUTHORIZE_PATH;
+    const identity = download
+      ? await withDomainAccess(
+          downloadIdentity(
+            await verifyAssetDownload(
+              this.ctx.storage,
+              request.headers.get("x-pages-download") ?? "",
+              this.metadata?.pageId,
+              request.headers.get("x-pages-download-asset"),
+              (grant) => oauthGrantActive(this.env, grant),
+            ),
+          ),
+          this.env,
+        )
+      : capability === undefined
         ? await authenticate(request, this.env)
         : await withDomainAccess(
             uploadIdentity(
@@ -8035,6 +8055,18 @@ export class Page {
         }
         return json({ principals: authors });
       }
+      if (url.pathname === DOWNLOAD_AUTHORIZE_PATH) {
+        if (pageState(this.metadata) !== "active")
+          throw new HttpError(410, "Page is in Trash", "page_trashed");
+        const args = await pageArguments(request);
+        if (
+          args.page_id !== this.metadata?.pageId ||
+          args.asset_id !== request.headers.get("x-pages-download-asset")
+        )
+          throw new HttpError(400, "Invalid download reference");
+        loadedPageValue(this.policy, "access policy").account(identity, false);
+        return json({ page_id: args.page_id });
+      }
       if (url.pathname === ASSET_AUTHORIZE_PATH) {
         const args = await pageArguments(request);
         if (
@@ -8272,6 +8304,36 @@ export class Page {
       }
       if (url.pathname === "/internal/tool") {
         const body = await pageToolCall(request);
+        if (body.operation === "read_asset") {
+          const args = body.arguments ?? {};
+          const { representation } = assetReadArguments(args);
+          if (representation === "download" && pageState(this.metadata) !== "active")
+            throw new HttpError(410, "Page is in Trash", "page_trashed");
+          loadedPageValue(this.policy, "access policy").account(identity, false);
+          const source =
+            args.source_id !== undefined
+              ? readSource(this.sourcesView(), args.source_id)
+              : undefined;
+          const assetId = source?.asset_id ?? (args.asset_id as string);
+          return json({
+            page_id: this.metadata?.pageId,
+            asset_id: assetId,
+            ...(source && { source_id: source.source_id, source_revision: source.source_revision }),
+            ...(representation === "download" &&
+              (await issueAssetDownload(
+                this.ctx.storage,
+                loadedPageValue(this.metadata, "metadata").pageId,
+                assetId,
+                identity,
+                pagesPublicOrigin({
+                  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
+                    this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
+                    "public origin",
+                  ),
+                }),
+              ))),
+          });
+        }
         if (body.operation === "read_page_presence") {
           const args = body.arguments;
           if (

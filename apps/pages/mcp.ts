@@ -405,10 +405,16 @@ export const tools: McpToolDescriptor[] = [
     READ,
   ),
   tool(
-    "read_page_image",
-    "View an uploaded image using an asset_id from read_page's image outline.",
-    { page_id: page, asset_id: string },
-    ["page_id", "asset_id"],
+    "read_asset",
+    "Inspect, preview or download a Page asset or named source. Images return native content; large/unsupported previews return signed download URLs.",
+    {
+      page_id: page,
+      asset_id: string,
+      source_id: string,
+      representation: choice("inspect", "preview", "download"),
+      max_bytes: integer,
+    },
+    ["page_id"],
     READ,
   ),
   tool(
@@ -1104,16 +1110,14 @@ export async function handleMcp(
           withClient(agent ? { agent } : undefined, ctx),
         );
         const received = await result.json();
-        if (params.name === "read_page_image" && result.ok) {
-          return {
-            content: [{ type: "image" as const, mimeType: received.mimeType, data: received.data }],
-          };
-        }
         const images =
-          params.name === "read_page" && result.ok && Array.isArray(received.image_content)
+          ["read_page", "read_asset"].includes(params.name) &&
+          result.ok &&
+          Array.isArray(received.image_content)
             ? received.image_content
             : [];
-        if (params.name === "read_page" && result.ok) delete received.image_content;
+        if (["read_page", "read_asset"].includes(params.name) && result.ok)
+          delete received.image_content;
         const rawBody = !result.ok
           ? refusal(result.status, received)
           : dispatched.operation === QUEUE_OPERATION

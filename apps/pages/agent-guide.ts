@@ -1811,9 +1811,27 @@ For example, a 2025-11-25 tools/call uses this JSON-RPC shape:
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_pages","arguments":{}}}
 \`\`\`
 
-The same operations and guards apply. To inspect an image, call read_page_image
-with its asset_id from the read_page outline and the same page_id or project_id.
-A successful call returns an MCP image content block. For a mixed response, use
+The same operations and guards apply. Use read_asset with exactly one page_id or
+project_id, and exactly one asset_id or source_id. A source resolves once to an
+immutable asset_id and returns its source_revision. representation is inspect,
+preview (default), or download. inspect returns stored MIME type and byte size.
+preview returns original PNG/JPEG/WebP as native MCP image content plus metadata;
+max_bytes bounds decoded image bytes (at most 5 MiB). Text, CSV and JSON previews
+are bounded UTF-8 text, not parsed rows, capped at 64 KiB. Parquet previews use
+bounded footer summaries. Binary assets and images exceeding the budget return a
+download URL instead. read_page_image is retired and returns tool_renamed.
+
+A download URL is a private capability on this Pages origin, scoped to one Page
+and immutable asset. Use GET or HEAD without another credential; Range, If-Range
+and ETag support resumable downloads. It expires within five minutes or the
+issuing credential's remaining life, whichever is shorter. Each request rechecks
+current Page/Project access and an OAuth grant when present. API-key revocation
+is bounded by this expiry because the host has no individual key identifier.
+Already received bytes and an in-progress response cannot be revoked. Keep the
+URL out of document content, comments and logs. Responses are private/no-store.
+Request a fresh URL with read_asset representation:download after expiry.
+
+For a mixed response, use
 read_page with include_images:true. Its text block comes first, followed by
 the selected Page's distinct light images in image_asset_ids order (up to four,
 5 MiB combined). Use section or node_ids to narrow the passage. Other results contain JSON

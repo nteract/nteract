@@ -73,10 +73,15 @@ class Bucket {
     this.objects.set(key, object);
     return object;
   }
-  async get(key) {
+  async get(key, options) {
     this.calls.push(["get", key]);
     const object = this.objects.get(key);
-    return object ? { ...object, body: new Blob([object.bytes]).stream() } : null;
+    const range = options?.range;
+    const bytes =
+      object && range
+        ? object.bytes.slice(range.offset, range.offset + range.length)
+        : object?.bytes;
+    return object ? { ...object, ...(range && { range }), body: new Blob([bytes]).stream() } : null;
   }
 }
 
@@ -206,23 +211,29 @@ test("MCP reads the original raster only after Page access is granted", async (t
   const { w, pageId, bucket } = await setup(t);
   const stored = await upload(w, await issued(w, { page_id: pageId }));
   const args = { page_id: pageId, asset_id: stored.body.asset_id };
-  const result = await w.mcp("reader", "read_page_image", args);
-  assert.deepEqual(result.content, [
-    { type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") },
-  ]);
+  const result = await w.mcp("reader", "read_asset", args);
+  assert.deepEqual(
+    result.content.filter((item) => item.type === "image"),
+    [{ type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") }],
+  );
   bucket.calls.length = 0;
-  assert.equal((await w.mcp("member", "read_page_image", args)).isError, true);
+  assert.equal((await w.mcp("member", "read_asset", args)).isError, true);
   assert.deepEqual(bucket.calls, []);
   assert.equal(
-    (await w.mcp("owner", "read_page_image", { ...args, asset_id: "a".repeat(64) })).body.code,
-    "image_not_found",
+    (await w.mcp("owner", "read_asset", { ...args, asset_id: "a".repeat(64) })).body.code,
+    "asset_not_found",
   );
   const grant = await issued(w, { page_id: pageId, content_type: PARQUET_MEDIA_TYPE });
   const dataset = await upload(w, grant, { body: parquet });
   assert.equal(
-    (await w.mcp("reader", "read_page_image", { ...args, asset_id: dataset.body.asset_id })).body
-      .code,
-    "unsupported_media_type",
+    (
+      await w.mcp("reader", "read_asset", {
+        ...args,
+        asset_id: dataset.body.asset_id,
+        representation: "inspect",
+      })
+    ).body.mime_type,
+    PARQUET_MEDIA_TYPE,
   );
 });
 
@@ -1096,7 +1107,37 @@ test("an OAuth MCP client uploads with a capability; revoking the grant ends it"
   assert.equal(stored.status, 201, JSON.stringify(stored.body));
   // Pages OAuth never calls the API-key provider.
   assert.equal(globalThis.fetch.mock.callCount(), fetches);
+  const downloadResponse = await worker.fetch(
+    new Request(origin + "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokens.access_token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "read_asset",
+          arguments: {
+            page_id: pageId,
+            asset_id: stored.body.asset_id,
+            representation: "download",
+          },
+        },
+      }),
+    }),
+    w.env,
+  );
+  const downloadResult = (await downloadResponse.json()).result;
+  const downloadUrl = downloadResult.structuredContent.download_url;
+  assert.equal((await worker.fetch(new Request(downloadUrl), w.env)).status, 200);
   await revokeOAuthToken(w.env, { token: tokens.access_token, clientId });
+  const revokedDownload = await worker.fetch(new Request(downloadUrl), w.env);
+  assert.equal(revokedDownload.status, 401);
+  assert.equal((await revokedDownload.json()).code, "download_capability_invalid");
   const revoked = await upload(w, grant, { body: webp });
   assert.equal(revoked.status, 401, JSON.stringify(revoked.body));
   assert.equal(revoked.body.code, "upload_capability_invalid");
@@ -1275,6 +1316,13 @@ test("an editor through Project membership issues and uploads with a capability"
   const stored = await upload(w, grant);
   assert.equal(stored.status, 201, JSON.stringify(stored.body));
   assert.ok(bucket.objects.has(imageAssetKey(child.page_id, stored.body.asset_id)));
+  const download = await w.mcp("member", "read_asset", {
+    page_id: child.page_id,
+    asset_id: stored.body.asset_id,
+    representation: "download",
+  });
+  assert.equal(download.isError, false, JSON.stringify(download));
+  assert.equal((await worker.fetch(new Request(download.body.download_url), w.env)).status, 200);
   // Removing the membership ends the capability.
   const revoked = await w.call("owner", "manage_project_access", {
     project_id: project.project_id,
@@ -1287,6 +1335,7 @@ test("an editor through Project membership issues and uploads with a capability"
   assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
   const refused = await upload(w, grant, { body: webp });
   assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  assert.equal((await worker.fetch(new Request(download.body.download_url), w.env)).status, 403);
 });
 
 test("a Page whose recovery is blocked refuses issue and upload", async (t) => {
@@ -1813,4 +1862,120 @@ test("the gateway refuses inline text past its JSON cap, naming the upload, befo
   });
   assert.equal(forged.status, 400);
   assert.equal(forged.body.code, "invalid_arguments");
+});
+
+test("read_asset retires the image tool and validates exclusive selectors", async (t) => {
+  const { w, pageId } = await setup(t);
+  const old = await w.mcp("owner", "read_page_image", {
+    page_id: pageId,
+    asset_id: "a".repeat(64),
+  });
+  assert.equal(old.isError, true);
+  assert.equal(old.body.code, "tool_renamed");
+  assert.match(old.body.error, /read_asset/);
+  for (const args of [
+    {},
+    { asset_id: "bad" },
+    { asset_id: "a".repeat(64), source_id: "data" },
+    { source_id: "data", representation: "raw" },
+  ]) {
+    const reply = await w.mcp("owner", "read_asset", { page_id: pageId, ...args });
+    assert.equal(reply.body.code, "invalid_arguments", JSON.stringify(reply));
+  }
+});
+
+test("signed downloads preserve original bytes, range validators and live Page access", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  const args = { page_id: pageId, asset_id: stored.body.asset_id, representation: "download" };
+  const result = await w.mcp("reader", "read_asset", args);
+  assert.equal(result.isError, false, JSON.stringify(result));
+  const url = result.body.download_url;
+  assert.equal(new URL(url).origin, origin);
+  assert.ok(Date.parse(result.body.expires_at) <= Date.now() + 5 * 60_000);
+  const get = (url_, init) => worker.fetch(new Request(url_, init), w.env);
+  const response = await get(url);
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), png);
+  const head = await get(url, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  const ranged = await get(url, {
+    headers: { Range: "bytes=2-5", "If-Range": head.headers.get("etag") },
+  });
+  assert.equal(ranged.status, 206);
+  assert.deepEqual(new Uint8Array(await ranged.arrayBuffer()), png.slice(2, 6));
+  const stale = await get(url, { headers: { Range: "bytes=2-5", "If-Range": '"old"' } });
+  assert.equal(stale.status, 200);
+  const mismatch = new URL(url);
+  mismatch.pathname = mismatch.pathname.replace(stored.body.asset_id, "a".repeat(64));
+  bucket.calls.length = 0;
+  assert.equal((await get(mismatch)).status, 401);
+  assert.equal((await get(url, { method: "POST" })).status, 401);
+  assert.deepEqual(bucket.calls, []);
+  const trashed = await w.call("owner", "delete_page", {
+    page_id: pageId,
+    nonce: "download-trash",
+  });
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  assert.notEqual((await get(url)).status, 200);
+  assert.deepEqual(bucket.calls, []);
+});
+
+test("image preview budgets hand off a pinned download without reading image bytes", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  bucket.calls.length = 0;
+  const result = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    asset_id: stored.body.asset_id,
+    max_bytes: 1,
+  });
+  assert.equal(result.body.delivery, "download", JSON.stringify(result));
+  assert.ok(result.body.download_url);
+  assert.equal(result.content.filter((c) => c.type === "image").length, 0);
+  assert.deepEqual(
+    bucket.calls.map((call) => call[0]),
+    ["head"],
+  );
+});
+
+test("named source previews are bounded text and downloads pin the resolved bytes", async (t) => {
+  const { w, pageId } = await setup(t);
+  editable(w, pageId);
+  const first = await setSources(w, pageId, [
+    { source_id: "data", name: "Data", text: "name,value\né,1\n", media_type: "text/csv" },
+  ]);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const preview = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    source_id: "data",
+    max_bytes: 13,
+  });
+  assert.equal(preview.isError, false, JSON.stringify(preview));
+  assert.equal(preview.body.source_revision, "1");
+  assert.equal(preview.body.preview_kind, "utf8_text");
+  assert.equal(preview.body.truncated, true);
+  assert.ok(!preview.body.text.includes("\uFFFD"));
+  const download = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    source_id: "data",
+    representation: "download",
+  });
+  const updated = await setSources(w, pageId, [
+    { source_id: "data", source_revision: "1", text: "changed", media_type: "text/csv" },
+  ]);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const response = await worker.fetch(new Request(download.body.download_url), w.env);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "name,value\né,1\n");
+  const current = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    source_id: "data",
+    representation: "inspect",
+  });
+  assert.equal(current.body.source_revision, "2");
+  assert.notEqual(current.body.asset_id, download.body.asset_id);
 });

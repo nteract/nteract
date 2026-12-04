@@ -689,6 +689,8 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "edit_conflict",
   "resync_required",
   "image_not_found",
+  "asset_not_found",
+  "download_capability_invalid",
   "dataset_not_found",
   "invalid_source",
   "source_not_found",
