@@ -186,7 +186,7 @@ test("the screen is a heading, the message and one link to the library", () => {
   assert.ok(html.includes("This Project doesn&#x27;t exist"));
   assert.ok(html.includes("signed in as Display Name."));
   assert.equal(html.match(/<a /g).length, 1);
-  assert.match(html, /<a class="primary" href="\/">Go to your Pages<\/a>/);
+  assert.match(html, /<a href="\/"[^>]*>Go to your Pages<\/a>/);
   assert.ok(!/<button/.test(html));
   assert.ok(!/role="alert"/.test(html));
 });

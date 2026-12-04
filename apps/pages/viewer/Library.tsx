@@ -1,3 +1,5 @@
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 // The Pages library, at / and /pages: every Page the account can open, with
 // tabs for All, Your items and Shared with you, a Project filter, a sort, and
@@ -661,14 +663,15 @@ export function Library({
           </form>
         )}
         <div className="library-actions">
-          <button
-            className="primary library-create-button"
+          <Button
+            type="button"
+            className="library-create-button"
             onClick={() => onCreate?.()}
             disabled={creating}
           >
             <Plus size={18} aria-hidden="true" />
             <span className="library-create-label">New Page</span>
-          </button>
+          </Button>
         </div>
       </div>
       {activeProject && (
@@ -1155,7 +1158,12 @@ function Source({
         —
       </span>
     );
-  if (row.local) return <span className="index-row-local">{DEVICE_GROUP.label}</span>;
+  if (row.local)
+    return (
+      <Badge variant="secondary" className="index-row-local font-normal whitespace-nowrap">
+        {DEVICE_GROUP.label}
+      </Badge>
+    );
   const project = row.project;
   if (project)
     return (

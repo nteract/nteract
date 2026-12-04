@@ -29,8 +29,8 @@
   max-width: 320px;
   min-width: 0;
 }
-.link-popover button,
-.link-popover a {
+.link-popover-actions > a,
+.link-popover-actions > button:not([class*="bg-"]):not([class*="border-input"]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -39,33 +39,20 @@
   background: transparent;
   color: inherit;
   padding: 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font: inherit;
   cursor: pointer;
   text-decoration: none;
   flex-shrink: 0;
 }
-.link-popover button:hover,
-.link-popover a:hover {
+.link-popover-actions > a:hover,
+.link-popover-actions > button:not([class*="bg-"]):not([class*="border-input"]):hover {
   background: var(--accent);
-}
-.link-popover :focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .link-popover label {
   display: grid;
   gap: 6px;
   min-width: min(300px, calc(100vw - 48px));
-}
-.link-popover input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: inherit;
 }
 .link-popover-actions {
   flex-wrap: wrap;

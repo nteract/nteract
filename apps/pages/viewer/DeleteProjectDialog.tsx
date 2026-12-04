@@ -1,6 +1,7 @@
 // Delete Project…: preview consequences (or explain why the Project isn't empty
 // yet), then permanently delete on confirmation via delete_project.
 import { Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
 import * as deleteProjectMachine from "./delete-project-machine.ts";
 import { isUnansweredFailure } from "./request.ts";
@@ -130,20 +131,12 @@ export function DeleteProjectDialog({
           <>
             <p role="alert">{state.message}</p>
             <div className="container-actions">
-              <button
-                type="button"
-                className="subtle-button"
-                onClick={() => dispatch({ type: "close" })}
-              >
+              <Button type="button" variant="outline" onClick={() => dispatch({ type: "close" })}>
                 Close
-              </button>
-              <button
-                type="button"
-                className="subtle-button"
-                onClick={() => dispatch({ type: "retry" })}
-              >
+              </Button>
+              <Button type="button" variant="outline" onClick={() => dispatch({ type: "retry" })}>
                 Check again
-              </button>
+              </Button>
             </div>
           </>
         )}
@@ -153,20 +146,12 @@ export function DeleteProjectDialog({
               {state.message}
             </p>
             <div className="container-actions">
-              <button
-                type="button"
-                className="subtle-button"
-                onClick={() => dispatch({ type: "close" })}
-              >
+              <Button type="button" variant="outline" onClick={() => dispatch({ type: "close" })}>
                 Close
-              </button>
-              <button
-                type="button"
-                className="subtle-button"
-                onClick={() => dispatch({ type: "retry" })}
-              >
+              </Button>
+              <Button type="button" variant="outline" onClick={() => dispatch({ type: "retry" })}>
                 Retry
-              </button>
+              </Button>
             </div>
           </>
         )}
@@ -183,22 +168,22 @@ export function DeleteProjectDialog({
               </p>
             )}
             <div className="container-actions">
-              <button
+              <Button
                 type="button"
-                className="subtle-button"
+                variant="outline"
                 disabled={busy}
                 onClick={() => dispatch({ type: "close" })}
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="primary danger-action"
+                variant="destructive"
                 disabled={busy}
                 onClick={() => dispatch({ type: "confirm", nonce: crypto.randomUUID() })}
               >
                 <Trash2 size={16} aria-hidden="true" /> {busy ? "Deleting…" : "Delete permanently"}
-              </button>
+              </Button>
             </div>
           </>
         )}

@@ -2,6 +2,7 @@ import * as dialogMachine from "./container-dialog-machine.ts";
 import { exceptionMessage } from "./error-message.ts";
 // Move to…: pick Your items or one of your Projects, optionally a parent Page
 // there, then move_page. Native <select>s keep it usable on phones.
+import { Button } from "@/components/ui/button";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
 import { formReady, initialMove } from "./container-dialog-machine.ts";
 import { loadParentChoices, moveDestinations, movePage } from "./container-actions.ts";
@@ -156,21 +157,20 @@ export function MoveDialog({
           </p>
         )}
         <div className="container-actions">
-          <button
+          <Button
             type="button"
-            className="subtle-button"
+            variant="outline"
             disabled={submitting}
             onClick={() => dispatch({ type: "close" })}
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            className="primary"
             disabled={submitting || !formReady("move", state.form, state.origin)}
           >
             {submitting ? "Moving…" : "Move"}
-          </button>
+          </Button>
         </div>
       </form>
     </ContainerDialog>

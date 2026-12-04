@@ -1,5 +1,6 @@
 import React from "react";
 import { Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { retiredCopies } from "./retired-copies.ts";
 
 export type RetiredPageSession = {
@@ -60,23 +61,23 @@ export function RetiredPage({
         {failed && session.retireProblem && <p className="muted">{session.retireProblem}</p>}
         <div className="notice-actions">
           {failed && (
-            <button type="button" className="primary" onClick={onRetry}>
+            <Button type="button" onClick={onRetry}>
               Try again
-            </button>
+            </Button>
           )}
           {copies > 0 && (
-            <button
+            <Button
               type="button"
-              className="subtle-button"
+              variant="outline"
               onClick={() => onDownload(undefined, { bundle: true })}
             >
               <Download size={15} aria-hidden="true" />
               {copies === 1 ? "Download local copy" : `Download ${copies} local copies`}
-            </button>
+            </Button>
           )}
-          <button type="button" className="subtle-button" onClick={onHome}>
+          <Button type="button" variant="outline" onClick={onHome}>
             Back to your Pages
-          </button>
+          </Button>
         </div>
       </div>
     </main>

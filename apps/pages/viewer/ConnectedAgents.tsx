@@ -2,6 +2,7 @@ import { exceptionMessage } from "./error-message.ts";
 // Connected agents: the account's agent connections, Disconnect for each,
 // and Sign out everywhere. The machine (connected-agents-machine.ts) decides
 // every step; this file runs its effects and renders.
+import { Button } from "@/components/ui/button";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
 import * as machine from "./connected-agents-machine.ts";
 import { request } from "./request.ts";
@@ -115,13 +116,14 @@ export function ConnectedAgents({
             <p className="error picker-error" role="alert">
               {list.message}
             </p>
-            <button
+            <Button
               type="button"
-              className="subtle-button"
+              variant="outline"
+              size="sm"
               onClick={() => dispatch({ type: "retry" })}
             >
               Try again
-            </button>
+            </Button>
           </div>
         )}
         {list.status === "ready" && list.agents.length === 0 && (
@@ -140,15 +142,16 @@ export function ConnectedAgents({
                       {connectedOn(agent.created_at)} · {agentAccess(scope)}
                     </span>
                   </div>
-                  <button
+                  <Button
                     type="button"
-                    className="subtle-button"
+                    variant="outline"
+                    size="sm"
                     disabled={busy || state.name !== "browsing"}
                     aria-label={`Disconnect ${name}`}
                     onClick={() => dispatch({ type: "revoke", id: agent.id })}
                   >
                     {state.revoking === agent.id ? "Disconnecting…" : "Disconnect"}
-                  </button>
+                  </Button>
                 </li>
               );
             })}
@@ -168,14 +171,15 @@ export function ConnectedAgents({
                   Pages sign-in.
                 </p>
                 <div className="container-actions">
-                  <button
+                  <Button
                     type="button"
-                    className="subtle-button danger"
+                    variant="ghost"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     disabled={busy}
                     onClick={() => dispatch({ type: "confirm" })}
                   >
                     Sign out everywhere
-                  </button>
+                  </Button>
                 </div>
               </>
             ) : (
@@ -185,22 +189,22 @@ export function ConnectedAgents({
                   through Pages sign-in?
                 </p>
                 <div className="container-actions">
-                  <button
+                  <Button
                     type="button"
-                    className="subtle-button"
+                    variant="outline"
                     disabled={state.name !== "confirming"}
                     onClick={() => dispatch({ type: "cancel" })}
                   >
                     Cancel
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="primary danger-action"
+                    variant="destructive"
                     disabled={state.name !== "confirming"}
                     onClick={() => dispatch({ type: "signOut" })}
                   >
                     {state.name === "confirming" ? "Sign out everywhere" : "Signing out…"}
-                  </button>
+                  </Button>
                 </div>
               </>
             )}

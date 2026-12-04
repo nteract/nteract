@@ -70,7 +70,14 @@ const bundle = await build({
       name: "test-component",
       setup(build) {
         build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
-          if (path.startsWith("@/") || path.startsWith("@radix-ui/")) return;
+          if (
+            path.startsWith("@/") ||
+            path.startsWith("@radix-ui/") ||
+            path === "class-variance-authority" ||
+            path === "clsx" ||
+            path === "tailwind-merge"
+          )
+            return;
           return {
             path: pathToFileURL(
               createRequire(
