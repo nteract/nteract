@@ -158,6 +158,10 @@
   cursor: pointer;
   font-size: 0.8rem;
 }
+.comments-empty:has(> .empty-state-art) {
+  text-align: center;
+  text-wrap: balance;
+}
 .comments-empty {
   font-size: 0.85rem;
   line-height: 1.5;
