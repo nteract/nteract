@@ -190,7 +190,7 @@
 }
 
 /* Ratified Design Law #6 loading skeleton shimmer (shared across Notebook,
-   Elements, Sift, and Pages). */
+   Elements, and Pages). */
 @keyframes skeleton-shimmer {
   0% {
     background-position: 200% 0;
