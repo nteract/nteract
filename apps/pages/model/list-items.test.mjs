@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { SHAPES, pageWithSpans } from "../test/address-inputs.mjs";
+import { listItemsInBlock } from "./list-items.ts";
 import { projectReadContent } from "./read-content.ts";
 import { projectReadChanges } from "./read-changes.ts";
 import { guardPassageEdits } from "./passage-edits.ts";
@@ -53,6 +55,23 @@ const SAMPLE_LISTS = [
   "",
   "Trailing paragraph.",
 ].join("\n");
+
+test("list items after an unknown block keep their outline indices and inner cursors", () => {
+  const { doc, id } = pageWithSpans([
+    ...SHAPES["unknown-block-last-with-text"],
+    ...SHAPES["adjacent-list-kinds"],
+  ]);
+  const { items } = listItemsInBlock(doc, id);
+  const cursor = (at) => A.getCursor(doc, ["blocks", id, "richText"], at);
+  assert.deepEqual(
+    items.map((item) => [item.listIndex, item.listKind, item.id]),
+    [
+      [2, "bullet-list", cursor(8)],
+      [3, "ordered-list", cursor(11)],
+      [4, "task-list", cursor(14)],
+    ],
+  );
+});
 
 test("read_page and read_page_changes expose stable item node_ids distinct from list node_id", () => {
   const doc = makePage(SAMPLE_LISTS);
