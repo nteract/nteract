@@ -57,12 +57,15 @@ export type PageSharingAccessValue = {
 };
 export type SharingControlsSession = import("./sharing-access.ts").SharingSessionLike & {
   identity?: { principal?: string; displayName?: string | null; email?: string | null } | null;
-  access?: {
-    canRead?: boolean;
-    role?: string;
-    revision?: number;
-    generation?: unknown;
-  } | null;
+  access?:
+    | {
+        canRead?: boolean;
+        role?: string;
+        revision?: number;
+        generation?: unknown;
+      }
+    | null
+    | undefined;
   doc?: { title?: unknown } | null;
   hidden?: boolean;
   subscribe?: (listener: () => void) => () => void;
