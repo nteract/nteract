@@ -169,6 +169,7 @@ const editOperation = {
     op: {
       ...choice(
         "set_title",
+        "set_footnote",
         "insert_markdown",
         "insert_image",
         "set_image",
@@ -186,6 +187,7 @@ const editOperation = {
       description: "Op fields only; see /llms.txt, /llms/views.txt.",
     },
     node_id: { ...string, description: "Node/image ID." },
+    note_id: { ...string, description: "set_footnote: UUID v4 used in [^uuid]." },
     through_node_id: {
       ...string,
       description: "delete_node/move_nodes/replace_nodes: last node in run.",
@@ -466,7 +468,8 @@ export const tools: McpToolDescriptor[] = [
   },
   tool(
     "edit_page",
-    "Atomic Page edits (Markdown, match/format, set_node, nodes, images, sources, views). /llms.txt, /llms/views.txt.\n" +
+    "Atomic Page edits (Markdown, footnotes, match/format, set_node, nodes, images, sources, views). /llms.txt, /llms/views.txt.\n" +
+      "set_footnote: {op, note_id, markdown} revises a footnote body. Write new notes with [^label] and a separate [^label]: definition line.\n" +
       "set_source: {op, source_id, name?, text, media_type} or {..., asset_id} (source_revision?: null|rev; batch sources together; keep Page revision r…, not sources_revision s…)\n" +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, view_revision?: null|rev} (must be solo in its own request)\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",

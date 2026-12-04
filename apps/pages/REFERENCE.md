@@ -494,6 +494,21 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   list. On the checkbox itself, Space toggles it
   and Tab moves focus. Markdown preserves nested tasks. Read-only Pages disable
   checkbox changes.
+### Footnotes
+
+An agent can write `Result.[^timing]` and a separate `[^timing]: How we measured it.`
+line in the same Page Markdown input. A definition holds one line of inline
+Markdown, including links and formatting. Reads return the stable note UUID
+in the marker and the referenced definitions in `footnotes`. To revise a
+body, send `set_footnote` with its `note_id` and `markdown` to `edit_page`.
+
+Each reference is a selectable Wordgard inline leaf. Its body lives at
+`doc["footnote:" + note_id].richText` in the same Automerge document.
+Independent clients can add their first notes to an existing Page. Readers
+number distinct notes by first reference. Deleting the final reference hides
+the note from the list and Markdown export. Undo reconnects to the current
+body, including edits made since deletion.
+
 ## Opening, recovery, and ownership
 
 Canonical links are `/p/<page_id>`, with `#anchor` for a heading (see Heading

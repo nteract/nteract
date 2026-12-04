@@ -1,6 +1,6 @@
 import * as A from "@automerge/automerge";
 import { documentIdToBinary } from "../shared/automerge-url.ts";
-import { BLOCK_KEYS, validBlockFields } from "../model/block-shape.ts";
+import { BLOCK_KEYS, validBlockFields, noteShapeRefusal } from "../model/block-shape.ts";
 import { assertDocumentLimits } from "../model/limits.ts";
 import { validateRich } from "../model/richtext-spans.ts";
 import { requireSupportedSchema } from "../model/schema-features.ts";
@@ -82,6 +82,8 @@ export function readRegistration(args: unknown): {
     // A draft's comments live in their own document, which its stamp says.
     // A draft from a build before that is in a form this build doesn't read.
     if (!commentsMigrated(doc)) throw storedFormUnsupported("this draft Page");
+    const invalidNote = noteShapeRefusal(A.getBackend(doc), Object.keys(doc));
+    if (invalidNote) throw Error(invalidNote.message);
     for (const [id, block] of Object.entries(doc.blocks)) {
       if (
         !validPageId(id) ||

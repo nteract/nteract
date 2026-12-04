@@ -1,3 +1,5 @@
+import { footnoteDefinitions, referencedFootnotes } from "./footnotes.ts";
+import { noteKey } from "./footnote-ref.ts";
 import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "./order.ts";
 import { projectReadComments } from "./read-comments.ts";
@@ -356,6 +358,24 @@ function contentChanges(
         markdown: blockMarkdown(entry.block, entry.pageId),
       });
   }
+  const previousNotes = new Map(
+    footnoteDefinitions(before, referencedFootnotes(before)).map((note) => [
+      note.note_id,
+      note.markdown,
+    ]),
+  );
+  for (const note of footnoteDefinitions(after, referencedFootnotes(after))) {
+    if (!previousNotes.has(note.note_id) || previousNotes.get(note.note_id) !== note.markdown) {
+      push(noteKey(note.note_id), {
+        scope: "footnote",
+        change: previousNotes.has(note.note_id) ? "updated" : "inserted",
+        ...note,
+      });
+    }
+    previousNotes.delete(note.note_id);
+  }
+  for (const note_id of previousNotes.keys())
+    push(noteKey(note_id), { scope: "footnote", change: "deleted", note_id });
   return changes;
 }
 
@@ -553,6 +573,7 @@ function attribution(
   for (const change of changes) {
     const { touched, root } = changeWrites(backend, change, paths);
     const replacesBlocks = change.ops.some((op) => op.obj === "_root" && op.key === "blocks");
+    for (const field of root) if (field.startsWith("footnote:")) touched.add(field);
     if (!touched.size && !replacesBlocks && !root.has("title")) continue;
     const key = keyOf(change);
     for (const id of touched) {

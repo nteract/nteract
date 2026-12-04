@@ -1,6 +1,7 @@
 // The Pages Markdown tokenizer: markdown-it with the Pages rules (task items,
 // table line breaks, highlight tags) and the lossy-construct rules that record
 // `env.pagesLossy`. Token-level only; it builds no document tree.
+import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
 import { DEFAULT_HIGHLIGHT, normalizeHighlight, safeUrl } from "./marks.ts";
@@ -32,6 +33,8 @@ export type ImageAltToken = {
 };
 export type PagesTokenizerEnv = {
   commentBody?: boolean;
+  defineFootnote?: (id: string, body: string) => void;
+  footnoteLabels?: Map<string, string>;
   pagesTableCell?: boolean;
   pagesLossy?: LossyFinding[];
   references?: Record<string, unknown>;
@@ -85,6 +88,54 @@ export const tokenizer = new MarkdownIt("commonmark", {
   linkify: false,
 }).enable(["table", "strikethrough"]);
 installMathRules(tokenizer);
+// Block rules finish before Markdown-it parses inline content, so a note can
+// use a descriptive label before its definition and repeat it in other nodes.
+tokenizer.block.ruler.before(
+  "reference",
+  "pages_note_definition",
+  (
+    state: BlockState & { parentType: string; level: number; sCount: number[] },
+    line: number,
+    _end: number,
+    silent: boolean,
+  ) => {
+    if (!state.env.defineFootnote || state.level !== 0 || state.sCount[line] >= 4) return false;
+    const start = state.bMarks[line] + state.tShift[line];
+    if (!state.src.startsWith("[^", start)) return false;
+    const match = /^\[\^([\w-]{1,64})\]:[ \t]+(.+)$/.exec(
+      state.src.slice(start, state.eMarks[line]),
+    );
+    if (!match) return false;
+    if (!silent) {
+      const [, label, body] = match;
+      const labels = (state.env.footnoteLabels ??= new Map());
+      if (labels.has(label))
+        throw Object.assign(Error("Duplicate footnote definition: " + label), {
+          status: 400,
+          code: "unsupported_markdown",
+        });
+      const id = NOTE_ID.test(label) ? label : crypto.randomUUID();
+      labels.set(label, id);
+      state.env.defineFootnote(id, body);
+      state.line = line + 1;
+    }
+    return true;
+  },
+);
+tokenizer.inline.ruler.before("link", "pages_footnote", (state: InlineState, silent: boolean) => {
+  const start = state.pos;
+  if (state.env.commentBody || !state.src.startsWith("[^", start)) return false;
+  const match = /^\[\^([\w-]{1,64})\]/.exec(
+    state.src.slice(start, Math.min(start + 67, state.posMax)),
+  );
+  if (!match) return false;
+  const label = match[1];
+  const id = state.env.footnoteLabels?.get(label) ?? (NOTE_ID.test(label) ? label : null);
+  if (!id) return false;
+  if (!silent) state.push("pages_footnote", "", 0).content = id;
+  state.pos += match[0].length;
+  return true;
+});
 
 // Only the final '<' in a run can open an autolink or tag. Accumulate the
 // literal prefix as text and let the usual rules handle the last character.

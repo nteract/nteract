@@ -1625,3 +1625,67 @@ div.pages-equation .pages-equation-rendered {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
+
+wg-content sup[data-footnote-id] {
+  cursor: pointer;
+  color: var(--primary);
+  position: relative;
+  display: inline-block;
+  font-size: 0;
+  line-height: 0.8rem;
+  vertical-align: 0.35rem;
+}
+wg-content sup[data-footnote-id]::after {
+  content: "*";
+  position: relative;
+
+  font-size: 0.72rem;
+  margin-inline: 0.08em;
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  wg-content sup[data-footnote-id]::before {
+    content: "";
+    position: absolute;
+    inset: -0.35rem -0.38rem;
+  }
+}
+.page-footnote-popup a {
+  text-decoration: underline;
+}
+.page-footnote-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0.75rem 2.8rem 0.75rem 0.875rem;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-popover);
+  width: min(22rem, calc(100vw - 1rem));
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+.page-footnote-popup .footnote-close {
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.page-footnote-popup .footnote-delete {
+  display: block;
+  margin-top: 0.5rem;
+  padding-inline: 0;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.page-footnote-popup .footnote-close:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -5px;
+}

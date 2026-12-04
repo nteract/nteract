@@ -43,6 +43,18 @@ test("the Wordgard model draws every block type as a known node", () => {
   // A minimal stored form of each type, as the editor encodes it.
   const forms = {
     "display-math": [marker("display-math"), text],
+    "footnote-ref": [
+      marker("paragraph"),
+      {
+        type: "block",
+        value: {
+          type: S("footnote-ref"),
+          parents: [S("paragraph")],
+          attrs: { note_id: S(crypto.randomUUID()) },
+          isEmbed: true,
+        },
+      },
+    ],
     "inline-math": [
       marker("paragraph"),
       {

@@ -1,3 +1,4 @@
+import { FootnoteRef } from "./footnote-ref.ts";
 import { dataframeValue } from "../shared/dataset-assets.ts";
 import { InlineMath, DisplayMath } from "./math-nodes.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
@@ -71,6 +72,7 @@ export type ReadKind =
   | "table-header"
   | "horizontal-rule"
   | "hard-break"
+  | "footnote-ref"
   | "inline-math"
   | "display-math"
   | "image"
@@ -128,6 +130,7 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [HeaderCell.type, "table-header"],
   [HorizontalRule.type, "horizontal-rule"],
   [LineBreak.type, "hard-break"],
+  [FootnoteRef, "footnote-ref"],
   [InlineMath, "inline-math"],
   [DisplayMath.type, "display-math"],
   [PagesImage, "image"],
@@ -403,7 +406,9 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
       if (type === "hard-break") {
         if (code()) append(Leaf.text("\n", Mark.none));
         else append(LineBreak, at, attrs);
-      } else if (type === "inline-math" && !unreadable)
+      } else if (type === "footnote-ref" && !unreadable)
+        append(FootnoteRef.of(String(attrs.note_id)), at, attrs);
+      else if (type === "inline-math" && !unreadable)
         append(InlineMath.of(String(attrs.tex)), at, attrs);
       else if (type === "image" && !unreadable)
         append(PagesImage.of(attrs as Parameters<typeof PagesImage.of>[0]), at, attrs);

@@ -1,3 +1,4 @@
+import { footnoteDefinitions } from "./footnotes.ts";
 import { validAlignment } from "./node-registry.ts";
 import { orderedBlockIds } from "./order.ts";
 import { readableNodeIds } from "./node-ids.ts";
@@ -699,6 +700,24 @@ function namedEntries(
 }
 
 /** Page-local rasters in the selected passage, in first occurrence order. */
+function visitSelection(
+  entries: NodeEntry[],
+  named: NamedAddresses | null,
+  visit: (node: Node) => void,
+) {
+  for (const entry of entries) {
+    const whole = !named || named.blocks.has(entry.blockId) || named.nodes.has(entry.nodeId);
+    const children = named?.children.get(parentKey(entry.blockId, entry.nodeIndex));
+    const roots = whole
+      ? [entry.node]
+      : readChildren(entry.node).filter((_, i) => children?.some((child) => child.index === i));
+    for (const root of roots) {
+      visit(root);
+      readDescendants(root, visit);
+    }
+  }
+}
+
 function selectedImageAssets(
   entries: NodeEntry[],
   named: NamedAddresses | null,
@@ -715,17 +734,7 @@ function selectedImageAssets(
         );
     }
   };
-  for (const entry of entries) {
-    const whole = !named || named.blocks.has(entry.blockId) || named.nodes.has(entry.nodeId);
-    const children = named?.children.get(parentKey(entry.blockId, entry.nodeIndex));
-    const roots = whole
-      ? [entry.node]
-      : readChildren(entry.node).filter((_, i) => children?.some((child) => child.index === i));
-    for (const root of roots) {
-      visit(root);
-      readDescendants(root, visit);
-    }
-  }
+  visitSelection(entries, named, visit);
   return [...ids];
 }
 
@@ -766,8 +775,14 @@ export function projectReadContent(
       : [...trees.keys()]
           .filter((key) => !named || named.blocks.has(key))
           .map((key) => agentBlock(doc, key));
+  const notes = new Set<string>();
+  if (content)
+    visitSelection(chosen.nodes, named, (node) => {
+      if (readKind(node) === "footnote-ref") notes.add(String(node.tag.param));
+    });
   return {
     blocks,
+    ...(notes.size ? { footnotes: footnoteDefinitions(doc, notes) } : {}),
     ...(args.include_images && {
       image_asset_ids: selectedImageAssets(chosen.nodes, named, doc.page_id),
     }),
