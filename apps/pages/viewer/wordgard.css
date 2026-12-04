@@ -358,9 +358,9 @@
   top: 6px;
   right: 6px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--background) 88%, transparent);
-  box-shadow: 0 1px 3px #0003;
+  box-shadow: var(--shadow-sm);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease-out;
@@ -546,7 +546,7 @@
   border: 2px solid var(--background);
   border-radius: 50%;
   background: var(--peer-color);
-  box-shadow: 0 1px 3px #0003;
+  box-shadow: var(--shadow-sm);
 }
 .wordgard-caret-layer .agent-dot.is-idle {
   opacity: 0.4;

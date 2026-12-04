@@ -3,6 +3,7 @@
 // one a dialog passes) decides every step; this file only runs its effects
 // and renders.
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 
 const DialogSurface = lazy(() => import("./DialogSurface.tsx"));
@@ -40,12 +41,12 @@ class DialogChunkBoundary extends Component<
         className="my-3"
         actions={
           <>
-            <button type="button" onClick={this.props.onClose}>
+            <Button type="button" variant="outline" size="sm" onClick={this.props.onClose}>
               Dismiss
-            </button>
-            <button type="button" className="primary" onClick={() => location.reload()}>
+            </Button>
+            <Button type="button" size="sm" onClick={() => location.reload()}>
               Reload
-            </button>
+            </Button>
           </>
         }
       >

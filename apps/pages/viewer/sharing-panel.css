@@ -78,8 +78,8 @@
   cursor: default;
 }
 .page-sharing-popover .sharing-panel :is(button, input, select):focus-visible {
-  outline: 2px solid var(--ring, #707070);
-  outline-offset: 2px;
+  outline: 1px solid var(--ring, #707070);
+  outline-offset: 0;
 }
 .page-sharing-popover .sharing-panel [data-sharing-copy-compact] {
   display: none;

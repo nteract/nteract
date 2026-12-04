@@ -1,5 +1,6 @@
 import React from "react";
 import { ChevronDown, Unplug } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { BRAND_MARK_DARK_HREF, BRAND_MARK_HREF } from "../shared/brand-mark.ts";
 
 export type SessionGateProps = {
@@ -48,9 +49,9 @@ export function SessionGate({ errorMessage, href, onReload }: SessionGateProps) 
             <p>We haven’t confirmed who’s signed in yet. Give it another go.</p>
           </div>
           <div className="welcome-actions session-gate-actions">
-            <button type="button" className="primary" onClick={onReload}>
+            <Button type="button" onClick={onReload}>
               Reload this page
-            </button>
+            </Button>
           </div>
           {detail && (
             <details className="session-gate-details">

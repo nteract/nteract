@@ -1441,7 +1441,7 @@ test("/projects New Project button opens the ProjectCreator dialog", async () =>
       onOpenProject: () => {},
     }),
   );
-  const createBtn = host.querySelector("button.primary");
+  const createBtn = host.querySelector(".library-heading button");
   assert.equal(createBtn?.textContent.trim(), "New Project");
   await click(createBtn);
   for (let i = 0; i < 20 && !document.querySelector('[role="dialog"].container-dialog'); i++)

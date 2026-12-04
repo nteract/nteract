@@ -2166,28 +2166,6 @@ span.unknown-node {
 :is(.access-notice, [data-slot="notice"]) p:last-child {
   margin-bottom: 0;
 }
-/* Applies only to raw <button> actions inside PageNotices/ContainerDialog
-   notices (not shadcn <Button>, whose @layer utilities would lose to unlayered rules). */
-[data-slot="notice"]:not(.build-update) button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-height: 30px;
-  padding: 0.25rem 0.65rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-[data-slot="notice"]:not(.build-update) button:not(.primary):not(.danger-action) {
-  border-color: var(--border);
-  background: var(--background);
-  color: var(--foreground);
-}
-[data-slot="notice"]:not(.build-update)
-  button:not(.primary):not(.danger-action):hover:not(:disabled) {
-  background: var(--accent);
-}
 /* Full-page states (NoAccess, RetiredPage, UnopenedPage): a neutral card stands in for the Page. */
 .welcome .access-notice {
   padding: 1.5rem 1.75rem;

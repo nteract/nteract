@@ -1,4 +1,5 @@
 import { Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { SchemaNotice, type SchemaNoticeProps } from "./SchemaNotice.tsx";
 import type { LocalCatalogRecord } from "./local-catalog.ts";
@@ -33,9 +34,14 @@ export function PageNotices({
           tone="error"
           role="alert"
           actions={
-            <button type="button" onClick={() => session.retryConnection({ retryReceipt: true })}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => session.retryConnection({ retryReceipt: true })}
+            >
               Retry connection
-            </button>
+            </Button>
           }
         >
           <p>
@@ -53,13 +59,13 @@ export function PageNotices({
           role="status"
           actions={
             <>
-              <button type="button" onClick={() => onDownloadDraft()}>
+              <Button type="button" variant="outline" size="sm" onClick={() => onDownloadDraft()}>
                 Download local draft
-              </button>
+              </Button>
               {session.accessReloadRequired && (
-                <button type="button" onClick={onReloadAccess}>
+                <Button type="button" variant="outline" size="sm" onClick={onReloadAccess}>
                   Reload current Page
-                </button>
+                </Button>
               )}
             </>
           }
@@ -75,8 +81,10 @@ export function PageNotices({
             role="status"
             actions={
               <>
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={onSaveRecoveryCopy}
                   disabled={["capturing", "persisting"].includes(
                     session.recoveryCapture.state.name,
@@ -85,11 +93,16 @@ export function PageNotices({
                   {session.recoveryCapture.state.name === "failed"
                     ? "Retry saving recovery copy"
                     : "Save recovery copy"}
-                </button>
+                </Button>
                 {recoveryState?.name === "archived" && (
-                  <button type="button" onClick={() => onDownloadDraft(recoveryState.record)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onDownloadDraft(recoveryState.record)}
+                  >
                     Download recovery copy
-                  </button>
+                  </Button>
                 )}
               </>
             }
@@ -125,13 +138,13 @@ export function PageNotices({
           className="trash-notice"
           actions={
             <>
-              <button type="button" onClick={onShowTrash}>
+              <Button type="button" variant="outline" size="sm" onClick={onShowTrash}>
                 Open Trash
-              </button>
+              </Button>
               {session.canRestore && (
-                <button type="button" className="primary" onClick={onRestoreCurrent}>
+                <Button type="button" size="sm" onClick={onRestoreCurrent}>
                   Restore
-                </button>
+                </Button>
               )}
             </>
           }

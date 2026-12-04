@@ -8,6 +8,7 @@ import {
 } from "../shared/routes.ts";
 import { useEffect, useRef, useState } from "react";
 import { Boxes, Check, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export type PickerPage = { page_id: string; title?: string | null; [key: string]: unknown };
 export type PickerProject = { project_id: string; title?: string; [key: string]: unknown };
@@ -99,9 +100,16 @@ export function PagePicker({
       <div className="picker-content">
         <div className="picker-heading">
           <h2 id="page-picker-title">Pages</h2>
-          <button className="icon-button" aria-label="Close Pages" onClick={onClose}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground"
+            aria-label="Close Pages"
+            onClick={onClose}
+          >
             <X size={20} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
         {onOpenIndex && (
           <nav className="picker-index" aria-label="Browse">
@@ -199,16 +207,18 @@ export function PagePicker({
             <div className="picker-section-heading">
               <h3 className="picker-section">Projects</h3>
               {onCreateProject && (
-                <button
+                <Button
                   type="button"
-                  className="subtle-button picker-new-project"
+                  variant="ghost"
+                  size="sm"
+                  className="picker-new-project h-8 px-2"
                   onClick={() => {
                     onClose();
                     onCreateProject();
                   }}
                 >
                   <Plus size={16} aria-hidden="true" /> New Project
-                </button>
+                </Button>
               )}
             </div>
             {matchedProjects.map((project) => (
