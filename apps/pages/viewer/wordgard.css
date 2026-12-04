@@ -516,6 +516,45 @@
 .pages-chart-header[hidden] {
   display: none;
 }
+:is(.pages-chart, .pages-anywidget-view):popover-open {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  background: var(--background);
+  color: var(--foreground);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+:popover-open .live-view-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+:popover-open .live-view-stage iframe {
+  /* The output host sets inline width:100% and tracks the content's height. */
+  width: var(--live-view-width) !important;
+  max-width: none;
+  margin-inline: auto;
+  zoom: var(--live-view-scale);
+}
+.live-view-zoom {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+:is(.pages-chart, .pages-anywidget-view):popover-open .wordgard-diagram-maximize[hidden] {
+  display: inline-flex;
+}
 .pages-chart-title {
   flex: 1;
   min-width: 0;
