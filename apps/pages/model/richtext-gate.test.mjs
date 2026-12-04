@@ -81,6 +81,7 @@ const runs = {
   "unclosed CDATA run": "<![CDATA[".repeat(RUN / 9),
   "table cell backtick run": `| a |\n| - |\n${"| ` ".repeat(RUN / 4)}`,
   "wrapped image run": "[![a](b)](c)".repeat(RUN / 12),
+  "distinct unused definitions": Array.from({ length: 12_000 }, (_, i) => `[r${i}]: /x\n`).join(""),
   "unused definition run": "[a]: b\n".repeat(RUN / 7),
 };
 
@@ -195,6 +196,7 @@ test("Markdown that would parse to less than it says is refused or kept literal"
     ["Before [](https://example.org)", "empty-link", 1, 8],
     ["Prose.\n\n[unused]: https://example.org", "definition", 3, 1],
     ["[a][r]\n\n[r]: /one\n[r]: /two", "definition", 4, 1],
+    ["> [a][HEY there]\n>\n> [hey   there]: /one\n> [Hey There]: /two", "definition", 4, 3],
   ]) {
     const found = unsupportedMarkdown(source);
     assert.deepEqual(
@@ -217,6 +219,7 @@ test("Markdown that would parse to less than it says is refused or kept literal"
   // escaped pipe, an image beside a link.
   for (const source of [
     "[a][r]\n\n[r]: /x",
+    "[a][Straße] [b][multi line]\n\n[STRASSE]: /a\n[multi\n line]: /b",
     "| A | B |\n| - | - |\n| c |",
     "| A |\n| - |\n| b \\| c |",
     "![c](i.png) [link](https://example.org)",
