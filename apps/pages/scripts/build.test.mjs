@@ -688,6 +688,31 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.equal(shell.includes("viewer/DialogSurface.tsx"), false);
   const dialogLoads = [...staticClosure(dialogSurface)];
   assert.equal(dialogLoads.includes(editor), false, "the dialog chunk doesn't load the editor");
+  const [trashView] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/TrashView.tsx",
+  );
+  assert.ok(trashView, "TrashView.tsx loads only for /trash");
+  assert.equal(shell.includes("viewer/TrashView.tsx"), false);
+  assert.equal(
+    [...staticClosure(trashView)].includes(editor),
+    false,
+    "the Trash chunk doesn't load the editor",
+  );
+  const [accountDialogs] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/AccountDialogs.tsx",
+  );
+  assert.ok(accountDialogs, "AccountDialogs.tsx loads only when a modal opens");
+  assert.equal(shell.includes("viewer/AccountDialogs.tsx"), false);
+  assert.equal(
+    [...staticClosure(accountDialogs)].includes(editor),
+    false,
+    "the account dialogs chunk doesn't load the editor",
+  );
+  assert.equal(
+    shell.includes("viewer/PageLinkCard.tsx"),
+    false,
+    "PageLinkCard loads behind page-editor.ts, not in app.js",
+  );
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -699,7 +724,17 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
         ),
       ),
     ].sort(),
-    [editor, shrink, bodySearch, inbox, nextWaiting, starterCards, dialogSurface].sort(),
+    [
+      editor,
+      shrink,
+      bodySearch,
+      inbox,
+      nextWaiting,
+      starterCards,
+      dialogSurface,
+      trashView,
+      accountDialogs,
+    ].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within

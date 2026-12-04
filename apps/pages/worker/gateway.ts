@@ -1,5 +1,10 @@
 import { configuredStarters } from "../shared/starter-pages.ts";
 import { emptyStateArt } from "./empty-state-art.ts";
+import {
+  DEPLOYMENT_THEME_PATH,
+  deploymentThemeResponse,
+  injectDeploymentTheme,
+} from "./deployment-theme.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { isMap } from "../model/view-record.ts";
 import {
@@ -173,6 +178,7 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
+    PAGES_THEME_TOKENS?: string;
     STS?: BundleBinding;
     PAGES_SECRETS_SOURCE?: string;
     NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
@@ -999,7 +1005,12 @@ const gateway = {
             (id) => id !== "dashboard" || !!env.PAGES_ASSETS,
           ),
         );
-      if (url.pathname === "/connect") return connectAgentResponse(request, env);
+      if (url.pathname === "/connect")
+        return await injectDeploymentTheme(
+          await connectAgentResponse(request, env),
+          env.PAGES_THEME_TOKENS,
+        );
+      if (url.pathname === DEPLOYMENT_THEME_PATH) return deploymentThemeResponse(request, env);
       if (url.pathname.startsWith("/empty-")) {
         const art = await emptyStateArt(request, url, env);
         if (art) return art;
@@ -1041,7 +1052,7 @@ const gateway = {
       const oauth = await handleOAuth(request, env, ctx, () =>
         browserSessionProvider(env, request),
       );
-      if (oauth) return oauth;
+      if (oauth) return await injectDeploymentTheme(oauth, env.PAGES_THEME_TOKENS);
       if (url.pathname === "/whoami") {
         if (request.method !== "GET") {
           const response = json({ error: "Use GET" }, 405);
@@ -1520,9 +1531,12 @@ const gateway = {
       // (agent-shell.ts), which adds the headers a reader that runs no
       // script sees, and turns a missing file into a 404.
       if (publicPreview && validPageId(publicPreview[1]))
-        return agentShellResponse(
-          request,
-          await publicPreviewResponse(request, env, publicPreview[1], publicPreview[2]),
+        return await injectDeploymentTheme(
+          agentShellResponse(
+            request,
+            await publicPreviewResponse(request, env, publicPreview[1], publicPreview[2]),
+          ),
+          env.PAGES_THEME_TOKENS,
         );
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
         return json({ error: "Not found" }, 404);
@@ -1532,15 +1546,21 @@ const gateway = {
       const card = socialCard(env);
       const slug = pageShellSlug(request, url);
       if (slug)
-        return agentShellResponse(
-          request,
-          await publicPreviewResponse(request, env, url.pathname.split("/")[2], null, () =>
-            slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
+        return await injectDeploymentTheme(
+          agentShellResponse(
+            request,
+            await publicPreviewResponse(request, env, url.pathname.split("/")[2], null, () =>
+              slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
+            ),
           ),
+          env.PAGES_THEME_TOKENS,
         );
-      return agentShellResponse(
-        request,
-        await siteShellResponse(request, env.ASSETS, publicOrigin, card),
+      return await injectDeploymentTheme(
+        agentShellResponse(
+          request,
+          await siteShellResponse(request, env.ASSETS, publicOrigin, card),
+        ),
+        env.PAGES_THEME_TOKENS,
       );
     } catch (error) {
       // A browser opening a sign-in route while Pages starts gets a page
@@ -1548,7 +1568,7 @@ const gateway = {
       const starting = startingPage(request, error);
       if (starting) {
         logFailure(error, "gateway");
-        return starting;
+        return await injectDeploymentTheme(starting, env.PAGES_THEME_TOKENS);
       }
       const response = errorResponse(error, "gateway");
       return new URL(request.url).pathname === "/mcp" && response.status === 401
