@@ -1,3 +1,171 @@
+/* Base Comments panel, thread, and message layout (loaded lazily with
+   CommentsPanel and Inbox instead of app.css). */
+.comments {
+  position: fixed;
+  inset: 80px 24px auto auto;
+  width: 360px;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 104px);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.875rem;
+  overflow: hidden;
+}
+.comments:not([open]) {
+  display: none;
+}
+.comments-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem 0.7rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.comments-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+  margin: 0;
+}
+.comments-body {
+  padding: 1rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.comments form {
+  margin: 0;
+}
+.comments textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 80px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  border-radius: 0.5rem;
+  padding: 0.65rem;
+  margin: 0.6rem 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.comments label {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+.comments form > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  margin-left: auto;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.8rem;
+}
+.comments form > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 85%, var(--background));
+}
+.comment-composer {
+  padding-bottom: 1rem;
+}
+.comment-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+.comment-form-actions button {
+  min-height: 40px;
+  font-size: 0.8rem;
+}
+.composer-context {
+  border-left: 2px solid var(--comment-anchor-line);
+  padding: 0.35rem 0.65rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  max-height: 100px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+.thread {
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  margin: 0 0 1rem;
+  padding: 0.9rem;
+}
+.message-author {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.4rem;
+  overflow-wrap: anywhere;
+}
+.message-author .muted {
+  font-size: 0.8rem;
+}
+.message strong {
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.message .muted {
+  font-size: 0.75rem;
+}
+.message p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  margin: 0.4rem 0 1rem;
+}
+.quote {
+  display: block;
+  width: 100%;
+  border-left: 2px solid var(--comment-anchor-line);
+  text-align: left;
+  border-radius: 0;
+  padding: 0.3rem 0.6rem;
+  max-height: 100px;
+  overflow: auto;
+  margin-bottom: 0.8rem;
+  font-size: 0.8rem;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--comment-anchor) 12%, var(--background));
+}
+.thread-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  margin: -0.35rem 0 0.5rem;
+}
+.thread-actions button {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+.resolved {
+  background: var(--accent);
+}
+.resolved-threads > summary {
+  padding: 0.5rem 0.25rem;
+  margin-bottom: 0.7rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.comments-empty {
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 /* Each thread is a card: where it points, a title, who wrote it and when,
    then the conversation. The active thread carries the comment-anchor color
    that lights its passage in the Page. */
@@ -1328,7 +1496,8 @@ button.anchor-chip:hover {
   background: var(--muted);
 }
 .comments .thread-passage-jump:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
 }
 .thread-passage-text {
   margin: 0;
@@ -1430,6 +1599,28 @@ button.anchor-chip:hover {
 }
 
 @media (max-width: 900px) {
+  .comments,
+  .comments.comments-sheet {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(78dvh, 680px);
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    box-shadow: var(--shadow-sheet);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .comments-heading {
+    padding: 0.6rem 0.8rem 0.5rem 1.2rem;
+  }
+  .comments-body {
+    padding: 1rem 1.2rem 1.25rem;
+  }
+  .comments form > button,
+  .thread-actions button {
+    min-height: 40px;
+  }
   .comments-keys {
     display: none;
   }
