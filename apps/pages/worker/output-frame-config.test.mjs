@@ -123,6 +123,23 @@ test("gateway applies runtime frame configuration to root, bare and slugged Page
   }
 });
 
+test("only opted-in viewer shells admit the Cloudflare Web Analytics beacon", async () => {
+  const beacon = "https://static.cloudflareinsights.com/beacon.min.js";
+  for (const setting of [undefined, "0", "1"]) {
+    const shell = await worker.fetch(new Request(origin + "/pages"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_CLOUDFLARE_WEB_ANALYTICS: setting,
+      ASSETS: { fetch: async () => asset() },
+    });
+    const expected =
+      setting === "1"
+        ? VIEWER_CSP.replace("'wasm-unsafe-eval';", `'wasm-unsafe-eval' ${beacon} ${beacon}/;`)
+        : VIEWER_CSP;
+    assert.equal(shell.headers.get("content-security-policy"), expected);
+  }
+  assert.ok(!VIEWER_CSP.includes("cloudflareinsights.com"));
+});
+
 test("a local authsu issuer can serve profile images only under img-src", async () => {
   const origin = "http://localhost:9894";
   const issuer = "http://127.0.0.1:8788";
