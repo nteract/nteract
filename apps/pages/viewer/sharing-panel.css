@@ -111,7 +111,7 @@
 }
 .page-sharing-popover .sharing-panel form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 100px auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: end;
 }
@@ -127,7 +127,7 @@
   height: 36px;
   border: 1px solid var(--sharing-line);
   border-radius: 6px;
-  padding: 6px 12px;
+  padding: 6px 8px;
   color: inherit;
   background: var(--sharing-surface);
 }
@@ -298,7 +298,7 @@
 }
 .member-picker-results button {
   min-height: 36px;
-  padding: 6px 8px;
+  padding: 6px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: transparent;
