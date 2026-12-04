@@ -10,6 +10,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
+import { safeReturnTo } from "../worker/http-safety.ts";
 
 // Sign-out leaves for / through location.href, a navigation jsdom can't
 // follow. Every other jsdom error still prints.
@@ -246,6 +247,21 @@ test("a signed-out visit to a Page link asks to sign in to that Page and returns
       signIn?.getAttribute("href"),
       `/api/auth/login?return_to=${encodeURIComponent(address)}`,
     );
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+test("sign-in preserves a shared fragment containing a backslash through return-path validation", async () => {
+  const address = "/p/44444444-4444-4444-8444-444444444444/shared?from=link#section\\one";
+  history.replaceState(null, "", address);
+  try {
+    await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
+    const signIn = document.querySelector('a[href^="/api/auth/login"]');
+    const returnTo = new URL(signIn.href).searchParams.get("return_to");
+    const expected = address.replaceAll("\\", "%5C");
+    assert.equal(returnTo, expected);
+    assert.equal(safeReturnTo(returnTo, location.origin), expected);
   } finally {
     history.replaceState(null, "", "/");
   }

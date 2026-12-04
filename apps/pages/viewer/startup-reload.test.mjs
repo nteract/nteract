@@ -26,9 +26,20 @@ test("the head script reloads the shell even when its app never loads", () => {
       cancelable: true,
       [modifier]: true,
     });
-    // A detached link avoids jsdom's unimplemented navigation on these native clicks.
-    window.document.dispatchEvent(event);
-    assert.equal(event.defaultPrevented, false);
+    let preventedByReload;
+    // Run after the delegated handler, recording its behavior before suppressing
+    // jsdom's unimplemented native navigation.
+    window.document.addEventListener(
+      "click",
+      (click) => {
+        preventedByReload = click.defaultPrevented;
+        click.preventDefault();
+      },
+      { once: true },
+    );
+    window.document.querySelector("a").dispatchEvent(event);
+    assert.equal(preventedByReload, false);
+    assert.equal(reloads, 1);
   }
   // The app replaces the shell; its own controls are not intercepted.
   window.document.body.innerHTML = "<button>Open a Page</button>";
