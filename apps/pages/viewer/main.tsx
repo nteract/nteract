@@ -232,7 +232,7 @@ if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
 // index routes (/pages, /projects) the first Page open or creation starts it
 // (wasm-preload.ts editorBoot, which theme.js reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
-// `editor.module` directly. A failed import, or a Mermaid renderer that fails
+// `editor.module` directly. A failed module or style import, or a Mermaid renderer that fails
 // to load later, asks the server for its build. Starting the import also
 // preloads the WASM where theme.js didn't, so both download together.
 const editor = new EditorLoader({

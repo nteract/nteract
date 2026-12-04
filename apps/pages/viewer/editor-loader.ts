@@ -21,7 +21,7 @@ export class EditorLoader<T = Record<string, unknown>> {
   #checkBuild: () => unknown;
   /**
    * `load` runs once, on the first `start()` or `ready()`. `checkBuild` runs
-   *  once if the import fails.
+   *  once if the editor module or its render stylesheet fails.
    */
   constructor({
     load,
@@ -72,6 +72,7 @@ export class EditorLoader<T = Record<string, unknown>> {
   }
 
   async #styles() {
+    if (this.store.snapshot().name === "failed") return;
     try {
       await this.#loadStyles?.();
     } catch (error) {

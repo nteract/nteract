@@ -100,11 +100,14 @@ test("Home can warm the editor without styles, and a canceled open never install
   assert.equal(await opening, null);
 });
 
-test("an unavailable editor stylesheet checks for an update before the Page opens", async () => {
+test("a stylesheet failure survives a late editor import and offers one build check", async () => {
+  const pending = deferred();
+  let styles = 0;
   let checks = 0;
   const loader = new EditorLoader({
-    load: async () => ({}),
+    load: () => pending.promise,
     loadStyles: async () => {
+      styles++;
       throw new Error("offline");
     },
     checkBuild: () => checks++,
@@ -113,6 +116,13 @@ test("an unavailable editor stylesheet checks for an update before the Page open
     loader.readyWhile(() => true),
     { code: "EDITOR_UNAVAILABLE" },
   );
+  pending.resolve({});
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(
+    loader.readyWhile(() => true),
+    { code: "EDITOR_UNAVAILABLE" },
+  );
+  assert.equal(styles, 1);
   assert.equal(checks, 1);
   assert.equal(loader.store.snapshot().name, "failed");
   assert.equal(loader.module, null);

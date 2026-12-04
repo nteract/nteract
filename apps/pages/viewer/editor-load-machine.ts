@@ -11,7 +11,7 @@
  * - idle: nothing has asked for the editor yet.
  * - loading: the import is in flight.
  * - ready: the module is loaded. A Page open also awaits its stylesheet.
- * - failed: the import rejected. `message` is the browser's reason, kept for
+ * - failed: the module or its render stylesheet could not load. `message` is the browser's reason, kept for
  *   diagnostics; the viewer shows its own text.
  *
  * Events: `start` (boot, or the first Page open or creation), `loaded` (the

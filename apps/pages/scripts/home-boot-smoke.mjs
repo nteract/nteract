@@ -107,7 +107,10 @@ try {
     const sizes = modules.map((source) => source.length);
     return {
       editorChunk: imports.length ? imports[sizes.indexOf(Math.max(...sizes))] : null,
-      editorStyles: imports[modules.findIndex((source) => source.includes('"wordgard.css"'))],
+      editorStyles:
+        imports[
+          modules.findIndex((source) => source.includes('style[data-pages-style="wordgard.css"]'))
+        ],
       wasm: source.match(/\/automerge-[A-Z2-7]{8}\.wasm/)?.[0] ?? null,
     };
   });
