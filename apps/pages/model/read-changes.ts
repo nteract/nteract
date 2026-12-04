@@ -143,16 +143,13 @@ function nativeNodes(
   blockId: string,
   headings: { level: number; text: string }[],
 ): NativeNodeEntry[] | null {
+  // Automerge joins path segments with "/". A block with that literal in
+  // its key needs the whole-block projection: a root-path cursor could
+  // otherwise refer to another object.
+  if (blockId.includes("/")) return null;
   const block = doc.blocks[blockId];
   const path = textPath(blockId);
-  let spans;
-  try {
-    spans = A.spans(doc, path);
-  } catch {
-    // An older block key may not resolve through an Automerge root path.
-    // The whole-block projection reads richText directly on the block.
-    return null;
-  }
+  const spans = A.spans(block, ["richText"]);
   const tree = nativeReadSpans(spans, doc.page_id);
   const objectId = A.getObjectId(block, "richText");
   const entries: NativeNodeEntry[] = [];

@@ -53,11 +53,19 @@ const errorCode = (status, code) => (error) => error.status === status && error.
 
 test("a block key containing a slash still yields a whole-block change", () => {
   const key = "legacy/block";
-  const before = A.from({
-    page_id: "changes-fixture",
-    title: "Page title",
-    blocks: { [key]: { position: new A.RawString("a0"), richText: "First" } },
+  const empty = A.from(createPageData({ pageId: "changes-fixture" }));
+  const before = A.change(empty, (doc) => {
+    doc.blocks[key] = { position: new A.RawString("a0"), richText: "First" };
   });
+  assert.deepEqual(read(before, A.getHeads(empty), { comments: "none" }).changes, [
+    {
+      node_id: blockAddress(before, key),
+      scope: "block",
+      change: "inserted",
+      before_node_id: null,
+      markdown: "First",
+    },
+  ]);
   const after = A.change(A.clone(before), (doc) =>
     A.splice(doc.blocks[key], ["richText"], 5, 0, " edit"),
   );
