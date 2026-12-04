@@ -67,7 +67,7 @@ export type CardCaptureEffect =
 export type CardCaptureSessionLike = {
   pageId: string;
   doc: PageAutomergeDoc | null | undefined;
-  access?: { role?: string } | null;
+  access?: { role?: string } | null | undefined;
   canWrite?: boolean;
   hidden?: boolean;
   views?: import("./wordgard-views.ts").ViewReplicasLike | null;

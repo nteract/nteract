@@ -100,7 +100,7 @@ export type CommentSession = {
   canComment?: boolean;
   canWrite?: boolean;
   commentsUnavailable?: boolean;
-  access?: { role?: string; [key: string]: unknown } | null;
+  access?: { role?: string; [key: string]: unknown } | null | undefined;
   comment: (input: Record<string, unknown>, spans?: readonly CommentSpan[]) => Promise<unknown>;
   commentMessage: (threadId: string, messageId: string) => StoredCommentMessage | null | undefined;
   retryComments: () => void;
