@@ -794,19 +794,24 @@ details.document-actions > div button {
   color: var(--muted-foreground);
   font-size: 0.75rem;
 }
+.app {
+  --document-max-width: 1056px;
+  --document-outer-inset: 1.5rem;
+  --article-inset: 1.5rem;
+}
 .document {
   --document-bottom-padding: 6rem;
   --article-bottom-padding: 3rem;
-  max-width: 1056px;
+  max-width: var(--document-max-width);
   margin: 1rem auto 0;
-  padding: 0 1.5rem var(--document-bottom-padding);
+  padding: 0 var(--document-outer-inset) var(--document-bottom-padding);
 }
 .document article {
   position: relative;
   min-width: 0;
   min-height: 68vh;
   background: var(--background);
-  padding: 1rem 1.5rem var(--article-bottom-padding);
+  padding: 1rem var(--article-inset) var(--article-bottom-padding);
 }
 /* Give the continuation target the rest of the writing column, including
    the bottom padding that would otherwise leave an unclickable strip. Keep
@@ -830,9 +835,14 @@ details.document-actions > div button {
    so fractional widths such as 900.5px under browser zoom get one layout. */
 @media screen and (width > 900px) {
   .document.with-comments {
+    width: var(--document-width);
+    margin-left: var(--document-left);
+    margin-right: 0;
+  }
+  .app:has(> .document.with-comments) {
     --comments-width: 360px;
     --comments-reserve: calc(var(--comments-width) + 24px);
-    --document-width: min(1056px, 100% - var(--comments-reserve));
+    --document-width: min(var(--document-max-width), 100% - var(--comments-reserve));
     --document-left: max(
       0px,
       min(
@@ -840,18 +850,20 @@ details.document-actions > div button {
         100% - var(--document-width) - var(--comments-reserve)
       )
     );
-    width: var(--document-width);
-    max-width: none;
-    margin-left: var(--document-left);
-    margin-right: 0;
   }
-  .document.with-comments:has(> .comments-expanded) {
+  .app:has(> .document.with-comments > .comments-expanded) {
     --comments-width: min(680px, max(360px, 100% - 600px));
   }
   .document.with-comments > .comments {
     left: calc(var(--document-left) + var(--document-width));
     right: auto;
     width: var(--comments-width);
+  }
+  .document.with-comments > .comments[open]:not(.comments-review) {
+    top: calc(var(--page-header-height) + var(--status-stack-height, 0px) + 16px);
+    bottom: 24px;
+    height: auto;
+    max-height: none;
   }
 }
 .document-meta {
@@ -1401,18 +1413,19 @@ span.unknown-node {
   .header-actions > span {
     display: none;
   }
+  .app {
+    --document-outer-inset: 0px;
+    --article-inset: 1.2rem;
+  }
   .document,
   .document.with-comments {
     --document-bottom-padding: 4rem;
     margin: 0 auto;
-    padding: 0 0 var(--document-bottom-padding);
-    max-width: 960px;
   }
   .document article {
     min-height: calc(100dvh - var(--page-header-height));
     border: 0;
     border-radius: 0;
-    padding: 1rem 1.2rem var(--article-bottom-padding);
     box-shadow: none;
   }
   .document article:has(> .writing-continuation:last-child) {
