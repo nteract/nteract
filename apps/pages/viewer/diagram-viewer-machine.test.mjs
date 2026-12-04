@@ -286,6 +286,29 @@ test("pinching zooms around the midpoint and follows it", () => {
   assert.deepEqual(again.pointers, [{ id: 2, x: 10, y: 10 }]);
 });
 
+test("a repeated press replaces only its own pinch point; lifting either finger preserves the other", () => {
+  for (const id of [1, 2]) {
+    const other = id === 1 ? 2 : 1;
+    const pinch = STATES.pinching;
+    const pressed = step(pinch, { type: "pointerDown", id, x: 200, y: 150 });
+    assert.equal(pressed.view, pinch.view);
+    assert.deepEqual(
+      pressed.pointers,
+      pinch.pointers.map((p) => (p.id === id ? { id, x: 200, y: 150 } : p)),
+    );
+    assert.equal(step(pressed, { type: "pointerMove", id, x: 200, y: 150 }), pressed);
+    assert.equal(step(pressed, { type: "pointerUp", id: 3 }), pressed);
+    assert.equal(step(pressed, { type: "pointerMove", id: 3, x: 0, y: 0 }), pressed);
+
+    const pan = step(pressed, { type: "pointerUp", id: other });
+    assert.deepEqual(pan.pointers, [{ id, x: 200, y: 150 }]);
+    assert.equal(step(pan, { type: "pointerUp", id: other }), pan);
+    const moved = step(pan, { type: "pointerMove", id, x: 190, y: 150 });
+    assert.equal(moved.view.x, pan.view.x - 10);
+    assert.equal(step(moved, { type: "pointerUp", id }).name, "idle");
+  }
+});
+
 test("fit restores the whole diagram after zooming and panning", () => {
   const idle = open();
   const moved = run(idle, { type: "zoom", factor: 3 }, { type: "pan", dx: -200, dy: 0 });

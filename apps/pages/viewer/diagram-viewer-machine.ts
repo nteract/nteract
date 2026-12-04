@@ -44,12 +44,15 @@ export type DiagramFrame = {
   fit: number;
 };
 export type ClosedViewerState = Readonly<{ name: "closed" }>;
+type PointerPair = readonly [DiagramPointer, DiagramPointer];
 export type OpenViewerState = DiagramFrame & {
-  name: "idle" | "panning" | "pinching";
   view: DiagramView;
   fitted: boolean;
-  pointers: DiagramPointer[];
-};
+} & (
+    | { name: "idle"; pointers: readonly [] }
+    | { name: "panning"; pointers: readonly [DiagramPointer] }
+    | { name: "pinching"; pointers: PointerPair }
+  );
 export type DiagramViewerState = ClosedViewerState | OpenViewerState;
 export type DiagramViewerEvent =
   | {
@@ -201,49 +204,57 @@ function withView(
   return { ...state, view, fitted };
 }
 
-function center(pointers: DiagramPointer[]) {
-  const [a, b] = pointers;
+function center([a, b]: PointerPair) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
 }
 
-function pointerDown(state: OpenViewerState, { id, x, y }: DiagramPointer): OpenViewerState {
-  const known = state.pointers.findIndex((pointer) => pointer.id === id);
-  if (known >= 0) {
-    const pointers = state.pointers.map((pointer, index) =>
-      index === known ? { id, x, y } : pointer,
-    );
-    return { ...state, pointers };
-  }
-  if (state.name === "idle") return { ...state, name: "panning", pointers: [{ id, x, y }] };
-  if (state.name === "panning")
-    return { ...state, name: "pinching", pointers: [...state.pointers, { id, x, y }] };
-  return state; // A third finger joins nothing.
-}
+type PointerEvent = Extract<
+  DiagramViewerEvent,
+  { type: "pointerDown" | "pointerMove" | "pointerUp" }
+>;
 
-function pointerMove(state: OpenViewerState, { id, x, y }: DiagramPointer): OpenViewerState {
-  const index = state.pointers.findIndex((pointer) => pointer.id === id);
-  if (index < 0) return state;
-  const previous = state.pointers[index];
-  if (previous.x === x && previous.y === y) return state;
-  const pointers = state.pointers.map((pointer, at) => (at === index ? { id, x, y } : pointer));
+function pointerGesture(state: OpenViewerState, event: PointerEvent): OpenViewerState {
+  const { id } = event;
+  if (state.name === "idle") {
+    if (event.type !== "pointerDown") return state;
+    return { ...state, name: "panning", pointers: [{ id, x: event.x, y: event.y }] };
+  }
   if (state.name === "panning") {
+    const [previous] = state.pointers;
+    if (event.type === "pointerDown") {
+      const point = { id, x: event.x, y: event.y };
+      return previous.id === id
+        ? { ...state, pointers: [point] }
+        : { ...state, name: "pinching", pointers: [previous, point] };
+    }
+    if (previous.id !== id) return state;
+    if (event.type === "pointerUp") return { ...state, name: "idle", pointers: [] };
+    const { x, y } = event;
+    if (previous.x === x && previous.y === y) return state;
     const view = clampView(
       { ...state.view, x: state.view.x + x - previous.x, y: state.view.y + y - previous.y },
       state,
     );
-    return { ...state, pointers, view, fitted: false };
+    return { ...state, pointers: [{ id, x, y }], view, fitted: false };
   }
+
+  const [first, second] = state.pointers;
+  const index = first.id === id ? 0 : second.id === id ? 1 : undefined;
+  if (index === undefined) return state; // A third finger joins nothing.
+  if (event.type === "pointerUp")
+    return { ...state, name: "panning", pointers: [index === 0 ? second : first] };
+
+  const { x, y } = event;
+  const previous = state.pointers[index];
+  if (event.type === "pointerMove" && previous.x === x && previous.y === y) return state;
+  const point = { id, x, y };
+  const pointers: PointerPair = index === 0 ? [point, second] : [first, point];
+  if (event.type === "pointerDown") return { ...state, pointers };
   const before = center(state.pointers);
   const after = center(pointers);
   const factor = before.distance > 0 && after.distance > 0 ? after.distance / before.distance : 1;
   const view = zoomView(state.view, factor, before.x, before.y, state, after.x, after.y);
   return { ...state, pointers, view, fitted: false };
-}
-
-function pointerUp(state: OpenViewerState, { id }: { id: number }): OpenViewerState {
-  const pointers = state.pointers.filter((pointer) => pointer.id !== id);
-  if (pointers.length === state.pointers.length) return state;
-  return { ...state, name: pointers.length ? "panning" : "idle", pointers };
 }
 
 /**
@@ -285,11 +296,9 @@ export function transition(
       return { ...next, view: state.fitted ? fittedView(next) : clampView(state.view, next) };
     }
     case "pointerDown":
-      return pointerDown(state, event);
     case "pointerMove":
-      return pointerMove(state, event);
     case "pointerUp":
-      return pointerUp(state, event);
+      return pointerGesture(state, event);
     case "wheel": {
       const factor = wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey);
       return withView(state, zoomView(state.view, factor, event.x, event.y, state));
