@@ -1468,32 +1468,32 @@ test("image launch shape preserves spaces in standalone cache paths", (t) => {
   assert.ok(result.stdout.includes(`selected parent: ${result.fixtureHome}/.cache/runt cache/launcher\n`));
 });
 
-test("Linux Rust Tests provisions the pinned Ruff before running tests", () => {
-  const job = workflowJobs(workflow("build")).get("linux-rust-tests");
-  const step = workflowStep(job, "Install Ruff for Rust tests");
-  const tools = readFileSync(new URL("../../crates/kernel-launch/src/tools.rs", import.meta.url), "utf8");
-  const version = tools.match(/pub const RUFF_TARGET_VERSION: &str = "([^"]+)";/)?.[1];
-  assert.ok(version, "must find the daemon's Ruff version");
-  assert.ok(step.includes(`version="${version}"`));
-  assert.ok(job.indexOf(workflowStep(job, "Install uv")) < job.indexOf(step));
-  assert.ok(job.indexOf(step) < job.indexOf(workflowStep(job, "Run tests")));
-});
+const buildJobs = parsedWorkflow("build").jobs;
+const linuxRustSteps = buildJobs["linux-rust-tests"].steps;
+const ruffStepName = "Install Ruff for Rust tests";
+const linuxRuff = linuxRustSteps.find(step => step.name === ruffStepName);
 
-test("macOS provisions the same Ruff before running Rust tests", () => {
-  const job = workflowJobs(workflow("build")).get("build");
-  const step = workflowStep(job, "Install Ruff for Rust tests");
-  assert.ok(step.includes("if: runner.os == 'macOS'"));
-  assert.ok(step.includes("run: *install-ruff-for-rust-tests"));
-  assert.ok(job.indexOf(workflowStep(job, "Install uv")) < job.indexOf(step));
-  assert.ok(job.indexOf(step) < job.indexOf(workflowStep(job, "Run tests")));
-});
+for (const [platform, steps] of [["Linux", linuxRustSteps], ["macOS", buildJobs.build.steps]]) {
+  test(`${platform} provisions the pinned Ruff before running Rust tests`, () => {
+    const names = steps.map(step => step.name);
+    const install = steps.find(step => step.name === ruffStepName);
+    assert.ok(install, `missing ${ruffStepName}`);
+    assert.ok(names.includes("Install uv"));
+    assert.ok(names.indexOf("Install uv") < names.indexOf(ruffStepName));
+    assert.ok(names.indexOf(ruffStepName) < names.indexOf("Run tests"));
+    assert.equal(install.shell, "bash");
+    if (platform === "macOS") assert.equal(install.if, "runner.os == 'macOS'");
+    assert.equal(install.run, linuxRuff.run);
+    const tools = readFileSync(new URL("../../crates/kernel-launch/src/tools.rs", import.meta.url), "utf8");
+    const version = tools.match(/pub const RUFF_TARGET_VERSION: &str = "([^"]+)";/)?.[1];
+    assert.ok(version, "must find the daemon's Ruff version");
+    assert.ok(install.run.includes(`version="${version}"`));
+  });
+}
 
 for (const failure of ["install", "version-command", "version-mismatch", null]) {
   test(`Ruff prerequisite ${failure ? `rejects ${failure} failure` : "installs in runner-local directories and publishes PATH"}`, (t) => {
-    const job = workflowJobs(workflow("build")).get("linux-rust-tests");
-    const step = workflowStep(job, "Install Ruff for Rust tests");
-    const script = step.split("        run: &install-ruff-for-rust-tests |\n")[1];
-    assert.ok(script, "must exercise the actual Ruff installation step");
+    const script = linuxRuff.run;
     const fixture = mkdtempSync(join(tmpdir(), "ruff prerequisite "));
     t.after(() => rmSync(fixture, {recursive: true, force: true}));
     const bin = join(fixture, "bin");
