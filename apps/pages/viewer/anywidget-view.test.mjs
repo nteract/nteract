@@ -645,7 +645,7 @@ test("an input failure shows only on a ready frame and never touches a failed on
   assert.equal(root.dataset.inputError, "data/label");
   assert.match(root.querySelector("p").textContent, /earlier data/);
   onState("failed", "The output failed.");
-  const button = root.querySelector("button");
+  const button = root.querySelector(":scope > button");
   assert.equal(button.hidden, false);
   assert.equal(root.dataset.inputError, undefined);
   doc$.next(moveSources(broken, [setSource("label", ids.label2, "2")]));
@@ -741,7 +741,7 @@ test("an input that fails while a view mounts ends the other loads and shows Ret
   });
   await until(() => root.dataset.outputState === "failed", "the failure was not shown");
   assert.match(root.querySelector("p").textContent, /500/);
-  assert.equal(root.querySelector("button").hidden, false);
+  assert.equal(root.querySelector(":scope > button").hidden, false);
   assert.deepEqual(aborted.toSorted(), [entryId, ids["lib-b"]].toSorted());
   assert.equal(calls.mounts.length, 0);
 });
@@ -1000,7 +1000,7 @@ for (const [name, answers] of [
       current: currentRevision,
       answers: queue,
     });
-    const button = root.querySelector("button");
+    const button = root.querySelector(":scope > button");
     await until(() => root.dataset.outputState === "failed", "the view never failed");
     assert.equal(
       root.querySelector("p").textContent,

@@ -33,6 +33,7 @@ import { fetchOutputAsset } from "./output-assets.ts";
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 import { embedDiscussion } from "./embed-discussion.ts";
+import { liveViewMaximize } from "./live-view-maximize.ts";
 import { themeStore } from "./theme.ts";
 
 export type AnywidgetOutput = import("@nteract/output-frame").AnywidgetOutput;
@@ -258,19 +259,14 @@ export function mount(
   const root = container.appendChild(doc.createElement("section"));
   root.className = "pages-anywidget-view";
 
-  let title: HTMLHeadingElement;
-  if (comments) {
-    const header = root.appendChild(doc.createElement("div"));
-    header.className = "pages-chart-header";
-    title = header.appendChild(doc.createElement("h3"));
-    const actions = header.appendChild(doc.createElement("div"));
-    actions.className = "wordgard-diagram-actions";
-    actions.setAttribute("role", "group");
-    actions.setAttribute("aria-label", "View actions");
-    embedDiscussion(actions, "view", comments);
-  } else {
-    title = root.appendChild(doc.createElement("h3"));
-  }
+  const header = root.appendChild(doc.createElement("div"));
+  header.className = "pages-chart-header";
+  const title = header.appendChild(doc.createElement("h3"));
+  const actions = header.appendChild(doc.createElement("div"));
+  actions.className = "wordgard-diagram-actions";
+  actions.setAttribute("role", "group");
+  actions.setAttribute("aria-label", "View actions");
+  if (comments) embedDiscussion(actions, "view", comments);
   const message = root.appendChild(doc.createElement("p"));
   // A pointer selection in the status line belongs to the browser, including Copy.
   message.tabIndex = -1;
@@ -278,6 +274,7 @@ export function mount(
   button.type = "button";
   button.textContent = "Retry interactive view";
   const output = root.appendChild(doc.createElement("div"));
+  const maximize = actions.appendChild(liveViewMaximize(root, output, "Maximize view"));
 
   const plans$: Observable<PlanOutcome> = view$.pipe(
     switchMap((projection) => {
@@ -311,6 +308,7 @@ export function mount(
       switchMap(
         (first) =>
           new Observable(() => {
+            maximize.hidden = true;
             output.replaceChildren();
             title.textContent = first.view?.title ?? "Interactive view";
             button.hidden = true;
@@ -365,6 +363,7 @@ export function mount(
                 switchMap(() => {
                   button.disabled = true;
                   button.hidden = true;
+                  maximize.hidden = true;
                   root.dataset.outputState = "loading";
                   message.textContent = "Loading view libraries…";
                   delete root.dataset.inputError;
@@ -628,6 +627,7 @@ export function mount(
                                   hostContext: readHostContext(root, theme.getSnapshot().resolved),
                                   onState(state, error) {
                                     if (controller.signal.aborted) return;
+                                    maximize.hidden = state !== "ready";
                                     root.dataset.outputState = state;
                                     message.textContent =
                                       error ??

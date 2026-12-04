@@ -8,8 +8,7 @@ import { ESM_MEDIA_TYPE, OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
 import { CHART_MAX_CELLS, CHART_MAX_ROWS, checkChartSpec } from "../shared/chart-spec.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
-import { maximizeButton } from "./diagram-icons.ts";
-import { openImageViewer } from "./diagram-viewer.ts";
+import { liveViewMaximize } from "./live-view-maximize.ts";
 import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
@@ -292,9 +291,9 @@ export function mount(
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Chart actions");
   const comment = comments && embedDiscussion(actions, "chart", comments);
-  const maximize = actions.appendChild(maximizeButton("Maximize chart", doc));
   const frame = figure.appendChild(doc.createElement("div"));
   frame.className = "pages-chart-frame";
+  const maximize = actions.appendChild(liveViewMaximize(figure, frame, "Maximize chart"));
   const canvas = frame.appendChild(doc.createElement("div"));
   canvas.className = "pages-chart-canvas";
   const message = frame.appendChild(doc.createElement("p"));
@@ -305,13 +304,10 @@ export function mount(
   comment?.addEventListener(COMMENT_ACCESS_EVENT, showHeader);
   showHeader();
 
-  let viewer: { close(): void } | null = null;
-
   let outputHandle: OutputHandle | null = null;
 
   let snapshotHost: HTMLDivElement | null = null;
   let mountSeq = 0;
-  let maximizing = false;
   let destroyed = false;
 
   const teardownOutput = () => {
@@ -334,36 +330,8 @@ export function mount(
     showHeader();
   };
 
-  maximize.onclick = async () => {
-    if (!outputHandle || destroyed || maximizing) return;
-    maximizing = true;
-    try {
-      const snap = await outputHandle.snapshot({ scale: 2 });
-      if (!snap || destroyed) return;
-      const img = doc.createElement("img");
-      img.src = pngDataUrl(snap.bytes);
-      img.alt = title || "Chart";
-      try {
-        await img.decode();
-      } catch {
-        return;
-      }
-      if (destroyed) return;
-      viewer = openImageViewer({ image: img, label: title || "Chart", opener: maximize });
-    } catch {
-      // Snapshot failed or frame disposed while maximizing; leave the chart mounted.
-    } finally {
-      maximizing = false;
-    }
-  };
-
   const cleanup = () => {
     destroyed = true;
-    const closing = viewer;
-    viewer = null;
-    try {
-      closing?.close();
-    } catch {}
     teardownOutput();
     figure.remove();
   };

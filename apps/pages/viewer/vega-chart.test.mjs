@@ -618,35 +618,6 @@ test("card mode tears down the output handle and shows error status when snapsho
   emptySnap.destroy();
 });
 
-test("maximize button swallows rejected snapshots and resets state for subsequent clicks", async (t) => {
-  const dom = new JSDOM("<main></main>", { url: "https://pages.example/p/1" });
-  t.after(() => dom.window.close());
-  const container = dom.window.document.querySelector("main");
-  const { calls, mountOutput } = fakeOutput();
-
-  const chart = mount(container, {
-    spec: SPEC,
-    datasets: { Sales_2026: ROWS },
-    title: "Maximize test",
-    frameUrl: "https://outputs.example/frame/v2/",
-    frameRuntime: async () => "runtime",
-    libraryOrigin: "https://pages.example",
-    libraryMap: fakeLibraryMap,
-    mountOutput,
-  });
-  let attempts = 0;
-  calls[0].handle.snapshot = async () => {
-    attempts++;
-    throw Error("disposed mid-snapshot");
-  };
-  calls[0].ready();
-  const btn = container.querySelector(".wordgard-diagram-maximize");
-  await assert.doesNotReject(() => btn.onclick());
-  await assert.doesNotReject(() => btn.onclick());
-  assert.equal(attempts, 2);
-  chart.destroy();
-});
-
 test("vega-frame compiles and renders interactive Vega-Lite with expressionInterpreter and live data updates", async (t) => {
   const dom = new JSDOM("<main></main>", { url: "https://outputs.example/" });
   const prevDoc = globalThis.document;
