@@ -36,6 +36,8 @@ export function downloadVerdict(
     c.exp - c.iat <= DOWNLOAD_TTL_MS
   );
 }
+export const openDownloadCapability = (storage: PagesDurableObjectStorage, token: string) =>
+  openCapability(storage, token, { purpose: PURPOSE, prefix: PREFIX });
 export async function verifyAssetDownload(
   storage: PagesDurableObjectStorage,
   token: string,
@@ -44,7 +46,7 @@ export async function verifyAssetDownload(
   grantActive: (grant: string) => Promise<boolean>,
   now = Date.now(),
 ) {
-  const claims = await openCapability(storage, token, { purpose: PURPOSE, prefix: PREFIX });
+  const claims = await openDownloadCapability(storage, token);
   if (!downloadVerdict(claims, pageId, assetId, now)) throw downloadRefusal();
   const c = claims as DownloadClaims;
   if (c.kind === "oauth" && !(await grantActive(c.grant!))) throw downloadRefusal();
@@ -78,8 +80,11 @@ export async function issueAssetDownload(
     exp,
     ...(identity.namespace !== undefined && { namespace: identity.namespace }),
     ...(kind === "oauth" && { grant: identity.grantId as string }),
-    ...(domain &&
+    ...(typeof identity.namespace === "string" &&
+      domain &&
+      typeof domain.domain === "string" &&
       typeof domain.expiresAt === "number" &&
+      Number.isSafeInteger(domain.expiresAt) &&
       domain.namespace === identity.namespace && {
         domain: domain.domain,
         domain_exp: Math.min(domain.expiresAt, exp),

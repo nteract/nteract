@@ -122,8 +122,10 @@ export async function verifiedCompanyDomains(
       }
       if (email.slice(email.lastIndexOf("@") + 1) === domain)
         leases.push({ domain, namespace, expiresAt: until });
-    } else if (identity.credentialKind === "upload-capability") {
-      // An upload capability carries the lease its issuer held, signed by the
+    } else if (
+      ["upload-capability", "download-capability"].includes(identity.credentialKind ?? "")
+    ) {
+      // An asset capability carries the lease its issuer held, signed by the
       // Page (asset-uploads.ts), and holds it no longer than the issuer did.
       const evidence = identity.domainEvidence;
       if (

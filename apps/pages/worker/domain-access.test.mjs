@@ -1424,3 +1424,79 @@ test("a company domain grant is Page-only: a Project never carries one to its Pa
   });
   assert.equal(pageAccess(removed, domainReader, { now }).canRead, false);
 });
+
+test("signed downloads preserve company reader leases and lose access when withdrawn", async (t) => {
+  const { issueAssetDownload, verifyAssetDownload, downloadIdentity } =
+    await import("./asset-downloads.ts");
+  let clock = now;
+  t.mock.method(Date, "now", () => clock);
+  const storage = new Storage();
+  const asset = "a".repeat(64);
+  const pageId = "company-download";
+  const page = { ...sharedAt("viewer"), pageId };
+  const issuer = await withDomainAccess(
+    {
+      ...employee,
+      credentialKind: "api-key",
+      verifiedEmail: "person@anaconda.com",
+      verifiedEmailUntil: now + 60_000,
+      expiresAt: now + 60_000,
+    },
+    env,
+  );
+  const issued = await issueAssetDownload(
+    storage,
+    pageId,
+    asset,
+    issuer,
+    "https://pages.invalid",
+    now,
+  );
+  const token = new URL(issued.download_url).searchParams.get("download");
+  const claims = await verifyAssetDownload(storage, token, pageId, asset, async () => false, now);
+  const identity = await withDomainAccess(downloadIdentity(claims), env);
+  assert.equal(identity.domainAccess.domain, "anaconda.com");
+  new DocumentPolicy({ metadata: () => page, now: () => clock }).account(identity, false);
+  assert.throws(
+    () =>
+      new DocumentPolicy({
+        metadata: () => ({ ...sharedAt(null), pageId }),
+        now: () => clock,
+      }).account(identity, false),
+    /denied/i,
+  );
+  const removed = await withDomainAccess(downloadIdentity(claims), {
+    ...env,
+    PAGES_COMPANY_VIEW_DOMAINS: "",
+  });
+  assert.equal(removed.domainAccess, undefined);
+  assert.throws(
+    () => new DocumentPolicy({ metadata: () => page, now: () => clock }).account(removed, false),
+    /denied/i,
+  );
+  clock = now + 60_000;
+  assert.equal((await withDomainAccess(downloadIdentity(claims), env)).domainAccess, undefined);
+  for (const bad of [
+    { namespace: undefined, domainAccess: { domain: "anaconda.com", expiresAt: now + 30_000 } },
+    { domainAccess: { namespace: issuer.namespace, domain: "anaconda.com", expiresAt: now + 0.5 } },
+    { domainAccess: { namespace: issuer.namespace, domain: 42, expiresAt: now + 30_000 } },
+  ]) {
+    const result = await issueAssetDownload(
+      storage,
+      pageId,
+      asset,
+      { ...issuer, ...bad },
+      "https://pages.invalid",
+      now,
+    );
+    const verified = await verifyAssetDownload(
+      storage,
+      new URL(result.download_url).searchParams.get("download"),
+      pageId,
+      asset,
+      async () => false,
+      now,
+    );
+    assert.equal(verified.domain, undefined);
+  }
+});

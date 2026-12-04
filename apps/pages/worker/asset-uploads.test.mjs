@@ -1335,7 +1335,9 @@ test("an editor through Project membership issues and uploads with a capability"
   assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
   const refused = await upload(w, grant, { body: webp });
   assert.equal(refused.status, 403, JSON.stringify(refused.body));
-  assert.equal((await worker.fetch(new Request(download.body.download_url), w.env)).status, 403);
+  const deniedDownload = await worker.fetch(new Request(download.body.download_url), w.env);
+  assert.equal(deniedDownload.status, 403);
+  assert.equal((await deniedDownload.json()).code, "access_denied");
 });
 
 test("a Page whose recovery is blocked refuses issue and upload", async (t) => {
@@ -2007,4 +2009,78 @@ test("image opt-in succeeds for an image-free Page and an image-free section", a
   assert.equal(section.isError, false, JSON.stringify(section.body));
   assert.equal(section.content.length, 1);
   assert.equal(section.body.image_manifest, undefined);
+});
+
+test("download capabilities never reach the external bearer verifier or queue when invalid", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  const granted = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    asset_id: stored.body.asset_id,
+    representation: "download",
+  });
+  const url = new URL(granted.body.download_url);
+  const token = url.searchParams.get("download");
+  const providerCalls = globalThis.fetch.mock.callCount();
+  const misplaced = await worker.fetch(
+    new Request(origin + "/api/tools", {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ operation: "list_pages", arguments: {} }),
+    }),
+    w.env,
+  );
+  assert.equal(misplaced.status, 401);
+  assert.equal((await misplaced.json()).code, "download_capability_invalid");
+  assert.equal(globalThis.fetch.mock.callCount(), providerCalls);
+  const page = w.page(pageId);
+  const run = t.mock.method(page, "run");
+  const ready = t.mock.method(page, "documentReady");
+  bucket.calls.length = 0;
+  for (const kind of ["forged", "expired", "wrong-asset"]) {
+    const target = new URL(url);
+    if (kind === "forged") target.searchParams.set("download", token.slice(0, -10) + "AAAAAAAAAA");
+    if (kind === "wrong-asset")
+      target.pathname = target.pathname.replace(stored.body.asset_id, "b".repeat(64));
+    const clock =
+      kind === "expired" &&
+      t.mock.method(Date, "now", () => Date.parse(granted.body.expires_at) + 1);
+    const response = await worker.fetch(new Request(target), w.env);
+    clock && clock.mock.restore();
+    assert.equal(response.status, 401, kind);
+    assert.equal((await response.json()).code, "download_capability_invalid", kind);
+    assert.equal(run.mock.callCount(), 0, kind);
+    assert.equal(ready.mock.callCount(), 0, kind);
+  }
+  const missing = new URL(url);
+  missing.pathname = missing.pathname.replace(pageId, crypto.randomUUID());
+  assert.equal((await worker.fetch(new Request(missing), w.env)).status, 401);
+  assert.deepEqual(bucket.calls, []);
+  assert.equal((await worker.fetch(new Request(url), w.env)).status, 200);
+  assert.equal(run.mock.callCount(), 1);
+  bucket.objects.delete(imageAssetKey(pageId, stored.body.asset_id));
+  const missingAsset = await worker.fetch(new Request(url), w.env);
+  assert.equal(missingAsset.status, 404);
+  assert.equal((await missingAsset.json()).code, "not_found");
+});
+
+test("read_asset decorates Project content and preserves missing-source refusals", async (t) => {
+  const { w } = await setup(t);
+  const project = await w.createProject("Assets");
+  const stored = await upload(w, await issued(w, { project_id: project.project_id }));
+  const read = await w.mcp("reader", "read_asset", {
+    project_id: project.project_id,
+    asset_id: stored.body.asset_id,
+    representation: "inspect",
+  });
+  assert.equal(read.isError, false, JSON.stringify(read));
+  assert.equal(read.body.kind, "project");
+  assert.equal(read.body.project_id, project.project_id);
+  assert.equal(read.body.url, origin + "/project/" + project.project_id);
+  const missing = await w.mcp("reader", "read_asset", {
+    project_id: project.project_id,
+    source_id: "missing",
+  });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.body.code, "source_not_found");
 });

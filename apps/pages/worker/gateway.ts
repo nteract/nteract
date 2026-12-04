@@ -500,7 +500,13 @@ async function invoke(
           if (!download.ok) return bufferedResponse(download, signal);
           Object.assign(resolved, await readResponseJson(download, signal));
         }
-        return privateImageResponse(json({ ...result, ...resolved }));
+        return privateImageResponse(
+          json({
+            ...result,
+            ...resolved,
+            ...(projectId && { kind: "project", project_id: projectId }),
+          }),
+        );
       }
       if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {
         if (Object.keys(args).some((key) => !["page_id", "file", "source"].includes(key)))
@@ -1371,7 +1377,9 @@ const gateway = {
         // or read as an OAuth token, and no other route accepts its scheme.
         if (url.searchParams.has("download")) {
           if (container !== "pages" || !assetId || !["GET", "HEAD"].includes(request.method))
-            return privateImageResponse(errorResponse(downloadRefusal(), "image-assets"));
+            return await withRefusalCode(
+              privateImageResponse(errorResponse(downloadRefusal(), "image-assets")),
+            );
           const token = url.searchParams.get("download") ?? "";
           const download = privateImageResponse(
             await handleImageAssets(request, env, {
@@ -1395,7 +1403,7 @@ const gateway = {
           if (download.ok)
             download.headers.set("Content-Disposition", `attachment; filename="${assetId}"`);
           download.headers.set("Referrer-Policy", "no-referrer");
-          return download;
+          return await withRefusalCode(download);
         }
         const capability = uploadCapabilityToken(request);
         if (capability !== undefined) {

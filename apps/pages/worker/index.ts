@@ -105,6 +105,9 @@ import { assetReadArguments } from "./asset-reads.ts";
 import {
   DOWNLOAD_AUTHORIZE_PATH,
   verifyAssetDownload,
+  openDownloadCapability,
+  downloadVerdict,
+  downloadRefusal,
   downloadIdentity,
   issueAssetDownload,
 } from "./asset-downloads.ts";
@@ -7647,10 +7650,12 @@ export class Page {
       const running = this.run(request).then(finishPageRequest);
       return settle(running);
     }
-    // An upload capability is the one credential the gateway doesn't check
-    // first (asset-uploads.ts), so it is screened before it may queue.
+    // Asset capabilities bypass gateway authentication. Screen their MAC,
+    // scope and expiry before they may queue or boot documents.
     const capability = hostUploadCapability(request);
     if (capability !== undefined) return settle(this.screenUpload(request, capability));
+    if (new URL(request.url).pathname === DOWNLOAD_AUTHORIZE_PATH)
+      return settle(this.screenDownload(request));
     return this.enqueue(request);
   }
 
@@ -7666,6 +7671,30 @@ export class Page {
     holdUntilSettled(this.ctx, answer);
     const secrets = prepareQueuedPagesSecrets(this.env);
     return answer;
+  }
+
+  /** Reject invalid read capabilities before queuing or booting documents.
+   * The admitted request repeats verification and checks live grants and ACLs. */
+  async screenDownload(request: Request) {
+    try {
+      await this.ready;
+      const claims = await openDownloadCapability(
+        this.ctx.storage,
+        request.headers.get("x-pages-download") ?? "",
+      );
+      if (
+        !downloadVerdict(
+          claims,
+          this.metadata?.pageId,
+          request.headers.get("x-pages-download-asset"),
+          Date.now(),
+        )
+      )
+        throw downloadRefusal();
+    } catch (error) {
+      return errorResponse(error, "page");
+    }
+    return this.enqueue(request);
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
