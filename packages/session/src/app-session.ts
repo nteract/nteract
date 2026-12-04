@@ -31,6 +31,16 @@ export function issuerProfilePicture(
     : null;
 }
 
+/** An optional public HTTPS profile image URL without embedded credentials. */
+export function httpsProfilePicture(value: unknown): string | null {
+  if (typeof value !== "string" || !value || value.length > 2048 || !URL.canParse(value))
+    return null;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password && url.href.length <= 2048
+    ? url.href
+    : null;
+}
+
 export interface AppSessionEnvironment extends ServerSessionEnvironment {
   NOTEBOOK_CLOUD_APP_SESSION_SECRET?: string;
 }
@@ -190,9 +200,18 @@ export async function createServerAppSession(
   {
     retainAccountEmail = false,
     pictureOrigin,
-  }: { retainAccountEmail?: boolean; pictureOrigin?: string | null } = {},
+    allowHttpsPicture = false,
+  }: {
+    retainAccountEmail?: boolean;
+    pictureOrigin?: string | null;
+    allowHttpsPicture?: boolean;
+  } = {},
 ): Promise<CloudAppSession> {
-  const avatarUrl = issuerProfilePicture(pictureOrigin, identity.metadata.avatarUrl);
+  const avatarUrl = pictureOrigin
+    ? issuerProfilePicture(pictureOrigin, identity.metadata.avatarUrl)
+    : allowHttpsPicture
+      ? httpsProfilePicture(identity.metadata.avatarUrl)
+      : null;
   const proof = await verifiedEmailProof(env, identity, nowSeconds);
   return {
     provider: "oidc",

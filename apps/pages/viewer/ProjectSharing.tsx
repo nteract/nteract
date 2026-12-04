@@ -1,5 +1,5 @@
 import { exceptionMessage } from "./error-message.ts";
-import { useEffect, useEffectEvent, useId, useReducer, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useId, useReducer, useRef, useState } from "react";
 import { defer } from "rxjs";
 import { Share2 } from "lucide-react";
 import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
@@ -13,6 +13,7 @@ import {
 } from "./sharing-projection.ts";
 import { LinkAccess } from "./LinkAccess.tsx";
 import { MemberPicker } from "./MemberPicker.tsx";
+import { ViewerProfile } from "./ProfilePicture.tsx";
 import "./sharing-panel.css";
 
 export type SharingAccessRow = import("@nteract/sharing-panel").SharingAccessRow;
@@ -24,6 +25,7 @@ export type ProjectAccessMember = {
   role: string;
   displayName?: string | null;
   email?: string | null;
+  imageUrl?: string | null;
 };
 export type ProjectAccessInvite = {
   id: string;
@@ -33,6 +35,7 @@ export type ProjectAccessInvite = {
 };
 export type ProjectAccessValue = {
   revision: number;
+  owner?: { principal?: string; imageUrl?: string | null };
   members?: Record<string, ProjectAccessMember>;
   invites?: readonly ProjectAccessInvite[];
   memberSearch?: boolean;
@@ -74,7 +77,12 @@ export type ProjectSharingProject = {
   role: string;
 };
 export type ProjectSharingSession = {
-  identity?: { principal?: string; displayName?: string | null; email?: string | null } | null;
+  identity?: {
+    principal?: string;
+    displayName?: string | null;
+    email?: string | null;
+    picture?: string | null;
+  } | null;
   authRequired?: boolean;
 };
 export type ProjectSharingTool = (
@@ -179,6 +187,7 @@ export function projectAccessRows(
     row({
       id: "owner",
       kind: "acl",
+      imageUrl: value.owner?.imageUrl ?? identity?.picture ?? null,
       label: identity?.displayName || "You",
       detail: identity?.email || "",
       badge: "Owner",
@@ -189,6 +198,7 @@ export function projectAccessRows(
       row({
         id: principal,
         kind: "acl",
+        imageUrl: member.imageUrl ?? null,
         principal,
         ...directMemberLabel(principal, member, { duplicateNames }),
         badge: ROLE_MAP[member.role],
@@ -367,6 +377,14 @@ export function ProjectSharing({
     stateMessage ||
     (state.name === "saving" ? "Updating Project access…" : "");
   const organizations = state.value?.organizationOptions ?? [];
+  const viewer = useContext(ViewerProfile);
+  const ownerIdentity =
+    session?.identity || viewer?.picture
+      ? {
+          ...session?.identity,
+          picture: session?.identity?.picture ?? viewer?.picture ?? null,
+        }
+      : session?.identity;
   return (
     <div className="page-sharing" ref={root}>
       {trigger && (
@@ -416,7 +434,7 @@ export function ProjectSharing({
                   : "Members are visible to the Project owner."
             }
             accessProjection={{
-              accessRows: owner ? projectAccessRows(state.value, session?.identity) : [],
+              accessRows: owner ? projectAccessRows(state.value, ownerIdentity) : [],
               accessSummary: null,
               accessRequestRows: [],
               accessRequestSummary: null,

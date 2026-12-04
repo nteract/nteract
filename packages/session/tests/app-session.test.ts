@@ -442,6 +442,33 @@ describe("server account picture", () => {
     identity.metadata.avatarUrl = "http://auth.example/p";
     assert.equal((await create("http://auth.example")).avatarUrl, undefined);
   });
+
+  it("accepts credential-free HTTPS pictures from any origin when allowHttpsPicture is enabled", async () => {
+    const env = { NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET };
+    const identity = oidcIdentity();
+    const create = (options?: { pictureOrigin?: string | null; allowHttpsPicture?: boolean }) =>
+      createServerAppSession(env, identity, "session-a", 2000, 1000, options);
+    identity.metadata.avatarUrl = "https://lh3.googleusercontent.com/a/avatar";
+    assert.equal((await create({ allowHttpsPicture: false })).avatarUrl, undefined);
+    assert.equal(
+      (await create({ allowHttpsPicture: true })).avatarUrl,
+      "https://lh3.googleusercontent.com/a/avatar",
+    );
+    // pictureOrigin takes precedence over allowHttpsPicture when configured.
+    assert.equal(
+      (await create({ pictureOrigin: "https://auth.example", allowHttpsPicture: true })).avatarUrl,
+      undefined,
+    );
+    for (const invalid of [
+      "http://lh3.googleusercontent.com/a/avatar",
+      "https://user:pass@lh3.googleusercontent.com/a/avatar",
+      "javascript:alert(1)",
+      "https://avatars.example/" + "a".repeat(2040),
+    ]) {
+      identity.metadata.avatarUrl = invalid;
+      assert.equal((await create({ allowHttpsPicture: true })).avatarUrl, undefined);
+    }
+  });
 });
 
 describe("server account email", () => {

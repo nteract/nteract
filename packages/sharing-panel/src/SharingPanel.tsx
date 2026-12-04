@@ -18,6 +18,7 @@ export interface SharingAccessRow {
   id: string;
   kind: "acl" | "invite" | "access_request";
   icon?: "person" | "public" | "runtime";
+  imageUrl?: string | null;
   label: string;
   /** Identifies the account when several rows have the same visible name. */
   actionLabel?: string;
@@ -579,7 +580,20 @@ function SharingStateLabel({
   );
 }
 
+function validSharingImageUrl(value: string | null | undefined): string | null {
+  if (typeof value !== "string" || !value || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && url.href.length <= 2048
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function SharingRowIcon({ row }: { row: SharingAccessRow }) {
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   if (row.kind === "invite") {
     return <Mail className="text-muted-foreground" />;
   }
@@ -591,6 +605,24 @@ function SharingRowIcon({ row }: { row: SharingAccessRow }) {
   }
   if (row.icon === "public") {
     return <Globe2 className="text-emerald-700 dark:text-emerald-300" />;
+  }
+  const imageUrl = validSharingImageUrl(row.imageUrl);
+  if (imageUrl && brokenUrl !== imageUrl) {
+    return (
+      <img
+        data-sharing-avatar=""
+        src={imageUrl}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
+        width={16}
+        height={16}
+        className="size-4 shrink-0 rounded-full object-cover"
+        onError={() => setBrokenUrl(imageUrl)}
+      />
+    );
   }
   return <UserRound className="text-muted-foreground" />;
 }

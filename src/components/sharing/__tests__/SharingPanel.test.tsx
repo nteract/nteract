@@ -252,3 +252,80 @@ describe("concealEmail", () => {
     expect(within(row).getByText("k•••@example.com")).toBeTruthy();
   });
 });
+
+describe("SharingPanel avatars", () => {
+  it("renders a circular avatar image for person ACL rows and falls back to the person icon on error or invalid URL", () => {
+    const baseProps = props();
+    const withAvatars = (imageUrl: string | null) => ({
+      ...baseProps,
+      accessProjection: {
+        ...baseProps.accessProjection,
+        accessRows: [
+          {
+            id: "acl:jesse",
+            kind: "acl" as const,
+            imageUrl,
+            label: "Jesse Doe",
+            detail: "",
+            title: "Jesse Doe",
+            badge: "Can edit",
+            stateLabel: null,
+            stateTone: null,
+            removable: false,
+          },
+          {
+            id: "acl:public",
+            kind: "acl" as const,
+            icon: "public" as const,
+            imageUrl: "https://avatars.example/ignored.png",
+            label: "Anyone with the link",
+            detail: "",
+            title: "Public",
+            badge: "Can view",
+            stateLabel: null,
+            stateTone: null,
+            removable: false,
+          },
+          {
+            id: "invite:1",
+            kind: "invite" as const,
+            imageUrl: "https://avatars.example/ignored.png",
+            label: "pending@example.com",
+            detail: "",
+            title: "pending@example.com",
+            badge: "Can view",
+            stateLabel: "Pending",
+            stateTone: "pending" as const,
+            removable: false,
+          },
+        ],
+      },
+    });
+
+    const { container, rerender } = render(
+      <SharingPanel {...withAvatars("https://avatars.example/jesse-1.png")} />,
+    );
+    const images = container.querySelectorAll("img[data-sharing-avatar]");
+    expect(images).toHaveLength(1);
+    const img = images[0] as HTMLImageElement;
+    expect(img.src).toBe("https://avatars.example/jesse-1.png");
+    expect(img.getAttribute("alt")).toBe("");
+    expect(img.getAttribute("aria-hidden")).toBe("true");
+    expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+
+    // On image error, falls back to the person icon SVG.
+    fireEvent.error(img);
+    expect(container.querySelectorAll("img[data-sharing-avatar]")).toHaveLength(0);
+    const jesseRow = screen.getByText("Jesse Doe").closest("li")!;
+    expect(jesseRow.querySelector("svg")).toBeTruthy();
+
+    // Changing imageUrl resets the error state and tries the new URL.
+    rerender(<SharingPanel {...withAvatars("https://avatars.example/jesse-2.png")} />);
+    const retried = container.querySelector("img[data-sharing-avatar]") as HTMLImageElement | null;
+    expect(retried?.src).toBe("https://avatars.example/jesse-2.png");
+
+    // Non-HTTPS URLs are rejected and render the fallback icon instead.
+    rerender(<SharingPanel {...withAvatars("http://avatars.example/insecure.png")} />);
+    expect(container.querySelectorAll("img[data-sharing-avatar]")).toHaveLength(0);
+  });
+});

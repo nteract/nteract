@@ -35,6 +35,7 @@ import {
   organizationDirectory,
   organizationProof,
 } from "./organization-memberships.ts";
+import { recordProfilePicture } from "./profile-pictures.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesIdentity = import("../types/pages.d.ts").PagesIdentity;
@@ -240,8 +241,16 @@ export async function resolveOrganizationMember(
       "That person isn't a member of this organization now",
       MEMBER_NOT_FOUND,
     );
+  const principal = directory.memberPrincipal(answer.member.id);
+  if (directory.provider === "kilo") {
+    await recordProfilePicture(
+      env.DB as import("../types/pages.d.ts").PagesD1Database | undefined,
+      principal,
+      answer.member.imageUrl ?? null,
+    );
+  }
   return {
-    principal: directory.memberPrincipal(answer.member.id),
+    principal,
     displayName: answer.member.name,
   };
 }

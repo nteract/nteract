@@ -35,12 +35,14 @@
  * through them. */
 import { inviteEmail } from "./invite-email.ts";
 import { BodyTooLargeError, readBoundedBytes } from "./http-safety.ts";
+import { validProfilePictureUrl } from "./profile-pictures.ts";
 
 export type KiloFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 export type KiloOrganization = { id: string; name: string };
 export type KiloExchangeAccount = {
   id: string;
   name: string | null;
+  imageUrl?: string | null;
   verifiedEmail?: string;
   organizations: KiloOrganization[];
   memberSearchProof?: string;
@@ -470,6 +472,8 @@ async function exchange(
   // Optional: a value that isn't a usable invitation address reads as no
   // address, never as a malformed answer.
   const verifiedEmail = inviteEmail(user?.verified_email);
+  const validImageUrl = validProfilePictureUrl(user?.image_url);
+  const imageUrl = validImageUrl ?? (user?.image_url === null ? null : undefined);
   const proof = answer?.member_search_proof;
   const memberSearchProof =
     typeof proof === "string" && proof && proof.length <= MAX_PROOF_LENGTH && !/\s/.test(proof)
@@ -478,6 +482,7 @@ async function exchange(
   return {
     id,
     name: name || null,
+    ...(imageUrl !== undefined && { imageUrl }),
     ...(verifiedEmail && { verifiedEmail }),
     organizations: kiloOrganizations(answer?.organizations),
     ...(memberSearchProof && { memberSearchProof }),
