@@ -66,6 +66,7 @@ const bundle = await build({
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  loader: { ".css": "empty" },
   plugins: [
     {
       name: "test-component",
