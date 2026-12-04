@@ -551,11 +551,13 @@ try {
   {
     await chartOf(embed(reader, "follows")).locator(".pages-chart-title").click();
     await expect(reader.getByRole("toolbar", { name: "Chart actions" })).toBeHidden();
+    await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
     await embed(reader, "follows")
       .getByRole("button", { name: "Comment on chart", exact: true })
       .click();
     const composer = reader.locator("#comment-popover");
     await expect(composer).toBeVisible();
+    await expect(composer.getByRole("textbox")).toBeFocused();
     await expect(composer).toHaveAttribute("data-placement", "below");
     await expect
       .poll(async () => {
@@ -617,6 +619,7 @@ try {
       "follows",
     );
     await expect(countedComment()).toHaveText("1");
+    await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
     await countedComment().click();
     await expect(reader.locator(".comments[open]")).toContainText(
       "Could we emphasize the measured points?",

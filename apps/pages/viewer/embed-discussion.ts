@@ -33,6 +33,21 @@ export function embedDiscussion(
   add.setAttribute(`data-${kind}-comment`, "");
 
   group.addEventListener("pointerdown", (event) => event.preventDefault());
+  // The composer and thread panel belong to the Page. Restore the inline
+  // anchor before either action positions its UI and transfers focus.
+  group.addEventListener(
+    "click",
+    () => {
+      const expanded = group.closest<HTMLElement>(
+        ".pages-chart[popover], .pages-anywidget-view[popover]",
+      );
+      if (expanded) {
+        expanded.hidePopover();
+        expanded.removeAttribute("popover");
+      }
+    },
+    { capture: true },
+  );
   count.addEventListener("click", () => {
     if (comments.allowed()) comments.show?.(target);
   });
