@@ -17,6 +17,7 @@
 // actions alike; an action with `disabled` stays focusable and does nothing.
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export type MenuChoice<T extends string | null> = {
   value: T;
@@ -145,10 +146,12 @@ export function ChoiceMenu<T extends string | null>({
   }
   return (
     <div className="library-menu-root" ref={root}>
-      <button
+      <Button
         ref={button}
         type="button"
-        className="subtle-button library-menu-button"
+        variant="outline"
+        size="sm"
+        className="library-menu-button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -162,7 +165,7 @@ export function ChoiceMenu<T extends string | null>({
         {Icon && <Icon size={16} aria-hidden="true" />}
         <span className="library-menu-value">{current.short ?? current.label}</span>
         <ChevronDown className="library-menu-chevron" size={14} aria-hidden="true" />
-      </button>
+      </Button>
       {unavailable && (
         <span id={reasonId} className="sr-only">
           {unavailable}

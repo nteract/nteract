@@ -145,8 +145,9 @@ export function PagePicker({
           // The current Page is in a Project: New Page can land there or in
           // Your items.
           <div className="picker-create-choices" role="group" aria-label="New Page">
-            <button
-              className="primary picker-create"
+            <Button
+              type="button"
+              className="picker-create"
               disabled={creating}
               title={`New Page in ${createProject.title || "Project"}`}
               onClick={() => onCreateInProject(createProject.project_id)}
@@ -154,17 +155,23 @@ export function PagePicker({
               <Plus size={18} aria-hidden="true" />
               <span className="picker-create-label">New Page</span>{" "}
               <span className="picker-create-where">{`In ${createProject.title || "Project"}`}</span>
-            </button>
-            <button className="subtle-button picker-create" disabled={creating} onClick={onCreate}>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="picker-create"
+              disabled={creating}
+              onClick={onCreate}
+            >
               <Plus size={18} aria-hidden="true" />
               <span className="picker-create-label">New Page</span>{" "}
               <span className="picker-create-where">In Your items</span>
-            </button>
+            </Button>
           </div>
         ) : (
-          <button className="primary picker-create" disabled={creating} onClick={onCreate}>
+          <Button type="button" className="picker-create" disabled={creating} onClick={onCreate}>
             <Plus size={18} aria-hidden="true" /> New Page
-          </button>
+          </Button>
         )}
         {error && (
           <p className="error picker-error" role="alert">
@@ -241,15 +248,17 @@ export function PagePicker({
           </nav>
         )}
         {onTrash && (
-          <button
-            className="subtle-button picker-trash"
+          <Button
+            type="button"
+            variant="ghost"
+            className="picker-trash"
             onClick={() => {
               onClose();
               onTrash();
             }}
           >
             <Trash2 size={16} aria-hidden="true" /> Trash
-          </button>
+          </Button>
         )}
       </div>
     </dialog>
