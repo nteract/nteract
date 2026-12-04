@@ -28,6 +28,20 @@ test("lazyStyleModule injects before/after app.css idempotently", () => {
   assert.equal(headChildren[2].getAttribute("data-pages-style"), "formatting-toolbar.css");
   assert.equal(headChildren[2].textContent, ".rich-toolbar{gap:4px}");
   dom.window.close();
+
+  // Without an app.css link, `before` prepends (staying ahead of theme/other
+  // stylesheets) and `after` appends.
+  const noApp = new JSDOM(
+    '<!doctype html><html><head><link rel="stylesheet" href="/deployment-theme.css"></head><body></body></html>',
+  );
+  const runNoApp = (code) => new Function("document", code)(noApp.window.document);
+  runNoApp(lazyStyleModule("comments.css", ".c{}", "before"));
+  runNoApp(lazyStyleModule("starter-cards.css", ".s{}", "after"));
+  const kids = [...noApp.window.document.head.children];
+  assert.equal(kids[0].getAttribute("data-pages-style"), "comments.css");
+  assert.equal(kids[1].getAttribute("href"), "/deployment-theme.css");
+  assert.equal(kids[2].getAttribute("data-pages-style"), "starter-cards.css");
+  noApp.window.close();
 });
 
 test("browserLazyStylesPlugin turns lazy CSS imports into self-injecting JS without emitting chunk CSS", async (t) => {

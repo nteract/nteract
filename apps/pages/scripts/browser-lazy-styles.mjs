@@ -6,10 +6,11 @@ import path from "node:path";
  * Lazy viewer stylesheets injected on demand by the chunk that imports them
  * rather than bundled into render-blocking `app.css`.
  *
- * `before` sheets insert their `<style>` ahead of `<link href="/app-...">` so
- * `style.css` overrides keep the exact cascade order they had when imported
- * ahead of `style.css` in `main.tsx`. `after` sheets insert right after
- * `app.css` so they win over `style.css` just as before.
+ * `before` sheets insert their `<style>` ahead of the entire `app.css` bundle
+ * (ahead of both `wordgard.css` and `style.css`), so they should avoid
+ * equal-specificity collisions with `wordgard.css` and let `style.css`
+ * overrides win. `after` sheets insert immediately after `app.css` (before
+ * `/deployment-theme.css`) so they win over `style.css` just as before.
  */
 export const LAZY_STYLES = Object.freeze({
   "comments.css": "before",
@@ -41,9 +42,9 @@ export function lazyStyleModule(name, css, position) {
     `  const el = document.createElement("style");`,
     `  el.setAttribute("data-pages-style", ${JSON.stringify(name)});`,
     `  el.textContent = ${JSON.stringify(css)};`,
-    `  const appLink = document.querySelector('link[rel="stylesheet"][href^="/app"]');`,
+    `  const appLink = document.querySelector('link[rel="stylesheet"][href^="/app-"], link[rel="stylesheet"][href="/app.css"]');`,
     position === "before"
-      ? `  if (appLink) appLink.before(el); else document.head.append(el);`
+      ? `  if (appLink) appLink.before(el); else document.head.prepend(el);`
       : `  if (appLink) appLink.after(el); else document.head.append(el);`,
     `}`,
   ].join("\n");
