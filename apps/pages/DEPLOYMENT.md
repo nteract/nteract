@@ -1903,9 +1903,9 @@ table after that Markdown. Changes apply to future copies.
 One Pages build serves every deployment. To customize a deployment’s colors,
 corner radius, elevation shadows (`--shadow-sm`, `--shadow-popover`,
 `--shadow-modal`, `--shadow-sheet`), or font stacks (`--output-ui-font`,
-`--output-mono-font`, `--font-serif`) without forking components, set the
-Wrangler variable `PAGES_THEME_TOKENS` to a JSON object of allowlisted semantic
-custom properties from `src/styles/notebook-tokens.css` and
+`--output-mono-font`, `--output-document-font`) without forking components, set
+the Wrangler variable `PAGES_THEME_TOKENS` to a JSON object of allowlisted
+semantic custom properties from `src/styles/notebook-tokens.css` and
 `apps/pages/viewer/style.css` (either flat for `:root`, or split into `light`
 and `dark` maps):
 

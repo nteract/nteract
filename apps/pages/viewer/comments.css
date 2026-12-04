@@ -74,9 +74,6 @@
 .comments form > button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 85%, var(--background));
 }
-.comment-composer {
-  padding-bottom: 1rem;
-}
 .comment-form-actions {
   display: flex;
   align-items: center;

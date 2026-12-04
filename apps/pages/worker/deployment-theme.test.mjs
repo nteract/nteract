@@ -18,11 +18,13 @@ test("compileDeploymentThemeCss emits flat and light/dark allowlisted overrides"
       JSON.stringify({
         "--primary": "#1a56db",
         "--radius": "0.5rem",
-        "--font-serif": '"Newsreader", Georgia, serif',
+        "--output-document-font": '"Newsreader", Georgia, serif',
         "--shadow-popover": "0 8px 24px rgb(0 0 0 / 16%)",
+        "--warning": "#b45309",
+        "--success": "#15803d",
       }),
     ),
-    ':root{--primary:#1a56db;--radius:0.5rem;--font-serif:"Newsreader", Georgia, serif;--shadow-popover:0 8px 24px rgb(0 0 0 / 16%)}',
+    ':root{--primary:#1a56db;--radius:0.5rem;--output-document-font:"Newsreader", Georgia, serif;--shadow-popover:0 8px 24px rgb(0 0 0 / 16%);--warning:#b45309;--success:#15803d}',
   );
 
   assert.equal(
@@ -47,6 +49,9 @@ test("compileDeploymentThemeCss rejects unknown tokens and CSS injection payload
       "--surface": "#fff",
       "--primary": "#111; } body { display: none",
       "--background": "url(https://evil.example/a.png)",
+      "--card": "-webkit-image-set(url(x.png) 1x)",
+      "--popover": "rgb(0 0 0 / 12%) /* break */",
+      "--foreground": "\\75rl(x)",
       "--accent": "expression(alert(1))",
       "--border": "#ccc /* comment */",
       "--ring": "#333\ncolor:red",

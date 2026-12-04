@@ -42,7 +42,7 @@ export const ALLOWED_THEME_TOKENS: ReadonlySet<string> = new Set([
   "--success",
   "--output-ui-font",
   "--output-mono-font",
-  "--font-serif",
+  "--output-document-font",
   "--chart-1",
   "--chart-2",
   "--chart-3",
