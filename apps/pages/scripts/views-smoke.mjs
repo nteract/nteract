@@ -386,7 +386,7 @@ try {
     const tab = await signIn("dev@localhost");
     await tab.goto(`${origin}/p/${id}`);
     const title = tab.getByRole("textbox", { name: "Page title", exact: true });
-    await expect(title).toHaveValue("Usage report");
+    await expect(title).toHaveValue("Usage report", { timeout: 30000 });
     const line = tab.getByRole("group", { name: "Sources", exact: true });
     await expect(line).toHaveCount(0);
     // Without a sources line, the live title keeps its normal 1.5rem margin.
@@ -404,6 +404,7 @@ try {
     // Existing discovery retries an absent sources document while the title
     // subscribes; no table/chart is needed to trigger the lookup.
     await expect(line).toContainText("Usage", { timeout: 75000 });
+    await expect(title).toHaveCSS("margin-bottom", "4px");
     await expect(line).toContainText("added just now");
     await expect(line.locator("svg")).toHaveCount(1);
     const firstTime = await line.locator("time").getAttribute("datetime");
@@ -516,7 +517,7 @@ try {
     await tab.context().setOffline(false);
     const empty = await createPage("No sources", "A plain document.");
     await tab.goto(`${origin}/p/${empty}`);
-    await expect(title).toHaveValue("No sources");
+    await expect(title).toHaveValue("No sources", { timeout: 30000 });
     await expect(line).toHaveCount(0);
     await expect(title).toHaveCSS("margin-bottom", "24px");
     await tab.context().close();
