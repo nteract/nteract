@@ -155,6 +155,22 @@ test("an append stays out of a block a later operation inserts after", () => {
   assert.equal(all(after), "First\n\n> Quote\n\nAfter the block\n\nAppended");
 });
 
+test("a block stays reserved until its last whole-block edit in a batch", () => {
+  const doc = page("Alpha");
+  const id = blockAddress(doc, KEY);
+  const { doc: after } = edit(doc, [
+    { op: "replace_match", node_id: id, match_text: "Alpha", replacement: "Beta" },
+    { op: "insert_markdown", after_node_id: null, markdown: "Before" },
+    { op: "replace_match", node_id: id, match_text: "Beta", replacement: "Gamma" },
+    { op: "insert_markdown", markdown: "After" },
+  ]);
+  const keys = orderedBlockIds(after);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1], KEY);
+  assert.equal(blockMarkdown(after.blocks[keys[0]], PAGE), "Before");
+  assert.equal(blockMarkdown(after.blocks[KEY], PAGE), "Gamma\n\nAfter");
+});
+
 test("an agent's first append and a person's first keystrokes in a blank Page both survive", () => {
   const doc = page("");
   const person = A.change(A.clone(doc, { actor: "0e".repeat(16) }), (draft) => {
