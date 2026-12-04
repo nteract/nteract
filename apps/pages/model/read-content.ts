@@ -28,6 +28,8 @@ import type { PageDoc } from "../types/pages.d.ts";
 type ReadArgs = {
   include_content?: boolean;
   include_images?: boolean;
+  max_images?: number;
+  max_image_bytes?: number;
   section?: string;
   section_occurrence?: number;
   search?: string[];
@@ -97,6 +99,17 @@ function validateSelectors(input: unknown): asserts input is ReadArgs {
     invalid(
       "An outline-only read contains image references. Omit include_content:false to request image content.",
     );
+  for (const [key, ceiling] of [
+    ["max_images", 4],
+    ["max_image_bytes", 5 * 1024 * 1024],
+  ] as const) {
+    const value = args[key];
+    if (
+      value !== undefined &&
+      (!Number.isInteger(value) || (value as number) < 0 || (value as number) > ceiling)
+    )
+      invalid(key + " must be an integer from 0 to " + ceiling);
+  }
   if (args.section !== undefined && args.search !== undefined)
     invalid("Use only one of section or search");
   if (
@@ -695,24 +708,82 @@ function visitSelection(
   }
 }
 
-function selectedImageAssets(
+export type ImageManifestAsset = {
+  asset_id: string;
+  occurrences: {
+    node_id: string | null;
+    parent_node_id: string | null;
+    block_id: string;
+    occurrence_index: number;
+  }[];
+  occurrence_count: number;
+  status: "available" | "included" | "omitted";
+  reason?: string;
+  content_index?: number;
+  mime_type?: string;
+  size_bytes?: number;
+  followup: {
+    tool: "read_asset";
+    arguments: { page_id: string; asset_id: string; representation: "preview" };
+  };
+};
+export type ImageManifest = {
+  assets: ImageManifestAsset[];
+  total_assets: number;
+  truncated: boolean;
+  hint: string;
+};
+
+function selectedImageManifest(
   entries: NodeEntry[],
   named: NamedAddresses | null,
   pageId: string | undefined,
-) {
-  const ids = new Set<string>();
-  const visit = (node: Node) => {
-    if (readKind(node) === "image") {
+): ImageManifest {
+  const assets = new Map<string, ImageManifestAsset>();
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    let occurrence = 0;
+    visitSelection([entry], named, (node) => {
+      if (readKind(node) !== "image") return;
+      const index = occurrence++;
       const asset = parseAssetPath((node.tag.param as Record<string, unknown>).src);
-      if (asset && asset.pageId === pageId) ids.add(asset.assetId);
-      if (ids.size > 4)
-        invalid(
-          "Select a smaller passage or use read_page_image for individual images (up to four per read).",
-        );
-    }
+      if (!asset || asset.pageId !== pageId) return;
+      seen.add(asset.assetId);
+      let item = assets.get(asset.assetId);
+      if (!item && assets.size < 32) {
+        item = {
+          asset_id: asset.assetId,
+          occurrences: [],
+          occurrence_count: 0,
+          status: "available",
+          followup: {
+            tool: "read_asset",
+            arguments: {
+              page_id: asset.pageId,
+              asset_id: asset.assetId,
+              representation: "preview",
+            },
+          },
+        };
+        assets.set(asset.assetId, item);
+      }
+      if (!item) return;
+      item.occurrence_count++;
+      if (item.occurrences.length < 16)
+        item.occurrences.push({
+          node_id: entry.imageIds.get(node) ?? null,
+          parent_node_id: entry.nodeId,
+          block_id: entry.blockId,
+          occurrence_index: index,
+        });
+    });
+  }
+  return {
+    assets: [...assets.values()],
+    total_assets: seen.size,
+    truncated: seen.size > assets.size,
+    hint: "Use include_images:true for native image content, or read_asset for an individual asset. Narrow with node_ids or section for images beyond this manifest.",
   };
-  visitSelection(entries, named, visit);
-  return [...ids];
 }
 
 /** Pure projection of one captured Automerge document. The caller binds the
@@ -757,11 +828,13 @@ export function projectReadContent(
     visitSelection(chosen.nodes, named, (node) => {
       if (readKind(node) === "footnote-ref") notes.add(String(node.tag.param));
     });
+  const imageManifest = selectedImageManifest(chosen.nodes, named, doc.page_id);
   return {
     blocks,
+    ...(imageManifest.total_assets ? { image_manifest: imageManifest } : {}),
     ...(notes.size ? { footnotes: footnoteDefinitions(doc, notes) } : {}),
     ...(args.include_images && {
-      image_asset_ids: selectedImageAssets(chosen.nodes, named, doc.page_id),
+      image_asset_ids: imageManifest.assets.map((asset) => asset.asset_id),
     }),
     ...(namedCount && { nodes: selected.entries }),
     outline,

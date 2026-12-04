@@ -250,6 +250,29 @@ test("mixed reads budget the text and original image bytes separately", async (t
   assert.ok(Buffer.byteLength(mixed.content[0].text) <= 4096);
   assert.ok(Buffer.byteLength(SOCIAL_CARD_BASE64, "base64") > 4096);
   assert.equal(mixed.content[1].data, SOCIAL_CARD_BASE64);
+  assert.equal(mixed.body.image_manifest.assets[0].content_index, 1);
+  assert.equal(mixed.body.image_manifest.assets[0].status, "included");
+  assert.equal(mixed.body.image_content, undefined);
+  assert.equal(mixed.content[0].text.includes(SOCIAL_CARD_BASE64), false);
+  for (const budget of [{ max_images: 0 }, { max_image_bytes: 4096 }]) {
+    const partial = await w.mcp("reader", "read_page", {
+      page_id: pageId,
+      include_images: true,
+      comments: "none",
+      max_bytes: 4096,
+      ...budget,
+    });
+    assert.equal(partial.isError, false, JSON.stringify(partial.body));
+    assert.equal(partial.content.length, 1);
+    assert.equal(partial.body.image_manifest.assets[0].status, "omitted");
+    assert.equal(
+      partial.body.image_manifest.assets[0].followup.arguments.asset_id,
+      stored.body.asset_id,
+    );
+  }
+  const discovery = await w.mcp("reader", "read_page", { page_id: pageId });
+  assert.equal(discovery.content.length, 1);
+  assert.equal(discovery.body.image_manifest.assets[0].status, "available");
 });
 
 const withToken = (grant, token) => ({

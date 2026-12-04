@@ -6,7 +6,8 @@ import {
   injectDeploymentTheme,
 } from "./deployment-theme.ts";
 import { deploymentBrandAssetResponse, injectDeploymentBrand } from "./deployment-brand.ts";
-import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { mixedImageRead } from "./mixed-image-read.ts";
+import type { ImageManifest } from "../model/read-content.ts";
 import { isMap } from "../model/view-record.ts";
 import {
   anonymousToolList,
@@ -578,20 +579,13 @@ async function invoke(
           const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
           if (!access.ok) return bufferedResponse(access, signal);
         }
-        let remaining = IMAGE_MAX_BYTES;
-        const images = [];
-        for (const assetId of body.image_asset_ids) {
-          const { size, ...image } = await readPageImage(
-            env.PAGES_ASSETS,
-            pageId,
-            assetId,
-            signal,
-            remaining,
-          );
-          remaining -= size;
-          images.push(image);
-        }
-        body.image_content = images;
+        body.image_content = await mixedImageRead(
+          env.PAGES_ASSETS,
+          pageId,
+          body.image_manifest as ImageManifest,
+          args,
+          signal,
+        );
       }
       return json(body, response.status);
     },

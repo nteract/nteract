@@ -1,3 +1,4 @@
+import type { ImageManifest } from "./model/read-content.ts";
 import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
@@ -97,6 +98,18 @@ const readSelectors = {
   include_images: {
     ...boolean,
     description: "Attach up to four images (5 MiB total outside max_bytes). Requires content.",
+  },
+  max_images: {
+    ...integer,
+    minimum: 0,
+    maximum: 4,
+    description: "Native images to include (default 4). Others remain in the manifest.",
+  },
+  max_image_bytes: {
+    ...integer,
+    minimum: 0,
+    maximum: 5242880,
+    description: "Combined native image bytes (default 5 MiB), separate from max_bytes.",
   },
   revision: { ...string, description: "Required for outline_offset > 0." },
   node_ids: {
@@ -1139,6 +1152,41 @@ export async function handleMcp(
           structuredContent: body,
           content: [{ type: "text" as const, text: JSON.stringify(body) }, ...images],
         };
+        if (
+          params.name === "read_page" &&
+          params.arguments?.["include_images"] === true &&
+          result.ok
+        ) {
+          // Binary limits do not account for base64, duplicated structured/text
+          // metadata, escaping, or the JSON-RPC envelope. Cap the actual wire result.
+          const fitsWire = () =>
+            new TextEncoder().encode(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: requestId,
+                result: served(toolResult),
+              }),
+            ).byteLength <=
+            8 * 1024 * 1024;
+          while (!fitsWire() && toolResult.content.length > 1) {
+            const index = toolResult.content.length - 1;
+            toolResult.content.pop();
+            const manifest = body["image_manifest"] as ImageManifest | undefined;
+            const asset = manifest?.assets.find((entry) => entry.content_index === index);
+            if (asset) {
+              asset.status = "omitted";
+              asset.reason = "wire_byte_limit";
+              delete asset.content_index;
+            }
+            toolResult.content[0] = { type: "text", text: JSON.stringify(body) };
+          }
+          if (!fitsWire())
+            return failed({
+              code: "read_metadata_budget_exceeded",
+              error:
+                "Page metadata exceeds the MCP wire budget. Narrow the passage or shorten the request ID.",
+            });
+        }
         if (params.name !== "read_page_changes") return toolResult;
         const requestedBudget = params.arguments?.["max_bytes"];
         const maxBytes =

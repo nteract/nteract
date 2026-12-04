@@ -76,6 +76,8 @@ const selectorKeys = [
   "context_nodes",
   "include_content",
   "include_images",
+  "max_images",
+  "max_image_bytes",
   "comments",
   "outline_offset",
   "outline_limit",
@@ -417,11 +419,13 @@ export async function readTool(
       const blocks = orderedBlockIds(doc).map((key) => agentBlock(doc, key));
       const presence = activePresence(blocks);
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
+      const imageManifest = projectReadContent(doc, { include_content: false }).image_manifest;
       payload = {
         page_id: doc.page_id,
         title: doc.title,
         blocks,
         ...(notes.length ? { footnotes: notes } : {}),
+        ...(imageManifest && { image_manifest: imageManifest }),
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
         ...(presence && { presence }),
       };
@@ -436,6 +440,7 @@ export async function readTool(
         title: doc.title,
         blocks: content.blocks,
         ...(content.footnotes && { footnotes: content.footnotes }),
+        ...(content.image_manifest && { image_manifest: content.image_manifest }),
         ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
         ...(content.nodes ? { nodes: content.nodes } : {}),
         outline: outline(),
