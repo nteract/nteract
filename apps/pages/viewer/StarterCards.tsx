@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { isStarter, starters, type StarterId } from "../shared/starter-pages.ts";
+import "./starter-cards.css";
 
 function Preview({ id }: { id: StarterId }) {
   return (

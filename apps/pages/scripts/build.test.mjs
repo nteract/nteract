@@ -169,6 +169,7 @@ for (const fails of [true, false])
           readFileSync(new URL("./browser-mermaid.mjs", import.meta.url), "utf8"),
         );
         for (const name of [
+          "browser-lazy-styles.mjs",
           "browser-tailwind.mjs",
           "browser-wasm.mjs",
           "browser-sift.mjs",
@@ -774,9 +775,24 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.deepEqual(critical.files.sort(), ["public/app.js", ...preloads].sort());
   assert.equal(critical.files.includes(editor), false);
   assert.ok(critical.bytes <= CRITICAL_PATH_CEILING);
-  // CSS from the editor chunk is already in app.css, in the shell's import order.
+  // Lazy stylesheets self-inject via browser-lazy-styles.mjs instead of inflating app.css.
   const css = (file) => result.outputFiles.find((output) => output.path === path.join(dist, file));
   for (const file of styles) assert.ok(stylesCovered(css(file).text, css("public/app.css").text));
+  const appCssInputs = Object.keys(outputs["public/app.css"].inputs).map(local);
+  for (const lazyStyle of [
+    "viewer/comments.css",
+    "viewer/formatting-toolbar.css",
+    "viewer/link-popover.css",
+    "viewer/page-link-card.css",
+    "viewer/pane-header.css",
+    "viewer/published-preview.css",
+    "viewer/save-status.css",
+    "viewer/sharing-panel.css",
+    "viewer/sources-panel.css",
+    "viewer/starter-cards.css",
+  ]) {
+    assert.equal(appCssInputs.includes(lazyStyle), false, `app.css must not bundle ${lazyStyle}`);
+  }
 });
 
 test("the viewer split check refuses a shell that waits for WASM or an unexpected output", () => {
