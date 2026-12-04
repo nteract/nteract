@@ -72,7 +72,7 @@ export function listItemsInBlock(
 
     const listItems: ListItemInfo[] = [];
     let itemWg = start + 1;
-    for (const [itemIndex, item] of child.content.entries()) {
+    for (const item of child.content) {
       const is = addr.map.wgToAm[itemWg];
       const ie = addr.map.wgToAm[itemWg + item.length];
       const hasOuter = addr.map.wgToAm[itemWg + 1] > is && addr.opening.has(is);
@@ -93,7 +93,7 @@ export function listItemsInBlock(
         start: is,
         end: ie,
         listIndex,
-        itemIndex,
+        itemIndex: listItems.length,
         listKind,
       };
       listItems.push(info);

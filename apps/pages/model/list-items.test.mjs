@@ -56,12 +56,14 @@ const SAMPLE_LISTS = [
   "Trailing paragraph.",
 ].join("\n");
 
-test("list items after an unknown block keep their outline indices and inner cursors", () => {
+test("list items between unknown blocks keep their outline indices and inner cursors", () => {
   const { doc, id } = pageWithSpans([
     ...SHAPES["unknown-block-last-with-text"],
     ...SHAPES["adjacent-list-kinds"],
+    ...SHAPES["unknown-block-last-with-text"],
   ]);
-  const { items } = listItemsInBlock(doc, id);
+  const { items, byList } = listItemsInBlock(doc, id);
+  assert.deepEqual([...byList.keys()], [2, 3, 4]);
   const cursor = (at) => A.getCursor(doc, ["blocks", id, "richText"], at);
   assert.deepEqual(
     items.map((item) => [item.listIndex, item.listKind, item.id]),
