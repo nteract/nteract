@@ -568,14 +568,13 @@ details.document-actions > div {
   gap: 3px;
   padding: 3px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--muted);
 }
 .appearance-modes button {
   flex: 1;
   justify-content: center;
-  padding: 8px 6px;
-  font-size: 0.75rem;
+  padding-inline: 6px;
 }
 .appearance-modes button[aria-pressed="true"] {
   background: var(--card);
@@ -3267,10 +3266,7 @@ a.library-matching-project-link:hover {
 .library-menu-button {
   max-width: 15rem;
   min-height: 36px;
-  padding: 0 0.6rem;
-  border: 1px solid var(--border);
-  color: var(--foreground);
-  font-size: 0.85rem;
+  padding-inline: 0.6rem;
   white-space: nowrap;
 }
 .library-menu-button svg {
@@ -3950,7 +3946,8 @@ a.library-matching-project-link:hover {
     left: 0.75rem;
     max-width: none;
     max-height: 60dvh;
-    border-radius: 0.9rem;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sheet);
   }
   .library-menu-title {
     display: block;

@@ -1,5 +1,6 @@
 import React, { useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { themeStore } from "./theme.ts";
 
 const modes = [
@@ -15,15 +16,17 @@ export function AppearanceControls() {
       <legend>Appearance</legend>
       <div className="appearance-modes" role="group" aria-label="Color mode">
         {modes.map(({ value, label, icon: Icon }) => (
-          <button
+          <Button
             key={value}
             type="button"
+            variant="ghost"
+            size="sm"
             aria-pressed={mode === value}
             onClick={() => themeStore.setMode(value)}
           >
             <Icon size={15} aria-hidden="true" />
             {label}
-          </button>
+          </Button>
         ))}
       </div>
     </fieldset>
