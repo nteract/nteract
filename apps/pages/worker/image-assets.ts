@@ -145,7 +145,7 @@ export async function readPageImage(
   if (metadata.size > remaining)
     throw new HttpError(
       413,
-      "Selected images exceed 5 MiB. Read a smaller passage or use read_page_image.",
+      "Selected images exceed 5 MiB. Read a smaller passage or use read_asset.",
     );
   const bytes = await readImageBody(new Response(object.body), { signal, maxBytes: metadata.size });
   if (bytes.length !== metadata.size) throw new Error("Stored image size mismatch");
@@ -271,7 +271,7 @@ export function servedAssetResponse(response: Response): Response {
   ]);
 }
 
-function storedImageMetadata(
+export function storedImageMetadata(
   object: AssetR2Object | null | undefined,
   pageId: string,
   assetId: string,

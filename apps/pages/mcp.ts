@@ -1,3 +1,4 @@
+import type { ImageManifest } from "./model/read-content.ts";
 import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
@@ -97,6 +98,14 @@ const readSelectors = {
   include_images: {
     ...boolean,
     description: "Attach up to four images (5 MiB total outside max_bytes). Requires content.",
+  },
+  max_images: {
+    ...integer,
+    description: "Native images to include (default 4). Others remain in the manifest.",
+  },
+  max_image_bytes: {
+    ...integer,
+    description: "Combined native image bytes (default 5 MiB), separate from max_bytes.",
   },
   revision: { ...string, description: "Required for outline_offset > 0." },
   node_ids: {
@@ -396,10 +405,20 @@ export const tools: McpToolDescriptor[] = [
     READ,
   ),
   tool(
-    "read_page_image",
-    "View an uploaded image using an asset_id from read_page's image outline.",
-    { page_id: page, asset_id: string },
-    ["page_id", "asset_id"],
+    "read_asset",
+    "Inspect, preview or download a Page asset or named source. Images return native content; large/unsupported previews return signed download URLs.",
+    {
+      page_id: page,
+      asset_id: string,
+      source_id: string,
+      representation: choice("inspect", "preview", "download"),
+      max_bytes: integer,
+      cursor: {
+        ...string,
+        description: "Parquet preview next_cursor; reuse with the returned asset_id.",
+      },
+    },
+    ["page_id"],
     READ,
   ),
   tool(
@@ -1095,16 +1114,14 @@ export async function handleMcp(
           withClient(agent ? { agent } : undefined, ctx),
         );
         const received = await result.json();
-        if (params.name === "read_page_image" && result.ok) {
-          return {
-            content: [{ type: "image" as const, mimeType: received.mimeType, data: received.data }],
-          };
-        }
         const images =
-          params.name === "read_page" && result.ok && Array.isArray(received.image_content)
+          ["read_page", "read_asset"].includes(params.name) &&
+          result.ok &&
+          Array.isArray(received.image_content)
             ? received.image_content
             : [];
-        if (params.name === "read_page" && result.ok) delete received.image_content;
+        if (["read_page", "read_asset"].includes(params.name) && result.ok)
+          delete received.image_content;
         const rawBody = !result.ok
           ? refusal(result.status, received)
           : dispatched.operation === QUEUE_OPERATION
@@ -1139,6 +1156,41 @@ export async function handleMcp(
           structuredContent: body,
           content: [{ type: "text" as const, text: JSON.stringify(body) }, ...images],
         };
+        if (
+          params.name === "read_page" &&
+          params.arguments?.["include_images"] === true &&
+          result.ok
+        ) {
+          // Binary limits do not account for base64, duplicated structured/text
+          // metadata, escaping, or the JSON-RPC envelope. Cap the actual wire result.
+          const fitsWire = () =>
+            new TextEncoder().encode(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: requestId,
+                result: served(toolResult),
+              }),
+            ).byteLength <=
+            8 * 1024 * 1024;
+          while (!fitsWire() && toolResult.content.length > 1) {
+            const index = toolResult.content.length - 1;
+            toolResult.content.pop();
+            const manifest = body["image_manifest"] as ImageManifest | undefined;
+            const asset = manifest?.assets.find((entry) => entry.content_index === index);
+            if (asset) {
+              asset.status = "omitted";
+              asset.reason = "wire_byte_limit";
+              delete asset.content_index;
+            }
+            toolResult.content[0] = { type: "text", text: JSON.stringify(body) };
+          }
+          if (!fitsWire())
+            return failed({
+              code: "read_metadata_budget_exceeded",
+              error:
+                "Page metadata exceeds the MCP wire budget. Narrow the passage or shorten the request ID.",
+            });
+        }
         if (params.name !== "read_page_changes") return toolResult;
         const requestedBudget = params.arguments?.["max_bytes"];
         const maxBytes =

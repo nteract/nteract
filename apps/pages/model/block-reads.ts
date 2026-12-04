@@ -45,7 +45,7 @@ import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.ts";
 import { decode } from "./wordgard-doc.ts";
 import { nativeReadSpans } from "./native-read.ts";
-import { spanNodeIds } from "./node-ids.ts";
+import { addressedNodeIds } from "./node-ids.ts";
 import { blockAddresses } from "./node-addresses.ts";
 
 export type TextRun =
@@ -176,7 +176,7 @@ export function blockReads(
       const block = entry(key);
       if (!block.nodeIds)
         try {
-          block.nodeIds = { ids: spanNodeIds(doc, textPath(key), reads.spans(key)) };
+          block.nodeIds = { ids: addressedNodeIds(doc, textPath(key), reads.addresses(key)) };
         } catch (error) {
           block.nodeIds = { error };
         }
