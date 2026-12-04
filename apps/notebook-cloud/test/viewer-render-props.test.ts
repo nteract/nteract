@@ -508,7 +508,8 @@ test("cloud viewer routes notebook header controls through the shared shell chro
   // Icon sizing and aria-hidden come from the Button variant and lucide's own
   // defaults; per-icon overrides here drift from the design system.
   assert.doesNotMatch(sharedSharingPanelSource, /<[A-Z]\w*[^>]*\bsize-3\.5\b/);
-  assert.doesNotMatch(sharedSharingPanelSource, /aria-hidden/);
+  // Decorative avatar images set aria-hidden; icon components own that attribute themselves.
+  assert.doesNotMatch(sharedSharingPanelSource, /<[A-Z]\w*\b[^>]*aria-hidden/);
   assert.doesNotMatch(sharedSharingPanelSource, /\bleading-5\b/);
   // Enable/Disable and Copy link are real buttons, not ghost text that reads
   // as a link.

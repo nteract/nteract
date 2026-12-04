@@ -86,6 +86,7 @@ export type SharingControlsProps = {
 };
 
 const ROLE_MAP: Record<string, string> = ROLE_LABELS;
+const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
 
 const roleLabel = (role: string): string => ROLE_MAP[role] ?? ROLE_LABELS.viewer;
 // Pages adds Can comment to the shared panel's invite roles.
@@ -153,6 +154,7 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
         principal: member.principal,
         ...directMemberLabel(member.principal, member, { duplicateNames }),
         badge: roleLabel(member.role),
+        role: manage && Object.hasOwn(ROLE_LABELS, member.role) ? member.role : undefined,
         removable: manage,
       }),
     );
@@ -326,6 +328,8 @@ function PageSharing({
       if (key === "invite") {
         setEmail("");
         setMessage("Access updated. Copy the link to share it.");
+      } else if (action.action === "set_role") {
+        setMessage("Access updated.");
       }
     } catch {
       // The resource retains the error and invalidates/reloads stale access.
@@ -472,6 +476,13 @@ function PageSharing({
                     row.kind === "invite"
                       ? { action: "revoke_invite", invite_id: row.id }
                       : { action: "set_role", principal: row.principal, role: null },
+                    row.id,
+                  )
+                }
+                roleOptions={ROLE_OPTIONS}
+                onChangeAccessRowRole={(row, nextRole) =>
+                  void mutate(
+                    { action: "set_role", principal: row.principal, role: nextRole },
                     row.id,
                   )
                 }

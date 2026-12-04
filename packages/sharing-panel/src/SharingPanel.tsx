@@ -415,7 +415,7 @@ export function SharingPanel<
                   <SharingRowAction
                     Button={Button}
                     label={`Remove ${row.actionLabel ?? row.label}`}
-                    disabled={busyAction === row.id}
+                    disabled={busyAction !== null}
                     onClick={() => onRemoveAccessRow(row)}
                   >
                     <Trash2 />
