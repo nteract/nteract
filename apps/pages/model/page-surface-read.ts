@@ -104,30 +104,12 @@ function surfaceNodes(rawInput: readonly A.Span[], all: boolean): NativeReadResu
       { type: "text", value: unknownNodeNotice(name), marks: {} },
     );
   }
-  const input = readable;
-
   const spans: A.Span[] = [];
 
   let context: string[] = [];
 
   let following: SurfaceBlockSpan | null = null;
-  for (let index = 0; index < input.length; index++) {
-    const span = input[index];
-    if (span.type === "block") {
-      const raw = span.value,
-        name = markerType(raw),
-        parents = markerParents(raw);
-      const next = input[index + 1];
-      if (
-        !raw.isEmbed &&
-        !(name !== null && DATA_LEAVES.has(name)) &&
-        nodeType(name)?.kind === "leaf" &&
-        parents.some((p) => TEXT_CONTAINERS.has(p)) &&
-        next &&
-        (next.type === "text" || next.value.isEmbed)
-      )
-        throw Error("Unreadable text after a nested leaf");
-    }
+  for (const [index, span] of readable.entries()) {
     if (span.type === "text") {
       if (following) {
         spans.push(following as unknown as A.Span);
@@ -138,14 +120,26 @@ function surfaceNodes(rawInput: readonly A.Span[], all: boolean): NativeReadResu
       spans.push(span);
       continue;
     }
+    const value = span.value;
+    const storedName = markerType(value);
+    const storedParents = markerParents(value);
+    const next = readable[index + 1];
+    if (
+      !value.isEmbed &&
+      !(storedName !== null && DATA_LEAVES.has(storedName)) &&
+      nodeType(storedName)?.kind === "leaf" &&
+      storedParents.some((p) => TEXT_CONTAINERS.has(p)) &&
+      next &&
+      (next.type === "text" || next.value.isEmbed)
+    )
+      throw Error("Unreadable text after a nested leaf");
+
     // Mutable marker fields have a defined legacy read spelling: a type
     // stored as a mutable string reads as a paragraph, and parents with one
     // among them as none. A type or parent that is no name at all (a map,
     // nothing) reads as one this build doesn't know, as in the agent read.
     // These copies are projection inputs only; no Automerge bytes or IDs are
     // rewritten.
-    const value = span.value;
-
     const legacy = (raw: unknown) => typeof raw === "string";
 
     let type: A.ImmutableString =
@@ -162,11 +156,7 @@ function surfaceNodes(rawInput: readonly A.Span[], all: boolean): NativeReadResu
         : value.parents.some((p) => !legacy(p) && !(p instanceof A.ImmutableString))
           ? value.parents.map((p) => (p instanceof A.ImmutableString ? p : unknownWrapper))
           : [];
-    if (
-      all &&
-      Array.isArray(value.parents) &&
-      markerParents(value).some((parent) => !nodeType(parent))
-    )
+    if (all && Array.isArray(value.parents) && storedParents.some((parent) => !nodeType(parent)))
       parents = value.parents
         .filter((parent) => nodeType(parent))
         .map((parent) => new A.ImmutableString(String(parent)));
@@ -212,11 +202,10 @@ function surfaceNodes(rawInput: readonly A.Span[], all: boolean): NativeReadResu
         if (container(context.at(-1))) context = [...context, "paragraph"];
       }
     } else {
-      const next = input[index + 1];
       if (
         ((!def || DATA_LEAVES.has(name)) && parents.some((p) => TEXT_CONTAINERS.has(String(p)))) ||
         (DATA_LEAVES.has(name) &&
-          markerParents(value).some((p) => TEXT_CONTAINERS.has(p)) &&
+          storedParents.some((p) => TEXT_CONTAINERS.has(p)) &&
           next &&
           (next.type === "text" || next.value.isEmbed))
       )
