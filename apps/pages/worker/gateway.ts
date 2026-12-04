@@ -5,6 +5,7 @@ import {
   deploymentThemeResponse,
   injectDeploymentTheme,
 } from "./deployment-theme.ts";
+import { deploymentBrandAssetResponse, injectDeploymentBrand } from "./deployment-brand.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { isMap } from "../model/view-record.ts";
 import {
@@ -179,12 +180,26 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
     PAGES_THEME_TOKENS?: string;
+    PAGES_BRAND_NAME?: string;
+    PAGES_BRAND_MARK_URL?: string;
+    PAGES_BRAND_MARK_DARK_URL?: string;
     STS?: BundleBinding;
     NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
     PAGES_KILO_EXCHANGE_SECRET?: string;
     PAGES_SLACK_BOT_TOKEN?: string;
     PAGES_SLACK_SIGNING_SECRET?: string;
   };
+
+async function decorateHtmlResponse(
+  response: Response,
+  env: GatewayEnv,
+  url: URL | undefined,
+  options: { anyStatus?: boolean } = {},
+): Promise<Response> {
+  const themed = await injectDeploymentTheme(response, env.PAGES_THEME_TOKENS, options);
+  return injectDeploymentBrand(themed, env, { ...options, requestUrl: url });
+}
+
 function strings(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -1005,11 +1020,10 @@ const gateway = {
           ),
         );
       if (url.pathname === "/connect")
-        return await injectDeploymentTheme(
-          await connectAgentResponse(request, env),
-          env.PAGES_THEME_TOKENS,
-        );
+        return await decorateHtmlResponse(await connectAgentResponse(request, env), env, url);
       if (url.pathname === DEPLOYMENT_THEME_PATH) return deploymentThemeResponse(request, env);
+      const brandAsset = deploymentBrandAssetResponse(request, url, env);
+      if (brandAsset) return brandAsset;
       if (url.pathname.startsWith("/empty-")) {
         const art = await emptyStateArt(request, url, env);
         if (art) return art;
@@ -1051,7 +1065,7 @@ const gateway = {
       const oauth = await handleOAuth(request, env, ctx, () =>
         browserSessionProvider(env, request),
       );
-      if (oauth) return await injectDeploymentTheme(oauth, env.PAGES_THEME_TOKENS);
+      if (oauth) return await decorateHtmlResponse(oauth, env, url);
       if (url.pathname === "/whoami") {
         if (request.method !== "GET") {
           const response = json({ error: "Use GET" }, 405);
@@ -1530,12 +1544,13 @@ const gateway = {
       // (agent-shell.ts), which adds the headers a reader that runs no
       // script sees, and turns a missing file into a 404.
       if (publicPreview && validPageId(publicPreview[1]))
-        return await injectDeploymentTheme(
+        return await decorateHtmlResponse(
           agentShellResponse(
             request,
             await publicPreviewResponse(request, env, publicPreview[1], publicPreview[2]),
           ),
-          env.PAGES_THEME_TOKENS,
+          env,
+          url,
         );
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
         return json({ error: "Not found" }, 404);
@@ -1545,21 +1560,23 @@ const gateway = {
       const card = socialCard(env);
       const slug = pageShellSlug(request, url);
       if (slug)
-        return await injectDeploymentTheme(
+        return await decorateHtmlResponse(
           agentShellResponse(
             request,
             await publicPreviewResponse(request, env, url.pathname.split("/")[2], null, () =>
               slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
             ),
           ),
-          env.PAGES_THEME_TOKENS,
+          env,
+          url,
         );
-      return await injectDeploymentTheme(
+      return await decorateHtmlResponse(
         agentShellResponse(
           request,
           await siteShellResponse(request, env.ASSETS, publicOrigin, card),
         ),
-        env.PAGES_THEME_TOKENS,
+        env,
+        url,
       );
     } catch (error) {
       // A browser opening a sign-in route while Pages starts gets a page
@@ -1567,7 +1584,9 @@ const gateway = {
       const starting = startingPage(request, error);
       if (starting) {
         logFailure(error, "gateway");
-        return await injectDeploymentTheme(starting, env.PAGES_THEME_TOKENS);
+        return await decorateHtmlResponse(starting, env, URL.parse(request.url) ?? undefined, {
+          anyStatus: true,
+        });
       }
       const response = errorResponse(error, "gateway");
       return new URL(request.url).pathname === "/mcp" && response.status === 401

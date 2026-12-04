@@ -1,7 +1,7 @@
 import React from "react";
 import { ChevronDown, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { BRAND_MARK_DARK_HREF, BRAND_MARK_HREF } from "../shared/brand-mark.ts";
+import { readDeploymentBrand } from "./brand.ts";
 
 export type SessionGateProps = {
   errorMessage: string | null;
@@ -18,20 +18,21 @@ export type SessionGateProps = {
 export function SessionGate({ errorMessage, href, onReload }: SessionGateProps) {
   const failed = errorMessage !== null;
   const detail = errorMessage?.trim() ?? "";
+  const brand = readDeploymentBrand();
 
   return (
     <main className="welcome session-gate" data-state={failed ? "failed" : "pending"}>
       <div className="session-gate-emblem" aria-hidden="true">
         <img
           className="brand-mark session-gate-mark"
-          src={BRAND_MARK_HREF}
+          src={brand.mark}
           alt=""
           width={56}
           height={56}
         />
         <img
           className="brand-mark brand-mark-dark session-gate-mark"
-          src={BRAND_MARK_DARK_HREF}
+          src={brand.markDark}
           alt=""
           width={56}
           height={56}

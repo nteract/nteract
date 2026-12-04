@@ -60,8 +60,7 @@ import {
   isPlainNavigation,
   mergePageListings,
 } from "../shared/routes.ts";
-import { BRAND_MARK_DARK_HREF, BRAND_MARK_HREF } from "../shared/brand-mark.ts";
-import { PRODUCT_NAME, tabTitle } from "../shared/product.ts";
+import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
 import { maintainBrowserSession } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
@@ -2124,7 +2123,7 @@ function App() {
   useEffect(() => {
     // /pages is headed "Pages", the product name, so its tab is the product
     // name alone rather than "Pages · Pages".
-    document.title = tabTitle(
+    document.title = brandTabTitle(
       page
         ? page.title || "Untitled"
         : index?.kind === "projects" && !projectOpen && !trashOpen && !opening
@@ -2296,21 +2295,22 @@ function App() {
         })(),
       ].filter((action) => !!action)
     : [];
+  const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
   const body = (
     <div className={page ? "app has-document" : "app"} onKeyDownCapture={formattingShortcut}>
       <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
         <div className="header-navigation">
           <a href="/" className="brand" onClick={account ? home : undefined}>
-            <img className="brand-mark" src={BRAND_MARK_HREF} alt="" width={24} height={24} />
+            <img className="brand-mark" src={brand.mark} alt="" width={24} height={24} />
             <img
               className="brand-mark brand-mark-dark"
-              src={BRAND_MARK_DARK_HREF}
+              src={brand.markDark}
               alt=""
               width={24}
               height={24}
             />
-            {PRODUCT_NAME}
+            {brand.name}
           </a>
           {account && page && (
             <button
