@@ -77,6 +77,7 @@ export type InlineRenderer = (
   item: InlineItem,
   parent: readonly InlineItem[],
   index: number,
+  lastNonBreak: number,
 ) => void;
 
 // --- Marks -----------------------------------------------------------------
@@ -441,10 +442,6 @@ class State {
     parent.content.forEach((node, i) => this.render(node, parent, i));
   }
 
-  renderInlineItem(item: InlineItem, parent: readonly InlineItem[], index: number) {
-    (this.inlines[item.kind] ?? unknownLeaf)(this, item, parent, index);
-  }
-
   markString(mark: SerialMark, open: boolean, parent: readonly InlineItem[], index: number) {
     const value = open ? MARKS[mark.name].open : MARKS[mark.name].close;
     return typeof value === "string" ? value : value(this, mark, parent, index);
@@ -464,6 +461,7 @@ class State {
       );
     this.atBlockStart = fromBlockStart;
 
+    const lastNonBreak = items.findLastIndex((item) => item.kind !== "hard_break");
     const active: SerialMark[] = [];
     let trailing = "";
 
@@ -471,12 +469,13 @@ class State {
       let marks = node ? node.marks : [];
       // Drop marks from a hard break that is the last node inside them, so no
       // newline comes just before a closing mark.
+      const next = items[index + 1];
       if (node?.kind === "hard_break")
-        marks = marks.filter((mark) => {
-          if (index + 1 === items.length) return false;
-          const next = items[index + 1];
-          return inSet(mark, next.marks) && (!next.isText || /\S/.test(next.text));
-        });
+        marks = next
+          ? marks.filter(
+              (mark) => inSet(mark, next.marks) && (!next.isText || /\S/.test(next.text)),
+            )
+          : [];
       let leading = trailing;
       trailing = "";
       // Whitespace at a mark's edge moves outside it.
@@ -498,8 +497,7 @@ class State {
         node?.isText &&
         marks.some(
           (mark) =>
-            MARKS[mark.name].expelEnclosingWhitespace &&
-            (index === items.length - 1 || !inSet(mark, items[index + 1].marks)),
+            MARKS[mark.name].expelEnclosingWhitespace && (!next || !inSet(mark, next.marks)),
         )
       ) {
         const trailExec = /^(.*?)(\s*)$/m.exec(node.text);
@@ -562,7 +560,7 @@ class State {
               this.markString(inner, false, items, index + 1),
             false,
           );
-        else this.renderInlineItem(node, items, index);
+        else (this.inlines[node.kind] ?? unknownLeaf)(this, node, items, index, lastNonBreak);
         this.atBlockStart = false;
       }
       if (node?.isText && node.text.length > 0) this.atBlockStart = false;
@@ -793,7 +791,7 @@ const INLINE_NODES: Record<string, InlineRenderer> = {
   // start.
   text(state, item, items, index) {
     if (!item.isText) return;
-    if (!state.inAutolink && index > 0 && items[index - 1].kind === "hard_break") {
+    if (!state.inAutolink && items[index - 1]?.kind === "hard_break") {
       state.atBlockStart = true;
       if (item.text.startsWith("=")) {
         state.text("\\=", false);
@@ -805,12 +803,8 @@ const INLINE_NODES: Record<string, InlineRenderer> = {
     state.text(item.text, !state.inAutolink);
   },
   // A hard break with only hard breaks after it writes nothing.
-  hard_break(state, _item, items, index) {
-    for (let i = index + 1; i < items.length; i++)
-      if (items[i].kind !== "hard_break") {
-        state.write("\\\n");
-        return;
-      }
+  hard_break(state, _item, _items, index, lastNonBreak) {
+    if (index < lastNonBreak) state.write("\\\n");
   },
   footnote_ref: footnoteRef,
   inline_math: inlineMath,
