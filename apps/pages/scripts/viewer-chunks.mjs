@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { browserLazyStylesPlugin } from "./browser-lazy-styles.mjs";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import { SIFT_CSV_WASM_URL, SIFT_WASM_URL, browserSiftPlugin } from "./browser-sift.mjs";
 import { browserTailwindPlugin } from "./browser-tailwind.mjs";
@@ -133,6 +134,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
     metafile: true,
     define: { "process.env.NODE_ENV": '"production"', ...wasmUrlDefine(wasm), ...define },
     plugins: [
+      browserLazyStylesPlugin(app),
       browserTailwindPlugin(app),
       browserMermaidPlugin(app, urls["mermaid.js"]),
       browserSiftPlugin(

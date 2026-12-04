@@ -1,10 +1,37 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
-import StarterCards from "./StarterCards.tsx";
+
+const require = createRequire(import.meta.url);
+const bundled = await build({
+  entryPoints: [fileURLToPath(new URL("./StarterCards.tsx", import.meta.url))],
+  bundle: true,
+  write: false,
+  platform: "node",
+  format: "esm",
+  jsx: "automatic",
+  loader: { ".css": "empty" },
+  plugins: [
+    {
+      name: "test-component",
+      setup(b) {
+        b.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
+          path: pathToFileURL(require.resolve(path)).href,
+          external: true,
+        }));
+      },
+    },
+  ],
+});
+const { default: StarterCards } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString("base64")}`
+);
 
 function deferred() {
   let resolve;
