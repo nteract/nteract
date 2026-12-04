@@ -1,4 +1,5 @@
 import { editorErrorMessage, exceptionMessage } from "./error-message.ts";
+import "./formatting-toolbar.css";
 // Native transaction/selection approach adapted from rgbkrk/wordgard-automerge
 // c9c6ea8 (BSD-3-Clause). See WORDGARD-NOTICE for attribution.
 import {

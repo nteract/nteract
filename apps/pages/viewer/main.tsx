@@ -71,14 +71,10 @@ import { HeadingScroll } from "./heading-scroll.ts";
 import { followTitleInAddress, sessionTitle } from "./address-slug.ts";
 import { openPageWithRetry } from "./page-open.ts";
 import { editorFor } from "./editor-focus.ts";
-// app.css carries the editor's styles too, ahead of style.css so the cascade
-// matches the editor modules' own import order.
-import "./link-popover.css";
-import "./page-link-card.css";
+// wordgard.css stays in app.css so PagePreview cold-open and library card
+// previews paint without layout shift; editor/comments/sources/sharing/toolbar/
+// starter CSS load on demand through scripts/browser-lazy-styles.mjs.
 import "./wordgard.css";
-import "./sharing-panel.css";
-import "./comments.css";
-import "./save-status.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
@@ -105,8 +101,6 @@ import { ProjectList } from "./project-list.ts";
 import { quotaNotice } from "./quota.ts";
 import { AppearanceControls } from "./AppearanceControls.tsx";
 import "./style.css";
-import "./starter-cards.css";
-import "./formatting-toolbar.css";
 import "./card-image.css";
 import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
 import { BuildUpdate, buildMonitor } from "./BuildUpdate.tsx";
