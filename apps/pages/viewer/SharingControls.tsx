@@ -9,6 +9,7 @@ import "./sharing-panel.css";
 import { createSharingAccess, sharingAvailable, SHARING_FRESH_MS } from "./sharing-access.ts";
 import {
   directMemberLabel,
+  duplicateDirectMemberNames,
   emailInvitationNote,
   linkAccessProjection,
 } from "./sharing-projection.ts";
@@ -110,6 +111,11 @@ const primitives: SharingPrimitives = {
 
 function projection(value: PageSharingAccessValue | null, manage: boolean): PageSharingProjection {
   const rows: PageSharingRow[] = [];
+  const members = value?.members ?? [];
+  const duplicateNames = duplicateDirectMemberNames([
+    ...(value?.owner ? [value.owner] : []),
+    ...members,
+  ]);
 
   const row = (
     item: Partial<PageSharingRow> & {
@@ -136,13 +142,13 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
         removable: false,
       }),
     );
-  for (const member of value?.members ?? [])
+  for (const member of members)
     rows.push(
       row({
         id: member.principal,
         kind: "acl",
         principal: member.principal,
-        ...directMemberLabel(member.principal, member),
+        ...directMemberLabel(member.principal, member, { duplicateNames }),
         badge: roleLabel(member.role),
         removable: manage,
       }),

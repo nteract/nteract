@@ -2,6 +2,11 @@ import { fnv1a } from "./string-hash.ts";
 
 export type LinkRole = "viewer" | "commenter" | "editor";
 export type DirectMemberInfo = { displayName?: string | null; email?: string | null };
+export type DirectMemberNameEntry = { principal?: string; displayName?: string | null };
+export type DirectMemberLabelOptions = {
+  disambiguate?: boolean;
+  duplicateNames?: ReadonlySet<string>;
+};
 export type OrganizationOption = { id: string; name: string };
 export type StoredOrganizationAccess = { id: string; name: string; role: LinkRole };
 export type SharingProjectionInput = {
@@ -48,23 +53,59 @@ export type LinkAccessProjection = {
   options: LinkAccessOption[];
 };
 
+const MAX_DISPLAY_NAME_LENGTH = 128;
+
+function usableDisplayName(displayName: string | null | undefined, principal?: string): string {
+  const trimmed = typeof displayName === "string" ? displayName.trim() : "";
+  if (!trimmed || (principal !== undefined && trimmed === principal)) return "";
+  return trimmed.slice(0, MAX_DISPLAY_NAME_LENGTH);
+}
+
 /**
- * Owners can compare an authsu account id with the directory picker. Other
- * providers may encode an email in the principal, so show a stable reference
- * for opaque principals without displaying their contents.
+ * Normalized display names that appear more than once across a Current access
+ * list (owner plus direct members), ignoring blank and principal-equal names.
+ */
+export function duplicateDirectMemberNames(entries: Iterable<DirectMemberNameEntry>): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const entry of entries) {
+    const name = usableDisplayName(entry.displayName, entry.principal);
+    if (!name) continue;
+    const normalized = name.toLowerCase();
+    if (seen.has(normalized)) duplicates.add(normalized);
+    else seen.add(normalized);
+  }
+  return duplicates;
+}
+
+/**
+ * Display fields for one direct collaborator row. Account references appear
+ * only for bare grants (no usable display name or email) or when name
+ * disambiguation is needed without an email. Opaque principals hash to an
+ * 8-hex reference so raw principal strings stay hidden.
  */
 export function directMemberLabel(
   principal: string,
   member: DirectMemberInfo,
+  options?: DirectMemberLabelOptions,
 ): { label: string; actionLabel?: string; title?: string; detail: string } {
   const uuid = /:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu.exec(principal)?.[1];
   const reference = `Account ${uuid ?? fnv1a(principal).toString(16).padStart(8, "0")}`;
-  const storedName = typeof member.displayName === "string" ? member.displayName.trim() : "";
-  const name = storedName !== principal && storedName.slice(0, 128);
+  const name = usableDisplayName(member.displayName, principal);
+  const email = typeof member.email === "string" ? member.email.trim() : "";
+  if (!name) {
+    return {
+      label: email || reference,
+      detail: "",
+    };
+  }
+  const disambiguate =
+    Boolean(options?.disambiguate) || Boolean(options?.duplicateNames?.has(name.toLowerCase()));
+  const qualifier = email || reference;
   return {
-    label: name || member.email || reference,
-    ...(name && { actionLabel: `${name}, ${reference}`, title: `${name}, ${reference}` }),
-    detail: name ? member.email || reference : "",
+    label: name,
+    ...(disambiguate && { actionLabel: `${name}, ${qualifier}`, title: `${name}, ${qualifier}` }),
+    detail: email || (disambiguate ? reference : ""),
   };
 }
 

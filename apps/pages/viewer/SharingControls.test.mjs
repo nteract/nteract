@@ -919,3 +919,68 @@ test("the owner can distinguish bare account grants and people who share a name"
     ids.map((id) => `Remove Alex, Account ${id}`),
   );
 });
+
+test("unique named collaborators omit account IDs from text, tooltips, and aria-labels", async (t) => {
+  const members = [
+    {
+      principal: "user:authsu:06006509-12e6-4071-8387-e5721df0beaa",
+      role: "editor",
+      displayName: "Jean Du Plessis",
+    },
+    {
+      principal: "user:authsu:4dfe774d-a9a5-4bb0-a280-f2a64964f6c5",
+      role: "viewer",
+      displayName: "Igor Šćekić",
+    },
+  ];
+  const f = await fixture(t, () => json({ ...ledger(), members }));
+  await f.toggle();
+  const rows = [...f.container.querySelectorAll("[data-sharing-row]")].slice(1);
+  assert.deepEqual(
+    rows.map((row) => row.querySelector("[data-sharing-person] strong").textContent),
+    ["Jean Du Plessis", "Igor Šćekić"],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.querySelector("[data-sharing-person] span").textContent),
+    ["", ""],
+  );
+  // Reveal row titles via hover and verify no Account UUID appears anywhere.
+  const rowProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))];
+  for (const row of rows) await act(() => rowProps(row).onPointerEnter());
+  assert.deepEqual(
+    rows.map((row) => row.getAttribute("title")),
+    ["Jean Du Plessis", "Igor Šćekić"],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.querySelector("button").getAttribute("aria-label")),
+    ["Remove Jean Du Plessis", "Remove Igor Šćekić"],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.querySelector("button").getAttribute("title")),
+    ["Remove Jean Du Plessis", "Remove Igor Šćekić"],
+  );
+  assert.doesNotMatch(f.container.innerHTML, /Account /);
+});
+
+test("a collaborator sharing the owner's display name shows an account ID", async (t) => {
+  const id = "06006509-12e6-4071-8387-e5721df0beaa";
+  const base = ledger();
+  const f = await fixture(t, () =>
+    json({
+      ...base,
+      owner: { principal: "account-a", displayName: "Kyle Kelley" },
+      members: [
+        {
+          principal: `user:authsu:${id}`,
+          role: "viewer",
+          displayName: "kyle kelley",
+        },
+      ],
+    }),
+  );
+  await f.toggle();
+  const person = f.container.querySelectorAll("[data-sharing-person]")[1];
+  assert.equal(person.querySelector("strong").textContent, "kyle kelley");
+  assert.equal(person.querySelector("span").textContent, `Account ${id}`);
+  assert.ok(f.container.querySelector(`button[aria-label="Remove kyle kelley, Account ${id}"]`));
+});

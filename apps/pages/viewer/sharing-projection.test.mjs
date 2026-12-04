@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   directMemberLabel,
   domainSharingProjection,
+  duplicateDirectMemberNames,
   linkAccessProjection,
   organizationSharingProjection,
 } from "./sharing-projection.ts";
@@ -251,5 +252,90 @@ test("blank legacy names fall back to an account reference and named rows stay b
     label: "Account cccccccc-0000-4000-8000-000000000009",
     detail: "",
   });
+  assert.deepEqual(directMemberLabel(principal, { displayName: principal }), {
+    label: "Account cccccccc-0000-4000-8000-000000000009",
+    detail: "",
+  });
   assert.equal(directMemberLabel(principal, { displayName: "n".repeat(200) }).label.length, 128);
+});
+
+test("unique named members omit account references unless disambiguation is requested", () => {
+  const principal = "user:authsu:06006509-12e6-4071-8387-e5721df0beaa";
+  const unique = directMemberLabel(principal, { displayName: "Jean Du Plessis" });
+  assert.deepEqual(unique, {
+    label: "Jean Du Plessis",
+    detail: "",
+  });
+  assert.equal("actionLabel" in unique, false);
+  assert.equal("title" in unique, false);
+
+  const disambiguated = directMemberLabel(
+    principal,
+    { displayName: "Jean Du Plessis" },
+    { disambiguate: true },
+  );
+  assert.deepEqual(disambiguated, {
+    label: "Jean Du Plessis",
+    actionLabel: "Jean Du Plessis, Account 06006509-12e6-4071-8387-e5721df0beaa",
+    title: "Jean Du Plessis, Account 06006509-12e6-4071-8387-e5721df0beaa",
+    detail: "Account 06006509-12e6-4071-8387-e5721df0beaa",
+  });
+
+  const withEmail = directMemberLabel(principal, {
+    displayName: "Jean Du Plessis",
+    email: "jean@example.com",
+  });
+  assert.deepEqual(withEmail, {
+    label: "Jean Du Plessis",
+    detail: "jean@example.com",
+  });
+
+  const disambiguatedWithEmail = directMemberLabel(
+    principal,
+    { displayName: "Jean Du Plessis", email: "jean@example.com" },
+    { disambiguate: true },
+  );
+  assert.deepEqual(disambiguatedWithEmail, {
+    label: "Jean Du Plessis",
+    actionLabel: "Jean Du Plessis, jean@example.com",
+    title: "Jean Du Plessis, jean@example.com",
+    detail: "jean@example.com",
+  });
+});
+
+test("duplicateDirectMemberNames detects case-insensitive collisions including the owner", () => {
+  const longPrefix = "a".repeat(128);
+  const duplicates = duplicateDirectMemberNames([
+    { principal: "user:authsu:owner", displayName: "Kyle Kelley" },
+    { principal: "user:authsu:1", displayName: "  kyle kelley " },
+    { principal: "user:authsu:2", displayName: "Alex" },
+    { principal: "user:authsu:3", displayName: "ALEX" },
+    { principal: "user:authsu:4", displayName: "Jean Du Plessis" },
+    { principal: "user:authsu:5", displayName: "   " },
+    { principal: "user:authsu:6", displayName: "   " },
+    { principal: "user:authsu:7", displayName: "user:authsu:7" },
+    { principal: "user:authsu:7", displayName: "user:authsu:7" },
+    { principal: "user:authsu:8", displayName: `${longPrefix}1` },
+    { principal: "user:authsu:9", displayName: `${longPrefix}2` },
+  ]);
+  assert.deepEqual([...duplicates].sort(), [longPrefix, "alex", "kyle kelley"]);
+
+  const principal = "user:authsu:4dfe774d-a9a5-4bb0-a280-f2a64964f6c5";
+  assert.deepEqual(
+    directMemberLabel(
+      principal,
+      { displayName: "Jean Du Plessis" },
+      { duplicateNames: duplicates },
+    ),
+    { label: "Jean Du Plessis", detail: "" },
+  );
+  assert.deepEqual(
+    directMemberLabel(principal, { displayName: "Alex" }, { duplicateNames: duplicates }),
+    {
+      label: "Alex",
+      actionLabel: "Alex, Account 4dfe774d-a9a5-4bb0-a280-f2a64964f6c5",
+      title: "Alex, Account 4dfe774d-a9a5-4bb0-a280-f2a64964f6c5",
+      detail: "Account 4dfe774d-a9a5-4bb0-a280-f2a64964f6c5",
+    },
+  );
 });

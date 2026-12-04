@@ -7,6 +7,7 @@ import { projectPath } from "../shared/routes.ts";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 import {
   directMemberLabel,
+  duplicateDirectMemberNames,
   emailInvitationNote,
   linkAccessProjection,
 } from "./sharing-projection.ts";
@@ -163,6 +164,17 @@ export function projectAccessRows(
 ): ProjectAccessRow[] {
   if (!value) return [];
 
+  const members = Object.entries(value.members ?? {}).filter(([, member]) =>
+    Object.hasOwn(ROLE_LABELS, member.role),
+  );
+  const duplicateNames = duplicateDirectMemberNames([
+    { principal: identity?.principal, displayName: identity?.displayName },
+    ...members.map(([principal, member]) => ({
+      principal,
+      displayName: member.displayName,
+    })),
+  ]);
+
   const rows: ProjectAccessRow[] = [
     row({
       id: "owner",
@@ -172,14 +184,13 @@ export function projectAccessRows(
       badge: "Owner",
     }),
   ];
-  for (const [principal, member] of Object.entries(value.members ?? {})) {
-    if (!Object.hasOwn(ROLE_LABELS, member.role)) continue;
+  for (const [principal, member] of members) {
     rows.push(
       row({
         id: principal,
         kind: "acl",
         principal,
-        ...directMemberLabel(principal, member),
+        ...directMemberLabel(principal, member, { duplicateNames }),
         badge: ROLE_MAP[member.role],
         role: member.role,
         removable: true,
