@@ -1479,11 +1479,20 @@ test("Linux Rust Tests provisions the pinned Ruff before running tests", () => {
   assert.ok(job.indexOf(step) < job.indexOf(workflowStep(job, "Run tests")));
 });
 
+test("macOS provisions the same Ruff before running Rust tests", () => {
+  const job = workflowJobs(workflow("build")).get("build");
+  const step = workflowStep(job, "Install Ruff for Rust tests");
+  assert.ok(step.includes("if: runner.os == 'macOS'"));
+  assert.ok(step.includes("run: *install-ruff-for-rust-tests"));
+  assert.ok(job.indexOf(workflowStep(job, "Install uv")) < job.indexOf(step));
+  assert.ok(job.indexOf(step) < job.indexOf(workflowStep(job, "Run tests")));
+});
+
 for (const failure of ["install", "version-command", "version-mismatch", null]) {
   test(`Ruff prerequisite ${failure ? `rejects ${failure} failure` : "installs in runner-local directories and publishes PATH"}`, (t) => {
     const job = workflowJobs(workflow("build")).get("linux-rust-tests");
     const step = workflowStep(job, "Install Ruff for Rust tests");
-    const script = step.split("        run: |\n")[1];
+    const script = step.split("        run: &install-ruff-for-rust-tests |\n")[1];
     assert.ok(script, "must exercise the actual Ruff installation step");
     const fixture = mkdtempSync(join(tmpdir(), "ruff prerequisite "));
     t.after(() => rmSync(fixture, {recursive: true, force: true}));

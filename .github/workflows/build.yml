@@ -1355,7 +1355,7 @@ jobs:
       # Save-format tests require real Ruff without downloading it from GitHub at test time.
       - name: Install Ruff for Rust tests
         shell: bash
-        run: |
+        run: &install-ruff-for-rust-tests |
           set -euo pipefail
           version="0.15.11"
           export UV_TOOL_DIR="$RUNNER_TEMP/ruff-tools"
@@ -1592,6 +1592,11 @@ jobs:
       - name: Build
         if: needs.changes.outputs.source_changed == 'true' && (needs.changes.outputs.pr_like != 'true' || matrix.platform.run_on_pr)
         run: cargo build --release
+
+      - name: Install Ruff for Rust tests
+        if: runner.os == 'macOS'
+        shell: bash
+        run: *install-ruff-for-rust-tests
 
       - name: Run tests
         if: needs.changes.outputs.source_changed == 'true' && (needs.changes.outputs.pr_like != 'true' || matrix.platform.run_on_pr)
