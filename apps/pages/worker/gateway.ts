@@ -180,7 +180,6 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     PAGES_OUTPUT_FRAME_URL?: string;
     PAGES_THEME_TOKENS?: string;
     STS?: BundleBinding;
-    PAGES_SECRETS_SOURCE?: string;
     NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
     PAGES_KILO_EXCHANGE_SECRET?: string;
     PAGES_SLACK_BOT_TOKEN?: string;

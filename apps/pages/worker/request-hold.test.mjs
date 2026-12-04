@@ -118,7 +118,7 @@ test("queued Pages requests hold their own broker reads and time out in the same
   const bundle = deferred();
   const host = new Page(
     { ...ctx, storage: { get: async () => undefined }, blockConcurrencyWhile: (fn) => fn() },
-    { PAGES_SECRETS_SOURCE: "sts", STS: { getBundle: () => bundle.promise } },
+    { STS: { getBundle: () => bundle.promise } },
   );
   const request = () => new Request("https://pages.test/internal/tool", { method: "POST" });
   const responses = [host.fetch(request()), host.fetch(request())];
@@ -141,13 +141,15 @@ test("a request queued past bundle expiry uses the rotated keyring", async (t) =
   const host = new Page(
     { ...ctx, storage: { get: async () => undefined }, blockConcurrencyWhile: (fn) => fn() },
     {
-      PAGES_SECRETS_SOURCE: "sts",
       STS: {
         async getBundle() {
           return {
             status: "ok",
             stale: false,
             secrets: {
+              PAGES_KILO_EXCHANGE_SECRET: {
+                value: "kilo-exchange-secret-0123456789-abcdef",
+              },
               NOTEBOOK_CLOUD_APP_SESSION_KEYS: {
                 value: JSON.stringify({
                   active,

@@ -1637,6 +1637,10 @@ wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEY
 - **Rollback guard:** before running `wrangler rollback` across a rotation,
   verify which `NOTEBOOK_CLOUD_APP_SESSION_KEYS` the target version runs with (a
   pre-keyring version reads only the single secret).
+- **STS-served keyring:** a deployment that binds `STS` reads the keyring from
+  its bundle instead ([Runtime secrets from
+  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to; every
+  isolate picks it up within five minutes, with no `wrangler secret put`.
 
 ## Cloudflare Workers package
 
@@ -1714,6 +1718,54 @@ the shell deploys before the viewer that mounts the new path.
 A consumer whose archive check refuses unknown top-level entries must accept
 `output/` in the same change that pins the first release carrying it.
 
+### Runtime secrets from STS
+
+A deployment can have the Worker read its two Pages runtime secrets from the
+`STS` SecretsBroker instead of holding copies:
+
+```json
+{
+  "services": [
+    {
+      "binding": "STS",
+      "service": "sts",
+      "entrypoint": "SecretsBroker",
+      "props": { "caller": "pages-example" }
+    }
+  ]
+}
+```
+
+`services` is a deployment's own field, like the D1 and R2 bindings, so it is
+not in the package. Binding it is the whole switch: a Worker with `env.STS`
+reads `PAGES_KILO_EXCHANGE_SECRET` and `NOTEBOOK_CLOUD_APP_SESSION_KEYS` from
+the bundle on every request, and the bundle is authoritative. Both names must
+arrive as non-empty strings; one that is absent or listed in the bundle's
+`missing` fails the request with `500 server_misconfigured` and a
+`config.secrets_unavailable` log naming only the missing names. There is no
+fallback to the deployment's own copies, so a stale Worker var cannot mask a
+broken grant. A deployment without the binding (celld, local development)
+keeps reading its own values, unchanged.
+
+The two Slack preview secrets, `PAGES_SLACK_BOT_TOKEN` and
+`PAGES_SLACK_SIGNING_SECRET`, are not part of this path. They stay Worker
+secrets ([Optional Slack Work Objects](#optional-slack-work-objects)), and the
+Worker never reads, replaces or removes them because of the bundle.
+
+The bundle is cached per isolate for five minutes. When the window ends, the
+Worker revalidates with the cached etag and accepts a `not_modified` answer;
+the first read past the window waits for that one RPC.
+When STS answers `unavailable` or the RPC fails or times out (five seconds),
+the Worker serves its last good bundle for up to 24 hours, then fails closed.
+`denied` fails immediately and never serves the last good copy, and a bundle
+the Worker cannot parse or a malformed keyring fails closed without entering
+the cache. Keep the Worker's own copies of the two names while a rollback to a
+pre-STS version is possible; delete them once rollback is no longer needed.
+
+Because traces would carry secret-holding requests, the package's structural
+config enables Worker observability with `traces: { "enabled": false }`, and a
+deployment mirrors that in its own file. STS refuses the grant otherwise.
+
 ### The operator's Wrangler file
 
 The operator's file deploys the Pages Worker from the extracted archive. Copy
@@ -1733,7 +1785,10 @@ decides:
   and tests; leave them unset.
 - **Secrets.** The session keyring or single session secret and the identity
   provider's client secret go in with `wrangler secret put`
-  ([On Cloudflare](#on-cloudflare)), never as plain variables.
+  ([On Cloudflare](#on-cloudflare)), never as plain variables. A deployment
+  that binds `STS` gets the session keyring and the Kilo exchange secret from
+  the bundle instead ([Runtime secrets from
+  STS](#runtime-secrets-from-sts)).
 - **Address.** A deployment has one address. Where the Worker authenticates a
   request, it refuses an `Origin` other than `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`
   (`requireSameOrigin` in `worker/auth.ts`), so a second address would serve
