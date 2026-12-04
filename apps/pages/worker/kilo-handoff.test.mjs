@@ -11,6 +11,7 @@ import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mj
 import { authenticate } from "./auth.ts";
 import worker from "./index.ts";
 import { kiloSignIn } from "./kilo-config.ts";
+import { DEFAULT_MINT_TIMEOUT_MS } from "./kilo-exchange.ts";
 import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.ts";
 
 const origin = "http://127.0.0.1:9477";
@@ -121,7 +122,11 @@ test("scoped callbacks keep invalid attempts from consuming the browser handoff"
       async mintTokens({ tokens }) {
         mintCount++;
         const [claim] = tokens;
-        if (tokens.length !== 1 || claim.audience !== "web" || claim.scope !== "web:pages-auth.exchange")
+        if (
+          tokens.length !== 1 ||
+          claim.audience !== "web" ||
+          claim.scope !== "web:pages-auth.exchange"
+        )
           return { status: "invalid_request" };
         return { status: "ok", tokens: [{ ...claim, status: "issued", token: serviceBearer }] };
       },
@@ -150,13 +155,17 @@ test("scoped callbacks keep invalid attempts from consuming the browser handoff"
   kilo.respond((req, res, body) => {
     const accepted =
       req.headers.authorization === `Bearer ${serviceBearer}` &&
-      body.code === validCode && body.audience === audience && body.origin === origin &&
+      body.code === validCode &&
+      body.audience === audience &&
+      body.origin === origin &&
       body.state === state &&
       createHash("sha256").update(body.verifier).digest("base64url") === challenge;
-    res.writeHead(accepted ? 200 : 400).end(JSON.stringify({
-      user: { id: user.id, name: user.name },
-      organizations: [{ id: "org-one", name: "One" }],
-    }));
+    res.writeHead(accepted ? 200 : 400).end(
+      JSON.stringify({
+        user: { id: user.id, name: user.name },
+        organizations: [{ id: "org-one", name: "One" }],
+      }),
+    );
   });
   const response = await callback(env, address.href, started.cookie);
   assert.equal(response.status, 303);
@@ -165,6 +174,65 @@ test("scoped callbacks keep invalid attempts from consuming the browser handoff"
   const replay = await callback(env, address.href, started.cookie);
   assert.equal(replay.status, 400);
   assert.equal(mintCount, 2);
+});
+
+test("scoped callbacks return 503 when STS minting stalls, dispose late results, and never call Kilo", async (t) => {
+  const mintStarted = Promise.withResolvers();
+  const mintResult = Promise.withResolvers();
+  let exchangeRequests = 0;
+  const { env, kilo, lines } = await fixture(t, {
+    PAGES_KILO_SCOPED_EXCHANGE: "true",
+    STS: {
+      mintTokens() {
+        mintStarted.resolve();
+        return mintResult.promise;
+      },
+    },
+  });
+  const started = await begin(env, { returnTo: "/p/abc" });
+  const address = new URL(await throughKilo(started.enter));
+  kilo.respond((_req, res) => {
+    exchangeRequests++;
+    res.writeHead(200).end(JSON.stringify({ user: { id: user.id, name: user.name } }));
+  });
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = callback(env, address.href, started.cookie);
+    await mintStarted.promise;
+    t.mock.timers.tick(DEFAULT_MINT_TIMEOUT_MS);
+
+    const response = await pending;
+    assert.equal(response.status, 503);
+    assert.equal(setCookie(response, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(reasons(lines)[0].reason, "kilo_unavailable");
+    assert.match(await response.text(), /href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"/);
+    assert.equal(rows(env).length, 1);
+    assert.equal(exchangeRequests, 0);
+    assert.equal(kilo.exchanges().length, 0);
+
+    let disposed = 0;
+    mintResult.resolve({
+      status: "ok",
+      tokens: [
+        {
+          audience: "web",
+          scope: "web:pages-auth.exchange",
+          status: "issued",
+          token: "late.scoped.fixture",
+        },
+      ],
+      [Symbol.dispose]() {
+        disposed++;
+      },
+    });
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    assert.equal(disposed, 1);
+    assert.equal(exchangeRequests, 0);
+    assert.equal(kilo.exchanges().length, 0);
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test("a sign-in that starts and ends in one browser makes a session without an email", async (t) => {

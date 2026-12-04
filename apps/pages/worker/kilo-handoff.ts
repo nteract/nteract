@@ -77,7 +77,8 @@ const MAX_CODE_LENGTH = 2048;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const SCOPED_STATE_PREFIX = "s1_";
 const SCOPED_STATE = /^s1_[A-Za-z0-9_-]{43}$/;
-const codeVerifier = (binding: string, state: string) => secretHash(`pages-handoff:${binding}:${state}`);
+const codeVerifier = (binding: string, state: string) =>
+  secretHash(`pages-handoff:${binding}:${state}`);
 
 const MIGRATIONS = Object.freeze([
   Object.freeze({
@@ -310,7 +311,9 @@ async function completeHandoff(
   if (
     scoped &&
     !(await db
-      .prepare("DELETE FROM kilo_handoffs WHERE state_hash = ? AND expires_at > ? RETURNING state_hash")
+      .prepare(
+        "DELETE FROM kilo_handoffs WHERE state_hash = ? AND expires_at > ? RETURNING state_hash",
+      )
       .bind(stateHash, Math.floor(Date.now() / 1000))
       .first())
   )
