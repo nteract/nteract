@@ -385,14 +385,12 @@ try {
     const before = (await tool(owner, "read_page", { page_id: id })).body;
     const tab = await signIn("dev@localhost");
     await tab.goto(`${origin}/p/${id}`);
-    await expect
-      .poll(() => tab.locator(".document-title").evaluate((el) => el.value ?? el.textContent))
-      .toBe("Usage report");
+    const title = tab.getByRole("textbox", { name: "Page title", exact: true });
+    await expect(title).toHaveValue("Usage report", { timeout: 30000 });
     const line = tab.getByRole("group", { name: "Sources", exact: true });
     await expect(line).toHaveCount(0);
-    const margin = await tab
-      .locator(".document-title")
-      .evaluate((el) => getComputedStyle(el).marginBottom);
+    // Without a sources line, the live title keeps its normal 1.5rem margin.
+    await expect(title).toHaveCSS("margin-bottom", "24px");
     await tab.screenshot({ path: `${output}/sources-zero.png` });
     await editOk(id, [
       {
@@ -406,6 +404,7 @@ try {
     // Existing discovery retries an absent sources document while the title
     // subscribes; no table/chart is needed to trigger the lookup.
     await expect(line).toContainText("Usage", { timeout: 75000 });
+    await expect(title).toHaveCSS("margin-bottom", "4px");
     await expect(line).toContainText("added just now");
     await expect(line.locator("svg")).toHaveCount(1);
     const firstTime = await line.locator("time").getAttribute("datetime");
@@ -518,14 +517,9 @@ try {
     await tab.context().setOffline(false);
     const empty = await createPage("No sources", "A plain document.");
     await tab.goto(`${origin}/p/${empty}`);
-    await expect
-      .poll(() => tab.locator(".document-title").evaluate((el) => el.value ?? el.textContent))
-      .toBe("No sources");
+    await expect(title).toHaveValue("No sources", { timeout: 30000 });
     await expect(line).toHaveCount(0);
-    assert.equal(
-      await tab.locator(".document-title").evaluate((el) => getComputedStyle(el).marginBottom),
-      margin,
-    );
+    await expect(title).toHaveCSS("margin-bottom", "24px");
     await tab.context().close();
     complete(
       "sources line: zero/first/refresh/three/many, narrow layout, offline retention, unchanged content and Page navigation",
