@@ -1004,97 +1004,6 @@ details.document-actions > div button {
   background: var(--background);
   border-bottom: 1px solid var(--border);
 }
-.rich-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  width: max-content;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  white-space: nowrap;
-  font-size: 0.85rem;
-  padding: 0.1rem 0;
-}
-.rich-toolbar.is-floating {
-  position: fixed;
-  z-index: 5;
-  max-width: calc(100vw - 2rem);
-  /* Keep the normal row's box size so placement cannot toggle on resize. */
-  padding: 0.1rem 0;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  border-radius: var(--radius-md);
-  box-shadow:
-    inset 0 0 0 1px var(--border),
-    var(--shadow-popover);
-}
-.toolbar-host:has(.is-floating) {
-  border-bottom-color: transparent;
-}
-.toolbar-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-.toolbar-separator {
-  width: 1px;
-  height: 22px;
-  margin: 0 0.35rem;
-  background: var(--border);
-  flex-shrink: 0;
-}
-.toolbar-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 35px;
-  height: 36px;
-  padding: 0 0.5rem;
-  border-radius: 0.35rem;
-}
-.toolbar-icon {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.8;
-}
-.toolbar-button[aria-pressed="true"],
-.toolbar-button.is-active {
-  background: var(--accent);
-  color: var(--foreground);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.highlight-button[data-highlight] {
-  box-shadow:
-    inset 0 -3px 0 color-mix(in oklab, var(--pages-highlight) 80%, transparent),
-    inset 0 0 0 1px var(--border);
-}
-:root.dark .highlight-button[data-highlight] {
-  box-shadow:
-    inset 0 -3px 0 var(--pages-highlight),
-    inset 0 0 0 1px var(--border);
-}
-.toolbar-button[aria-pressed="mixed"] {
-  background: var(--accent);
-  color: var(--foreground);
-  box-shadow: inset 0 -2px var(--ring);
-}
-.toolbar-select {
-  height: 36px;
-  width: 132px;
-  flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: 0.4rem;
-  padding: 0 0.5rem;
-  color: inherit;
-  background: transparent;
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-.toolbar-select:hover {
-  background: var(--accent);
-}
 /* A heading scrolled to by its link (HeadingAnchors.tsx) clears the sticky
    header and the formatting toolbar. */
 .page-block :is(h1, h2, h3, h4, h5, h6) {
@@ -1280,101 +1189,6 @@ dialog::backdrop {
 .app > .error {
   margin: 1rem 1.5rem;
 }
-.peer-caret {
-  position: relative;
-  border-left: 2px solid var(--peer-color, #8161aa);
-  pointer-events: none;
-}
-.peer-caret > span {
-  position: absolute;
-  bottom: 100%;
-  left: -2px;
-  background: var(--peer-color, #8161aa);
-  color: var(--peer-foreground, white);
-  font: 11px system-ui;
-  padding: 2px 5px;
-  white-space: nowrap;
-  border-radius: 3px;
-  max-width: calc(100vw - 2rem);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.peer-selection {
-  background: color-mix(in srgb, var(--peer-color, #8263ac) 17%, transparent);
-}
-/* An agent's selection: the passage a search read hit, or the text a write
-   just changed, before it collapses to a caret. */
-.agent-selection {
-  background: color-mix(in srgb, var(--peer-color) 22%, transparent);
-  border-radius: 2px;
-}
-.agent-progress-passage {
-  background: color-mix(in srgb, var(--primary) 8%, transparent);
-  border-bottom: 1px dotted color-mix(in srgb, var(--primary) 45%, transparent);
-}
-.remote-edit {
-  border-bottom: 2px solid var(--peer-color, var(--warning));
-  animation: illumination 2s ease-out;
-}
-/* A comment anchor is a translucent orange fill with an underline. Over a
-   highlight, the underline marks the comment's extent in both themes. */
-.comment-passage {
-  background: color-mix(in oklab, var(--comment-anchor) var(--comment-anchor-fill), transparent);
-  border-bottom: 2px solid var(--comment-anchor-line);
-}
-.comment-passage-active {
-  background: color-mix(
-    in oklab,
-    var(--comment-anchor) calc(var(--comment-anchor-fill) * 2),
-    transparent
-  );
-}
-/* The passage an open inline composer is commenting on. Focus sits in the
-   popover, so this stands in for the selection it replaced. */
-.comment-draft-passage {
-  background: color-mix(
-    in oklab,
-    var(--comment-anchor) calc(var(--comment-anchor-fill) * 1.4),
-    transparent
-  );
-  border-bottom: 2px solid var(--comment-anchor-line);
-}
-/* A thread the inline composer just created pulses once, then rests. */
-.comment-passage-created {
-  animation: comment-created 1.6s ease-out;
-}
-@keyframes comment-created {
-  from {
-    background: color-mix(
-      in oklab,
-      var(--comment-anchor) calc(var(--comment-anchor-fill) * 2.4),
-      transparent
-    );
-  }
-}
-/* Images and charts carry discussions in the corner control. The node still
-   carries the passage attributes used for navigation and composer placement. */
-:is(.wordgard-view-node, .pages-image-node):is(.comment-passage, .comment-draft-passage) {
-  background: transparent;
-  border-bottom: 0;
-  animation: none;
-}
-/* A node from a newer build: a notice in place of the node. */
-.unknown-node {
-  display: block;
-  padding: 0.85rem 1rem;
-  border: 1px dashed var(--border);
-  border-radius: 0.45rem;
-  color: var(--muted-foreground);
-  font-size: 0.82rem;
-}
-span.unknown-node {
-  display: inline-block;
-  padding: 0 0.4rem;
-}
-.unknown-node::before {
-  content: attr(data-pages-notice);
-}
 .screen-error {
   max-width: 36rem;
   margin: 4rem auto;
@@ -1389,20 +1203,6 @@ span.unknown-node {
   margin-bottom: 0.35rem;
   color: var(--muted-foreground);
   font-size: 0.82rem;
-}
-@keyframes illumination {
-  from {
-    background: color-mix(in srgb, var(--peer-color, var(--warning)) 18%, transparent);
-  }
-  to {
-    background: transparent;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .remote-edit,
-  .comment-passage-created {
-    animation: none;
-  }
 }
 @media (max-width: 900px) {
   .app-header,
@@ -1441,17 +1241,6 @@ span.unknown-node {
     top: 64px;
     margin: 0 -0.65rem 1rem;
     padding: 0.15rem 0.3rem;
-  }
-  .toolbar-button {
-    min-width: 44px;
-    height: 44px;
-  }
-  .toolbar-select {
-    height: 44px;
-    width: 124px;
-  }
-  .toolbar-separator {
-    margin: 0 0.2rem;
   }
   .icon-button {
     width: 44px;

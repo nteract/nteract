@@ -7,8 +7,8 @@ import path from "node:path";
  * rather than bundled into render-blocking `app.css`.
  *
  * `before` sheets insert their `<style>` ahead of the entire `app.css` bundle
- * (ahead of both `wordgard.css` and `style.css`), so they should avoid
- * equal-specificity collisions with `wordgard.css` and let `style.css`
+ * (ahead of both `wordgard-prose.css` and `style.css`), so they should avoid
+ * equal-specificity collisions with `wordgard-prose.css` and let `style.css`
  * overrides win. `after` sheets insert immediately after `app.css` (before
  * `/deployment-theme.css`) so they win over `style.css` just as before.
  */
@@ -21,6 +21,7 @@ export const LAZY_STYLES = Object.freeze({
   "save-status.css": "before",
   "sharing-panel.css": "before",
   "sources-panel.css": "before",
+  "wordgard.css": "before",
   "formatting-toolbar.css": "after",
   "starter-cards.css": "after",
 });

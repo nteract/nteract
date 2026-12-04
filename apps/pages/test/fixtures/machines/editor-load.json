@@ -10,7 +10,8 @@
   "events": [
     "start",
     "loaded",
-    "failed"
+    "failed",
+    "stylesFailed"
   ],
   "unreachable": [
     [
@@ -22,6 +23,11 @@
       "idle",
       "failed",
       "The import runs only after start"
+    ],
+    [
+      "idle",
+      "stylesFailed",
+      "A Page open starts the editor before its styles"
     ]
   ],
   "rows": [
@@ -197,6 +203,67 @@
         "state": {
           "name": "failed",
           "message": "404"
+        },
+        "effects": [],
+        "rejected": "The editor import already settled"
+      }
+    },
+    {
+      "label": "the render stylesheet fails with the module loading",
+      "state": {
+        "name": "loading"
+      },
+      "event": {
+        "type": "stylesFailed",
+        "message": "missing stylesheet"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "message": "missing stylesheet"
+        },
+        "effects": [
+          {
+            "type": "checkBuild"
+          }
+        ]
+      }
+    },
+    {
+      "label": "the render stylesheet fails with the module ready",
+      "state": {
+        "name": "ready"
+      },
+      "event": {
+        "type": "stylesFailed",
+        "message": "missing stylesheet"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "message": "missing stylesheet"
+        },
+        "effects": [
+          {
+            "type": "checkBuild"
+          }
+        ]
+      }
+    },
+    {
+      "label": "the render stylesheet fails with the module failed",
+      "state": {
+        "name": "failed",
+        "message": "first failure"
+      },
+      "event": {
+        "type": "stylesFailed",
+        "message": "missing stylesheet"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "message": "first failure"
         },
         "effects": [],
         "rejected": "The editor import already settled"

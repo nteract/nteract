@@ -96,22 +96,26 @@ try {
   const storageState = await owner.context().storageState();
   // The editor chunk is the largest of app.js's dynamic imports (the other is
   // the card image shrink pass); the WASM is the hashed URL app.js names.
-  const { editorChunk, wasm } = await owner.evaluate(async () => {
+  const { editorChunk, editorStyles, wasm } = await owner.evaluate(async () => {
     const html = await (await fetch("/")).text();
     const app = html.match(/src="(\/app-[A-Z2-7]{8}\.js)"/)[1];
     const source = await (await fetch(app)).text();
     const imports = [...source.matchAll(/import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/g)].map(
       (match) => `/${match[1]}`,
     );
-    const sizes = await Promise.all(
-      imports.map(async (url) => (await (await fetch(url)).text()).length),
-    );
+    const modules = await Promise.all(imports.map(async (url) => (await fetch(url)).text()));
+    const sizes = modules.map((source) => source.length);
     return {
       editorChunk: imports.length ? imports[sizes.indexOf(Math.max(...sizes))] : null,
+      editorStyles:
+        imports[
+          modules.findIndex((source) => source.includes('style[data-pages-style="wordgard.css"]'))
+        ],
       wasm: source.match(/\/automerge-[A-Z2-7]{8}\.wasm/)?.[0] ?? null,
     };
   });
   assert.ok(editorChunk, "app.js imports the editor dynamically");
+  assert.ok(editorStyles, "the live editor styles load independently");
   assert.ok(wasm, "app.js names the hashed WASM");
 
   for (const [name, viewport] of [
@@ -134,6 +138,9 @@ try {
       editor_chunk_start: round(editorStart),
       wasm_start: round(found[0].startTime),
     };
+    // Wait for the warmed editor module to evaluate its toolbar stylesheet.
+    await expect(page.locator('style[data-pages-style="formatting-toolbar.css"]')).toHaveCount(1);
+    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(0);
     await page.screenshot({ path: path.join(output, `home-${name}.png`) });
     await page.context().close();
   }
@@ -150,11 +157,29 @@ try {
     await row.click();
     await expect(page).toHaveURL(/\/p\//, { timeout: 30000 });
     await expect(page.locator("wg-content").first()).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(1);
     assert.ok((await entries(page, editorChunk)).length > 0);
     assert.equal((await entries(page, wasm)).length, 1, "the open downloads the WASM once");
     await page.context().close();
   }
   complete("/pages loads neither the editor nor the WASM until a row opens a Page");
+
+  {
+    const page = await fresh(storageState, WIDE);
+    await page.route(origin + editorStyles, (route) => route.fulfill({ status: 404 }));
+    await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator('style[data-pages-style="formatting-toolbar.css"]')).toHaveCount(1);
+    await page.locator(ROWS).first().click();
+    await expect(page).toHaveURL(/\/p\//);
+    await expect(
+      page.locator(".build-update[role=alert]").getByRole("button", { name: "Reload" }),
+    ).toBeVisible();
+    await expect(page.locator("wg-content")).toHaveCount(0);
+    await page.context().close();
+  }
+  complete(
+    "a missing editor stylesheet offers Reload at the Page address after Home warmed the editor",
+  );
 
   for (const [name, viewport] of [
     ["wide", WIDE],
