@@ -18,8 +18,8 @@ const escapeAttribute = (value: string): string =>
  * Configure the app shell at delivery, including shells used by link previews.
  * A configured shell names the output frame URL (`value`, or the build's
  * default) and, with `library`, the library origin views import the catalog
- * from (viewer/anywidget-view.ts), with the CSP that admits both. Without
- * either setting the shell is the build's own. Asset bytes stay immutable;
+ * from (viewer/anywidget-view.ts), with the CSP that admits both. With no
+ * deployment overrides the shell uses its build-time policy. Asset bytes stay immutable;
  * configured HTML has no build-time validator.
  */
 export function outputFrameAssets(
@@ -28,8 +28,15 @@ export function outputFrameAssets(
   pageOrigin: string,
   library?: string | undefined,
   localPictureOrigin?: string | undefined,
+  cloudflareWebAnalytics = false,
 ): AssetsFetcher {
-  if (value === undefined && library === undefined && !localPictureOrigin) return assets;
+  if (
+    value === undefined &&
+    library === undefined &&
+    !localPictureOrigin &&
+    !cloudflareWebAnalytics
+  )
+    return assets;
   const frameUrl = outputFrameUrl(value ?? OUTPUT_FRAME_URL, pageOrigin);
   const libraries = library === undefined ? undefined : libraryOrigin(library);
   const meta =
@@ -60,7 +67,10 @@ export function outputFrameAssets(
       const body = html.replace("</head>", () => `${meta}</head>`);
       const out = new Headers(response.headers);
       // Set this here even when the host's asset binding omits _headers.
-      out.set("content-security-policy", viewerCsp(frameUrl, libraries, localPictureOrigin));
+      out.set(
+        "content-security-policy",
+        viewerCsp(frameUrl, libraries, localPictureOrigin, cloudflareWebAnalytics),
+      );
       for (const key of ["etag", "last-modified", "content-length", "content-encoding"])
         out.delete(key);
       out.set("cache-control", "no-store");

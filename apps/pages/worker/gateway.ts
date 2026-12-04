@@ -183,6 +183,7 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
+    PAGES_CLOUDFLARE_WEB_ANALYTICS?: string;
     PAGES_THEME_TOKENS?: string;
     PAGES_BRAND_NAME?: string;
     PAGES_BRAND_MARK_URL?: string;
@@ -1582,10 +1583,12 @@ const gateway = {
       // /project/<id>/{meta,card}.json; everything else under /p/, /project/
       // and /s/ is the app's.
       const pictureOrigin = localPictureOrigin(env);
+      const cloudflareWebAnalytics = env.PAGES_CLOUDFLARE_WEB_ANALYTICS === "1";
       if (
         env.PAGES_OUTPUT_FRAME_URL !== undefined ||
         env.PAGES_LIBRARY_ORIGIN !== undefined ||
-        pictureOrigin
+        pictureOrigin ||
+        cloudflareWebAnalytics
       ) {
         env = Object.create(env, {
           ASSETS: {
@@ -1595,6 +1598,7 @@ const gateway = {
               env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || url.origin,
               env.PAGES_LIBRARY_ORIGIN,
               pictureOrigin ?? undefined,
+              cloudflareWebAnalytics,
             ),
           },
         });

@@ -2162,6 +2162,14 @@ A body edit refused with `resync_required` needs none of these: the run rereads
 the Page and writes its whole body again, which gives the same result whether or not the edit
 applied.
 
+## Cloudflare Web Analytics
+
+For a proxied deployment using Cloudflare's automatic beacon injection, set
+`PAGES_CLOUDFLARE_WEB_ANALYTICS="1"` on the Pages host. This permits the
+beacon script in the viewer CSP. Reports use the existing same-origin
+`/cdn-cgi/rum` endpoint. Enable automatic injection separately in Cloudflare.
+The default viewer policy and the output frame do not include this permission.
+
 ## Interactive output host
 
 Set `PAGES_OUTPUT_FRAME_URL` in the deployment's Worker environment to use your
