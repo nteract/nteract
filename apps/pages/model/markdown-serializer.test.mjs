@@ -19,6 +19,7 @@ import { nativeRead, readMarkdown } from "./native-read.ts";
 import {
   decode,
   encode,
+  Cell,
   CodeBlock,
   CodeBlockLanguage,
   PagesLink,
@@ -28,8 +29,11 @@ import {
   Blockquote,
   BulletList,
   HorizontalRule,
+  LineBreak,
   ListItem,
   Paragraph,
+  Table,
+  TableRow,
 } from "./wordgard-doc.ts";
 import { PAGE_ID, pageWithSpans, randomInputs, shapeInputs } from "../test/address-inputs.mjs";
 const S = (value) => new A.ImmutableString(value);
@@ -216,6 +220,18 @@ const Chip = Leaf.Type.define("TestChip", { inline: true, shape: { element: "spa
 const Glow = Mark.Type.define("TestGlow", { shape: { element: "b" } });
 const para = (...content) => Paragraph.create(content);
 const NOTICE = "\\[Unsupported node\\]";
+
+test("prose keeps breaks before content; table cells also keep trailing breaks", () => {
+  const first = Leaf.text("first"),
+    next = Leaf.text("next");
+  const prose = para(LineBreak, first, LineBreak, LineBreak, next, LineBreak, LineBreak);
+  assert.equal(exportMarkdown({ content: [prose] }), "\\\nfirst\\\n\\\nnext");
+  assert.equal(exportMarkdown({ content: [para(LineBreak, LineBreak)] }), "");
+
+  const cell = Cell.create([first, LineBreak, LineBreak]);
+  const table = Table.create([TableRow.create([cell])]);
+  assert.equal(exportMarkdown({ content: [table] }), "| first<br><br> |\n| --- |");
+});
 
 test("a block node with no renderer reads as the notice, then its content", () => {
   const content = [Box.create([para(Leaf.text("inside"))]), para(Leaf.text("after"))];
