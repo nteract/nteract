@@ -209,7 +209,13 @@ try {
     await page.goto(origin + "/");
     await expect.poll(session.held, { timeout: 10000 }).toBeGreaterThan(0);
     await context.clock.fastForward(REQUEST_TIMEOUT_MS);
-    await expect(alerts(page).filter({ hasText: TIMED_OUT })).toBeVisible({ timeout: 10000 });
+    await expect(
+      alerts(page).getByRole("heading", { name: "Couldn't check your session" }),
+    ).toBeVisible({
+      timeout: 10000,
+    });
+    await page.getByText("What happened?", { exact: true }).click();
+    await expect(page.getByText(TIMED_OUT, { exact: true })).toBeVisible();
     await page.screenshot({ path: `${output}/first-check-timed-out.png` });
     complete("a first session check that times out still says so");
     await session.release();
