@@ -10,6 +10,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
+import { safeReturnTo } from "../worker/http-safety.ts";
 
 // Sign-out leaves for / through location.href, a navigation jsdom can't
 // follow. Every other jsdom error still prints.
@@ -186,7 +187,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   );
   for (
     let i = 0;
-    i < 20 && document.querySelector('[role="status"]')?.textContent === "Connecting…";
+    i < 20 && document.querySelector('[role="status"]')?.textContent === "Checking your session…";
     i++
   )
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
@@ -226,7 +227,8 @@ test("a first visit whose session check answers 401 lands signed out with no ban
 
 test("a signed-out visit to a Page link asks to sign in to that Page and returns to it", async () => {
   const pageId = "44444444-4444-4444-8444-444444444444";
-  history.replaceState(null, "", `/p/${pageId}`);
+  const address = `/p/${pageId}/shared?from=link#comment-1`;
+  history.replaceState(null, "", address);
   try {
     await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
     assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
@@ -243,14 +245,29 @@ test("a signed-out visit to a Page link asks to sign in to that Page and returns
     );
     assert.equal(
       signIn?.getAttribute("href"),
-      `/api/auth/login?return_to=${encodeURIComponent(`/p/${pageId}`)}`,
+      `/api/auth/login?return_to=${encodeURIComponent(address)}`,
     );
   } finally {
     history.replaceState(null, "", "/");
   }
 });
 
-test("a first visit that can't reach the server says so once", async () => {
+test("sign-in preserves a shared fragment containing a backslash through return-path validation", async () => {
+  const address = "/p/44444444-4444-4444-8444-444444444444/shared?from=link#section\\one";
+  history.replaceState(null, "", address);
+  try {
+    await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
+    const signIn = document.querySelector('a[href^="/api/auth/login"]');
+    const returnTo = new URL(signIn.href).searchParams.get("return_to");
+    const expected = address.replaceAll("\\", "%5C");
+    assert.equal(returnTo, expected);
+    assert.equal(safeReturnTo(returnTo, location.origin), expected);
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+test("a first visit that can't reach the server keeps the account unknown and offers reload", async () => {
   const app = await boot(
     () =>
       new Response("<!DOCTYPE html><title>503 | Cloudflare</title>", {
@@ -258,8 +275,49 @@ test("a first visit that can't reach the server says so once", async () => {
         headers: { "Content-Type": "text/html" },
       }),
   );
-  assert.equal(document.querySelector("h1")?.textContent, "A place to write together.");
+  assert.equal(document.querySelector("h1")?.textContent, "Couldn't check your session");
+  assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
+  assert.equal(document.querySelector(".welcome a")?.textContent, "Reload this page");
   assert.deepEqual(app.banners(), [SERVER_UNREACHABLE_ACTION]);
+});
+
+test("a slow first session check offers reload at the shared address, then settles signed out", async () => {
+  const path = "/p/44444444-4444-4444-8444-444444444444/shared?from=link#comment-1";
+  history.replaceState(null, "", path);
+  let answer;
+  const pending = new Promise((resolve) => {
+    answer = resolve;
+  });
+  try {
+    const app = await boot(() => pending);
+    assert.equal(document.querySelector('[role="status"]')?.textContent, "Checking your session…");
+    assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
+    assert.equal(document.querySelector(".welcome a")?.href, `http://localhost${path}`);
+    assert.deepEqual(app.banners(), []);
+    await act(async () => {
+      answer(Response.json({ identity: null, canWrite: false }));
+    });
+    assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
+    assert.equal(document.querySelector(".welcome a")?.textContent, "agent guide");
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+test("a failed first session check can recover on the next visibility check", async () => {
+  let unavailable = true;
+  const app = await boot(() =>
+    unavailable
+      ? Response.json({ error: "Temporarily unavailable" }, { status: 503 })
+      : Response.json({ identity: null, canWrite: false }),
+  );
+  assert.equal(document.querySelector("h1")?.textContent, "Couldn't check your session");
+  unavailable = false;
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal(document.querySelector("h1")?.textContent, "A place to write together.");
+  assert.deepEqual(app.banners(), []);
 });
 
 const signedIn = () =>

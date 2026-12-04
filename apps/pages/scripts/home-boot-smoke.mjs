@@ -190,6 +190,55 @@ try {
     await page.context().close();
   }
   complete("A direct Page load preloads the WASM from <head>, downloaded once");
+
+  for (const [name, viewport] of [
+    ["wide", WIDE],
+    ["narrow", NARROW],
+  ]) {
+    const page = await fresh(undefined, viewport);
+    const address = `${origin}/p/${pages[0]}/shared?from=link#comment-1`;
+    // Even a failed app bundle leaves a native link that can reload the
+    // requested Page. No account or editor is needed for this recovery.
+    await page.route(/\/app-[A-Z2-7]{8}\.js$/, (route) => route.abort());
+    await page.goto(address, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("status")).toHaveText("Loading Pages…");
+    await expect(page.getByRole("link", { name: "Reload this page" })).toBeVisible();
+    await page.screenshot({ path: path.join(output, `startup-bundle-failed-${name}.png`) });
+    await page.unroute(/\/app-[A-Z2-7]{8}\.js$/);
+
+    let release;
+    let failSession = true;
+    const sessionGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/auth/session", async (route) => {
+      if (failSession) {
+        await sessionGate;
+        await route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+      } else {
+        await route.fulfill({ json: { identity: null, canWrite: false } });
+      }
+    });
+    await page.getByRole("link", { name: "Reload this page" }).click();
+    await expect(page.getByRole("status")).toHaveText("Checking your session…");
+    await expect(page).toHaveURL(address);
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: path.join(output, `startup-session-pending-${name}.png`) });
+    release();
+    await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: path.join(output, `startup-session-failed-${name}.png`) });
+
+    failSession = false;
+    // A fragment must not turn Reload into an in-document anchor jump.
+    await page.getByRole("link", { name: "Reload this page" }).click();
+    await expect(page.getByRole("heading", { name: "Sign in to open this Page." })).toBeVisible();
+    await expect(page).toHaveURL(address);
+    await page.context().close();
+  }
+  complete(
+    "A shared-link visitor can reload a failed bundle or session check without losing the Page",
+  );
 } catch (error) {
   report.failure = error.stack ?? String(error);
   report.errors.push(error.message);

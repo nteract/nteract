@@ -1212,7 +1212,8 @@ function App() {
         if (!alive) return;
         const banner = sessionCheckBanner(error, { notice });
         if (banner !== undefined) setSessionNotice({ message: banner, signIn: false });
-        setAccount((value) => (value === undefined ? null : value));
+        // An unanswered first check leaves the account unknown. Only the
+        // host's answer can say that this visitor needs to sign in.
       },
     });
     auth.current = maintenance;
@@ -2490,7 +2491,26 @@ function App() {
       )}
       {account === undefined ? (
         <main className="welcome">
-          <p role="status">Connecting…</p>
+          {sessionNotice ? (
+            <>
+              <h1>Couldn't check your session</h1>
+              <p>Reload to try again. Your sign-in status hasn't been confirmed.</p>
+            </>
+          ) : (
+            <p role="status">Checking your session…</p>
+          )}
+          <p>
+            {!sessionNotice && "Taking a while? "}
+            <a
+              href={location.href}
+              onClick={(event) => {
+                event.preventDefault();
+                location.reload();
+              }}
+            >
+              Reload this page
+            </a>
+          </p>
         </main>
       ) : !account ? (
         <main className="welcome">
@@ -2509,7 +2529,7 @@ function App() {
           <div className="welcome-actions">
             <a
               className="primary"
-              href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search)}`}
+              href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`}
             >
               Sign in
             </a>
