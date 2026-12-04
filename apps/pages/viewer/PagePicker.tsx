@@ -104,7 +104,7 @@ export function PagePicker({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground"
+            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground max-sm:h-11 max-sm:w-11"
             aria-label="Close Pages"
             onClick={onClose}
           >

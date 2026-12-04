@@ -3457,36 +3457,6 @@ html:has(main.workspace.document) {
   align-items: center;
   gap: 0.4rem;
 }
-.library-project-banner-actions .library-project-add,
-.library-project-banner-actions .library-project-open {
-  min-height: 34px;
-  padding: 0.3rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
-  font-size: 0.84rem;
-  font-weight: 500;
-  white-space: nowrap;
-  text-decoration: none;
-}
-.library-project-banner-actions .library-project-add:hover:not(:disabled),
-.library-project-banner-actions .library-project-open:hover {
-  background: var(--accent);
-}
-.library-project-clear {
-  width: 34px;
-  height: 34px;
-  border-radius: 0.5rem;
-  color: var(--muted-foreground);
-}
-.library-project-clear:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.library-project-clear svg {
-  width: 15px;
-  height: 15px;
-}
 .library-matching-projects {
   margin: 0 0 1.25rem;
 }

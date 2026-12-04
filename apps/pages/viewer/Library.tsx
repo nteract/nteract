@@ -694,7 +694,7 @@ export function Library({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="library-project-add"
+                className="library-project-add bg-card whitespace-nowrap max-sm:h-10"
                 disabled={creating}
                 onClick={() => onCreateInProject?.(activeProject.project_id)}
               >
@@ -702,7 +702,12 @@ export function Library({
               </Button>
             )}
             {onOpenProject && (
-              <Button asChild variant="outline" size="sm" className="library-project-open">
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="library-project-open bg-card whitespace-nowrap no-underline max-sm:h-10"
+              >
                 <a
                   href={projectPath(activeProject.project_id)}
                   onClick={follow(() => onOpenProject(activeProject.project_id))}
@@ -715,7 +720,7 @@ export function Library({
               type="button"
               variant="ghost"
               size="icon"
-              className="library-project-clear h-8 w-8 text-muted-foreground hover:text-foreground"
+              className="library-project-clear h-8 w-8 text-muted-foreground hover:text-foreground max-sm:h-10 max-sm:w-10"
               aria-label="Clear Project filter"
               title="Clear Project filter"
               onClick={() => choose({ projectId: null })}
