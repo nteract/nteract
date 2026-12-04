@@ -258,19 +258,22 @@ their exact libraries ([worker/library-archive.ts](worker/library-archive.ts)):
 
 - **Lazy, atomic copy.** No deploy step is needed. The first request for a
   build's own `manifest.json` copies the revision from build assets into
-  `PAGES_ASSETS` after sending the response, verifying each file's sha256
-  against the manifest and the manifest's against the revision, and writing
-  `manifest.json` last. An interrupted copy leaves no manifest, so readers see
-  the revision as absent and the next attempt re-uploads the same bytes.
+  `PAGES_ASSETS` after sending the response, uploading non-manifest files with
+  bounded concurrency (6), verifying each file's sha256 against the manifest
+  and the manifest's against the revision, and writing `manifest.json` last. An
+  interrupted copy leaves no manifest, so readers see the revision as absent;
+  a retry lists keys already under `catalog/<revision>/` and copies only the
+  missing files before writing `manifest.json`.
 - **Retry and deadline.** Each isolate checks the bucket once per revision.
   After a failed check or copy it backs off from 1 minute (doubling up to 1
   hour) and logs `library_catalog.archive_failed` with the revision and reason.
   Work still running after 2 minutes fails with reason `deadline` so dropped
   runtime tasks never wedge the revision.
-- **Subrequests and fallback.** Archiving makes one bucket `head`, reads each
-  catalog file from assets once, and puts it once. Size the
-  Worker subrequest limit for the number of files in the revision. A host without the bucket binding serves its build's
-  catalog alone.
+- **Subrequests and fallback.** Archiving makes one bucket `head`, one bucket
+  `list` per 1,000 keys under the revision prefix, reads each unarchived
+  catalog file from assets once, and puts it once. Size the Worker subrequest
+  limit for the number of files in the revision. A host without the bucket
+  binding serves its build's catalog alone.
 
 The build reports the byte size and file count of each revision.
 Nothing deletes archived revisions; the retention rule is undecided. Page

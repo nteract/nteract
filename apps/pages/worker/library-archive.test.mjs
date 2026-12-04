@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
+  ARCHIVE_COPY_CONCURRENCY,
   EFFECT_DEADLINE_MS,
   archiveKey,
   archiveTransition,
@@ -101,14 +102,13 @@ test("the copy puts every listed file, checked, and then the manifest", async ()
   const { revision, manifest, files } = catalogFixture();
   const bucket = new Bucket();
   await copyRevision({ assets: assetsBinding(files), bucket, origin, revision });
-  assert.deepEqual(
-    bucket.calls.map(([method, key]) => `${method} ${key}`),
-    [
-      `put catalog/${revision}/shout.js`,
-      `put catalog/${revision}/sift.wasm`,
-      `put catalog/${revision}/manifest.json`,
-    ],
-  );
+  assert.deepEqual(bucket.calls[0], ["list", `catalog/${revision}/`]);
+  const puts = bucket.calls.filter(([method]) => method === "put").map(([, key]) => key);
+  assert.deepEqual(puts.slice(0, -1).sort(), [
+    `catalog/${revision}/shout.js`,
+    `catalog/${revision}/sift.wasm`,
+  ]);
+  assert.equal(puts.at(-1), `catalog/${revision}/manifest.json`);
   assert.equal(
     new TextDecoder().decode(bucket.objects.get(archiveKey(revision, "manifest.json"))),
     manifest,
@@ -295,4 +295,265 @@ test("a copy that never settles fails at its deadline, is logged, and a later re
   await archive.request(io);
   assert.deepEqual(archive.state(revision), { kind: "archived" });
   assert.ok(bucket.objects.has(archiveKey(revision, "manifest.json")));
+});
+
+function multiFileCatalog(count) {
+  const names = Array.from({ length: count }, (_, i) => `file-${String(i).padStart(2, "0")}.js`);
+  const bodies = new Map();
+  const manifestFiles = {};
+  for (const name of names) {
+    const bytes = new TextEncoder().encode(`export const id = ${JSON.stringify(name)};\n`);
+    bodies.set(name, bytes);
+    manifestFiles[name] = sha256(bytes);
+  }
+  const manifest = JSON.stringify({ imports: {}, files: manifestFiles }, null, 2) + "\n";
+  const revision = sha256(manifest);
+  const files = new Map([
+    [
+      `/catalog/${revision}/manifest.json`,
+      [new TextEncoder().encode(manifest), "application/json"],
+    ],
+  ]);
+  for (const [name, bytes] of bodies)
+    files.set(`/catalog/${revision}/${name}`, [bytes, "text/javascript"]);
+  return { revision, manifest, files, names };
+}
+
+test("copyRevision copies non-manifest files concurrently up to the concurrency bound", async () => {
+  for (const [count, concurrency, expectedPeak] of [
+    [12, 4, 4],
+    [10, undefined, ARCHIVE_COPY_CONCURRENCY],
+  ]) {
+    const { revision, files } = multiFileCatalog(count);
+    const baseBucket = new Bucket();
+    let inFlight = 0;
+    let peak = 0;
+    let firstWaveReleased = false;
+    const waiters = [];
+    const bucket = {
+      head: (key) => baseBucket.head(key),
+      get: (key) => baseBucket.get(key),
+      list: (options) => baseBucket.list(options),
+      delete: () => Promise.resolve(),
+      async put(key, bytes) {
+        if (!key.endsWith("/manifest.json")) {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          if (!firstWaveReleased) {
+            await new Promise((resolve) => {
+              waiters.push(resolve);
+              if (waiters.length >= expectedPeak) {
+                firstWaveReleased = true;
+                while (waiters.length) waiters.shift()();
+              }
+            });
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+          inFlight--;
+        }
+        return baseBucket.put(key, bytes);
+      },
+    };
+    const options =
+      concurrency === undefined
+        ? { assets: assetsBinding(files), bucket, origin, revision }
+        : { assets: assetsBinding(files), bucket, origin, revision, concurrency };
+    await copyRevision(options);
+    assert.equal(peak, expectedPeak);
+    assert.ok(peak > 1);
+    for (const [path, [bytes]] of files)
+      assert.deepEqual(baseBucket.objects.get(path.slice(1)), new Uint8Array(bytes));
+  }
+});
+
+test("copyRevision writes manifest.json strictly after every other file finishes", async () => {
+  const { revision, files, names } = multiFileCatalog(6);
+  const baseBucket = new Bucket();
+  const slowKey = archiveKey(revision, names[0]);
+  const manifestKey = archiveKey(revision, "manifest.json");
+  let releaseSlow;
+  let slowStarted;
+  const slowGate = new Promise((resolve) => {
+    releaseSlow = resolve;
+  });
+  const slowEntered = new Promise((resolve) => {
+    slowStarted = resolve;
+  });
+  let fastCompleted = 0;
+  let allFastDone;
+  const fastFinished = new Promise((resolve) => {
+    allFastDone = resolve;
+  });
+
+  const bucket = {
+    head: (key) => baseBucket.head(key),
+    get: (key) => baseBucket.get(key),
+    list: (options) => baseBucket.list(options),
+    delete: () => Promise.resolve(),
+    async put(key, bytes) {
+      if (key === slowKey) {
+        slowStarted();
+        await slowGate;
+      }
+      const result = await baseBucket.put(key, bytes);
+      if (key !== slowKey && key !== manifestKey) {
+        fastCompleted++;
+        if (fastCompleted === names.length - 1) allFastDone();
+      }
+      return result;
+    },
+  };
+
+  const copyPromise = copyRevision({
+    assets: assetsBinding(files),
+    bucket,
+    origin,
+    revision,
+    concurrency: 3,
+  });
+
+  await Promise.all([slowEntered, fastFinished]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(baseBucket.objects.has(manifestKey), false);
+  assert.equal(
+    baseBucket.calls.some(([method, key]) => method === "put" && key === manifestKey),
+    false,
+  );
+
+  releaseSlow();
+  await copyPromise;
+
+  const puts = baseBucket.calls.filter(([method]) => method === "put").map(([, key]) => key);
+  assert.equal(puts.length, names.length + 1);
+  assert.equal(puts.at(-1), manifestKey);
+  assert.equal(baseBucket.objects.has(manifestKey), true);
+});
+
+test("a failing file stops scheduling unstarted files and never writes manifest.json", async () => {
+  const { revision, files, names } = multiFileCatalog(10);
+  const assets = assetsBinding(files);
+  const baseBucket = new Bucket();
+  const failKey = archiveKey(revision, names[0]);
+  const secondKey = archiveKey(revision, names[1]);
+  let releaseSecond;
+  const secondGate = new Promise((resolve) => {
+    releaseSecond = resolve;
+  });
+  let bothStarted;
+  let entered = 0;
+  const twoInFlight = new Promise((resolve) => {
+    bothStarted = resolve;
+  });
+
+  const bucket = {
+    head: (key) => baseBucket.head(key),
+    get: (key) => baseBucket.get(key),
+    list: (options) => baseBucket.list(options),
+    delete: () => Promise.resolve(),
+    async put(key, bytes) {
+      if (key === failKey || key === secondKey) {
+        entered++;
+        if (entered === 2) bothStarted();
+        await twoInFlight;
+        if (key === failKey) {
+          releaseSecond();
+          throw Error("put failed");
+        }
+        await secondGate;
+      }
+      return baseBucket.put(key, bytes);
+    },
+  };
+
+  await assert.rejects(copyRevision({ assets, bucket, origin, revision, concurrency: 2 }), {
+    message: "put failed",
+  });
+  assert.equal(baseBucket.objects.has(archiveKey(revision, "manifest.json")), false);
+  const requestedNames = assets.requests.map(({ pathname }) => pathname.split("/").at(-1));
+  assert.deepEqual(requestedNames.sort(), [names[0], names[1], "manifest.json"].sort());
+});
+
+test("partial resume via bucket.list skips already-present files and writes manifest.json last", async () => {
+  const { revision, files, names } = multiFileCatalog(6);
+  const assets = assetsBinding(files);
+  const bucket = new Bucket();
+  for (const name of names.slice(0, 3)) {
+    const [bytes] = files.get(`/catalog/${revision}/${name}`);
+    bucket.objects.set(archiveKey(revision, name), new Uint8Array(bytes));
+  }
+
+  await copyRevision({ assets, bucket, origin, revision, concurrency: 3 });
+
+  const requestedNames = assets.requests.map(({ pathname }) => pathname.split("/").at(-1)).sort();
+  assert.deepEqual(requestedNames, [...names.slice(3), "manifest.json"].sort());
+  const puts = bucket.calls.filter(([method]) => method === "put").map(([, key]) => key);
+  assert.deepEqual(
+    puts.slice(0, -1).sort(),
+    names.slice(3).map((name) => archiveKey(revision, name)),
+  );
+  assert.equal(puts.at(-1), archiveKey(revision, "manifest.json"));
+  for (const [path, [bytes]] of files)
+    assert.deepEqual(bucket.objects.get(path.slice(1)), new Uint8Array(bytes));
+});
+
+test("partial resume paginates bucket.list and falls back when list is missing or fails", async () => {
+  // Paginated list (2 keys per page across 4 pre-existing keys).
+  const paged = multiFileCatalog(6);
+  const pagedBucket = new Bucket();
+  for (const name of paged.names.slice(0, 4)) {
+    const [bytes] = paged.files.get(`/catalog/${paged.revision}/${name}`);
+    pagedBucket.objects.set(archiveKey(paged.revision, name), new Uint8Array(bytes));
+  }
+  const pagedAssets = assetsBinding(paged.files);
+  const paginatedBucket = {
+    head: (key) => pagedBucket.head(key),
+    get: (key) => pagedBucket.get(key),
+    put: (key, bytes) => pagedBucket.put(key, bytes),
+    delete: () => Promise.resolve(),
+    list: (options) => pagedBucket.list({ ...options, limit: 2 }),
+  };
+  await copyRevision({
+    assets: pagedAssets,
+    bucket: paginatedBucket,
+    origin,
+    revision: paged.revision,
+  });
+  assert.equal(pagedBucket.calls.filter(([method]) => method === "list").length, 2);
+  assert.deepEqual(
+    pagedAssets.requests.map(({ pathname }) => pathname.split("/").at(-1)).sort(),
+    [...paged.names.slice(4), "manifest.json"].sort(),
+  );
+  assert.ok(pagedBucket.objects.has(archiveKey(paged.revision, "manifest.json")));
+
+  // Minimal bucket with no list method falls back to uploading all files.
+  const noListFixture = catalogFixture();
+  const backing = new Bucket();
+  const minimalBucket = {
+    head: (key) => backing.head(key),
+    get: (key) => backing.get(key),
+    put: (key, bytes) => backing.put(key, bytes),
+    delete: () => Promise.resolve(),
+  };
+  await copyRevision({
+    assets: assetsBinding(noListFixture.files),
+    bucket: minimalBucket,
+    origin,
+    revision: noListFixture.revision,
+  });
+  assert.ok(backing.objects.has(archiveKey(noListFixture.revision, "manifest.json")));
+
+  // Bucket whose list throws falls back to uploading all files.
+  const failingListFixture = catalogFixture();
+  const failingListBucket = new Bucket();
+  failingListBucket.fail = "list";
+  await copyRevision({
+    assets: assetsBinding(failingListFixture.files),
+    bucket: failingListBucket,
+    origin,
+    revision: failingListFixture.revision,
+  });
+  assert.ok(
+    failingListBucket.objects.has(archiveKey(failingListFixture.revision, "manifest.json")),
+  );
 });
