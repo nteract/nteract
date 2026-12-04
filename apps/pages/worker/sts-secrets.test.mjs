@@ -275,10 +275,27 @@ test("an unavailable bundle serves the last good values for 24 hours, then fails
   clock.advance(5 * 60 * 1000);
   const stale = await withPagesSecrets(env);
   assert.equal(stale.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
-  assert.equal(calls.count, 2, "an outage does not extend the cache");
+  assert.equal(calls.count, 2);
+  await withPagesSecrets(env);
+  assert.equal(calls.count, 3, "an outage does not extend the cache");
 
   clock.advance(24 * 60 * 60 * 1000);
   await assert.rejects(withPagesSecrets(env), /bundle returned unavailable/);
+});
+
+test("queued work revalidates a cache hit when it expires before the slot runs", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const sts = binding((request, count) =>
+    count === 1 ? full() : full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING }),
+  );
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000 - 1);
+  const consume = prepareQueuedPagesSecrets(env);
+  clock.advance(1);
+  assert.equal((await consume()).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+  assert.equal(sts.calls.count, 2);
 });
 
 test("queued work consumes its own completed refresh during an outage", async (t) => {
@@ -370,6 +387,28 @@ test("health refuses a missing, empty, or malformed broker keyring and retries a
     assert.equal((await worker.fetch(request, env, ctx)).status, 200);
     assert.equal(sts.calls.count, 2, "the rejected bundle did not enter the cache");
   }
+});
+
+test("a timed-out refresh serves the cached bundle only within its stale limit and disposes late results", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const late = Promise.withResolvers();
+  let result = full();
+  const env = legacyEnv({ STS: binding(() => result) });
+  await withPagesSecrets(env);
+  t.mock.timers.tick(5 * 60 * 1000);
+  result = late.promise;
+  const refresh = withPagesSecrets(env);
+  t.mock.timers.tick(5000);
+  assert.equal((await refresh).NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+  const disposed = Promise.withResolvers();
+  late.resolve({ ...full(), [Symbol.dispose]: disposed.resolve });
+  await disposed.promise;
+
+  t.mock.timers.tick(24 * 60 * 60 * 1000);
+  result = new Promise(() => {});
+  const expired = withPagesSecrets(env);
+  t.mock.timers.tick(5000);
+  await assert.rejects(expired, /bundle timed out/);
 });
 
 test("a successful RPC result is disposed", async () => {

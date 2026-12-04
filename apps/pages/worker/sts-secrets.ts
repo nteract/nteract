@@ -54,6 +54,7 @@ type Cached = {
 /** A resolved bundle per STS binding, shared by every request and Durable
  * Object in the isolate. Only values and their expiry live here: an in-flight
  * RPC belongs to the request that started it and is never cached. */
+type Admission = { bundle: Cached; useUntil: number };
 type BindingState = { issued: number; confirmed: number; bundle?: Cached };
 const loaded = new WeakMap<BundleBinding, BindingState>();
 
@@ -126,7 +127,12 @@ function parseResult(result: unknown): Attempt {
   }
   if (lacking.length) throw new PagesSecretsError(`bundle lacks ${lacking.join(", ")}`);
   const etag: unknown = Reflect.get(result, "etag");
-  return { kind: "ok", etag: typeof etag === "string" ? etag : undefined, stale, values };
+  return {
+    kind: "ok",
+    etag: typeof etag === "string" && etag.length > 0 ? etag : undefined,
+    stale,
+    values,
+  };
 }
 
 /** Parses and disposes the RPC result in one promise, so a result that
@@ -193,14 +199,15 @@ function settle(
   }
 }
 
-async function readBundle(binding: BundleBinding): Promise<Cached> {
+async function readBundle(binding: BundleBinding): Promise<Admission> {
   let state = loaded.get(binding);
   if (!state) {
     state = { issued: 0, confirmed: 0 };
     loaded.set(binding, state);
   }
   const cached = state.bundle;
-  if (cached && Date.now() < cached.expiresAt) return cached;
+  if (cached && Date.now() < cached.expiresAt)
+    return { bundle: cached, useUntil: cached.expiresAt };
   const sequence = ++state.issued;
   try {
     const attempt = await withTimeout(parseAttempt(binding, cached?.etag));
@@ -221,7 +228,14 @@ async function readBundle(binding: BundleBinding): Promise<Cached> {
       throw error instanceof PagesSecretsError ? error : new PagesSecretsError("bundle failed");
     }
     const fallback = lastGood(state.bundle);
-    if (fallback) return fallback;
+    if (fallback) {
+      // This request already waited for STS. Its queued handler may use the
+      // outage allowance without extending the shared cache or its stale limit.
+      return {
+        bundle: fallback,
+        useUntil: Math.min(Date.now() + CACHE_TTL_MS, fallback.fetchedAt + MAX_STALE_MS),
+      };
+    }
     throw new PagesSecretsError(
       error === TIMED_OUT ? "bundle timed out" : "bundle returned unavailable",
     );
@@ -229,7 +243,7 @@ async function readBundle(binding: BundleBinding): Promise<Cached> {
   // An overlapping request may already have observed rotation or denial.
   const current = lastGood(state.bundle);
   if (!current) throw new PagesSecretsError("bundle is no longer current");
-  return current;
+  return { bundle: current, useUntil: current.expiresAt };
 }
 
 function applyBundle<T extends object>(env: T, { values }: Cached): T {
@@ -250,7 +264,7 @@ function applyBundle<T extends object>(env: T, { values }: Cached): T {
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   const binding = stsBinding(env);
   if (binding === null) return env;
-  return applyBundle(env, await readBundle(binding));
+  return applyBundle(env, (await readBundle(binding)).bundle);
 }
 
 /** Start the request-owned read at admission; its queue slot consumes the result. */
@@ -259,16 +273,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
 ): (() => Promise<T>) | undefined {
   if (!hasSts(env)) return "STS" in env ? () => withPagesSecrets(env) : undefined;
   const binding = env.STS;
-  const pending = readBundle(binding).then((bundle) => {
-    // A refresh that just used the outage allowance has already waited for STS.
-    // Give this queue slot a bounded window without refreshing the shared cache.
-    const now = Date.now();
-    const useUntil =
-      bundle.expiresAt > now
-        ? bundle.expiresAt
-        : Math.min(now + CACHE_TTL_MS, bundle.fetchedAt + MAX_STALE_MS);
-    return { bundle, useUntil };
-  });
+  const pending = readBundle(binding);
   // Refusal can arrive before the queued handler starts.
   void pending.catch(() => {});
   return async () => {
@@ -277,7 +282,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
       env,
       loaded.get(binding)?.bundle === bundle && Date.now() < useUntil
         ? bundle
-        : await readBundle(binding),
+        : (await readBundle(binding)).bundle,
     );
   };
 }
