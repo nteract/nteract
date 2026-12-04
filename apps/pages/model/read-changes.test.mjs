@@ -51,6 +51,57 @@ function markerCursor(doc, n) {
 }
 const errorCode = (status, code) => (error) => error.status === status && error.code === code;
 
+test("a block key containing a slash still yields a whole-block change", () => {
+  const key = "legacy/block";
+  const empty = A.from(createPageData({ pageId: "changes-fixture" }));
+  const before = A.change(empty, (doc) => {
+    doc.blocks[key] = { position: new A.RawString("a0"), richText: "First" };
+  });
+  assert.deepEqual(read(before, A.getHeads(empty), { comments: "none" }).changes, [
+    {
+      node_id: blockAddress(before, key),
+      scope: "block",
+      change: "inserted",
+      before_node_id: null,
+      markdown: "First",
+    },
+  ]);
+  const after = A.change(A.clone(before), (doc) =>
+    A.splice(doc.blocks[key], ["richText"], 5, 0, " edit"),
+  );
+  assert.deepEqual(read(after, A.getHeads(before), { comments: "none" }).changes, [
+    {
+      node_id: blockAddress(after, key),
+      scope: "block",
+      change: "updated",
+      markdown: "First edit",
+    },
+  ]);
+});
+
+test("a past view still reports a markerless block deleted from the live document", () => {
+  const before = A.from({
+    ...createPageData({ pageId: "changes-fixture" }),
+    blocks: { one: { position: new A.RawString("a0"), richText: "First" } },
+  });
+  const after = A.change(before, (doc) => A.splice(doc.blocks.one, ["richText"], 5, 0, " edit"));
+  const live = A.change(after, (doc) => {
+    delete doc.blocks.one;
+  });
+  const view = A.view(live, A.getHeads(after));
+  assert.deepEqual(
+    projectReadChanges(view, { since_heads: A.getHeads(before), comments: "none" }).changes,
+    [
+      {
+        node_id: blockAddress(after, "one"),
+        scope: "block",
+        change: "updated",
+        markdown: "First edit",
+      },
+    ],
+  );
+});
+
 test("read and change feed agree on bounded nested image occurrences", () => {
   const before = page("Before");
   const src = `/api/pages/${crypto.randomUUID()}/assets/${"b".repeat(64)}`;

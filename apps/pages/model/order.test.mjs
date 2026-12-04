@@ -72,10 +72,12 @@ test("block membership is a map and positions use case-sensitive scalar ordering
     orderedBlockIds({
       blocks: {
         later: { position: new A.RawString("a0") },
+        legacy: { position: "Zz" },
+        missing: {},
         earlier: { position: new A.RawString("Zz") },
       },
     }),
-    ["earlier", "later"],
+    ["missing", "earlier", "legacy", "later"],
   );
   assert.deepEqual(orderedBlockIds(A.load(A.save(doc))), orderedBlockIds(doc));
 });

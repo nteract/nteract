@@ -19,9 +19,13 @@ const position = (block: OrderedBlock | null | undefined): string => {
  */
 export function orderedBlockIds(doc: BlocksDoc | null | undefined): string[] {
   const blocks = doc?.blocks ?? {};
-  return Object.keys(blocks).sort(
-    (a, b) => compare(position(blocks[a]), position(blocks[b])) || compare(a, b),
-  );
+  const ids = Object.keys(blocks);
+  if (ids.length < 2) return ids;
+  // Read each position once, including when sorting an Automerge draft.
+  return ids
+    .map((id) => ({ id, position: position(blocks[id]) }))
+    .sort((a, b) => compare(a.position, b.position) || compare(a.id, b.id))
+    .map(({ id }) => id);
 }
 
 /**
