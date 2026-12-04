@@ -1843,6 +1843,28 @@ content, set `PAGES_STARTER_FOCUS_MARKDOWN`, `PAGES_STARTER_DESIGN_MARKDOWN`
 or `PAGES_STARTER_DASHBOARD_MARKDOWN`. A new Dashboard appends the chart and
 table after that Markdown. Changes apply to future copies.
 
+## White-label theme tokens
+
+One Pages build serves every deployment. To customize a deployment’s colors,
+corner radius, or font stack without forking components, set the Wrangler
+variable `PAGES_THEME_TOKENS` to a JSON object of allowlisted semantic custom
+properties from `src/styles/notebook-tokens.css` (either flat for `:root`, or
+split into `light` and `dark` maps):
+
+```json
+{
+  "PAGES_THEME_TOKENS": "{\"light\":{\"--primary\":\"#1a56db\",\"--radius\":\"0.5rem\"},\"dark\":{\"--primary\":\"#60a5fa\"}}"
+}
+```
+
+When configured, the Worker serves the compiled overrides at same-origin
+`/deployment-theme.css` (`Cache-Control: public, max-age=300`) and appends a
+content-hashed `<link rel="stylesheet" href="/deployment-theme.css?v=...">` to
+HTML responses so CSP stays `style-src 'self'`. When `PAGES_THEME_TOKENS` is
+unset or empty, no extra `<link>` is injected and no extra request is made.
+Unknown property names and unsafe values (`url(...)`, `expression(...)`, `;`,
+braces, control characters) are silently ignored.
+
 ## Copying a Project to a new target
 
 Deployment never copies data. When a new target needs a Project from an older

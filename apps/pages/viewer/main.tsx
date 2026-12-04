@@ -74,17 +74,14 @@ import { editorFor } from "./editor-focus.ts";
 // app.css carries the editor's styles too, ahead of style.css so the cascade
 // matches the editor modules' own import order.
 import "./link-popover.css";
+import "./page-link-card.css";
 import "./wordgard.css";
 import "./sharing-panel.css";
 import "./comments.css";
 import "./save-status.css";
 import { PagePicker } from "./PagePicker.tsx";
 import { ProjectCreator } from "./ProjectCreator.tsx";
-import { MoveDialog } from "./MoveDialog.tsx";
-import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
-import { ConnectedAgents } from "./ConnectedAgents.tsx";
 import { moveOrigin } from "./container-dialog-machine.ts";
-import { TrashView } from "./TrashView.tsx";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
 import { ProjectsIndex } from "./IndexViews.tsx";
@@ -103,7 +100,6 @@ import { listAllPages } from "./page-list.ts";
 import { listingCache } from "./listing-cache.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
-import { PageLinkCard } from "./PageLinkCard.tsx";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
 import { PickerWalk } from "./picker-walk.ts";
 import { SignedOutRecovery } from "./signed-out-recovery.ts";
@@ -176,10 +172,23 @@ type Composer = import("./comment-composer.ts").CommentComposer;
 type ContainerDialog =
   | { kind: "create" }
   | ({ kind: "move" } & Pick<
-      React.ComponentProps<typeof MoveDialog>,
+      React.ComponentProps<typeof import("./MoveDialog.tsx").MoveDialog>,
       "pageId" | "title" | "origin" | "currentProject"
     >)
   | { kind: "delete-project"; projectId: string; documentId: string; title: string };
+
+const LazyTrashView = lazy(() =>
+  import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
+);
+const LazyConnectedAgents = lazy(() =>
+  import("./AccountDialogs.tsx").then((module) => ({ default: module.ConnectedAgents })),
+);
+const LazyMoveDialog = lazy(() =>
+  import("./AccountDialogs.tsx").then((module) => ({ default: module.MoveDialog })),
+);
+const LazyDeleteProjectDialog = lazy(() =>
+  import("./AccountDialogs.tsx").then((module) => ({ default: module.DeleteProjectDialog })),
+);
 type Target = { reveal?: boolean; id: string; state: string; request: number; source: string };
 type HistoryMode = "push" | "replace" | "none";
 type OpenOptions = {
@@ -2454,12 +2463,14 @@ function App() {
             </details>
           )}
           {account && agentsOpen && (
-            <ConnectedAgents
-              returnFocus={() => accountDisclosure.current?.querySelector<HTMLElement>("summary")}
-              onClose={() => setAgentsOpen(false)}
-              onSignedOut={() => void leaveSignedOut().catch(showError)}
-              onUnavailable={() => setAgentsMissing(true)}
-            />
+            <Suspense fallback={null}>
+              <LazyConnectedAgents
+                returnFocus={() => accountDisclosure.current?.querySelector<HTMLElement>("summary")}
+                onClose={() => setAgentsOpen(false)}
+                onSignedOut={() => void leaveSignedOut().catch(showError)}
+                onUnavailable={() => setAgentsMissing(true)}
+              />
+            </Suspense>
           )}
         </div>
       </header>
@@ -2590,29 +2601,33 @@ function App() {
             />
           )}
           {containerDialog?.kind === "move" && (
-            <MoveDialog
-              key={containerDialog.pageId}
-              tool={tool}
-              pageId={containerDialog.pageId}
-              title={containerDialog.title}
-              origin={containerDialog.origin}
-              currentProject={containerDialog.currentProject}
-              returnFocus={pageMenuButton}
-              projects={projects}
-              onClose={() => setContainerDialog(null)}
-              onMoved={moved}
-            />
+            <Suspense fallback={null}>
+              <LazyMoveDialog
+                key={containerDialog.pageId}
+                tool={tool}
+                pageId={containerDialog.pageId}
+                title={containerDialog.title}
+                origin={containerDialog.origin}
+                currentProject={containerDialog.currentProject}
+                returnFocus={pageMenuButton}
+                projects={projects}
+                onClose={() => setContainerDialog(null)}
+                onMoved={moved}
+              />
+            </Suspense>
           )}
           {containerDialog?.kind === "delete-project" && (
-            <DeleteProjectDialog
-              key={containerDialog.projectId}
-              tool={tool}
-              projectId={containerDialog.projectId}
-              title={containerDialog.title}
-              returnFocus={pageMenuButton}
-              onClose={() => setContainerDialog(null)}
-              onDeleted={(id) => projectDeleted(id, containerDialog.documentId)}
-            />
+            <Suspense fallback={null}>
+              <LazyDeleteProjectDialog
+                key={containerDialog.projectId}
+                tool={tool}
+                projectId={containerDialog.projectId}
+                title={containerDialog.title}
+                returnFocus={pageMenuButton}
+                onClose={() => setContainerDialog(null)}
+                onDeleted={(id) => projectDeleted(id, containerDialog.documentId)}
+              />
+            </Suspense>
           )}
           {hasDocument(session) && page && editorModule ? (
             <main className={sidePanel ? "workspace document with-comments" : "workspace document"}>
@@ -2995,36 +3010,44 @@ function App() {
               />
             </Suspense>
           ) : trashOpen ? (
-            <TrashView
-              tool={tool}
-              principal={account.principal}
-              identity={authentication.current?.identity}
-              projects={projects}
-              creating={creating}
-              onBack={() => home(null)}
-              onSelectTab={(access) =>
-                home(null, { refreshCatalog: false, library: { ...LIBRARY_DEFAULTS, access } })
+            <Suspense
+              fallback={
+                <main className="welcome">
+                  <p role="status">Loading Trash…</p>
+                </main>
               }
-              onSelectProject={(projectId) =>
-                home(null, {
-                  refreshCatalog: false,
-                  library: { ...LIBRARY_DEFAULTS, projectId },
-                })
-              }
-              onOpenProject={(id) => openProject(id)}
-              onCreate={create}
-              onCreateProject={() => setContainerDialog({ kind: "create" })}
-              onOpen={(id, link) => open(id, { slug: link?.slug ?? null })}
-              onRestored={async () => {
-                listingCache.forgetOwnedViews();
-                setNotice("Page restored");
-                await refresh().catch(() => {});
-              }}
-              onPurged={async () => {
-                setNotice("Page deleted permanently");
-                await refresh().catch(() => {});
-              }}
-            />
+            >
+              <LazyTrashView
+                tool={tool}
+                principal={account.principal}
+                identity={authentication.current?.identity}
+                projects={projects}
+                creating={creating}
+                onBack={() => home(null)}
+                onSelectTab={(access) =>
+                  home(null, { refreshCatalog: false, library: { ...LIBRARY_DEFAULTS, access } })
+                }
+                onSelectProject={(projectId) =>
+                  home(null, {
+                    refreshCatalog: false,
+                    library: { ...LIBRARY_DEFAULTS, projectId },
+                  })
+                }
+                onOpenProject={(id) => openProject(id)}
+                onCreate={create}
+                onCreateProject={() => setContainerDialog({ kind: "create" })}
+                onOpen={(id, link) => open(id, { slug: link?.slug ?? null })}
+                onRestored={async () => {
+                  listingCache.forgetOwnedViews();
+                  setNotice("Page restored");
+                  await refresh().catch(() => {});
+                }}
+                onPurged={async () => {
+                  setNotice("Page deleted permanently");
+                  await refresh().catch(() => {});
+                }}
+              />
+            </Suspense>
           ) : (
             <Library
               key={index?.visit ?? "address"}
@@ -3075,14 +3098,16 @@ function App() {
         </>
       )}
       {/* The hover card for links to other Pages and to Projects, in Page
-          blocks and comments alike. It opens nothing while this tab knows
-          no account. */}
-      <PageLinkCard
-        refs={pageRefs}
-        currentPageId={session?.pageId ?? null}
-        currentProjectId={currentProjectId}
-        onOpenRoute={openRoute}
-      />
+          blocks and comments alike. Loaded with page-editor.ts since those
+          links only render once a Page opens. */}
+      {editorModule?.PageLinkCard && (
+        <editorModule.PageLinkCard
+          refs={pageRefs}
+          currentPageId={session?.pageId ?? null}
+          currentProjectId={currentProjectId}
+          onOpenRoute={openRoute}
+        />
+      )}
     </div>
   );
   // Page blocks and comments read what's open, whose own links get no glyph.
