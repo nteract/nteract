@@ -101,14 +101,10 @@ const readSelectors = {
   },
   max_images: {
     ...integer,
-    minimum: 0,
-    maximum: 4,
     description: "Native images to include (default 4). Others remain in the manifest.",
   },
   max_image_bytes: {
     ...integer,
-    minimum: 0,
-    maximum: 5242880,
     description: "Combined native image bytes (default 5 MiB), separate from max_bytes.",
   },
   revision: { ...string, description: "Required for outline_offset > 0." },
