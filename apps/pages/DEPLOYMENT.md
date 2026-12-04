@@ -1923,6 +1923,29 @@ unset or empty, no extra `<link>` is injected and no extra request is made.
 Unknown property names and unsafe values (`url(...)`, `expression(...)`, `;`,
 braces, control characters) are silently ignored.
 
+## White-label brand wordmark and mark
+
+Deployments can override the product wordmark, tab title, favicon, and
+light/dark brand marks via Wrangler vars without forking components:
+
+```json
+{
+  "PAGES_BRAND_NAME": "Quill",
+  "PAGES_BRAND_MARK_URL": "https://cdn.example.com/quill-mark.svg",
+  "PAGES_BRAND_MARK_DARK_URL": "https://cdn.example.com/quill-mark-dark.svg"
+}
+```
+
+- `PAGES_BRAND_NAME`: printable display name (up to 40 characters) replacing
+  `Pages` in the header brand, `<title>`, and `og:site_name`.
+- `PAGES_BRAND_MARK_URL` / `PAGES_BRAND_MARK_DARK_URL`: HTTPS asset URLs
+  redirected via same-origin `/brand-mark.svg` and `/brand-mark-dark.svg`
+  (`302`, `Referrer-Policy: no-referrer`, `?default` serves the built-in SVG).
+  When only `PAGES_BRAND_MARK_URL` is set, dark mode uses the same mark.
+- When none of these variables are set, responses pass through untouched with
+  no extra requests. OAuth pages with `img-src data:` keep the built-in `data:`
+  favicon while still adopting `PAGES_BRAND_NAME`.
+
 ## Copying a Project to a new target
 
 Deployment never copies data. When a new target needs a Project from an older
