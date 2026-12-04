@@ -6,6 +6,7 @@ import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
 import { projectPath } from "../shared/routes.ts";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 import {
+  type DirectMemberNameEntry,
   directMemberLabel,
   duplicateDirectMemberNames,
   emailInvitationNote,
@@ -167,13 +168,11 @@ export function projectAccessRows(
   const members = Object.entries(value.members ?? {}).filter(([, member]) =>
     Object.hasOwn(ROLE_LABELS, member.role),
   );
-  const duplicateNames = duplicateDirectMemberNames([
-    { principal: identity?.principal, displayName: identity?.displayName },
-    ...members.map(([principal, member]) => ({
-      principal,
-      displayName: member.displayName,
-    })),
-  ]);
+  const nameEntries: DirectMemberNameEntry[] = identity ? [identity] : [];
+  for (const [principal, { displayName }] of members) {
+    if (displayName) nameEntries.push({ principal, displayName });
+  }
+  const duplicateNames = duplicateDirectMemberNames(nameEntries);
 
   const rows: ProjectAccessRow[] = [
     row({
