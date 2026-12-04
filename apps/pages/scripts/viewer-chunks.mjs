@@ -208,15 +208,13 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
 /**
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
- * draw until all of it has downloaded and run. Separating editor-only state machines and loader
- * checks brought this route to 565.2 KiB, with a 569.3 KiB limit. The shell holds React, RxJS, routing, the Pages mark,
- * header omni search, the Project filter bar and popover
- * (ProjectFilterBar.tsx), the library's device cache, Inbox count/read-mark
- * sender, profile pictures, and boot preview. The shell reads the session's
- * pause reason and outage threshold without loading either editor state machine.
- * Wordgard, CodeMirror, @automerge/automerge/slim, the Page editor,
- * MarginThreads, SourcesLine, CommentComposer, body search, Inbox, and NextWaiting load
- * dynamically. Raise it in a change that says why.
+ * draw until all of it has downloaded and run. The shell holds React, RxJS,
+ * routing, the Pages mark, header omni search, the Project filter bar and
+ * popover (ProjectFilterBar.tsx), the library's device cache, Inbox count and
+ * read-mark sender, profile pictures, and boot preview. The editor, body
+ * search, Inbox, NextWaiting, StarterCards, TrashView, AccountDialogs,
+ * PagePicker, and off-happy-path StateScreens all load dynamically. Raise the
+ * ceiling only in a change that says why.
  */
 export const CRITICAL_PATH_CEILING = 583_000;
 

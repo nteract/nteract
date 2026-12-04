@@ -200,7 +200,7 @@ export class HostDocReplica {
    * A connection was admitted with `connection` as its discovery, which
    *  names the sources document.
    */
-  discovered(connection: { documents?: Record<string, unknown> } | null | undefined) {
+  discovered(connection: Parameters<typeof discoveryEvent>[0]) {
     const result = this.step(discoveryEvent(connection, parseDocumentDescriptor));
     // Discovery that names no document leaves it absent; standing demand
     // looks it up by its derived id.

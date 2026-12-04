@@ -713,6 +713,36 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     false,
     "PageLinkCard loads behind page-editor.ts, not in app.js",
   );
+  const [pagePicker] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/PagePicker.tsx",
+  );
+  assert.ok(pagePicker, "PagePicker.tsx loads only when the switcher opens");
+  assert.equal(shell.includes("viewer/PagePicker.tsx"), false);
+  assert.equal(
+    [...staticClosure(pagePicker)].includes(editor),
+    false,
+    "the picker chunk doesn't load the editor",
+  );
+  const [stateScreens] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/StateScreens.tsx",
+  );
+  assert.ok(stateScreens, "StateScreens.tsx loads only for refusal/stopped screens");
+  assert.equal(shell.includes("viewer/StateScreens.tsx"), false);
+  assert.equal(
+    [...staticClosure(stateScreens)].includes(editor),
+    false,
+    "the state-screens chunk doesn't load the editor",
+  );
+  assert.equal(
+    shell.includes("viewer/ProjectCreator.tsx"),
+    false,
+    "ProjectCreator loads behind AccountDialogs.tsx, not in app.js",
+  );
+  assert.equal(
+    shell.includes("viewer/ContainerDialog.tsx"),
+    false,
+    "ContainerDialog leaves app.js once every modal consumer is lazy",
+  );
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -731,9 +761,10 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       inbox,
       nextWaiting,
       starterCards,
-      dialogSurface,
       trashView,
       accountDialogs,
+      pagePicker,
+      stateScreens,
     ].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));

@@ -108,13 +108,10 @@ import type { StatusPresentation } from "./sync-status-machine.ts";
 
 type Admission = NonNullable<ReturnType<typeof admissionCloseOutcome>> & { reason?: string };
 type AdmissionInfo = { code?: string; retry?: string; reason?: string };
-type CopyProjection = {
-  title: string;
-  markdown: string;
-  heads?: string[];
-  comment_heads?: string[];
-  degraded?: boolean;
-};
+type CopyProjection = { title: string; markdown: string } & (
+  | { heads: A.Heads | undefined; comment_heads?: A.Heads | undefined; degraded?: never }
+  | { heads?: never; comment_heads?: never; degraded: true }
+);
 type ProjectionBytes = { snapshot?: string; comments_snapshot?: string };
 type ReadDraft = import("../model/markdown-export.ts").CommentDraftRecord;
 type SessionDoc = import("../types/pages.d.ts").PageDoc;
@@ -210,13 +207,13 @@ type SessionOptions = {
 };
 type Connection = {
   access: LocalAccessRecord;
-  documentId?: string;
-  commentsDocumentId?: string;
+  documentId: string | undefined;
+  commentsDocumentId: string | undefined;
   serverSenderId: string;
   identity: NonNullable<Authentication["identity"]>;
-  recovery?: { code: string; message: string };
+  recovery: { code: string; message: string } | undefined;
   trash?: unknown;
-  documents?: Record<string, unknown>;
+  documents: Record<string, unknown> | undefined;
   peerProfiles: Record<string, Partial<ActorProfile>>;
   activity?: unknown;
   actorProfiles?: unknown;
