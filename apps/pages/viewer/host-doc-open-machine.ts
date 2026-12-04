@@ -663,7 +663,7 @@ export const hostDocOpenMachine = defineMachine({
  * format (model/document-types.ts parseDocumentDescriptor).
  */
 export function discoveryEvent(
-  connection: { documents?: Record<string, unknown> } | null | undefined,
+  connection: { documents?: Record<string, unknown> | undefined } | null | undefined,
   parse: (raw: unknown) => { type: string; id: string } | null | undefined,
 ): DiscoveredEvent {
   const documents = connection?.documents;
