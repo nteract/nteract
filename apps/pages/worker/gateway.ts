@@ -598,7 +598,8 @@ async function invoke(
       if (
         operation === "read_page" &&
         args.include_images === true &&
-        Array.isArray(body.image_asset_ids)
+        Array.isArray(body.image_asset_ids) &&
+        body.image_asset_ids.length > 0
       ) {
         if (body.image_asset_ids.length) {
           const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);

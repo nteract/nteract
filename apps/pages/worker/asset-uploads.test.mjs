@@ -1979,3 +1979,32 @@ test("named source previews are bounded text and downloads pin the resolved byte
   assert.equal(current.body.source_revision, "2");
   assert.notEqual(current.body.asset_id, download.body.asset_id);
 });
+
+test("image opt-in succeeds for an image-free Page and an image-free section", async (t) => {
+  const { w, pageId } = await setup(t);
+  editable(w, pageId);
+  const empty = await w.mcp("reader", "read_page", { page_id: pageId, include_images: true });
+  assert.equal(empty.isError, false, JSON.stringify(empty.body));
+  assert.equal(empty.content.length, 1);
+  const grant = await issued(w, { page_id: pageId });
+  const stored = await upload(w, grant, { body: png });
+  const read = (await w.call("owner", "read_page", { page_id: pageId })).body;
+  const edit = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: read.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      { op: "insert_markdown", markdown: "# Text\n\nOnly text here.\n\n# Media" },
+      { op: "insert_image", asset_id: stored.body.asset_id, alt: "Picture" },
+    ],
+  });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  const section = await w.mcp("reader", "read_page", {
+    page_id: pageId,
+    include_images: true,
+    section: "Text",
+  });
+  assert.equal(section.isError, false, JSON.stringify(section.body));
+  assert.equal(section.content.length, 1);
+  assert.equal(section.body.image_manifest, undefined);
+});

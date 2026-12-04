@@ -865,3 +865,44 @@ test("content reads freeze presence before the first await", async (t) => {
   const result = await pending;
   assert.equal(result.body.presence.participants[0].displayName, "Before");
 });
+
+import { mixedImageRead } from "./mixed-image-read.ts";
+
+test("read budgets reserve all post-host image manifest enrichment", async (t) => {
+  const pageId = crypto.randomUUID();
+  let doc = A.from(createPageData({ pageId, title: "Manifest budget" }));
+  const markdown = Array.from(
+    { length: 32 },
+    (_, i) => `![pic](/api/pages/${pageId}/assets/${i.toString(16).padStart(64, "0")})`,
+  ).join("\n\n");
+  doc = A.change(doc, (d) => initializePage(d, markdown));
+  t.after(() => A.free(doc));
+  const revisions = revisionTable();
+  const args = { include_images: true, comments: "none", outline_limit: 1 };
+  const first = await readTool(doc, "read_page", args, { revisions });
+  assert.equal(first.status, 200);
+  const max_bytes = Buffer.byteLength(JSON.stringify(first.body)) + 512;
+  const unreserved = structuredClone(first.body);
+  await mixedImageRead(
+    { get: async () => null },
+    pageId,
+    unreserved.image_manifest,
+    {},
+    new AbortController().signal,
+  );
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(unreserved)) > max_bytes,
+    "the old fixed reserve cannot cover 32 omissions",
+  );
+  const bounded = await readTool(doc, "read_page", { ...args, max_bytes }, { revisions });
+  if (bounded.status === 200) {
+    await mixedImageRead(
+      { get: async () => null },
+      pageId,
+      bounded.body.image_manifest,
+      {},
+      new AbortController().signal,
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(bounded.body)) <= max_bytes);
+  } else assert.equal(bounded.body.code, "read_budget_exceeded");
+});

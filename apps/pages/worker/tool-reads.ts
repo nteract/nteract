@@ -525,7 +525,24 @@ export async function readTool(
   if (legacy) return { status, body, heads };
   // Reserve room for the public URL added by the MCP transport.
 
-  const fits = (value: unknown) => bytes(value) + 512 <= settings.maxBytes;
+  const fits = (value: unknown) => {
+    // The gateway enriches each manifest entry after the host read. Reserve
+    // the largest status/metadata delta, including a later wire-budget omission.
+    const manifest = (value as { image_manifest?: { assets?: unknown[] } })?.image_manifest;
+    const count = argObj.include_images === true ? (manifest?.assets?.length ?? 0) : 0;
+    const initial = bytes({ status: "available" });
+    const omitted = bytes({ status: "omitted", reason: "image_byte_limit" }) - initial;
+    const included =
+      bytes({
+        status: "omitted",
+        reason: "wire_byte_limit",
+        content_index: 4,
+        mime_type: "image/jpeg",
+        size_bytes: 5242880,
+      }) - initial;
+    const enrichment = Math.min(count, 4) * included + Math.max(0, count - 4) * omitted;
+    return bytes(value) + 512 + enrichment <= settings.maxBytes;
+  };
   // Requested content has priority over the optional outline page. Shorten
   // only that explicitly paginated metadata before rejecting a fitting passage.
   const bodyOutline =
