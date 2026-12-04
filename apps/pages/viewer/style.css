@@ -571,14 +571,16 @@ details.document-actions > div {
   border-radius: var(--radius-md);
   background: var(--muted);
 }
-.appearance-modes button {
-  flex: 1;
-  justify-content: center;
-  padding-inline: 6px;
-}
-.appearance-modes button[aria-pressed="true"] {
-  background: var(--card);
-  box-shadow: var(--shadow-sm);
+@layer components {
+  .appearance-modes button {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 6px;
+  }
+  .appearance-modes button[aria-pressed="true"] {
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
+  }
 }
 details.account-actions > div button,
 details.account-actions > div a,
@@ -3263,11 +3265,13 @@ a.library-matching-project-link:hover {
 .library-menu-root {
   position: relative;
 }
-.library-menu-button {
-  max-width: 15rem;
-  min-height: 36px;
-  padding-inline: 0.6rem;
-  white-space: nowrap;
+@layer components {
+  .library-menu-button {
+    max-width: 15rem;
+    min-height: 36px;
+    padding-inline: 0.6rem;
+    white-space: nowrap;
+  }
 }
 .library-menu-button svg {
   width: 16px;
