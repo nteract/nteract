@@ -31,70 +31,140 @@ export function ListSkeleton({
           {items.map((index) => (
             <div
               key={index}
-              className="index-card pointer-events-none flex flex-col gap-3 rounded-lg border border-border bg-card p-3"
+              className="index-card"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.75rem",
+                padding: "0.75rem",
+                borderRadius: "var(--radius-lg)",
+                border: "1px solid var(--border)",
+                background: "var(--card)",
+                pointerEvents: "none",
+              }}
             >
               <Skeleton
-                className="h-32 w-full rounded-md"
-                style={{ animationDelay: `${index * 60}ms` }}
+                style={{ width: "100%", height: "8rem", animationDelay: `${index * 60}ms` }}
               />
-              <div className="flex flex-col gap-2">
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                 <Skeleton
-                  className="h-4"
                   style={{
+                    height: "1rem",
                     width: `${ROW_WIDTHS_PCT[index % ROW_WIDTHS_PCT.length]}%`,
                     animationDelay: `${index * 60 + 30}ms`,
                   }}
                 />
-                <Skeleton className="h-3 w-24" style={{ animationDelay: `${index * 60 + 60}ms` }} />
+                <Skeleton
+                  style={{
+                    height: "0.75rem",
+                    width: "6rem",
+                    animationDelay: `${index * 60 + 60}ms`,
+                  }}
+                />
               </div>
             </div>
           ))}
         </div>
       ) : variant === "inbox" ? (
-        <div className="flex w-full flex-col gap-2.5 py-2" aria-hidden="true">
+        <div
+          className="w-full"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "0.5rem",
+            paddingBlock: "0.5rem",
+          }}
+          aria-hidden="true"
+        >
           {items.map((index) => (
             <div
               key={index}
-              className="flex items-start gap-3 rounded-lg border border-border px-3.5 py-3"
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: "0.75rem",
+                padding: "0.75rem",
+                borderRadius: "var(--radius-lg)",
+                border: "1px solid var(--border)",
+              }}
             >
               <Skeleton
-                className="h-7 w-7 shrink-0 rounded-full"
-                style={{ animationDelay: `${index * 60}ms` }}
+                style={{
+                  width: "1.75rem",
+                  height: "1.75rem",
+                  borderRadius: "9999px",
+                  flexShrink: 0,
+                  animationDelay: `${index * 60}ms`,
+                }}
               />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.5rem",
+                  minWidth: 0,
+                  flex: 1,
+                }}
+              >
                 <Skeleton
-                  className="h-4"
                   style={{
+                    height: "1rem",
                     width: `${ROW_WIDTHS_PCT[index % ROW_WIDTHS_PCT.length]}%`,
                     animationDelay: `${index * 60 + 30}ms`,
                   }}
                 />
                 <Skeleton
-                  className="h-3 w-4/5"
-                  style={{ animationDelay: `${index * 60 + 60}ms` }}
+                  style={{
+                    height: "0.75rem",
+                    width: "80%",
+                    animationDelay: `${index * 60 + 60}ms`,
+                  }}
                 />
               </div>
             </div>
           ))}
         </div>
       ) : (
-        <div className="flex w-full flex-col divide-y divide-border" aria-hidden="true">
+        <div
+          className="w-full"
+          style={{ display: "flex", flexDirection: "column" }}
+          aria-hidden="true"
+        >
           {items.map((index) => (
-            <div key={index} className="flex min-h-[52px] items-center gap-3 px-2 py-2.5">
+            <div
+              key={index}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.75rem",
+                minHeight: "52px",
+                padding: "0.625rem 0.5rem",
+                borderTop: index === 0 ? "none" : "1px solid var(--border)",
+              }}
+            >
               <Skeleton
-                className="h-4 w-4 shrink-0 rounded-sm"
-                style={{ animationDelay: `${index * 60}ms` }}
+                style={{
+                  width: "1rem",
+                  height: "1rem",
+                  flexShrink: 0,
+                  animationDelay: `${index * 60}ms`,
+                }}
               />
               <Skeleton
-                className="h-4"
                 style={{
+                  height: "1rem",
                   width: `${ROW_WIDTHS_PCT[index % ROW_WIDTHS_PCT.length]}%`,
                   animationDelay: `${index * 60 + 30}ms`,
                 }}
               />
               <Skeleton
-                className="ml-auto h-3 w-20 shrink-0"
-                style={{ animationDelay: `${index * 60 + 60}ms` }}
+                style={{
+                  marginLeft: "auto",
+                  height: "0.75rem",
+                  width: "5rem",
+                  flexShrink: 0,
+                  animationDelay: `${index * 60 + 60}ms`,
+                }}
               />
             </div>
           ))}

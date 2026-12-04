@@ -200,18 +200,19 @@
   }
 }
 .nb-skeleton {
+  --sk: color-mix(in srgb, var(--muted-foreground) 13%, transparent);
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--muted-foreground) 13%, transparent) 25%,
+    var(--sk) 25%,
     color-mix(in srgb, var(--muted-foreground) 22%, transparent) 50%,
-    color-mix(in srgb, var(--muted-foreground) 13%, transparent) 75%
+    var(--sk) 75%
   );
   background-size: 200% 100%;
 }
 @media (prefers-reduced-motion: reduce) {
   .nb-skeleton {
     animation: none !important;
-    background: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
+    background: var(--sk);
   }
 }
 
