@@ -2,18 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Space } from "./spaces.ts";
 import worker from "./index.ts";
-import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
+import {
+  PagesSecretsError,
+  hasSts,
+  prepareQueuedPagesSecrets,
+  withPagesSecrets,
+} from "./sts-secrets.ts";
 
 const KEYRING = JSON.stringify({ active: "k2", keys: { k1: "a".repeat(32), k2: "b".repeat(32) } });
 const OTHER_KEYRING = JSON.stringify({ active: "k1", keys: { k1: "c".repeat(40) } });
-const SECRETS = {
-  NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
-  PAGES_KILO_EXCHANGE_SECRET: "kilo-exchange-secret-0123456789-abcdef",
-  PAGES_SLACK_BOT_TOKEN: "xoxb-sts-token",
-  PAGES_SLACK_SIGNING_SECRET: "slack-signing-secret-0123456789",
-};
+const EXCHANGE = "kilo-exchange-secret-0123456789-abcdef";
+const SLACK_BOT = "xoxb-legacy-token";
+const SLACK_SIGNING = "legacy-signing-secret-0123456789";
 
-function bundle(values = SECRETS, overrides = {}) {
+function bundle(values = {}, overrides = {}) {
   return {
     status: "ok",
     workload: "pages-dev",
@@ -29,12 +31,21 @@ function bundle(values = SECRETS, overrides = {}) {
   };
 }
 
-function binding(result, calls = { count: 0 }) {
+function full(values = {}) {
+  return bundle({
+    NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+    PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+    ...values,
+  });
+}
+
+function binding(result, calls = { count: 0, requests: [] }) {
   return {
     calls,
-    async getBundle() {
+    async getBundle(request) {
       calls.count += 1;
-      if (typeof result === "function") return result();
+      calls.requests.push(request);
+      if (typeof result === "function") return result(request, calls.count);
       return result;
     },
   };
@@ -47,83 +58,142 @@ function legacyEnv(overrides = {}) {
     NOTEBOOK_CLOUD_APP_SESSION_SECRET: "l".repeat(32),
     NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING,
     PAGES_KILO_EXCHANGE_SECRET: "legacy-kilo-secret-0123456789-abcdef",
-    PAGES_SLACK_BOT_TOKEN: "xoxb-legacy-token",
-    PAGES_SLACK_SIGNING_SECRET: "legacy-signing-secret-0123456789",
+    PAGES_SLACK_BOT_TOKEN: SLACK_BOT,
+    PAGES_SLACK_SIGNING_SECRET: SLACK_SIGNING,
     ...overrides,
   };
 }
 
-test("the STS bundle replaces every named Pages secret and is read once per isolate", async () => {
-  const calls = { count: 0 };
-  const env = legacyEnv({ STS: binding(bundle(), calls), PAGES_SECRETS_SOURCE: "sts" });
+/** Freezes `Date.now` so the bundle cache's windows are testable. */
+function frozenClock() {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  return {
+    advance(ms) {
+      now += ms;
+    },
+    restore() {
+      Date.now = real;
+    },
+  };
+}
+
+test("a deployment without the STS binding keeps its own values", async () => {
+  const env = legacyEnv();
+  assert.equal(hasSts(env), false);
+  assert.equal(await withPagesSecrets(env), env);
+});
+
+test("the STS bundle supplies the keyring and exchange secret and is read once per isolate", async () => {
+  const calls = { count: 0, requests: [] };
+  const env = legacyEnv({
+    STS: binding(full({ PAGES_SLACK_BOT_TOKEN: "xoxb-from-sts" }), calls),
+  });
+  assert.equal(hasSts(env), true);
   const first = await withPagesSecrets(env);
   const second = await withPagesSecrets(env);
   assert.equal(calls.count, 1);
-  for (const name of Object.keys(SECRETS)) assert.equal(first[name], SECRETS[name], name);
+  assert.equal(first.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+  assert.equal(first.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
   assert.equal(Object.hasOwn(first, "NOTEBOOK_CLOUD_APP_SESSION_SECRET"), false);
-  assert.equal(second.PAGES_SLACK_BOT_TOKEN, SECRETS.PAGES_SLACK_BOT_TOKEN);
+  assert.equal(second.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
 });
 
 test("a bundle read in flight is not shared with another request", async () => {
   let calls = 0;
   const env = legacyEnv({
-    PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
         calls += 1;
         await new Promise((resolve) => setTimeout(resolve, 10));
-        return bundle();
+        return full();
       },
     },
   });
   const [first, second] = await Promise.all([withPagesSecrets(env), withPagesSecrets(env)]);
   assert.equal(calls, 2);
-  assert.equal(first.PAGES_KILO_EXCHANGE_SECRET, SECRETS.PAGES_KILO_EXCHANGE_SECRET);
-  assert.equal(second.PAGES_KILO_EXCHANGE_SECRET, SECRETS.PAGES_KILO_EXCHANGE_SECRET);
+  assert.equal(first.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+  assert.equal(second.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
 });
 
-test("a name the bundle does not carry removes the deployment's copy instead of falling back", async () => {
+test("a bundle that lacks a governed name refuses the read and names only that name", async () => {
+  const calls = { count: 0, requests: [] };
+  const sts = binding(
+    (request, count) =>
+      count === 1 ? bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING }) : full(),
+    calls,
+  );
+  const env = legacyEnv({ STS: sts });
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.match(error.message, /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
+    assert.equal(error.message.includes(KEYRING), false);
+    assert.equal(error.message.includes(EXCHANGE), false);
+    return true;
+  });
+  // A refused bundle is not cached: the next request reads again.
+  const secured = await withPagesSecrets(env);
+  assert.equal(calls.count, 2);
+  assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+});
+
+test("a name the bundle lists as missing refuses the read the same way", async () => {
   const env = legacyEnv({
-    PAGES_SECRETS_SOURCE: "sts",
+    STS: binding(full({ PAGES_KILO_EXCHANGE_SECRET: "" })),
+  });
+  await assert.rejects(withPagesSecrets(env), /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
+
+  const listed = legacyEnv({
     STS: binding(
-      bundle({
-        NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
-        PAGES_KILO_EXCHANGE_SECRET: SECRETS.PAGES_KILO_EXCHANGE_SECRET,
+      bundle(
+        { NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING, PAGES_KILO_EXCHANGE_SECRET: EXCHANGE },
+        { missing: ["PAGES_KILO_EXCHANGE_SECRET"] },
+      ),
+    ),
+  });
+  await assert.rejects(withPagesSecrets(listed), /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
+});
+
+test("the bundle never supplies the two Slack preview secrets", async () => {
+  const env = legacyEnv({
+    STS: binding(
+      full({
+        PAGES_SLACK_BOT_TOKEN: "xoxb-from-sts",
+        PAGES_SLACK_SIGNING_SECRET: "signing-from-sts",
       }),
     ),
   });
   const secured = await withPagesSecrets(env);
-  assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
-  assert.equal(Object.hasOwn(secured, "PAGES_SLACK_BOT_TOKEN"), false);
-  assert.equal(Object.hasOwn(secured, "PAGES_SLACK_SIGNING_SECRET"), false);
-});
-
-test("the bundle supplies only the four named Pages secrets", async () => {
-  const env = legacyEnv({
-    PAGES_SECRETS_SOURCE: "sts",
-    UNRELATED_VAR: "kept",
-    STS: binding(bundle({ ...SECRETS, SOME_OTHER_SECRET: "not-a-pages-secret" })),
-  });
-  const secured = await withPagesSecrets(env);
-  assert.equal(secured.UNRELATED_VAR, "kept");
-  assert.equal(Object.hasOwn(secured, "SOME_OTHER_SECRET"), false);
+  assert.equal(secured.PAGES_SLACK_BOT_TOKEN, SLACK_BOT);
+  assert.equal(secured.PAGES_SLACK_SIGNING_SECRET, SLACK_SIGNING);
 });
 
 test("a denied bundle fails the read and leaves the deployment's values unused", async () => {
-  const env = legacyEnv({ STS: binding(denied()), PAGES_SECRETS_SOURCE: "sts" });
+  const calls = { count: 0, requests: [] };
+  const sts = binding((request, count) => (count === 1 ? denied() : full()), calls);
+  const env = legacyEnv({ STS: sts });
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
     assert.match(error.message, /bundle returned denied/);
-    for (const value of Object.values(SECRETS)) assert.equal(error.message.includes(value), false);
+    for (const value of [KEYRING, EXCHANGE, SLACK_BOT, SLACK_SIGNING])
+      assert.equal(error.message.includes(value), false);
     return true;
   });
+  const secured = await withPagesSecrets(env);
+  assert.equal(calls.count, 2);
+  assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
 });
 
-test("an unrecognized bundle status fails with a bounded message", async () => {
-  const env = legacyEnv({
-    STS: binding({ status: "leaky-secret-status", secrets: {} }),
-    PAGES_SECRETS_SOURCE: "sts",
-  });
+test("an unrecognized bundle status fails with a bounded message and never serves stale values", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const sts = binding((request, count) =>
+    count === 1 ? full() : { status: "leaky-secret-status", secrets: {} },
+  );
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000);
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
     assert.equal(error.message, "Pages secrets are unavailable: bundle failed");
@@ -133,24 +203,166 @@ test("an unrecognized bundle status fails with a bounded message", async () => {
 });
 
 test("a stale bundle is rejected for the keyring and not cached", async () => {
-  let calls = 0;
+  const calls = { count: 0, requests: [] };
   const env = legacyEnv({
-    PAGES_SECRETS_SOURCE: "sts",
-    STS: {
-      async getBundle() {
-        calls += 1;
-        return calls === 1 ? bundle(SECRETS, { stale: true }) : bundle();
-      },
-    },
+    STS: binding(
+      (request, count) =>
+        count === 1
+          ? bundle(
+              {
+                NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+                PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+              },
+              { stale: true },
+            )
+          : full(),
+      calls,
+    ),
   });
-  await assert.rejects(withPagesSecrets(env), (error) => {
-    assert.ok(error instanceof PagesSecretsError);
-    assert.match(error.message, /bundle is stale/);
-    return true;
-  });
+  await assert.rejects(withPagesSecrets(env), /bundle is stale/);
   const secured = await withPagesSecrets(env);
-  assert.equal(calls, 2);
+  assert.equal(calls.count, 2);
   assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+});
+
+test("a not-modified answer revalidates with the cached etag and keeps the values", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const calls = { count: 0, requests: [] };
+  const sts = binding(
+    (request, count) =>
+      count === 1
+        ? full()
+        : {
+            status: "not_modified",
+            etag: `"${"a".repeat(24)}"`,
+            stale: false,
+            fetchedAt: new Date().toISOString(),
+          },
+    calls,
+  );
+  const env = legacyEnv({ STS: sts });
+
+  const first = await withPagesSecrets(env);
+  assert.equal(calls.count, 1);
+  assert.equal(calls.requests[0].ifNoneMatch, undefined);
+
+  clock.advance(4 * 60 * 1000);
+  await withPagesSecrets(env);
+  assert.equal(calls.count, 1, "a fresh bundle is not revalidated");
+
+  clock.advance(2 * 60 * 1000);
+  const refreshed = await withPagesSecrets(env);
+  assert.equal(calls.count, 2);
+  assert.equal(calls.requests[1].ifNoneMatch, `"${"a".repeat(24)}"`);
+  assert.equal(refreshed.NOTEBOOK_CLOUD_APP_SESSION_KEYS, first.NOTEBOOK_CLOUD_APP_SESSION_KEYS);
+
+  await withPagesSecrets(env);
+  assert.equal(calls.count, 2, "the refreshed bundle is fresh again");
+});
+
+test("an unavailable bundle serves the last good values for 24 hours, then fails closed", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const calls = { count: 0, requests: [] };
+  const sts = binding(
+    (request, count) => (count === 1 ? full() : { status: "unavailable", reason: "internal" }),
+    calls,
+  );
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+
+  clock.advance(5 * 60 * 1000);
+  const stale = await withPagesSecrets(env);
+  assert.equal(stale.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+  assert.equal(calls.count, 2);
+  await withPagesSecrets(env);
+  assert.equal(calls.count, 3, "an outage does not extend the cache");
+
+  clock.advance(24 * 60 * 60 * 1000);
+  await assert.rejects(withPagesSecrets(env), /bundle returned unavailable/);
+});
+
+test("queued work revalidates a cache hit when it expires before the slot runs", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const sts = binding((request, count) =>
+    count === 1 ? full() : full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING }),
+  );
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000 - 1);
+  const consume = prepareQueuedPagesSecrets(env);
+  clock.advance(1);
+  assert.equal((await consume()).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+  assert.equal(sts.calls.count, 2);
+});
+
+test("queued work consumes its own completed refresh during an outage", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const sts = binding((request, count) => (count === 1 ? full() : { status: "unavailable" }));
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000);
+  const consume = prepareQueuedPagesSecrets(env);
+  assert.equal((await consume()).PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+  assert.equal(sts.calls.count, 2);
+});
+
+test("a denied bundle never serves the last good values", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const sts = binding((request, count) => (count === 1 ? full() : denied()));
+  const env = legacyEnv({ STS: sts });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000);
+  await assert.rejects(withPagesSecrets(env), /bundle returned denied/);
+});
+
+test("a refusal clears the cached grant until a fresh bundle confirms recovery", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  for (const refusal of [
+    denied(),
+    full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: "invalid" }),
+    { status: "not_modified", stale: false, etag: "other" },
+  ]) {
+    const env = legacyEnv({ STS: binding(() => result) });
+    let result = full();
+    await withPagesSecrets(env);
+    clock.advance(5 * 60 * 1000);
+    result = refusal;
+    await assert.rejects(withPagesSecrets(env), PagesSecretsError);
+    result = { status: "unavailable" };
+    await assert.rejects(withPagesSecrets(env), /unavailable/);
+    result = full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING });
+    assert.equal((await withPagesSecrets(env)).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+  }
+});
+
+test("overlapping refreshes and queued work respect the latest confirmed keyring", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+  const earlier = Promise.withResolvers();
+  let result = full();
+  const env = legacyEnv({ STS: binding(() => result) });
+  await withPagesSecrets(env);
+  clock.advance(5 * 60 * 1000);
+  result = earlier.promise;
+  const queued = prepareQueuedPagesSecrets(env);
+  await Promise.resolve();
+  result = full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING });
+  await withPagesSecrets(env);
+  earlier.resolve(full());
+  assert.equal((await queued()).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+  assert.equal((await withPagesSecrets(env)).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+});
+
+test("a present but invalid binding fails configuration for direct and queued work", async () => {
+  const env = legacyEnv({ STS: {} });
+  await assert.rejects(withPagesSecrets(env), /invalid STS binding/);
+  await assert.rejects(prepareQueuedPagesSecrets(env)(), /invalid STS binding/);
 });
 
 test("health refuses a missing, empty, or malformed broker keyring and retries after recovery", async () => {
@@ -161,83 +373,92 @@ test("health refuses a missing, empty, or malformed broker keyring and retries a
     { NOTEBOOK_CLOUD_APP_SESSION_KEYS: "" },
     { NOTEBOOK_CLOUD_APP_SESSION_KEYS: "malformed keyring" },
   ]) {
-    let result = bundle(values);
+    let result = bundle({ PAGES_KILO_EXCHANGE_SECRET: EXCHANGE, ...values });
     const sts = binding(() => result);
     const env = legacyEnv({
       STS: sts,
-      PAGES_SECRETS_SOURCE: "sts",
       NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
     });
     const response = await worker.fetch(request, env, ctx);
     assert.equal(response.status, 500);
     assert.equal((await response.json()).code, "server_misconfigured");
 
-    result = bundle();
+    result = full();
     assert.equal((await worker.fetch(request, env, ctx)).status, 200);
     assert.equal(sts.calls.count, 2, "the rejected bundle did not enter the cache");
   }
 });
 
+test("a timed-out refresh serves the cached bundle only within its stale limit and disposes late results", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const late = Promise.withResolvers();
+  let result = full();
+  const env = legacyEnv({ STS: binding(() => result) });
+  await withPagesSecrets(env);
+  t.mock.timers.tick(5 * 60 * 1000);
+  result = late.promise;
+  const refresh = withPagesSecrets(env);
+  t.mock.timers.tick(5000);
+  assert.equal((await refresh).NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+  const disposed = Promise.withResolvers();
+  late.resolve({ ...full(), [Symbol.dispose]: disposed.resolve });
+  await disposed.promise;
+
+  t.mock.timers.tick(24 * 60 * 60 * 1000);
+  result = new Promise(() => {});
+  const expired = withPagesSecrets(env);
+  t.mock.timers.tick(5000);
+  await assert.rejects(expired, /bundle timed out/);
+});
+
 test("a successful RPC result is disposed", async () => {
   let disposed = 0;
-  const result = bundle();
+  const result = full();
   result[Symbol.dispose] = () => {
     disposed += 1;
   };
-  await withPagesSecrets(legacyEnv({ STS: binding(result), PAGES_SECRETS_SOURCE: "sts" }));
+  await withPagesSecrets(legacyEnv({ STS: binding(result) }));
+  assert.equal(disposed, 1);
+});
+
+test("a refused RPC result is disposed too", async () => {
+  let disposed = 0;
+  const result = denied();
+  result[Symbol.dispose] = () => {
+    disposed += 1;
+  };
+  await assert.rejects(withPagesSecrets(legacyEnv({ STS: binding(result) })), PagesSecretsError);
   assert.equal(disposed, 1);
 });
 
 test("a transport failure is not cached and the next read retries", async () => {
   let attempts = 0;
   const env = legacyEnv({
-    PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
         attempts += 1;
         if (attempts === 1) throw new Error("rpc closed");
-        return bundle();
+        return full();
       },
     },
   });
-  await assert.rejects(withPagesSecrets(env), PagesSecretsError);
+  await assert.rejects(withPagesSecrets(env), /bundle returned unavailable/);
   const secured = await withPagesSecrets(env);
   assert.equal(attempts, 2);
-  assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, SECRETS.PAGES_KILO_EXCHANGE_SECRET);
+  assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
 });
 
-test("a deployment without the selector keeps its configured vars even with a binding", async () => {
-  const sts = binding(denied());
-  const env = legacyEnv({ STS: sts });
-  assert.equal(await withPagesSecrets(env), env);
-  assert.equal(sts.calls.count, 0);
-});
-
-test("PAGES_SECRETS_SOURCE=sts fails closed without the STS binding", async () => {
-  const env = legacyEnv({ PAGES_SECRETS_SOURCE: "sts" });
-  await assert.rejects(withPagesSecrets(env), (error) => {
-    assert.ok(error instanceof PagesSecretsError);
-    assert.match(error.message, /STS binding is missing/);
-    return true;
-  });
-});
-
-test("an unknown PAGES_SECRETS_SOURCE refuses every read", async () => {
-  const env = legacyEnv({ STS: binding(bundle()), PAGES_SECRETS_SOURCE: "vars" });
-  await assert.rejects(withPagesSecrets(env), PagesSecretsError);
-});
-
-test("the serving entrypoint reads the keyring from STS, not from the Worker vars", async () => {
+test("the serving entrypoint reads both secrets from STS, not from the Worker vars", async () => {
   const request = new Request("https://pages.invalid/health");
   const ctx = { waitUntil() {} };
   const ok = await worker.fetch(
     request,
     legacyEnv({
-      STS: binding(bundle()),
-      PAGES_SECRETS_SOURCE: "sts",
+      STS: binding(full()),
       NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
-      // This keyring would fail the entrypoint check; only the bundle's can pass.
+      // These would fail the entrypoint check; only the bundle's may pass.
       NOTEBOOK_CLOUD_APP_SESSION_KEYS: "not a keyring",
+      PAGES_KILO_EXCHANGE_SECRET: "short",
     }),
     ctx,
   );
@@ -247,7 +468,6 @@ test("the serving entrypoint reads the keyring from STS, not from the Worker var
     request,
     legacyEnv({
       STS: binding(denied()),
-      PAGES_SECRETS_SOURCE: "sts",
       NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
     }),
     ctx,
@@ -261,8 +481,8 @@ test("a Durable Object request reads the bundle before doing its work", async ()
     { id: { name: "space" }, storage: { get: async () => null, put: async () => {} } },
     {
       STS: binding(denied()),
-      PAGES_SECRETS_SOURCE: "sts",
       NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+      PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
     },
   );
   await assert.rejects(

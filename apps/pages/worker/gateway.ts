@@ -180,7 +180,6 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     PAGES_OUTPUT_FRAME_URL?: string;
     PAGES_THEME_TOKENS?: string;
     STS?: BundleBinding;
-    PAGES_SECRETS_SOURCE?: string;
     NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
     PAGES_KILO_EXCHANGE_SECRET?: string;
     PAGES_SLACK_BOT_TOKEN?: string;
@@ -948,7 +947,7 @@ export default {
       // build's revision past the response.
       const library = await libraryCatalogResponse(request, env, ctx);
       if (library) return withTransportSecurity(request, library);
-      // The four runtime secrets come from the STS bundle on a deployment
+      // The two governed runtime secrets come from the STS bundle on a deployment
       // that binds it; a bundle this build cannot read fails the request
       // instead of falling back to a Worker secret.
       let secured: GatewayEnv;

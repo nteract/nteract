@@ -640,7 +640,6 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   let brokerReads = 0;
   const stsEnv = {
     ...env,
-    PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
         brokerReads++;
@@ -649,6 +648,9 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
           status: "ok",
           stale: false,
           secrets: {
+            PAGES_KILO_EXCHANGE_SECRET: {
+              value: "kilo-exchange-secret-0123456789-abcdef",
+            },
             NOTEBOOK_CLOUD_APP_SESSION_KEYS: {
               value: JSON.stringify({ active: "k1", keys: { k1: sessionSecret } }),
             },

@@ -74,6 +74,15 @@ test("the brand card is a deployment's own variable, never part of the package",
   assert.equal("PAGES_SOCIAL_CARD" in structuralConfig().vars, false);
 });
 
+test("the package turns on Worker observability with traces off", () => {
+  // STS refuses a trace-enabled binding on a Worker that holds secrets, so the
+  // package fixes this rather than leaving it to each deployment.
+  assert.deepEqual(structuralConfig().observability, {
+    enabled: true,
+    traces: { enabled: false },
+  });
+});
+
 test("the Worker's classes, migrations, schedule and asset handling come from the shared shape", () => {
   const shape = workerShape();
   const config = structuralConfig();
