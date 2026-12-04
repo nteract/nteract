@@ -30,12 +30,19 @@ export const ALLOWED_THEME_TOKENS: ReadonlySet<string> = new Set([
   "--input",
   "--ring",
   "--radius",
+  "--shadow-sm",
+  "--shadow-popover",
+  "--shadow-modal",
+  "--shadow-sheet",
   "--sev-info",
   "--sev-warn",
   "--sev-ok",
   "--sev-error",
+  "--warning",
+  "--success",
   "--output-ui-font",
   "--output-mono-font",
+  "--output-document-font",
   "--chart-1",
   "--chart-2",
   "--chart-3",
@@ -49,7 +56,7 @@ export const ALLOWED_THEME_TOKENS: ReadonlySet<string> = new Set([
 ]);
 
 const MAX_VALUE_LENGTH = 120;
-const FORBIDDEN_VALUE = /[;{}\\/@<>]|\/\*|\*\/|(?:url|expression|image-set)\s*\(/i;
+const FORBIDDEN_VALUE = /[;{}\\@<>]|\/\*|\*\/|(?:url|expression|image-set)\s*\(/i;
 
 function isControlChar(code: number): boolean {
   return code < 0x20 || code === 0x7f;
