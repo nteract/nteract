@@ -45,7 +45,7 @@ try {
   });
   await page.goto(origin + "/p/" + page_id);
   const marker = page.locator("wg-content sup[data-footnote-id]");
-  const notes = page.getByRole("region", { name: "Footnotes" });
+  await expect(page.getByRole("heading", { name: "Notes", exact: true })).toHaveCount(0);
   const popup = page.getByRole("dialog", { name: "Footnote 1" });
   await expect
     .poll(() => marker.evaluate((el) => getComputedStyle(el, "::after").content))
@@ -72,13 +72,12 @@ try {
   await page.screenshot({ path: output + "/phone.png" });
   await popup.getByRole("button", { name: "Delete reference" }).click();
   await expect(marker).toHaveCount(0);
-  await expect(notes).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(marker).toHaveCount(1);
-  await expect(notes).toContainText("Measured from click");
   await marker.focus();
   await page.keyboard.press("Enter");
   await expect(popup).toBeVisible();
+  await expect(popup).toContainText("Measured from click");
   await page.keyboard.press("Escape");
   await expect(popup).toBeHidden();
   await page.keyboard.press("Delete");
@@ -86,6 +85,16 @@ try {
   await page.keyboard.press("ControlOrMeta+z");
   await expect(marker).toHaveCount(1);
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  // Click the blank page with a footnote open: the same gesture should
+  // dismiss the preview and put the caret below the last paragraph.
+  await marker.click();
+  await expect(popup).toBeVisible();
+  await page.mouse.click(195, 810);
+  await expect(popup).toBeHidden();
+  const content = page.locator("wg-content").last();
+  await expect(content).toBeFocused();
+  await page.keyboard.type("Writing below a footnote.");
+  await expect(content.locator("p").last()).toHaveText("Writing below a footnote.");
   const reader = await signIn(browser, origin, "alice@localhost", {
     viewport: { width: 390, height: 844 },
     contextOptions: { hasTouch: true },
@@ -112,7 +121,7 @@ try {
     range.selectNodeContents(p.firstChild);
     return range.getClientRects()[0].toJSON();
   });
-  const column = await reader.locator(".page-footnotes").boundingBox();
+  const column = await sentence.boundingBox();
   assert.ok(Math.abs(card.x - column.x) < 2 && Math.abs(card.width - column.width) < 2);
   assert.ok(card.y >= line.y + line.height - 2 || card.y + card.height <= line.y + 2);
   await reader.screenshot({ path: output + "/reader-phone.png" });

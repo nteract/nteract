@@ -66,7 +66,6 @@ export function PageFootnotes({
   const anchor = open?.marker;
   const id = anchor?.dataset.footnoteId;
   const visible = !!(anchor?.isConnected && id && ids.includes(id));
-  const notes = useRef<HTMLElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = article.current;
@@ -149,7 +148,7 @@ export function PageFootnotes({
       const viewport = window.visualViewport;
       const left = viewport?.offsetLeft ?? 0,
         top = viewport?.offsetTop ?? 0;
-      const column = notes.current?.getBoundingClientRect();
+      const column = anchor.closest(".page-block")?.getBoundingClientRect();
       const narrow = window.matchMedia("(max-width: 600px)").matches && column;
       el.style.width = narrow ? column.width + "px" : "";
       const point = commentPopoverPosition({
@@ -203,7 +202,7 @@ export function PageFootnotes({
   }, [anchor, visible, open?.pinned]);
   if (!ids.length) return null;
   return (
-    <section ref={notes} className="page-footnotes" aria-label="Footnotes">
+    <>
       <style>
         {ids
           .map(
@@ -212,17 +211,11 @@ export function PageFootnotes({
           )
           .join("\n")}
       </style>
-      <h2>Notes</h2>
-      <ol>
-        {ids.map((id, index) => (
-          <li key={id}>
-            <span className="sr-only" id={"footnote-label-" + id}>
-              Footnote {index + 1}.{" "}
-            </span>
-            <Body doc={doc} id={id} />
-          </li>
-        ))}
-      </ol>
+      {ids.map((id, index) => (
+        <span hidden key={id} id={"footnote-label-" + id}>
+          Footnote {index + 1}.
+        </span>
+      ))}
       {visible && id && (
         <div
           onKeyDown={(event) => {
@@ -265,6 +258,6 @@ export function PageFootnotes({
           )}
         </div>
       )}
-    </section>
+    </>
   );
 }

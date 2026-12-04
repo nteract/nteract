@@ -1650,23 +1650,7 @@ wg-content sup[data-footnote-id]::after {
     inset: -0.35rem -0.38rem;
   }
 }
-.page-footnotes {
-  margin-block: 2rem;
-  border-top: 1px solid var(--border);
-  padding-top: 1rem;
-}
-.page-footnotes h2 {
-  font-size: 1rem;
-  color: var(--muted-foreground);
-}
-.page-footnotes ol {
-  list-style: decimal;
-  padding-inline-start: 1.5em;
-}
-.page-footnotes li {
-  margin-block: 0.4em;
-}
-.page-footnotes a {
+.page-footnote-popup a {
   text-decoration: underline;
 }
 .page-footnote-popup {
