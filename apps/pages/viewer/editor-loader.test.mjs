@@ -14,17 +14,18 @@ test("the editor-load table runs through the pure machine", async () => {
   const machine = defineMachine({
     name: "editor-load",
     states: ["idle", "loading", "ready", "failed"],
-    events: ["start", "loaded", "failed"],
+    events: ["start", "loaded", "failed", "stylesFailed"],
     unreachable: [
       ["idle", "loaded", "The import runs only after start"],
       ["idle", "failed", "The import runs only after start"],
+      ["idle", "stylesFailed", "A Page open starts the editor before its styles"],
     ],
     transition: editorLoadMachine.step,
   });
   assert.deepEqual(await runTable(machine, loadTable(TABLE)), {
-    rows: 10,
-    pairs: 10,
-    unreachable: 2,
+    rows: 13,
+    pairs: 13,
+    unreachable: 3,
     cases: 0,
   });
 });
@@ -113,6 +114,8 @@ test("an unavailable editor stylesheet checks for an update before the Page open
     { code: "EDITOR_UNAVAILABLE" },
   );
   assert.equal(checks, 1);
+  assert.equal(loader.store.snapshot().name, "failed");
+  assert.equal(loader.module, null);
 });
 
 for (const [label, load] of [

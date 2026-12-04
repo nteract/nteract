@@ -95,8 +95,6 @@ const baseStyle = await readFile(
   new URL(import.meta.resolve("@nteract/output-frame/styles.css")),
   "utf8",
 );
-const proseStyle = await readFile(new URL("../viewer/wordgard-prose.css", import.meta.url), "utf8");
-const editorStyle = await readFile(new URL("../viewer/wordgard.css", import.meta.url), "utf8");
 const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
   /```js\n(import Plotly [\s\S]*?)\n```/,
 );
@@ -487,7 +485,12 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === "/styles.css") {
     res.setHeader("Content-Type", "text/css");
-    res.end(baseStyle + "\n" + tokens + "\n" + editorStyle + "\n" + proseStyle);
+    res.end(baseStyle + "\n" + tokens);
+    return;
+  }
+  if (["/wordgard.css", "/wordgard-prose.css", "/code-highlight.css"].includes(req.url)) {
+    res.setHeader("Content-Type", "text/css");
+    res.end(await readFile(new URL("../viewer" + req.url, import.meta.url)));
     return;
   }
   if (req.url === "/app.js") {
@@ -529,7 +532,7 @@ const server = createServer(async (req, res) => {
     `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src ${new URL(configuredFrameUrl).origin}`,
   );
   res.end(
-    `<!doctype html><meta name="pages-output-frame-url" content="${configuredFrameUrl}"><meta name="viewport" content="width=device-width"><title>Audio exploration</title><link rel="stylesheet" href="/styles.css"><label style="max-width:900px;margin:20px auto">Appearance <select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><main style="max-width:900px;margin:30px auto;font:16px system-ui"></main><script type="module" src="/app.js"></script>`,
+    `<!doctype html><meta name="pages-output-frame-url" content="${configuredFrameUrl}"><meta name="viewport" content="width=device-width"><title>Audio exploration</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wordgard.css"><link rel="stylesheet" href="/wordgard-prose.css"><label style="max-width:900px;margin:20px auto">Appearance <select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><main style="max-width:900px;margin:30px auto;font:16px system-ui"></main><script type="module" src="/app.js"></script>`,
   );
 });
 await new Promise((resolve) =>

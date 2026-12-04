@@ -56,13 +56,8 @@ try {
     },
   });
 
-  const prose = await readFile(path.join(app, "viewer/wordgard-prose.css"), "utf8");
-  const editor = await readFile(path.join(app, "viewer/wordgard.css"), "utf8");
-  await writeFile(path.join(site, "styles.css"), prose + "\n" + editor);
-  await writeFile(
-    path.join(site, "code-highlight.css"),
-    await readFile(path.join(app, "viewer/code-highlight.css"), "utf8"),
-  );
+  for (const name of ["wordgard.css", "wordgard-prose.css", "code-highlight.css"])
+    await writeFile(path.join(site, name), await readFile(path.join(app, "viewer", name)));
 
   let frameUrl = "";
   const MIME = {
@@ -81,7 +76,8 @@ try {
     <meta charset="utf-8" />
     <meta name="pages-output-frame-url" content="${frameUrl}" />
     <meta name="pages-chart-smoke-attacker" content="${attackerOrigin}" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/wordgard.css" />
+    <link rel="stylesheet" href="/wordgard-prose.css" />
     <style>
       :root { --background: #fff; --foreground: #111827; --muted-foreground: #6b7280; --border: #e5e7eb; --card: #fff; --card-foreground: #111827; }
       :root.dark { --background: #111318; --foreground: #eaecef; --muted-foreground: #9ca3af; --border: #2c3440; --card: #181c24; --card-foreground: #eaecef; }

@@ -44,7 +44,7 @@ export class EditorLoader<T = Record<string, unknown>> {
    * The editor module once the state is `ready`, otherwise null.
    */
   get module(): T | null {
-    return this.#module;
+    return this.store.snapshot().name === "ready" ? this.#module : null;
   }
   /**
    * Starts the import if needed, then resolves with the editor module, or
@@ -74,8 +74,8 @@ export class EditorLoader<T = Record<string, unknown>> {
   async #styles() {
     try {
       await this.#loadStyles?.();
-    } catch {
-      this.#requestBuildCheck();
+    } catch (error) {
+      this.#dispatch({ type: "stylesFailed", message: String(error) });
       throw unavailable();
     }
   }
@@ -103,6 +103,8 @@ export class EditorLoader<T = Record<string, unknown>> {
     const loading: Promise<T> = new Promise((resolve) => resolve(this.#load()));
     loading.then(
       (module) => {
+        // The render stylesheet can fail while this import is still in flight.
+        if (this.store.snapshot().name === "failed") return;
         this.#module = module;
         this.#dispatch({ type: "loaded" });
       },

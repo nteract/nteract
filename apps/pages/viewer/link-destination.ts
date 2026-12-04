@@ -35,7 +35,7 @@ export function linkDestination(href: unknown, base?: string | URL): string | nu
 }
 
 /** The class a link to another of this deployment's Pages draws with. CSS
- * draws its Page glyph (wordgard.css), and the hover card finds it by this
+ * draws its Page glyph (wordgard-prose.css), and the hover card finds it by this
  * class and `data-page-id` (PageLinkCard.tsx). */
 export const PAGE_LINK_CLASS = "page-link";
 /** The class a link to one of this deployment's Projects draws with, beside
