@@ -452,7 +452,14 @@ test("the blocking theme asset applies preferences without loading the editor", 
     Object.keys(result.metafile.inputs)
       .map((file) => path.basename(file))
       .sort(),
-    ["early-session.ts", "routes.ts", "theme-bootstrap.ts", "theme.ts", "wasm-preload.ts"],
+    [
+      "early-session.ts",
+      "routes.ts",
+      "startup-reload.ts",
+      "theme-bootstrap.ts",
+      "theme.ts",
+      "wasm-preload.ts",
+    ],
   );
   const classes = new Set();
   const root = {
@@ -472,7 +479,13 @@ test("the blocking theme asset applies preferences without loading the editor", 
       return new Promise(() => {});
     },
   };
-  vm.runInNewContext(output, { window, URL, AbortController, performance });
+  vm.runInNewContext(output, {
+    window,
+    document: window.document,
+    URL,
+    AbortController,
+    performance,
+  });
   // The viewer's first session refresh takes this request (early-session.ts).
   assert.deepEqual(fetches, [["/api/auth/session", ["signal"]]]);
   assert.ok(window.__pagesEarlySession);
@@ -481,6 +494,7 @@ test("the blocking theme asset applies preferences without loading the editor", 
   const pageId = "5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70";
   vm.runInNewContext(output, {
     window: { ...window, location: { href: `https://pages.example/p/${pageId}` } },
+    document: window.document,
     URL,
     AbortController,
     performance,
