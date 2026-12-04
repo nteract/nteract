@@ -79,8 +79,6 @@ import "./wordgard.css";
 import "./sharing-panel.css";
 import "./comments.css";
 import "./save-status.css";
-import { PagePicker } from "./PagePicker.tsx";
-import { ProjectCreator } from "./ProjectCreator.tsx";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
@@ -112,10 +110,8 @@ import "./formatting-toolbar.css";
 import "./card-image.css";
 import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
 import { BuildUpdate, buildMonitor } from "./BuildUpdate.tsx";
-import { RetiredPage } from "./RetiredPage.tsx";
-import { UnopenedPage } from "./UnopenedPage.tsx";
+import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
-import { NoAccess } from "./NoAccess.tsx";
 import { SessionGate } from "./SessionGate.tsx";
 import { NO_ACCESS_INITIAL, noAccessRefusal, noAccessStep } from "./no-access.ts";
 import { reloadGate } from "./build-freshness.ts";
@@ -177,17 +173,31 @@ type ContainerDialog =
     >)
   | { kind: "delete-project"; projectId: string; documentId: string; title: string };
 
+const loadAccountDialogs = () => import("./AccountDialogs.tsx");
+const lazyDialog = <P extends object>(
+  pick: (module: Awaited<ReturnType<typeof loadAccountDialogs>>) => React.ComponentType<P>,
+) => lazy(() => loadAccountDialogs().then((module) => ({ default: pick(module) })));
+
 const LazyTrashView = lazy(() =>
   import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
 );
-const LazyConnectedAgents = lazy(() =>
-  import("./AccountDialogs.tsx").then((module) => ({ default: module.ConnectedAgents })),
+const LazyPagePicker = lazy(() =>
+  import("./PagePicker.tsx").then((module) => ({ default: module.PagePicker })),
 );
-const LazyMoveDialog = lazy(() =>
-  import("./AccountDialogs.tsx").then((module) => ({ default: module.MoveDialog })),
+const LazyProjectCreator = lazyDialog((module) => module.ProjectCreator);
+const LazyConnectedAgents = lazyDialog((module) => module.ConnectedAgents);
+const LazyMoveDialog = lazyDialog((module) => module.MoveDialog);
+const LazyDeleteProjectDialog = lazyDialog((module) => module.DeleteProjectDialog);
+
+const loadStateScreens = () => import("./StateScreens.tsx");
+const LazyRetiredPage = lazy(() =>
+  loadStateScreens().then((module) => ({ default: module.RetiredPage })),
 );
-const LazyDeleteProjectDialog = lazy(() =>
-  import("./AccountDialogs.tsx").then((module) => ({ default: module.DeleteProjectDialog })),
+const LazyUnopenedPage = lazy(() =>
+  loadStateScreens().then((module) => ({ default: module.UnopenedPage })),
+);
+const LazyNoAccess = lazy(() =>
+  loadStateScreens().then((module) => ({ default: module.NoAccess })),
 );
 type Target = { reveal?: boolean; id: string; state: string; request: number; source: string };
 type HistoryMode = "push" | "replace" | "none";
@@ -460,8 +470,14 @@ function App() {
     !!account?.principal && projectState.principal === account.principal && projectState.ready;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
+  // Latch it mounted after its first open so closing keeps <dialog> connected
+  // while native `close()` restores focus to the switcher trigger.
   const pickerSnapshot = useStore(picker.store);
   const pickerOpen = pickerSnapshot.state.name !== "closed";
+  const [pickerMounted, setPickerMounted] = useState(false);
+  useEffect(() => {
+    if (pickerOpen) setPickerMounted(true);
+  }, [pickerOpen]);
   const pickerLoading =
     pickerSnapshot.state.name === "loading" || pickerSnapshot.state.name === "refreshing";
   const pickerFailed =
@@ -2463,14 +2479,14 @@ function App() {
             </details>
           )}
           {account && agentsOpen && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary label="Connected agents" onClose={() => setAgentsOpen(false)}>
               <LazyConnectedAgents
                 returnFocus={() => accountDisclosure.current?.querySelector<HTMLElement>("summary")}
                 onClose={() => setAgentsOpen(false)}
                 onSignedOut={() => void leaveSignedOut().catch(showError)}
                 onUnavailable={() => setAgentsMissing(true)}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
         </div>
       </header>
@@ -2538,70 +2554,79 @@ function App() {
         </main>
       ) : (
         <>
-          <PagePicker
-            open={pickerOpen}
-            subPages={
-              pickerOpen &&
-              placement?.kind === "page" &&
-              session &&
-              !session.authRequired &&
-              !session.accessProblem &&
-              !session.accessDenied &&
-              !session.accessReloadRequired &&
-              !session.trash &&
-              session.identity?.principal &&
-              session.identity?.principal === account?.principal && (
-                <SubPages
-                  key={JSON.stringify([session.pageId, session.identity?.principal])}
-                  pageId={session.pageId}
-                  principal={session.identity?.principal}
-                  call={tool}
-                  onOtherAccount={() => accountHooks.otherAccount()}
-                  onOpen={(id, options) => {
-                    picker.close();
-                    return open(id, options);
-                  }}
-                />
-              )
-            }
-            pages={listedPages}
-            loading={pickerLoading}
-            currentId={page?.page_id}
-            onClose={() => picker.close()}
-            onOpen={open}
-            onCreate={create}
-            createProject={
-              addsToProject && placement?.project_id
-                ? { project_id: placement.project_id, title: placementProject?.title }
-                : null
-            }
-            onCreateInProject={(projectId) => createIn({ project_id: projectId })}
-            onTrash={showTrash}
-            onOpenIndex={navigateIndex}
-            projects={projects}
-            currentProjectId={projectOpen}
-            onOpenProject={(id) => openProject(id)}
-            onCreateProject={() => setContainerDialog({ kind: "create" })}
-            creating={creating || !!session?.authRequired}
-            error={pickerError}
-          />
+          {(pickerMounted || pickerOpen) && (
+            <LazyDialogBoundary label="the page switcher" onClose={() => picker.close()}>
+              <LazyPagePicker
+                open={pickerOpen}
+                subPages={
+                  pickerOpen &&
+                  placement?.kind === "page" &&
+                  session &&
+                  !session.authRequired &&
+                  !session.accessProblem &&
+                  !session.accessDenied &&
+                  !session.accessReloadRequired &&
+                  !session.trash &&
+                  session.identity?.principal &&
+                  session.identity?.principal === account?.principal && (
+                    <SubPages
+                      key={JSON.stringify([session.pageId, session.identity?.principal])}
+                      pageId={session.pageId}
+                      principal={session.identity?.principal}
+                      call={tool}
+                      onOtherAccount={() => accountHooks.otherAccount()}
+                      onOpen={(id, options) => {
+                        picker.close();
+                        return open(id, options);
+                      }}
+                    />
+                  )
+                }
+                pages={listedPages}
+                loading={pickerLoading}
+                currentId={page?.page_id}
+                onClose={() => picker.close()}
+                onOpen={open}
+                onCreate={create}
+                createProject={
+                  addsToProject && placement?.project_id
+                    ? { project_id: placement.project_id, title: placementProject?.title }
+                    : null
+                }
+                onCreateInProject={(projectId) => createIn({ project_id: projectId })}
+                onTrash={showTrash}
+                onOpenIndex={navigateIndex}
+                projects={projects}
+                currentProjectId={projectOpen}
+                onOpenProject={(id) => openProject(id)}
+                onCreateProject={() => setContainerDialog({ kind: "create" })}
+                creating={creating || !!session?.authRequired}
+                error={pickerError}
+              />
+            </LazyDialogBoundary>
+          )}
           {containerDialog?.kind === "create" && (
-            <ProjectCreator
-              tool={tool}
+            <LazyDialogBoundary
+              label="the New Project dialog"
               onClose={() => setContainerDialog(null)}
-              onCreated={(receipt) => {
-                if (
-                  receipt &&
-                  typeof receipt === "object" &&
-                  "project_id" in receipt &&
-                  typeof receipt.project_id === "string"
-                )
-                  projectCreated(receipt.project_id);
-              }}
-            />
+            >
+              <LazyProjectCreator
+                tool={tool}
+                onClose={() => setContainerDialog(null)}
+                onCreated={(receipt) => {
+                  if (
+                    receipt &&
+                    typeof receipt === "object" &&
+                    "project_id" in receipt &&
+                    typeof receipt.project_id === "string"
+                  )
+                    projectCreated(receipt.project_id);
+                }}
+              />
+            </LazyDialogBoundary>
           )}
           {containerDialog?.kind === "move" && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary label="the Move dialog" onClose={() => setContainerDialog(null)}>
               <LazyMoveDialog
                 key={containerDialog.pageId}
                 tool={tool}
@@ -2614,10 +2639,13 @@ function App() {
                 onClose={() => setContainerDialog(null)}
                 onMoved={moved}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
           {containerDialog?.kind === "delete-project" && (
-            <Suspense fallback={null}>
+            <LazyDialogBoundary
+              label="the Delete Project dialog"
+              onClose={() => setContainerDialog(null)}
+            >
               <LazyDeleteProjectDialog
                 key={containerDialog.projectId}
                 tool={tool}
@@ -2627,7 +2655,7 @@ function App() {
                 onClose={() => setContainerDialog(null)}
                 onDeleted={(id) => projectDeleted(id, containerDialog.documentId)}
               />
-            </Suspense>
+            </LazyDialogBoundary>
           )}
           {hasDocument(session) && page && editorModule ? (
             <main className={sidePanel ? "workspace document with-comments" : "workspace document"}>
@@ -2916,13 +2944,21 @@ function App() {
               )}
             </main>
           ) : session?.hidden ? (
-            <RetiredPage
-              session={session}
-              recoveries={localRecoveries}
-              onDownload={downloadDraft}
-              onRetry={() => void session.retryRetirement()}
-              onHome={() => home(null)}
-            />
+            <Suspense
+              fallback={
+                <main className="welcome">
+                  <p role="status">Loading…</p>
+                </main>
+              }
+            >
+              <LazyRetiredPage
+                session={session}
+                recoveries={localRecoveries}
+                onDownload={downloadDraft}
+                onRetry={() => void session.retryRetirement()}
+                onHome={() => home(null)}
+              />
+            </Suspense>
           ) : opening ? (
             shownPreview ? (
               <PagePreview
@@ -2936,28 +2972,44 @@ function App() {
               </main>
             )
           ) : unopened && unopened.principal === account.principal ? (
-            <UnopenedPage
-              key={`${unopened.pageId}:${unopened.principal}`}
-              pageId={unopened.pageId}
-              principal={unopened.principal}
-              request={(url) => request(url).then(sharingAccessResponse)}
-              tool={tool}
-              onTrashed={(pageId) => {
-                // A return to the library mustn't paint it from memory.
-                listingCache.forget(pageId);
-                home(null, { historyMode: "replace" });
-                setNotice("Moved to Trash");
-              }}
-              onOpenTrash={showTrash}
-              onHome={() => home(null)}
-            />
+            <Suspense
+              fallback={
+                <main className="welcome">
+                  <p role="status">Loading…</p>
+                </main>
+              }
+            >
+              <LazyUnopenedPage
+                key={`${unopened.pageId}:${unopened.principal}`}
+                pageId={unopened.pageId}
+                principal={unopened.principal}
+                request={(url) => request(url).then(sharingAccessResponse)}
+                tool={tool}
+                onTrashed={(pageId) => {
+                  // A return to the library mustn't paint it from memory.
+                  listingCache.forget(pageId);
+                  home(null, { historyMode: "replace" });
+                  setNotice("Moved to Trash");
+                }}
+                onOpenTrash={showTrash}
+                onHome={() => home(null)}
+              />
+            </Suspense>
           ) : noAccess.name === "shown" ? (
-            <NoAccess
-              key={`${noAccess.kind}:${noAccess.targetId}:${noAccess.principal}`}
-              kind={noAccess.kind}
-              accountName={shownAccountName}
-              onHome={(event) => home(event)}
-            />
+            <Suspense
+              fallback={
+                <main className="welcome">
+                  <p role="status">Loading…</p>
+                </main>
+              }
+            >
+              <LazyNoAccess
+                key={`${noAccess.kind}:${noAccess.targetId}:${noAccess.principal}`}
+                kind={noAccess.kind}
+                accountName={shownAccountName}
+                onHome={(event) => home(event)}
+              />
+            </Suspense>
           ) : projectOpen ? (
             <main className="welcome">
               <button

@@ -4,3 +4,4 @@
 export { ConnectedAgents } from "./ConnectedAgents.tsx";
 export { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
 export { MoveDialog } from "./MoveDialog.tsx";
+export { ProjectCreator } from "./ProjectCreator.tsx";
