@@ -127,7 +127,7 @@
   height: 36px;
   border: 1px solid var(--sharing-line);
   border-radius: 6px;
-  padding: 6px 8px;
+  padding: 6px 12px;
   color: inherit;
   background: var(--sharing-surface);
 }
@@ -234,6 +234,9 @@
 }
 .page-sharing-popover .sharing-panel [data-sharing-badges] select {
   width: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
   color: var(--foreground);
 }
 
@@ -302,7 +305,7 @@
   color: inherit;
   font: inherit;
   font-size: 13px;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
 }
 .member-picker-results button:hover:not(:disabled),
@@ -327,6 +330,8 @@
   font-weight: 600;
 }
 .member-picker-name {
+  font-size: 14px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -337,11 +342,29 @@
   overflow-wrap: anywhere;
   color: var(--muted-foreground);
 }
-@media (max-width: 480px) {
+@media (max-width: 520px) {
+  .member-picker :is(input, select, button),
+  .page-sharing-popover .sharing-panel [data-sharing-badges] select {
+    min-height: 40px;
+  }
   .member-picker-results li {
+    row-gap: 6px;
     grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .member-picker-results li + li {
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
   }
   .member-picker-actions {
     grid-column: 2;
   }
+  .member-picker-actions select {
+    flex: 1;
+  }
+}
+
+.page-sharing-popover .sharing-panel select:disabled,
+.member-picker select:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

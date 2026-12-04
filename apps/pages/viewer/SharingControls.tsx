@@ -154,7 +154,7 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
         principal: member.principal,
         ...directMemberLabel(member.principal, member, { duplicateNames }),
         badge: roleLabel(member.role),
-        role: manage ? member.role : undefined,
+        role: manage && Object.hasOwn(ROLE_LABELS, member.role) ? member.role : undefined,
         removable: manage,
       }),
     );
@@ -328,6 +328,8 @@ function PageSharing({
       if (key === "invite") {
         setEmail("");
         setMessage("Access updated. Copy the link to share it.");
+      } else if (action.action === "set_role") {
+        setMessage("Access updated.");
       }
     } catch {
       // The resource retains the error and invalidates/reloads stale access.

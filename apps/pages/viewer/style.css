@@ -1570,13 +1570,6 @@ dialog::backdrop {
 .page-sharing-popover > .page-sharing-retry {
   margin: 0 16px 12px;
 }
-.page-sharing-popover .sharing-panel [data-sharing-badges] select {
-  width: auto;
-  height: 30px;
-  padding: 2px 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
 .page-sharing-export {
   padding: 10px 16px;
   border-top: 1px solid var(--border);
