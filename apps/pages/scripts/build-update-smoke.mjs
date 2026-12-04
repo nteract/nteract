@@ -64,12 +64,17 @@ const signIn = (email) =>
     initScripts: [recordBanners],
     onError: (error) => report.errors.push(error.message),
   });
-/** Click Reload and wait for the document itself to be replaced. */
+/** Click Reload (header action for optional update, or strip button when blocking) and wait for the document itself to be replaced. */
 async function reloadFromBanner(page) {
   await page.evaluate(() => {
     window.__pagesBeforeReload = true;
   });
-  await page.locator(".build-update").getByRole("button", { name: "Reload" }).click();
+  const headerAction = page.locator(".build-update-action");
+  if (await headerAction.isVisible()) {
+    await headerAction.click();
+  } else {
+    await page.locator(".build-update").getByRole("button", { name: "Reload" }).click();
+  }
   await expect
     .poll(() => page.evaluate(() => window.__pagesBeforeReload ?? false).catch(() => true), {
       timeout: 30000,
@@ -192,10 +197,10 @@ try {
   await owner.keyboard.insertText(" During deploy.");
   await paragraph(owner, "Deploy garden. Before deploy. During deploy.");
   await deployed;
-  await expect(banner(owner)).toContainText("App updated. Reload to use the latest version.", {
+  await expect(owner.locator(".build-update-action")).toContainText("Reload to update", {
     timeout: 60000,
   });
-  await expect(banner(owner)).toHaveAttribute("role", "status");
+  await expect(banner(owner)).toHaveCount(0);
   await owner.screenshot({ path: `${output}/update-banner.png` });
   // An optional update never pauses editing.
   await expect(content(owner)).toHaveAttribute("contenteditable", "true");
@@ -215,7 +220,7 @@ try {
   await owner.evaluate(() => {
     window.__pagesBeforeReload = true;
   });
-  await banner(owner).getByRole("button", { name: "Reload" }).click();
+  await owner.locator(".build-update-action").click();
   await expect(banner(owner)).toContainText(
     `Edits on ${title} haven't reached the server yet. They're saved in this browser and sync when you open that Page again.`,
     { timeout: 30000 },
@@ -231,7 +236,7 @@ try {
     timeout: 30000,
   });
   await expect(saved(owner)).toBeVisible({ timeout: 30000 });
-  await expect(banner(owner).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
+  await expect(owner.locator(".build-update-action")).toContainText("Reload to update");
   report.completed.push(
     "Left a Page without its receipt: Reload named it and asked first; Open restored the checkpoint and saved it",
   );
@@ -264,7 +269,7 @@ try {
     loadedAt = Date.now();
   });
   const leftReload = reloadFromBanner(owner);
-  await expect(banner(owner).getByRole("button", { name: "Saving edits…" })).toBeVisible();
+  await expect(owner.locator(".build-update-action")).toContainText("Saving edits…");
   await leftReload;
   assert.ok(
     receipts.fulfilledAt > 0 && loadedAt >= receipts.fulfilledAt,

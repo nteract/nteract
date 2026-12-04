@@ -173,45 +173,43 @@ try {
     ).join("\n\n"),
   );
   await openPage(a, longId, "Paragraph 60");
-  // A deploy under an open tab: the next receipt advertises another build.
+  // A deploy under an open tab: an optional update shows a compact header action
+  // with no layout shift; a raised protocol floor escalates to a sticky strip.
   const current = await a.evaluate(async () => (await fetch("/health")).json());
   const nextBuild = current.build === "b".repeat(12) ? "c".repeat(12) : "b".repeat(12);
+  let advertisedFloor = null;
   await a.route("**/api/**", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({
-      response,
-      headers: { ...response.headers(), "x-pages-build": nextBuild },
-    });
+    const headers = { ...response.headers(), "x-pages-build": nextBuild };
+    if (advertisedFloor != null) headers["x-pages-min-viewer-protocol"] = String(advertisedFloor);
+    await route.fulfill({ response, headers });
   });
   await caretAt(a, { type: "Paragraph", offset: 3 });
   await a.keyboard.insertText("!");
+  await expect(a.locator(".build-update-action")).toContainText("Reload to update", {
+    timeout: 30000,
+  });
+  await expect(banner(a)).toHaveCount(0);
+
+  // Raise the protocol floor to trigger the blocking full-bleed strip.
+  advertisedFloor = (current.minViewerProtocol ?? 1) + 100;
+  await caretAt(a, { type: "Paragraph", offset: 4 });
+  await a.keyboard.insertText("!");
   await expect(banner(a).locator(".build-update-message")).toHaveText(
-    "App updated. Reload to use the latest version.",
+    "App updated. This tab can't edit until you reload.",
     { timeout: 30000 },
   );
   await expect(banner(a).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
-  await expect(banner(a)).toHaveAttribute("role", "status");
-  async function checkBannerAlignment() {
-    const [icon, title] = await Promise.all([
-      banner(a).locator('[data-slot="notice-icon"]').boundingBox(),
-      a.locator(".document-title").boundingBox(),
-    ]);
-    assert.ok(Math.abs(icon.x - title.x) <= 1, "the notice icon aligns with the Page title");
-  }
+  await expect(banner(a)).toHaveAttribute("role", "alert");
   const surface = (locator) =>
     locator.evaluate((element) => getComputedStyle(element).backgroundColor);
   const noticeSurface = await surface(banner(a));
-  assert.equal(await surface(a.locator(".app-header")), noticeSurface);
+  assert.notEqual(await surface(a.locator(".app-header")), noticeSurface);
   assert.notEqual(await surface(a.locator(".document article")), noticeSurface);
-  await checkBannerAlignment();
-  await a.getByRole("button", { name: "Comments", exact: true }).click();
-  await expect(a.locator(".document.with-comments")).toBeVisible();
-  await checkBannerAlignment();
-  await a.getByRole("button", { name: "Close comments", exact: true }).click();
-  const message = await banner(a).locator(".build-update-message").boundingBox();
-  const reload = await banner(a).getByRole("button", { name: "Reload", exact: true }).boundingBox();
-  const gap = reload.x - (message.x + message.width);
-  assert.ok(Math.abs(gap - 24) <= 1, "Reload follows its message");
+  const headerBorderBottom = await a
+    .locator(".app-header")
+    .evaluate((element) => getComputedStyle(element).borderBottomWidth);
+  assert.equal(headerBorderBottom, "1px", "header keeps a 1px hairline above the strip");
   await a.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => a.evaluate(() => scrollY)).toBeGreaterThan(400);
   const stuck = async () =>
