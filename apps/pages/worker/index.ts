@@ -4749,8 +4749,12 @@ export class Page {
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
   declare views?: Map<string, ViewEntry>;
-  readonly readProjection = new RoomReadProjection();
-  readonly readHeadsChanged = () => this.readProjection.invalidate();
+  declare contentReadProjection?: RoomReadProjection;
+  declare readHeadsChanged?: () => void;
+
+  get readProjection(): RoomReadProjection {
+    return (this.contentReadProjection ??= new RoomReadProjection());
+  }
   declare contentListener?: (event: HostChange) => void;
   declare commentsListener?: () => void;
 
@@ -6339,6 +6343,7 @@ export class Page {
           loadedPageValue(this.contentActivity, "content activity").changed();
       };
       this.handle.on("change", this.contentListener);
+      this.readHeadsChanged ??= () => this.readProjection.invalidate();
       this.handle.on("heads-changed", this.readHeadsChanged);
     }
     this.watchComments();
@@ -6617,7 +6622,7 @@ export class Page {
    * (watchComments), from the handles they were attached to. */
   unwatchContent() {
     this.readProjection.invalidate();
-    this.contentHandle?.off?.("heads-changed", this.readHeadsChanged);
+    if (this.readHeadsChanged) this.contentHandle?.off?.("heads-changed", this.readHeadsChanged);
     if (this.contentListener) this.contentHandle?.off?.("change", this.contentListener);
     this.contentHandle = undefined;
     this.unwatchComments();
