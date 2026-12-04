@@ -413,6 +413,10 @@ export const tools: McpToolDescriptor[] = [
       source_id: string,
       representation: choice("inspect", "preview", "download"),
       max_bytes: integer,
+      cursor: {
+        ...string,
+        description: "Parquet preview next_cursor; reuse with the returned asset_id.",
+      },
     },
     ["page_id"],
     READ,

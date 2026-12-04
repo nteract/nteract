@@ -5,7 +5,7 @@ import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { ASSET_UPLOAD_TYPES } from "./asset-uploads.ts";
 import { imageAssetKey, readPageImage, storedImageMetadata } from "./image-assets.ts";
 import type { AssetR2Bucket } from "./image-assets.ts";
-import { DatasetSummaries } from "./dataset-summary.ts";
+import { readDatasetPreview, PreviewUnavailable } from "./dataset-preview.ts";
 import { utf8Prefix } from "./host-support.ts";
 import { readImageBody } from "./image-assets.ts";
 
@@ -13,7 +13,8 @@ export const ASSET_TEXT_MAX_BYTES = 64 * 1024;
 export function assetReadArguments(args: Record<string, unknown>) {
   if (
     Object.keys(args).some(
-      (k) => !["page_id", "asset_id", "source_id", "representation", "max_bytes"].includes(k),
+      (k) =>
+        !["page_id", "asset_id", "source_id", "representation", "max_bytes", "cursor"].includes(k),
     ) ||
     Object.hasOwn(args, "asset_id") === Object.hasOwn(args, "source_id") ||
     (Object.hasOwn(args, "asset_id") && !validAssetId(args.asset_id)) ||
@@ -23,6 +24,11 @@ export function assetReadArguments(args: Record<string, unknown>) {
   const representation = args.representation ?? "preview";
   if (!["inspect", "preview", "download"].includes(representation as string))
     throw new HttpError(400, "representation is inspect, preview or download", "invalid_arguments");
+  if (
+    args.cursor !== undefined &&
+    (typeof args.cursor !== "string" || args.cursor.length > 256 || representation !== "preview")
+  )
+    throw new HttpError(400, "cursor is a Parquet preview continuation", "invalid_arguments");
   const maxBytes = args.max_bytes ?? IMAGE_MAX_BYTES;
   if (
     typeof maxBytes !== "number" ||
@@ -59,6 +65,8 @@ export async function readAsset(
     representation,
     ...(dimensions && { width: dimensions.width, height: dimensions.height }),
   };
+  if (args.cursor !== undefined && mime !== PARQUET_MEDIA_TYPE)
+    throw new HttpError(400, "cursor requires a Parquet asset", "invalid_arguments");
   if (representation !== "preview")
     return representation === "download" ? { ...result, delivery: "download" } : result;
   if (IMAGE_MEDIA_TYPES.includes(mime)) {
@@ -72,10 +80,25 @@ export async function readAsset(
     };
   }
   if (mime === PARQUET_MEDIA_TYPE) {
-    const summary = await new DatasetSummaries({ bucket, pageId }).summary(assetId);
-    return summary && new TextEncoder().encode(JSON.stringify(summary)).length <= maxBytes
-      ? { ...result, delivery: "inline", summary, preview_kind: "parquet_footer" }
-      : { ...result, delivery: "download", reason: "preview_unavailable" };
+    try {
+      const preview = await readDatasetPreview({
+        bucket,
+        key: imageAssetKey(pageId, assetId),
+        assetId,
+        maxBytes: Math.min(maxBytes, 32 * 1024),
+        cursor: args.cursor as string | undefined,
+        signal,
+      });
+      return { ...result, delivery: "inline", preview_kind: "parquet_rows", preview };
+    } catch (error) {
+      if (!(error instanceof PreviewUnavailable)) throw error;
+      return {
+        ...result,
+        delivery: "download",
+        reason: "preview_unavailable",
+        preview_error: error.message,
+      };
+    }
   }
   if (
     mime.startsWith("text/") ||

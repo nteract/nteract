@@ -59,3 +59,38 @@ test("selectors and byte budgets are strictly validated", () => {
   ])
     assert.throws(() => assetReadArguments(args), { code: "invalid_arguments" });
 });
+
+test("read_asset routes Parquet previews through exact rows and a pinned continuation", async () => {
+  const { tableFromArrays, tableToIPC } = await import("apache-arrow");
+  await import("#sift-wasm");
+  const { write_parquet_ipc_row_groups } = await import("@nteract/sift/wasm");
+  const data = write_parquet_ipc_row_groups(
+    tableToIPC(tableFromArrays({ value: BigInt64Array.from([9007199254740993n, 2n]) }), "stream"),
+    1,
+  );
+  const b = {
+    head: async () => ({
+      size: data.length,
+      httpMetadata: { contentType: "application/vnd.apache.parquet" },
+    }),
+    get: async (_key, { range }) => {
+      const bytes = data.slice(range.offset, range.offset + range.length);
+      return { body: new Response(bytes).body, arrayBuffer: async () => bytes.buffer };
+    },
+  };
+  const first = await readAsset(b, "page", asset, { asset_id: asset }, signal);
+  assert.equal(first.preview_kind, "parquet_rows");
+  assert.deepEqual(first.preview.rows, [["9007199254740993"]]);
+  const second = await readAsset(
+    b,
+    "page",
+    asset,
+    { asset_id: asset, cursor: first.preview.next_cursor },
+    signal,
+  );
+  assert.deepEqual(second.preview.rows, [["2"]]);
+  assert.equal(second.preview.next_cursor, null);
+  const fallback = await readAsset(b, "page", asset, { asset_id: asset, max_bytes: 1 }, signal);
+  assert.equal(fallback.delivery, "download");
+  assert.equal(fallback.reason, "preview_unavailable");
+});

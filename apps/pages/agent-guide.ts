@@ -332,6 +332,9 @@ ${part.authErrorItems}
   presence_revision_changed, progress_session_expired,
   progress_capacity_exceeded, progress_budget_exceeded.
 - image_not_found (404): the asset isn't stored on this Page.
+- asset_not_found (404): read_asset names bytes that aren't stored on this Page.
+- download_capability_invalid (401): the signed download URL is invalid, expired,
+  or no longer authorized. Call read_asset again to request a fresh URL.
 - dataset_not_found (404): insert_node or set_source named an asset_id that
   isn't stored on this Page, or on the Page or Project its asset_from names.
 - source_not_readable (403): asset_from names a Page or Project you can't
@@ -1816,9 +1819,20 @@ project_id, and exactly one asset_id or source_id. A source resolves once to an
 immutable asset_id and returns its source_revision. representation is inspect,
 preview (default), or download. inspect returns stored MIME type and byte size.
 preview returns original PNG/JPEG/WebP as native MCP image content plus metadata;
-max_bytes bounds decoded image bytes (at most 5 MiB). Text, CSV and JSON previews
-are bounded UTF-8 text, not parsed rows, capped at 64 KiB. Parquet previews use
-bounded footer summaries. Binary assets and images exceeding the budget return a
+max_bytes bounds original image file bytes (at most 5 MiB). Text, CSV and JSON previews
+are bounded UTF-8 text, not parsed rows, capped at 64 KiB. Parquet previews return typed columns and up to 100 rows from one row group,
+capped at 32 KiB JSON. int64/uint64 values are decimal strings, decimals are exact
+unscaled coefficient strings (scale is in the column type), temporal values are
+exact epoch/unit-count strings, binary is hex, and non-finite floats are strings.
+Null is distinct from an empty string. Nested/interval values and cells over
+2 KiB are explicitly omitted. Reuse preview.next_cursor with the returned
+asset_id, not a changing source_id, for continuation. The cursor is bound to
+that asset and reader version. Limits are 32 columns, a 4 MiB fetched byte window per
+row group, 8 MiB retained decoded data, and 1,000 prefix rows per row group;
+continuation can stop at those limits. Decode runs outside the room queue with
+a temporary WASM allocation cap; synchronous WASM is not interruptible by a timer.
+For summaries without data-page reads use read_page with source_id. Binary assets
+and previews exceeding their budgets return a
 download URL instead. read_page_image is retired and returns tool_renamed.
 
 A download URL is a private capability on this Pages origin, scoped to one Page
@@ -1833,8 +1847,14 @@ Request a fresh URL with read_asset representation:download after expiry.
 
 For a mixed response, use
 read_page with include_images:true. Its text block comes first, followed by
-the selected Page's distinct light images in image_asset_ids order (up to four,
-5 MiB combined). Use section or node_ids to narrow the passage. Other results contain JSON
+the selected Page's distinct light images (up to four, 5 MiB combined).
+image_manifest maps asset IDs and node occurrences to native content indices,
+or states why an image was omitted and gives a read_asset follow-up. Missing or
+oversized images preserve the text. max_images and max_image_bytes can lower
+the media limits; max_bytes bounds the text result. The full MCP response has
+an 8 MiB wire budget, including base64 and metadata. The manifest itself is
+bounded; narrow with section or node_ids when it reports truncation.
+Other results contain JSON
 in content[].text and the same object in structuredContent. Always check result.isError
 even when HTTP succeeds. Error codes are listed under "Error codes" near the top.
 

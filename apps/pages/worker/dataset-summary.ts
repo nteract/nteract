@@ -10,6 +10,8 @@
 // SUMMARY_FORMAT, which names the object, so older objects are never read.
 
 import { imageAssetKey } from "./image-assets.ts";
+import { readBoundedBytes } from "./http-safety.ts";
+import { siftTrapped, markSiftTrapped } from "./sift-health.ts";
 
 export type AssetR2Bucket = import("./image-assets.ts").AssetR2Bucket;
 export type SiftFooterColumn = {
@@ -81,18 +83,22 @@ export async function readParquetTail(
   bucket: AssetR2Bucket,
   key: string,
   footerLength: (trailer: Uint8Array) => number,
+  signal?: AbortSignal,
 ): Promise<{ tail: Uint8Array; size: number } | null> {
+  signal?.throwIfAborted();
   const head = await bucket.head(key);
   if (!head) return null;
   const size = head.size;
+  if (!Number.isSafeInteger(size) || size < 12)
+    throw new FooterUnreadable("Parquet file is too short");
   const first = Math.min(size, TAIL_BYTES);
-  let tail = await rangeBytes(bucket, key, size - first, first);
+  let tail = await rangeBytes(bucket, key, size - first, first, signal);
   const needed = footerLength(tail.subarray(-FOOTER_TRAILER)) + FOOTER_TRAILER;
   if (needed > MAX_FOOTER_BYTES + FOOTER_TRAILER)
     throw new FooterUnreadable(`The footer is ${needed} bytes, over ${MAX_FOOTER_BYTES}`);
   if (needed > tail.length) {
     if (needed > size) throw new FooterUnreadable("The footer is longer than the file");
-    tail = await rangeBytes(bucket, key, size - needed, needed);
+    tail = await rangeBytes(bucket, key, size - needed, needed, signal);
   }
   return { tail, size };
 }
@@ -102,10 +108,14 @@ async function rangeBytes(
   key: string,
   offset: number,
   length: number,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  signal?.throwIfAborted();
   const object = await bucket.get(key, { range: { offset, length } });
   if (!object) throw Error("Dataset changed while its footer was read");
-  return new Uint8Array(await object.arrayBuffer());
+  const bytes = await readBoundedBytes(object.body, length, { signal });
+  if (bytes.length !== length) throw Error("Unexpected Parquet footer range length");
+  return bytes;
 }
 
 /** A footer Sift refused, or one too long to read. Its bytes never change,
@@ -172,12 +182,6 @@ function boundValue(value: unknown, type: string): unknown {
   return value;
 }
 
-/** Sift modules that trapped. A trap leaves a module's memory in no known
- * state, and wasm-bindgen glue can't be initialized again, so a trapped
- * module summarizes nothing more until its isolate is replaced. */
-
-const trapped: WeakSet<object> = new WeakSet();
-
 /**
  * One Page host's dataset summaries: memory, then the stored summary, then
  * Sift over the dataset's footer, storing the agent summary it gives.
@@ -238,20 +242,24 @@ export class DatasetSummaries {
    */
   async #compute(assetId: string, key: string): Promise<StoredSummaryRecord | null> {
     const sift = await this.#sift();
-    if (trapped.has(sift)) throw Error("Sift trapped earlier in this isolate");
+    if (siftTrapped(sift)) throw Error("Sift trapped earlier in this isolate");
 
     let stored: StoredSummaryRecord;
     try {
       const read = await readParquetTail(
         this.#bucket,
         imageAssetKey(this.#pageId, assetId),
-        sift.parquet_footer_length,
+        (trailer) => {
+          if (siftTrapped(sift)) throw Error("Sift trapped earlier in this isolate");
+          return sift.parquet_footer_length(trailer);
+        },
       );
       if (!read) return null;
+      if (siftTrapped(sift)) throw Error("Sift trapped earlier in this isolate");
       stored = { summary: agentSummary(sift.parquet_footer_summary(read.tail, read.size)) };
     } catch (error) {
       if (error instanceof WebAssembly.RuntimeError) {
-        trapped.add(sift);
+        markSiftTrapped(sift);
         // The same bytes trap again; record them as unreadable.
         stored = { unreadable: `Sift trapped on this footer: ${error.message}` };
       } else if (error instanceof FooterUnreadable || typeof error === "string") {

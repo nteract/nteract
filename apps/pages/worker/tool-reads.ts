@@ -441,7 +441,7 @@ export async function readTool(
         : orderedBlockIds(doc).map((key) => agentBlock(doc, key));
       const presence = activePresence(blocks);
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
-      const imageManifest = projectReadContent(doc, { include_content: false }).image_manifest;
+      const imageManifest = project({ include_content: false }).image_manifest;
       payload = {
         page_id: doc.page_id,
         title: doc.title,

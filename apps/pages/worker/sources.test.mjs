@@ -769,6 +769,7 @@ test("read_page source_id carries its dataset's summary, stored once at set_sour
     if (range) ranged.push(key);
     const body = range ? bytes.subarray(range.offset, range.offset + range.length) : bytes;
     return {
+      body: new Response(body).body,
       arrayBuffer: async () => body.slice().buffer,
       text: async () => new TextDecoder().decode(body),
     };
