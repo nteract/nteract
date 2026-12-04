@@ -303,6 +303,8 @@ test("a repeated press replaces only its own pinch point; lifting either finger 
     const pan = step(pressed, { type: "pointerUp", id: other });
     assert.deepEqual(pan.pointers, [{ id, x: 200, y: 150 }]);
     assert.equal(step(pan, { type: "pointerUp", id: other }), pan);
+    assert.equal(step(pan, { type: "pointerMove", id, x: 200, y: 150 }), pan);
+    assert.equal(step(pan, { type: "pointerMove", id: other, x: 0, y: 0 }), pan);
     const moved = step(pan, { type: "pointerMove", id, x: 190, y: 150 });
     assert.equal(moved.view.x, pan.view.x - 10);
     assert.equal(step(moved, { type: "pointerUp", id }).name, "idle");
