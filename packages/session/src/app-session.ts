@@ -31,12 +31,54 @@ export function issuerProfilePicture(
     : null;
 }
 
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const v6 = host.slice(1, -1);
+    return (
+      v6 === "::1" ||
+      v6 === "::" ||
+      v6.startsWith("::ffff:") ||
+      /^fe[89ab][0-9a-f]:/.test(v6) ||
+      /^f[cd][0-9a-f]{2}:/.test(v6)
+    );
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  return false;
+}
+
 /** An optional public HTTPS profile image URL without embedded credentials. */
 export function httpsProfilePicture(value: unknown): string | null {
   if (typeof value !== "string" || !value || value.length > 2048 || !URL.canParse(value))
     return null;
   const url = new URL(value);
-  return url.protocol === "https:" && !url.username && !url.password && url.href.length <= 2048
+  return url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !isPrivateOrLoopbackHost(url.hostname) &&
+    url.href.length <= 2048
     ? url.href
     : null;
 }

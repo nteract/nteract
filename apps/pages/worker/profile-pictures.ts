@@ -1,11 +1,12 @@
+import { httpsProfilePicture } from "@nteract/session";
 import { migrateSchema } from "./d1-schema.ts";
 import { isolateSetup } from "./isolate-setup.ts";
 
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 
-const MAX_IMAGE_URL_LENGTH = 2048;
-const MAX_LOOKUP_BATCH = 100;
+// D1 allows at most 100 bound parameters per statement: 99 principals + 1 TTL cutoff.
+const MAX_LOOKUP_BATCH = 99;
 /** Cached profile pictures expire after 30 days without a fresh sign-in or grant. */
 export const PROFILE_PICTURE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -38,24 +39,15 @@ const ready = isolateSetup((db: PagesD1Database) =>
  * 2048 characters, or null when `value` is not one.
  */
 export function validProfilePictureUrl(value: unknown): string | null {
-  if (typeof value !== "string" || !value || value.length > MAX_IMAGE_URL_LENGTH) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      url.href.length <= MAX_IMAGE_URL_LENGTH
-      ? url.href
-      : null;
-  } catch {
-    return null;
-  }
+  return httpsProfilePicture(value);
 }
 
 /**
  * Records a validated profile picture URL for `principal`, or deletes any
- * cached entry when `imageUrl` is explicitly `null`. Best-effort: D1 failures
- * are swallowed so sign-in and member grants never fail on avatar writes.
+ * cached entry when `imageUrl` is explicitly `null`. Writes are fenced on
+ * `updated_at` so an older observation cannot overwrite or clear a newer row.
+ * Best-effort: D1 failures are swallowed so sign-in and member grants never
+ * fail on avatar writes.
  */
 export async function recordProfilePicture(
   db: PagesD1Database | undefined,
@@ -75,14 +67,15 @@ export async function recordProfilePicture(
            VALUES (?, ?, ?)
            ON CONFLICT(principal) DO UPDATE SET
              image_url = excluded.image_url,
-             updated_at = excluded.updated_at`,
+             updated_at = excluded.updated_at
+           WHERE excluded.updated_at >= pages_profile_pictures.updated_at`,
         )
         .bind(principal, valid, now)
         .run();
     } else {
       await db
-        .prepare("DELETE FROM pages_profile_pictures WHERE principal = ?")
-        .bind(principal)
+        .prepare("DELETE FROM pages_profile_pictures WHERE principal = ? AND updated_at <= ?")
+        .bind(principal, now)
         .run();
     }
   } catch {
@@ -92,9 +85,9 @@ export async function recordProfilePicture(
 
 /**
  * Looks up unexpired cached HTTPS profile picture URLs for `principals`,
- * querying at most 100 principals per D1 statement and re-validating every
- * stored URL. Best-effort: returns an empty Map on missing storage or D1 read
- * errors.
+ * querying at most 99 principals per D1 statement (100 bound params with the
+ * TTL cutoff) and re-validating every stored URL. Best-effort: returns an
+ * empty Map on missing storage or D1 read errors.
  */
 export async function lookupProfilePictures(
   db: PagesD1Database | undefined,
@@ -160,15 +153,20 @@ export async function deleteExpiredProfilePictures(
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+const hasConfirmedMemberIdentity = (member: Record<string, unknown>): boolean =>
+  (typeof member.displayName === "string" && member.displayName.trim().length > 0) ||
+  (typeof member.email === "string" && member.email.trim().length > 0);
+
 /**
  * Enriches an OK Page or Project access JSON response with cached `imageUrl`
- * fields for `owner` and `members`. Leaves the response untouched when no
- * cached pictures exist or when storage is unavailable.
+ * fields for `owner` (only when `body.owner` is already present with a
+ * non-empty `principal`) and confirmed `members` (only when the ACL entry
+ * carries a non-empty `displayName` or `email`). Leaves the response untouched
+ * when no cached pictures exist or when storage is unavailable.
  */
 export async function enrichAccessProfilePictures(
   db: PagesD1Database | undefined,
   response: Response,
-  ownerPrincipal?: string,
 ): Promise<Response> {
   if (!db || !response.ok) return response;
   const text = await response.text();
@@ -189,23 +187,30 @@ export async function enrichAccessProfilePictures(
       headers: response.headers,
     });
   }
-  const owner = isRecord(body.owner) ? body.owner : null;
-  const resolvedOwner =
-    typeof owner?.principal === "string" && owner.principal
-      ? owner.principal
-      : typeof ownerPrincipal === "string" && ownerPrincipal
-        ? ownerPrincipal
-        : null;
+  const owner =
+    isRecord(body.owner) && typeof body.owner.principal === "string" && body.owner.principal
+      ? body.owner
+      : null;
+  const ownerPrincipal = owner ? (owner.principal as string) : null;
   const principals: string[] = [];
-  if (resolvedOwner) principals.push(resolvedOwner);
+  if (ownerPrincipal) principals.push(ownerPrincipal);
   if (Array.isArray(body.members)) {
     for (const member of body.members) {
-      if (isRecord(member) && typeof member.principal === "string" && member.principal) {
+      if (
+        isRecord(member) &&
+        typeof member.principal === "string" &&
+        member.principal &&
+        hasConfirmedMemberIdentity(member)
+      ) {
         principals.push(member.principal);
       }
     }
   } else if (isRecord(body.members)) {
-    principals.push(...Object.keys(body.members));
+    for (const [principal, member] of Object.entries(body.members)) {
+      if (principal && isRecord(member) && hasConfirmedMemberIdentity(member)) {
+        principals.push(principal);
+      }
+    }
   }
   if (!principals.length) {
     return new Response(text, {
@@ -223,26 +228,29 @@ export async function enrichAccessProfilePictures(
     });
   }
   const enriched: Record<string, unknown> = { ...body };
-  if (resolvedOwner) {
-    const ownerPicture = pictures.get(resolvedOwner);
+  if (owner && ownerPrincipal) {
+    const ownerPicture = pictures.get(ownerPrincipal);
     if (ownerPicture) {
-      enriched.owner = owner
-        ? { ...owner, imageUrl: ownerPicture }
-        : { principal: resolvedOwner, imageUrl: ownerPicture };
+      enriched.owner = { ...owner, imageUrl: ownerPicture };
     }
   }
   if (Array.isArray(body.members)) {
     enriched.members = body.members.map((member) => {
-      if (!isRecord(member) || typeof member.principal !== "string") return member;
+      if (
+        !isRecord(member) ||
+        typeof member.principal !== "string" ||
+        !hasConfirmedMemberIdentity(member)
+      )
+        return member;
       const picture = pictures.get(member.principal);
       return picture ? { ...member, imageUrl: picture } : member;
     });
   } else if (isRecord(body.members)) {
     enriched.members = Object.fromEntries(
       Object.entries(body.members).map(([principal, member]) => {
+        if (!isRecord(member) || !hasConfirmedMemberIdentity(member)) return [principal, member];
         const picture = pictures.get(principal);
-        if (!picture || !isRecord(member)) return [principal, member];
-        return [principal, { ...member, imageUrl: picture }];
+        return picture ? [principal, { ...member, imageUrl: picture }] : [principal, member];
       }),
     );
   }

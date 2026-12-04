@@ -33,9 +33,57 @@ test("validProfilePictureUrl accepts bounded credential-free HTTPS URLs and reje
     "https://user:pass@avatars.example/a.png",
     "https://user@avatars.example/a.png",
     `https://avatars.example/${"a".repeat(2040)}`,
+    "https://localhost/a.png",
+    "https://app.localhost/a.png",
+    "https://printer.local/a.png",
+    "https://foo.internal/a.png",
+    "https://0.0.0.0/a.png",
+    "https://10.0.0.1/a.png",
+    "https://127.0.0.1/a.png",
+    "https://169.254.169.254/a.png",
+    "https://172.16.0.1/a.png",
+    "https://172.31.255.255/a.png",
+    "https://192.168.1.1/a.png",
+    "https://100.64.0.1/a.png",
+    "https://100.127.255.255/a.png",
+    "https://[::1]/a.png",
+    "https://[::]/a.png",
+    "https://[fe80::1]/a.png",
+    "https://[fc00::1]/a.png",
+    "https://[fd12::1]/a.png",
+    "https://[::ffff:127.0.0.1]/a.png",
   ]) {
     assert.equal(validProfilePictureUrl(invalid), null, String(invalid));
   }
+});
+
+test("recordProfilePicture fences writes on updated_at so an older observation cannot overwrite or clear a newer row", async (t) => {
+  const db = sqliteD1(t).open();
+
+  await recordProfilePicture(db, "user:kilo:ada", "https://avatars.example/newer.png", 5_000);
+
+  // Older upsert is ignored.
+  await recordProfilePicture(db, "user:kilo:ada", "https://avatars.example/stale.png", 4_999);
+  assert.equal(
+    (await lookupProfilePictures(db, ["user:kilo:ada"], 6_000)).get("user:kilo:ada"),
+    "https://avatars.example/newer.png",
+  );
+
+  // Older explicit null cannot clear a newer row.
+  await recordProfilePicture(db, "user:kilo:ada", null, 4_999);
+  assert.equal(
+    (await lookupProfilePictures(db, ["user:kilo:ada"], 6_000)).get("user:kilo:ada"),
+    "https://avatars.example/newer.png",
+  );
+
+  // Equal or newer observation can update and clear.
+  await recordProfilePicture(db, "user:kilo:ada", "https://avatars.example/same-ts.png", 5_000);
+  assert.equal(
+    (await lookupProfilePictures(db, ["user:kilo:ada"], 6_000)).get("user:kilo:ada"),
+    "https://avatars.example/same-ts.png",
+  );
+  await recordProfilePicture(db, "user:kilo:ada", null, 5_000);
+  assert.equal((await lookupProfilePictures(db, ["user:kilo:ada"], 6_000)).size, 0);
 });
 
 test("recordProfilePicture upserts, updates, clears on explicit null, and ignores invalid or missing inputs", async (t) => {
@@ -75,7 +123,7 @@ test("recordProfilePicture upserts, updates, clears on explicit null, and ignore
   assert.deepEqual([...found], []);
 });
 
-test("lookupProfilePictures chunks batches over 100, re-validates stored URLs, and swallows D1 failures", async (t) => {
+test("lookupProfilePictures stays within D1's 100-bind-parameter limit, re-validates stored URLs, and swallows D1 failures", async (t) => {
   const db = sqliteD1(t).open();
 
   const principals = [];
@@ -91,7 +139,29 @@ test("lookupProfilePictures chunks batches over 100, re-validates stored URLs, a
     )
     .run("user:kilo:bad", "http://evil.example/x.png", 200);
 
-  const found = await lookupProfilePictures(db, [...principals, "user:kilo:bad"], 1_000);
+  // Enforce Cloudflare D1's hard 100-bound-parameter limit per statement.
+  let maxBindArgs = 0;
+  const boundedDb = {
+    prepare(sql) {
+      const wrapStatement = (stmt) => ({
+        ...stmt,
+        bind(...args) {
+          maxBindArgs = Math.max(maxBindArgs, args.length);
+          if (args.length > 100) {
+            throw new Error(`D1_ERROR: too many SQL variables (${args.length} > 100)`);
+          }
+          return wrapStatement(stmt.bind(...args));
+        },
+      });
+      return wrapStatement(db.prepare(sql));
+    },
+    batch(statements) {
+      return db.batch(statements);
+    },
+  };
+
+  const found = await lookupProfilePictures(boundedDb, [...principals, "user:kilo:bad"], 1_000);
+  assert.equal(maxBindArgs, 100);
   assert.equal(found.size, 125);
   assert.equal(found.get("user:kilo:person-0"), "https://avatars.example/0.png");
   assert.equal(found.get("user:kilo:person-124"), "https://avatars.example/124.png");
@@ -110,63 +180,72 @@ test("lookupProfilePictures chunks batches over 100, re-validates stored URLs, a
   assert.equal((await lookupProfilePictures(brokenDb, ["user:kilo:ada"])).size, 0);
 });
 
-test("enrichAccessProfilePictures attaches imageUrl to Page and Project access responses only when cached", async (t) => {
+test("enrichAccessProfilePictures requires confirmed member provenance and never synthesizes owner", async (t) => {
   const db = sqliteD1(t).open();
 
   await recordProfilePicture(db, "user:kilo:owner", "https://avatars.example/owner.png");
   await recordProfilePicture(db, "user:kilo:jesse", "https://avatars.example/jesse.png");
+  await recordProfilePicture(db, "user:kilo:invited", "https://avatars.example/invited.png");
+  await recordProfilePicture(db, "user:kilo:stranger", "https://avatars.example/stranger.png");
 
-  // Page access response shape (owner object + members array).
+  // Page access response shape (existing owner object + members array).
+  // Members with displayName or email are enriched; bare/raw principal grants are not.
   const pageRaw = Response.json({
     access: { canRead: true, canManageAccess: true, revision: 2 },
     owner: { principal: "user:kilo:owner", displayName: "Owner" },
     members: [
       { principal: "user:kilo:jesse", role: "editor", displayName: "Jesse Doe" },
+      { principal: "user:kilo:invited", role: "commenter", email: "invited@example.com" },
+      { principal: "user:kilo:stranger", role: "viewer" },
+      { principal: "user:kilo:stranger", role: "viewer", displayName: "   " },
       { principal: "user:kilo:nopicture", role: "viewer", displayName: "No Photo" },
     ],
   });
   const pageEnriched = await (await enrichAccessProfilePictures(db, pageRaw)).json();
   assert.equal(pageEnriched.owner.imageUrl, "https://avatars.example/owner.png");
   assert.equal(pageEnriched.members[0].imageUrl, "https://avatars.example/jesse.png");
-  assert.equal("imageUrl" in pageEnriched.members[1], false);
+  assert.equal(pageEnriched.members[1].imageUrl, "https://avatars.example/invited.png");
+  assert.equal("imageUrl" in pageEnriched.members[2], false);
+  assert.equal("imageUrl" in pageEnriched.members[3], false);
+  assert.equal("imageUrl" in pageEnriched.members[4], false);
 
-  // Project access response shape (members record + ownerPrincipal).
+  // Project access response shape (members record, no owner field -> owner is NOT synthesized).
   const projectRaw = Response.json({
     space_id: "prj_1",
     revision: 3,
     members: {
       "user:kilo:jesse": { role: "editor", displayName: "Jesse Doe" },
+      "user:kilo:invited": { role: "viewer", email: "invited@example.com" },
+      "user:kilo:stranger": { role: "viewer" },
       "user:kilo:nopicture": { role: "viewer", displayName: "No Photo" },
     },
   });
-  const projectEnriched = await (
-    await enrichAccessProfilePictures(db, projectRaw, "user:kilo:owner")
-  ).json();
-  assert.deepEqual(projectEnriched.owner, {
-    principal: "user:kilo:owner",
-    imageUrl: "https://avatars.example/owner.png",
-  });
+  const projectEnriched = await (await enrichAccessProfilePictures(db, projectRaw)).json();
+  assert.equal("owner" in projectEnriched, false);
   assert.equal(
     projectEnriched.members["user:kilo:jesse"].imageUrl,
     "https://avatars.example/jesse.png",
   );
+  assert.equal(
+    projectEnriched.members["user:kilo:invited"].imageUrl,
+    "https://avatars.example/invited.png",
+  );
+  assert.equal("imageUrl" in projectEnriched.members["user:kilo:stranger"], false);
   assert.equal("imageUrl" in projectEnriched.members["user:kilo:nopicture"], false);
 
-  // Uncached principals leave the body unchanged without adding owner or imageUrl keys.
-  const emptyProject = Response.json({
+  // Uncached or bare-only responses leave the body unchanged without adding owner or imageUrl keys.
+  const bareOnlyProject = Response.json({
     space_id: "prj_2",
     revision: 0,
-    members: { "user:kilo:nopicture": { role: "viewer" } },
+    members: { "user:kilo:stranger": { role: "viewer" } },
   });
-  const untouched = await (
-    await enrichAccessProfilePictures(db, emptyProject, "user:kilo:other-owner")
-  ).json();
+  const untouched = await (await enrichAccessProfilePictures(db, bareOnlyProject)).json();
   assert.equal("owner" in untouched, false);
-  assert.equal("imageUrl" in untouched.members["user:kilo:nopicture"], false);
+  assert.equal("imageUrl" in untouched.members["user:kilo:stranger"], false);
 
   // Non-OK response passes through untouched.
   const denied = new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
-  assert.equal((await enrichAccessProfilePictures(db, denied, "user:kilo:owner")).status, 403);
+  assert.equal((await enrichAccessProfilePictures(db, denied)).status, 403);
 });
 
 test("cached profile pictures expire after PROFILE_PICTURE_TTL_MS and sweep deletes expired rows using the index", async (t) => {

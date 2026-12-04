@@ -944,7 +944,7 @@ test("granting a Kilo colleague captures their image_url and enriches Page and P
   assert.equal(pageRead.body.owner.imageUrl, ownerPhoto);
   assert.equal(pageRead.body.members[0].imageUrl, jessePhoto);
 
-  // Project grant captures Jesse's picture into D1, and gateway access read enriches owner + member.
+  // Project grant captures Jesse's picture into D1, and gateway access read enriches confirmed members without synthesizing owner.
   const { project_id } = await w.createProject("Avatar Project");
   const projectGranted = await hostAccess(w, "owner", projectAccess(w, project_id), {
     space_id: project_id,
@@ -959,6 +959,30 @@ test("granting a Kilo colleague captures their image_url and enriches Page and P
 
   const projectRead = await w.call("owner", "get_project_access", { project_id });
   assert.equal(projectRead.status, 200, JSON.stringify(projectRead.body));
-  assert.equal(projectRead.body.owner.imageUrl, ownerPhoto);
+  assert.equal("owner" in projectRead.body, false);
   assert.equal(projectRead.body.members["user:kilo:jesse-person"].imageUrl, jessePhoto);
+});
+
+test("granting a Kilo colleague whose directory record has image_url: null leaves their cached sign-in picture intact", async (t) => {
+  const w = await pickWorld(t);
+  const existingSignInPhoto = "https://avatars.example/jesse-signin.png";
+  await recordProfilePicture(w.env.DB, "user:kilo:jesse-person", existingSignInPhoto);
+  w.kilo.members(acme.id, [{ id: "jesse-person", name: "Jesse Doe", image_url: null }]);
+
+  const { page_id } = (await w.createPage({ title: "Team Plan" })).body;
+  const pageGranted = await hostAccess(w, "owner", pageAccess(w, page_id), {
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(pageGranted.status, 200, JSON.stringify(pageGranted.body));
+  assert.equal(
+    (await lookupProfilePictures(w.env.DB, ["user:kilo:jesse-person"])).get(
+      "user:kilo:jesse-person",
+    ),
+    existingSignInPhoto,
+  );
 });

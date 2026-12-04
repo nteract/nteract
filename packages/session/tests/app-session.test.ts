@@ -464,9 +464,28 @@ describe("server account picture", () => {
       "https://user:pass@lh3.googleusercontent.com/a/avatar",
       "javascript:alert(1)",
       "https://avatars.example/" + "a".repeat(2040),
+      "https://localhost/a.png",
+      "https://sub.localhost/a.png",
+      "https://printer.local/a.png",
+      "https://foo.internal/a.png",
+      "https://0.0.0.0/a.png",
+      "https://10.0.0.1/a.png",
+      "https://127.0.0.1/a.png",
+      "https://169.254.169.254/a.png",
+      "https://172.16.0.1/a.png",
+      "https://172.31.255.255/a.png",
+      "https://192.168.1.1/a.png",
+      "https://100.64.0.1/a.png",
+      "https://100.127.255.255/a.png",
+      "https://[::1]/a.png",
+      "https://[::]/a.png",
+      "https://[fe80::1]/a.png",
+      "https://[fc00::1]/a.png",
+      "https://[fd12::1]/a.png",
+      "https://[::ffff:127.0.0.1]/a.png",
     ]) {
       identity.metadata.avatarUrl = invalid;
-      assert.equal((await create({ allowHttpsPicture: true })).avatarUrl, undefined);
+      assert.equal((await create({ allowHttpsPicture: true })).avatarUrl, undefined, invalid);
     }
   });
 });

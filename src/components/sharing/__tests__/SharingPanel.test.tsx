@@ -324,8 +324,18 @@ describe("SharingPanel avatars", () => {
     const retried = container.querySelector("img[data-sharing-avatar]") as HTMLImageElement | null;
     expect(retried?.src).toBe("https://avatars.example/jesse-2.png");
 
-    // Non-HTTPS URLs are rejected and render the fallback icon instead.
-    rerender(<SharingPanel {...withAvatars("http://avatars.example/insecure.png")} />);
-    expect(container.querySelectorAll("img[data-sharing-avatar]")).toHaveLength(0);
+    // Non-HTTPS, loopback, and private-network URLs are rejected and render the fallback icon instead.
+    for (const rejected of [
+      "http://avatars.example/insecure.png",
+      "https://localhost/a.png",
+      "https://127.0.0.1/a.png",
+      "https://10.0.0.1/a.png",
+      "https://169.254.169.254/a.png",
+      "https://[::1]/a.png",
+      "https://foo.internal/a.png",
+    ]) {
+      rerender(<SharingPanel {...withAvatars(rejected)} />);
+      expect(container.querySelectorAll("img[data-sharing-avatar]"), rejected).toHaveLength(0);
+    }
   });
 });

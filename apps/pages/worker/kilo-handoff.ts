@@ -337,7 +337,7 @@ async function completeHandoff(
   } catch {
     return signInFailed(503, "membership_unrecorded", returnTo);
   }
-  await recordProfilePicture(db, identity.principal, account.imageUrl);
+  await recordProfilePicture(db, identity.principal, account.imageUrl, sentAt);
   const sessionCookie = await createServerSession(
     request,
     env as unknown as ProviderSessionEnvironment,

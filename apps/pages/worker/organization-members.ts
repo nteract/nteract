@@ -242,11 +242,12 @@ export async function resolveOrganizationMember(
       MEMBER_NOT_FOUND,
     );
   const principal = directory.memberPrincipal(answer.member.id);
-  if (directory.provider === "kilo") {
+  if (directory.provider === "kilo" && answer.member.imageUrl) {
     await recordProfilePicture(
       env.DB as import("../types/pages.d.ts").PagesD1Database | undefined,
       principal,
-      answer.member.imageUrl ?? null,
+      answer.member.imageUrl,
+      now,
     );
   }
   return {
