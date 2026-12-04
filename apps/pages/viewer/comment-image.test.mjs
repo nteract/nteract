@@ -326,7 +326,7 @@ test("the sideways clip leaves room for a caret at the start of a line", async (
     /\.wordgard-document > wg-scroller > wg-content \{\s*padding-inline: var\(--wg-caret-room\);/,
   );
   // Inline padding on wg-content elsewhere would take the room back.
-  for (const file of ["./wordgard.css", "./comments.css", "./style.css"]) {
+  for (const file of ["./wordgard.css", "./wordgard-prose.css", "./comments.css", "./style.css"]) {
     const source = (await readFile(new URL(file, import.meta.url), "utf8")).replace(
       /\/\*[\s\S]*?\*\//g,
       "",

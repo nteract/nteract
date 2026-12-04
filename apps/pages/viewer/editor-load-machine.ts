@@ -10,12 +10,13 @@
  * States:
  * - idle: nothing has asked for the editor yet.
  * - loading: the import is in flight.
- * - ready: the module is loaded; Pages can open.
- * - failed: the import rejected. `message` is the browser's reason, kept for
+ * - ready: the module is loaded. A Page open also awaits its stylesheet.
+ * - failed: the module or its render stylesheet could not load. `message` is the browser's reason, kept for
  *   diagnostics; the viewer shows its own text.
  *
  * Events: `start` (boot, or the first Page open or creation), `loaded` (the
- * import resolved) and `failed` (it rejected). A second `start` is a no-op.
+ * import resolved), `failed` (it rejected), and `stylesFailed` (the stylesheet
+ * needed to render an open Page failed). A second `start` is a no-op.
  *
  * Effects: `import` runs the dynamic import. `checkBuild` asks the server for
  * its build, so a deploy that retired this tab's chunks shows the reload
@@ -31,7 +32,7 @@ export type EditorLoadState =
 export type EditorLoadEvent =
   | { type: "start" }
   | { type: "loaded" }
-  | { type: "failed"; message: string };
+  | { type: "failed" | "stylesFailed"; message: string };
 export type EditorLoadEffect = { type: "import" } | { type: "checkBuild" };
 
 export const REJECT = Object.freeze({
@@ -49,7 +50,8 @@ function transition(
   }
   if (event.type === "start")
     return reject(state, state.name === "loading" ? REJECT.running : REJECT.settled);
-  if (state.name !== "loading") return reject(state, REJECT.settled);
+  if (state.name === "failed" || (state.name === "ready" && event.type !== "stylesFailed"))
+    return reject(state, REJECT.settled);
   if (event.type === "loaded") return { state: { name: "ready" }, effects: [] };
   return {
     state: { name: "failed", message: event.message },

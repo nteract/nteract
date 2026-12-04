@@ -12,9 +12,12 @@ type ProjectSharing = Awaited<
   ReturnType<typeof import("../worker/sharing.ts").organizationSharing>
 >;
 type ProjectAccess = Pick<ProjectAcl, "revision" | "invites"> & {
+  owner?: { principal?: string; imageUrl?: string | null };
   members: Record<
     string,
-    Pick<import("../worker/access.ts").StoredMemberGrant, "role" | "displayName" | "email">
+    Pick<import("../worker/access.ts").StoredMemberGrant, "role" | "displayName" | "email"> & {
+      imageUrl?: string | null;
+    }
   >;
 } & Partial<
     Pick<

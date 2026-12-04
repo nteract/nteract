@@ -370,6 +370,12 @@ async function authenticateRequest(
     // An upload capability (asset-uploads.ts) sent as a bearer credential is
     // refused here, so it never reaches the API-key provider. API keys are
     // JWT-shaped and can't start with this prefix.
+    if (token.startsWith("pd1."))
+      throw new HttpError(
+        401,
+        "Use a download capability only in its download_url",
+        "download_capability_invalid",
+      );
     if (token.startsWith("pu1."))
       throw new HttpError(
         401,
@@ -689,6 +695,8 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "edit_conflict",
   "resync_required",
   "image_not_found",
+  "asset_not_found",
+  "download_capability_invalid",
   "dataset_not_found",
   "invalid_source",
   "source_not_found",

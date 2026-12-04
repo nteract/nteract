@@ -95,7 +95,6 @@ const baseStyle = await readFile(
   new URL(import.meta.resolve("@nteract/output-frame/styles.css")),
   "utf8",
 );
-const editorStyle = await readFile(new URL("../viewer/wordgard.css", import.meta.url), "utf8");
 const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
   /```js\n(import Plotly [\s\S]*?)\n```/,
 );
@@ -234,6 +233,17 @@ export async function render({ el }) {
     "text/javascript",
   ],
   "plotly-example": [Buffer.from(plotlyExample[1]), "text/javascript"],
+  "plotly-scene": [
+    Buffer.from(`import Plotly from "plotly.js";
+export async function render({el}) {
+  await Plotly.newPlot(el, [{type:"scatter3d", mode:"markers", x:[1,2,3], y:[3,1,2], z:[1,3,2]}], {height:400});
+  el.on("plotly_relayout", event => {
+    if (event["scene.camera"]) el.dataset.camera = JSON.stringify(event["scene.camera"]);
+  });
+  return () => Plotly.purge(el);
+}`),
+    "text/javascript",
+  ],
   // A module view that imports a library from this origin's catalog.
   libview: [
     Buffer.from(`import { shout } from 'catalog-shout';
@@ -486,7 +496,12 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === "/styles.css") {
     res.setHeader("Content-Type", "text/css");
-    res.end(baseStyle + "\n" + tokens + "\n" + editorStyle);
+    res.end(baseStyle + "\n" + tokens);
+    return;
+  }
+  if (["/wordgard.css", "/wordgard-prose.css", "/code-highlight.css"].includes(req.url)) {
+    res.setHeader("Content-Type", "text/css");
+    res.end(await readFile(new URL("../viewer" + req.url, import.meta.url)));
     return;
   }
   if (req.url === "/app.js") {
@@ -528,7 +543,7 @@ const server = createServer(async (req, res) => {
     `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src ${new URL(configuredFrameUrl).origin}`,
   );
   res.end(
-    `<!doctype html><meta name="pages-output-frame-url" content="${configuredFrameUrl}"><meta name="viewport" content="width=device-width"><title>Audio exploration</title><link rel="stylesheet" href="/styles.css"><label style="max-width:900px;margin:20px auto">Appearance <select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><main style="max-width:900px;margin:30px auto;font:16px system-ui"></main><script type="module" src="/app.js"></script>`,
+    `<!doctype html><meta name="pages-output-frame-url" content="${configuredFrameUrl}"><meta name="viewport" content="width=device-width"><title>Audio exploration</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wordgard.css"><link rel="stylesheet" href="/wordgard-prose.css"><label style="max-width:900px;margin:20px auto">Appearance <select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><main style="max-width:900px;margin:30px auto;font:16px system-ui"></main><script type="module" src="/app.js"></script>`,
   );
 });
 await new Promise((resolve) =>
@@ -610,7 +625,15 @@ try {
     );
     const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
     await expect(chart.locator(".barlayer .point")).toHaveCount(3);
+    await libraryView.getByRole("button", { name: "Maximize view" }).click();
+    // Plotly receives pointer events on its drag layer above the bars.
+    await chart.locator(".barlayer .point path").first().hover({ force: true });
+    await expect(chart.locator(".hoverlayer .hovertext").first()).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() => libraryView.locator("iframe").evaluate((el) => el.getBoundingClientRect().width))
+      .toBeLessThanOrEqual(390);
+    await libraryView.getByRole("button", { name: "Close expanded view" }).click();
     await expect
       .poll(async () => {
         const width = await chart
@@ -628,6 +651,27 @@ try {
     await expect.poll(() => ticks.evaluate((el) => getComputedStyle(el).fill)).toBe(light);
     await page.evaluate(() => window.fixture.endLibraryView());
     await page.setViewportSize({ width: 1200, height: 850 });
+    if (engine === "chromium") {
+      await page.evaluate(
+        (pin) => window.fixture.libraryView(pin, "plotly-scene"),
+        plotlyCatalog.revision,
+      );
+      await libraryView.getByRole("button", { name: "Maximize view" }).click();
+      const scene = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
+      const canvas = await scene.locator(".gl-container canvas").first().boundingBox();
+      assert.ok(canvas);
+      const x = canvas.x + canvas.width / 2;
+      const y = canvas.y + canvas.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 70, y + 40, { steps: 12 });
+      await page.mouse.up();
+      await expect(scene).toHaveAttribute("data-camera", /eye/);
+      const camera = await scene.getAttribute("data-camera");
+      await libraryView.getByRole("button", { name: "Close expanded view" }).click();
+      await expect(scene).toHaveAttribute("data-camera", camera);
+      await page.evaluate(() => window.fixture.endLibraryView());
+    }
     // A pin this origin does not serve: the view loads the host's current
     // catalog, which its bundle carries, and still draws with its library.
     await page.evaluate(() => window.fixture.libraryView("f".repeat(64)));

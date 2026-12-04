@@ -619,6 +619,10 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   );
   assert.ok(editor, "page-editor.ts is its own chunk");
   assert.ok(inputsOf([editor]).includes("wasm-ready:pages-wasm-ready"));
+  const editorStyles = chunks.find(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/wordgard.css",
+  );
+  assert.ok(editorStyles, "the live editor styles load separately from the Home warm-up");
   // The card image shrink pass loads on the library's first large image.
   const [shrink] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-shrink.ts",
@@ -654,6 +658,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       if (item.kind === "import-statement") staticClosure(item.path, seen);
     return seen;
   };
+  assert.equal(staticClosure(editor).has(editorStyles), false);
   const inboxLoads = [...staticClosure(inbox)];
   assert.equal(inboxLoads.includes(editor), false, "the inbox chunk doesn't load the editor");
   for (const input of inputsOf(inboxLoads))
@@ -757,6 +762,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     ].sort(),
     [
       editor,
+      editorStyles,
       shrink,
       bodySearch,
       inbox,
@@ -790,6 +796,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     "viewer/sharing-panel.css",
     "viewer/sources-panel.css",
     "viewer/starter-cards.css",
+    "viewer/wordgard.css",
   ]) {
     assert.equal(appCssInputs.includes(lazyStyle), false, `app.css must not bundle ${lazyStyle}`);
   }

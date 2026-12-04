@@ -55,10 +55,15 @@ test("image reads follow the selected passage, deduplicate occurrences, and boun
     read(doc, { include_images: true, section: "Second" }).image_asset_ids,
     ids.slice(1),
   );
-  assert.throws(
-    () => read(doc, { include_images: true }),
-    expectedError(400, "invalid_read_selector"),
+  assert.deepEqual(read(doc, { include_images: true }).image_asset_ids, ids);
+  const manifest = read(doc).image_manifest;
+  assert.equal(manifest.assets[0].occurrence_count, 2);
+  assert.equal(manifest.assets[0].occurrences.length, 2);
+  assert.notEqual(
+    manifest.assets[0].occurrences[0].node_id,
+    manifest.assets[0].occurrences[1].node_id,
   );
+  assert.equal(manifest.assets[0].followup.tool, "read_asset");
   assert.equal(read(doc).image_asset_ids, undefined);
 });
 
@@ -785,4 +790,35 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
     () => projectReadContent(doc, { node_ids: [image.node_id] }),
     expectedError(400, "wrong_address_kind"),
   );
+});
+
+test("image discovery bounds asset and occurrence metadata and validates lowerable budgets", () => {
+  const id = crypto.randomUUID();
+  const assets = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const doc = A.change(
+    page([
+      {
+        id: "one",
+        markdown: [...Array(20).fill(assets[0]), ...assets.slice(1)]
+          .map((asset) => `![pic](/api/pages/${id}/assets/${asset})`)
+          .join("\n\n"),
+      },
+    ]),
+    (draft) => {
+      draft.page_id = id;
+    },
+  );
+  const manifest = read(doc).image_manifest;
+  assert.equal(manifest.assets.length, 32);
+  assert.equal(manifest.total_assets, 40);
+  assert.equal(manifest.truncated, true);
+  assert.equal(manifest.assets[0].occurrence_count, 20);
+  assert.equal(manifest.assets[0].occurrences.length, 16);
+  for (const args of [
+    { max_images: 5 },
+    { max_images: -1 },
+    { max_image_bytes: 5242881 },
+    { max_images: 0.5 },
+  ])
+    assert.throws(() => read(doc, args), expectedError(400, "invalid_read_selector"));
 });

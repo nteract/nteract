@@ -70,10 +70,8 @@ import { HeadingScroll } from "./heading-scroll.ts";
 import { followTitleInAddress, sessionTitle } from "./address-slug.ts";
 import { openPageWithRetry } from "./page-open.ts";
 import { editorFor } from "./editor-focus.ts";
-// wordgard.css stays in app.css so PagePreview cold-open and library card
-// previews paint without layout shift; editor/comments/sources/sharing/toolbar/
-// starter CSS load on demand through scripts/browser-lazy-styles.mjs.
-import "./wordgard.css";
+// The cold Page preview and the live editor share these prose rules.
+import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
@@ -233,7 +231,7 @@ if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
 // index routes (/pages, /projects) the first Page open or creation starts it
 // (wasm-preload.ts editorBoot, which theme.js reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
-// `editor.module` directly. A failed import, or a Mermaid renderer that fails
+// `editor.module` directly. A failed module or style import, or a Mermaid renderer that fails
 // to load later, asks the server for its build. Starting the import also
 // preloads the WASM where theme.js didn't, so both download together.
 const editor = new EditorLoader({
@@ -244,6 +242,8 @@ const editor = new EditorLoader({
       return module;
     });
   },
+  // Home warms the editor code. Only opening or creating a Page needs its styles.
+  loadStyles: () => import("./wordgard.css"),
   checkBuild: () => buildMonitor.check(),
 });
 if (editorBoot(readPageRoute(location.href)).start) editor.start();

@@ -179,6 +179,10 @@ console.log(
 // esbuild also writes CSS for the lazily loaded chunk. app.css already holds
 // those rules, in the order the shell imports them, so nothing loads it.
 const appStyles = await readFile(path.join(dist, "public/app.css"), "utf8");
+const homeCssBytes = Buffer.byteLength(appStyles);
+if (homeCssBytes >= 100 * 1024)
+  throw new Error(`Home app.css is ${homeCssBytes} bytes; keep render-blocking CSS under 100 KiB`);
+console.log(`Home app.css: ${homeCssBytes} bytes`);
 for (const file of styles) {
   if (!stylesCovered(await readFile(path.join(dist, file), "utf8"), appStyles))
     throw new Error(`app.css is missing rules from ${file}; import that CSS from main.tsx`);

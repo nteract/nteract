@@ -548,7 +548,7 @@ try {
             return null;
           })
           .find(Boolean);
-      const from = text("marked cell");
+      const from = text("Name");
       const to = text("lower right");
       getSelection().setBaseAndExtent(from, 0, to, to.data.length);
     });
@@ -558,15 +558,23 @@ try {
     .evaluate((root) => {
       const mark = root.querySelector(".wg-selected-cell mark");
       const selection = getComputedStyle(mark, "::selection");
+      // The default theme gives accent and muted the same color. A custom
+      // accent distinguishes the selection fill from the header's muted fill.
+      const header = root.querySelector('.wg-selected-cell[data-table-header="true"]');
+      root.style.setProperty("--accent", "rgb(1, 2, 3)");
+      const selectedHeader = getComputedStyle(header).backgroundColor;
+      root.style.removeProperty("--accent");
       return {
         dark: document.documentElement.classList.contains("dark"),
         text: getComputedStyle(mark).color,
+        selectedHeader,
         selectionText: selection.color,
         selectionBackground: selection.backgroundColor,
       };
     });
   // Wordgard clears the selection fill in a selected cell; the highlight's
   // dark text must not take the dark theme's near-white selection color.
+  assert.equal(cellSelection.selectedHeader, "rgb(1, 2, 3)");
   assert.equal(cellSelection.dark, true, JSON.stringify(cellSelection));
   assert.equal(
     cellSelection.selectionBackground,

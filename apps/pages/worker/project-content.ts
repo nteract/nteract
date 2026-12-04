@@ -14,7 +14,7 @@ export type ProjectContentEnv = PagesEnv & {
 // Placement and sharing tools have different meanings for project_id.
 export const PROJECT_CONTENT_OPERATIONS = new Set([
   "read_page",
-  "read_page_image",
+  "read_asset",
   "read_page_changes",
   "edit_page",
   "list_page_comments",

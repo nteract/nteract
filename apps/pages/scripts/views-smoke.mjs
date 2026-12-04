@@ -126,7 +126,7 @@ const setSource = (pageId, source_id, asset_id, source_revision = null) =>
   editOk(pageId, [{ op: "set_source", source_id, name: source_id, asset_id, source_revision }]);
 const spec = (name = "sales") => ({
   data: { name },
-  mark: "bar",
+  mark: { type: "bar", tooltip: true },
   encoding: {
     x: { field: "region", type: "nominal" },
     y: { field: "total", type: "quantitative" },
@@ -551,11 +551,13 @@ try {
   {
     await chartOf(embed(reader, "follows")).locator(".pages-chart-title").click();
     await expect(reader.getByRole("toolbar", { name: "Chart actions" })).toBeHidden();
+    await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
     await embed(reader, "follows")
       .getByRole("button", { name: "Comment on chart", exact: true })
       .click();
     const composer = reader.locator("#comment-popover");
     await expect(composer).toBeVisible();
+    await expect(composer.getByRole("textbox")).toBeFocused();
     await expect(composer).toHaveAttribute("data-placement", "below");
     await expect
       .poll(async () => {
@@ -617,6 +619,7 @@ try {
       "follows",
     );
     await expect(countedComment()).toHaveText("1");
+    await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
     await countedComment().click();
     await expect(reader.locator(".comments[open]")).toContainText(
       "Could we emphasize the measured points?",
@@ -746,19 +749,34 @@ try {
   await expectDrawn(embed(reader, "pinned"), ["east", "west", "north"]);
   complete("a new source revision redraws a following view; a pinned one stays");
 
-  // (g) Maximize opens the chart snapshot in the expanded image viewer, and Escape closes it.
-  await embed(reader, "follows").hover();
-  await chartOf(embed(reader, "follows")).locator(".wordgard-diagram-maximize").click();
-  const dialog = reader.locator("dialog.diagram-viewer");
+  const following = embed(reader, "follows");
+  const maximize = chartOf(following).getByRole("button", { name: "Maximize chart" });
+  await maximize.click();
+  const dialog = following.getByRole("dialog", { name: "Chart follows" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("img")).toBeVisible();
-  assert.ok(
-    await dialog.locator("img").evaluate((img) => img.naturalWidth > 0 && img.naturalHeight > 0),
-    "Maximize renders a non-empty raster snapshot",
-  );
+  await dialog.getByRole("button", { name: "Close expanded view" }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toHaveCount(1);
+  await reader.keyboard.press("Shift+Tab");
+  await expect
+    .poll(() => dialog.evaluate((el) => el.contains(el.ownerDocument.activeElement)))
+    .toBe(true);
+  const width = () =>
+    chartOf(following)
+      .locator("iframe")
+      .evaluate((el) => el.getBoundingClientRect().width);
+  const fitted = await width();
+  await chartOf(following).getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(width).toBeGreaterThan(fitted);
+  await chartOf(following).getByRole("button", { name: "Fit", exact: true }).click();
+  await expect.poll(width).toBeCloseTo(fitted, 0);
+  await marks(following).first().hover();
+  await expect(chartFrame(following).locator("#vg-tooltip-element")).toBeVisible();
   await reader.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  complete("Maximize opens and closes");
+  await expect(maximize).toBeVisible();
+  complete("expanded Vega-Lite chart shows live tooltips and closes with Escape");
 
   // (e) A pinned revision the source's history no longer holds draws its
   // data empty, with a sentence naming the source.

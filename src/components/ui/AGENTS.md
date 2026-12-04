@@ -23,10 +23,17 @@ Scope: `src/components/ui/**`, `src/components/cell/**`, `src/components/editor/
 │   │   └── widgets/         ← Widget rendering
 │   └── lib/utils.ts         ← cn() utility
 └── apps/
-    └── notebook/            ← Uses @/components/* via path alias
+    ├── notebook/            ← Uses @/* via path alias
+    ├── elements/            ← Design-system fixtures & docs
+    └── pages/               ← Aliases @/components/ui/* & @/lib/utils (strict tsc)
 ```
 
-The notebook app accesses shared components via `@/` which resolves to `../../src/` in `apps/notebook/tsconfig.json`.
+Shared primitives in `src/components/ui/` are consumed directly via path aliases
+by `apps/notebook`, `apps/notebook-cloud`, `apps/elements`, `apps/pages`, and
+`packages/sift` (per `docs/adr/shared-ui-primitives-package.md`). Keep edits
+compliant with `verbatimModuleSyntax` and `erasableSyntaxOnly` (use `import type`
+for type-only imports) so `pnpm --dir apps/pages run typecheck` stays green
+alongside `tsc -b`.
 
 ## Editing components
 
@@ -70,9 +77,9 @@ Use `pnpm` as the package manager for shadcn operations.
 
 1. Radius: controls and menus use `rounded-md`; dialogs use `rounded-lg`; full circles are only for dots, avatars, and thumbs. Banners are not pills, and `rounded-xl`/`rounded-2xl` do not belong in shared UI.
 2. Focus: use `focus-visible:ring-1 ring-ring` with no offset everywhere.
-3. Chroma carries meaning: component chroma comes from `--ct-*`, `--k-*`, `--live`, `--live-ink`, `--destructive`, `--sev-*`, and uv identity. Raw Tailwind palette color classes in component code are lint failures.
+3. Chroma carries meaning: component chroma comes from `--ct-*`, `--k-*`, `--live`, `--live-ink`, `--destructive`, `--danger-action`, `--sev-*`, and uv identity. Filled destructive buttons use `--danger-action` (`bg-danger-action`) so dark-mode contrast clears WCAG AA. Floating surfaces use `--popover` with `--shadow-popover`/`--shadow-modal`/`--shadow-sheet` (which carry dark-mode hairline rims) and `--shadow-sm` for subtle card lift. Raw Tailwind palette color classes in component code are lint failures.
 4. Left rules mark code lines, never notices. The traceback failing-line rule is the sanctioned left-border pattern; banner/card left accents are not.
-5. Banners: use a 1px full border tinted from a meaning token, a background tint of 8% or less, small radius, and severity in the icon. Do not use full-color panels.
+5. Banners: use `@/components/ui/notice` (`variant="strip"` for full-bleed monochrome chrome bars or `variant="card"` for neutral cards with `--shadow-sm`, severity carried in the tinted `--sev-*` icon badge), or for custom notebook inline notices use a 1px full border tinted from a meaning token, a background tint of 8% or less, small radius, and severity in the icon. Do not use full-color panels.
 6. Loading: use skeleton shimmer where content will appear; use a spinner only where a skeleton has no room.
 
 Sanctioned exceptions:

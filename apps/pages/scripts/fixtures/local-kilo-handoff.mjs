@@ -41,6 +41,7 @@ const userOf = (account) => ({
   name: account.name,
   email: account.email,
   ...(Object.hasOwn(account, "verifiedEmail") && { verified_email: account.verifiedEmail }),
+  ...(Object.hasOwn(account, "imageUrl") && { image_url: account.imageUrl }),
 });
 
 /** Starts the fake. `deployments` maps each audience to the Pages origin it

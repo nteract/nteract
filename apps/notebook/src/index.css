@@ -1,5 +1,5 @@
 @config "../../../tailwind.config.js";
-@source "../ui/src/**/*.{ts,tsx}";
+@source "../../../src/components/**/*.{ts,tsx}";
 @source "./**/*.{ts,tsx}";
 
 @import "tailwindcss";

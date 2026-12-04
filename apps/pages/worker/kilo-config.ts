@@ -4,6 +4,7 @@
  * whichever way they arrive. */
 
 import { isLoopbackHost } from "./http-safety.ts";
+import { validProfilePictureUrl } from "./profile-pictures.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type AuthenticatedConnection = import("@nteract/identity").AuthenticatedConnection;
@@ -18,6 +19,7 @@ export type KiloIdentityAccount = {
   id: string;
   name?: string | null;
   verifiedEmail?: string;
+  imageUrl?: string | null;
 };
 
 const MIN_SECRET_LENGTH = 32;
@@ -134,6 +136,7 @@ export function kiloIdentity(
   account: KiloIdentityAccount,
 ): AuthenticatedConnection {
   const principal = kiloPrincipal(config.namespace, account.id);
+  const avatarUrl = validProfilePictureUrl(account.imageUrl);
   return {
     principal,
     operator: "browser",
@@ -145,6 +148,7 @@ export function kiloIdentity(
       transport: "host-session-cookie",
       principalNamespace: config.namespace,
       ...(account.name ? { displayName: account.name } : {}),
+      ...(avatarUrl && { avatarUrl }),
       ...(account.verifiedEmail ? { email: account.verifiedEmail, emailVerified: true } : {}),
     },
   };

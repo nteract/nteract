@@ -10,6 +10,7 @@ import { Listing, listingView, projectRow, projectsRequest } from "./listing.ts"
 import { useStore } from "./store.ts";
 import { timeCell } from "./relative-time.ts";
 import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
+import { ListSkeleton } from "./ListSkeleton.tsx";
 
 const LazyProjectCreator = lazy(() =>
   import("./AccountDialogs.tsx").then((module) => ({ default: module.ProjectCreator })),
@@ -138,7 +139,7 @@ function ListingStatus({
   onRetry: (retry: () => void) => void;
   listing: ListingControl;
 }) {
-  if (view.loading) return <p role="status">Loading…</p>;
+  if (view.loading) return <ListSkeleton variant="list" count={4} />;
   if (view.failed)
     return (
       <p className="index-status">

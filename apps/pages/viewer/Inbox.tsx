@@ -1,4 +1,5 @@
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
+import { ListSkeleton } from "./ListSkeleton.tsx";
 // The comment inbox, at /inbox: the account's comment threads across Pages,
 // grouped by Page, drawn with the Comments panel's rows (comments.css). It is
 // its own chunk, loaded from the shell when /inbox shows, and nothing it
@@ -232,9 +233,7 @@ export function Inbox({
           </p>
         )}
         {view.slow && (
-          <p role="status" className="muted index-status inbox-state">
-            Loading…
-          </p>
+          <ListSkeleton variant="inbox" count={3} className="index-status inbox-state" />
         )}
         {view.unavailable ? (
           <p className="muted index-status inbox-state">{INBOX_UNAVAILABLE_MESSAGE}</p>
