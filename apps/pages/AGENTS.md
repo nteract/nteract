@@ -83,13 +83,15 @@ browser E2E runs in `pages-browser-e2e.yml`.
 
 Pages is in the root pnpm workspace (`@nteract/pages`) and declares shared
 workspace packages (`@nteract/identity`, `@nteract/session`,
-`@nteract/local-oidc`, `@nteract/output-frame`) as `workspace:*` dependencies.
+`@nteract/local-oidc`, `@nteract/output-frame`, `@nteract/sharing-panel`,
+`@nteract/mermaid-renderer`) as `workspace:*` dependencies.
 Editors and CI read `tsconfig.json` to check workspace source and the renderer
 packages’ declarations. esbuild and tsx extend it with `tsconfig.runtime.json`
 to load the renderer packages’ JavaScript entry points.
 
 - Import a shared package by name: `@nteract/identity`, `@nteract/session`,
-  `@nteract/local-oidc`, `@nteract/output-frame`. Don't add a relative import
+  `@nteract/local-oidc`, `@nteract/output-frame`, `@nteract/sharing-panel`,
+  `@nteract/mermaid-renderer`. Don't add a relative import
   that leaves `apps/pages`, and don't reach into `apps/notebook-cloud/src`.
   When Pages needs shared code, move it into a package under `packages/` first
   and import the package from both apps.
@@ -100,8 +102,10 @@ to load the renderer packages’ JavaScript entry points.
   `scripts/browser-tailwind.mjs` compiles only the Tailwind v4 utilities
   referenced by `apps/pages/viewer/` and imported `src/components/ui/*` files
   into `app.css` without preflight, so Wordgard prose styles are untouched.
-  Element resets in `viewer/style.css` sit in `@layer base` below Tailwind's
-  `@layer utilities`; existing unlayered viewer classes still outrank
+  Off-home-route stylesheets are injected on demand by
+  `scripts/browser-lazy-styles.mjs` rather than inflating render-blocking
+  `app.css`. Element resets in `viewer/style.css` sit in `@layer base` below
+  Tailwind's `@layer utilities`; existing unlayered viewer classes still outrank
   `@layer utilities`, so migrate an element to Tailwind/shadcn rather than
   layering utility classes onto a legacy unlayered class selector.
 - **Design Law**: Pages chrome follows the ratified Design Law in
