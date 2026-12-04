@@ -1,7 +1,8 @@
+import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
 import { orderedBlockIds } from "../model/order.ts";
-import { agentBlock, projectReadContent } from "../model/read-content.ts";
+import { agentBlock, projectReadContent, validateReadSelectors } from "../model/read-content.ts";
 import { projectReadComments } from "../model/read-comments.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
@@ -40,6 +41,7 @@ export type OutlinePage = {
 };
 export type ReadToolOptions = {
   revisions: RevisionTable;
+  contentProjection?: RoomReadProjection;
   recovery?: unknown;
   historyIncomplete?:
     | ReturnType<typeof import("./history-admission.ts").incompleteHistory>
@@ -76,6 +78,8 @@ const selectorKeys = [
   "context_nodes",
   "include_content",
   "include_images",
+  "max_images",
+  "max_image_bytes",
   "comments",
   "outline_offset",
   "outline_limit",
@@ -327,6 +331,7 @@ export async function readTool(
   args: unknown,
   {
     revisions,
+    contentProjection,
     recovery,
     historyIncomplete,
     libraries,
@@ -338,6 +343,11 @@ export async function readTool(
     sourceText,
   }: ReadToolOptions = {} as ReadToolOptions,
 ): Promise<{ status: number; body: Record<string, unknown>; heads: string[] }> {
+  // Capture every owner before the first await. These versions are a read
+  // snapshot, not a transaction across the independent documents.
+  const capturedViews = new Map((views?.ids() ?? []).map((id) => [id, views!.doc(id)]));
+  views = { ids: () => [...capturedViews.keys()], doc: (id) => capturedViews.get(id) };
+  let capturedPresence: PresenceSnapshot | null | undefined;
   const heads = A.getHeads(doc);
   const commentHeads = commentsDoc ? A.getHeads(commentsDoc) : undefined;
   const sourceHeads = sourcesDoc ? A.getHeads(sourcesDoc) : undefined;
@@ -367,6 +377,11 @@ export async function readTool(
     viewSummary: (id: string) =>
       views?.ids().includes(id) ? viewSummary(views.doc(id), id) : undefined,
   };
+  const project = (args: unknown) =>
+    projectReadContent(doc, args, {
+      ...summaries,
+      projection: contentProjection?.read(doc),
+    });
   let settings = { maxBytes: DEFAULT_READ_BYTES, offset: 0, limit: 100 },
     legacy = false,
     // A read of sources alone has no outline to offer when it is too large.
@@ -375,14 +390,14 @@ export async function readTool(
     payload: Record<string, unknown>,
     status = 200;
   const outline = () => {
-    content ??= projectReadContent(doc, { include_content: false }, summaries);
+    content ??= project({ include_content: false });
     return outlinePage(content.outline, settings.offset, settings.limit);
   };
   // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
 
   const activePresence = (blocks: Array<{ node_id?: string | null; [key: string]: unknown }>) => {
     if (!getPresence) return undefined;
-    const presence = getPresence(doc);
+    const presence = capturedPresence;
     return presence &&
       ((presence.participants?.length ?? 0) > 0 ||
         (presence.progress?.length ?? 0) > 0 ||
@@ -392,6 +407,17 @@ export async function readTool(
   };
   try {
     settings = validate(operation, args);
+    sourcesOnly =
+      operation === "read_page" &&
+      (readsSources || readsViews) &&
+      Object.keys(contentArgs).every((key) => ["page_id", "max_bytes", "revision"].includes(key));
+    if (operation === "read_page" && !sourcesOnly) {
+      validateReadSelectors(contentArgs);
+      // Presence is an owner read with its own limits. Capture it only for
+      // responses that can expose it, still before the first await.
+      if (getPresence && argObj.include_content !== false)
+        capturedPresence = structuredClone(getPresence(doc));
+    }
     await checkRevision(argObj, heads, settings.offset, revisions);
     if (operation === "list_page_comments") {
       const { page_id: _id, max_bytes: _bytes, revision: _revision, ...filters } = argObj;
@@ -400,11 +426,7 @@ export async function readTool(
         title: doc.title,
         comments: projectReadComments(doc, { state: "open", ...filters }, commentsDoc),
       };
-    } else if (
-      (readsSources || readsViews) &&
-      Object.keys(contentArgs).every((key) => ["page_id", "max_bytes", "revision"].includes(key))
-    ) {
-      sourcesOnly = true;
+    } else if (sourcesOnly) {
       payload = {
         page_id: doc.page_id,
         title: doc.title,
@@ -414,19 +436,23 @@ export async function readTool(
       // A read with no selector: every block whole and every thread with its
       // messages, without an outline or a budget.
       legacy = true;
-      const blocks = orderedBlockIds(doc).map((key) => agentBlock(doc, key));
+      const blocks = contentProjection
+        ? [...contentProjection.read(doc).blocks.values()].map((block) => ({ ...block }))
+        : orderedBlockIds(doc).map((key) => agentBlock(doc, key));
       const presence = activePresence(blocks);
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
+      const imageManifest = project({ include_content: false }).image_manifest;
       payload = {
         page_id: doc.page_id,
         title: doc.title,
         blocks,
         ...(notes.length ? { footnotes: notes } : {}),
+        ...(imageManifest && { image_manifest: imageManifest }),
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
         ...(presence && { presence }),
       };
     } else {
-      content = projectReadContent(doc, contentArgs, summaries);
+      content = project(contentArgs);
       const mode = argObj.comments ?? (argObj.include_content === false ? "none" : "summary");
       // A read without content has no presence.
       const presence =
@@ -436,6 +462,7 @@ export async function readTool(
         title: doc.title,
         blocks: content.blocks,
         ...(content.footnotes && { footnotes: content.footnotes }),
+        ...(content.image_manifest && { image_manifest: content.image_manifest }),
         ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
         ...(content.nodes ? { nodes: content.nodes } : {}),
         outline: outline(),
@@ -498,7 +525,24 @@ export async function readTool(
   if (legacy) return { status, body, heads };
   // Reserve room for the public URL added by the MCP transport.
 
-  const fits = (value: unknown) => bytes(value) + 512 <= settings.maxBytes;
+  const fits = (value: unknown) => {
+    // The gateway enriches each manifest entry after the host read. Reserve
+    // the largest status/metadata delta, including a later wire-budget omission.
+    const manifest = (value as { image_manifest?: { assets?: unknown[] } })?.image_manifest;
+    const count = argObj.include_images === true ? (manifest?.assets?.length ?? 0) : 0;
+    const initial = bytes({ status: "available" });
+    const omitted = bytes({ status: "omitted", reason: "image_byte_limit" }) - initial;
+    const included =
+      bytes({
+        status: "omitted",
+        reason: "wire_byte_limit",
+        content_index: 4,
+        mime_type: "image/jpeg",
+        size_bytes: 5242880,
+      }) - initial;
+    const enrichment = Math.min(count, 4) * included + Math.max(0, count - 4) * omitted;
+    return bytes(value) + 512 + enrichment <= settings.maxBytes;
+  };
   // Requested content has priority over the optional outline page. Shorten
   // only that explicitly paginated metadata before rejecting a fitting passage.
   const bodyOutline =

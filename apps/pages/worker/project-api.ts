@@ -36,6 +36,7 @@ const PROJECT_TOOLS: Readonly<Record<string, string>> = Object.freeze({
  */
 export const RENAMED_TOOLS: Readonly<Record<string, string>> = Object.freeze({
   ...PROJECT_TOOLS,
+  read_page_image: "read_asset",
   import_page_image: "create_page_asset_upload",
   list_comment_activity: "list_page_comments",
 });

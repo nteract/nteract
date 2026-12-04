@@ -21,6 +21,7 @@ import {
   resetMembershipCache,
 } from "./organization-memberships.ts";
 import { world } from "./projects-fixture.mjs";
+import { lookupProfilePictures, recordProfilePicture } from "./profile-pictures.ts";
 
 const acme = Object.freeze({ id: "org-acme-5d1e", name: "Acme Research" });
 const other = Object.freeze({ id: "org-other-8b20", name: "Other Guild" });
@@ -911,4 +912,77 @@ test("a pick Kilo is slow to confirm holds no other request on the Project", asy
   const granted = await grant;
   assert.equal(granted.status, 200, JSON.stringify(granted.body));
   assert.equal(granted.body.members["user:kilo:jesse-person"].displayName, "Jesse Doe");
+});
+
+test("granting a Kilo colleague captures their image_url and enriches Page and Project access reads", async (t) => {
+  const w = await pickWorld(t);
+  const jessePhoto = "https://avatars.example/jesse.png";
+  const ownerPhoto = "https://avatars.example/owner.png";
+  w.kilo.members(acme.id, [{ id: "jesse-person", name: "Jesse Doe", image_url: jessePhoto }]);
+  await recordProfilePicture(w.env.DB, "user:kilo:owner-person", ownerPhoto);
+
+  // Page grant captures Jesse's picture into D1, and gateway access read enriches owner + member.
+  const { page_id } = (await w.createPage({ title: "Team Plan" })).body;
+  const pageGranted = await hostAccess(w, "owner", pageAccess(w, page_id), {
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "commenter",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(pageGranted.status, 200, JSON.stringify(pageGranted.body));
+  assert.equal(
+    (await lookupProfilePictures(w.env.DB, ["user:kilo:jesse-person"])).get(
+      "user:kilo:jesse-person",
+    ),
+    jessePhoto,
+  );
+
+  const pageRead = await w.call("owner", "get_page_access", { page_id });
+  assert.equal(pageRead.status, 200, JSON.stringify(pageRead.body));
+  assert.equal(pageRead.body.owner.imageUrl, ownerPhoto);
+  assert.equal(pageRead.body.members[0].imageUrl, jessePhoto);
+
+  // Project grant captures Jesse's picture into D1, and gateway access read enriches confirmed members without synthesizing owner.
+  const { project_id } = await w.createProject("Avatar Project");
+  const projectGranted = await hostAccess(w, "owner", projectAccess(w, project_id), {
+    space_id: project_id,
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "editor",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(projectGranted.status, 200, JSON.stringify(projectGranted.body));
+
+  const projectRead = await w.call("owner", "get_project_access", { project_id });
+  assert.equal(projectRead.status, 200, JSON.stringify(projectRead.body));
+  assert.equal("owner" in projectRead.body, false);
+  assert.equal(projectRead.body.members["user:kilo:jesse-person"].imageUrl, jessePhoto);
+});
+
+test("granting a Kilo colleague whose directory record has image_url: null leaves their cached sign-in picture intact", async (t) => {
+  const w = await pickWorld(t);
+  const existingSignInPhoto = "https://avatars.example/jesse-signin.png";
+  await recordProfilePicture(w.env.DB, "user:kilo:jesse-person", existingSignInPhoto);
+  w.kilo.members(acme.id, [{ id: "jesse-person", name: "Jesse Doe", image_url: null }]);
+
+  const { page_id } = (await w.createPage({ title: "Team Plan" })).body;
+  const pageGranted = await hostAccess(w, "owner", pageAccess(w, page_id), {
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(pageGranted.status, 200, JSON.stringify(pageGranted.body));
+  assert.equal(
+    (await lookupProfilePictures(w.env.DB, ["user:kilo:jesse-person"])).get(
+      "user:kilo:jesse-person",
+    ),
+    existingSignInPhoto,
+  );
 });

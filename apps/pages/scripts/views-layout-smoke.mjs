@@ -253,7 +253,7 @@ try {
   const firstEmbed = embeds(reader).first();
   await firstEmbed.hover();
   await firstEmbed.locator(".wordgard-diagram-maximize").click();
-  const dialog = reader.locator("dialog.diagram-viewer");
+  const dialog = firstEmbed.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await reader.waitForTimeout(500);
   assert.deepEqual(await storedHeights(reader), before, "a maximized chart records nothing");

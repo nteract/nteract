@@ -4,7 +4,7 @@
 // attribute and glyph wherever it appears (link-destination.ts
 // linkAttributes).
 //
-// The glyphs are CSS only (wordgard.css, `a.page-link::after` and
+// The glyphs are CSS only (wordgard-prose.css, `a.page-link::after` and
 // `a.project-link::after`): no widget enters the editor, the link's text and
 // stored mark don't change, and a pseudo-element is neither selected, copied
 // nor a caret position.

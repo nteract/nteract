@@ -984,3 +984,39 @@ test("a collaborator sharing the owner's display name shows an account ID", asyn
   assert.equal(person.querySelector("span").textContent, `Account ${id}`);
   assert.ok(f.container.querySelector(`button[aria-label="Remove kyle kelley, Account ${id}"]`));
 });
+
+test("Page sharing rows render profile pictures and fall back to the person icon on error or when absent", async (t) => {
+  const ownerUrl = "https://avatars.example/owner.png";
+  const memberUrl = "https://avatars.example/jesse.png";
+  const f = await fixture(t, () =>
+    json({
+      ...ledger(),
+      owner: { principal: "account-a", displayName: "Owner", imageUrl: ownerUrl },
+      members: [
+        {
+          principal: "user:kilo:jesse",
+          role: "editor",
+          displayName: "Jesse Doe",
+          imageUrl: memberUrl,
+        },
+        { principal: "user:kilo:nophoto", role: "viewer", displayName: "No Photo" },
+      ],
+    }),
+  );
+  await f.toggle();
+  const rows = [...f.container.querySelectorAll("[data-sharing-row]")];
+  assert.equal(rows.length, 3, f.container.innerHTML);
+  const ownerImg = rows[0].querySelector("img[data-sharing-avatar]");
+  const memberImg = rows[1].querySelector("img[data-sharing-avatar]");
+  assert.equal(ownerImg?.getAttribute("src"), ownerUrl);
+  assert.equal(ownerImg?.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(memberImg?.getAttribute("src"), memberUrl);
+  assert.equal(rows[2].querySelector("img[data-sharing-avatar]"), null);
+  assert.ok(rows[2].querySelector("svg"), "absent imageUrl renders the fallback icon");
+
+  // Trigger React's onError handler on the member avatar to verify fallback.
+  const reactProps = Object.entries(memberImg).find(([key]) => key.startsWith("__reactProps$"))[1];
+  await act(async () => reactProps.onError());
+  assert.equal(rows[1].querySelector("img[data-sharing-avatar]"), null);
+  assert.ok(rows[1].querySelector("svg"), "errored avatar falls back to the person icon");
+});

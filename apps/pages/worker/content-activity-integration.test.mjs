@@ -225,3 +225,30 @@ test("a D1 content report rewrites owner and member rows, never domain readers',
     now,
   );
 });
+
+test("a reconstructed host initializes its read projection and drops it on heads changes and detachment", async (t) => {
+  const f = await fixture(t);
+  const page = emitting(f.page);
+  const on = page.handle.on.bind(page.handle);
+  const off = page.handle.off.bind(page.handle);
+  let headsListener;
+  page.handle.on = (type, listener) => {
+    if (type === "heads-changed") headsListener = listener;
+    on(type, listener);
+  };
+  page.handle.off = (type, listener) => {
+    if (type === "heads-changed" && listener === headsListener) headsListener = undefined;
+    off(type, listener);
+  };
+  await page.watchContent();
+  const doc = page.handle.doc();
+  const first = page.readProjection.read(doc);
+  assert.equal(page.readProjection.read(doc), first);
+  assert.equal(typeof headsListener, "function");
+  headsListener({ heads: A.getHeads(doc) });
+  const rebuilt = page.readProjection.read(doc);
+  assert.notEqual(rebuilt, first);
+  page.unwatchContent();
+  assert.equal(headsListener, undefined);
+  assert.notEqual(page.readProjection.read(doc), rebuilt);
+});

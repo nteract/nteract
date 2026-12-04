@@ -603,6 +603,12 @@ try {
     await expect(chit(page, target.page_id)).toHaveText(TARGET_TITLE, { timeout: 30000 });
     await expect(chit(page, secret.page_id)).toHaveText("Page unavailable");
     await expect(chit(page, project.project_id)).toHaveText(PROJECT_TITLE);
+    for (const id of [target.page_id, secret.page_id, project.project_id]) {
+      const trailing = await chit(page, id)
+        .first()
+        .evaluate((link) => getComputedStyle(link, "::after").content);
+      assert.equal(trailing, "none", "a chit draws only its leading glyph");
+    }
     // The external autolink stays a plain link showing its URL.
     await expect(paragraph(page, 1).locator('a[href="https://nteract.io/"]')).toHaveText(
       "https://nteract.io",

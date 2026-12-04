@@ -727,3 +727,182 @@ test("a malformed widget keeps Page reads and its repair revision available", as
   assert.deepEqual(full.body.view.spec, {});
   assert.equal(full.body.view.revision, "7");
 });
+
+test("reads capture view versions before awaits and refresh joins at unchanged content heads", async (t) => {
+  const { doc, comments, revisions } = fixture(t);
+  const { RoomReadProjection } = await import("../model/room-read-projection.ts");
+  const placed = A.change(doc, (d) =>
+    applyPageOperation(d, {
+      operation: "edit_page",
+      arguments: {
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "widget" } }],
+      },
+    }),
+  );
+  const contentProjection = new RoomReadProjection();
+  let current = {
+    title: "Before",
+    media_type: ANYWIDGET_MEDIA_TYPE,
+    revision: "1",
+    data: {},
+    spec: "{}",
+    producer: { kind: "edit_page", at: "2026-11-15T00:00:00.000Z", by: { displayName: "Test" } },
+  };
+  const context = {
+    commentsDoc: comments,
+    revisions,
+    contentProjection,
+    views: { ids: () => ["widget"], doc: () => current },
+  };
+  const pending = readTool(placed, "read_page", { include_content: false, views: true }, context);
+  current = { ...current, title: "After", revision: "2" };
+  const captured = await pending;
+  assert.equal(captured.status, 200, JSON.stringify(captured.body));
+  assert.equal(captured.body.views[0].title, "Before");
+  assert.equal(
+    captured.body.outline.entries.find((e) => e.type === "view").summary.title,
+    "Before",
+  );
+  const projection = contentProjection.read(placed);
+  const refreshed = await readTool(
+    placed,
+    "read_page",
+    { include_content: false, views: true },
+    context,
+  );
+  assert.equal(refreshed.body.views[0].title, "After");
+  assert.equal(
+    refreshed.body.outline.entries.find((e) => e.type === "view").summary.title,
+    "After",
+  );
+  assert.equal(contentProjection.read(placed), projection);
+});
+
+test("source replacement during an awaited read keeps bytes and revision paired to the captured source", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const oldAsset = "a".repeat(64),
+    newAsset = "b".repeat(64);
+  const by = authorOf({ principal: "user:one", displayName: "One", driver: "Test" });
+  const original = A.change(A.clone(sourcesGenesis("5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f51")), (d) =>
+    setSources(
+      d,
+      [
+        {
+          op: "set_source",
+          source_id: "data",
+          name: "Data",
+          asset_id: oldAsset,
+          source_revision: null,
+        },
+      ],
+      { mediaTypes: new Map([[oldAsset, "text/csv"]]), by },
+    ),
+  );
+  const context = {
+    revisions,
+    sourcesDoc: original,
+    sourceText: async (id) => ({ text: id, truncated: false }),
+  };
+  const pending = readTool(doc, "read_page", { source_id: "data" }, context);
+  context.sourcesDoc = A.change(original, (d) =>
+    setSources(
+      d,
+      [{ op: "set_source", source_id: "data", asset_id: newAsset, source_revision: "1" }],
+      { mediaTypes: new Map([[newAsset, "text/csv"]]), by },
+    ),
+  );
+  const captured = await pending;
+  assert.equal(captured.body.source.asset_id, oldAsset);
+  assert.equal(captured.body.source.text, oldAsset);
+  assert.deepEqual(
+    await revisions.heads("sources", captured.body.sources_revision),
+    A.getHeads(original),
+  );
+  const fresh = await readTool(doc, "read_page", { source_id: "data" }, context);
+  assert.equal(fresh.body.source.asset_id, newAsset);
+  assert.equal(fresh.body.source.text, newAsset);
+});
+
+test("presence cannot fail reads that omit it or mask invalid selectors", async (t) => {
+  const { doc, revisions, comments } = fixture(t);
+  const context = {
+    revisions,
+    commentsDoc: comments,
+    getPresence() {
+      throw Error("Presence roster too large");
+    },
+  };
+  for (const [operation, args, status] of [
+    ["list_page_comments", {}, 200],
+    ["read_page", { include_content: false }, 200],
+    ["read_page", { sources: true }, 200],
+    ["read_page", { views: true }, 200],
+    ["read_page", { max_bytes: -1 }, 400],
+    ["read_page", { section: 42 }, 400],
+    ["read_page", { include_content: "no" }, 400],
+  ]) {
+    const result = await readTool(doc, operation, args, context);
+    assert.equal(result.status, status, JSON.stringify(result.body));
+  }
+  await assert.rejects(readTool(doc, "read_page", {}, context), /Presence roster too large/);
+});
+
+test("content reads freeze presence before the first await", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const presence = {
+    heads: A.getHeads(doc),
+    observed_at: 1,
+    participants: [{ principal: "user:one", displayName: "Before" }],
+    progress: [],
+  };
+  const pending = readTool(
+    doc,
+    "read_page",
+    { comments: "none" },
+    { revisions, getPresence: () => presence },
+  );
+  presence.participants[0].displayName = "After";
+  const result = await pending;
+  assert.equal(result.body.presence.participants[0].displayName, "Before");
+});
+
+import { mixedImageRead } from "./mixed-image-read.ts";
+
+test("read budgets reserve all post-host image manifest enrichment", async (t) => {
+  const pageId = crypto.randomUUID();
+  let doc = A.from(createPageData({ pageId, title: "Manifest budget" }));
+  const markdown = Array.from(
+    { length: 32 },
+    (_, i) => `![pic](/api/pages/${pageId}/assets/${i.toString(16).padStart(64, "0")})`,
+  ).join("\n\n");
+  doc = A.change(doc, (d) => initializePage(d, markdown));
+  t.after(() => A.free(doc));
+  const revisions = revisionTable();
+  const args = { include_images: true, comments: "none", outline_limit: 1 };
+  const first = await readTool(doc, "read_page", args, { revisions });
+  assert.equal(first.status, 200);
+  const max_bytes = Buffer.byteLength(JSON.stringify(first.body)) + 512;
+  const unreserved = structuredClone(first.body);
+  await mixedImageRead(
+    { get: async () => null },
+    pageId,
+    unreserved.image_manifest,
+    {},
+    new AbortController().signal,
+  );
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(unreserved)) > max_bytes,
+    "the old fixed reserve cannot cover 32 omissions",
+  );
+  const bounded = await readTool(doc, "read_page", { ...args, max_bytes }, { revisions });
+  if (bounded.status === 200) {
+    await mixedImageRead(
+      { get: async () => null },
+      pageId,
+      bounded.body.image_manifest,
+      {},
+      new AbortController().signal,
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(bounded.body)) <= max_bytes);
+  } else assert.equal(bounded.body.code, "read_budget_exceeded");
+});

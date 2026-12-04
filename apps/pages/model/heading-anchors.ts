@@ -151,9 +151,19 @@ export function pageHeadingAnchors(doc: HeadingDoc | null | undefined): readonly
 /**
  * The anchors grouped by block: blockId → [anchor, …] in block order.
  */
-export function headingAnchorsByBlock(doc: HeadingDoc | null | undefined): Map<string, string[]> {
+export function headingAnchorsByBlock(
+  doc: HeadingDoc | null | undefined,
+  spansFor?: (key: string) => readonly A.Span[],
+): Map<string, string[]> {
   const byBlock: Map<string, string[]> = new Map();
-  for (const entry of pageHeadingAnchors(doc)) {
+  const name = createAnchorSlugger();
+  const entries =
+    spansFor && doc?.blocks
+      ? orderedBlockIds(doc).flatMap((blockId) =>
+          headingsInSpans(spansFor(blockId)).map((h) => ({ blockId, anchor: name(h.text) })),
+        )
+      : pageHeadingAnchors(doc);
+  for (const entry of entries) {
     let list = byBlock.get(entry.blockId);
     if (!list) {
       list = [];

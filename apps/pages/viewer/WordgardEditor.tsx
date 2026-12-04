@@ -165,7 +165,6 @@ import { markCopiedHTML } from "./copy-registry.ts";
 import { caretGlideFor, createGlideRunner, mediaMatches$ } from "./caret-glide.ts";
 import { glideSettings } from "./feature-flags.ts";
 import { passageReveal } from "./comment-reveal.ts";
-import "./wordgard.css";
 
 export type ToolbarControl = [string, string, import("lucide-react").LucideIcon];
 export type CustomStyle = import("react").CSSProperties &

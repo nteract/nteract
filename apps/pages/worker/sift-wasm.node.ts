@@ -9,3 +9,15 @@ const binary = readFileSync(fileURLToPath(import.meta.resolve("@nteract/sift/sif
 initSync({ module: new WebAssembly.Module(binary) });
 
 export { parquet_footer_length, parquet_footer_summary };
+export {
+  parquet_open,
+  parquet_close,
+  parquet_create_store,
+  parquet_file_info,
+  parquet_row_group_ranges,
+  parquet_append_row_group,
+  get_viewport,
+  free,
+  allocated_bytes,
+  set_allocation_cap,
+} from "@nteract/sift/wasm";

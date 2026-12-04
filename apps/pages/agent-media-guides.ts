@@ -121,7 +121,7 @@ ${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same 
 
 ## Upload a file
 
-To inspect an existing image, take its asset_id from read_page's image outline and pass it with the same page_id or project_id to read_page_image. The MCP result contains the image itself.
+To inspect an existing image, take its asset_id from read_page's image outline and pass it with the same page_id or project_id to read_asset. The MCP result contains the image itself.
 
 For an image upload, choose the path available in this session:
 

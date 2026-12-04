@@ -1,3 +1,5 @@
+import { readAsset } from "./asset-reads.ts";
+import { DOWNLOAD_AUTHORIZE_PATH, downloadRefusal } from "./asset-downloads.ts";
 import { configuredStarters } from "../shared/starter-pages.ts";
 import { emptyStateArt } from "./empty-state-art.ts";
 import {
@@ -6,7 +8,8 @@ import {
   injectDeploymentTheme,
 } from "./deployment-theme.ts";
 import { deploymentBrandAssetResponse, injectDeploymentBrand } from "./deployment-brand.ts";
-import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { mixedImageRead } from "./mixed-image-read.ts";
+import type { ImageManifest } from "../model/read-content.ts";
 import { isMap } from "../model/view-record.ts";
 import {
   anonymousToolList,
@@ -107,6 +110,7 @@ import {
 } from "./tool-deadline.ts";
 import { isLoopbackHost } from "./http-safety.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
+import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
 import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
@@ -223,7 +227,7 @@ const operations = new Set([
   ...INBOX_OPERATIONS,
   "create_page",
   "read_page",
-  "read_page_image",
+  "read_asset",
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
@@ -338,7 +342,7 @@ const READ_OPERATIONS = [
   "search_pages",
   "list_comment_inbox",
   "read_page",
-  "read_page_image",
+  "read_asset",
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
@@ -397,14 +401,16 @@ async function invoke(
     if (call) checkArguments(call, identity);
     if (operation.endsWith("project_access")) {
       requireSpaceIdArgument(args.space_id);
-      return env.CATALOGS.getByName(identity.principal).fetch(
+      const response = await env.CATALOGS.getByName(identity.principal).fetch(
         forwarded(request, "/internal/catalog", { operation, arguments: { ...args, read } }),
       );
+      return enrichAccessProfilePictures(env.DB, response);
     }
     const pageId = requirePageIdArgument(args.page_id);
-    return env.PAGES.getByName(pageId).fetch(
+    const response = await env.PAGES.getByName(pageId).fetch(
       forwarded(request, "/internal/access", { ...args, read }),
     );
+    return enrichAccessProfilePictures(env.DB, response);
   }
   if (!READ_OPERATIONS.includes(operation)) requireWrite(identity);
   if (call) checkArguments(call, identity);
@@ -470,11 +476,40 @@ async function invoke(
         args = await resolveProjectContent(env, { ...args, project_id: projectId }, signal);
       }
       const pageId = directPageId ?? requirePageIdArgument(args.page_id);
-      if (operation === "read_page_image") {
-        const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
-        if (!access.ok) return bufferedResponse(access, signal);
-        const image = await readPageImage(env.PAGES_ASSETS, pageId, args.asset_id, signal);
-        return json(image);
+      if (operation === "read_asset") {
+        const resolve = (arguments_: Record<string, unknown>) =>
+          untilAborted(
+            env.PAGES.getByName(pageId).fetch(
+              forwarded(request, "/internal/tool", { operation, arguments: arguments_ }),
+            ),
+            signal,
+          );
+        const admitted = await resolve(args);
+        if (!admitted.ok) return bufferedResponse(admitted, signal);
+        const resolved = responseRecord(await readResponseJson(admitted, signal));
+        const result = await readAsset(
+          env.PAGES_ASSETS,
+          pageId,
+          resolved.asset_id as string,
+          args,
+          signal,
+        );
+        if (result.delivery === "download" && !resolved.download_url) {
+          const download = await resolve({
+            page_id: pageId,
+            asset_id: resolved.asset_id,
+            representation: "download",
+          });
+          if (!download.ok) return bufferedResponse(download, signal);
+          Object.assign(resolved, await readResponseJson(download, signal));
+        }
+        return privateImageResponse(
+          json({
+            ...result,
+            ...resolved,
+            ...(projectId && { kind: "project", project_id: projectId }),
+          }),
+        );
       }
       if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {
         if (Object.keys(args).some((key) => !["page_id", "file", "source"].includes(key)))
@@ -572,26 +607,20 @@ async function invoke(
       if (
         operation === "read_page" &&
         args.include_images === true &&
-        Array.isArray(body.image_asset_ids)
+        Array.isArray(body.image_asset_ids) &&
+        body.image_asset_ids.length > 0
       ) {
         if (body.image_asset_ids.length) {
           const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
           if (!access.ok) return bufferedResponse(access, signal);
         }
-        let remaining = IMAGE_MAX_BYTES;
-        const images = [];
-        for (const assetId of body.image_asset_ids) {
-          const { size, ...image } = await readPageImage(
-            env.PAGES_ASSETS,
-            pageId,
-            assetId,
-            signal,
-            remaining,
-          );
-          remaining -= size;
-          images.push(image);
-        }
-        body.image_content = images;
+        body.image_content = await mixedImageRead(
+          env.PAGES_ASSETS,
+          pageId,
+          body.image_manifest as ImageManifest,
+          args,
+          signal,
+        );
       }
       return json(body, response.status);
     },
@@ -1349,6 +1378,36 @@ const gateway = {
         // thing: a POST of file bytes to its own Page's asset route. It never
         // reaches authenticate(), so it is never sent to the API-key verifier
         // or read as an OAuth token, and no other route accepts its scheme.
+        if (url.searchParams.has("download")) {
+          if (container !== "pages" || !assetId || !["GET", "HEAD"].includes(request.method))
+            return await withRefusalCode(
+              privateImageResponse(errorResponse(downloadRefusal(), "image-assets")),
+            );
+          const token = url.searchParams.get("download") ?? "";
+          const download = privateImageResponse(
+            await handleImageAssets(request, env, {
+              pageId: id,
+              assetId,
+              identify: () => undefined,
+              authorize: () =>
+                env.PAGES.getByName(id).fetch(
+                  new Request("https://pages.internal" + DOWNLOAD_AUTHORIZE_PATH, {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      "x-pages-download": token,
+                      "x-pages-download-asset": assetId,
+                    },
+                    body: JSON.stringify({ page_id: id, asset_id: assetId }),
+                  }),
+                ),
+            }),
+          );
+          if (download.ok)
+            download.headers.set("Content-Disposition", `attachment; filename="${assetId}"`);
+          download.headers.set("Referrer-Policy", "no-referrer");
+          return await withRefusalCode(download);
+        }
         const capability = uploadCapabilityToken(request);
         if (capability !== undefined) {
           if (container !== "pages" || assetId !== undefined || request.method !== "POST")
@@ -1425,7 +1484,11 @@ const gateway = {
           !principals.every((id): id is string => typeof id === "string")
         )
           throw new HttpError(502, "Invalid author list from the Page host");
-        const pictures = await authsuProfilePictures(env, principals);
+        const pictures = env.PAGES_AUTHSU_URL
+          ? await authsuProfilePictures(env, principals)
+          : env.PAGES_KILO_APP_URL
+            ? await lookupProfilePictures(env.DB, principals)
+            : new Map<string, string>();
         return json({ pictures: Object.fromEntries(pictures) });
       }
       const cardImageRoute = url.pathname.match(
@@ -1498,7 +1561,8 @@ const gateway = {
             "origin",
             new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin,
           );
-        return env.PAGES.getByName(pageId).fetch(internal);
+        const response = await env.PAGES.getByName(pageId).fetch(internal);
+        return enrichAccessProfilePictures(env.DB, response);
       }
       if (ADMISSION_ROUTES.includes(url.pathname)) {
         let identity;

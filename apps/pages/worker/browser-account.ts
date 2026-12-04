@@ -1,4 +1,5 @@
 import { readServerAccountEmail } from "@nteract/session";
+import { identityProvider } from "../identity-provider.ts";
 import { authsuIssuer } from "./authsu-config.ts";
 import { recordOidcEvent } from "./auth-events.ts";
 import { rememberedServerAppSession } from "./session-memo.ts";
@@ -26,11 +27,13 @@ export function browserSessionOptions(env: PagesEnv): {
   onAuthEvent: typeof recordOidcEvent;
   retainAccountEmail: boolean;
   pictureOrigin: string | null;
+  allowHttpsPicture: boolean;
 } {
   return {
     onAuthEvent: recordOidcEvent,
     retainAccountEmail: true,
     pictureOrigin: authsuIssuer(env) as string | null,
+    allowHttpsPicture: identityProvider(env).id === "kilo",
   };
 }
 

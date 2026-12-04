@@ -33,6 +33,7 @@ export type PageSharingMember = {
   role: string;
   displayName?: string | null;
   email?: string | null;
+  imageUrl?: string | null;
 };
 export type PageSharingInvite = {
   id: string;
@@ -41,7 +42,7 @@ export type PageSharingInvite = {
 };
 export type PageSharingAccessValue = {
   access?: { canManageAccess?: boolean; revision?: number; [key: string]: unknown };
-  owner?: { principal?: string; displayName?: string | null };
+  owner?: { principal?: string; displayName?: string | null; imageUrl?: string | null };
   members?: readonly PageSharingMember[];
   invites?: readonly PageSharingInvite[];
   memberSearch?: boolean;
@@ -137,6 +138,7 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
       row({
         id: "owner",
         kind: "acl",
+        imageUrl: value.owner.imageUrl ?? null,
         label: value.owner.displayName || "Owner",
         badge: "Owner",
         removable: false,
@@ -147,6 +149,7 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
       row({
         id: member.principal,
         kind: "acl",
+        imageUrl: member.imageUrl ?? null,
         principal: member.principal,
         ...directMemberLabel(member.principal, member, { duplicateNames }),
         badge: roleLabel(member.role),

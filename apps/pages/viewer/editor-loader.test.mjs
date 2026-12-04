@@ -14,17 +14,18 @@ test("the editor-load table runs through the pure machine", async () => {
   const machine = defineMachine({
     name: "editor-load",
     states: ["idle", "loading", "ready", "failed"],
-    events: ["start", "loaded", "failed"],
+    events: ["start", "loaded", "failed", "stylesFailed"],
     unreachable: [
       ["idle", "loaded", "The import runs only after start"],
       ["idle", "failed", "The import runs only after start"],
+      ["idle", "stylesFailed", "A Page open starts the editor before its styles"],
     ],
     transition: editorLoadMachine.step,
   });
   assert.deepEqual(await runTable(machine, loadTable(TABLE)), {
-    rows: 10,
-    pairs: 10,
-    unreachable: 2,
+    rows: 13,
+    pairs: 13,
+    unreachable: 3,
     cases: 0,
   });
 });
@@ -79,6 +80,52 @@ test("waiting for the editor starts an import nothing started yet", async () => 
   loader.start();
   assert.equal(await loader.readyWhile(() => true), module);
   assert.equal(loads, 1);
+});
+
+test("Home can warm the editor without styles, and a canceled open never installs it", async () => {
+  const styles = deferred();
+  let loads = 0;
+  let current = true;
+  const loader = new EditorLoader({
+    load: async () => ({}),
+    loadStyles: () => (loads++, styles.promise),
+  });
+  loader.start();
+  await loader.ready();
+  assert.equal(loads, 0);
+  const opening = loader.readyWhile(() => current);
+  assert.equal(loads, 1);
+  current = false;
+  styles.resolve();
+  assert.equal(await opening, null);
+});
+
+test("a stylesheet failure survives a late editor import and offers one build check", async () => {
+  const pending = deferred();
+  let styles = 0;
+  let checks = 0;
+  const loader = new EditorLoader({
+    load: () => pending.promise,
+    loadStyles: async () => {
+      styles++;
+      throw new Error("offline");
+    },
+    checkBuild: () => checks++,
+  });
+  await assert.rejects(
+    loader.readyWhile(() => true),
+    { code: "EDITOR_UNAVAILABLE" },
+  );
+  pending.resolve({});
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(
+    loader.readyWhile(() => true),
+    { code: "EDITOR_UNAVAILABLE" },
+  );
+  assert.equal(styles, 1);
+  assert.equal(checks, 1);
+  assert.equal(loader.store.snapshot().name, "failed");
+  assert.equal(loader.module, null);
 });
 
 for (const [label, load] of [

@@ -18,6 +18,7 @@ export interface SharingAccessRow {
   id: string;
   kind: "acl" | "invite" | "access_request";
   icon?: "person" | "public" | "runtime";
+  imageUrl?: string | null;
   label: string;
   /** Identifies the account when several rows have the same visible name. */
   actionLabel?: string;
@@ -579,7 +580,62 @@ function SharingStateLabel({
   );
 }
 
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const v6 = host.slice(1, -1);
+    return (
+      v6 === "::1" ||
+      v6 === "::" ||
+      v6.startsWith("::ffff:") ||
+      /^fe[89ab][0-9a-f]:/.test(v6) ||
+      /^f[cd][0-9a-f]{2}:/.test(v6)
+    );
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  return false;
+}
+
+function validSharingImageUrl(value: string | null | undefined): string | null {
+  if (typeof value !== "string" || !value || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !isPrivateOrLoopbackHost(url.hostname) &&
+      url.href.length <= 2048
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function SharingRowIcon({ row }: { row: SharingAccessRow }) {
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   if (row.kind === "invite") {
     return <Mail className="text-muted-foreground" />;
   }
@@ -591,6 +647,24 @@ function SharingRowIcon({ row }: { row: SharingAccessRow }) {
   }
   if (row.icon === "public") {
     return <Globe2 className="text-emerald-700 dark:text-emerald-300" />;
+  }
+  const imageUrl = validSharingImageUrl(row.imageUrl);
+  if (imageUrl && brokenUrl !== imageUrl) {
+    return (
+      <img
+        data-sharing-avatar=""
+        src={imageUrl}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
+        width={16}
+        height={16}
+        className="size-4 shrink-0 rounded-full object-cover"
+        onError={() => setBrokenUrl(imageUrl)}
+      />
+    );
   }
   return <UserRound className="text-muted-foreground" />;
 }
