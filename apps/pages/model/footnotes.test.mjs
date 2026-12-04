@@ -100,3 +100,10 @@ test("changing only a note body appears in the agent change feed", async () => {
     { scope: "footnote", change: "updated", note_id: id, markdown: "Revised." },
   ]);
 });
+
+test("decoded line breaks cannot split a footnote on Markdown export", () => {
+  assert.throws(
+    () => edit(page(), [{ op: "insert_markdown", markdown: "Time.[^a]\n\n[^a]: one&#10;two" }]),
+    /one line/,
+  );
+});

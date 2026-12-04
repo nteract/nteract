@@ -17,7 +17,10 @@ export function setFootnote(doc: PageDoc, id: unknown, markdown: unknown) {
       "A footnote needs 1–8192 characters of inline Markdown",
       "markdown",
     );
-  const spans: A.Span[] = parseInlineMarkdown(markdown).map(({ text, marks }) => ({
+  const runs = parseInlineMarkdown(markdown);
+  if (runs.some(({ text }) => /[\r\n]/.test(text)))
+    throw refused("field_invalid", "Footnotes must fit on one line", "markdown");
+  const spans: A.Span[] = runs.map(({ text, marks }) => ({
     type: "text",
     value: text,
     marks,
