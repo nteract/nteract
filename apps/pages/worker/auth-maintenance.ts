@@ -19,6 +19,7 @@ import {
   OAUTH_EXPIRY_TABLES,
   OAUTH_REVOKED_TABLES,
 } from "./oauth-store.ts";
+import { deleteExpiredProfilePictures } from "./profile-pictures.ts";
 import { deleteExpiredProjectInvitations } from "./project-invitations.ts";
 import { defineMachine } from "../shared/machine.ts";
 
@@ -149,6 +150,10 @@ export const AUTH_SWEEP_PHASES: readonly AuthSweepPhase[] = Object.freeze([
   {
     name: "pages_project_invitations",
     run: (env, { now, limit }) => deleteExpiredProjectInvitations(env, { now, limit }),
+  },
+  {
+    name: "pages_profile_pictures",
+    run: (env, { now, limit }) => deleteExpiredProfilePictures(env, { now, limit }),
   },
 ]);
 

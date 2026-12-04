@@ -107,6 +107,7 @@ import {
 } from "./tool-deadline.ts";
 import { isLoopbackHost } from "./http-safety.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
+import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
 import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
@@ -397,14 +398,16 @@ async function invoke(
     if (call) checkArguments(call, identity);
     if (operation.endsWith("project_access")) {
       requireSpaceIdArgument(args.space_id);
-      return env.CATALOGS.getByName(identity.principal).fetch(
+      const response = await env.CATALOGS.getByName(identity.principal).fetch(
         forwarded(request, "/internal/catalog", { operation, arguments: { ...args, read } }),
       );
+      return enrichAccessProfilePictures(env.DB, response);
     }
     const pageId = requirePageIdArgument(args.page_id);
-    return env.PAGES.getByName(pageId).fetch(
+    const response = await env.PAGES.getByName(pageId).fetch(
       forwarded(request, "/internal/access", { ...args, read }),
     );
+    return enrichAccessProfilePictures(env.DB, response);
   }
   if (!READ_OPERATIONS.includes(operation)) requireWrite(identity);
   if (call) checkArguments(call, identity);
@@ -1425,7 +1428,11 @@ const gateway = {
           !principals.every((id): id is string => typeof id === "string")
         )
           throw new HttpError(502, "Invalid author list from the Page host");
-        const pictures = await authsuProfilePictures(env, principals);
+        const pictures = env.PAGES_AUTHSU_URL
+          ? await authsuProfilePictures(env, principals)
+          : env.PAGES_KILO_APP_URL
+            ? await lookupProfilePictures(env.DB, principals)
+            : new Map<string, string>();
         return json({ pictures: Object.fromEntries(pictures) });
       }
       const cardImageRoute = url.pathname.match(
@@ -1498,7 +1505,8 @@ const gateway = {
             "origin",
             new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin,
           );
-        return env.PAGES.getByName(pageId).fetch(internal);
+        const response = await env.PAGES.getByName(pageId).fetch(internal);
+        return enrichAccessProfilePictures(env.DB, response);
       }
       if (ADMISSION_ROUTES.includes(url.pathname)) {
         let identity;

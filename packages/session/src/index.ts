@@ -64,6 +64,7 @@ export {
   createServerAppSession,
   readCloudAppSession,
   readServerAccountEmail,
+  httpsProfilePicture,
   issuerProfilePicture,
   type AppSessionEnvironment,
   type CloudAppSession,

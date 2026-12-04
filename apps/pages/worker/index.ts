@@ -8014,7 +8014,7 @@ export class Page {
           throw new HttpError(400, "Invalid principals");
         const wanted = new Set(principals);
         const authors = [];
-        if (wanted.size && this.env.PAGES_AUTHSU_URL) {
+        if (wanted.size && (this.env.PAGES_AUTHSU_URL || this.env.PAGES_KILO_APP_URL)) {
           await this.loadComments();
           // The caller can name any account. Only visible human messages in
           // this Page's persisted discussion admit a picture lookup.

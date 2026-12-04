@@ -591,3 +591,31 @@ test("Project sharing hides account IDs for unique named members and keeps them 
     `Remove Account ${bareId}`,
   );
 });
+
+test("Project sharing rows render profile pictures and fall back to the person icon on error or when absent", async (t) => {
+  const ownerUrl = "https://avatars.example/owner.png";
+  const memberUrl = "https://avatars.example/jesse.png";
+  await ownerPanel(t, async () => ({
+    revision: 2,
+    owner: { principal: "user:kilo:owner", imageUrl: ownerUrl },
+    members: {
+      "user:kilo:jesse": { role: "editor", displayName: "Jesse Doe", imageUrl: memberUrl },
+      "user:kilo:nophoto": { role: "viewer", displayName: "No Photo" },
+    },
+    invites: [],
+  }));
+  const rows = [...document.querySelectorAll("[data-sharing-row]")];
+  assert.equal(rows.length, 3);
+  const ownerImg = rows[0].querySelector("img[data-sharing-avatar]");
+  const memberImg = rows[1].querySelector("img[data-sharing-avatar]");
+  assert.equal(ownerImg?.getAttribute("src"), ownerUrl);
+  assert.equal(ownerImg?.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(memberImg?.getAttribute("src"), memberUrl);
+  assert.equal(rows[2].querySelector("img[data-sharing-avatar]"), null);
+  assert.ok(rows[2].querySelector("svg"), "absent imageUrl renders the fallback icon");
+
+  const reactProps = Object.entries(memberImg).find(([key]) => key.startsWith("__reactProps$"))[1];
+  await act(async () => reactProps.onError());
+  assert.equal(rows[1].querySelector("img[data-sharing-avatar]"), null);
+  assert.ok(rows[1].querySelector("svg"), "errored avatar falls back to the person icon");
+});

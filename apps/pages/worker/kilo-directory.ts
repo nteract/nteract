@@ -46,6 +46,7 @@ import {
   knownCapabilities,
   retryAfterMs,
 } from "./organization-directory.ts";
+import { validProfilePictureUrl } from "./profile-pictures.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type KiloFetcher = import("./kilo-exchange.ts").KiloFetcher;
@@ -63,7 +64,6 @@ export const MAX_MEMBERS = 10;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_ID_LENGTH = 255;
 const MAX_NAME_LENGTH = 200;
-const MAX_IMAGE_URL_LENGTH = 2048;
 
 /**
  * Kilo's refusals, by status and `error`, as the directory's. `invalid_client`
@@ -94,16 +94,6 @@ async function readJson(response: Response): Promise<Record<string, unknown> | n
   }
 }
 
-function imageUrl(value: unknown): string | null {
-  if (typeof value !== "string" || !value || value.length > MAX_IMAGE_URL_LENGTH) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Kilo's `members`, as `[{ id, name, imageUrl }]` in Kilo's order and at
  * most `MAX_MEMBERS`. An entry Pages can't show, or one that could show an
@@ -128,7 +118,7 @@ export function kiloMembers(value: unknown): DirectoryMember[] {
       continue;
     const name = typeof record?.name === "string" ? record.name.trim() : "";
     if (!name || name.length > MAX_NAME_LENGTH || /[@＠]/u.test(name)) continue;
-    members.set(id, { id, name, imageUrl: imageUrl(record?.image_url) });
+    members.set(id, { id, name, imageUrl: validProfilePictureUrl(record?.image_url) });
   }
   return [...members.values()];
 }
