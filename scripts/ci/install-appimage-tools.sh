@@ -28,14 +28,14 @@ case "$(uname -s)-$(uname -m)" in
     arch=x86_64
     apprun_sha256=f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
     linuxdeploy_sha256=36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
-    plugin_sha256=49d6a17160675a6bd1781699aae6bdf7692d98552e02a3671d2183d10547842e
+    plugin_sha256=31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098
     runtime_sha256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
     ;;
   Linux-aarch64)
     arch=aarch64
     apprun_sha256=072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578
     linuxdeploy_sha256=556ab80baa98e600aa80f0dcedfb70bca0e1ce7e9f147fb345be3fcc3e91b2b1
-    plugin_sha256=518f4b49a561c157b23fd1ba4e857b8fa2271a038ac711bdedab6f018acbe7e5
+    plugin_sha256=158b3310cc30fbebd934accc0d14a4975125882ad45a52623b7d8bccb0be7d7d
     runtime_sha256=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900
     ;;
   *)
