@@ -137,8 +137,15 @@ export function installMathRules(md: MarkdownIt) {
     "pages_display_math",
     (state: BlockState, start: number, end: number, silent: boolean) => {
       if (state.env.commentBody && !state.env.scanEquations) return false;
+      const startPos = state.bMarks[start] + state.tShift[start];
+      if (
+        state.sCount[start] - state.blkIndent >= 4 ||
+        startPos + 1 >= state.eMarks[start] ||
+        state.src.charCodeAt(startPos) !== 0x24 ||
+        state.src.charCodeAt(startPos + 1) !== 0x24
+      )
+        return false;
       const first = blockLine(state, start).trimEnd();
-      if (!first.startsWith("$$") || state.sCount[start] - state.blkIndent >= 4) return false;
       let last = start;
       let tex = first.slice(2);
       if (tex.endsWith("$$")) {
@@ -154,7 +161,7 @@ export function installMathRules(md: MarkdownIt) {
           if (state.sCount[last] < state.blkIndent || CODE_FENCE_OPEN.test(inner)) return false;
           if (inner === "$$") break;
         }
-        if (last === end) return false;
+        if (last === end || last === start + 1) return false;
         tex = state.getLines(start + 1, last, state.blkIndent, false);
       }
       if (!tex.trim()) return false;
@@ -178,6 +185,10 @@ export function installMathRules(md: MarkdownIt) {
     "pages_jupyter_display_math",
     (state: BlockState, start: number, end: number, silent: boolean) => {
       if (state.env.commentBody || state.sCount[start] - state.blkIndent >= 4) return false;
+      const startPos = state.bMarks[start] + state.tShift[start];
+      if (startPos >= state.eMarks[start]) return false;
+      const firstCode = state.src.charCodeAt(startPos);
+      if (firstCode !== 0x5c && firstCode > 0x20 && firstCode < 0x80) return false;
       const firstTrimmed = blockLine(state, start).trim();
       const envMatch = BARE_TEX_OPEN.exec(firstTrimmed);
       const isBracket = !envMatch && firstTrimmed === "\\[";
