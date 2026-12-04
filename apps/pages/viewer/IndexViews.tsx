@@ -2,13 +2,16 @@
 // Both screens render from the shell chunk; nothing here imports the editor.
 // Each runs one Listing (listing.ts); its rows and request state live in
 // that store, and React keeps only local UI state.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Boxes, Plus } from "lucide-react";
 import { isPlainNavigation } from "../shared/routes.ts";
 import { Listing, listingView, projectRow, projectsRequest } from "./listing.ts";
 import { useStore } from "./store.ts";
 import { timeCell } from "./relative-time.ts";
-import { ProjectCreator } from "./ProjectCreator.tsx";
+
+const LazyProjectCreator = lazy(() =>
+  import("./AccountDialogs.tsx").then((module) => ({ default: module.ProjectCreator })),
+);
 
 export type IndexKind = "pages" | "projects";
 export type LibraryRequest = import("../shared/routes.ts").LibraryRequest;
@@ -221,7 +224,13 @@ export function ProjectsIndex({
       )}
       <ListingFooter view={view} listing={listing} label="Projects" onRetry={onRetry} />
       {creating && (
-        <ProjectCreator tool={tool} onClose={() => setCreating(false)} onCreated={onCreated} />
+        <Suspense fallback={null}>
+          <LazyProjectCreator
+            tool={tool}
+            onClose={() => setCreating(false)}
+            onCreated={onCreated}
+          />
+        </Suspense>
       )}
     </main>
   );
