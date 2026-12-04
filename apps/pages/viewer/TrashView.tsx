@@ -2,6 +2,7 @@ import { EmptyStateArt } from "./EmptyStateArt.tsx";
 import { exceptionMessage } from "./error-message.ts";
 import { useEffect, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.ts";
 import { ContainerDialog } from "./ContainerDialog.tsx";
 import { LIBRARY_TABS } from "./Library.tsx";
@@ -197,14 +198,15 @@ export function TrashView({
             />
             {onCreate && (
               <div className="library-actions">
-                <button
-                  className="primary library-create-button"
+                <Button
+                  type="button"
+                  className="library-create-button"
                   onClick={onCreate}
                   disabled={creating}
                 >
                   <Plus size={18} aria-hidden="true" />
                   <span className="library-create-label">New Page</span>
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -234,9 +236,9 @@ export function TrashView({
           <h1 ref={headingRef} tabIndex={-1}>
             Trash
           </h1>
-          <button className="subtle-button" onClick={onBack}>
+          <Button type="button" variant="outline" size="sm" onClick={onBack}>
             Back to pages
-          </button>
+          </Button>
         </div>
       )}
       {pages?.length !== 0 && (
@@ -274,20 +276,25 @@ export function TrashView({
               <span className="page-card-title">{page.title || "Untitled"}</span>
               <span className="page-card-meta">Trashed {trashedDate(page.trashed_at ?? "")}</span>
             </a>
-            <button
-              className="subtle-button"
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
               disabled={busy === page.page_id}
               onClick={() => restore(page)}
             >
               <RotateCcw size={16} aria-hidden="true" /> Restore
-            </button>
-            <button
-              className="subtle-button danger"
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
               disabled={busy === page.page_id}
               onClick={(event) => review(page, event.currentTarget)}
             >
               <Trash2 size={16} aria-hidden="true" /> Delete permanently
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -324,23 +331,23 @@ export function TrashView({
               </p>
             )}
             <div className="container-actions">
-              <button
+              <Button
                 type="button"
-                className="subtle-button"
+                variant="outline"
                 disabled={busy === preview.page_id}
                 onClick={closePreview}
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="primary danger-action"
+                variant="destructive"
                 disabled={stalePreview || busy === preview.page_id}
                 onClick={purge}
               >
                 <Trash2 size={16} aria-hidden="true" />{" "}
                 {busy === preview.page_id ? "Deleting…" : "Delete permanently"}
-              </button>
+              </Button>
             </div>
           </div>
         </ContainerDialog>

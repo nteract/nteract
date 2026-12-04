@@ -2,6 +2,9 @@ import * as dialogMachine from "./container-dialog-machine.ts";
 import { exceptionMessage } from "./error-message.ts";
 // New Project: a title and an optional description, then create_project.
 // On success the caller opens the new Project.
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
 import { formReady, initialCreate } from "./container-dialog-machine.ts";
 import { createProject } from "./container-actions.ts";
@@ -51,7 +54,8 @@ export function ProjectCreator({ tool, onClose, onCreated }: ProjectCreatorProps
       >
         <label className="container-field">
           <span>Title</span>
-          <input
+          <Input
+            className="text-base sm:text-sm"
             value={state.form.title}
             maxLength={200}
             required
@@ -63,7 +67,8 @@ export function ProjectCreator({ tool, onClose, onCreated }: ProjectCreatorProps
           <span>
             Description <span className="muted">(optional)</span>
           </span>
-          <textarea
+          <Textarea
+            className="text-base sm:text-sm"
             rows={3}
             maxLength={2000}
             value={state.form.description}
@@ -79,21 +84,17 @@ export function ProjectCreator({ tool, onClose, onCreated }: ProjectCreatorProps
           </p>
         )}
         <div className="container-actions">
-          <button
+          <Button
             type="button"
-            className="subtle-button"
+            variant="outline"
             disabled={submitting}
             onClick={() => dispatch({ type: "close" })}
           >
             Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={submitting || !formReady("create", state.form)}
-          >
+          </Button>
+          <Button type="submit" disabled={submitting || !formReady("create", state.form)}>
             {submitting ? "Creating…" : "Create Project"}
-          </button>
+          </Button>
         </div>
       </form>
     </ContainerDialog>

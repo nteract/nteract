@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { PAGE_FORMAT_UNSUPPORTED } from "./format-gate.ts";
 import {
   UNOPENED_INITIAL,
@@ -87,24 +88,24 @@ export function UnopenedPage({
         )}
         <div className="notice-actions">
           {action === "trash" && (
-            <button
+            <Button
               type="button"
-              className="primary danger-action"
+              variant="destructive"
               disabled={state.name === "trashing"}
               onClick={() => dispatch({ type: "trash", nonce: crypto.randomUUID() })}
             >
               <Trash2 size={15} aria-hidden="true" />{" "}
               {state.name === "trashing" ? "Moving to Trash…" : "Move to Trash"}
-            </button>
+            </Button>
           )}
           {action === "trashView" && (
-            <button type="button" className="subtle-button" onClick={onOpenTrash}>
+            <Button type="button" variant="outline" onClick={onOpenTrash}>
               <Trash2 size={15} aria-hidden="true" /> Open Trash
-            </button>
+            </Button>
           )}
-          <button type="button" className="subtle-button" onClick={onHome}>
+          <Button type="button" variant="outline" onClick={onHome}>
             Back to your Pages
-          </button>
+          </Button>
         </div>
       </div>
     </main>

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from "react";
+import { Button } from "@/components/ui/button";
 import { NO_ACCESS_HEADING, noAccessMessage } from "./no-access.ts";
 
 export type NoAccessProps = {
@@ -25,9 +26,11 @@ export function NoAccess({ kind, accountName, onHome }: NoAccessProps) {
         </h1>
         <p id={message}>{noAccessMessage(kind, accountName)}</p>
         <div className="notice-actions">
-          <a className="primary" href="/" onClick={onHome}>
-            Go to your Pages
-          </a>
+          <Button asChild>
+            <a href="/" onClick={onHome}>
+              Go to your Pages
+            </a>
+          </Button>
         </div>
       </div>
     </main>

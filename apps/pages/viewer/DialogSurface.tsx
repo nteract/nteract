@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -76,9 +77,11 @@ export default function DialogSurface({
           <DialogTitle className="m-0 text-base font-semibold leading-snug tracking-tight">
             {title}
           </DialogTitle>
-          <button
+          <Button
             type="button"
-            className="icon-button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
             aria-label={`Close ${title}`}
             disabled={busy}
             onClick={() => {
@@ -86,7 +89,7 @@ export default function DialogSurface({
             }}
           >
             <X size={18} aria-hidden="true" />
-          </button>
+          </Button>
         </DialogHeader>
         {description && (
           <DialogDescription className="dialog-lead m-0 px-5 pt-1 pb-0">

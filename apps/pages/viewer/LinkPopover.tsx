@@ -2,6 +2,8 @@ import { exceptionMessage } from "./error-message.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownRight, ExternalLink, Pencil, Unlink, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { linkDestination } from "./link-destination.ts";
 import { inAppLink } from "./heading-links.ts";
 import { linkMenuOpened } from "./link-menu.ts";
@@ -121,9 +123,16 @@ export function LinkPopover({
     >
       <div className="link-popover-header">
         <span title={target.attrs.href}>{target.attrs.href}</span>
-        <button type="button" aria-label="Close link menu" onClick={() => onClose(true)}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label="Close link menu"
+          onClick={() => onClose(true)}
+        >
           <X size={16} aria-hidden="true" />
-        </button>
+        </Button>
       </div>
       {editing && editable ? (
         <form
@@ -134,7 +143,7 @@ export function LinkPopover({
         >
           <label>
             Link address
-            <input
+            <Input
               type="text"
               value={href}
               onChange={(event) => {
@@ -153,10 +162,12 @@ export function LinkPopover({
             </p>
           )}
           <div className="link-popover-actions">
-            <button type="submit">Save link</button>
-            <button type="button" onClick={() => onClose(true)}>
+            <Button type="submit" size="sm">
+              Save link
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => onClose(true)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       ) : (
