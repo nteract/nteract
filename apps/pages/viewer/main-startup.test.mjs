@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
+import { SERVER_UNREACHABLE, SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { safeReturnTo } from "../worker/http-safety.ts";
@@ -196,7 +196,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
     banners: () =>
       [
         ...document.querySelectorAll(
-          '.error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
+          '.app-error[role=alert], .error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
         ),
       ].map((node) => node.textContent),
   };
@@ -1057,6 +1057,34 @@ const editorSurface = {
       ),
     ),
 };
+
+test("a lasting outage shows a sticky warning and hides the saved indicator until recovery", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  const session = fakeSession(ROADMAP, "one", "Outage fixture");
+  session.problem = SERVER_UNREACHABLE;
+  globalThis.__openPage = async () => session;
+  globalThis.__editor = {
+    ...editorSurface,
+    SaveStatus: ({ statusKey }) =>
+      createElement("span", { className: "fixture-status" }, statusKey),
+  };
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  await settle();
+  const strip = '.status-stack > [data-variant="strip"][data-tone="warning"][role="alert"]';
+  assert.equal(document.querySelector(strip)?.textContent, SERVER_UNREACHABLE);
+  assert.equal(document.querySelector(".fixture-status"), null);
+  await act(() => {
+    session.problem = "";
+    session.rename("Recovered");
+  });
+  assert.equal(document.querySelector(strip), null);
+  assert.equal(document.querySelector(".fixture-status")?.textContent, "saved");
+});
 
 test("comment close returns focus only while the closing interaction still owns it", async (t) => {
   t.after(() => {

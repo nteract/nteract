@@ -49,7 +49,7 @@ const recordBanners = () => {
   const seen = new WeakSet();
   new MutationObserver(() => {
     for (const alert of document.querySelectorAll(
-      '.error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
+      '.error[role=alert], .app-error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
     )) {
       if (seen.has(alert)) continue;
       seen.add(alert);

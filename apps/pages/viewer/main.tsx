@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Notice } from "@/components/ui/notice";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -34,6 +35,7 @@ import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
 import { observeSignedOut, request, tool } from "./request.ts";
 import {
+  SERVER_UNREACHABLE,
   failureMessage,
   screenBanners,
   sessionAnswerNotice,
@@ -2388,11 +2390,13 @@ function App() {
           {hasDocument(session) && page && editorModule && (
             <div className="document-meta">
               <div className="document-status">
-                <editorModule.SaveStatus
-                  status={session.status}
-                  statusKey={session.statusKey}
-                  compact={phoneHeader}
-                />
+                {(session.statusKey !== "saved" || !banners.includes(SERVER_UNREACHABLE)) && (
+                  <editorModule.SaveStatus
+                    status={session.status}
+                    statusKey={session.statusKey}
+                    compact={phoneHeader}
+                  />
+                )}
                 {session.statusRetry && (
                   <button
                     className="subtle-button"
@@ -2523,12 +2527,17 @@ function App() {
             onSchemaReload={() => reloadGate.reload({ acceptCheckpoints: true })}
           />
         )}
+        {banners.map((message) => (
+          <Notice
+            key={message}
+            variant="strip"
+            tone={message === SERVER_UNREACHABLE ? "warning" : "error"}
+            className="app-error"
+          >
+            {message}
+          </Notice>
+        ))}
       </div>
-      {banners.map((message) => (
-        <p key={message} role="alert" className="error app-error">
-          {message}
-        </p>
-      ))}
       {notice && (
         <p className="app-notice" role="status">
           {notice}

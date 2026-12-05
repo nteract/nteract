@@ -76,7 +76,7 @@ const recordBanners = () => {
   window.__pagesBanners = [];
   const seen = new WeakSet();
   const scan = () => {
-    for (const banner of document.querySelectorAll(".error[role=alert]")) {
+    for (const banner of document.querySelectorAll(".error[role=alert], .app-error[role=alert]")) {
       if (seen.has(banner)) continue;
       seen.add(banner);
       window.__pagesBanners.push(banner.textContent);
