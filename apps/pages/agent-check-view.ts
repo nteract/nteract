@@ -12,12 +12,13 @@ export const CHECK_VIEW_PATH = "/llms/check-view.mjs";
  * interpolated from this build so the runner stays aligned with the host.
  */
 declare const __PAGES_LUCIDE_EXPORTS__: string;
-const lucideExports =
+const lucideExports = (
   typeof __PAGES_LUCIDE_EXPORTS__ === "string"
-    ? __PAGES_LUCIDE_EXPORTS__
+    ? __PAGES_LUCIDE_EXPORTS__.split(" ")
     : Object.keys(lucide)
-        .filter((name) => name !== "default" && /^[a-zA-Z_$][\w$]*$/.test(name))
-        .join(" ");
+)
+  .filter((name) => name !== "default" && /^[a-zA-Z_$][\w$]*$/.test(name))
+  .join(" ");
 
 const LOADER_HOOK_SOURCE = `
 let cfg = { libraries: [], imports: {}, files: [], userUrls: [], allowNetwork: false };
@@ -401,8 +402,15 @@ function stubModule(specifier) {
     "semiotic/ordinal": "AnnotationLabel BarChart BoxPlot DEFAULT_HIT_RADIUS DonutChart DotPlot FunnelChart GaugeChart GroupedBarChart Histogram LikertChart MultiLineTooltip OrdinalCustomChart PieChart RadarChart RidgelinePlot StackedBarChart StreamOrdinalFrame SwarmPlot SwimlaneChart Tooltip TooltipRoot ViolinPlot composeStyleRules createHatchPattern dataStateLegend estimateLabelWidth glyphExtent glyphPlacement hasOwnTooltipChrome hasTooltipContent hatchFillId hatchPatternDef hitTargetPoint hitTargetRect isHatchFill makeNodeRuleContext makeRuleValueResolver makeStyleRuleStyleFn makeXYRuleContext markTooltipChrome matchesThreshold preloadFillPatterns resolveResponsiveRules resolveStyleRules resolveSvgFill responsiveRuleMatches ruleMatches useCustomLayoutSelection".split(" "),
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
-  for (const name of namedByLib[specifier] || [])
-    lines.push("export const " + name + " = p." + name + ";");
+  for (const name of namedByLib[specifier] || []) {
+    let value = "p." + name;
+    if (specifier.startsWith("@/components/ui/")) {
+      value = /^[A-Z]/.test(name) ? "({ children }) => children ?? null" : "() => ''";
+    } else if (specifier === "lucide-react" && /^[A-Z]/.test(name)) {
+      value = "() => null";
+    }
+    lines.push("export const " + name + " = " + value + ";");
+  }
   return lines.join("\\n");
 }
 

@@ -3,7 +3,12 @@
 @import "../viewer/tailwind.css";
 
 @layer components {
-  :where(button.inline-flex, button[role="checkbox"].grid) {
+  :where(
+    button[data-slot="button"],
+    button[role="checkbox"],
+    button[role="switch"],
+    button[role="tab"]
+  ) {
     justify-content: normal;
     gap: 0;
     min-height: 0;
@@ -12,7 +17,12 @@
     background: transparent;
     color: inherit;
   }
-  :where(button.inline-flex:hover, button[role="checkbox"].grid:hover) {
+  :where(
+    button[data-slot="button"]:hover,
+    button[role="checkbox"]:hover,
+    button[role="switch"]:hover,
+    button[role="tab"]:hover
+  ) {
     filter: none;
   }
   :where(.border) {

@@ -9,7 +9,7 @@ const IMPORT_SPECIFIER =
 const STRING_LITERAL =
   /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`/g;
 const CLASS_SITE = /\b(?:[A-Za-z]*[cC]lassName\s*[=:]\s*|(?:cn|cva)\s*\()/g;
-const TOKEN_SEPARATOR = /[\s"'`{};<>]+/;
+const TOKEN_SEPARATOR = /[\s"'`{};]+/;
 const EDGE_COMMA = /^,+|,+$/g;
 const VIEWER_SOURCE_FILE = /\.[jt]sx?$/;
 const TEST_FILE = /\.test\./;

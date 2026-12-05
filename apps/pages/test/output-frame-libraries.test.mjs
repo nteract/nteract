@@ -123,6 +123,8 @@ for (const [name, libraries, at, message] of [
   ],
   ["a relative URL", { d3: `/catalog/${revision}/d3.js` }, origin, /absolute URL/],
   ["a value that is not a string", { d3: 7 }, origin, /absolute URL/],
+  ["an empty alias", { "@/": url("d3.js") }, origin, /bare specifier/],
+  ["a parent alias", { "@/..": url("d3.js") }, origin, /bare specifier/],
   ["a relative name", { "./d3": url("d3.js") }, origin, /bare specifier/],
   ["a prototype key", { constructor: url("d3.js") }, origin, /bare specifier/],
   ["an array", [url("d3.js")], origin, /object of names/],
