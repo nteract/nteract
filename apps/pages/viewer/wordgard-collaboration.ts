@@ -3,6 +3,7 @@ import { nativeBlock } from "./wordgard-binding.ts";
 import { Decoration } from "wordgard/editor";
 import { rangeHighlights } from "./range-highlights.ts";
 import { selectedEmbedLabel, selectionContext } from "../model/comments.ts";
+import { isBlankBlock } from "../model/richtext-format.ts";
 import { resolvePeerSelection } from "../model/presence.ts";
 import {
   activityIdentity,
@@ -296,6 +297,11 @@ export function createWordgardCollaboration({
   const beats: Map<string, number> = new Map();
 
   let illumination: IlluminationMark[] = [];
+  const hasBlockContent = (doc: Parameters<typeof nativeBlock>[0]) => {
+    const block = nativeBlock(doc, id);
+    return Boolean(block && !isBlankBlock(block as unknown as A.Doc<{ richText: string }>));
+  };
+  let hadContent = hasBlockContent(replica.doc);
   const activeId = () => {
     const target = getTarget();
     return typeof target === "string" ? target : (target?.id ?? target?.thread_id);
@@ -469,8 +475,18 @@ export function createWordgardCollaboration({
   }
 
   function observeChange(event: CollaborationChangeEvent) {
-    if (event.remote === false || !event.actors?.length || !event.changes) return;
     const doc = event.nativeAfter;
+    if (event.remote === false) {
+      if (!hadContent && hasBlockContent(doc)) hadContent = true;
+      return;
+    }
+    if (!event.actors?.length || !event.changes) return;
+    // The first remote sync into an empty editor is the opening load, not a
+    // live peer edit: absorb it without flashing `.remote-edit`.
+    if (!hadContent) {
+      if (hasBlockContent(doc)) hadContent = true;
+      return;
+    }
     const source = nativeBlock(doc, id)?.richText;
     const object = textObject(doc, id);
     const map = event.after?.map ?? getCurrent()?.map;
