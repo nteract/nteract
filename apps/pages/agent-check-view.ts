@@ -402,12 +402,13 @@ function stubModule(specifier) {
     "semiotic/ordinal": "AnnotationLabel BarChart BoxPlot DEFAULT_HIT_RADIUS DonutChart DotPlot FunnelChart GaugeChart GroupedBarChart Histogram LikertChart MultiLineTooltip OrdinalCustomChart PieChart RadarChart RidgelinePlot StackedBarChart StreamOrdinalFrame SwarmPlot SwimlaneChart Tooltip TooltipRoot ViolinPlot composeStyleRules createHatchPattern dataStateLegend estimateLabelWidth glyphExtent glyphPlacement hasOwnTooltipChrome hasTooltipContent hatchFillId hatchPatternDef hitTargetPoint hitTargetRect isHatchFill makeNodeRuleContext makeRuleValueResolver makeStyleRuleStyleFn makeXYRuleContext markTooltipChrome matchesThreshold preloadFillPatterns resolveResponsiveRules resolveStyleRules resolveSvgFill responsiveRuleMatches ruleMatches useCustomLayoutSelection".split(" "),
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
+  const renderChildren = "({ children } = {}) => children ?? null";
   for (const name of namedByLib[specifier] || []) {
     let value = "p." + name;
     if (specifier.startsWith("@/components/ui/")) {
-      value = /^[A-Z]/.test(name) ? "({ children }) => children ?? null" : "() => ''";
+      value = /^[A-Z]/.test(name) ? renderChildren : "() => ''";
     } else if (specifier === "lucide-react" && /^[A-Z]/.test(name)) {
-      value = "() => null";
+      value = name === "LucideProvider" ? renderChildren : "() => null";
     }
     lines.push("export const " + name + " = " + value + ";");
   }
