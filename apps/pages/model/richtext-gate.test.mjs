@@ -243,7 +243,12 @@ test("link destinations and titles are never math or HTML", () => {
   assert.equal(unsupportedMarkdown("x\\](<y>)")?.construct, "html");
   // A long run of unclosed links reads each line once.
   const source = "[a](<b ".repeat(30_000);
-  assert.ok(elapsed(() => unsupportedMarkdown(source)) < 150);
+  const limit = budget(source);
+  const scan = elapsed(() => unsupportedMarkdown(source));
+  assert.ok(
+    scan < limit.scan,
+    `unclosed link run: scan ${scan.toFixed(1)} ms, budget ${limit.scan.toFixed(1)} ms (Markdown-it ${limit.baseline.toFixed(1)} ms, calibration ${calibration.toFixed(1)} ms)`,
+  );
 });
 
 test("math and HTML outside code are found with their line and column", () => {

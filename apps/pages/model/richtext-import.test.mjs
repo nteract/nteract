@@ -1,5 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import MarkdownIt from "markdown-it";
+
+const cpuMs = () => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+const bestCpuMs = (run) => {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const start = cpuMs();
+    run();
+    best = Math.min(best, cpuMs() - start);
+  }
+  return best;
+};
+const calibrationMd = new MarkdownIt("commonmark", { html: false, linkify: false }).enable([
+  "table",
+  "strikethrough",
+]);
+const calibrationSource =
+  "- An item with *emphasis*, **strong**, `code` and [a link](https://example.org).\n".repeat(2500);
+let calibrationCpuMs;
+const linearUnitMs = () =>
+  (calibrationCpuMs ??= Math.max(
+    bestCpuMs(() => calibrationMd.parse(calibrationSource, {})),
+    5,
+  ));
 import * as A from "@automerge/automerge";
 import { decode, Code } from "./wordgard-doc.ts";
 import { readKind, readDescendants, readText, readVisibleText } from "./native-read.ts";
@@ -233,11 +260,16 @@ test("GFM/Jupyter display math rules handle blank lines, unclosed fences, and mi
   }
 
   // Adversarial unclosed `\[` / `\begin{aligned}` runs (with and without trailing code fence) stay linear.
-  const t0 = performance.now();
-  parseMarkdown("\\[\n".repeat(2000));
-  parseMarkdown("\\begin{aligned}\n".repeat(2000));
-  parseMarkdown("\\[\nx\n\n".repeat(1000) + "```\n\\]\n```");
-  assert.ok(performance.now() - t0 < 500, "unclosed Jupyter openers stay linear");
+  const jupyterCpu = bestCpuMs(() => {
+    parseMarkdown("\\[\n".repeat(2000));
+    parseMarkdown("\\begin{aligned}\n".repeat(2000));
+    parseMarkdown("\\[\nx\n\n".repeat(1000) + "```\n\\]\n```");
+  });
+  const jupyterBudget = 12 * linearUnitMs();
+  assert.ok(
+    jupyterCpu < jupyterBudget,
+    `unclosed Jupyter openers: ${jupyterCpu.toFixed(1)} ms CPU, budget ${jupyterBudget.toFixed(1)} ms (calibration ${linearUnitMs().toFixed(1)} ms)`,
+  );
 });
 
 test("display math finds its closing delimiter in the current Markdown block", () => {
@@ -270,9 +302,14 @@ test("the math gate stays linear on unclosed delimiters", () => {
     "$ ".repeat(100000),
     `$a${" ".repeat(200000)}$`,
   ];
-  const started = performance.now();
-  for (const source of sources) parseMarkdown(source);
-  assert.ok(performance.now() - started < 5000, "200 KB of delimiters parses within 5 s");
+  const cpu = bestCpuMs(() => {
+    for (const source of sources) parseMarkdown(source);
+  });
+  const budget = 30 * linearUnitMs();
+  assert.ok(
+    cpu < budget,
+    `unclosed delimiters: ${cpu.toFixed(1)} ms CPU, budget ${budget.toFixed(1)} ms (calibration ${linearUnitMs().toFixed(1)} ms)`,
+  );
 });
 
 test("the math pattern stays linear on runs of line breaks and spaces", () => {
@@ -286,9 +323,14 @@ test("the math pattern stays linear on runs of line breaks and spaces", () => {
     `${"\n\u2028".repeat(100000)}x`,
     `${"\u2029 \u3000".repeat(70000)}x`,
   ];
-  const started = performance.now();
-  for (const source of sources) MATH_SYNTAX.test(source);
-  assert.ok(performance.now() - started < 1000, "200 KB of line breaks scans within 1 s");
+  const cpu = bestCpuMs(() => {
+    for (const source of sources) MATH_SYNTAX.test(source);
+  });
+  const budget = 15 * linearUnitMs();
+  assert.ok(
+    cpu < budget,
+    `line breaks and spaces: ${cpu.toFixed(1)} ms CPU, budget ${budget.toFixed(1)} ms (calibration ${linearUnitMs().toFixed(1)} ms)`,
+  );
 });
 
 // CommonMark code spans: backslashes are literal, a run of N backticks closes

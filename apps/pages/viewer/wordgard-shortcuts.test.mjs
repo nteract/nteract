@@ -556,28 +556,48 @@ test("an opening backtick after an odd run of backslashes stays literal", () => 
 
 // One keystroke through Wordgard's input-rule pipeline, without the Automerge
 // binding, so the time is the rules' own cost.
+const cpuMs = () => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+const bestCpuMs = (run) => {
+  let best = Infinity;
+  let value;
+  for (let i = 0; i < 3; i++) {
+    const start = cpuMs();
+    value = run();
+    best = Math.min(best, cpuMs() - start);
+  }
+  return { ms: best, value };
+};
+
 function keystroke(text, typed) {
-  let state = GardState.create({
+  const base = GardState.create({
     doc: decode([{ type: "text", value: text }]).doc,
     config: editorConfig(),
   });
-  const end = state.doc.length - 1;
-  const started = performance.now();
-  for (const tr of Transaction.append(
-    state.update({
-      changes: { from: end, insert: [Leaf.text(typed)] },
-      selection: { anchor: end + typed.length },
-      userEvent: "input.type",
-    }),
-  ))
-    state = tr.state;
-  return { ms: performance.now() - started, state };
+  const end = base.doc.length - 1;
+  const { ms, value: state } = bestCpuMs(() => {
+    let next = base;
+    for (const tr of Transaction.append(
+      next.update({
+        changes: { from: end, insert: [Leaf.text(typed)] },
+        selection: { anchor: end + typed.length },
+        userEvent: "input.type",
+      }),
+    ))
+      next = tr.state;
+    return next;
+  });
+  return { ms, state };
 }
 
 test("long runs cost one linear pass per keystroke", () => {
   const run = 100_000;
   keystroke("`warm", "`");
   keystroke("a\n1", " ");
+  const baseline = Math.max(keystroke("x".repeat(run), "y").ms, 2);
+  const budget = Math.max(baseline * 15, 25);
   for (const [name, text, typed, coded] of [
     ["no closing backtick", "`" + "x".repeat(run), "y", 0],
     ["closing backtick", "`" + "x".repeat(run), "`", run],
@@ -591,7 +611,10 @@ test("long runs cost one linear pass per keystroke", () => {
     ["hashes after a hard break", "a\n" + "#".repeat(run), " ", 0],
   ]) {
     const { ms, state } = keystroke(text, typed);
-    assert.ok(ms < 50, `${name}: ${ms.toFixed(1)} ms`);
+    assert.ok(
+      ms < budget,
+      `${name}: ${ms.toFixed(1)} ms CPU, budget ${budget.toFixed(1)} ms (baseline ${baseline.toFixed(1)} ms)`,
+    );
     assert.equal(codeText(state.doc).join("").length, coded, name);
   }
 });
@@ -761,9 +784,14 @@ test("the delimiter scan finds the nearest exact opener and refuses word-interna
     assert.deepEqual(delimitedSpan(text, delimiter), expected, `${text} ${delimiter}`);
   // A long line with no opener is one backward pass.
   const long = `${"x ".repeat(100_000)}y*`;
-  const started = performance.now();
-  assert.equal(delimitedSpan(long, "*"), null);
-  assert.ok(performance.now() - started < 200);
+  const baseline = Math.max(bestCpuMs(() => long.split("*").length).ms, 2);
+  const { ms, value } = bestCpuMs(() => delimitedSpan(long, "*"));
+  assert.equal(value, null);
+  const budget = Math.max(baseline * 25, 40);
+  assert.ok(
+    ms < budget,
+    `delimitedSpan: ${ms.toFixed(1)} ms CPU, budget ${budget.toFixed(1)} ms (baseline ${baseline.toFixed(1)} ms)`,
+  );
 });
 
 test("--- alone in a paragraph becomes a horizontal rule and round trips", () => {
