@@ -325,6 +325,62 @@ test("the request adapters page with cursors and search only where the API can",
   ]);
 });
 
+test("Grid retries an older worker's refusal of inline cards without dropping the listing filters", async () => {
+  const calls = [];
+  const fetch = pagesRequest(
+    async (operation, args) => {
+      calls.push([operation, args]);
+      if (args.include_cards)
+        throw Object.assign(Error("list_pages has no argument `include_cards`"), {
+          status: 400,
+          code: "invalid_arguments",
+        });
+      return { pages: [{ page_id: pageId }], principal: "account", next_cursor: "next" };
+    },
+    { includeCards: () => true },
+  );
+  const params = { query: "road", access: "owned", sort: "title", projectId };
+  assert.deepEqual(await fetch({ params, cursor: "here" }), {
+    items: [{ page_id: pageId }],
+    cursor: "next",
+    principal: "account",
+    quota: null,
+  });
+  const args = {
+    limit: 50,
+    query: "road",
+    access: "owned",
+    sort: "title",
+    project_id: projectId,
+    cursor: "here",
+  };
+  assert.deepEqual(calls, [
+    ["list_pages", { ...args, include_cards: true }],
+    ["list_pages", args],
+  ]);
+});
+
+test("Grid does not retry other listing errors as an older worker", async () => {
+  for (const error of [
+    Object.assign(Error("list_pages has no argument `other`"), {
+      status: 400,
+      code: "invalid_arguments",
+    }),
+    Object.assign(Error("Forbidden"), { status: 403, code: "forbidden" }),
+  ]) {
+    let calls = 0;
+    const fetch = pagesRequest(
+      async () => {
+        calls++;
+        throw error;
+      },
+      { includeCards: () => true },
+    );
+    await assert.rejects(fetch({}), (failure) => failure === error);
+    assert.equal(calls, 1);
+  }
+});
+
 test("library Page rows retain only host-disclosed Project membership", () => {
   const titles = projectTitles([{ project_id: projectId, title: "Launch" }]);
   assert.deepEqual(pageRow({ page_id: pageId, title: "", project_id: projectId }, titles), {
