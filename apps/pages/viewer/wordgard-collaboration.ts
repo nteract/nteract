@@ -299,7 +299,8 @@ export function createWordgardCollaboration({
   let illumination: IlluminationMark[] = [];
   const hasBlockContent = (doc: Parameters<typeof nativeBlock>[0]) => {
     const block = nativeBlock(doc, id);
-    return Boolean(block && !isBlankBlock(block as unknown as A.Doc<{ richText: string }>));
+    if (!block || typeof block.richText !== "string") return false;
+    return !isBlankBlock(block as unknown as A.Doc<{ richText: string }>);
   };
   let hadContent = hasBlockContent(replica.doc);
   const activeId = () => {

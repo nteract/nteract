@@ -983,8 +983,11 @@ test("comment anchors resolve once per projection map, and only for their own bl
 
 test("first remote sync into an empty editor does not flash remote-edit illumination, while later edits do", () => {
   const h = harness(fixture(""));
+  // A whitespace-only remote update keeps the editor blank and does not arm illumination.
+  batch(h, [["e0".repeat(16), (d, path) => A.splice(d, path, 0, 0, "   ")]]);
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "whitespace sync does not illuminate");
   // Opening load arrives as a remote change into an empty block: no flash.
-  batch(h, [["e1".repeat(16), (d, path) => A.splice(d, path, 0, 0, "Opening text.")]]);
+  batch(h, [["e1".repeat(16), (d, path) => A.splice(d, path, 0, 3, "Opening text.")]]);
   assert.equal(entries(h.collaboration.ranges()).length, 0, "initial load does not illuminate");
 
   // Subsequent live peer edit after content is present illuminates normally.
