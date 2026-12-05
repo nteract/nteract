@@ -980,3 +980,44 @@ test("comment anchors resolve once per projection map, and only for their own bl
   assert.equal(moved.ranges[0].from, first.ranges[0].from + 5);
   assert.equal(moved.ranges[0].to, first.ranges[0].to + 5);
 });
+
+test("first remote sync into an empty editor does not flash remote-edit illumination, while later edits do", () => {
+  const h = harness(fixture(""));
+  // A whitespace-only remote update keeps the editor blank and does not arm illumination.
+  batch(h, [["e0".repeat(16), (d, path) => A.splice(d, path, 0, 0, "   ")]]);
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "whitespace sync does not illuminate");
+  // Opening load arrives as a remote change into an empty block: no flash.
+  batch(h, [["e1".repeat(16), (d, path) => A.splice(d, path, 0, 3, "Opening text.")]]);
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "initial load does not illuminate");
+
+  // Subsequent live peer edit after content is present illuminates normally.
+  batch(h, [["e2".repeat(16), (d, path) => A.splice(d, path, 13, 0, " Peer addition.")]]);
+  assert.ok(entries(h.collaboration.ranges()).length > 0, "later remote edits illuminate");
+  h.collaboration.destroy();
+});
+
+test("local typing into an empty editor arms illumination for subsequent remote edits", () => {
+  const h = harness(fixture(""));
+  const before = h.replica.doc;
+  const afterLocal = A.change(A.clone(before), (d) =>
+    A.splice(d, textPath("first"), 0, 0, "Local start"),
+  );
+  h.replica.doc = afterLocal;
+  h.collaboration.observeChange({
+    nativeBefore: before,
+    nativeAfter: afterLocal,
+    before: current(before),
+    after: current(afterLocal),
+    changes: projectChanges(current(before).doc, current(afterLocal).doc),
+    actors: [A.getActorId(afterLocal)],
+    remote: false,
+  });
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "local typing never illuminates");
+
+  batch(h, [["e3".repeat(16), (d, path) => A.splice(d, path, 11, 0, " + peer")]]);
+  assert.ok(
+    entries(h.collaboration.ranges()).length > 0,
+    "remote edit after local text illuminates",
+  );
+  h.collaboration.destroy();
+});
