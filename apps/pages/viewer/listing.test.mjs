@@ -302,6 +302,8 @@ test("the request adapters page with cursors and search only where the API can",
     principal: null,
     quota: null,
   });
+  await pagesRequest(call, { includeCards: () => true })({ params: {}, cursor: null });
+  await pagesRequest(call, { includeCards: () => false })({ params: {}, cursor: null });
   await pagesRequest(call)({ params: { query: "road" }, cursor: "next" });
   await pagesRequest(call)({
     params: { query: "", access: "owned", sort: "title", projectId },
@@ -313,6 +315,8 @@ test("the request adapters page with cursors and search only where the API can",
     cursor: null,
   });
   assert.deepEqual(calls, [
+    ["list_pages", { limit: 50 }],
+    ["list_pages", { limit: 50, include_cards: true }],
     ["list_pages", { limit: 50 }],
     ["list_pages", { limit: 50, query: "road", cursor: "next" }],
     ["list_pages", { limit: 50, access: "owned", sort: "title", project_id: projectId }],

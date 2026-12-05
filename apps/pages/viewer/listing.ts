@@ -62,6 +62,7 @@ export type ListingToolResult = {
   next_cursor?: unknown;
   pages?: ListingPageItem[];
   projects?: ListingProjectItem[];
+  cards?: Record<string, unknown> | null;
   principal?: string | null;
   quota?: unknown;
   [key: string]: unknown;
@@ -73,12 +74,14 @@ export type ListingFetchResult<T = unknown> = {
   cursor?: unknown;
   principal?: unknown;
   quota?: unknown;
+  cards?: Record<string, unknown> | null;
 };
 
 export type ListingStoredAnswer<T> = {
   items: readonly T[];
   principal: string | null;
   quota: unknown;
+  cards?: Record<string, unknown>;
   revision: number | undefined;
 };
 
@@ -117,6 +120,7 @@ export type ListingOptions<T> = {
     items: readonly T[];
     principal: string | null;
     quota: unknown;
+    cards?: Record<string, unknown>;
     append: boolean;
   }) => void;
   onRecalled?: (record: ListingRecalledRecord<T>) => void;
@@ -169,6 +173,7 @@ export class Listing<T = Record<string, unknown>> {
     items: readonly T[];
     principal: string | null;
     quota: unknown;
+    cards?: Record<string, unknown>;
     append: boolean;
   }) => void;
 
@@ -397,10 +402,15 @@ export class Listing<T = Record<string, unknown>> {
     Promise.resolve(pending).then(
       (page) => {
         if (!current()) return;
+        const cards =
+          page?.cards && typeof page.cards === "object" && !Array.isArray(page.cards)
+            ? (page.cards as Record<string, unknown>)
+            : undefined;
         this.#results.set(key, {
           items: Array.isArray(page?.items) ? (page.items as readonly T[]) : [],
           principal: typeof page?.principal === "string" && page.principal ? page.principal : null,
           quota: page?.quota ?? null,
+          ...(cards ? { cards } : {}),
           revision,
         });
         const next = typeof page?.cursor === "string" && page.cursor ? page.cursor : null;
@@ -430,13 +440,20 @@ const nextCursor = (result: ListingToolResult | null | undefined): string | null
  * One library request: the Pages the account can open, narrowed by
  * list_pages' title search, `access` and `project_id`, in its `sort` order.
  * Defaults stay off the wire, so the plain listing is the bare call. The
- * page carries the answer's `principal` and `quota` for the Listing to hand
- * on once it shows the page.
+ * page carries the answer's `principal`, `quota` and optional inline `cards`
+ * for the Listing to hand on once it shows the page.
  */
 export const pagesRequest =
-  (call: ListingToolCall, { limit = PAGES_PER_REQUEST }: { limit?: number } = {}) =>
+  (
+    call: ListingToolCall,
+    {
+      limit = PAGES_PER_REQUEST,
+      includeCards,
+    }: { limit?: number; includeCards?: () => boolean } = {},
+  ) =>
   async ({ params, cursor }: { params?: LibraryViewInput; cursor?: string | null }) => {
     const { query, access, sort, projectId } = libraryRequest(params);
+    const withCards = includeCards?.() === true;
     const result = (await call("list_pages", {
       limit,
       ...(query ? { query } : {}),
@@ -444,12 +461,18 @@ export const pagesRequest =
       ...(sort !== LIBRARY_DEFAULTS.sort ? { sort } : {}),
       ...(projectId ? { project_id: projectId } : {}),
       ...(cursor ? { cursor } : {}),
+      ...(withCards ? { include_cards: true } : {}),
     })) as ListingToolResult;
+    const cards =
+      result.cards && typeof result.cards === "object" && !Array.isArray(result.cards)
+        ? (result.cards as Record<string, unknown>)
+        : undefined;
     return {
       items: result.pages ?? [],
       cursor: nextCursor(result),
       principal: result.principal ?? null,
       quota: result.quota ?? null,
+      ...(cards ? { cards } : {}),
     };
   };
 

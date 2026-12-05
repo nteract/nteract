@@ -272,12 +272,17 @@ export function Library({
   latest.current = { onViewChange, onAnswer, onError, onQuerySync };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
-  // The grid's card loader, set once it exists, for cards the device kept.
-
+  const [display, setDisplay] = useState(() => readDisplayMode(browser()));
+  const displayNow = useRef(display);
+  displayNow.current = display;
+  // The grid's card loader, set once it exists, for cards the device kept
+  // or list_pages delivered inline.
   const cardsRef: import("react").RefObject<PageCards | null> = useRef(null);
   const listing = useConnected(() => {
     const toolCall = tool as import("./listing.ts").ListingToolCall;
-    const fetchPages = pagesRequest(toolCall);
+    const fetchPages = pagesRequest(toolCall, {
+      includeCards: () => displayNow.current === "grid" && !!principal,
+    });
     const created = new Listing({
       fetch: ({ params, cursor }) => fetchPages({ params, cursor }),
       // A Project the account can't list says so beside its filter, with
@@ -289,8 +294,10 @@ export function Library({
       },
       idOf: (page) => String(page.page_id ?? ""),
       cache: scope,
-      onShown: ({ quota, principal: answeredBy }) =>
-        latest.current.onAnswer?.({ quota, principal: answeredBy }),
+      onShown: ({ items: shownItems, cards: listedCards, quota, principal: answeredBy }) => {
+        if (listedCards) cardsRef.current?.accept(shownItems, listedCards, answeredBy);
+        latest.current.onAnswer?.({ quota, principal: answeredBy });
+      },
       onRecalled: (record) => {
         const recalled = record.cards as readonly RecalledCardEntry[] | null | undefined;
         cardsRef.current?.recall(recalled);
@@ -437,7 +444,6 @@ export function Library({
     }
   };
 
-  const [display, setDisplay] = useState(() => readDisplayMode(browser()));
   // Card previews for grid mode, one loader per mount. List mode never asks,
   // and neither does a grid that doesn't know its account.
   // Cards the device kept draw at once and are asked for again; each answer
