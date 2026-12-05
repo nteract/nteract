@@ -651,6 +651,8 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
             PAGES_KILO_EXCHANGE_SECRET: {
               value: "kilo-exchange-secret-0123456789-abcdef",
             },
+            PAGES_SLACK_BOT_TOKEN: { value: "bot-fixture-token" },
+            PAGES_SLACK_SIGNING_SECRET: { value: "signing-fixture-secret" },
             NOTEBOOK_CLOUD_APP_SESSION_KEYS: {
               value: JSON.stringify({ active: "k1", keys: { k1: sessionSecret } }),
             },

@@ -1043,7 +1043,7 @@ export default {
       // build's revision past the response.
       const library = await libraryCatalogResponse(request, env, ctx);
       if (library) return withTransportSecurity(request, library);
-      // The two governed runtime secrets come from the STS bundle on a deployment
+      // The governed runtime secrets come from the STS bundle on a deployment
       // that binds it; a bundle this build cannot read fails the request
       // instead of falling back to a Worker secret.
       let secured: GatewayEnv;

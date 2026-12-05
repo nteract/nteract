@@ -9,9 +9,12 @@
  * advertises `member_search`, and mints the proof, only once its operators
  * turn search on.
  *
- * Search and resolve are one route, server to server, on the deployment
- * secret like the exchange, plus the searcher's proof. The secret says which
- * deployment asks; the proof says on whose behalf. Kilo checks the searcher's
+ * Search and resolve are one route, server to server, plus the searcher's
+ * proof. The bearer says which deployment asks; the proof says on whose
+ * behalf. By default the bearer is the deployment secret, as for the
+ * exchange. With `PAGES_KILO_SCOPED_DIRECTORY` set to `"true"` it is a
+ * short-lived STS service token for `web:pages-auth.organization-members.read`
+ * (sts-tokens.ts), and the secret is never sent. Kilo checks the searcher's
  * membership live on every call.
  *
  *     POST /api/pages-auth/organization-members
@@ -39,6 +42,7 @@ import {
   kiloPrincipalNamespace,
 } from "./kilo-config.ts";
 import { KiloUnavailable, readLimited } from "./kilo-exchange.ts";
+import { mintServiceToken } from "./sts-tokens.ts";
 import {
   DirectoryProtocolError,
   DirectoryRateLimited,
@@ -124,19 +128,19 @@ export function kiloMembers(value: unknown): DirectoryMember[] {
 }
 
 /**
- * One call to Kilo's member route with `body` and the deployment secret.
+ * One call to Kilo's member route with `body` and its bearer credential.
  * Answers `{ members }` or `{ refused }`; throws the directory's errors.
  */
 async function ask(
   fetcher: KiloFetcher,
   {
     appUrl,
-    secret,
+    bearer,
     body,
     timeoutMs = DEFAULT_TIMEOUT_MS,
   }: {
     appUrl: string;
-    secret: string;
+    bearer: string;
     body: Record<string, string>;
     timeoutMs?: number;
   },
@@ -147,11 +151,11 @@ async function ask(
       method: "POST",
       headers: {
         accept: "application/json",
-        authorization: `Bearer ${secret}`,
+        authorization: `Bearer ${bearer}`,
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
-      // Inspected, never followed: the secret and proof stay at the
+      // Inspected, never followed: the credential and proof stay at the
       // configured origin.
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
@@ -207,7 +211,7 @@ export function kiloDirectory(
     return config;
   };
 
-  const common = ({
+  const common = async ({
     principal,
     organizationId,
     credential,
@@ -219,9 +223,21 @@ export function kiloDirectory(
     const { appUrl, secret, audience } = client();
     const searcherId = kiloAccountId(namespace, principal);
     if (searcherId === null) throw new DirectoryProtocolError();
+    let bearer = secret;
+    if (env.PAGES_KILO_SCOPED_DIRECTORY === "true") {
+      try {
+        bearer = await mintServiceToken(env.STS, {
+          audience: "web",
+          scope: "web:pages-auth.organization-members.read",
+        });
+      } catch (error) {
+        if (error instanceof KiloUnavailable) throw new DirectoryUnavailable();
+        throw error;
+      }
+    }
     return {
       appUrl,
-      secret,
+      bearer,
       timeoutMs,
       body: {
         audience,
@@ -253,11 +269,11 @@ export function kiloDirectory(
     },
     memberPrincipal: (memberId) => kiloPrincipal(namespace, memberId),
     async search({ query, ...input }) {
-      const call = common(input);
+      const call = await common(input);
       return ask(fetcher, { ...call, body: { ...call.body, query } });
     },
     async resolve({ memberId, ...input }) {
-      const call = common(input);
+      const call = await common(input);
       const answer = await ask(fetcher, { ...call, body: { ...call.body, member_id: memberId } });
       if (answer.refused) return answer;
       if (answer.members.length > 1 || answer.members.some(({ id }) => id !== memberId))

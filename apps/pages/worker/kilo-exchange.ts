@@ -36,6 +36,9 @@
 import { inviteEmail } from "./invite-email.ts";
 import { BodyTooLargeError, readBoundedBytes } from "./http-safety.ts";
 import { validProfilePictureUrl } from "./profile-pictures.ts";
+import { DEFAULT_MINT_TIMEOUT_MS, KiloUnavailable, mintServiceToken } from "./sts-tokens.ts";
+
+export { DEFAULT_MINT_TIMEOUT_MS, KiloUnavailable } from "./sts-tokens.ts";
 
 export type KiloFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 export type KiloOrganization = { id: string; name: string };
@@ -63,23 +66,12 @@ export const KILO_EXCHANGE_PATH = "/api/pages-auth/exchange";
 
 export const MAX_BODY_BYTES = 32 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
-export const DEFAULT_MINT_TIMEOUT_MS = 5_000;
 const MAX_ID_LENGTH = 255;
 const MAX_NAME_LENGTH = 200;
 /** The longest member search proof Pages keeps (fits ML-DSA-65/87 proofs). */
 export const MAX_PROOF_LENGTH = 16 * 1024;
 /** The most organizations Pages keeps from one answer, in Kilo's order. */
 export const MAX_ORGANIZATIONS = 50;
-
-/** Kilo didn't answer, or answered 429 or 5xx. Signing in again may work. */
-export class KiloUnavailable extends Error {
-  declare name;
-
-  constructor() {
-    super("Kilo is temporarily unavailable");
-    this.name = "KiloUnavailable";
-  }
-}
 
 /** Kilo answered with something this module doesn't accept: an unexpected
  * status, a redirect, a body over the limit, or a missing or malformed field. */
@@ -179,22 +171,6 @@ export function exchangeKiloCode(
   ) as Promise<KiloCodeExchangeResult>;
 }
 
-function releaseRpc(result: unknown): void {
-  try {
-    if (typeof result !== "object" || result === null) return;
-    const dispose = Reflect.get(result, Symbol.dispose);
-    if (typeof dispose === "function") dispose.call(result);
-  } catch {
-    // Releasing an RPC result never changes what was read.
-  }
-}
-
-function withMintTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  const { promise: timeout, reject } = Promise.withResolvers<never>();
-  const timer = setTimeout(() => reject(new KiloUnavailable()), timeoutMs);
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
 export async function exchangeScopedKiloCode(
   fetcher: KiloFetcher,
   binding: unknown,
@@ -218,59 +194,11 @@ export async function exchangeScopedKiloCode(
     mintTimeoutMs?: number;
   },
 ): Promise<KiloCodeExchangeResult> {
-  const scope = "web:pages-auth.exchange";
-  if (
-    !binding ||
-    typeof binding !== "object" ||
-    !("mintTokens" in binding) ||
-    typeof binding.mintTokens !== "function"
-  )
-    throw new KiloUnavailable();
-  const mint = binding.mintTokens as (request: {
-    tokens: Array<{ audience: string; scope: string }>;
-  }) => Promise<unknown>;
-  // Parse and dispose the RPC result in one promise, so a result that settles
-  // after the deadline is still released and never starts the HTTP exchange.
-  const attempt = Promise.resolve()
-    .then(() => mint.call(binding, { tokens: [{ audience: "web", scope }] }))
-    .then(
-      (result) => {
-        try {
-          if (
-            !result ||
-            typeof result !== "object" ||
-            !("status" in result) ||
-            result.status !== "ok" ||
-            !("tokens" in result) ||
-            !Array.isArray(result.tokens) ||
-            result.tokens.length !== 1
-          )
-            throw new KiloUnavailable();
-          const entry: unknown = result.tokens[0];
-          if (
-            !entry ||
-            typeof entry !== "object" ||
-            !("status" in entry) ||
-            entry.status !== "issued" ||
-            !("scope" in entry) ||
-            entry.scope !== scope ||
-            !("audience" in entry) ||
-            entry.audience !== "web" ||
-            !("token" in entry) ||
-            typeof entry.token !== "string" ||
-            !/^[A-Za-z0-9._-]+$/.test(entry.token)
-          )
-            throw new KiloUnavailable();
-          return entry.token;
-        } finally {
-          releaseRpc(result);
-        }
-      },
-      () => {
-        throw new KiloUnavailable();
-      },
-    );
-  const token = await withMintTimeout(attempt, mintTimeoutMs);
+  const token = await mintServiceToken(
+    binding,
+    { audience: "web", scope: "web:pages-auth.exchange" },
+    mintTimeoutMs,
+  );
   return exchange(
     fetcher,
     { appUrl, secret: token, body: { code, audience, state, origin, verifier }, timeoutMs },

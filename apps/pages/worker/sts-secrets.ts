@@ -1,15 +1,12 @@
-// The two runtime secrets this Worker reads from the `STS` service binding,
-// by their bundle names.
+// The runtime secrets this Worker reads from the `STS` service binding, by
+// their bundle names.
 //
 // A deployment that binds `STS` (`service: "sts"`, entrypoint
 // `SecretsBroker`, `props.caller` naming this Worker) holds no copy of them:
-// the binding is the authority, and a bundle that lacks either name fails the
+// the binding is the authority, and a bundle that lacks any name fails the
 // request instead of reading a Worker secret or var as a fallback. A
 // deployment without the binding (`celld`, lab1, local tests) keeps `env`
 // unchanged, byte for byte.
-//
-// The two Slack preview secrets stay Worker secrets. They are outside the
-// Pages grant, so this module never reads, replaces or removes them.
 
 import { assertSessionKeyring } from "@nteract/session";
 
@@ -17,6 +14,8 @@ import { assertSessionKeyring } from "@nteract/session";
 const PAGES_SECRET_NAMES = [
   "NOTEBOOK_CLOUD_APP_SESSION_KEYS",
   "PAGES_KILO_EXCHANGE_SECRET",
+  "PAGES_SLACK_BOT_TOKEN",
+  "PAGES_SLACK_SIGNING_SECRET",
 ] as const;
 
 type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
@@ -259,7 +258,7 @@ function applyBundle<T extends object>(env: T, { values }: Cached): T {
   return secured;
 }
 
-/** Replaces the two STS-governed secrets with the broker's values. A
+/** Replaces the STS-governed secrets with the broker's values. A
  * deployment without the binding keeps `env` unchanged. */
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   const binding = stsBinding(env);
