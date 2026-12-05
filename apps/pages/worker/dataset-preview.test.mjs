@@ -371,3 +371,49 @@ test("cancellation during footer IO prevents WASM open", async () => {
     /cancelled during footer/,
   );
 });
+
+test("incremental byte accounting matches exact JSON UTF-8 length at boundaries on wide Unicode rows", async () => {
+  const columns = {};
+  for (let col = 0; col < 32; col++) {
+    columns[`c${col}`] = Array.from(
+      { length: 100 },
+      (_, row) => `r${row}_c${col}_"\\_\u2014_\u{1f680}`,
+    );
+  }
+  const bytes = parquet(tableFromArrays(columns));
+  const full = await readDatasetPreview({
+    bucket: stored(bytes),
+    key: "wide",
+    assetId,
+    maxBytes: 256 * 1024,
+  });
+  assert.equal(full.rows.length, 100);
+  assert.equal(full.next_cursor, null);
+
+  // Pick a tight budget matching the exact byte size of 3 rows + cursor + 128 headroom,
+  // then verify +/- 1 byte shifts the row count at the exact UTF-8 byte boundary.
+  const first3 = {
+    ...full,
+    rows: full.rows.slice(0, 3),
+    next_cursor: JSON.stringify({ v: 1, asset: assetId, group: 0, row: 3 }),
+  };
+  const exactSize = Buffer.byteLength(JSON.stringify(first3));
+  const fits3 = await readDatasetPreview({
+    bucket: stored(bytes),
+    key: "wide",
+    assetId,
+    maxBytes: exactSize + 128,
+  });
+  assert.equal(fits3.rows.length, 3);
+  assert.equal(Buffer.byteLength(JSON.stringify(fits3)), exactSize);
+  assert.equal(JSON.parse(fits3.next_cursor).row, 3);
+
+  const fits2 = await readDatasetPreview({
+    bucket: stored(bytes),
+    key: "wide",
+    assetId,
+    maxBytes: exactSize + 127,
+  });
+  assert.equal(fits2.rows.length, 2);
+  assert.equal(JSON.parse(fits2.next_cursor).row, 2);
+});

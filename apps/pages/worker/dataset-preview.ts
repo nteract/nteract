@@ -14,7 +14,9 @@ const MAX_DECODED = 8 * 1024 * 1024;
 const MAX_ALLOCATION = 32 * 1024 * 1024;
 const MAX_CELL = 2048;
 const VERSION = 1;
-const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+const encoder = new TextEncoder();
+const utf8Bytes = (text: string) => encoder.encode(text).length;
+const jsonBytes = (value: unknown) => utf8Bytes(JSON.stringify(value));
 export class PreviewUnavailable extends Error {}
 type Cursor = { v: number; asset: string; group: number; row: number };
 type Cell = string | number | boolean | null | { omitted: string };
@@ -143,9 +145,7 @@ export function exactCell(vector: Vector, row: number): Cell {
     return Number.isFinite(value) ? (Object.is(value, -0) ? "-0" : value) : String(value);
   if (typeof value === "boolean" || value === null) return value;
   if (typeof value === "string")
-    return new TextEncoder().encode(value).length <= MAX_CELL
-      ? value
-      : { omitted: "cell_byte_limit" };
+    return utf8Bytes(value) <= MAX_CELL ? value : { omitted: "cell_byte_limit" };
   return { omitted: "unsupported_type" };
 }
 
@@ -284,15 +284,23 @@ export async function readDatasetPreview({
         ? JSON.stringify({ v: VERSION, asset: assetId, group, row })
         : null;
     };
+    const vectors = table.schema.fields.map((_, col) => table.getChildAt(col)!);
+    // Exact UTF-8 JSON length of `result` with `rows: []` and `next_cursor: null`
+    // (4 bytes). Each row adds its serialized JSON length (+1 byte for the comma
+    // after the first row), and a non-null cursor replaces the 4-byte `null`.
+    const emptyBytes = jsonBytes(result);
+    const budget = maxBytes - 128;
+    let rowsBytes = 0;
     for (let row = 0; row < table.numRows; row++) {
-      const cells = table.schema.fields.map((_, col) => exactCell(table.getChildAt(col)!, row));
+      const cells = vectors.map((vector) => exactCell(vector, row));
+      const rowBytes = jsonBytes(cells);
+      const sepBytes = result.rows.length > 0 ? 1 : 0;
+      const candidateCursor = next(result.rows.length + 1);
+      const cursorDelta = candidateCursor === null ? 0 : jsonBytes(candidateCursor) - 4;
+      if (emptyBytes + rowsBytes + sepBytes + rowBytes + cursorDelta > budget) break;
       result.rows.push(cells);
-      result.next_cursor = next(result.rows.length);
-      if (bytes(result) > maxBytes - 128) {
-        result.rows.pop();
-        result.next_cursor = next(result.rows.length);
-        break;
-      }
+      rowsBytes += sepBytes + rowBytes;
+      result.next_cursor = candidateCursor;
     }
     if (!result.rows.length)
       throw new PreviewUnavailable("Parquet preview budget cannot hold one row and its schema");
