@@ -23,20 +23,20 @@
     "napi-rs"
   ],
   "main": "./src/index.cjs",
-  "types": "./src/index.d.ts",
+  "types": "./src/index.d.cts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
+      "types": "./src/index.d.cts",
       "require": "./src/index.cjs",
       "default": "./src/index.cjs"
     },
     "./relay": {
-      "types": "./src/relay.d.ts",
+      "types": "./src/relay.d.cts",
       "require": "./src/relay.cjs",
       "default": "./src/relay.cjs"
     },
     "./electron": {
-      "types": "./src/electron.d.ts",
+      "types": "./src/electron.d.cts",
       "require": "./src/electron.cjs",
       "default": "./src/electron.cjs"
     }
@@ -44,15 +44,15 @@
   "files": [
     "README.md",
     "src/index.cjs",
-    "src/index.d.ts",
+    "src/index.d.cts",
     "src/relay.cjs",
-    "src/relay.d.ts",
+    "src/relay.d.cts",
     "src/electron.cjs",
-    "src/electron.d.ts",
+    "src/electron.d.cts",
     "src/relay-session.cjs",
-    "src/relay-session.d.ts",
+    "src/relay-session.d.cts",
     "src/session.cjs",
-    "src/session.d.ts",
+    "src/session.d.cts",
     "src/napi-observables.cjs",
     "src/binding.cjs",
     "src/binding.d.ts",
