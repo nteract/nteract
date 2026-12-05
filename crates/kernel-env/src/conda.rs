@@ -895,6 +895,11 @@ pub enum EnvOwnership {
     /// [`CONDA_BASE_PACKAGES`] set, and the solve is the env's complete
     /// desired state.
     Daemon,
+    /// Built and managed by the daemon, receiving an additive hot-sync: adds
+    /// the full [`CONDA_BASE_PACKAGES`] set and keeps every already-installed
+    /// Conda package so installing a delta never removes earlier inline deps,
+    /// prewarmed defaults, or interactively installed packages.
+    DaemonAdditive,
     /// Prepared by the user, such as an `environment.yml` `prefix:` or an
     /// existing named env. Syncs add only `ipykernel` and `pyarrow>=14`, keep
     /// every installed Conda package, and leave packages that pip installed
@@ -1006,6 +1011,30 @@ fn sync_package_specs(
                 .filter(|dep| !is_conda_base_package(dep))
                 .cloned(),
         );
+        return packages;
+    }
+
+    if ownership == EnvOwnership::DaemonAdditive {
+        let mut packages = vec!["python".to_string()];
+        let mut named: std::collections::HashSet<String> =
+            std::iter::once("python".to_string()).collect();
+        // Requested deps come first so explicit constraints (e.g. `scipy>=1.14`
+        // or `pyarrow>=15`) win over bare installed or base names.
+        for dep in deps {
+            named.insert(normalize_dist_name(&conda_spec_name(dep)));
+            packages.push(dep.clone());
+        }
+        for base in conda_base_packages() {
+            let name = normalize_dist_name(&conda_spec_name(&base));
+            if named.insert(name) {
+                packages.push(base);
+            }
+        }
+        for name in installed_conda {
+            if named.insert(normalize_dist_name(name)) {
+                packages.push(name.clone());
+            }
+        }
         return packages;
     }
 
@@ -1138,7 +1167,7 @@ pub async fn sync_dependencies_with_cache(
         })
         .collect();
     let pip_owned = match ownership {
-        EnvOwnership::Daemon => std::collections::HashSet::new(),
+        EnvOwnership::Daemon | EnvOwnership::DaemonAdditive => std::collections::HashSet::new(),
         EnvOwnership::User => pip_owned_dist_names(
             &env.env_path,
             &conda_owned_dist_info_dirs(&installed_packages),
@@ -1583,6 +1612,47 @@ mod tests {
         assert!(specs.iter().any(|s| s == "numpy"));
         // A daemon sync is the env's complete desired state.
         assert!(!specs.iter().any(|s| s == "polars"));
+    }
+
+    #[test]
+    fn daemon_additive_sync_keeps_installed_packages_and_full_base_set() {
+        let deps = vec!["six".to_string(), "scipy>=1.14".to_string()];
+        let specs = sync_package_specs(
+            &deps,
+            EnvOwnership::DaemonAdditive,
+            &names(&["python", "scipy", "polars"]),
+            &HashSet::new(),
+        );
+        for base in CONDA_BASE_PACKAGES {
+            assert_eq!(specs.iter().filter(|s| s == base).count(), 1, "{base}");
+        }
+        assert!(specs.iter().any(|s| s == "six"));
+        assert!(
+            specs.iter().any(|s| s == "polars"),
+            "earlier installed pkg kept"
+        );
+        // Requested version constraint on an already-installed package (including
+        // channel-qualified specs) is not shadowed by bare installed names.
+        assert_eq!(
+            specs
+                .iter()
+                .filter(|s| s.starts_with("scipy"))
+                .collect::<Vec<_>>(),
+            vec!["scipy>=1.14"]
+        );
+        let qualified = sync_package_specs(
+            &["conda-forge::scipy>=1.14".to_string()],
+            EnvOwnership::DaemonAdditive,
+            &names(&["python", "scipy"]),
+            &HashSet::new(),
+        );
+        assert_eq!(
+            qualified
+                .iter()
+                .filter(|s| s.contains("scipy"))
+                .collect::<Vec<_>>(),
+            vec!["conda-forge::scipy>=1.14"]
+        );
     }
 
     #[test]

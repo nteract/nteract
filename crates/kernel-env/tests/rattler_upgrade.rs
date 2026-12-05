@@ -489,6 +489,136 @@ async fn missing_related_dependency_does_not_modify_existing_prefix() {
 }
 
 #[tokio::test]
+async fn daemon_additive_hot_sync_preserves_earlier_inline_deps() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut declared_packages = serde_json::Map::new();
+        let mut files = HashMap::new();
+        for name in kernel_env::conda_base_packages()
+            .into_iter()
+            .map(|spec| {
+                spec.split(['=', '<', '>', '!', '~', ' '])
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
+            .chain([
+                "python".to_string(),
+                "scipy-fixture".to_string(),
+                "six-fixture".to_string(),
+            ])
+        {
+            let version = if name == "pyarrow" { "14.0" } else { "1.0" };
+            let (record, archive) = named_package(&name, version);
+            let file_name = format!("{name}-{version}-0.tar.bz2");
+            files.insert(format!("/declared/noarch/{file_name}"), archive);
+            declared_packages.insert(file_name, record);
+        }
+        files.insert(
+            "/declared/noarch/repodata.json".into(),
+            serde_json::to_vec(&json!({
+                "info": {"subdir": "noarch"},
+                "packages": declared_packages,
+                "packages.conda": {},
+                "repodata_version": 1
+            }))
+            .unwrap(),
+        );
+        let server = ChannelServer::start(files).await;
+        let cache = tempfile::tempdir().unwrap();
+        let prefix = tempfile::tempdir().unwrap();
+        let config = ChannelConfig::default_with_root_dir(cache.path().to_path_buf());
+        let declared = Channel::from_str(format!("{}/declared", server.url), &config).unwrap();
+        let client = reqwest_middleware::ClientBuilder::new(reqwest_rattler::Client::new()).build();
+        let progress = Arc::new(Progress::default());
+
+        // Step 1: initial inline env with scipy-fixture installed.
+        let mut specs = kernel_env::conda_base_packages()
+            .iter()
+            .map(|value| spec(value))
+            .collect::<Vec<_>>();
+        specs.extend([spec("python"), spec("scipy-fixture")]);
+        let solved = kernel_env::repodata::solve_with_repodata(
+            kernel_env::repodata::RepodataQuery {
+                channels: vec![declared.clone()],
+                platforms: vec![Subdir::NoArch],
+                specs: specs.clone(),
+                rattler_cache_dir: cache.path(),
+                download_client: client.clone(),
+                handler: progress.clone(),
+                env_type: "conda",
+            },
+            |repodata| {
+                resolvo::Solver.solve(SolverTask {
+                    specs: specs.clone(),
+                    ..SolverTask::from_iter(repodata)
+                })
+            },
+        )
+        .await
+        .unwrap()
+        .records;
+        let platform = kernel_env::conda_solve_platform().unwrap();
+        kernel_env::rattler_installer()
+            .with_package_cache(PackageCache::new(cache.path().join("pkgs")))
+            .with_download_client(client.clone())
+            .with_target_platform(platform)
+            .install(prefix.path(), solved)
+            .await
+            .unwrap();
+        assert!(prefix.path().join("share/scipy-fixture.txt").exists());
+
+        // Step 2: hot-sync only the delta (`six-fixture`) with DaemonAdditive.
+        let conda_env = kernel_env::CondaEnvironment {
+            env_path: prefix.path().to_path_buf(),
+            python_path: prefix.path().join("bin/python"),
+        };
+        let delta = kernel_env::CondaDependencies {
+            dependencies: vec!["six-fixture".into()],
+            channels: vec![declared.base_url.to_string()],
+            python: None,
+            env_id: None,
+        };
+        kernel_env::conda::sync_dependencies_with_cache(
+            &conda_env,
+            &delta,
+            kernel_env::conda::EnvOwnership::DaemonAdditive,
+            cache.path(),
+            client.clone(),
+            progress.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            prefix.path().join("share/scipy-fixture.txt").exists(),
+            "earlier inline dep must survive DaemonAdditive hot-sync"
+        );
+        assert!(
+            prefix.path().join("share/six-fixture.txt").exists(),
+            "new hot-synced dep must be installed"
+        );
+
+        // Negative control: full Daemon reconciliation with only `six-fixture` removes `scipy-fixture`.
+        kernel_env::conda::sync_dependencies_with_cache(
+            &conda_env,
+            &delta,
+            kernel_env::conda::EnvOwnership::Daemon,
+            cache.path(),
+            client,
+            progress,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !prefix.path().join("share/scipy-fixture.txt").exists(),
+            "EnvOwnership::Daemon remains a full-desired-state reconcile"
+        );
+        assert!(prefix.path().join("share/six-fixture.txt").exists());
+    })
+    .await
+    .expect("daemon additive hot-sync test timed out");
+}
+
+#[tokio::test]
 async fn failed_cached_solve_refreshes_http_fresh_repodata() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let index = |version: &str| {
