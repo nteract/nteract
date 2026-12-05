@@ -1655,10 +1655,15 @@ export class PageSession {
       !!this.schemaGate.editable &&
       formatGateStep(this.formatGate, { type: "edit" }).allowed === true;
     this.canWrite = content && !!this.credentialCanWrite && !!this.access?.canWrite;
-    // Comments are written to the comments document, so they wait for it and
-    // for the Page's stamp saying the comments moved there.
+    // Comments are written to the comments document, so they wait until the
+    // install adopts the handle (`commentsView` live, never during `installing`)
+    // and the Page's stamp says comments moved.
     this.canComment =
-      content && !!this.credentialCanWrite && !!this.access?.canComment && !!this.commentsView;
+      content &&
+      !!this.credentialCanWrite &&
+      !!this.access?.canComment &&
+      this.commentsOpen$.snapshot().name !== "installing" &&
+      !!this.commentsView;
     this.canManageAccess = enabled && !!this.credentialCanWrite && !!this.access?.canManageAccess;
     this.canDelete = enabled && !!this.credentialCanWrite && !!this.access?.canDelete;
     this.canRestore = enabled && !!this.credentialCanWrite && !!this.access?.canRestore;
@@ -3198,12 +3203,20 @@ export class PageSession {
           this.commentsTimer = undefined;
           break;
         case "install":
-          void this.installComments(present(this.commentsFound, "comments handle"));
+          void this.installComments(present(this.commentsFound, "comments handle"), effect.attempt);
           break;
       }
     }
     // A replaced or closed document is no longer this replica's.
     if (before.name === "ready" && result.state.name !== "ready") this.commentsHandle = undefined;
+    if (
+      before.name === "installing" &&
+      result.state.name !== "installing" &&
+      result.state.name !== "ready" &&
+      event.type !== "installRefused" &&
+      !this.hidden
+    )
+      this.pendingComments = undefined;
     // Comments that can't open no longer hold catch-up open.
     if (result.state.name === "failed" && before.name !== "failed") this.catchUp.recheck();
     if (result.state.name !== before.name) {
@@ -3237,9 +3250,13 @@ export class PageSession {
       );
   }
   /** Adopt the comments document a lookup found. */
-  async installComments(handle: ClientHandle) {
+  async installComments(handle: ClientHandle, attempt: number) {
     this.commentsFound = undefined;
-    if (!handle || !this.alive || this.hidden) return;
+    if (!handle || !this.alive || this.hidden) {
+      if (handle?.documentId)
+        this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
+      return;
+    }
     // While its checks run, the found document waits where a retirement's
     // capture reads it (#liveCommentsDoc), and nothing renders from it.
     this.pendingComments = handle;
@@ -3253,17 +3270,31 @@ export class PageSession {
     });
     // A retirement in this tab captured the waiting document. It stays there
     // for Try again until the release lets it go.
-    if (this.hidden) return;
+    if (this.hidden) {
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
+      return;
+    }
     if (this.pendingComments === handle) this.pendingComments = undefined;
     const opened = this.commentsOpen$.snapshot();
-    // A replaced lookup or replica, or a closed session, installs nothing.
-    if (!current() || !this.alive || opened.name !== "ready" || opened.id !== handle.documentId)
+    // A superseded lookup or replaced document drops silently so it cannot
+    // interfere with a newer install (even one that also starts at attempt 1).
+    if (
+      opened.name !== "installing" ||
+      opened.attempt !== attempt ||
+      opened.id !== handle.documentId
+    )
       return;
+    // A replaced replica or closed session refuses this install cleanly.
+    if (!current() || !this.alive) {
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
+      return;
+    }
     if (standing === "revoked" || standing === "deleted") {
       // Retire this tab too. The retirement captures the found document in
       // the same step that hides the Page, so its unsent comments reach the
       // archive and nothing renders them.
       this.pendingComments = handle;
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       if (standing === "deleted") await this.markDeleted();
       else await this.revoke();
       if (!this.hidden && this.pendingComments === handle) this.pendingComments = undefined;
@@ -3271,6 +3302,7 @@ export class PageSession {
     }
     if (standing === "replaced") {
       // Another grant's entry: pause as a checkpoint write would.
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       if (["open", "paused"].includes(this.phase$.snapshot().name)) await this.localAccessChanged();
       return;
     }
@@ -3279,6 +3311,7 @@ export class PageSession {
     handle.on("change", () => {
       if (this.commentsHandle === handle) this.receiveCommentsChange();
     });
+    this.commentsOpen({ type: "installed", attempt, id: handle.documentId });
     // The comments replica may already hold the host's frontier.
     this.catchUp.recheck();
     if (this.localPage && this.localPage.comments_document_id !== handle.documentId)

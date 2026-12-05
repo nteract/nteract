@@ -4,12 +4,16 @@
  * The comments document is found in this replica's repo by its document ID,
  * which discovery names (or the local record, once a discovery has). The
  * lookup can time out or fail while the Page itself is connected, so it gets
- * its own lifecycle with retries and a visible failure.
+ * its own lifecycle with retries and a visible failure. Once a lookup finds a
+ * handle, installation checks stored standing before adopting it, so that
+ * async step has its own `installing` state before `ready`.
  *
  * States:
  * - closed: nothing to open; no replica, or no document ID yet.
  * - opening: lookup `attempt` for document `id` is running.
- * - ready: the comments document is open.
+ * - installing: lookup `attempt` found document `id`; standing check is
+ *   running before the handle is adopted.
+ * - ready: the comments document is adopted and open (`commentsHandle` live).
  * - retrying: lookup `attempt` failed; the next one waits on a timer.
  * - failed: lookups kept failing. Comments stay read-only and the Page says
  *   so, until a reconnect or an explicit retry starts over.
@@ -18,6 +22,8 @@
  * - open: the replica knows document `id` (discovery, or the local record).
  * - opened / lookupFailed: lookup `attempt` settled. An attempt that isn't
  *   the current one was cancelled, so its result is ignored.
+ * - installed / installRefused: install `attempt` either adopted the handle
+ *   (`ready`) or was refused/aborted during the standing check (`closed`).
  * - timer: the retry timer for `attempt` fired.
  * - reconnected: the Page's connection was (re)admitted; a failed or waiting
  *   lookup starts over at once.
@@ -29,13 +35,14 @@
  * - cancel: abort lookup `attempt` (its late result is ignored anyway).
  * - schedule: arm the retry timer for `attempt` after `delay` ms.
  * - clearTimer: disarm the retry timer.
- * - install: adopt the handle lookup `attempt` found.
+ * - install: check stored standing and adopt the handle lookup `attempt` found.
  */
 import { defineMachine, reject } from "../shared/machine.ts";
 
 export type CommentsOpenState =
   | { name: "closed" }
   | { name: "opening"; attempt: number; id: string }
+  | { name: "installing"; attempt: number; id: string }
   | { name: "ready"; id: string }
   | { name: "retrying"; attempt: number; id: string }
   | { name: "failed"; attempt: number; id: string };
@@ -43,6 +50,8 @@ export type CommentsOpenEvent =
   | { type: "open"; id: string }
   | { type: "opened"; attempt: number }
   | { type: "lookupFailed"; attempt: number }
+  | { type: "installed"; attempt: number; id: string }
+  | { type: "installRefused"; attempt: number; id: string }
   | { type: "timer"; attempt: number }
   | { type: "reconnected" }
   | { type: "retry" }
@@ -97,11 +106,24 @@ const shape =
 
 export const commentsOpenSpec = Object.freeze({
   name: "comments-open",
-  states: ["closed", "opening", "ready", "retrying", "failed"],
-  events: ["open", "opened", "lookupFailed", "timer", "reconnected", "retry", "close"],
+  states: ["closed", "opening", "installing", "ready", "retrying", "failed"],
+  events: [
+    "open",
+    "opened",
+    "lookupFailed",
+    "installed",
+    "installRefused",
+    "timer",
+    "reconnected",
+    "retry",
+    "close",
+  ],
   cases: {
     "opening/opened": ["current", "stale"],
     "opening/lookupFailed": ["retry", "exhausted", "stale"],
+    "installing/open": ["same", "other"],
+    "installing/installed": ["current", "stale", "otherDoc"],
+    "installing/installRefused": ["current", "stale", "otherDoc"],
     "retrying/timer": ["current", "stale"],
     "closed/open": ["new"],
     "ready/open": ["same", "other"],
@@ -110,6 +132,7 @@ export const commentsOpenSpec = Object.freeze({
     states: {
       closed: shape("name", []),
       opening: shape("name", ["attempt", "id"], attempt, id),
+      installing: shape("name", ["attempt", "id"], attempt, id),
       ready: shape("name", ["id"], id),
       retrying: shape("name", ["attempt", "id"], attempt, id),
       failed: shape("name", ["attempt", "id"], attempt, id),
@@ -118,6 +141,8 @@ export const commentsOpenSpec = Object.freeze({
       open: shape("type", ["id"], id),
       opened: shape("type", ["attempt"], attempt),
       lookupFailed: shape("type", ["attempt"], attempt),
+      installed: shape("type", ["attempt", "id"], attempt, id),
+      installRefused: shape("type", ["attempt", "id"], attempt, id),
       timer: shape("type", ["attempt"], attempt),
       reconnected: shape("type", []),
       retry: shape("type", []),
@@ -180,7 +205,17 @@ function transition(
     case "opened":
       if (state.name !== "opening" || state.attempt !== event.attempt)
         return reject(state, REJECT.stale);
-      return ok({ name: "ready", id: state.id }, [{ type: "install", attempt: event.attempt }]);
+      return ok({ name: "installing", attempt: event.attempt, id: state.id }, [
+        { type: "install", attempt: event.attempt },
+      ]);
+    case "installed":
+      if (state.name !== "installing" || state.attempt !== event.attempt || state.id !== event.id)
+        return reject(state, REJECT.stale);
+      return ok({ name: "ready", id: state.id });
+    case "installRefused":
+      if (state.name !== "installing" || state.attempt !== event.attempt || state.id !== event.id)
+        return reject(state, REJECT.stale);
+      return ok({ name: "closed" });
     case "lookupFailed":
       if (state.name !== "opening" || state.attempt !== event.attempt)
         return reject(state, REJECT.stale);
