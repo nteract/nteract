@@ -200,10 +200,32 @@ type OpenOptions = {
   historyMode?: HistoryMode;
   nameIt?: boolean;
   projectId?: string | null;
+  project?: Project | null;
   anchor?: string | null;
   slug?: string | null;
   thread?: string | null;
 };
+
+/** Extract a usable `Project` record from a `create_project` receipt when it
+ * already carries `document_id`, so opening the newly created Project skips a
+ * redundant `get_project` round trip. */
+function projectFromReceipt(receipt: unknown): Project | null {
+  if (!receipt || typeof receipt !== "object") return null;
+  const candidate = receipt as Partial<Project>;
+  if (
+    typeof candidate.project_id !== "string" ||
+    !candidate.project_id ||
+    typeof candidate.document_id !== "string" ||
+    !candidate.document_id
+  )
+    return null;
+  return {
+    ...candidate,
+    project_id: candidate.project_id,
+    document_id: candidate.document_id,
+    role: candidate.role ?? "owner",
+  } as Project;
+}
 type WithoutSession<E> = E extends unknown ? Omit<E, "session"> : never;
 type ShellTitleEvent = WithoutSession<TitleInputEvent>;
 type TitleSelection = TitleSnapshot & {
@@ -853,6 +875,7 @@ function App() {
       historyMode = "push",
       nameIt = false,
       projectId = null,
+      project: initialProject = null,
       anchor = null,
       slug = null,
       thread = null,
@@ -901,10 +924,18 @@ function App() {
       // A quick Back may revisit a replica whose final local checkpoint is
       // still flushing. Wait only for that same Page, never an unrelated one.
       const principal = authentication.current?.identity?.principal;
-      let project = null;
+      let project: Project | null =
+        initialProject &&
+        projectId &&
+        initialProject.project_id === projectId &&
+        initialProject.document_id
+          ? initialProject
+          : null;
       if (projectId) {
-        project = await tool("get_project", { project_id: projectId });
-        if (!navigationCurrent(revision, principal)) return;
+        if (!project) {
+          project = await tool("get_project", { project_id: projectId });
+          if (!navigationCurrent(revision, principal)) return;
+        }
         id = project.document_id ?? null;
         if (!id) throw new Error("This Project has no document to open.");
       }
@@ -991,7 +1022,7 @@ function App() {
   }
   function openProject(
     projectId: string,
-    { historyMode = "push", anchor = null }: OpenOptions = {},
+    { historyMode = "push", anchor = null, project = null }: OpenOptions = {},
   ) {
     if (host.current && placement?.kind === "project" && placement.project_id === projectId) {
       if (historyMode !== "none")
@@ -1000,7 +1031,7 @@ function App() {
       setProjectOpen(projectId);
       return;
     }
-    return open(null, { projectId, historyMode, anchor });
+    return open(null, { projectId, project, historyMode, anchor });
   }
   /** A link in Page content to another Page or Project (HeadingAnchors). */
   function openRoute(route: import("./PageLinkCard.tsx").PageLinkRoute, anchor?: string | null) {
@@ -1762,11 +1793,12 @@ function App() {
         () => {},
       );
   }
-  /** A Project was created: list it and open it. */
-  function projectCreated(projectId: string) {
+  /** A Project was created: list it and open it, reusing the creation receipt
+   * when it already carries `document_id` so no extra `get_project` round trip runs. */
+  function projectCreated(projectId: string, receipt?: unknown) {
     setContainerDialog(null);
     void refresh({ fresh: true }).catch(() => {});
-    openProject(projectId);
+    openProject(projectId, { project: projectFromReceipt(receipt) });
   }
   async function remove() {
     const deleting = host.current;
@@ -2645,7 +2677,7 @@ function App() {
                     "project_id" in receipt &&
                     typeof receipt.project_id === "string"
                   )
-                    projectCreated(receipt.project_id);
+                    projectCreated(receipt.project_id, receipt);
                 }}
               />
             </LazyDialogBoundary>

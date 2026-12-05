@@ -2993,3 +2993,116 @@ test("Move to… opens nothing if the account changed while read_page was asked"
   assert.match(document.body.textContent, /Sign in with this Page's original account to move it\./);
   assert.equal(markup(".breadcrumbs"), null, "nor the answer's location");
 });
+
+test("creating a Project reuses the create_project receipt without an extra get_project round trip", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    return fakeSession(id, "one", "Brand new Project");
+  };
+  history.replaceState(null, "", "/projects");
+  const app = await boot(signedIn, {
+    ...catalog,
+    create_project: ({ title }) => ({
+      project_id: PROJECT,
+      document_id: ROADMAP,
+      title,
+      description: "",
+      role: "owner",
+      revision: 1,
+    }),
+    read_page: ({ page_id }) => ({
+      page_id,
+      project_id: PROJECT,
+      kind: "project",
+      breadcrumbs: [],
+    }),
+    get_project: () => {
+      throw new Error(
+        "should not call get_project when create_project receipt carries document_id",
+      );
+    },
+  });
+  await settle();
+  const createBtn = [...document.querySelectorAll(".library-heading button")].find(
+    (b) => b.textContent?.trim() === "New Project",
+  );
+  assert.ok(createBtn, "New Project button renders on /projects");
+  await click(createBtn);
+  const titleInput = await until(() => document.querySelector(".container-dialog input"));
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(titleInput, "Fast Project");
+    titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  const submit = [...document.querySelectorAll(".container-dialog button")].find(
+    (b) => b.textContent?.trim() === "Create Project",
+  );
+  await click(submit);
+  await until(() => document.querySelector(".document-print-title"));
+  assert.deepEqual(opened, [ROADMAP]);
+  assert.equal(toolCalls(app, "create_project"), 1);
+  assert.equal(toolCalls(app, "get_project"), 0, "skips redundant get_project round trip");
+  assert.equal(shownPagePath(), `/project/${PROJECT}`);
+  assert.ok(
+    await until(() => pageAction("Delete Project…")),
+    "receipt-derived owner role enables Delete Project… without calling get_project",
+  );
+});
+
+test("creating a Project falls back to get_project when the receipt omits document_id", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    return fakeSession(id, "one", "Fallback Project");
+  };
+  history.replaceState(null, "", "/projects");
+  const app = await boot(signedIn, {
+    ...catalog,
+    create_project: ({ title }) => ({
+      project_id: PROJECT,
+      title,
+    }),
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: ROADMAP,
+      title: "Fallback Project",
+      role: "owner",
+      revision: 1,
+    }),
+    read_page: ({ page_id }) => ({
+      page_id,
+      project_id: PROJECT,
+      kind: "project",
+      breadcrumbs: [],
+    }),
+  });
+  await settle();
+  const createBtn = [...document.querySelectorAll(".library-heading button")].find(
+    (b) => b.textContent?.trim() === "New Project",
+  );
+  await click(createBtn);
+  const titleInput = await until(() => document.querySelector(".container-dialog input"));
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(titleInput, "Fallback Project");
+    titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  const submit = [...document.querySelectorAll(".container-dialog button")].find(
+    (b) => b.textContent?.trim() === "Create Project",
+  );
+  await click(submit);
+  await until(() => document.querySelector(".document-print-title"));
+  assert.deepEqual(opened, [ROADMAP]);
+  assert.equal(toolCalls(app, "create_project"), 1);
+  assert.equal(
+    toolCalls(app, "get_project"),
+    1,
+    "falls back to get_project when document_id is absent",
+  );
+  assert.equal(shownPagePath(), `/project/${PROJECT}`);
+});
