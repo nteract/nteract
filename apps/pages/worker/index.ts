@@ -10326,11 +10326,19 @@ export class Page {
     const readable = formats.length > 1 ? null : parseDeclaredFormats(formats[0]);
     if (!readable) throw new HttpError(400, "Invalid formats");
     // A plain socket from a tab that already holds one replaces it, so the
-    // stale socket's slot is free for this one.
-    const sender = loadedPageValue(this.plain, "sync host").sender(
-      identity,
-      new URL(request.url).searchParams.get("sender"),
-    );
+    // stale socket's slot is free for this one — up to the per-sender
+    // replacement budget, so two processes sharing a sender ID can't thrash.
+    const plainHost = loadedPageValue(this.plain, "sync host");
+    const sender = plainHost.sender(identity, new URL(request.url).searchParams.get("sender"));
+    if (sender.replaces && !plainHost.canReplace(identity, sender.senderId)) {
+      return refuseSocket(
+        withAdmissionReason(
+          new HttpError(429, "Too many reconnections for this tab"),
+          "connection_capacity",
+        ),
+        identity,
+      );
+    }
     const capacity = this.connectionCapacity(identity, sender.replaces?.wire);
     if (capacity) return refuseSocket(capacity, identity);
     try {
@@ -10460,6 +10468,7 @@ export class Page {
       }
       this.persistSocketAttachment(entry);
       if (sender.replaces && !sender.replaces.closed) {
+        loadedPageValue(this.plain, "sync host").recordReplacement(identity, sender.senderId);
         const replaced = plainSessionReplaced();
         logAdmissionDenied(replaced, { stage: "native", identity });
         sender.replaces.transport.close(admissionCloseCode(replaced), admissionCode(replaced));
@@ -10511,6 +10520,7 @@ export class Page {
     conn.wire = wire;
     // After the new socket is in: the replaced one's close releases its slot.
     if (sender.replaces && !sender.replaces.closed) {
+      loadedPageValue(this.plain, "sync host").recordReplacement(identity, sender.senderId);
       const replaced = plainSessionReplaced();
       logAdmissionDenied(replaced, { stage: "native", identity });
       sender.replaces.transport.close(admissionCloseCode(replaced), admissionCode(replaced));

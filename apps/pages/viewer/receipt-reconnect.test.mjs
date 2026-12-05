@@ -14,7 +14,7 @@ import {
   REFUSAL_LIMIT,
   backoffStep,
 } from "./reconnect-machine.ts";
-import { SERVER_UNREACHABLE } from "./alerts.ts";
+import { SERVER_BUSY, SERVER_UNREACHABLE } from "./alerts.ts";
 import { SLOW_SAVE_MS } from "./sync-status-machine.ts";
 import { CATCH_UP_LIMIT_MS, CATCH_UP_SHOW_MS } from "./catch-up-machine.ts";
 import { VirtualTimeScheduler } from "rxjs";
@@ -565,7 +565,10 @@ test("eight admitted Project leases reconnect at base delay despite discovery an
   assert.equal(f.session.retryTimer, undefined);
 });
 
-for (const reason of ["temporarily_unavailable", "project_lease_expired"]) {
+for (const [reason, expectedCopy] of [
+  ["temporarily_unavailable", SERVER_BUSY],
+  ["project_lease_expired", SERVER_UNREACHABLE],
+]) {
   test(`eight early ${reason} closes before admission still back off and report an outage`, async (t) => {
     const f = fixture(t, { random: () => 0, date: true });
     f.hooks.setup = async () => {
@@ -577,11 +580,11 @@ for (const reason of ["temporarily_unavailable", "project_lease_expired"]) {
       assert.equal(f.session.retryAttempts, attempt);
       if (attempt < 8) await f.advance(backoffStep(attempt - 1) / 2);
     }
-    assert.equal(f.session.connectionProblem, SERVER_UNREACHABLE);
+    assert.equal(f.session.connectionProblem, expectedCopy);
   });
 }
 
-test("eight admitted but unstable generic 4503 closes retain exponential backoff", async (t) => {
+test("eight admitted but unstable generic 4503 closes retain exponential backoff and show busy copy", async (t) => {
   const f = fixture(t, { random: () => 0, date: true });
   f.hooks.receipt = (request) => Response.json({ durableHeads: request.heads });
   await f.session.openConnection(false);
@@ -593,7 +596,7 @@ test("eight admitted but unstable generic 4503 closes retain exponential backoff
     assert.equal(f.session.retryAttempts, attempt);
     if (attempt < 8) await f.advance(backoffStep(attempt - 1) / 2);
   }
-  assert.equal(f.session.connectionProblem, SERVER_UNREACHABLE);
+  assert.equal(f.session.connectionProblem, SERVER_BUSY);
 });
 
 test("refused native admission does not reset reconnect backoff", async (t) => {

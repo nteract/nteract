@@ -209,6 +209,57 @@ export function plainSender<
   return { senderId: mint(), replaces: null };
 }
 
+/** Per-sender sliding window for replacing an open plain-sync socket: allows
+ * normal idle/restart reconnects while refusing a two-tab thrashing loop. */
+export const REPLACEMENT_WINDOW_MS = 60_000;
+export const MAX_REPLACEMENTS_PER_WINDOW = 6;
+const MAX_TRACKED_REPLACEMENT_SENDERS = 128;
+
+export class ReplacementBudget {
+  readonly #windowMs: number;
+  readonly #max: number;
+  readonly #events: Map<string, number[]> = new Map();
+
+  constructor({
+    windowMs = REPLACEMENT_WINDOW_MS,
+    max = MAX_REPLACEMENTS_PER_WINDOW,
+  }: { windowMs?: number; max?: number } = {}) {
+    this.#windowMs = windowMs;
+    this.#max = max;
+  }
+
+  #prune(key: string, now: number): number[] {
+    const cutoff = now - this.#windowMs;
+    const list = this.#events.get(key);
+    if (!list) return [];
+    const kept = list.filter((ts) => ts > cutoff);
+    if (kept.length === 0) this.#events.delete(key);
+    else if (kept.length !== list.length) this.#events.set(key, kept);
+    return kept;
+  }
+
+  canReplace(key: string, now: number = Date.now()): boolean {
+    return this.#prune(key, now).length < this.#max;
+  }
+
+  record(key: string, now: number = Date.now()): boolean {
+    const kept = this.#prune(key, now);
+    if (kept.length >= this.#max) return false;
+    kept.push(now);
+    this.#events.delete(key);
+    this.#events.set(key, kept);
+    while (this.#events.size > MAX_TRACKED_REPLACEMENT_SENDERS) {
+      const oldest = this.#events.keys().next().value;
+      if (oldest === undefined) break;
+      this.#events.delete(oldest);
+    }
+    return true;
+  }
+}
+
+export const replacementKey = (identity: Partial<PagesCompactIdentity>, senderId: string) =>
+  `${identity.principal ?? ""}\0${identity.driver ?? ""}\0${senderId}`;
+
 /** The close for a connection a newer socket from the same tab replaced. */
 export function plainSessionReplaced() {
   return withAdmissionReason(
@@ -442,6 +493,8 @@ export class PlainSync {
     return this.host.durableHeads(treeOf(documentId));
   }
 
+  readonly #replacements = new ReplacementBudget();
+
   /**
    * plainSender over this host's connections.
    */
@@ -451,6 +504,18 @@ export class PlainSync {
     mint: () => string = () => `b-${crypto.randomUUID()}`,
   ) {
     return plainSender(this.host.connections(), identity, requested, mint);
+  }
+
+  canReplace(identity: Partial<PagesCompactIdentity>, senderId: string, now = Date.now()): boolean {
+    return this.#replacements.canReplace(replacementKey(identity, senderId), now);
+  }
+
+  recordReplacement(
+    identity: Partial<PagesCompactIdentity>,
+    senderId: string,
+    now = Date.now(),
+  ): boolean {
+    return this.#replacements.record(replacementKey(identity, senderId), now);
   }
 
   /**
