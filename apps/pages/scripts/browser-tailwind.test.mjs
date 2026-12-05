@@ -92,9 +92,10 @@ test("tailwindSourceFiles follows @/components/ui/* transitively and skips tests
 
   const candidates = new Set();
   collectTailwindCandidates(
-    'const cls = `inline-flex ${on ? "bg-primary/90" : "bg-transparent"} [&_svg]:size-4 w-[min(520px,calc(100vw-2rem))] max-h-[min(76dvh,660px)]`;',
+    'const cls = `inline-flex ${on ? "bg-primary/90" : "bg-transparent"} [&_svg]:size-4 [&>svg]:size-4 w-[min(520px,calc(100vw-2rem))] max-h-[min(76dvh,660px)]`;',
     candidates,
   );
+  assert.ok(candidates.has("[&>svg]:size-4"));
   assert.ok(candidates.has("inline-flex"));
   assert.ok(candidates.has("bg-primary/90"));
   assert.ok(candidates.has("bg-transparent"));

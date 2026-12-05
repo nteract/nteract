@@ -3,7 +3,7 @@ import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
-import { workerWasmPlugin } from "./worker-modules.mjs";
+import { checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 import { mermaidSource } from "./browser-mermaid.mjs";
 import { wasmUrlDefine } from "./browser-wasm.mjs";
 import { siftCsvWasmPath, siftWasmPath } from "./browser-sift.mjs";
@@ -207,7 +207,12 @@ await build({
   external: ["node:*"],
   outfile: path.join(dist, "index.js"),
   // The Worker's own pages (/connect, OAuth) load the hashed theme and styles.
-  define: { ...buildDefine, ...catalogDefine, ...shellAssetDefine(Object.values(assets)) },
+  define: {
+    ...buildDefine,
+    ...catalogDefine,
+    ...checkerDefines(),
+    ...shellAssetDefine(Object.values(assets)),
+  },
   plugins: [celldCborPlugin(), workerWasmPlugin(dist)],
 });
 // The output Worker, with the same build id: the module the release package

@@ -1,4 +1,5 @@
-import { standardImports } from "./shared/widget-imports.ts";
+import * as lucide from "lucide-react";
+import { standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 
 /** Public route serving the standalone zero-dependency Node dry-runner for Pages views. */
@@ -10,6 +11,15 @@ export const CHECK_VIEW_PATH = "/llms/check-view.mjs";
  * without a browser. Standard library names and host CSS variables are
  * interpolated from this build so the runner stays aligned with the host.
  */
+declare const __PAGES_LUCIDE_EXPORTS__: string;
+const lucideExports = (
+  typeof __PAGES_LUCIDE_EXPORTS__ === "string"
+    ? __PAGES_LUCIDE_EXPORTS__.split(" ")
+    : Object.keys(lucide)
+)
+  .filter((name) => name !== "default" && /^[a-zA-Z_$][\w$]*$/.test(name))
+  .join(" ");
+
 const LOADER_HOOK_SOURCE = `
 let cfg = { libraries: [], imports: {}, files: [], userUrls: [], allowNetwork: false };
 
@@ -375,8 +385,10 @@ function stubModule(specifier) {
   } else {
     lines.push("const p = baseProxy;");
   }
-  if (specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
+  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
   const namedByLib = {
+    ...${JSON.stringify(viewComponents)},
+    "lucide-react": ${JSON.stringify(lucideExports)}.split(" "),
     react: ["createElement", "Fragment", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
     "react-dom": ["createPortal", "flushSync"],
     "react-dom/client": ["createRoot", "hydrateRoot"],
@@ -390,8 +402,16 @@ function stubModule(specifier) {
     "semiotic/ordinal": "AnnotationLabel BarChart BoxPlot DEFAULT_HIT_RADIUS DonutChart DotPlot FunnelChart GaugeChart GroupedBarChart Histogram LikertChart MultiLineTooltip OrdinalCustomChart PieChart RadarChart RidgelinePlot StackedBarChart StreamOrdinalFrame SwarmPlot SwimlaneChart Tooltip TooltipRoot ViolinPlot composeStyleRules createHatchPattern dataStateLegend estimateLabelWidth glyphExtent glyphPlacement hasOwnTooltipChrome hasTooltipContent hatchFillId hatchPatternDef hitTargetPoint hitTargetRect isHatchFill makeNodeRuleContext makeRuleValueResolver makeStyleRuleStyleFn makeXYRuleContext markTooltipChrome matchesThreshold preloadFillPatterns resolveResponsiveRules resolveStyleRules resolveSvgFill responsiveRuleMatches ruleMatches useCustomLayoutSelection".split(" "),
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
-  for (const name of namedByLib[specifier] || [])
-    lines.push("export const " + name + " = p." + name + ";");
+  const renderChildren = "({ children } = {}) => children ?? null";
+  for (const name of namedByLib[specifier] || []) {
+    let value = "p." + name;
+    if (specifier.startsWith("@/components/ui/")) {
+      value = /^[A-Z]/.test(name) ? renderChildren : "() => ''";
+    } else if (specifier === "lucide-react" && /^[A-Z]/.test(name)) {
+      value = name === "LucideProvider" ? renderChildren : "() => null";
+    }
+    lines.push("export const " + name + " = " + value + ";");
+  }
   return lines.join("\\n");
 }
 
@@ -1476,6 +1496,7 @@ function installBrowserGlobals(context, allowNetwork) {
   const winListeners = new Map();
   const win = {
     document: doc,
+    HTMLIFrameElement: class HTMLIFrameElement extends ShimElement {},
     devicePixelRatio: 1,
     innerWidth: 720,
     innerHeight: 600,

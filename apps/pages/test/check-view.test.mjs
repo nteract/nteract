@@ -1,3 +1,4 @@
+import { viewComponents } from "../shared/widget-imports.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -86,9 +87,14 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
     path.join(dir, "entry.js"),
     `import { readTitle } from "my-helper";
      import * as Plot from "@observablehq/plot";
+     import { Compass, LucideProvider } from "lucide-react";
+     import { TabsTrigger } from "@/components/ui/tabs";
+     import { Button } from "@/components/ui/button";
      import { SankeyDiagram } from "semiotic/network";
      import { BoxPlot } from "semiotic/ordinal";
      export async function render({ model, el, signal, host }) {
+       if (Compass({}) !== null || TabsTrigger({ children: "tab" }) !== "tab" || Button({ children: "button" }) !== "button") throw Error("Unexpected control stub");
+       if (LucideProvider({ children: "icon" }) !== "icon" || Button() !== null) throw Error("Unexpected component children");
        const title = await readTitle();
        const rows = await model.get("rows").csv({ typed: true });
        if (rows.length !== 2 || rows[0].count !== 10 || rows[0].active !== true)
@@ -410,8 +416,18 @@ test("the offline checker exposes the pinned optional libraries' ESM exports", a
   const checker = path.join(dir, "check-view.mjs");
   writeFileSync(checker, await fetchServedScript());
   const entry = path.join(dir, "entry.mjs");
-  for (const id of ["katex", "pele", "semiotic/network", "semiotic/xy", "semiotic/ordinal"]) {
-    const names = Object.keys(await import(id)).sort();
+  for (const id of [
+    "katex",
+    "pele",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
+    "lucide-react",
+    ...Object.keys(viewComponents),
+  ]) {
+    const names = Object.keys(await import(id))
+      .filter((name) => !(id === "lucide-react" && ["default", "module.exports"].includes(name)))
+      .sort();
     writeFileSync(
       entry,
       `import * as lib from "${id}";
