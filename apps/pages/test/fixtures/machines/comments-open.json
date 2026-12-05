@@ -37,11 +37,13 @@
     ],
     "installing/installed": [
       "current",
-      "stale"
+      "stale",
+      "otherDoc"
     ],
     "installing/installRefused": [
       "current",
-      "stale"
+      "stale",
+      "otherDoc"
     ],
     "retrying/timer": [
       "current",
@@ -989,7 +991,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 1
+        "attempt": 1,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1006,7 +1009,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 1
+        "attempt": 1,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1025,7 +1029,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 2
+        "attempt": 2,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1046,7 +1051,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 2
+        "attempt": 2,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1066,7 +1072,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 1
+        "attempt": 1,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1085,7 +1092,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 1
+        "attempt": 1,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1105,7 +1113,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 2
+        "attempt": 2,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1126,7 +1135,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 2
+        "attempt": 2,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1147,7 +1157,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 5
+        "attempt": 5,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1168,7 +1179,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 5
+        "attempt": 5,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1281,7 +1293,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 2
+        "attempt": 2,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1301,7 +1314,8 @@
       },
       "event": {
         "type": "installed",
-        "attempt": 1
+        "attempt": 1,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1323,7 +1337,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 2
+        "attempt": 2,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1342,7 +1357,8 @@
       },
       "event": {
         "type": "installRefused",
-        "attempt": 1
+        "attempt": 1,
+        "id": "doc-a"
       },
       "expect": {
         "state": {
@@ -1430,6 +1446,52 @@
           "name": "closed"
         },
         "effects": []
+      }
+    },
+    {
+      "label": "installed for another document at the same attempt is ignored",
+      "case": "otherDoc",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 2,
+        "id": "doc-b"
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installRefused for another document at the same attempt is ignored",
+      "case": "otherDoc",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 2,
+        "id": "doc-b"
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
       }
     }
   ]

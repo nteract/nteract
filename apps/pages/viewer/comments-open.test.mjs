@@ -311,9 +311,7 @@ test("closing while installing cancels adoption and never enters ready", async (
   session.openComments("doc-1");
   await tick();
   repo.calls[0].resolve(handleFor("doc-1"));
-  // Wait for the lookup promise to hand off into installing, then close before standing settles.
-  await Promise.resolve();
-  await Promise.resolve();
+  await until(() => session.commentsOpen$.snapshot().name === "installing");
   assert.equal(session.commentsOpen$.snapshot().name, "installing");
   session.commentsOpen({ type: "close" });
   await until(() => false, 20);
@@ -321,4 +319,23 @@ test("closing while installing cancels adoption and never enters ready", async (
   assert.equal(session.commentsHandle, undefined);
   assert.equal(session.pendingComments, undefined);
   assert.equal(names.includes("ready"), false, "never claims ready when closed during install");
+});
+
+test("a stale install for doc-1 at attempt 1 cannot refuse a replacement install for doc-2 at attempt 1", async (t) => {
+  const { session, repo } = fixture(t);
+  session.openComments("doc-1");
+  await tick();
+  // doc-1 lookup resolves at attempt 1 -> enters installing(1, doc-1).
+  repo.calls[0].resolve(handleFor("doc-1"));
+  await until(() => session.commentsOpen$.snapshot().name === "installing");
+  // Discovery switches to doc-2 while doc-1's standing check is still in flight.
+  session.openComments("doc-2");
+  await tick();
+  assert.equal(repo.calls.length, 2);
+  // doc-2 lookup resolves at attempt 1 -> enters installing(1, doc-2).
+  repo.calls[1].resolve(handleFor("doc-2"));
+  await until(() => session.commentsOpen$.snapshot().name === "ready");
+  assert.equal(session.commentsHandle?.documentId, "doc-2");
+  assert.equal(session.commentsOpen$.snapshot().id, "doc-2");
+  assert.equal(session.canComment, true);
 });

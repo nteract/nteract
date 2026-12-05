@@ -1656,12 +1656,13 @@ export class PageSession {
       formatGateStep(this.formatGate, { type: "edit" }).allowed === true;
     this.canWrite = content && !!this.credentialCanWrite && !!this.access?.canWrite;
     // Comments are written to the comments document, so they wait until the
-    // install adopts the handle (`ready`) and the Page's stamp says comments moved.
+    // install adopts the handle (`commentsView` live, never during `installing`)
+    // and the Page's stamp says comments moved.
     this.canComment =
       content &&
       !!this.credentialCanWrite &&
       !!this.access?.canComment &&
-      this.commentsOpen$.snapshot().name === "ready" &&
+      this.commentsOpen$.snapshot().name !== "installing" &&
       !!this.commentsView;
     this.canManageAccess = enabled && !!this.credentialCanWrite && !!this.access?.canManageAccess;
     this.canDelete = enabled && !!this.credentialCanWrite && !!this.access?.canDelete;
@@ -3252,7 +3253,8 @@ export class PageSession {
   async installComments(handle: ClientHandle, attempt: number) {
     this.commentsFound = undefined;
     if (!handle || !this.alive || this.hidden) {
-      this.commentsOpen({ type: "installRefused", attempt });
+      if (handle?.documentId)
+        this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       return;
     }
     // While its checks run, the found document waits where a retirement's
@@ -3269,20 +3271,22 @@ export class PageSession {
     // A retirement in this tab captured the waiting document. It stays there
     // for Try again until the release lets it go.
     if (this.hidden) {
-      this.commentsOpen({ type: "installRefused", attempt });
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       return;
     }
     if (this.pendingComments === handle) this.pendingComments = undefined;
     const opened = this.commentsOpen$.snapshot();
-    // A replaced lookup or replica, or a closed session, installs nothing.
+    // A superseded lookup or replaced document drops silently so it cannot
+    // interfere with a newer install (even one that also starts at attempt 1).
     if (
-      !current() ||
-      !this.alive ||
       opened.name !== "installing" ||
       opened.attempt !== attempt ||
       opened.id !== handle.documentId
-    ) {
-      this.commentsOpen({ type: "installRefused", attempt });
+    )
+      return;
+    // A replaced replica or closed session refuses this install cleanly.
+    if (!current() || !this.alive) {
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       return;
     }
     if (standing === "revoked" || standing === "deleted") {
@@ -3290,7 +3294,7 @@ export class PageSession {
       // the same step that hides the Page, so its unsent comments reach the
       // archive and nothing renders them.
       this.pendingComments = handle;
-      this.commentsOpen({ type: "installRefused", attempt });
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       if (standing === "deleted") await this.markDeleted();
       else await this.revoke();
       if (!this.hidden && this.pendingComments === handle) this.pendingComments = undefined;
@@ -3298,7 +3302,7 @@ export class PageSession {
     }
     if (standing === "replaced") {
       // Another grant's entry: pause as a checkpoint write would.
-      this.commentsOpen({ type: "installRefused", attempt });
+      this.commentsOpen({ type: "installRefused", attempt, id: handle.documentId });
       if (["open", "paused"].includes(this.phase$.snapshot().name)) await this.localAccessChanged();
       return;
     }
@@ -3307,7 +3311,7 @@ export class PageSession {
     handle.on("change", () => {
       if (this.commentsHandle === handle) this.receiveCommentsChange();
     });
-    this.commentsOpen({ type: "installed", attempt });
+    this.commentsOpen({ type: "installed", attempt, id: handle.documentId });
     // The comments replica may already hold the host's frontier.
     this.catchUp.recheck();
     if (this.localPage && this.localPage.comments_document_id !== handle.documentId)

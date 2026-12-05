@@ -50,8 +50,8 @@ export type CommentsOpenEvent =
   | { type: "open"; id: string }
   | { type: "opened"; attempt: number }
   | { type: "lookupFailed"; attempt: number }
-  | { type: "installed"; attempt: number }
-  | { type: "installRefused"; attempt: number }
+  | { type: "installed"; attempt: number; id: string }
+  | { type: "installRefused"; attempt: number; id: string }
   | { type: "timer"; attempt: number }
   | { type: "reconnected" }
   | { type: "retry" }
@@ -122,8 +122,8 @@ export const commentsOpenSpec = Object.freeze({
     "opening/opened": ["current", "stale"],
     "opening/lookupFailed": ["retry", "exhausted", "stale"],
     "installing/open": ["same", "other"],
-    "installing/installed": ["current", "stale"],
-    "installing/installRefused": ["current", "stale"],
+    "installing/installed": ["current", "stale", "otherDoc"],
+    "installing/installRefused": ["current", "stale", "otherDoc"],
     "retrying/timer": ["current", "stale"],
     "closed/open": ["new"],
     "ready/open": ["same", "other"],
@@ -141,8 +141,8 @@ export const commentsOpenSpec = Object.freeze({
       open: shape("type", ["id"], id),
       opened: shape("type", ["attempt"], attempt),
       lookupFailed: shape("type", ["attempt"], attempt),
-      installed: shape("type", ["attempt"], attempt),
-      installRefused: shape("type", ["attempt"], attempt),
+      installed: shape("type", ["attempt", "id"], attempt, id),
+      installRefused: shape("type", ["attempt", "id"], attempt, id),
       timer: shape("type", ["attempt"], attempt),
       reconnected: shape("type", []),
       retry: shape("type", []),
@@ -209,11 +209,11 @@ function transition(
         { type: "install", attempt: event.attempt },
       ]);
     case "installed":
-      if (state.name !== "installing" || state.attempt !== event.attempt)
+      if (state.name !== "installing" || state.attempt !== event.attempt || state.id !== event.id)
         return reject(state, REJECT.stale);
       return ok({ name: "ready", id: state.id });
     case "installRefused":
-      if (state.name !== "installing" || state.attempt !== event.attempt)
+      if (state.name !== "installing" || state.attempt !== event.attempt || state.id !== event.id)
         return reject(state, REJECT.stale);
       return ok({ name: "closed" });
     case "lookupFailed":
