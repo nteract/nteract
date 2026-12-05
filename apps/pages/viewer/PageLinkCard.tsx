@@ -27,6 +27,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Boxes, ExternalLink, Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { isPlainNavigation } from "../shared/routes.ts";
 import { takesFocus } from "./editor-focus.ts";
 import { openInNewTab } from "./link-destination.ts";
@@ -366,33 +367,35 @@ function Readable({
       </div>
       <div className="page-link-card-actions">
         {!target.comment && (
-          <a
-            className="primary"
-            href={target.href}
-            onClick={(event) => {
-              if (event.defaultPrevented) return;
-              if (!isPlainNavigation(event)) return void onActed();
-              event.preventDefault();
-              onOpen();
-            }}
-            // A middle click opens a tab and fires no click.
-            onAuxClick={(event) => {
-              if (event.button === 1) onActed();
-            }}
-          >
-            Open
-          </a>
+          <Button asChild size="sm">
+            <a
+              href={target.href}
+              onClick={(event) => {
+                if (event.defaultPrevented) return;
+                if (!isPlainNavigation(event)) return void onActed();
+                event.preventDefault();
+                onOpen();
+              }}
+              // A middle click opens a tab and fires no click.
+              onAuxClick={(event) => {
+                if (event.button === 1) onActed();
+              }}
+            >
+              Open
+            </a>
+          </Button>
         )}
-        <button
+        <Button
           type="button"
-          className={target.comment ? "primary" : "subtle-button"}
+          variant={target.comment ? "default" : "outline"}
+          size="sm"
           onClick={() => {
             openInNewTab(target.href);
             onActed();
           }}
         >
           <ExternalLink size={15} aria-hidden="true" /> Open in new tab
-        </button>
+        </Button>
       </div>
     </>
   );

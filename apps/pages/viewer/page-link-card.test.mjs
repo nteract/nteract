@@ -1179,8 +1179,12 @@ test("a comment link's card offers only Open in new tab", async () => {
   await m.answer("card", { v: 1, page_id: other, card: null });
   const actions = [...m.card().querySelectorAll(".page-link-card-actions > *")];
   assert.deepEqual(
-    actions.map((action) => [action.tagName, action.textContent.trim(), action.className]),
-    [["BUTTON", "Open in new tab", "primary"]],
+    actions.map((action) => [
+      action.tagName,
+      action.textContent.trim(),
+      action.classList.contains("bg-primary"),
+    ]),
+    [["BUTTON", "Open in new tab", true]],
   );
   await act(async () => m.root.unmount());
 });

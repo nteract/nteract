@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import { EmptyStateArt } from "./EmptyStateArt.tsx";
 import { editorErrorMessage } from "./error-message.ts";
 import {
@@ -1546,10 +1548,15 @@ function EditMessage({
       target?.focus({ preventScroll: true });
     });
   }
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const valueSpans = typeof value === "object" && value !== null ? value.spans : undefined;
   const dirty = valueSpans !== initial && hasDraftText(value);
+  useEffect(() => {
+    if (!dirty && confirmingDiscard) setConfirmingDiscard(false);
+  }, [dirty, confirmingDiscard]);
   function cancel() {
-    if (!dirty || window.confirm("Discard your edits to this comment?")) close();
+    if (!dirty) close();
+    else setConfirmingDiscard(true);
   }
   const currentDraft = useRef(value);
   currentDraft.current = value;
@@ -1588,6 +1595,31 @@ function EditMessage({
       }}
     >
       {removed && <p role="status">This comment was removed. You can copy your changes.</p>}
+      {confirmingDiscard && (
+        <Notice
+          variant="card"
+          tone="warning"
+          role="alert"
+          className="mb-3"
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmingDiscard(false)}
+              >
+                Keep editing
+              </Button>
+              <Button type="button" variant="destructive" size="sm" onClick={close}>
+                Discard edits
+              </Button>
+            </>
+          }
+        >
+          <p>Discard your edits to this comment?</p>
+        </Notice>
+      )}
       <CommentForm
         label="Edit comment"
         submitLabel="Save"
@@ -1720,22 +1752,25 @@ function CommentForm({
         </p>
       )}
       <div className="comment-form-actions">
-        <button
-          className="primary comment-send"
+        <Button
+          type="submit"
+          size="sm"
+          className="comment-send"
           disabled={busy || uploading || disabled || Boolean(draftError) || !ready}
           title={submitLabel + " (⌘/Ctrl+Enter)"}
         >
           {submitLabel} <kbd aria-hidden="true">⌘↵</kbd>
-        </button>
+        </Button>
         {onCancel && (
-          <button type="button" className="subtle-button" onClick={onCancel} disabled={busy}>
+          <Button type="button" variant="outline" size="sm" onClick={onCancel} disabled={busy}>
             {cancelLabel}
-          </button>
+          </Button>
         )}
         {(disabled || (copyOnError && error)) && body.trim() && (
-          <button
+          <Button
             type="button"
-            className="subtle-button"
+            variant="outline"
+            size="sm"
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(body);
@@ -1746,12 +1781,12 @@ function CommentForm({
             }}
           >
             {copied ? "Copied" : "Copy"}
-          </button>
+          </Button>
         )}
         {onDiscard && ready && (
-          <button type="button" className="subtle-button" onClick={onDiscard} disabled={busy}>
+          <Button type="button" variant="ghost" size="sm" onClick={onDiscard} disabled={busy}>
             Discard
-          </button>
+          </Button>
         )}
       </div>
     </form>

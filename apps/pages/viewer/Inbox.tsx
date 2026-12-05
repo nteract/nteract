@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 import { ListSkeleton } from "./ListSkeleton.tsx";
 // The comment inbox, at /inbox: the account's comment threads across Pages,
@@ -183,15 +184,17 @@ export function Inbox({
       <div className="library-heading inbox-heading">
         <h1>Inbox</h1>
         {!view.unavailable && canWrite && (
-          <button
+          <Button
             type="button"
-            className="subtle-button inbox-mark-all"
+            variant="outline"
+            size="sm"
+            className="inbox-mark-all"
             disabled={!view.canMarkAll}
             aria-busy={view.marking || undefined}
             onClick={() => onRetry(() => listing.markAll())}
           >
             <CheckCheck size={16} aria-hidden="true" /> Mark all read
-          </button>
+          </Button>
         )}
       </div>
       {!view.unavailable && (
@@ -222,14 +225,15 @@ export function Inbox({
         {view.rows && view.partial && (
           <p className="inbox-notice" role="status">
             <span>{INBOX_PARTIAL_MESSAGE}</span>
-            <button
+            <Button
               type="button"
-              className="subtle-button"
+              variant="outline"
+              size="sm"
               disabled={view.refreshing}
               onClick={() => onRetry(() => listing.refresh())}
             >
               Retry
-            </button>
+            </Button>
           </p>
         )}
         {view.slow && (
@@ -241,13 +245,14 @@ export function Inbox({
           view.failed && (
             <p className="index-status inbox-state inbox-failed" role="alert">
               <span>{failedMessage || "The inbox couldn't load."}</span>
-              <button
+              <Button
                 type="button"
-                className="subtle-button"
+                variant="outline"
+                size="sm"
                 onClick={() => onRetry(() => listing.refresh())}
               >
                 Retry
-              </button>
+              </Button>
             </p>
           )
         )}
@@ -259,14 +264,15 @@ export function Inbox({
         {view.unsettled && (
           <p className="inbox-notice inbox-changed" role="status">
             <span>{INBOX_CHANGED_MESSAGE}</span>
-            <button
+            <Button
               type="button"
-              className="subtle-button"
+              variant="outline"
+              size="sm"
               disabled={view.refreshing}
               onClick={() => onRetry(() => listing.refresh())}
             >
               Retry
-            </button>
+            </Button>
           </p>
         )}
         {view.complete && groups.length === 0 && view.unlisted === 0 && !view.unsettled && (
@@ -351,29 +357,33 @@ function InboxFooter({
 }) {
   if (view.loadingMore)
     return (
-      <button type="button" className="subtle-button index-more" disabled>
+      <Button type="button" variant="outline" size="sm" className="index-more" disabled>
         Loading…
-      </button>
+      </Button>
     );
   if (view.stalled)
     return (
-      <button
+      <Button
         type="button"
-        className="subtle-button index-more"
+        variant="outline"
+        size="sm"
+        className="index-more"
         onClick={() => onRetry(() => listing.more())}
       >
         Try again
-      </button>
+      </Button>
     );
   if (view.canLoadMore)
     return (
-      <button
+      <Button
         type="button"
-        className="subtle-button index-more"
+        variant="outline"
+        size="sm"
+        className="index-more"
         onClick={() => onRetry(() => listing.more())}
       >
         Load more threads
-      </button>
+      </Button>
     );
   return null;
 }

@@ -96,25 +96,6 @@
   gap: 8px;
   margin-top: 12px;
 }
-.page-link-card-actions :is(a, button) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13.5px;
-  font-weight: 550;
-  text-decoration: none;
-}
-.page-link-card-actions .subtle-button {
-  border-color: var(--border);
-}
-.page-link-card-actions svg {
-  width: 15px;
-  height: 15px;
-}
 .page-link-card-lock {
   display: flex;
   align-items: flex-start;
