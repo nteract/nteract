@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronUp, Maximize2, Minimize2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import "./pane-header.css";
 
 /**
@@ -26,15 +27,17 @@ export function PaneBack({
   className?: string;
 }) {
   return (
-    <button
+    <Button
       ref={buttonRef}
       type="button"
-      className={`subtle-button pane-back ${className}`}
+      variant="ghost"
+      size="sm"
+      className={`pane-back ${className}`.trim()}
       onClick={onClick}
     >
       <ChevronLeft size={17} aria-hidden="true" />
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -56,24 +59,26 @@ export function PaneNavigation({
           <b>{position.index}</b> of {position.total}
         </span>
       )}
-      <button
+      <Button
         type="button"
-        className="icon-button"
+        variant="ghost"
+        size="icon"
         aria-label={`Previous ${item}`}
         disabled={!position || position.index <= 1}
         onClick={() => onStep(-1)}
       >
         <ChevronUp size={16} aria-hidden="true" />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="icon-button"
+        variant="ghost"
+        size="icon"
         aria-label={`Next ${item}`}
         disabled={!position || position.index >= position.total}
         onClick={() => onStep(1)}
       >
         <ChevronDown size={16} aria-hidden="true" />
-      </button>
+      </Button>
     </>
   );
 }
@@ -91,9 +96,11 @@ export function PaneExpand({
 }) {
   const label = `${expanded ? "Narrow" : "Expand"} ${name}`;
   return (
-    <button
+    <Button
       type="button"
-      className={`icon-button pane-expand ${className}`}
+      variant="ghost"
+      size="icon"
+      className={`pane-expand ${className}`.trim()}
       aria-label={label}
       title={label}
       onClick={onClick}
@@ -103,7 +110,7 @@ export function PaneExpand({
       ) : (
         <Maximize2 size={16} aria-hidden="true" />
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -115,8 +122,8 @@ export function PaneClose({
   label: string;
 }) {
   return (
-    <button type="button" className="icon-button" aria-label={label} onClick={onClick}>
+    <Button type="button" variant="ghost" size="icon" aria-label={label} onClick={onClick}>
       <X size={18} aria-hidden="true" />
-    </button>
+    </Button>
   );
 }

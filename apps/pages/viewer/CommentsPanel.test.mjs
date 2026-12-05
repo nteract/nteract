@@ -338,6 +338,52 @@ test("native dialog close clears editing and lets a second Edit click open clean
   assert.equal(reloadGate.hasDrafts(), false);
 });
 
+test("cancelling a dirty comment edit shows an inline discard confirmation instead of window.confirm", async (t) => {
+  const f = await fixture(t, { principal: "me" });
+  const source = A.from({ richText: "Original message" });
+  f.props.threads[0].messages[0].author.principal = "me";
+  f.props.session.access = { role: "editor" };
+  f.props.session.commentMessage = () => source;
+  let confirmCalls = 0;
+  const origConfirm = dom.window.confirm;
+  dom.window.confirm = () => {
+    confirmCalls++;
+    return true;
+  };
+  t.after(() => {
+    dom.window.confirm = origConfirm;
+  });
+
+  await f.render();
+  await f.open("first");
+  await f.click(f.view().querySelector(".message-edit"));
+  const dialog = f.container.querySelector(".message-edit-dialog");
+  const editor = dialog.querySelector("textarea");
+  await f.type(editor, "Edited text");
+
+  const cancelBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Cancel");
+  await f.click(cancelBtn);
+  assert.equal(confirmCalls, 0, "never invokes browser window.confirm");
+  const notice = dialog.querySelector('[data-slot="notice"][role="alert"]');
+  assert.ok(notice, "renders inline discard notice");
+  assert.match(notice.textContent, /Discard your edits to this comment\?/);
+
+  const keepBtn = [...notice.querySelectorAll("button")].find(
+    (b) => b.textContent === "Keep editing",
+  );
+  await f.click(keepBtn);
+  assert.equal(dialog.querySelector('[data-slot="notice"][role="alert"]'), null);
+  assert.equal(editor.value, "Edited text");
+
+  await f.click(cancelBtn);
+  const discardBtn = [...dialog.querySelectorAll("button")].find(
+    (b) => b.textContent === "Discard edits",
+  );
+  await f.click(discardBtn);
+  assert.equal(f.container.querySelector(".message-edit-dialog"), null);
+  assert.equal(reloadGate.hasDrafts(), false);
+});
+
 test("Jump to passage reveals the passage; a detached thread says so", async (t) => {
   const f = await fixture(t);
   f.props.threads[1] = {

@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { exceptionMessage } from "./error-message.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Observable, animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
@@ -350,17 +351,18 @@ function PopoverSurface({
           </p>
         )}
         <div className="comment-form-actions comment-popover-actions">
-          <button
+          <Button
             type="button"
-            className="subtle-button"
+            variant="outline"
+            size="sm"
             disabled={sending}
             onClick={() => composer.cancel()}
           >
             {resumed ? "Discard draft" : "Cancel"}
-          </button>
-          <button className="primary" disabled={!canSend}>
+          </Button>
+          <Button type="submit" size="sm" disabled={!canSend}>
             {sending ? "Commenting…" : stateError ? "Retry" : "Comment"}
-          </button>
+          </Button>
         </div>
       </form>
     </dialog>
