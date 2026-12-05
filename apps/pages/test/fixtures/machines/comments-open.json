@@ -4,6 +4,7 @@
   "states": [
     "closed",
     "opening",
+    "installing",
     "ready",
     "retrying",
     "failed"
@@ -12,6 +13,8 @@
     "open",
     "opened",
     "lookupFailed",
+    "installed",
+    "installRefused",
     "timer",
     "reconnected",
     "retry",
@@ -26,6 +29,18 @@
     "opening/lookupFailed": [
       "retry",
       "exhausted",
+      "stale"
+    ],
+    "installing/open": [
+      "same",
+      "other"
+    ],
+    "installing/installed": [
+      "current",
+      "stale"
+    ],
+    "installing/installRefused": [
+      "current",
       "stale"
     ],
     "retrying/timer": [
@@ -230,7 +245,8 @@
       },
       "expect": {
         "state": {
-          "name": "ready",
+          "name": "installing",
+          "attempt": 2,
           "id": "doc-a"
         },
         "effects": [
@@ -954,6 +970,456 @@
       "state": {
         "name": "failed",
         "attempt": 5,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "installed while closed is ignored",
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installRefused while closed is ignored",
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installed while opening is ignored",
+      "state": {
+        "name": "opening",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "opening",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installRefused while opening is ignored",
+      "state": {
+        "name": "opening",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "opening",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installed while ready is ignored",
+      "state": {
+        "name": "ready",
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "ready",
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installRefused while ready is ignored",
+      "state": {
+        "name": "ready",
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "ready",
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installed while retrying is ignored",
+      "state": {
+        "name": "retrying",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installRefused while retrying is ignored",
+      "state": {
+        "name": "retrying",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installed while failed is ignored",
+      "state": {
+        "name": "failed",
+        "attempt": 5,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 5
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "attempt": 5,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "installRefused while failed is ignored",
+      "state": {
+        "name": "failed",
+        "attempt": 5,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 5
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "attempt": 5,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "the same document while installing keeps the install",
+      "case": "same",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "open",
+        "id": "doc-a"
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "Already opening"
+      }
+    },
+    {
+      "label": "a different document while installing replaces it and starts a lookup",
+      "case": "other",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "open",
+        "id": "doc-b"
+      },
+      "expect": {
+        "state": {
+          "name": "opening",
+          "attempt": 1,
+          "id": "doc-b"
+        },
+        "effects": [
+          {
+            "type": "lookup",
+            "attempt": 1,
+            "id": "doc-b"
+          }
+        ]
+      }
+    },
+    {
+      "label": "a second opened event while installing is stale",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "opened",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "a late lookupFailed while installing is stale",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "lookupFailed",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "install finishes and adopts the handle: ready",
+      "case": "current",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "ready",
+          "id": "doc-a"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a stale installed attempt while installing is ignored",
+      "case": "stale",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installed",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "install refused during standing check closes without becoming ready",
+      "case": "current",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a stale installRefused attempt while installing is ignored",
+      "case": "stale",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "installRefused",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "a stale timer while installing is ignored",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "That lookup was cancelled"
+      }
+    },
+    {
+      "label": "reconnected while installing keeps the install",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "reconnected"
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "Already opening"
+      }
+    },
+    {
+      "label": "retry while installing keeps the install",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
+        "id": "doc-a"
+      },
+      "event": {
+        "type": "retry"
+      },
+      "expect": {
+        "state": {
+          "name": "installing",
+          "attempt": 2,
+          "id": "doc-a"
+        },
+        "effects": [],
+        "rejected": "Already opening"
+      }
+    },
+    {
+      "label": "closing while installing cancels adoption and returns to closed",
+      "state": {
+        "name": "installing",
+        "attempt": 2,
         "id": "doc-a"
       },
       "event": {

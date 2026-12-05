@@ -270,3 +270,55 @@ test("a Page without a comments document catches up on its page heads alone", as
   f.until(CATCH_UP_SHOW_MS);
   assert.equal(f.session.catchUp.showing, false);
 });
+
+test("commentsOpen stays in installing until standing passes and commentsHandle is adopted", async (t) => {
+  const { session, repo } = fixture(t);
+  const seen = [];
+  const sub = session.commentsOpen$.state$.subscribe((state) => {
+    seen.push({
+      name: state.name,
+      hasHandle: Boolean(session.commentsHandle),
+      hasDoc: Boolean(session.commentsDoc),
+      canComment: session.canComment,
+    });
+  });
+  t.after(() => sub.unsubscribe());
+
+  session.openComments("doc-1");
+  await tick();
+  repo.calls[0].resolve(handleFor("doc-1"));
+  await until(() => session.commentsOpen$.snapshot().name === "ready");
+
+  assert.deepEqual(
+    seen.map((s) => s.name),
+    ["closed", "opening", "installing", "ready"],
+  );
+  const installing = seen.find((s) => s.name === "installing");
+  assert.equal(installing.hasHandle, false, "handle is not adopted during installing");
+  assert.equal(installing.hasDoc, false, "commentsDoc is not exposed during installing");
+  assert.equal(installing.canComment, false, "canComment stays false during installing");
+  const ready = seen.find((s) => s.name === "ready");
+  assert.equal(ready.hasHandle, true, "handle is already adopted when ready fires");
+  assert.equal(ready.hasDoc, true, "commentsDoc is already available when ready fires");
+});
+
+test("closing while installing cancels adoption and never enters ready", async (t) => {
+  const { session, repo } = fixture(t);
+  const names = [];
+  const sub = session.commentsOpen$.state$.subscribe((state) => names.push(state.name));
+  t.after(() => sub.unsubscribe());
+
+  session.openComments("doc-1");
+  await tick();
+  repo.calls[0].resolve(handleFor("doc-1"));
+  // Wait for the lookup promise to hand off into installing, then close before standing settles.
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(session.commentsOpen$.snapshot().name, "installing");
+  session.commentsOpen({ type: "close" });
+  await until(() => false, 20);
+  assert.equal(session.commentsOpen$.snapshot().name, "closed");
+  assert.equal(session.commentsHandle, undefined);
+  assert.equal(session.pendingComments, undefined);
+  assert.equal(names.includes("ready"), false, "never claims ready when closed during install");
+});

@@ -10,10 +10,10 @@ const TABLE = new URL("../test/fixtures/machines/comments-open.json", import.met
 
 test("the comments-open table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(commentsOpenMachine, loadTable(TABLE)), {
-    rows: 43,
-    pairs: 35,
+    rows: 65,
+    pairs: 54,
     unreachable: 0,
-    cases: 10,
+    cases: 16,
   });
 });
 
