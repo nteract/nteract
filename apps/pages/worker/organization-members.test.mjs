@@ -101,13 +101,18 @@ test("a scoped directory sends an STS token for member search, never the secret"
     STS: {
       async mintTokens({ tokens }) {
         mints.push(tokens);
-        return { status: "ok", tokens: [{ ...tokens[0], status: "issued", token: "scoped.member.token" }] };
+        return {
+          status: "ok",
+          tokens: [{ ...tokens[0], status: "issued", token: "scoped.member.token" }],
+        };
       },
     },
   };
   const directory = kiloDirectory(env, { fetcher });
   assert.deepEqual(await directory.search({ ...searcher, query: "jes" }), { members: [] });
-  assert.deepEqual(mints, [[{ audience: "web", scope: "web:pages-auth.organization-members.read" }]]);
+  assert.deepEqual(mints, [
+    [{ audience: "web", scope: "web:pages-auth.organization-members.read" }],
+  ]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, `https://kilo.example${KILO_MEMBER_SEARCH_PATH}`);
   assert.equal(calls[0].init.headers.authorization, "Bearer scoped.member.token");
