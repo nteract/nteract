@@ -12,8 +12,6 @@
   font-synthesis: none;
   font-size: 16px;
   --warning: #b45309;
-  --warning-soft: color-mix(in oklab, var(--warning) 9%, var(--background));
-  --warning-border: color-mix(in oklab, var(--warning) 28%, var(--border));
   --error-soft: color-mix(in oklab, var(--destructive) 10%, var(--background));
   --success: #22734a;
   --page-header-height: 64px;
@@ -1065,8 +1063,8 @@ details.document-actions > div button {
   background: transparent;
 }
 .writing-continuation:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
 }
 .writing-continuation-label {
   opacity: 0;
@@ -1120,8 +1118,8 @@ dialog::backdrop {
   background: transparent;
 }
 .picker-search:focus-within {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
 }
 .picker-search svg {
   width: 18px;
@@ -1166,29 +1164,10 @@ dialog::backdrop {
   background: var(--error-soft);
   color: var(--destructive);
   padding: 0.7rem 1rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-md);
   white-space: pre-wrap;
   font-size: 0.875rem;
   line-height: 1.5;
-}
-.error button:not(.subtle-button) {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-left: 0.4rem;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid color-mix(in oklab, var(--destructive) 35%, var(--border));
-  border-radius: 0.45rem;
-  background: var(--background);
-  color: var(--foreground);
-  font-size: 0.8rem;
-  font-weight: 500;
-}
-.error button:not(.subtle-button):hover:not(:disabled) {
-  background: var(--accent);
-}
-.app > .error {
-  margin: 1rem 1.5rem;
 }
 .screen-error {
   max-width: 36rem;
@@ -1614,18 +1593,6 @@ dialog::backdrop {
   line-height: 1.5;
   color: var(--muted-foreground);
 }
-.page-domain-sharing .page-domain-sharing-note {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--warning-border);
-  border-radius: 7px;
-  background: var(--warning-soft);
-  color: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-}
 .page-domain-sharing .page-domain-sharing-note p {
   color: inherit;
 }
@@ -1633,12 +1600,8 @@ dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-}
-.page-domain-sharing-actions .subtle-button {
-  border-color: var(--border);
-  background: var(--background);
-  color: var(--foreground);
+  gap: 10px;
+  margin-top: 6px;
 }
 @media (max-width: 640px) {
   .page-sharing-popover {
@@ -2115,8 +2078,8 @@ details.account-actions > div a:hover {
   outline: 0;
 }
 .index-row-link:focus-visible::after {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
 }
 .index-row-detail {
   margin: 0.25rem 0 0;
@@ -2150,7 +2113,7 @@ details.account-actions > div a:hover {
   color: var(--foreground);
 }
 .index-row-project:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 1px solid var(--ring);
   outline-offset: 0;
 }
 .index-more {
@@ -3464,8 +3427,8 @@ a.library-matching-project-link:hover {
   background: color-mix(in oklab, var(--group-bar) 8%, transparent);
 }
 .library-group-toggle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
 }
 .library-group-chevron {
   flex-shrink: 0;
@@ -3509,8 +3472,8 @@ a.library-matching-project-link:hover {
   color: var(--foreground);
 }
 .library-group-open:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
 }
 /* A folded group's list stays in the page for its heading to control. */
 .library-results .index-grid[hidden],
@@ -3640,7 +3603,7 @@ a.library-matching-project-link:hover {
   background: var(--accent);
 }
 .library-text-match:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 1px solid var(--ring);
   outline-offset: 0;
 }
 .library-text-trail {

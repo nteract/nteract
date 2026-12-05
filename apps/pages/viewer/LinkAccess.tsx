@@ -1,4 +1,6 @@
 import { useId } from "react";
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 
 export type LinkAccessOption = {
@@ -139,7 +141,7 @@ export function LinkAccess({
         )}
       </p>
       {linkAccess.expired ? (
-        <div className="page-domain-sharing-note" role="note">
+        <Notice variant="card" tone="warning" role="note" className="page-domain-sharing-note">
           <p>
             {linkAccess.expired.kind === "domain"
               ? "Your company email verification expired. Sign in again with the same account to enable company sharing."
@@ -161,31 +163,36 @@ export function LinkAccess({
             <a href="/api/auth/login" target="_blank" rel="noopener noreferrer">
               Sign in again
             </a>
-            <button
+            <Button
               type="button"
-              className="subtle-button"
+              variant="outline"
+              size="sm"
               disabled={refreshing || busy}
               onClick={onRefresh}
             >
               Refresh sharing settings
-            </button>
+            </Button>
           </div>
-        </div>
+        </Notice>
       ) : (
         linkAccess.unverified &&
         (linkAccess.organization ? (
-          <p className="page-domain-sharing-note" role="note">
-            You are not a member of {linkAccess.organization.name} now. Its members can still open
-            this {resource}. Choose Restricted to stop sharing with them; sharing again needs
-            membership in {linkAccess.organization.name}.
-          </p>
+          <Notice variant="card" tone="warning" role="note" className="page-domain-sharing-note">
+            <p>
+              You are not a member of {linkAccess.organization.name} now. Its members can still open
+              this {resource}. Choose Restricted to stop sharing with them; sharing again needs
+              membership in {linkAccess.organization.name}.
+            </p>
+          </Notice>
         ) : (
-          <p className="page-domain-sharing-note" role="note">
-            You are not signed in with a verified {linkAccess.domain} email. People at{" "}
-            {linkAccess.domain} can still open this {resource}. You can lower their role, or choose
-            Restricted to stop sharing with them; a higher role or sharing again needs a verified{" "}
-            {linkAccess.domain} email.
-          </p>
+          <Notice variant="card" tone="warning" role="note" className="page-domain-sharing-note">
+            <p>
+              You are not signed in with a verified {linkAccess.domain} email. People at{" "}
+              {linkAccess.domain} can still open this {resource}. You can lower their role, or
+              choose Restricted to stop sharing with them; a higher role or sharing again needs a
+              verified {linkAccess.domain} email.
+            </p>
+          </Notice>
         ))
       )}
     </section>
