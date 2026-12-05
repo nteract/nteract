@@ -63,6 +63,7 @@ export function PaneNavigation({
         type="button"
         variant="ghost"
         size="icon"
+        className="pane-icon-button"
         aria-label={`Previous ${item}`}
         disabled={!position || position.index <= 1}
         onClick={() => onStep(-1)}
@@ -73,6 +74,7 @@ export function PaneNavigation({
         type="button"
         variant="ghost"
         size="icon"
+        className="pane-icon-button"
         aria-label={`Next ${item}`}
         disabled={!position || position.index >= position.total}
         onClick={() => onStep(1)}
@@ -100,7 +102,7 @@ export function PaneExpand({
       type="button"
       variant="ghost"
       size="icon"
-      className={`pane-expand ${className}`.trim()}
+      className={`pane-icon-button pane-expand ${className}`.trim()}
       aria-label={label}
       title={label}
       onClick={onClick}
@@ -122,7 +124,14 @@ export function PaneClose({
   label: string;
 }) {
   return (
-    <Button type="button" variant="ghost" size="icon" aria-label={label} onClick={onClick}>
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="pane-icon-button"
+      aria-label={label}
+      onClick={onClick}
+    >
       <X size={18} aria-hidden="true" />
     </Button>
   );

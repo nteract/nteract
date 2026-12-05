@@ -371,12 +371,23 @@ test("cancelling a dirty comment edit shows an inline discard confirmation inste
   const keepBtn = [...notice.querySelectorAll("button")].find(
     (b) => b.textContent === "Keep editing",
   );
+  assert.equal(document.activeElement, keepBtn, "focus moves to Keep editing when notice opens");
   await f.click(keepBtn);
+  await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(dialog.querySelector('[data-slot="notice"][role="alert"]'), null);
   assert.equal(editor.value, "Edited text");
+  assert.equal(document.activeElement, editor, "Keep editing returns focus to the comment editor");
 
-  await f.click(cancelBtn);
-  const discardBtn = [...dialog.querySelectorAll("button")].find(
+  // Dialog Escape (cancel event) opens the same inline discard notice.
+  await act(() => {
+    dialog.dispatchEvent(new dom.window.Event("cancel", { cancelable: true }));
+  });
+  await tick();
+  const afterEscape = dialog.querySelector('[data-slot="notice"][role="alert"]');
+  assert.ok(afterEscape, "Escape on dirty edit opens inline discard notice");
+  assert.equal(confirmCalls, 0);
+
+  const discardBtn = [...afterEscape.querySelectorAll("button")].find(
     (b) => b.textContent === "Discard edits",
   );
   await f.click(discardBtn);

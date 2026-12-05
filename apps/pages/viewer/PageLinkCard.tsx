@@ -367,7 +367,7 @@ function Readable({
       </div>
       <div className="page-link-card-actions">
         {!target.comment && (
-          <Button asChild size="sm">
+          <Button asChild size="sm" className="no-underline">
             <a
               href={target.href}
               onClick={(event) => {

@@ -41,3 +41,10 @@
   color: var(--foreground);
   font-weight: 500;
 }
+@media (max-width: 900px) {
+  .pane-header .pane-icon-button,
+  .comments .comments-heading .pane-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}

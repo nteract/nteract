@@ -1904,7 +1904,7 @@ button.anchor-chip:hover {
   margin: 0 2px 0 auto;
   padding-left: 8px;
 }
-.comments-thread-nav .icon-button {
+.comments-thread-nav .pane-icon-button {
   flex: none;
   width: 30px;
   height: 30px;

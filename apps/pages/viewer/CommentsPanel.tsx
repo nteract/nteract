@@ -1549,14 +1549,28 @@ function EditMessage({
     });
   }
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const keepEditingRef = useRef(null as HTMLButtonElement | null);
   const valueSpans = typeof value === "object" && value !== null ? value.spans : undefined;
   const dirty = valueSpans !== initial && hasDraftText(value);
   useEffect(() => {
-    if (!dirty && confirmingDiscard) setConfirmingDiscard(false);
-  }, [dirty, confirmingDiscard]);
+    if ((!dirty || busy) && confirmingDiscard) setConfirmingDiscard(false);
+  }, [dirty, busy, confirmingDiscard]);
+  useEffect(() => {
+    if (confirmingDiscard) keepEditingRef.current?.focus();
+  }, [confirmingDiscard]);
   function cancel() {
+    if (busy) return;
     if (!dirty) close();
     else setConfirmingDiscard(true);
+  }
+  function keepEditing() {
+    setConfirmingDiscard(false);
+    requestAnimationFrame(() => {
+      const target = form.current?.querySelector<HTMLElement>(
+        'textarea, [contenteditable="true"], button:not(:disabled)',
+      );
+      target?.focus({ preventScroll: true });
+    });
   }
   const currentDraft = useRef(value);
   currentDraft.current = value;
@@ -1604,14 +1618,23 @@ function EditMessage({
           actions={
             <>
               <Button
+                ref={keepEditingRef}
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setConfirmingDiscard(false)}
+                onClick={keepEditing}
               >
                 Keep editing
               </Button>
-              <Button type="button" variant="destructive" size="sm" onClick={close}>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  if (!busy) close();
+                }}
+              >
                 Discard edits
               </Button>
             </>
