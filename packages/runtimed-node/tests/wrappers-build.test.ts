@@ -30,15 +30,19 @@ it("ships current CommonJS and declarations from TypeScript wrapper sources", ()
 it("resolves all published entry points for Node ESM and CommonJS consumers", () => {
   const require = createRequire(import.meta.url);
   const fixtures = fileURLToPath(new URL("./fixtures/node-consumer/", import.meta.url));
-  execFileSync(process.execPath, [
-    require.resolve("typescript/bin/tsc"),
-    "--noEmit",
-    "--strict",
-    "--target",
-    "ES2022",
-    "--module",
-    "Node16",
-    path.join(fixtures, "import.mts"),
-    path.join(fixtures, "require.cts"),
-  ], { timeout: 30_000 });
+  execFileSync(
+    process.execPath,
+    [
+      require.resolve("typescript/bin/tsc"),
+      "--noEmit",
+      "--strict",
+      "--target",
+      "ES2022",
+      "--module",
+      "Node16",
+      path.join(fixtures, "import.mts"),
+      path.join(fixtures, "require.cts"),
+    ],
+    { timeout: 30_000 },
+  );
 }, 35_000);
