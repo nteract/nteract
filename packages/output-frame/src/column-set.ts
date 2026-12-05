@@ -1,7 +1,8 @@
-// @ts-check
+import type { ColumnSet, ColumnSetColumn, ColumnType } from "./types.ts";
+
 // A ColumnSet is a table as it crosses the frame boundary: plain data a
 // structured clone carries, with no class instances. Both sides check it
-// with checkColumnSet; the frame reads it through table.mjs.
+// with checkColumnSet; the frame reads it through table.ts.
 //
 // { numRows, columns: [{ name, type, values, nulls? }] }
 //
@@ -21,7 +22,7 @@
 // validity mask, 1 where a value is present. Where it is 0, an array holds
 // null and a typed array holds a value nobody reads.
 
-export const COLUMN_TYPES = Object.freeze([
+export const COLUMN_TYPES: readonly ColumnType[] = Object.freeze([
   "number",
   "bigint",
   "date",
@@ -32,36 +33,33 @@ export const COLUMN_TYPES = Object.freeze([
 export const MAX_COLUMNS = 256;
 export const MAX_COLUMN_NAME = 256;
 
-/** @typedef {import("./index.js").ColumnSet} ColumnSet */
-/** @typedef {import("./index.js").ColumnSetColumn} Column */
-/** @param {string} why */
-const invalid = (why) => Error(`Invalid column set: ${why}.`);
-/** @param {unknown} value
- * @returns {value is Record<string, unknown>} */
-const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+const invalid = (why: string): Error => Error(`Invalid column set: ${why}.`);
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
 
-/** @param {unknown} type
- * @param {unknown} values
- * @returns {values is Column["values"]} */
-function columnValues(type, values) {
+function isColumnType(value: unknown): value is ColumnType {
+  return typeof value === "string" && COLUMN_TYPES.includes(value as ColumnType);
+}
+
+function columnValues(type: ColumnType, values: unknown): values is ColumnSetColumn["values"] {
   if (type === "number" || type === "date") return values instanceof Float64Array;
   if (type === "bigint") return values instanceof BigInt64Array || values instanceof BigUint64Array;
   return Array.isArray(values);
 }
 
-/** Throws for anything that is not a ColumnSet: wrong lengths, an unknown
+/**
+ * Throws for anything that is not a ColumnSet: wrong lengths, an unknown
  * type, values of the wrong kind, or names that are not unique strings of
  * 1 to MAX_COLUMN_NAME characters.
- * @param {unknown} set
- * @returns {asserts set is ColumnSet} */
-function validateColumnSet(set) {
+ */
+function validateColumnSet(set: unknown): asserts set is ColumnSet {
   if (!record(set)) throw invalid("not an object");
   const { numRows, columns } = set;
   if (typeof numRows !== "number" || !Number.isSafeInteger(numRows) || numRows < 0)
     throw invalid("numRows");
   if (!Array.isArray(columns) || columns.length > MAX_COLUMNS)
     throw invalid(`at most ${MAX_COLUMNS} columns`);
-  const names = new Set();
+  const names = new Set<string>();
   for (const column of columns) {
     if (!record(column)) throw invalid("a column is not an object");
     const { name, type, values, nulls } = column;
@@ -74,8 +72,7 @@ function validateColumnSet(set) {
     )
       throw invalid("column names are unique strings");
     names.add(name);
-    if (typeof type !== "string" || !COLUMN_TYPES.includes(type))
-      throw invalid(`unknown type for ${name}`);
+    if (!isColumnType(type)) throw invalid(`unknown type for ${name}`);
     if (!columnValues(type, values) || values.length !== numRows)
       throw invalid(`values of ${name} do not match its type and numRows`);
     if (
@@ -97,23 +94,19 @@ function validateColumnSet(set) {
   }
 }
 
-/** @param {unknown} set */
-export function checkColumnSet(set) {
+export function checkColumnSet(set: unknown): ColumnSet {
   validateColumnSet(set);
   return set;
 }
 
-/** A dedicated copy of a checked ColumnSet and the buffers to transfer
+/**
+ * A dedicated copy of a checked ColumnSet and the buffers to transfer
  * with it: every typed array of the copy. Arrays are copied by the
  * structured clone that carries the copy.
- * @param {ColumnSet} set
- * @returns {[ColumnSet, ArrayBuffer[]]} */
-export function copyColumnSet(set) {
-  /** @type {ArrayBuffer[]} */
-  const transfer = [];
-  /** @template {{ buffer: ArrayBuffer }} T
-   * @param {T} copy */
-  const transferring = (copy) => {
+ */
+export function copyColumnSet(set: ColumnSet): [ColumnSet, ArrayBuffer[]] {
+  const transfer: ArrayBuffer[] = [];
+  const transferring = <T extends { buffer: ArrayBuffer }>(copy: T): T => {
     transfer.push(copy.buffer);
     return copy;
   };

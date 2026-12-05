@@ -34,8 +34,8 @@
     }
   },
   "files": [
-    "../../packages/output-frame/src/host.mjs",
-    "../../packages/output-frame/src/runtime.mjs"
+    "../../packages/output-frame/src/host.ts",
+    "../../packages/output-frame/src/runtime.ts"
   ],
   "include": ["**/*"],
   "exclude": [

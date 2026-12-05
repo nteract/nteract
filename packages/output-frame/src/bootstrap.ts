@@ -13,7 +13,7 @@
 // - The runtime defines window[RUNTIME_ENTRY]. The bootstrap reads it, removes
 //   it where the property allows (a `var` global does not; that is no
 //   failure), and calls it once with the boot MessageEvent, untouched: its
-//   data and its transferred ports are the runtime's to read (runtime.mjs).
+//   data and its transferred ports are the runtime's to read (runtime.ts).
 // - If running the runtime throws, it defines no entry, or the entry throws,
 //   the bootstrap posts {type: BOOT_FAILED_MESSAGE} to the parent and stops.
 //
@@ -21,9 +21,9 @@
 // at mount still applies in Firefox. A change to this text or to BOOTSTRAP_HTML needs a new frame path
 // (apps/pages/shared/output-frame-paths.ts).
 //
-// The names it shares with the host and the runtime live in lifecycle.mjs, so
+// The names it shares with the host and the runtime live in lifecycle.ts, so
 // neither of them bundles this text.
-import { BOOT_FAILED_MESSAGE, BOOT_MESSAGE, RUNTIME_ENTRY } from "./lifecycle.mjs";
+import { BOOT_FAILED_MESSAGE, BOOT_MESSAGE, RUNTIME_ENTRY } from "./lifecycle.ts";
 export { BOOT_FAILED_MESSAGE, BOOT_MESSAGE, RUNTIME_ENTRY };
 
 export const BOOTSTRAP_SCRIPT = `"use strict";

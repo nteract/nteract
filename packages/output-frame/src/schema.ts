@@ -1,34 +1,28 @@
-// @ts-check
+import type { OutputAsset, WidgetDefinition } from "./types.ts";
+
 // Pages supplies named assets; AFM code sees the standard model API only.
 export const ROOT_MODEL_ID = "root";
-/** @param {unknown} v
- * @returns {v is Record<string, unknown>} */
-const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-/** @param {unknown} v
- * @returns {v is string} */
-const safeKey = (v) =>
+
+const object = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+const safeKey = (v: unknown): v is string =>
   typeof v === "string" && !["__proto__", "prototype", "constructor"].includes(v);
-/** @param {unknown} v
- * @returns {v is string} */
-const name = (v) => safeKey(v) && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(v);
-/** @template T
- * @param {T & { models?: Record<string, T> }} spec
- * @returns {[string, T][]} */
-export const widgetDefinitions = (spec) => [
+
+const name = (v: unknown): v is string => safeKey(v) && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(v);
+
+export const widgetDefinitions = <T>(spec: T & { models?: Record<string, T> }): [string, T][] => [
   [ROOT_MODEL_ID, spec],
   ...Object.entries(spec.models ?? {}),
 ];
 
-/** @param {unknown} condition
- * @param {string} message
- * @returns {asserts condition} */
-function check(condition, message) {
+function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
 }
 
-/** @param {unknown} spec
- * @returns {{ ok: true; names: string[] } | { ok: false; error: string }} */
-export function checkAnywidgetSpec(spec) {
+export function checkAnywidgetSpec(
+  spec: unknown,
+): { ok: true; names: string[] } | { ok: false; error: string } {
   try {
     check(object(spec), "Anywidget spec must be an object.");
     check(
@@ -41,10 +35,11 @@ export function checkAnywidgetSpec(spec) {
       ),
       "Child model IDs must be safe names other than root.",
     );
-    const definitions = widgetDefinitions(spec);
+    const definitions = widgetDefinitions(
+      spec as Record<string, unknown> & { models?: Record<string, unknown> },
+    );
     check(definitions.length <= 32, "At most 32 widget models are allowed.");
-    /** @type {Set<string>} */
-    const names = new Set();
+    const names = new Set<string>();
     for (const [id, definition] of definitions) {
       check(object(definition), `Widget ${id} must be an object.`);
       check(
@@ -82,8 +77,7 @@ export function checkAnywidgetSpec(spec) {
         Array.isArray(paths) && paths.length === buffers.length,
         "buffer_paths must have one path per buffer.",
       );
-      /** @type {unknown[][]} */
-      const seen = [];
+      const seen: unknown[][] = [];
       for (const path of paths) {
         check(
           Array.isArray(path) && path.length > 0 && path.length <= 32,
@@ -97,8 +91,7 @@ export function checkAnywidgetSpec(spec) {
           "Buffer paths must not overlap.",
         );
         seen.push(path);
-        /** @type {unknown} */
-        let value = state;
+        let value: unknown = state;
         for (const [index, key] of path.entries()) {
           if (Array.isArray(value)) {
             check(
@@ -131,28 +124,28 @@ export function checkAnywidgetSpec(spec) {
 
 // Jupyter/anywidget buffer_paths semantics: object leaves may have been removed,
 // while list slots remain null placeholders. Never walk an inherited property.
-/** @param {import("./index.js").WidgetDefinition} definition
- * @param {Record<string, import("./index.js").OutputAsset>} assets */
-export function widgetState(definition, assets) {
+export function widgetState(
+  definition: WidgetDefinition,
+  assets: Record<string, OutputAsset>,
+): Record<string, unknown> {
   const state = structuredClone(definition.state ?? {});
   for (const [index, path] of (definition.buffer_paths ?? []).entries()) {
-    /** @type {unknown} */
-    let parent = state;
+    let parent: unknown = state;
     for (const key of path.slice(0, -1)) {
       check(object(parent) || Array.isArray(parent), "Buffer path parents must exist in state.");
       parent = Reflect.get(parent, key);
     }
     const leaf = path.at(-1);
-    const name = definition.buffers?.[index];
+    const binding = definition.buffers?.[index];
     check(
-      leaf !== undefined && name !== undefined && (object(parent) || Array.isArray(parent)),
+      leaf !== undefined && binding !== undefined && (object(parent) || Array.isArray(parent)),
       "Invalid widget buffer path.",
     );
-    const bytes = assets[name].bytes;
+    const bytes = assets[binding].bytes;
     Reflect.set(parent, leaf, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   }
-  /** @param {string} name */
-  const decode = (name) => new TextDecoder("utf-8", { fatal: true }).decode(assets[name].bytes);
+  const decode = (binding: string) =>
+    new TextDecoder("utf-8", { fatal: true }).decode(assets[binding].bytes);
   state._esm = decode(definition._esm);
   if (definition._css !== undefined) state._css = decode(definition._css);
   return state;

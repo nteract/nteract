@@ -1,8 +1,9 @@
 import { defineConfig } from "vite-plus";
 
 const ignoreNonSource = [
-  "packages/runtimed-node/src/execution-store.cjs",
-  "packages/runtimed-node/src/execution-store.d.cts",
+  "packages/runtimed-node/src/*.cjs",
+  "packages/runtimed-node/src/*.d.cts",
+  "packages/runtimed-node/src/*.d.ts",
   ".claude/**",
   ".codex/**",
   ".github/**",

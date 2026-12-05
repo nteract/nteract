@@ -13,7 +13,7 @@ const {
   widgetTransition,
   VIEW_STATES,
   viewTransition,
-} = await import(new URL("./anywidget.mjs", import.meta.resolve("@nteract/output-frame/runtime")));
+} = await import(new URL("./anywidget.ts", import.meta.resolve("@nteract/output-frame/runtime")));
 
 const asset = (text, mediaType = "text/javascript") => ({
   bytes: new TextEncoder().encode(text),

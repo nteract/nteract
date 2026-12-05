@@ -10,11 +10,13 @@ export type OutputState =
   | "ready"
   | "failed"
   | "disposed";
+
 export interface OutputAsset {
   bytes: Uint8Array;
   mediaType: string;
   assetId?: string;
 }
+
 export interface WidgetDefinition {
   /** Named text/javascript asset containing a standard AFM. */
   _esm: string;
@@ -24,10 +26,12 @@ export interface WidgetDefinition {
   buffers?: string[];
   buffer_paths?: (string | number)[][];
 }
+
 export interface AnywidgetSpec extends WidgetDefinition {
   /** Additional models referenced as anywidget:<id>. The root ID is root. */
   models?: Record<string, WidgetDefinition>;
 }
+
 export interface AnywidgetOutput {
   title?: string;
   spec: AnywidgetSpec;
@@ -46,10 +50,12 @@ export interface AnywidgetOutput {
    */
   libraryIntegrity?: Record<string, string>;
 }
+
 export interface ByteSource {
   readonly byteLength: number;
   read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
 }
+
 export interface ModuleOutput {
   kind: "module";
   title?: string;
@@ -68,24 +74,29 @@ export interface ModuleOutput {
    */
   libraryIntegrity?: Record<string, string>;
 }
+
 export type ColumnType = "number" | "bigint" | "date" | "string" | "boolean" | "other";
-/** One column of a ColumnSet (src/column-set.mjs). `nulls` is a validity mask, 1 = present. */
+
+/** One column of a ColumnSet (src/column-set.ts). `nulls` is a validity mask, 1 = present. */
 export interface ColumnSetColumn {
   name: string;
   type: ColumnType;
   values: Float64Array | BigInt64Array | BigUint64Array | unknown[];
   nulls?: Uint8Array;
 }
+
 /** A table as it crosses the frame boundary: structured-cloneable, no class instances. */
 export interface ColumnSet {
   numRows: number;
   columns: ColumnSetColumn[];
 }
+
 /** The formats a file can be read as a table in: `parquet()` and `csv()`. */
 export type TableFormat = "parquet" | "csv";
+
 /**
  * A module view's data input: one file the embedder serves when the view
- * asks (src/byte-source.mjs). Nothing is read at mount.
+ * asks (src/byte-source.ts). Nothing is read at mount.
  */
 export interface FileInput extends ByteSource {
   readonly mimeType: string;
@@ -104,15 +115,17 @@ export interface FileInput extends ByteSource {
    */
   columns?(format: TableFormat, signal: AbortSignal): Promise<ColumnSet>;
 }
+
 /** A span of a file, from `file.slice(start, end)`. */
 export interface FileRange {
   readonly size: number;
   arrayBuffer(): Promise<ArrayBuffer>;
   text(): Promise<string>;
 }
+
 /**
  * What a module view gets for each bound file, from `model.get(alias)` and
- * from `import f from "data/<alias>"` (src/file-object.mjs). `byteLength`
+ * from `import f from "data/<alias>"` (src/file-object.ts). `byteLength`
  * and `read` make it a Sift byte source.
  */
 export interface FileObject extends ByteSource {
@@ -132,8 +145,13 @@ export interface FileObject extends ByteSource {
   csv(options?: { typed?: true }): Promise<CsvRows>;
   slice(start?: number, end?: number): FileRange;
 }
+
+/** One row as a plain object; the view may change it. */
+export type Row = Record<string, unknown>;
+
 /** What `csv()` resolves to: Observable FileAttachment.csv's shape. */
 export type CsvRows = Row[] & { columns: string[] };
+
 /** A column type as an Arrow DataType reads (typeId from apache-arrow's Type enum). */
 export interface ColumnDataType {
   readonly typeId: number;
@@ -141,8 +159,7 @@ export interface ColumnDataType {
   readonly bitWidth?: number;
   readonly kind: ColumnType;
 }
-/** One row as a plain object; the view may change it. */
-type Row = Record<string, unknown>;
+
 /** One column of a ColumnTable, spelled as an Arrow JS vector. */
 export interface TableColumn extends Iterable<unknown> {
   readonly length: number;
@@ -152,7 +169,8 @@ export interface TableColumn extends Iterable<unknown> {
   toArray(): Float64Array | BigInt64Array | BigUint64Array | readonly unknown[];
   toJSON(): Float64Array | BigInt64Array | BigUint64Array | readonly unknown[];
 }
-/** What a module view's model holds for a Parquet file (src/table.mjs): an Arrow-style table. */
+
+/** What a module view's model holds for a Parquet file (src/table.ts): an Arrow-style table. */
 export interface ColumnTable extends Iterable<Row> {
   readonly numRows: number;
   readonly numCols: number;
@@ -165,8 +183,10 @@ export interface ColumnTable extends Iterable<Row> {
   toArray(): readonly Row[];
   select(names: readonly string[]): ColumnTable;
 }
+
 /** A module view's file (the model holds a FileObject) or an anywidget buffer. */
 export type DataInput = FileInput | Uint8Array;
+
 export interface OutputOptions {
   /** A module view's `data/<alias>` files. Each alias is also a key on its model. */
   files?: Record<string, FileInput>;
@@ -196,11 +216,13 @@ export interface OutputOptions {
    */
   libraryOrigin?: string;
 }
+
 export interface OutputSnapshot {
   readonly bytes: Uint8Array;
   readonly width: number;
   readonly height: number;
 }
+
 export interface OutputHandle {
   readonly frame: HTMLIFrameElement;
   readonly state: OutputState;
@@ -221,25 +243,12 @@ export interface OutputHandle {
   snapshot(options?: { scale?: number; timeoutMs?: number }): Promise<OutputSnapshot | null>;
   destroy(): void;
 }
+
 /** Structurally compatible with the theme/styles subset of notebook HostContext. */
 export interface OutputHostContext {
   theme: "light" | "dark";
   styles?: { variables?: Readonly<Record<string, string>> };
 }
-export const OUTPUT_STYLE_VARIABLES: readonly string[];
-export function readHostContext(element: HTMLElement, theme: "light" | "dark"): OutputHostContext;
-/** Immutable mount. Bytes are copied before transfer; caller buffers remain usable. */
-export function mountAnywidgetOutput(
-  container: HTMLElement,
-  payload: AnywidgetOutput,
-  options: OutputOptions,
-): OutputHandle;
-
-export function mountModuleOutput(
-  container: HTMLElement,
-  payload: AnywidgetOutput | ModuleOutput,
-  options: OutputOptions,
-): OutputHandle;
 
 /** The AFM model API, with local-only save_changes and unsupported backend send. */
 export interface AnyModel<T extends Record<string, unknown> = Record<string, unknown>> {
@@ -251,10 +260,15 @@ export interface AnyModel<T extends Record<string, unknown> = Record<string, unk
   save_changes(): void;
   send(content: unknown, callbacks?: unknown, buffers?: ArrayBuffer[] | ArrayBufferView[]): void;
 }
+
 export interface WidgetHandle<T = unknown> {
   exports: T;
   render(options: { el: HTMLElement; signal?: AbortSignal }): Promise<void>;
 }
+
+export type Awaitable<T> = T | PromiseLike<T>;
+export type Cleanup = () => Awaitable<void>;
+
 /** AFM composition plus optional Pages theme helpers. */
 export interface OutputRuntimeHost {
   getContext(): Readonly<OutputHostContext>;
@@ -267,8 +281,7 @@ export interface OutputRuntimeHost {
     ref: string,
   ): Promise<AnyModel<T>>;
 }
-type Awaitable<T> = T | PromiseLike<T>;
-type Cleanup = () => Awaitable<void>;
+
 export interface Anywidget {
   initialize?(props: { model: AnyModel; signal: AbortSignal }): Awaitable<void | Cleanup | object>;
   render?(props: {
@@ -278,4 +291,5 @@ export interface Anywidget {
     host: OutputRuntimeHost;
   }): Awaitable<void | Cleanup>;
 }
+
 export type AnywidgetModule = { default: Anywidget | (() => Awaitable<Anywidget>) };

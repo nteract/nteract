@@ -25,17 +25,17 @@ test("artifact fingerprints need source only; builds also reject missing or stal
     JSON.stringify({
       name: "@nteract/output-frame",
       type: "module",
-      exports: "./src/host.mjs",
+      exports: "./src/host.ts",
     }),
   );
-  write("packages/output-frame/src/host.mjs", "export const mount = () => {};");
-  write("packages/output-frame/src/runtime.mjs", "export const runtime = 1;");
+  write("packages/output-frame/src/host.ts", "export const mount = () => {};");
+  write("packages/output-frame/src/runtime.ts", "export const runtime = 1;");
   write("packages/output-frame/src/styles.css", "button { color: red; }");
 
   // The deployment controller hashes an artifact checkout without node_modules.
   const artifact = sourceFingerprint(app, { root });
   assert.ok(artifact.files["packages/output-frame/src/styles.css"]);
-  assert.ok(artifact.files["packages/output-frame/src/runtime.mjs"]);
+  assert.ok(artifact.files["packages/output-frame/src/runtime.ts"]);
   assert.throws(
     () => sourceFingerprint(app, { root, verifyInstalled: true }),
     /Cannot find module/,
