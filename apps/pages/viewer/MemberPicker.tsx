@@ -205,6 +205,7 @@ function MemberResultRow({
     <li>
       <ProfilePicture
         imageUrl={member.imageUrl}
+        className="member-picker-avatar"
         fallback={
           <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
             {initials(member.name)}

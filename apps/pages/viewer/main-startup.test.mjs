@@ -1979,6 +1979,7 @@ test("the account menu shows memberships and keeps a personal email in the name'
   const summary = document.querySelector(".account-actions summary");
   const img = summary.querySelector("img");
   assert.equal(img.src, accountMenu.picture);
+  assert.equal(img.className, "account-avatar");
   assert.equal(img.getAttribute("referrerpolicy"), "no-referrer");
   await act(async () => img.dispatchEvent(new window.Event("error")));
   assert.ok(summary.querySelector("svg"));

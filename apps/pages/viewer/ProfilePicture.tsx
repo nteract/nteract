@@ -9,7 +9,7 @@ export type ViewerProfileValue = {
 export type ProfilePictureProps = {
   imageUrl?: string | null;
   fallback: import("react").ReactNode;
-  className?: string;
+  className: string;
 };
 
 export const CommentAuthorPictures = createContext(null as ReadonlyMap<string, string> | null);
@@ -20,11 +20,7 @@ export const ViewerProfile = createContext(null as ViewerProfileValue | null);
  * load. The image is requested without a referrer, so the avatar's host
  * doesn't learn which Page is open.
  */
-export function ProfilePicture({
-  imageUrl,
-  fallback,
-  className = "member-picker-avatar",
-}: ProfilePictureProps) {
+export function ProfilePicture({ imageUrl, fallback, className }: ProfilePictureProps) {
   const [brokenUrl, setBrokenUrl] = useState(null as string | null);
   return imageUrl && brokenUrl !== imageUrl ? (
     <img
