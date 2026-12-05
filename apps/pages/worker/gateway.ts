@@ -114,7 +114,7 @@ import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pi
 import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
-import { parsePageCardIds, readPageCards } from "./page-cards.ts";
+import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
 import { cardObjectReaders, handleCardImage } from "./card-images.ts";
 import {
   NO_TIMING,
@@ -430,16 +430,27 @@ async function invoke(
       ...spaceOperations,
     ].includes(operation)
   ) {
+    if (
+      operation === "list_pages" &&
+      args.include_cards !== undefined &&
+      typeof args.include_cards !== "boolean"
+    )
+      throw new HttpError(400, "include_cards must be a boolean", "invalid_arguments");
+    const includeCards = operation === "list_pages" && args.include_cards === true;
+    const catalogArgs =
+      operation === "list_pages" && Object.hasOwn(args, "include_cards")
+        ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== "include_cards"))
+        : args;
     const timing = timingFor(request);
     const body = {
       operation,
-      arguments: args,
+      arguments: catalogArgs,
       ...(await quotaFields(env, identity, operation, timing)),
     };
-    const safe = safeToRepeat(operation, args);
+    const safe = safeToRepeat(operation, catalogArgs);
     // `catalog` is the call as the gateway sees it: the Catalog's queue wait
     // and its work, which its own `cat_` phases break down.
-    return timing.measure("catalog", () =>
+    const response = await timing.measure("catalog", () =>
       withinToolDeadline(
         async (signal) =>
           takeCatalogPhases(
@@ -462,6 +473,8 @@ async function invoke(
         { safe },
       ),
     );
+    if (!includeCards || response.status !== 200 || catalogArgs.in_trash === true) return response;
+    return await withListedCards(response, env, timing);
   }
   const projectId = PROJECT_CONTENT_OPERATIONS.has(operation) ? contentSelector(args) : null;
   const directPageId = projectId ? undefined : requirePageIdArgument(args.page_id);
@@ -691,6 +704,44 @@ async function pageCards(request: Request, env: GatewayEnv, identity: Identity, 
       })
     : Object.fromEntries(ids.map((id) => [id, null]));
   return json({ cards, principal: decided.body.principal ?? identity.principal });
+}
+
+/**
+ * Attach up to PAGE_CARDS_MAX cards from the assets bucket to a 200 list_pages
+ * response when the library grid asked for `include_cards`. Every Page in
+ * `pages` was just authorized by the caller's Catalog, so no second Catalog
+ * hop or shared-Page re-check runs, and card reads run outside the Catalog's
+ * serial queue under readPageCards' own bounded deadline.
+ */
+async function withListedCards(
+  response: Response,
+  env: GatewayEnv,
+  timing: ReturnType<typeof timingFor>,
+): Promise<Response> {
+  const listed = responseRecord(await response.json());
+  const rawPages = Array.isArray(listed.pages) ? listed.pages : [];
+  const cardIds = [
+    ...new Set(
+      rawPages
+        .slice(0, PAGE_CARDS_MAX)
+        .map((page) => (isMap(page) && typeof page.page_id === "string" ? page.page_id : null))
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  const bucket = env.PAGES_ASSETS;
+  const cards =
+    cardIds.length === 0
+      ? {}
+      : bucket
+        ? await readPageCards(cardIds, cardIds, {
+            ...cardObjectReaders(bucket, (read) => timing.measure("r2", read)),
+            onError: (error) => logFailure(error, "page-cards"),
+          })
+        : Object.fromEntries(cardIds.map((id) => [id, null]));
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.set("content-type", "application/json; charset=utf-8");
+  return new Response(JSON.stringify({ ...listed, cards }), { status: response.status, headers });
 }
 
 /**

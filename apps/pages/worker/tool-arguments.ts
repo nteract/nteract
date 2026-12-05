@@ -90,7 +90,9 @@ const browserSession = (identity: Partial<PagesCompactIdentity> | null | undefin
  * /api/tools arguments beyond the MCP schema, by operation.
  */
 export const API_ARGUMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  // The library grid's cards. No MCP tool describes it.
+  // The library grid's first-screen cards, inlined on list_pages or fetched in
+  // batches. No MCP tool describes either.
+  list_pages: ["include_cards"],
   page_cards: ["page_ids"],
   create_page: ["starter"],
   // The comment inbox's read marks (comment-inbox-read.ts). No MCP tool

@@ -1230,7 +1230,7 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
     assert.ok(second.querySelector(".index-card-placeholder"), "no card keeps the icon");
     await mounted.pop().unmount();
 
-    // List mode never asks for cards.
+    // List mode never asks for cards (neither inline nor via page_cards).
     window.localStorage.setItem("nteract.pages.view", "list");
     calls.length = 0;
     mounted.push(await mount(createElement(Library, libraryProps({ tool, principal: "user:me" }))));
@@ -1238,6 +1238,11 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
     assert.deepEqual(
       calls.filter(([name]) => name === "page_cards"),
       [],
+    );
+    assert.equal(
+      calls.find(([name]) => name === "list_pages")[1].include_cards,
+      undefined,
+      "list mode omits include_cards",
     );
     await mounted.pop().unmount();
 
@@ -1250,7 +1255,50 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
       calls.filter(([name]) => name === "page_cards"),
       [],
     );
+    assert.equal(
+      calls.find(([name]) => name === "list_pages")[1].include_cards,
+      undefined,
+      "grid without principal omits include_cards",
+    );
     assert.ok(mounted[0].host.querySelector(".index-card-placeholder"));
+    await mounted.pop().unmount();
+
+    // When list_pages returns inline cards, Grid mode paints them immediately
+    // with zero page_cards round-trips.
+    window.localStorage.setItem("nteract.pages.view", "grid");
+    const inlineCalls = [];
+    const inlineTool = async (name, args) => {
+      inlineCalls.push([name, args]);
+      if (name === "list_pages")
+        return {
+          pages: [
+            { page_id: id(1), title: "Roadmap", content_updated_at: twoDaysAgo },
+            { page_id: id(2), title: "Empty" },
+          ],
+          cards: { [id(1)]: card, [id(2)]: null },
+          next_cursor: null,
+          principal: "user:me",
+        };
+      return { principal: "user:me", cards: {} };
+    };
+    const inlineApp = await mount(
+      createElement(Library, libraryProps({ tool: inlineTool, principal: "user:me" })),
+    );
+    mounted.push(inlineApp);
+    await gathered();
+    assert.equal(
+      inlineCalls.find(([name]) => name === "list_pages")[1].include_cards,
+      true,
+      "grid mode requests include_cards",
+    );
+    assert.deepEqual(
+      inlineCalls.filter(([name]) => name === "page_cards"),
+      [],
+      "inline cards skip the second page_cards round-trip",
+    );
+    const [inlineFirst, inlineSecond] = inlineApp.host.querySelectorAll(".index-card-link");
+    assert.equal(inlineFirst.querySelector(".page-card-preview h1").textContent, "Goals");
+    assert.ok(inlineSecond.querySelector(".index-card-placeholder"));
     await mounted.pop().unmount();
   } finally {
     // A failed assertion must not leave a grid mounted: its timers would

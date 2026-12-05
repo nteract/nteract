@@ -41,7 +41,8 @@ export type PageCardEvent =
   | { type: "answered"; card: { blocks?: unknown[]; [key: string]: unknown } }
   | { type: "missing" }
   | { type: "failed" }
-  | { type: "recalled"; card: PageCardData };
+  | { type: "recalled"; card: PageCardData }
+  | { type: "delivered"; card: { blocks?: unknown[]; [key: string]: unknown } | null };
 export type PageCardEffect = { type: "fetch" };
 export type PageCardBatchStateName = "quiet" | "gathering" | "due";
 export type PageCardBatchState = {
@@ -129,7 +130,7 @@ const WAITS = "only a card that asked waits to go out";
 export const pageCardMachine = defineMachine({
   name: "page-card",
   states: ["idle", "requested", "shown", "empty", "failed", "stale", "revalidating"],
-  events: ["visible", "ahead", "left", "answered", "missing", "failed", "recalled"],
+  events: ["visible", "ahead", "left", "answered", "missing", "failed", "recalled", "delivered"],
   initial: INITIAL_CARD_STATE,
   unreachable: [
     ["idle", "left", WAITS],
@@ -147,6 +148,11 @@ export const pageCardMachine = defineMachine({
   cases: {
     "requested/answered": ["content", "blank"],
     "revalidating/answered": ["content", "blank"],
+    "idle/delivered": ["content", "blank", "missing"],
+    "stale/delivered": ["content", "blank", "missing"],
+    "requested/delivered": ["content", "blank", "missing"],
+    "revalidating/delivered": ["content", "blank", "missing"],
+    "failed/delivered": ["content", "blank", "missing"],
   },
   validate: {
     states: { shown: card, stale: card, revalidating: card },
@@ -156,6 +162,14 @@ export const pageCardMachine = defineMachine({
       },
 
       recalled: (event: Record<string, unknown>) => card(event),
+
+      delivered: (event: Record<string, unknown>) => {
+        if (
+          event.card !== null &&
+          (!event.card || typeof event.card !== "object" || Array.isArray(event.card))
+        )
+          throw Error("delivered needs a card or null");
+      },
     },
     effects: { fetch: () => {} },
   },
@@ -208,6 +222,15 @@ export const pageCardMachine = defineMachine({
         if (state.name === "idle")
           return { state: { name: "stale", card: event.card }, effects: [] };
         return reject(state, `already ${state.name}`);
+      case "delivered":
+        // Server-confirmed cards delivered alongside list_pages.
+        if (state.name === "shown" || state.name === "empty")
+          return reject(state, `already ${state.name}`);
+        if (event.card && Array.isArray(event.card.blocks) && event.card.blocks.length > 0) {
+          const shownCard = event.card as PageCardData;
+          return { state: { name: "shown", card: shownCard }, effects: [] };
+        }
+        return { state: { name: "empty" }, effects: [] };
     }
     const unknownEvent = event as { type?: unknown };
     throw new Error(`unknown event ${unknownEvent.type}`);
@@ -546,6 +569,45 @@ export class PageCards {
       }
     }
     this.#steps(steps);
+  }
+
+  /**
+   * Server-confirmed cards delivered alongside `list_pages` (`include_cards`):
+   * each draws immediately without a `page_cards` round-trip, cancels any
+   * waiting batch slot for the same key, and updates the device cache. An
+   * answer for another account (or with no known account) is ignored.
+   */
+  accept(
+    rows: readonly { page_id: string; content_updated_at?: string | null; held?: boolean }[],
+    cards: Record<string, unknown> | null | undefined,
+    principal: string | null | undefined,
+  ) {
+    if (!this.principal || principal !== this.principal || !cards || typeof cards !== "object")
+      return;
+    const updates: [string, PageCardEvent][] = [];
+    const reported: ReportedCardEntry[] = [];
+    let dropped = 0;
+    for (const row of rows) {
+      if (row.held || !Object.hasOwn(cards, row.page_id)) continue;
+      const at = row.content_updated_at ?? null;
+      const key = cardKeyOf({ id: row.page_id, contentUpdatedAt: at });
+      const found = cards[row.page_id];
+      const value =
+        found && typeof found === "object" && !Array.isArray(found)
+          ? (found as Record<string, unknown>)
+          : null;
+      updates.push([key, { type: "delivered", card: value }]);
+      reported.push({
+        id: row.page_id,
+        at,
+        card: value && Array.isArray(value.blocks) ? (value as PageCardData) : null,
+      });
+      if (this.#waiting.delete(key)) dropped++;
+    }
+    if (!updates.length) return;
+    this.#steps(updates);
+    for (let index = 0; index < dropped; index++) this.#dispatch({ type: "dropped" });
+    this.onCards(reported);
   }
 
   /**
