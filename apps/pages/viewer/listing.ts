@@ -454,15 +454,32 @@ export const pagesRequest =
   async ({ params, cursor }: { params?: LibraryViewInput; cursor?: string | null }) => {
     const { query, access, sort, projectId } = libraryRequest(params);
     const withCards = includeCards?.() === true;
-    const result = (await call("list_pages", {
+    const args = {
       limit,
       ...(query ? { query } : {}),
       ...(access ? { access } : {}),
       ...(sort !== LIBRARY_DEFAULTS.sort ? { sort } : {}),
       ...(projectId ? { project_id: projectId } : {}),
       ...(cursor ? { cursor } : {}),
-      ...(withCards ? { include_cards: true } : {}),
-    })) as ListingToolResult;
+    };
+    const list = (arguments_: Record<string, unknown>) =>
+      call("list_pages", arguments_) as Promise<ListingToolResult>;
+    let result: ListingToolResult;
+    try {
+      result = await list(withCards ? { ...args, include_cards: true } : args);
+    } catch (error) {
+      // A newer Grid can outlive a worker rollback. Retry just the old
+      // worker's refusal of this optional argument, not an access or filter error.
+      const refusal = error as Partial<import("./request.ts").RequestError> | null;
+      if (
+        !withCards ||
+        refusal?.status !== 400 ||
+        refusal.code !== "invalid_arguments" ||
+        refusal.message !== "list_pages has no argument `include_cards`"
+      )
+        throw error;
+      result = await list(args);
+    }
     const cards =
       result.cards && typeof result.cards === "object" && !Array.isArray(result.cards)
         ? (result.cards as Record<string, unknown>)
