@@ -2485,6 +2485,7 @@ function App() {
               <summary className="icon-button" aria-label="Account" title="Account">
                 <ProfilePicture
                   imageUrl={menuAccount.picture}
+                  className="account-avatar"
                   fallback={<UserRound size={19} aria-hidden="true" />}
                 />
               </summary>

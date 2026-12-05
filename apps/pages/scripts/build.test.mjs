@@ -785,6 +785,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // Lazy stylesheets self-inject via browser-lazy-styles.mjs instead of inflating app.css.
   const css = (file) => result.outputFiles.find((output) => output.path === path.join(dist, file));
   for (const file of styles) assert.ok(stylesCovered(css(file).text, css("public/app.css").text));
+  assert.match(css("public/app.css").text, /\.account-avatar\{/);
   const appCssInputs = Object.keys(outputs["public/app.css"].inputs).map(local);
   for (const lazyStyle of [
     "viewer/comments.css",

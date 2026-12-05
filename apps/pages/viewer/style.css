@@ -533,6 +533,12 @@ details.document-actions summary {
   cursor: pointer;
   list-style: none;
 }
+.account-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
 summary::-webkit-details-marker {
   display: none;
 }
