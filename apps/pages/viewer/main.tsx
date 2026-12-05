@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -2564,13 +2565,16 @@ function App() {
             <a href="/connect">set up a connection</a>.
           </p>
           <div className="welcome-actions">
-            <a
-              className="primary"
-              href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`}
-            >
-              Sign in
-            </a>
-            <a href="/connect">Connect an agent</a>
+            <Button asChild>
+              <a
+                href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`}
+              >
+                Sign in
+              </a>
+            </Button>
+            <Button asChild variant="outline">
+              <a href="/connect">Connect an agent</a>
+            </Button>
           </div>
         </main>
       ) : (

@@ -1,4 +1,6 @@
 import React from "react";
+import { Button } from "@/components/ui/button";
+import { readDeploymentBrand } from "./brand.ts";
 
 export type BlockBoundaryProps = {
   onError?: (error: Error) => void;
@@ -92,13 +94,14 @@ export class ScreenBoundary extends React.Component<ScreenBoundaryProps, ErrorBo
 
   override render() {
     if (!this.state.error) return this.props.children;
+    const brand = readDeploymentBrand();
     return (
       <main className="screen-error" role="alert">
-        <h1>Pages couldn't draw this screen</h1>
-        <p>Your Page wasn't changed. Edits not yet synced stay in this browser.</p>
-        <button type="button" onClick={() => (this.props.reload ?? (() => location.reload()))()}>
+        <h1>{brand.name} couldn&apos;t draw this screen</h1>
+        <p>Your Page wasn&apos;t changed. Edits not yet synced stay in this browser.</p>
+        <Button type="button" onClick={() => (this.props.reload ?? (() => location.reload()))()}>
           Reload
-        </button>
+        </Button>
       </main>
     );
   }

@@ -203,7 +203,8 @@ test("viewer stylesheets use canonical shadcn tokens instead of retired legacy a
     .sort();
   assert.ok(files.includes("style.css"));
   assert.ok(files.includes("card-shell.ts"));
-  const retired = /--(?:surface|canvas|paper|line|accent-soft|focus)(?![\w-])/;
+  const retired =
+    /--(?:surface|canvas|paper|line|accent-soft|focus|warning-soft|warning-border)(?![\w-])/;
   for (const name of files) {
     const css = (await readFile(new URL(name, dir), "utf8")).replace(
       /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
