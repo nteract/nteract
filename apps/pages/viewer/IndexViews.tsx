@@ -174,7 +174,7 @@ export function ProjectsIndex({
   requestProjects?: () => Promise<unknown>;
   onNavigate: (kind: IndexKind) => void;
   onOpenProject: (projectId: string) => void;
-  onProjectCreated?: (projectId: string) => void;
+  onProjectCreated?: (projectId: string, receipt?: unknown) => void;
   onError: (message: string) => void;
   onRetry: (retry: () => void) => void;
 }) {
@@ -199,7 +199,7 @@ export function ProjectsIndex({
     (receipt: unknown) => {
       setCreating(false);
       const created = receipt as { project_id: string };
-      onProjectCreated(created.project_id);
+      onProjectCreated(created.project_id, receipt);
     },
     [onProjectCreated],
   );
