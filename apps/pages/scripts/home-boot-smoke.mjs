@@ -252,7 +252,7 @@ try {
     release();
     await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
-    await expect(page.locator(".error.app-error")).toHaveCount(0);
+    await expect(page.locator(".app-error")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();
     await page.screenshot({ path: path.join(output, `startup-session-failed-${name}.png`) });
     await page.locator(".session-gate-details summary").click();

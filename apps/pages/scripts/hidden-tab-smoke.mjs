@@ -72,7 +72,7 @@ const instrument = () => {
   const seen = new WeakMap();
   const scan = () => {
     for (const [selector, list] of [
-      [".error[role=alert]", window.__pagesSeen.alerts],
+      [".error[role=alert], .app-error[role=alert]", window.__pagesSeen.alerts],
       ["[role=status]", window.__pagesSeen.statuses],
     ])
       for (const element of document.querySelectorAll(selector)) {
