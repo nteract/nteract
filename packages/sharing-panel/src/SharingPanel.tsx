@@ -481,6 +481,9 @@ export function SharingPanel<
  * screens fire `pointerleave` on lift and don't focus controls on tap). The row
  * tooltip is dropped while masked so it cannot leak the address either.
  */
+const INTERACTIVE_TARGET =
+  'button, select, a, input, [role="button"], [role="link"], [role="menuitem"], [role="combobox"], summary, [contenteditable]';
+
 function SharingRow({
   row,
   conceal = false,
@@ -493,6 +496,7 @@ function SharingRow({
   children?: ReactNode;
 }) {
   const rowRef = useRef<HTMLLIElement | null>(null);
+  const lastTouchTapRef = useRef(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [touchRevealed, setTouchRevealed] = useState(false);
@@ -531,9 +535,24 @@ function SharingRow({
       onPointerDown={
         conceal
           ? (event) => {
-              if (event?.pointerType !== "touch") return;
+              lastTouchTapRef.current = event?.pointerType === "touch" && event.isPrimary !== false;
+            }
+          : undefined
+      }
+      onPointerCancel={
+        conceal
+          ? () => {
+              lastTouchTapRef.current = false;
+            }
+          : undefined
+      }
+      onClick={
+        conceal
+          ? (event) => {
+              if (!lastTouchTapRef.current) return;
+              lastTouchTapRef.current = false;
               const target = event.target as HTMLElement | null;
-              if (target?.closest("button, select, a, input")) return;
+              if (target?.closest(INTERACTIVE_TARGET)) return;
               setTouchRevealed((current) => !current);
             }
           : undefined
