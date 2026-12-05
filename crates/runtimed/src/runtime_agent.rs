@@ -3181,13 +3181,15 @@ fn set_json_path(root: &mut serde_json::Value, path: &[String], value: serde_jso
 
 /// Which [`kernel_env::EnvOwnership`] rules a Conda hot-sync uses.
 ///
-/// The launched config does not record who built the prefix. User rules are
-/// safe for every `environment.yml` env: they keep installed packages and add
-/// only `ipykernel`.
+/// Hot-sync never removes packages on purpose: `environment.yml` prefixes use
+/// `User` rules (keep installed Conda packages and leave pip-owned packages to
+/// pip), while daemon-owned prefixes use `DaemonAdditive` (keep the full
+/// daemon base set plus every already-installed Conda package so installing a
+/// delta does not remove earlier inline deps).
 fn hot_sync_conda_ownership(env_source: &str) -> kernel_env::EnvOwnership {
     match notebook_protocol::connection::EnvSource::parse(env_source) {
         notebook_protocol::connection::EnvSource::EnvYml => kernel_env::EnvOwnership::User,
-        _ => kernel_env::EnvOwnership::Daemon,
+        _ => kernel_env::EnvOwnership::DaemonAdditive,
     }
 }
 
@@ -3205,7 +3207,7 @@ pub(crate) mod tests {
         for source in ["conda:inline", "conda:prewarmed", "conda:pep723", "unknown"] {
             assert_eq!(
                 hot_sync_conda_ownership(source),
-                EnvOwnership::Daemon,
+                EnvOwnership::DaemonAdditive,
                 "{source}"
             );
         }

@@ -110,8 +110,9 @@ Pool warmer and capture step strip a base set so captured metadata records only 
 
 `conda::sync_dependencies` takes an `EnvOwnership`:
 
-- **Daemon-owned prefixes** get the full base set, and the solve is the env's complete desired state.
-- **User-managed `environment.yml` prefixes** (`prefix:` or an existing named env) get only `ipykernel` and `pyarrow>=14`, each skipped when pip already owns it. Every installed Conda package stays in the solve, so the installer removes nothing.
+- **Daemon-owned prefixes (`EnvOwnership::Daemon`)** get the full base set, and the solve is the env's complete desired state (used at launch when reconciling pool or daemon-built envs).
+- **Daemon-owned additive hot-sync (`EnvOwnership::DaemonAdditive`)** keeps the full base set plus every already-installed Conda package so installing a delta never removes earlier inline deps, prewarmed defaults, or interactively installed packages.
+- **User-managed `environment.yml` prefixes (`EnvOwnership::User`)** (`prefix:` or an existing named env) get only `ipykernel` and `pyarrow>=14`, each skipped when pip already owns it. Every installed Conda package stays in the solve, so the installer removes nothing.
 - **Pip-owned packages:** a requested package installed by pip is left to pip (its dist-info directory appears in no Conda record's file list).
 - **Ownership transitions:** a named env created by the daemon counts as user-managed from its next launch. Hot-sync applies the user rules to every `conda:env_yml` kernel, because its launched config does not record ownership.
 
