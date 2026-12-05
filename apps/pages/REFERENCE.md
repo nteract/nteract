@@ -3766,7 +3766,7 @@ token or Anaconda API key in `Authorization: Bearer ...`; `X-Pages-Driver` is an
 optional client label and `X-Pages-Agent` an optional session label. OAuth
 scopes and current Page permissions apply on every call. The public `/llms.txt`
 is the tool usage and authentication reference. Its media-authoring index links to
-`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/anywidget.txt`, and
+`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/components.txt`, `/llms/anywidget.txt`, and
 `/llms/vega-lite.txt`, plus the standalone zero-dependency Node dry-runner at
 `/llms/check-view.mjs` (`agent-check-view.ts`, served as `text/javascript`). These focused guides contain deployment-supported examples,
 not proposed schemas. They are served from `agent-media-guides.ts` before session

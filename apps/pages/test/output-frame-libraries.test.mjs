@@ -28,7 +28,11 @@ const modulePayload = (fields) => ({ kind: "module", assets: { entry }, ...field
 const hash = (n) => "sha256-" + Buffer.alloc(32, n).toString("base64");
 
 test("a library map names modules on the page's origin, from one catalog revision", () => {
-  const libraries = { d3: url("d3.js"), "@observablehq/plot": url("observablehq-plot.js") };
+  const libraries = {
+    d3: url("d3.js"),
+    "@observablehq/plot": url("observablehq-plot.js"),
+    "@/components/ui/button": url("button.js"),
+  };
   const integrity = { [url("d3.js")]: hash(1), [url("chunk-ABC.js")]: hash(2) };
   assert.deepEqual(checkLibraries(libraries, origin), { libraries, integrity: undefined });
   assert.deepEqual(checkLibraries(libraries, origin, integrity), { libraries, integrity });

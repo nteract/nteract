@@ -13,7 +13,9 @@ import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { VEGA_CHART_LIBRARY, standardImports } from "../shared/widget-imports.ts";
+import { VEGA_CHART_LIBRARY, standardImports, viewComponents } from "../shared/widget-imports.ts";
+
+import { compilePagesTailwind } from "./browser-tailwind.mjs";
 
 const defaultEntries = Object.freeze([...standardImports, VEGA_CHART_LIBRARY]);
 
@@ -30,7 +32,7 @@ export const LIBRARY_MANIFEST = "manifest.json";
 /** @param {string | Uint8Array} data */
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 /** @param {string} id */
-const nameOf = (id) => id.replace(/^@/, "").replaceAll(/[./]/g, "-");
+const nameOf = (id) => id.replace(/^@\/?/, "").replaceAll(/[./]/g, "-");
 
 /**
  * Bundle the catalog for the app at `app`. Returns {revision, manifest, files}:
@@ -59,9 +61,15 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
     VEGA_CHART_LIBRARY,
   ]);
   const groups = Map.groupBy(entries, (id) =>
-    core.has(id) ? "core" : id.startsWith("semiotic/") ? "semiotic" : id,
+    core.has(id)
+      ? "core"
+      : Object.hasOwn(viewComponents, id)
+        ? "view-ui"
+        : id.startsWith("semiotic/")
+          ? "semiotic"
+          : id,
   );
-  if (groups.has("semiotic")) {
+  if (groups.has("semiotic") || groups.has("view-ui") || groups.has("lucide-react")) {
     // A focused catalog still needs one copy of the React peer entries. Only
     // the caller's requested names are exposed in the public import map.
     const peers = ["react", "react-dom", "react/jsx-runtime"];
@@ -89,6 +97,14 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
       Buffer.concat([Buffer.from("/*" + license + "*/\n"), files.get("katex.css")]),
     );
   }
+  const componentEntries = groups.get("view-ui") ?? [];
+  const componentStyles = componentEntries.length
+    ? await compilePagesTailwind(path.join(app, "shared/view-components.css"), app, {
+        sourceFiles: componentEntries.map((id) =>
+          path.resolve(app, "../../src", id.slice(2) + ".tsx"),
+        ),
+      })
+    : "";
   for (const [group, groupEntries] of groups) {
     const result = await build({
       absWorkingDir: app,
@@ -104,7 +120,9 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
       write: false,
       outdir: path.join(app, ".output-dist/catalog-build"),
       define: { "process.env.NODE_ENV": '"production"' },
+      jsx: "automatic",
       alias: {
+        ...(group === "view-ui" ? { "@": path.resolve(app, "../../src") } : {}),
         react: path.join(app, "node_modules/react"),
         "react-dom": path.join(app, "node_modules/react-dom"),
       },
@@ -127,13 +145,26 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
                 external: true,
               }));
             }
+            if (group === "view-ui") {
+              plugin.onResolve({ filter: /^view-component-styles$/ }, () => ({
+                path: "styles",
+                namespace: "view-ui",
+              }));
+              plugin.onLoad({ filter: /.*/, namespace: "view-ui" }, () => ({
+                contents: `const style = document.createElement("style");
+                  style.textContent = ${JSON.stringify(componentStyles)};
+                  document.head.append(style);`,
+              }));
+            }
             plugin.onResolve({ filter: /^catalog:/ }, ({ path }) => ({
               path: path.slice(8),
               namespace: "catalog",
             }));
             plugin.onLoad({ filter: /.*/, namespace: "catalog" }, async ({ path: id }) => {
               let contents;
-              if (id === "@nteract/sift/parquet") {
+              if (Object.hasOwn(viewComponents, id)) {
+                contents = `import "view-component-styles"; export * from "${id}";`;
+              } else if (id === "@nteract/sift/parquet") {
                 // The wasm loads from the library origin, outside import map
                 // integrity, so the entry checks it against the hash it
                 // carries before Sift sees it (shared/verified-wasm.ts).
@@ -186,7 +217,12 @@ export { default } from "plotly.js-dist-min";`;
               } else {
                 contents = `export * from '${id}';`;
               }
-              if (group === "semiotic" || group === "pele" || group === "katex") {
+              if (
+                group === "semiotic" ||
+                group === "lucide-react" ||
+                group === "pele" ||
+                group === "katex"
+              ) {
                 const license = await readFile(
                   path.join(app, "node_modules", group, "LICENSE"),
                   "utf8",
@@ -224,7 +260,14 @@ export { default } from "plotly.js-dist-min";`;
       2,
     ) + "\n";
   files.set(LIBRARY_MANIFEST, new TextEncoder().encode(manifest));
-  return { revision: sha256(manifest), manifest, files };
+  return {
+    revision: sha256(manifest),
+    manifest,
+    files,
+    lucideExports: entries.includes("lucide-react")
+      ? Object.keys(requireFromApp("lucide-react")).join(" ")
+      : "",
+  };
 }
 
 /** Write `catalog` into `directory`/<revision>/. Returns each file's path

@@ -207,7 +207,12 @@ await build({
   external: ["node:*"],
   outfile: path.join(dist, "index.js"),
   // The Worker's own pages (/connect, OAuth) load the hashed theme and styles.
-  define: { ...buildDefine, ...catalogDefine, ...shellAssetDefine(Object.values(assets)) },
+  define: {
+    ...buildDefine,
+    ...catalogDefine,
+    __PAGES_LUCIDE_EXPORTS__: JSON.stringify(libraryCatalog.lucideExports ?? ""),
+    ...shellAssetDefine(Object.values(assets)),
+  },
   plugins: [celldCborPlugin(), workerWasmPlugin(dist)],
 });
 // The output Worker, with the same build id: the module the release package

@@ -180,7 +180,7 @@ export function collectViewerClassCandidates(source, out) {
  * used utilities, without preflight) using the workspace root's `tailwindcss`.
  * @param {string} entryFile
  * @param {string} app
- * @param {{ root?: string, extraCandidates?: Iterable<string> }} [options]
+ * @param {{ root?: string, extraCandidates?: Iterable<string>, sourceFiles?: string[] }} [options]
  */
 export async function compilePagesTailwind(entryFile, app, options = {}) {
   const root = path.resolve(options.root ?? path.resolve(app, "../.."));
@@ -212,7 +212,7 @@ export async function compilePagesTailwind(entryFile, app, options = {}) {
   /** @type {Set<string>} */
   const candidates = new Set();
   const uiRoot = path.resolve(root, "src/components/ui") + path.sep;
-  for (const file of tailwindSourceFiles(app, root)) {
+  for (const file of options.sourceFiles ?? tailwindSourceFiles(app, root)) {
     const src = readFileSync(file, "utf8");
     if (file.startsWith(uiRoot)) collectTailwindCandidates(src, candidates);
     else collectViewerClassCandidates(src, candidates);

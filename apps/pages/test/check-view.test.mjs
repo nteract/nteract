@@ -86,9 +86,13 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
     path.join(dir, "entry.js"),
     `import { readTitle } from "my-helper";
      import * as Plot from "@observablehq/plot";
+     import { Compass } from "lucide-react";
+     import { TabsTrigger } from "@/components/ui/tabs";
+     import { Button } from "@/components/ui/button";
      import { SankeyDiagram } from "semiotic/network";
      import { BoxPlot } from "semiotic/ordinal";
      export async function render({ model, el, signal, host }) {
+       if (!Compass || !TabsTrigger || !Button) throw Error("Missing view control");
        const title = await readTitle();
        const rows = await model.get("rows").csv({ typed: true });
        if (rows.length !== 2 || rows[0].count !== 10 || rows[0].active !== true)

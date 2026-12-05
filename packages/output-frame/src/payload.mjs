@@ -7,9 +7,9 @@ export const MAX_LIBRARIES = 64;
  * libraries and the chunks they share. */
 export const MAX_LIBRARY_FILES = 256;
 // A bare specifier a view imports a library by: an optionally scoped package
-// name and optional subpath, such as "d3" or "@scope/name/sub".
+// name and optional subpath, or a host-local alias such as "@/components/ui/button".
 const LIBRARY_NAME =
-  /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/i;
+  /^(?:@(?:[a-z0-9][a-z0-9._-]*)?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/i;
 const LIBRARY_PATH = /^\/catalog\/([a-f0-9]{64})\/[\w-]+\.js$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // A sha256 integrity value, as an import map's `integrity` takes it.

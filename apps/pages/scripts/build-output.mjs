@@ -23,7 +23,7 @@ export async function frameRuntimeText() {
       contents: [
         'import styles from "@nteract/output-frame/styles.css";',
         'import { installRuntime } from "@nteract/output-frame/runtime";',
-        "installRuntime(styles);",
+        'installRuntime("@layer frame-defaults {" + styles + "}");',
       ].join("\n"),
       resolveDir: root,
       sourcefile: "frame-runtime.mjs",

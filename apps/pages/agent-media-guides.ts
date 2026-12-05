@@ -1,3 +1,4 @@
+import { viewComponents } from "./shared/widget-imports.ts";
 import { CHECK_VIEW_PATH } from "./agent-check-view.ts";
 import { ANYWIDGET_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
@@ -84,6 +85,12 @@ export const MEDIA_GUIDES = Object.freeze([
     body: viewsGuide,
   },
   {
+    path: "/llms/components.txt",
+    title: "View components and icons",
+    description: "Import shadcn controls and Lucide icons in a React view.",
+    body: componentsGuide,
+  },
+  {
     path: "/llms/anywidget.txt",
     title: "Anywidget",
     description: "Executable frontend, CSS, initial state and binary input recipes.",
@@ -165,6 +172,47 @@ ${VISUAL_CHOICE_ADVICE}
 
 Images can be inserted directly from an asset. A Parquet or CSV dataframe can use asset_id or a source binding; give a CSV one media_type text/csv. There is no generic render-any-media block or direct WAV player block. For custom combinations, follow ${link(origin, "/llms/views.txt", "Rendering and views")}.
 `;
+}
+
+function componentsGuide(origin: string) {
+  const rows = Object.entries(viewComponents).map(
+    ([path, names]) => `| \`${path}\` | ${names.map((name) => `\`${name}\``).join(", ")} |`,
+  );
+  return `Import shared shadcn controls by their usual paths and Lucide icons by name from \`lucide-react\`. Pages resolves these names through the view's catalog. Check \`read_page.libraries\` for the import paths available on this deployment.
+
+| Import path | Named exports |
+| --- | --- |
+${rows.join("\n")}
+
+## A bookmark button
+
+Save this browser-ready JavaScript as the entry source of a module view. Clicking the button updates its accessible pressed state, icon and label. Each reader starts with a fresh selection when the view mounts.
+
+\`\`\`js
+import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Bookmark, BookmarkCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+function BookmarkButton() {
+  const [saved, setSaved] = useState(false);
+  return h(Button, {
+    variant: "outline",
+    "aria-pressed": saved,
+    onClick: () => setSaved(value => !value),
+  }, h(saved ? BookmarkCheck : Bookmark, { "aria-hidden": true }), saved ? "Bookmarked" : "Bookmark");
+}
+
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(BookmarkButton));
+  return () => root.unmount();
+}
+\`\`\`
+
+The controls load their styles in the frame and follow the Page theme. For custom layout, use CSS and the frame's semantic variables such as \`--border\` and \`--foreground\`. The catalog compiles the Tailwind utilities used by the shipped components. Chart libraries load independently of the controls and icons.
+
+Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the module before uploading it. See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving and placing the view, theme tokens and cleanup.`;
 }
 
 function viewsGuide(origin: string) {
@@ -263,6 +311,8 @@ export function render({ el, model, signal }) {
   };
 }
 \`\`\`
+
+For shadcn controls and Lucide icons, see ${link(origin, "/llms/components.txt", "View components and icons")} for the supported imports and a complete React example.
 
 For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
 

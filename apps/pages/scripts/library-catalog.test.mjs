@@ -26,7 +26,12 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
   // Adding optional libraries must leave every existing artifact byte-identical,
   // including split chunks and assets reached by dynamic imports.
   const established = Object.keys(imports).filter(
-    (id) => !id.startsWith("semiotic/") && id !== "pele" && id !== "katex",
+    (id) =>
+      !id.startsWith("semiotic/") &&
+      !id.startsWith("@/components/ui/") &&
+      id !== "lucide-react" &&
+      id !== "pele" &&
+      id !== "katex",
   );
   const baseline = await buildLibraryCatalog(app, { entries: established });
   for (const [name, bytes] of baseline.files) {
@@ -65,6 +70,15 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
     // Compare implementation chunks as well as the catalog entry wrappers.
     loaded.delete(imports[entry]);
     return loaded;
+  }
+  // A chart-only view and a controls-only view must never fetch each
+  // other's entries. esbuild runtime helper chunks can be shared.
+  const plotly = staticFiles("plotly.js");
+  for (const id of Object.keys(imports).filter(
+    (id) => id.startsWith("@/components/ui/") || id === "lucide-react",
+  )) {
+    assert.ok(!plotly.has(imports[id]), id);
+    assert.ok(!staticFiles(id).has(imports["plotly.js"]), id);
   }
   const plot = staticFiles("@observablehq/plot");
   const families = ["semiotic/network", "semiotic/xy", "semiotic/ordinal"].map(staticFiles);

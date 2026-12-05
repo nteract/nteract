@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { viewComponents } from "../shared/widget-imports.ts";
 import { RECORD_STORAGE_MODES, PLAIN_STORAGE_FORMATS } from "../shared/record-storage.ts";
 import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.ts";
 
@@ -186,6 +187,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
     "pnpm-workspace.yaml",
     "scripts/licenses/katex-fonts.txt",
     "src/styles/notebook-tokens.css",
+    ...Object.keys(viewComponents).map((id) => "src/" + id.slice(2) + ".tsx"),
   ])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(

@@ -199,6 +199,13 @@ test("react is accepted on a host with no catalog configuration, and the save pi
     "semiotic/network",
     "semiotic/xy",
     "semiotic/ordinal",
+    "lucide-react",
+    "@/components/ui/button",
+    "@/components/ui/badge",
+    "@/components/ui/input",
+    "@/components/ui/label",
+    "@/components/ui/switch",
+    "@/components/ui/tabs",
   ]);
   // A subpath the catalog doesn't list is still refused.
   h.code.set(ENTRY, `import { renderToString } from "react-dom/server";\n${render}`);

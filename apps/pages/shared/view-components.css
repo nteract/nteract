@@ -1,0 +1,22 @@
+/* The frame supplies defaults for raw HTML controls. Shared primitives supply
+   their own sizes, borders and surfaces through the utilities layer. */
+@import "../viewer/tailwind.css";
+
+@layer components {
+  :where(button.inline-flex) {
+    justify-content: normal;
+    gap: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0 solid transparent;
+    background: transparent;
+    color: inherit;
+  }
+  :where(button.inline-flex:hover) {
+    filter: none;
+  }
+  :where(.border) {
+    border-style: solid;
+    border-color: var(--border);
+  }
+}

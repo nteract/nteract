@@ -1,5 +1,14 @@
 // The host's view libraries: the bare names a view's modules import from the
 // library catalog every build carries (scripts/library-catalog.mjs).
+export const viewComponents = {
+  "@/components/ui/button": ["Button", "buttonVariants"],
+  "@/components/ui/badge": ["Badge", "badgeVariants"],
+  "@/components/ui/input": ["Input"],
+  "@/components/ui/label": ["Label"],
+  "@/components/ui/switch": ["Switch"],
+  "@/components/ui/tabs": ["Tabs", "TabsList", "TabsTrigger", "TabsContent"],
+};
+
 export const standardImports = Object.freeze([
   "react",
   "react-dom",
@@ -14,6 +23,8 @@ export const standardImports = Object.freeze([
   "semiotic/network",
   "semiotic/xy",
   "semiotic/ordinal",
+  "lucide-react",
+  ...Object.keys(viewComponents),
 ]);
 /** Built-in Vega-Lite renderer entry carried in the library catalog for
  * vega-lite views inside @nteract/output-frame. */
