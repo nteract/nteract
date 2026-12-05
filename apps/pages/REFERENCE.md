@@ -3350,7 +3350,11 @@ A tab keeps its `sender` across reconnects, so a socket asking for an id an
 open connection holds for the same principal and driver is that tab
 reconnecting, usually after its old socket died without the close reaching
 the host. The new socket takes the id and the connection slot, and the host closes the old one with `access_changed` and
-logs `plain_session_replaced` ([plainSender](worker/plain-sync.ts)). An id
+logs `plain_session_replaced` ([plainSender](worker/plain-sync.ts)). Each
+`(principal, driver, sender)` may replace an open socket at most 6 times per
+60 s ([ReplacementBudget](worker/plain-sync.ts)); further replacements are
+refused with `connection_capacity` (`4503` `temporarily_unavailable`) while the
+already-open socket stays connected. An id
 held by anyone else, or a malformed one, is replaced by a fresh id. A reload
 starts a new id, so a reloaded tab's dead socket still holds its slot until
 the close arrives.

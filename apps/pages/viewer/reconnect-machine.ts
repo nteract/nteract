@@ -40,7 +40,8 @@
  * `handshakeTimeout` (the handshake timer fired), `failed` (an attempt or
  * socket ended and the phase still allows sync; `refused` when an admission
  * close code ended a socket that never proved stable; `retryAfterMs` when the
- * host's answer said how long to wait), `keyRefused` (an
+ * host's answer said how long to wait; `busy` when a `temporarily_unavailable`
+ * close indicates the host is busy/full rather than unreachable), `keyRefused` (an
  * admission close with `retry: "stop"`), `stable` (a socket stayed admitted
  * for STABLE_CONNECTION_MS), `timer` (the backoff timer fired), `resume` (an
  * explicit Retry, an `online` event, a re-authentication or a first open),
@@ -69,7 +70,8 @@
  * reconnectDelay's jitter, and waits at least `minMs` when present: a
  * Retry-After the host sent, capped at MAX_STEP_MS), `cancel` clears it, `pauseSync` tells the person
  * sync stopped and Retry resumes it, and `reportOutage` tells the person the
- * host has been unreachable for a while. `park` closes the session's
+ * host has been unreachable (`kind: "unreachable"`) or busy (`kind: "busy"`,
+ * classified by the failing attempt that triggered it) for a while. `park` closes the session's
  * sockets the way leaving the Page does, and `unpark` starts a connection
  * attempt. Retries continue after
  * `reportOutage`; it repeats on each later transient failure, so the

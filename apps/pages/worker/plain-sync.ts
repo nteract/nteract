@@ -210,7 +210,9 @@ export function plainSender<
 }
 
 /** Per-sender sliding window for replacing an open plain-sync socket: allows
- * normal idle/restart reconnects while refusing a two-tab thrashing loop. */
+ * normal idle/restart reconnects while dampening a two-process thrashing loop.
+ * State is in-memory and bounded to 128 tracked senders (oldest evicted), so
+ * it acts as a fast thrash damper alongside the per-principal connection cap. */
 export const REPLACEMENT_WINDOW_MS = 60_000;
 export const MAX_REPLACEMENTS_PER_WINDOW = 6;
 const MAX_TRACKED_REPLACEMENT_SENDERS = 128;
