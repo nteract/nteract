@@ -4560,7 +4560,7 @@ type HostHandle = import("../sync/host-handle.ts").HostHandle;
 type HostChange = import("../sync/host-handle.ts").HostHandleEventMap["change"];
 type ViewEntry = {
   uuid: string;
-  handle?: HostHandle;
+  handle: HostHandle | undefined;
   state: import("./view-lifecycle.ts").ViewState;
   queue: Promise<void>;
 };
