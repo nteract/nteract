@@ -467,14 +467,15 @@ test("two long unrelated titles skip the quadratic diff", () => {
     const shown = writer(fromText);
     // A peer prepends while the input still shows the old title.
     const doc = peerType(shown, peer, 0, "P");
-    const started = performance.now();
+    const cpuBefore = process.cpuUsage();
     const plan = titleChange(doc, snapshot(shown, 0), valueText, 3);
-    const elapsed = performance.now() - started;
+    const cpuDelta = process.cpuUsage(cpuBefore);
+    const elapsedCpuMs = (cpuDelta.user + cpuDelta.system) / 1000;
     assert.equal(plan.work, 0, "no diff table");
     const after = commit(doc, snapshot(shown, 0), valueText, 3);
     assert.equal(after.doc.title, "P" + valueText);
     assert.equal(after.caret, 4);
-    assert.ok(elapsed < 2000, `${elapsed} ms`);
+    assert.ok(elapsedCpuMs < 2000, `${elapsedCpuMs.toFixed(1)} ms CPU`);
   }
   // At the title limit, unrelated titles still get the full diff.
   const near = writer("ab".repeat(TITLE_MAX_LENGTH / 2));
