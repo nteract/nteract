@@ -246,10 +246,92 @@ describe("concealEmail", () => {
     render(<SharingPanel {...props()} concealEmails />);
     const row = screen.getByText("k•••@example.com").closest("li")!;
     expect(row.getAttribute("title")).toBeNull();
-    fireEvent.pointerEnter(row);
+    fireEvent.pointerEnter(row, { pointerType: "mouse" });
     expect(within(row).getByText("kyle@example.com")).toBeTruthy();
-    fireEvent.pointerLeave(row);
+    fireEvent.pointerLeave(row, { pointerType: "mouse" });
     expect(within(row).getByText("k•••@example.com")).toBeTruthy();
+  });
+
+  it("keeps a row unmasked after a touch tap until tapped again or dismissed outside, without toggling on scroll", () => {
+    const dispatchPointer = (
+      target: Element,
+      type: string,
+      pointerType: string,
+      isPrimary = true,
+    ) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      Object.defineProperty(event, "isPrimary", { value: isPrimary });
+      fireEvent(target, event);
+    };
+    const touchTap = (target: Element) => {
+      dispatchPointer(target, "pointerenter", "touch");
+      dispatchPointer(target, "pointerdown", "touch");
+      fireEvent.click(target);
+      dispatchPointer(target, "pointerleave", "touch");
+    };
+    const base = props();
+    render(
+      <SharingPanel
+        {...base}
+        concealEmails
+        accessProjection={{
+          ...base.accessProjection,
+          accessRows: [
+            {
+              id: "inv-1",
+              kind: "invite",
+              label: "alice@example.com",
+              detail: "Pending invite",
+              badge: "Editor",
+              removable: true,
+              title: "alice@example.com",
+            },
+            {
+              id: "inv-2",
+              kind: "invite",
+              label: "amy@example.com",
+              detail: "Pending invite",
+              badge: "Viewer",
+              removable: true,
+              title: "amy@example.com",
+            },
+          ],
+        }}
+      />,
+    );
+    const maskedLabels = screen.getAllByText("a•••@example.com");
+    expect(maskedLabels).toHaveLength(2);
+    const firstRow = maskedLabels[0].closest("li")!;
+    const secondRow = maskedLabels[1].closest("li")!;
+
+    // A scroll gesture starting on a row cancels before click and must not reveal.
+    dispatchPointer(maskedLabels[0], "pointerdown", "touch");
+    dispatchPointer(maskedLabels[0], "pointercancel", "touch");
+    expect(within(firstRow).getByText("a•••@example.com")).toBeTruthy();
+
+    // A touch tap stays unmasked after finger lifts.
+    touchTap(maskedLabels[0]);
+    expect(within(firstRow).getByText("alice@example.com")).toBeTruthy();
+    expect(firstRow.getAttribute("data-concealed")).toBe("false");
+    expect(within(secondRow).getByText("a•••@example.com")).toBeTruthy();
+
+    // Tapping a button inside the revealed row does not toggle it back to masked.
+    touchTap(within(firstRow).getByRole("button", { name: "Remove alice@example.com" }));
+    expect(within(firstRow).getByText("alice@example.com")).toBeTruthy();
+
+    // Tapping an outside element dismisses the reveal.
+    dispatchPointer(document.body, "pointerdown", "touch");
+    expect(within(firstRow).getByText("a•••@example.com")).toBeTruthy();
+
+    // Tapping row 1 then row 2 switches reveal; re-tapping row 2 toggles masked.
+    touchTap(within(firstRow).getByText("a•••@example.com"));
+    expect(within(firstRow).getByText("alice@example.com")).toBeTruthy();
+    touchTap(maskedLabels[1]);
+    expect(within(firstRow).getByText("a•••@example.com")).toBeTruthy();
+    expect(within(secondRow).getByText("amy@example.com")).toBeTruthy();
+    touchTap(within(secondRow).getByText("amy@example.com"));
+    expect(within(secondRow).getByText("a•••@example.com")).toBeTruthy();
   });
 });
 

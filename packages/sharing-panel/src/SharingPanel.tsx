@@ -1,6 +1,8 @@
 import { Check, Globe2, Link2, Mail, ServerCog, Trash2, UserRound, X } from "lucide-react";
 import {
+  useEffect,
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type ComponentType,
@@ -474,10 +476,14 @@ export function SharingPanel<
  * icon button's 6px padding so glyphs — not button boxes — land on the content
  * edge, matching where plain text ends in button-less rows.
  *
- * With `conceal`, emails stay masked until the pointer is over the row or
- * focus is inside it. The row tooltip is dropped while masked so it cannot
- * leak the address either.
+ * With `conceal`, emails stay masked until the pointer is over the row, focus
+ * is inside it, or a touch user taps the row to toggle reveal (since touch
+ * screens fire `pointerleave` on lift and don't focus controls on tap). The row
+ * tooltip is dropped while masked so it cannot leak the address either.
  */
+const INTERACTIVE_TARGET =
+  'button, select, a, input, [role="button"], [role="link"], [role="menuitem"], [role="combobox"], summary, [contenteditable]';
+
 function SharingRow({
   row,
   conceal = false,
@@ -489,17 +495,68 @@ function SharingRow({
   badge?: ReactNode;
   children?: ReactNode;
 }) {
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const lastTouchTapRef = useRef(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const masked = conceal && !hovered && !focused;
+  const [touchRevealed, setTouchRevealed] = useState(false);
+  useEffect(() => {
+    if (!conceal || !touchRevealed) return;
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (rowRef.current && !rowRef.current.contains(event.target as Node | null)) {
+        setTouchRevealed(false);
+      }
+    };
+    document.addEventListener("pointerdown", onOutsidePointerDown, true);
+    return () => document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+  }, [conceal, touchRevealed]);
+  const masked = conceal && !hovered && !focused && !touchRevealed;
   const show = (text: string) => (masked ? concealEmail(text) : text);
   return (
     <li
+      ref={rowRef}
       data-sharing-row
       data-concealed={conceal ? String(masked) : undefined}
       title={masked ? undefined : row.title}
-      onPointerEnter={conceal ? () => setHovered(true) : undefined}
-      onPointerLeave={conceal ? () => setHovered(false) : undefined}
+      onPointerEnter={
+        conceal
+          ? (event) => {
+              if (event?.pointerType !== "touch") setHovered(true);
+            }
+          : undefined
+      }
+      onPointerLeave={
+        conceal
+          ? (event) => {
+              if (event?.pointerType !== "touch") setHovered(false);
+            }
+          : undefined
+      }
+      onPointerDown={
+        conceal
+          ? (event) => {
+              lastTouchTapRef.current = event?.pointerType === "touch" && event.isPrimary !== false;
+            }
+          : undefined
+      }
+      onPointerCancel={
+        conceal
+          ? () => {
+              lastTouchTapRef.current = false;
+            }
+          : undefined
+      }
+      onClick={
+        conceal
+          ? (event) => {
+              if (!lastTouchTapRef.current) return;
+              lastTouchTapRef.current = false;
+              const target = event.target as HTMLElement | null;
+              if (target?.closest(INTERACTIVE_TARGET)) return;
+              setTouchRevealed((current) => !current);
+            }
+          : undefined
+      }
       onFocus={conceal ? () => setFocused(true) : undefined}
       onBlur={
         conceal
