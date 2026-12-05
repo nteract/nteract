@@ -17,10 +17,10 @@ const TABLE = new URL("../test/fixtures/machines/viewer-reconnect.json", import.
 
 test("the viewer-reconnect table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(viewerReconnectMachine, loadTable(TABLE)), {
-    rows: 125,
+    rows: 127,
     pairs: 90,
     unreachable: 0,
-    cases: 41,
+    cases: 43,
   });
 });
 

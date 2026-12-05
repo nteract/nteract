@@ -20,6 +20,8 @@ export type ScreenBannerPage = {
 /** An open Page could not reach the server for longer than its retries. */
 export const SERVER_UNREACHABLE =
   "Pages can't reach the server. Your changes are saved on this device.";
+/** An open Page's host kept answering busy (`temporarily_unavailable`) across retries. */
+export const SERVER_BUSY = "This Page is busy right now. Your changes are saved on this device.";
 /** An action the person asked for failed because the server was unreachable. */
 export const SERVER_UNREACHABLE_ACTION = "Pages can't reach the server. Try again in a moment.";
 /** The server refused this tab's session (401) while it was signed in. */

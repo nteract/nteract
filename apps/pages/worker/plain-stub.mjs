@@ -19,6 +19,8 @@ export function plainStub(repo, overrides = {}) {
     claim: () => undefined,
     actorSnapshot: () => ({ actorProfiles: {}, attestedChanges: {} }),
     sender: (_identity, requested) => ({ senderId: requested ?? "b-fixture", replaces: null }),
+    canReplace: () => true,
+    recordReplacement: () => true,
     async close() {},
     ...overrides,
   };

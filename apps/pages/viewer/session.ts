@@ -55,7 +55,7 @@ import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { isTransientFailure, isUnansweredFailure, request } from "./request.ts";
 import { connectUrl, requestConnect } from "./early-session.ts";
-import { SERVER_UNREACHABLE } from "./alerts.ts";
+import { SERVER_BUSY, SERVER_UNREACHABLE } from "./alerts.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { activitySnapshot, presenceLabel } from "./activity.ts";
 import { Store } from "./store.ts";
@@ -480,6 +480,8 @@ const SYNC_PAUSED =
  * connection, and repeating it pauses. */
 export const countsAsRefusal = (admission?: AdmissionInfo) =>
   !!admission && admission.code !== "temporarily_unavailable";
+const isBusyClose = (admission?: AdmissionInfo) =>
+  admission?.code === "temporarily_unavailable" && admission.reason !== "project_lease_expired";
 // Receipt retries after a failure the host may fix (409 missing edits, 500).
 const RECEIPT_RETRY_DELAYS = [500, 1000, 2000];
 /** The wait before receipt retry `attempt`, or undefined once the retries are
@@ -1718,6 +1720,7 @@ export class PageSession {
     if (
       this.scheduleReconnect({
         refused: countsAsRefusal(outcome) && !stable,
+        busy: isBusyClose(outcome),
       }) === "paused"
     )
       return;
@@ -1767,10 +1770,18 @@ export class PageSession {
         case "pauseSync":
           this.showConnectionProblem(SYNC_PAUSED);
           break;
-        case "reportOutage":
-          // A specific failure the person can act on stays in front.
-          if (!this.connectionProblem) this.showConnectionProblem(SERVER_UNREACHABLE);
+        case "reportOutage": {
+          // A specific failure the person can act on stays in front; generic
+          // outage copy updates if the host shifts between unreachable and busy.
+          const message = effect.kind === "busy" ? SERVER_BUSY : SERVER_UNREACHABLE;
+          if (
+            !this.connectionProblem ||
+            this.connectionProblem === SERVER_UNREACHABLE ||
+            this.connectionProblem === SERVER_BUSY
+          )
+            this.showConnectionProblem(message);
           break;
+        }
         case "park":
           // The same close leaving the Page uses: each socket leaves the set
           // before it closes, so socketDisconnected ignores it and nothing
@@ -2987,11 +2998,13 @@ export class PageSession {
   scheduleReconnect({
     refused = false,
     retryAfterMs,
-  }: { refused?: boolean; retryAfterMs?: number } = {}) {
+    busy = false,
+  }: { refused?: boolean; retryAfterMs?: number; busy?: boolean } = {}) {
     if (this.alive && !this.authRequired && !this.accessDenied && !this.accessReloadRequired)
       this.reconnect({
         type: "failed",
         refused,
+        ...(busy && { busy: true }),
         ...(typeof retryAfterMs === "number" &&
           Number.isSafeInteger(retryAfterMs) &&
           retryAfterMs > 0 && { retryAfterMs }),
@@ -3042,6 +3055,7 @@ export class PageSession {
         this.scheduleReconnect({
           refused: countsAsRefusal(info.admission),
           retryAfterMs: info.retryAfterMs,
+          busy: isBusyClose(info.admission),
         });
       } else {
         this.showConnectionProblem(info.message);
@@ -3051,6 +3065,7 @@ export class PageSession {
           this.scheduleReconnect({
             refused: countsAsRefusal(info.admission),
             retryAfterMs: info.retryAfterMs,
+            busy: isBusyClose(info.admission),
           });
       }
     } finally {

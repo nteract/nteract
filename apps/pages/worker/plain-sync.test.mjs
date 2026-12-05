@@ -1168,7 +1168,12 @@ test("an API key's renewal moves a plain connection's lease; OIDC keeps its dead
   assert.equal(oidc.expiresAt, now + 60_000);
 });
 
-import { plainSender } from "./plain-sync.ts";
+import {
+  MAX_REPLACEMENTS_PER_WINDOW,
+  REPLACEMENT_WINDOW_MS,
+  ReplacementBudget,
+  plainSender,
+} from "./plain-sync.ts";
 
 test("plainSender keeps a tab's id, replaces only the same principal and driver, and mints otherwise", () => {
   const tab = `b-${crypto.randomUUID()}`;
@@ -1292,6 +1297,38 @@ test("a tab's new plain socket replaces its stale one and takes its connection s
     denials.slice(before).map(({ stage, reason, code }) => ({ stage, reason, code })),
     [{ stage: "native", reason: "plain_session_replaced", code: "access_changed" }],
   );
+
+  // Repeating replacements for the same sender exhausts its per-window budget
+  // and refuses the newcomer with 4503 temporarily_unavailable without closing
+  // the live socket.
+  let live = again;
+  for (let i = 1; i < MAX_REPLACEMENTS_PER_WINDOW; i++) {
+    const next = open(tabs[0]);
+    assert.equal(next.closed, undefined, `replacement ${i + 1} within budget succeeds`);
+    assert.deepEqual(live.closed, { code: 4409, reason: "access_changed" });
+    live = next;
+  }
+  const overBudget = open(tabs[0]);
+  assert.deepEqual(overBudget.closed, { code: 4503, reason: "temporarily_unavailable" });
+  assert.equal(live.closed, undefined, "live socket stays open when replacement budget is spent");
+  // Another sender has its own independent replacement budget.
+  const tab2Again = open(tabs[1]);
+  assert.equal(tab2Again.closed, undefined);
+  assert.deepEqual(first[1].closed, { code: 4409, reason: "access_changed" });
+});
+
+test("ReplacementBudget enforces a sliding per-sender cap and recovers after the window elapses", () => {
+  const budget = new ReplacementBudget({ windowMs: REPLACEMENT_WINDOW_MS, max: 3 });
+  const key = "user:a\0Browser\0b-1";
+  assert.equal(budget.record(key, 1000), true);
+  assert.equal(budget.record(key, 2000), true);
+  assert.equal(budget.record(key, 3000), true);
+  assert.equal(budget.canReplace(key, 4000), false);
+  assert.equal(budget.record(key, 4000), false);
+  // Once the oldest timestamp falls outside the 60 s window, replacement is allowed again.
+  assert.equal(budget.canReplace(key, 1000 + REPLACEMENT_WINDOW_MS), true);
+  assert.equal(budget.record(key, 1000 + REPLACEMENT_WINDOW_MS), true);
+  assert.equal(budget.canReplace(key, 1000 + REPLACEMENT_WINDOW_MS + 1), false);
 });
 
 /** A frame-level browser socket on `page`, without a Repo. */

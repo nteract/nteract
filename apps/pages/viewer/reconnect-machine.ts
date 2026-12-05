@@ -89,6 +89,7 @@
 import { defineMachine, reject } from "../shared/machine.ts";
 
 export type AbandonReason = "timeout" | "resume" | "halt" | "failed" | "park";
+export type OutageKind = "unreachable" | "busy";
 export type ActiveReconnectStateName = "ready" | "handshaking" | "waiting" | "refused" | "paused";
 export type ActiveReconnectState = {
   name: ActiveReconnectStateName;
@@ -103,7 +104,7 @@ export type ViewerReconnectEvent =
   | { type: "admitted" }
   | { type: "handshakeEnded" }
   | { type: "handshakeTimeout" }
-  | { type: "failed"; refused: boolean; retryAfterMs?: number }
+  | { type: "failed"; refused: boolean; retryAfterMs?: number; busy?: boolean }
   | { type: "keyRefused" }
   | { type: "stable" }
   | { type: "leaseExpired" }
@@ -121,7 +122,7 @@ export type ViewerReconnectEffect =
   | { type: "schedule"; step: number; minMs?: number }
   | { type: "cancel" }
   | { type: "pauseSync" }
-  | { type: "reportOutage" }
+  | { type: "reportOutage"; kind: OutageKind }
   | { type: "park" }
   | { type: "unpark" };
 
@@ -209,8 +210,22 @@ export const viewerReconnectSpec = Object.freeze({
     "visible",
   ],
   cases: {
-    "ready/failed": ["transient", "outage", "refusal", "last-refusal", "retry-after"],
-    "handshaking/failed": ["transient", "outage", "refusal", "last-refusal", "retry-after"],
+    "ready/failed": [
+      "transient",
+      "outage",
+      "busy-outage",
+      "refusal",
+      "last-refusal",
+      "retry-after",
+    ],
+    "handshaking/failed": [
+      "transient",
+      "outage",
+      "busy-outage",
+      "refusal",
+      "last-refusal",
+      "retry-after",
+    ],
     "handshaking/handshakeTimeout": ["transient", "outage"],
     ...Object.fromEntries(
       ["ready", "handshaking", "waiting"].flatMap((state) => [
@@ -271,7 +286,7 @@ export const viewerReconnectSpec = Object.freeze({
       handshakeTimeout: typed([]),
 
       failed(event: Record<string, unknown>) {
-        only(event, ["type", "refused", "retryAfterMs"]);
+        only(event, ["type", "refused", "retryAfterMs", "busy"]);
         check(typeof event.refused === "boolean", "refused must be a boolean");
         if ("retryAfterMs" in event)
           check(
@@ -280,6 +295,7 @@ export const viewerReconnectSpec = Object.freeze({
               event.retryAfterMs > 0,
             "retryAfterMs must be a positive integer",
           );
+        if ("busy" in event) check(typeof event.busy === "boolean", "busy must be a boolean");
       },
       keyRefused: typed([]),
       stable: typed([]),
@@ -331,7 +347,13 @@ export const viewerReconnectSpec = Object.freeze({
       },
       cancel: typed([]),
       pauseSync: typed([]),
-      reportOutage: typed([]),
+      reportOutage(effect: Record<string, unknown>) {
+        only(effect, ["type", "kind"]);
+        check(
+          effect.kind === "unreachable" || effect.kind === "busy",
+          "outage kind must be unreachable or busy",
+        );
+      },
       park: typed([]),
       unpark: typed([]),
     },
@@ -467,6 +489,7 @@ function fail(
   refused: boolean,
   before: ViewerReconnectEffect[] = [],
   retryAfterMs?: number,
+  busy = false,
 ): import("../shared/machine.ts").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
   const refusals = state.refusals + (refused ? 1 : 0);
   if (refusals >= REFUSAL_LIMIT)
@@ -483,6 +506,7 @@ function fail(
   if (!refused && attempts >= OUTAGE_ATTEMPTS)
     return ok(keep("waiting", { ...state, attempts, refusals }), ...before, schedule, {
       type: "reportOutage",
+      kind: busy ? "busy" : "unreachable",
     });
   return ok(keep("waiting", { ...state, attempts, refusals }), ...before, schedule);
 }
@@ -517,7 +541,7 @@ function transition(
             ms: HANDSHAKE_TIMEOUT_MS,
           });
         case "failed":
-          return fail(state, event.refused, [], event.retryAfterMs);
+          return fail(state, event.refused, [], event.retryAfterMs, event.busy === true);
         case "keyRefused":
           return ok(keep("refused", state));
         case "stable":
@@ -548,6 +572,7 @@ function transition(
             event.refused,
             [{ type: "disarmHandshake" }, { type: "abandonHandshake", reason: "failed" }],
             event.retryAfterMs,
+            event.busy === true,
           );
         case "keyRefused":
           return ok(
