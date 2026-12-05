@@ -201,6 +201,12 @@ const controls = h("div", null,
 const visible = rows.filter(row => row.score >= minimum && (!openOnly || row.open));
 \`\`\`
 
+## A searchable multi-select picker
+
+Use PopoverTrigger with asChild around a Button that reports the selection count. Inside PopoverContent, keep an Input for search, a scrollable checkbox list, and ordinary buttons for bulk selection. Give every checkbox a visible label. Use DropdownMenu inside the popover for discrete filter commands. DropdownMenuSubTrigger and DropdownMenuSubContent open a nested list of choices. Keep query, filter and selected IDs in the view so changing the query preserves the selection.
+
+Floating panels stay within the iframe. Give the chart or its container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
+
 ## A bookmark button
 
 Save this browser-ready JavaScript as the entry source of a module view. Clicking the button updates its accessible pressed state, icon and label. Each reader starts with a fresh selection when the view mounts.
