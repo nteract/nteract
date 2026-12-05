@@ -260,14 +260,7 @@ export { default } from "plotly.js-dist-min";`;
       2,
     ) + "\n";
   files.set(LIBRARY_MANIFEST, new TextEncoder().encode(manifest));
-  return {
-    revision: sha256(manifest),
-    manifest,
-    files,
-    lucideExports: entries.includes("lucide-react")
-      ? Object.keys(requireFromApp("lucide-react")).join(" ")
-      : "",
-  };
+  return { revision: sha256(manifest), manifest, files };
 }
 
 /** Write `catalog` into `directory`/<revision>/. Returns each file's path

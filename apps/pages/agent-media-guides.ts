@@ -184,6 +184,23 @@ function componentsGuide(origin: string) {
 | --- | --- |
 ${rows.join("\n")}
 
+## Filter a chart
+
+Use a single-thumb Slider for a numeric cutoff. Pass a one-element array as its value and unpack the array in onValueChange. For a category filter, give Checkbox a visible label and use onCheckedChange to update the selection. Filter the chart rows from the same React state.
+
+\`\`\`js
+// Inside a React component, with h = React.createElement:
+const [minimum, setMinimum] = useState(0);
+const [openOnly, setOpenOnly] = useState(false);
+const controls = h("div", null,
+  h(Slider, { "aria-label": "Minimum score", min: 0, max: 100,
+    value: [minimum], onValueChange: ([value]) => setMinimum(value) }),
+  h(Checkbox, { id: "open-only", checked: openOnly,
+    onCheckedChange: value => setOpenOnly(value === true) }),
+  h(Label, { htmlFor: "open-only" }, "Open weights only"));
+const visible = rows.filter(row => row.score >= minimum && (!openOnly || row.open));
+\`\`\`
+
 ## A bookmark button
 
 Save this browser-ready JavaScript as the entry source of a module view. Clicking the button updates its accessible pressed state, icon and label. Each reader starts with a fresh selection when the view mounts.

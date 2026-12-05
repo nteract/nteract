@@ -204,6 +204,8 @@ test("react is accepted on a host with no catalog configuration, and the save pi
     "@/components/ui/badge",
     "@/components/ui/input",
     "@/components/ui/label",
+    "@/components/ui/checkbox",
+    "@/components/ui/slider",
     "@/components/ui/switch",
     "@/components/ui/tabs",
   ]);

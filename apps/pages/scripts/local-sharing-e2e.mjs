@@ -15,7 +15,7 @@ import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { selectSuite } from "./local-sharing-suites.mjs";
 import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
-import { WORKER_MODULES, workerWasmPlugin } from "./worker-modules.mjs";
+import { WORKER_MODULES, checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = path.resolve(
@@ -144,6 +144,7 @@ try {
     external: ["node:*"],
     outfile: path.join(runtime, "index.js"),
     define: {
+      ...checkerDefines(),
       PAGES_E2E_ORIGIN: JSON.stringify(origin),
       PAGES_E2E_RESPONSES: JSON.stringify(responses),
       ...(imageSource && {

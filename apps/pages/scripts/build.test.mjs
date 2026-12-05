@@ -162,6 +162,7 @@ for (const fails of [true, false])
         );
         for (const state of EMPTY_STATE_ART)
           write("viewer/empty-states/" + state + ".webp", "fixture image");
+        write("node_modules/lucide-react/index.js", "exports.Bookmark = {};");
         write("scripts/build.mjs", readFileSync(new URL("./build.mjs", import.meta.url), "utf8"));
         write("scripts/celld-cbor.mjs", "export const celldCborPlugin = () => ({});");
         write(

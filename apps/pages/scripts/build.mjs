@@ -3,7 +3,7 @@ import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
-import { workerWasmPlugin } from "./worker-modules.mjs";
+import { checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 import { mermaidSource } from "./browser-mermaid.mjs";
 import { wasmUrlDefine } from "./browser-wasm.mjs";
 import { siftCsvWasmPath, siftWasmPath } from "./browser-sift.mjs";
@@ -210,7 +210,7 @@ await build({
   define: {
     ...buildDefine,
     ...catalogDefine,
-    __PAGES_LUCIDE_EXPORTS__: JSON.stringify(libraryCatalog.lucideExports ?? ""),
+    ...checkerDefines(),
     ...shellAssetDefine(Object.values(assets)),
   },
   plugins: [celldCborPlugin(), workerWasmPlugin(dist)],

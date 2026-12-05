@@ -3,6 +3,13 @@ import { copyFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+// The checker needs Lucide's export names. Resolve them in Node when building
+// either the release Worker or a local fixture so React stays out of celld.
+export function checkerDefines() {
+  const names = Object.keys(createRequire(import.meta.url)("lucide-react"));
+  return { __PAGES_LUCIDE_EXPORTS__: JSON.stringify(names.join(" ")) };
+}
+
 // The WASM the Worker imports: compiled modules that ship beside index.js.
 // Automerge's workerd entry imports its binary; Pages' `#sift-wasm` imports
 // Sift's (worker/sift-wasm.workerd.ts). The browser copies of both are

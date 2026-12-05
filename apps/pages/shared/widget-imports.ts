@@ -5,6 +5,8 @@ export const viewComponents = {
   "@/components/ui/badge": ["Badge", "badgeVariants"],
   "@/components/ui/input": ["Input"],
   "@/components/ui/label": ["Label"],
+  "@/components/ui/checkbox": ["Checkbox"],
+  "@/components/ui/slider": ["Slider"],
   "@/components/ui/switch": ["Switch"],
   "@/components/ui/tabs": ["Tabs", "TabsList", "TabsTrigger", "TabsContent"],
 };
