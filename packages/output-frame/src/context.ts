@@ -1,7 +1,8 @@
-// @ts-check
+import type { OutputHostContext } from "./types.ts";
+
 // A small subset of the notebook embed's HostContext shape. Preference
 // resolution stays with the embedding product: "system" is never a wire value.
-export const OUTPUT_STYLE_VARIABLES = Object.freeze([
+export const OUTPUT_STYLE_VARIABLES: readonly string[] = Object.freeze([
   "--background",
   "--foreground",
   "--card",
@@ -27,8 +28,14 @@ export const OUTPUT_STYLE_VARIABLES = Object.freeze([
   "--output-document-font",
 ]);
 
-/** @param {import("./index.js").OutputHostContext | undefined} context */
-export function normalizeHostContext(context) {
+export interface NormalizedHostContext {
+  readonly theme: "light" | "dark";
+  readonly styles: { readonly variables: Readonly<Record<string, string>> };
+}
+
+export function normalizeHostContext(
+  context: OutputHostContext | undefined,
+): NormalizedHostContext {
   if (context?.theme !== "light" && context?.theme !== "dark")
     throw Error("The host must resolve its theme to light or dark.");
   const variables = Object.fromEntries(
@@ -37,7 +44,7 @@ export function normalizeHostContext(context) {
       if (value === undefined || value === "") return [];
       if (typeof value !== "string" || value.length > 512)
         throw Error(`Invalid style token ${name}.`);
-      return [[name, value]];
+      return [[name, value] as const];
     }),
   );
   return Object.freeze({
@@ -46,10 +53,11 @@ export function normalizeHostContext(context) {
   });
 }
 
-/** Read only public design tokens, never copy the host's whole stylesheet.
- * @param {HTMLElement} element
- * @param {"light" | "dark"} theme */
-export function readHostContext(element, theme) {
+/** Read only public design tokens, never copy the host's whole stylesheet. */
+export function readHostContext(
+  element: HTMLElement,
+  theme: "light" | "dark",
+): NormalizedHostContext {
   const window = element.ownerDocument.defaultView;
   if (!window) throw Error("The element must belong to a browser document.");
   const style = window.getComputedStyle(element);
@@ -63,9 +71,10 @@ export function readHostContext(element, theme) {
   });
 }
 
-/** @param {Document} document
- * @param {import("./index.js").OutputHostContext} input */
-export function applyHostContext(document, input) {
+export function applyHostContext(
+  document: Document,
+  input: OutputHostContext,
+): NormalizedHostContext {
   const context = normalizeHostContext(input);
   const root = document.documentElement;
   root.dataset.theme = context.theme;

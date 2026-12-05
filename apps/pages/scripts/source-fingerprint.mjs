@@ -94,7 +94,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
         let base = name.startsWith(".")
           ? path.resolve(path.dirname(file), name)
           : name === "@nteract/output-frame"
-            ? path.join(root, "packages/output-frame/src/host.mjs")
+            ? path.join(root, "packages/output-frame/src/host.ts")
             : name.startsWith("@nteract/output-frame/")
               ? path.join(root, "packages/output-frame/src", name.slice(22))
               : name === "@nteract/local-oidc"

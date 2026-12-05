@@ -1,30 +1,24 @@
-// @ts-check
-import { createFrameData, dataAlias, receiveDataChange } from "./data.mjs";
-import { PROTOCOL_VERSION, RUNTIME_ENTRY, connectVersion, outputTransition } from "./lifecycle.mjs";
-import { applyHostContext } from "./context.mjs";
-import { frameImportMap } from "./import-map.mjs";
-
-import { createWidgetSession } from "./anywidget.mjs";
+import { createFrameData, dataAlias, receiveDataChange, type FrameData } from "./data.ts";
+import { PROTOCOL_VERSION, RUNTIME_ENTRY, connectVersion, outputTransition } from "./lifecycle.ts";
+import { applyHostContext, type NormalizedHostContext } from "./context.ts";
+import { frameImportMap } from "./import-map.ts";
+import { createWidgetSession, type WidgetSession } from "./anywidget.ts";
+import type { PreparedPayload } from "./payload.ts";
+import type { FileObject, OutputHostContext, OutputRuntimeHost, OutputState } from "./types.ts";
 
 // The frame runtime. The embedding page sends it as text in the boot message
-// and the frame's bootstrap (bootstrap.mjs) runs it as a classic script. Its
+// and the frame's bootstrap (bootstrap.ts) runs it as a classic script. Its
 // build (an IIFE, for example) calls installRuntime once with the text of
 // styles.css.
 
-/** @type {import("./index.js").OutputState} */
-let state = "connecting";
+let state: OutputState = "connecting";
 const lifetime = new AbortController();
-/** @type {ReturnType<typeof applyHostContext>} */
-let context;
+let context: NormalizedHostContext;
 // The rendered session, and a module view's data inputs by declared name.
-/** @type {ReturnType<typeof createWidgetSession> | undefined} */
-let session;
-/** @type {ReturnType<typeof createFrameData> | undefined} */
-let frameData;
-/** @type {Set<Parameters<import("./index.js").OutputRuntimeHost["onContextChange"]>[0]>} */
-const contextListeners = new Set();
-/** @type {Parameters<NonNullable<import("./index.js").OutputRuntimeHost["onSnapshot"]>>[0] | null} */
-let snapshotHandler = null;
+let session: WidgetSession | undefined;
+let frameData: FrameData | undefined;
+const contextListeners = new Set<Parameters<OutputRuntimeHost["onContextChange"]>[0]>();
+let snapshotHandler: Parameters<NonNullable<OutputRuntimeHost["onSnapshot"]>>[0] | null = null;
 lifetime.signal.addEventListener(
   "abort",
   () => {
@@ -39,11 +33,21 @@ const stop = () => {
 };
 window.addEventListener("pagehide", stop, { once: true });
 
+type HostMessage =
+  | { type: "context"; context: OutputHostContext }
+  | { type: "data"; name?: unknown; input?: unknown }
+  | { type: "snapshot"; id: number; scale: number }
+  | {
+      type: "mount";
+      context?: OutputHostContext;
+      payload: PreparedPayload;
+      files?: Record<string, unknown>;
+    };
+
 // The boot message: {type, runtime, connect, nonce} with the mount's port
 // transferred. `connect` names the port protocol, and `nonce` must match this
 // document's fragment, which the host set for this mount.
-/** @param {MessageEvent<{connect?:unknown;nonce?:unknown}>} event */
-function connect(event) {
+function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): void {
   const version = connectVersion(event.data?.connect);
   if (
     state !== "connecting" ||
@@ -67,15 +71,12 @@ function connect(event) {
     return;
   }
   state = outputTransition(outputTransition(state, "boot"), "connected");
-  /** @param {unknown} message */
-  const send = (message) => port.postMessage(message);
-  /** @param {"loaded"|"initialized"|"rendered"} event */
-  const phase = (event) => {
+  const send = (message: unknown) => port.postMessage(message);
+  const phase = (event: "loaded" | "initialized" | "rendered") => {
     state = outputTransition(state, event);
     send({ type: "phase", event });
   };
-  /** @param {()=>unknown} fn */
-  const cleanup = (fn) => {
+  const cleanup = (fn: () => unknown) => {
     if (typeof fn !== "function") return;
     if (lifetime.signal.aborted)
       void Promise.resolve()
@@ -92,10 +93,7 @@ function connect(event) {
         { once: true },
       );
   };
-  /** @typedef {ReturnType<typeof import("./payload.mjs").preparePayload>} Payload */
-  /** @typedef {import("./index.js").OutputHostContext} Context */
-  /** @typedef {{type:"context"; context:Context} | {type:"data"; name?:unknown; input?:unknown} | {type:"snapshot"; id:number; scale:number} | {type:"mount"; context?:Context; payload:Payload; files?:Record<string,unknown>}} HostMessage */
-  port.onmessage = async (/** @type {MessageEvent<HostMessage>} */ { data }) => {
+  port.onmessage = async ({ data }: MessageEvent<HostMessage>) => {
     if (data?.type === "context" && !lifetime.signal.aborted) {
       context = applyHostContext(document, data.context);
       for (const listener of contextListeners) {
@@ -166,10 +164,9 @@ function connect(event) {
       const files = Object.entries(frameData?.initial ?? {});
       const libraries = data.payload.libraries;
       if (libraries || data.payload.imports || files.length) {
-        // The libraries are absolute URLs the host checked (payload.mjs);
+        // The libraries are absolute URLs the host checked (payload.ts);
         // the bound names come after them and may not replace one.
-        /** @type {[string,string][]} */
-        const bound = [];
+        const bound: [string, string][] = [];
         for (const [name, asset] of Object.entries(data.payload.imports ?? {})) {
           const url = URL.createObjectURL(new Blob([asset.bytes], { type: "text/javascript" }));
           cleanup(() => URL.revokeObjectURL(url));
@@ -178,8 +175,7 @@ function connect(event) {
         // Each data/ import is bound once, to the file object the view
         // mounted with, which the model also starts with. A later change
         // gives the model a new file object; this one's calls then abort.
-        /** @type {[string,import("./index.js").FileObject][]} */
-        const bindings = [];
+        const bindings: [string, FileObject][] = [];
         for (const [name, input] of files) {
           const url = URL.createObjectURL(
             new Blob(
@@ -203,12 +199,13 @@ function connect(event) {
           frameImportMap(libraries, bound, data.payload.libraryIntegrity),
         );
         document.head.append(script);
-        for (const [url, source] of bindings) (await import(url)).bind(source);
+        for (const [url, source] of bindings)
+          ((await import(url)) as { bind: (value: FileObject) => void }).bind(source);
       }
       // A module view's model holds one key per data alias. Its entry is
       // imported here, after the import map above.
       const created = createWidgetSession(
-        module
+        data.payload.kind === "module"
           ? {
               ...data.payload,
               state: Object.fromEntries(files.map(([name, file]) => [dataAlias(name), file])),
@@ -269,15 +266,13 @@ function connect(event) {
 
 // The element the view renders into. installRuntime creates it: the frame
 // document's body holds only the bootstrap's script.
-/** @type {HTMLElement} */
-let root;
+let root: HTMLElement;
 
 // Installs the runtime in the frame document: `styles` first in <head>, ahead
 // of any stylesheet the output host placed there, the <main> root the view
 // renders into, at the end of <body>, and window[RUNTIME_ENTRY], which the
 // bootstrap reads once and calls with the boot event.
-/** @param {string} styles */
-export function installRuntime(styles) {
+export function installRuntime(styles: string): void {
   const style = document.createElement("style");
   style.textContent = styles;
   document.head.prepend(style);

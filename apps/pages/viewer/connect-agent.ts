@@ -1,17 +1,17 @@
-// @ts-check
 // This page handles only public endpoint/header examples, never a credential.
-const copyStatus = document.querySelector(".setup-copy-status");
-if (typeof navigator.clipboard?.writeText === "function") {
-  for (const button of document.querySelectorAll("button")) {
+export function wireConnectCopyButtons(doc: Document, nav: Navigator): void {
+  const copyStatus = doc.querySelector(".setup-copy-status");
+  if (typeof nav.clipboard?.writeText !== "function") return;
+  for (const button of doc.querySelectorAll("button")) {
     const target = button.dataset.copy;
     if (!target) continue;
     button.hidden = false;
     button.addEventListener("click", async () => {
-      const value = document.getElementById(target)?.textContent;
+      const value = doc.getElementById(target)?.textContent;
       if (!value) return;
       button.disabled = true;
       try {
-        await navigator.clipboard.writeText(value);
+        await nav.clipboard.writeText(value);
         if (copyStatus)
           copyStatus.textContent =
             button.dataset.copyMessage ||
@@ -26,3 +26,6 @@ if (typeof navigator.clipboard?.writeText === "function") {
     });
   }
 }
+
+if (typeof document !== "undefined" && typeof navigator !== "undefined")
+  wireConnectCopyButtons(document, navigator);
