@@ -1079,7 +1079,14 @@ test("a lasting outage shows a sticky warning and hides the saved indicator unti
   assert.equal(document.querySelector(strip)?.textContent, SERVER_UNREACHABLE);
   assert.equal(document.querySelector(".fixture-status"), null);
   await act(() => {
+    session.statusKey = "saving";
+    session.rename("Offline edit");
+  });
+  assert.equal(document.querySelector(strip)?.textContent, SERVER_UNREACHABLE);
+  assert.equal(document.querySelector(".fixture-status")?.textContent, "saving");
+  await act(() => {
     session.problem = "";
+    session.statusKey = "saved";
     session.rename("Recovered");
   });
   assert.equal(document.querySelector(strip), null);
