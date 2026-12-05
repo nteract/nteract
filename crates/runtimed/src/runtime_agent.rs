@@ -3181,15 +3181,18 @@ fn set_json_path(root: &mut serde_json::Value, path: &[String], value: serde_jso
 
 /// Which [`kernel_env::EnvOwnership`] rules a Conda hot-sync uses.
 ///
-/// Hot-sync never removes packages on purpose: `environment.yml` prefixes use
-/// `User` rules (keep installed Conda packages and leave pip-owned packages to
-/// pip), while daemon-owned prefixes use `DaemonAdditive` (keep the full
-/// daemon base set plus every already-installed Conda package so installing a
-/// delta does not remove earlier inline deps).
+/// Hot-sync never removes packages on purpose: daemon-owned inline, prewarmed,
+/// and PEP 723 prefixes use `DaemonAdditive` (full daemon base set plus every
+/// installed Conda package), while `environment.yml` and unknown/user-authored
+/// kernelspec prefixes fall back to `User` rules (keep installed Conda packages
+/// and leave pip-owned packages to pip).
 fn hot_sync_conda_ownership(env_source: &str) -> kernel_env::EnvOwnership {
-    match notebook_protocol::connection::EnvSource::parse(env_source) {
-        notebook_protocol::connection::EnvSource::EnvYml => kernel_env::EnvOwnership::User,
-        _ => kernel_env::EnvOwnership::DaemonAdditive,
+    use notebook_protocol::connection::EnvSource;
+    match EnvSource::parse(env_source) {
+        EnvSource::Inline(_) | EnvSource::Prewarmed(_) | EnvSource::Pep723(_) => {
+            kernel_env::EnvOwnership::DaemonAdditive
+        }
+        _ => kernel_env::EnvOwnership::User,
     }
 }
 
@@ -3198,16 +3201,19 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn conda_hot_sync_uses_user_rules_only_for_environment_yml() {
+    fn conda_hot_sync_uses_daemon_additive_only_for_daemon_owned_sources() {
         use kernel_env::EnvOwnership;
-        assert_eq!(
-            hot_sync_conda_ownership("conda:env_yml"),
-            EnvOwnership::User
-        );
-        for source in ["conda:inline", "conda:prewarmed", "conda:pep723", "unknown"] {
+        for source in ["conda:inline", "conda:prewarmed", "conda:pep723"] {
             assert_eq!(
                 hot_sync_conda_ownership(source),
                 EnvOwnership::DaemonAdditive,
+                "{source}"
+            );
+        }
+        for source in ["conda:env_yml", "unknown"] {
+            assert_eq!(
+                hot_sync_conda_ownership(source),
+                EnvOwnership::User,
                 "{source}"
             );
         }

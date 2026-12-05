@@ -1631,13 +1631,27 @@ mod tests {
             specs.iter().any(|s| s == "polars"),
             "earlier installed pkg kept"
         );
-        // Requested version constraint on an already-installed package is not shadowed by bare name.
+        // Requested version constraint on an already-installed package (including
+        // channel-qualified specs) is not shadowed by bare installed names.
         assert_eq!(
             specs
                 .iter()
                 .filter(|s| s.starts_with("scipy"))
                 .collect::<Vec<_>>(),
             vec!["scipy>=1.14"]
+        );
+        let qualified = sync_package_specs(
+            &["conda-forge::scipy>=1.14".to_string()],
+            EnvOwnership::DaemonAdditive,
+            &names(&["python", "scipy"]),
+            &HashSet::new(),
+        );
+        assert_eq!(
+            qualified
+                .iter()
+                .filter(|s| s.contains("scipy"))
+                .collect::<Vec<_>>(),
+            vec!["conda-forge::scipy>=1.14"]
         );
     }
 
