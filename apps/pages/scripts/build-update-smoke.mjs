@@ -87,7 +87,7 @@ async function reloadFromBanner(page) {
  * hashed file is served immutable; index.html revalidates on each visit. */
 async function viewerEntry() {
   const index = await fetch(`${origin}/`);
-  assert.match(index.headers.get("cache-control") ?? "", /must-revalidate/);
+  assert.equal(index.headers.get("cache-control"), "no-cache");
   const src = /<script type="module" src="(\/app-[A-Z2-7]{8}\.js)">/.exec(await index.text())?.[1];
   assert.ok(src, "index.html loads a content-hashed app.js");
   const response = await fetch(origin + src);
@@ -308,7 +308,8 @@ try {
   });
   assert.equal(comment.status, 200, JSON.stringify(comment.body));
   await owner.getByRole("button", { name: /^Comments/ }).click();
-  const thread = owner.locator(".thread", { hasText: "Deploy thread" });
+  await owner.locator(".thread-row", { hasText: "Deploy thread" }).click();
+  const thread = owner.locator(".thread-view", { hasText: "Deploy thread" });
   await thread.getByRole("button", { name: "Reply", exact: true }).click();
   const reply = thread.getByRole("textbox", { name: "Reply", exact: true });
   await expect(reply).toBeFocused();
@@ -374,8 +375,17 @@ try {
   // asks for a reload, and the reload opens the Page. The deploy above moved
   // every hashed name, so read the current entry.
   const current = await viewerEntry();
-  const editorChunk = /import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/.exec(current.source)?.[1];
-  assert.ok(editorChunk, "app.js imports the editor chunk");
+  // Several panels load lazily. Identify the editor by its public export.
+  const imports = [...current.source.matchAll(/import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/g)];
+  let editorChunk;
+  for (const [, chunk] of imports) {
+    const response = await fetch(new URL(chunk, origin));
+    if (/export\s*\{[^}]*\bPageSession\b/.test(await response.text())) {
+      editorChunk = chunk;
+      break;
+    }
+  }
+  assert.ok(editorChunk, "app.js imports the PageSession editor chunk");
   const retired = (route) =>
     route.fulfill({
       status: 200,
