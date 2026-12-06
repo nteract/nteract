@@ -222,7 +222,7 @@ try {
   });
   await owner.locator(".build-update-action").click();
   await expect(banner(owner)).toContainText(
-    `Edits on ${title} haven't reached the server yet. They're saved in this browser and sync when you open that Page again.`,
+    `Your edits to ${title} are saved in this browser. Open that Page here again and Pages will try to sync them.`,
     { timeout: 30000 },
   );
   await expect(banner(owner).getByRole("button", { name: "Reload anyway" })).toBeVisible();

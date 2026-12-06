@@ -3563,7 +3563,7 @@ checkpoint was written. When a closed Page's edits never reached the server:
 
 | Checkpoint | Reload shows |
 | --- | --- |
-| Written | "Edits on _title_ haven't reached the server yet. They're saved in this browser and sync when you open that Page again." with Reload anyway and Open _title_ |
+| Written | "Your edits to _title_ are saved in this browser. Open that Page here again and Pages will try to sync them." with Reload anyway and Open _title_ |
 | Failed | Names the Page and blocks Reload. Download edits and comments, then Discard unsaved edits and reload (or acknowledge the loss first) |
 
 The download is one Markdown file: the Page body, then an "Unsent comments"

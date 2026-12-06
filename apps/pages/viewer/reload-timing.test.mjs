@@ -17,7 +17,7 @@ import { FakeSession } from "./session-fixture.ts";
 import { createPageData, initializePage } from "../model/page.ts";
 
 const SAVE_TIMEOUT =
-  "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again.";
+  "Pages couldn’t confirm your latest edits were saved, so this tab stayed open. Try Reload again in a moment.";
 const OUTCOMES = {
   o: { ok: true },
   x: { ok: false, cancelled: true },

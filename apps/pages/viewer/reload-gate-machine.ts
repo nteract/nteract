@@ -532,7 +532,7 @@ export const reloadGateSpec = Object.freeze({
 export const SAVE_BEFORE_RELOAD_MS = 15_000;
 export const UNSENT_COMMENT = "You have an unsent comment. Send or discard it before reloading.";
 export const SAVE_TIMEOUT =
-  "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again.";
+  "Pages couldn’t confirm your latest edits were saved, so this tab stayed open. Try Reload again in a moment.";
 export const BLOCKED = Object.freeze({
   auth: "Sign in again so your latest edits can save, then reload.",
   access:
@@ -551,7 +551,7 @@ const names = (pages: readonly { title: string }[]) => {
 };
 
 export const checkpointedMessage = (pages: readonly { title: string }[]) =>
-  `Edits on ${names(pages)} haven't reached the server yet. They're saved in this browser and sync when you open ${pages.length === 1 ? "that Page" : "those Pages"} again.`;
+  `Your edits to ${names(pages)} are saved in this browser. Open ${pages.length === 1 ? "that Page" : "those Pages"} here again and Pages will try to sync them.`;
 
 export const unsavedMessage = (pages: readonly { title: string }[]) =>
   `Edits on ${names(pages)} couldn't be saved in this browser and haven't reached the server. Download them before reloading, or they'll be lost.`;
