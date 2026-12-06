@@ -24,6 +24,8 @@ export const MAX_EXECUTION_ARTIFACTS = 32;
 export const MAX_EXECUTION_SOURCE_REVISIONS = 64;
 /** Maximum stored executions indexed per Page. */
 export const MAX_EXECUTIONS_PER_PAGE = 500;
+/** Maximum JSON nesting depth for inputs, metadata, and inline payloads. */
+export const MAX_EXECUTION_JSON_DEPTH = 32;
 /** Default and maximum page size for list_executions. */
 export const DEFAULT_EXECUTION_LIST_LIMIT = 20;
 export const MAX_EXECUTION_LIST_LIMIT = 100;
@@ -50,12 +52,14 @@ export type ExecutionContentRef =
   | { asset_id: string; media_type?: string; size?: number };
 
 export type ExecutionStreamOutput = {
+  output_id?: string;
   output_type: "stream";
   name: "stdout" | "stderr";
   text: ExecutionContentRef;
 };
 
 export type ExecutionExecuteResultOutput = {
+  output_id?: string;
   output_type: "execute_result";
   data: Record<string, ExecutionContentRef>;
   metadata?: Record<string, unknown>;
@@ -63,16 +67,18 @@ export type ExecutionExecuteResultOutput = {
 };
 
 export type ExecutionDisplayDataOutput = {
+  output_id?: string;
   output_type: "display_data";
   data: Record<string, ExecutionContentRef>;
   metadata?: Record<string, unknown>;
 };
 
 export type ExecutionErrorOutput = {
+  output_id?: string;
   output_type: "error";
   ename: string;
   evalue: string;
-  traceback: string[];
+  traceback: string[] | ExecutionContentRef;
 };
 
 export type ExecutionOutput =
@@ -158,6 +164,8 @@ export function executionReferencedAssetIds(
       addRef(output.text);
     } else if (output.output_type === "execute_result" || output.output_type === "display_data") {
       for (const ref of Object.values(output.data)) addRef(ref);
+    } else if (output.output_type === "error" && !Array.isArray(output.traceback)) {
+      addRef(output.traceback);
     }
   }
   if (artifacts) {

@@ -8421,6 +8421,14 @@ export class Page {
             pageId,
             recorder: publicIdentity(identity),
             args,
+            beforeCommit: async () => {
+              if (pageState(this.metadata) !== "active")
+                throw new HttpError(410, "Page is in Trash", "page_trashed");
+              loadedPageValue(this.policy, "access policy").account(
+                await authenticate(request, this.env),
+                true,
+              );
+            },
           });
           return json(receipt);
         }
@@ -8430,6 +8438,7 @@ export class Page {
           const { execution_id } = validateReadExecutionArgs(args);
           const pageId = loadedPageValue(this.metadata, "metadata").pageId;
           const record = await readExecution({
+            storage: this.ctx.storage,
             bucket: this.env.PAGES_ASSETS,
             pageId,
             executionId: execution_id,

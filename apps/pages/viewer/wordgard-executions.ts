@@ -64,7 +64,10 @@ function renderOutput(pageId: string, output: ExecutionOutput): HTMLElement {
     pre.style.fontFamily = "var(--font-mono)";
     pre.style.fontSize = "12px";
     pre.style.color = "var(--destructive)";
-    const lines = [`${output.ename}: ${output.evalue}`, ...output.traceback];
+    const traceLines = Array.isArray(output.traceback)
+      ? output.traceback
+      : [renderRefText(output.traceback)];
+    const lines = [`${output.ename}: ${output.evalue}`, ...traceLines];
     pre.textContent = lines.join("\n");
     item.appendChild(pre);
     return item;

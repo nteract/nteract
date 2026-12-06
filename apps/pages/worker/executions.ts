@@ -17,6 +17,7 @@ import {
   EXECUTION_STATUSES,
   MAX_EXECUTION_ARTIFACTS,
   MAX_EXECUTION_CODE_CHARS,
+  MAX_EXECUTION_JSON_DEPTH,
   MAX_EXECUTION_LIST_LIMIT,
   MAX_EXECUTION_OUTPUTS,
   MAX_EXECUTION_RECORD_BYTES,
@@ -42,9 +43,23 @@ import type { PagesR2Bucket } from "../types/pages.d.ts";
 export type ExecutionStorage = {
   get<T = unknown>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
+  put(entries: Record<string, unknown>): Promise<void>;
   list<T = unknown>(options?: { prefix?: string; limit?: number }): Promise<Map<string, T>>;
   delete(key: string | string[]): Promise<boolean | number>;
 };
+
+type StoredNonceState =
+  | {
+      state: "pending";
+      fingerprint: string;
+      execution_id: string;
+      created_at: string;
+    }
+  | {
+      state: "committed";
+      fingerprint: string;
+      receipt: RecordExecutionReceipt;
+    };
 
 export type ValidatedRecordExecutionInput = {
   nonce: string;
@@ -151,16 +166,39 @@ function normalizeDataBundle(raw: unknown, label: string): Record<string, Execut
   return bundle;
 }
 
+function assertMaxDepth(value: unknown, label: string, maxDepth = MAX_EXECUTION_JSON_DEPTH): void {
+  const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    if (node === null || typeof node !== "object") continue;
+    if (depth >= maxDepth) invalid(`${label} exceeds maximum nesting depth of ${maxDepth}`);
+    if (Array.isArray(node)) {
+      for (const item of node) stack.push({ node: item, depth: depth + 1 });
+    } else {
+      for (const item of Object.values(node)) stack.push({ node: item, depth: depth + 1 });
+    }
+  }
+}
+
+function normalizeOutputId(raw: unknown, label: string): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 128)
+    invalid(`${label}.output_id must be a non-empty string up to 128 characters`);
+  return raw;
+}
+
 function normalizeOutput(raw: unknown, index: number): ExecutionOutput {
   const label = `outputs[${index}]`;
   if (!isMap(raw)) invalid(`${label} must be an object`);
   const outputType = raw.output_type;
+  const outputId = normalizeOutputId(raw.output_id, label);
   if (outputType === "stream") {
-    if (Object.keys(raw).some((k) => !["output_type", "name", "text"].includes(k)))
-      invalid(`${label} stream output allows only output_type, name, and text`);
+    if (Object.keys(raw).some((k) => !["output_id", "output_type", "name", "text"].includes(k)))
+      invalid(`${label} stream output allows only output_id, output_type, name, and text`);
     if (raw.name !== "stdout" && raw.name !== "stderr")
       invalid(`${label} stream name must be "stdout" or "stderr"`);
     return {
+      ...(outputId !== undefined && { output_id: outputId }),
       output_type: "stream",
       name: raw.name,
       text: normalizeContentRef(raw.text, `${label}.text`, true),
@@ -169,11 +207,11 @@ function normalizeOutput(raw: unknown, index: number): ExecutionOutput {
   if (outputType === "execute_result") {
     if (
       Object.keys(raw).some(
-        (k) => !["output_type", "data", "metadata", "execution_count"].includes(k),
+        (k) => !["output_id", "output_type", "data", "metadata", "execution_count"].includes(k),
       )
     )
       invalid(
-        `${label} execute_result allows only output_type, data, metadata, and execution_count`,
+        `${label} execute_result allows only output_id, output_type, data, metadata, and execution_count`,
       );
     if (raw.metadata !== undefined && !isMap(raw.metadata))
       invalid(`${label}.metadata must be an object`);
@@ -185,6 +223,7 @@ function normalizeOutput(raw: unknown, index: number): ExecutionOutput {
     )
       invalid(`${label}.execution_count must be a non-negative integer`);
     return {
+      ...(outputId !== undefined && { output_id: outputId }),
       output_type: "execute_result",
       data: normalizeDataBundle(raw.data, `${label}.data`),
       ...(raw.metadata !== undefined && { metadata: raw.metadata }),
@@ -192,29 +231,40 @@ function normalizeOutput(raw: unknown, index: number): ExecutionOutput {
     };
   }
   if (outputType === "display_data") {
-    if (Object.keys(raw).some((k) => !["output_type", "data", "metadata"].includes(k)))
-      invalid(`${label} display_data allows only output_type, data, and metadata`);
+    if (Object.keys(raw).some((k) => !["output_id", "output_type", "data", "metadata"].includes(k)))
+      invalid(`${label} display_data allows only output_id, output_type, data, and metadata`);
     if (raw.metadata !== undefined && !isMap(raw.metadata))
       invalid(`${label}.metadata must be an object`);
     return {
+      ...(outputId !== undefined && { output_id: outputId }),
       output_type: "display_data",
       data: normalizeDataBundle(raw.data, `${label}.data`),
       ...(raw.metadata !== undefined && { metadata: raw.metadata }),
     };
   }
   if (outputType === "error") {
-    if (Object.keys(raw).some((k) => !["output_type", "ename", "evalue", "traceback"].includes(k)))
-      invalid(`${label} error output allows only output_type, ename, evalue, and traceback`);
+    if (
+      Object.keys(raw).some(
+        (k) => !["output_id", "output_type", "ename", "evalue", "traceback"].includes(k),
+      )
+    )
+      invalid(
+        `${label} error output allows only output_id, output_type, ename, evalue, and traceback`,
+      );
     if (typeof raw.ename !== "string" || !raw.ename.trim())
       invalid(`${label}.ename must be a non-empty string`);
     if (typeof raw.evalue !== "string") invalid(`${label}.evalue must be a string`);
-    if (!Array.isArray(raw.traceback) || !raw.traceback.every((line) => typeof line === "string"))
-      invalid(`${label}.traceback must be an array of strings`);
+    const traceback = Array.isArray(raw.traceback)
+      ? raw.traceback.every((line) => typeof line === "string")
+        ? raw.traceback
+        : invalid(`${label}.traceback array entries must be strings`)
+      : normalizeContentRef(raw.traceback, `${label}.traceback`);
     return {
+      ...(outputId !== undefined && { output_id: outputId }),
       output_type: "error",
       ename: raw.ename,
       evalue: raw.evalue,
-      traceback: raw.traceback,
+      traceback,
     };
   }
   invalid(`${label}.output_type must be stream, execute_result, display_data, or error`);
@@ -259,11 +309,13 @@ export function validateRecordExecutionArgs(
     invalid(`code must be a string up to ${MAX_EXECUTION_CODE_CHARS} characters`);
   if (args.inputs !== undefined && !isMap(args.inputs))
     invalid("inputs must be a JSON object when provided");
+  if (args.inputs !== undefined) assertMaxDepth(args.inputs, "inputs");
   if (args.source_revisions !== undefined && !validSourceRevisionsMap(args.source_revisions))
     invalid("source_revisions must map valid source_ids to numeric source revisions");
   if (!Array.isArray(args.outputs)) invalid("outputs must be an array");
   if (args.outputs.length > MAX_EXECUTION_OUTPUTS)
     invalid(`outputs may hold at most ${MAX_EXECUTION_OUTPUTS} entries`);
+  assertMaxDepth(args.outputs, "outputs");
   const outputs = args.outputs.map(normalizeOutput);
   const artifacts = args.artifacts !== undefined ? normalizeArtifacts(args.artifacts) : undefined;
   let status: ExecutionStatus;
@@ -344,6 +396,7 @@ export async function recordExecution({
   recorder,
   args,
   now = new Date().toISOString(),
+  beforeCommit,
 }: {
   storage: ExecutionStorage;
   bucket: AssetR2Bucket | undefined;
@@ -351,15 +404,18 @@ export async function recordExecution({
   recorder: ExecutionRecorder;
   args: Record<string, unknown>;
   now?: string;
+  beforeCommit?: () => Promise<void>;
 }): Promise<RecordExecutionReceipt> {
   if (!bucket) throw new HttpError(503, "Execution storage is unavailable");
   const input = validateRecordExecutionArgs(args);
   const fingerprint = await fingerprintRequest(input);
   const nonceKey = executionNonceKey(recorder.principal, input.nonce);
 
-  const prior = await storage.get<{ fingerprint: string; receipt: RecordExecutionReceipt }>(
-    nonceKey,
-  );
+  const prior = await storage.get<StoredNonceState>(nonceKey);
+  let resumingPending = false;
+  let executionId: string;
+  let createdAt: string;
+
   if (prior) {
     if (prior.fingerprint !== fingerprint) {
       throw new HttpError(
@@ -368,27 +424,31 @@ export async function recordExecution({
         "nonce_reused",
       );
     }
-    return prior.receipt;
-  }
-
-  const executionId = input.execution_id ?? crypto.randomUUID();
-  const indexKey = executionIndexKey(executionId);
-  const existing = await storage.get<ExecutionSummary>(indexKey);
-  if (existing) {
-    throw new HttpError(
-      409,
-      `Execution "${executionId}" already exists on this Page. Execution records are immutable.`,
-      "execution_exists",
-    );
-  }
-
-  const currentCount = (await storage.list({ prefix: EXECUTION_INDEX_PREFIX })).size;
-  if (currentCount >= MAX_EXECUTIONS_PER_PAGE) {
-    throw new HttpError(
-      400,
-      `This Page already holds the maximum of ${MAX_EXECUTIONS_PER_PAGE} execution records.`,
-      "execution_limit_reached",
-    );
+    if (prior.state === "committed") {
+      return prior.receipt;
+    }
+    resumingPending = true;
+    executionId = prior.execution_id;
+    createdAt = prior.created_at;
+  } else {
+    executionId = input.execution_id ?? crypto.randomUUID();
+    createdAt = now;
+    const existing = await storage.get<ExecutionSummary>(executionIndexKey(executionId));
+    if (existing) {
+      throw new HttpError(
+        409,
+        `Execution "${executionId}" already exists on this Page. Execution records are immutable.`,
+        "execution_exists",
+      );
+    }
+    const currentCount = (await storage.list({ prefix: EXECUTION_INDEX_PREFIX })).size;
+    if (currentCount >= MAX_EXECUTIONS_PER_PAGE) {
+      throw new HttpError(
+        400,
+        `This Page already holds the maximum of ${MAX_EXECUTIONS_PER_PAGE} execution records.`,
+        "execution_limit_reached",
+      );
+    }
   }
 
   // Verify every referenced asset belongs to this Page before storing.
@@ -404,11 +464,14 @@ export async function recordExecution({
     }
   }
 
+  // Re-verify caller auth/ACL after async R2 reads, right before durable writes.
+  if (beforeCommit) await beforeCommit();
+
   const record: ExecutionRecord = {
     schema_version: EXECUTION_SCHEMA_VERSION,
     execution_id: executionId,
     page_id: pageId,
-    created_at: now,
+    created_at: createdAt,
     recorded_by: recorder,
     runtime: input.runtime,
     status: input.status,
@@ -429,13 +492,26 @@ export async function recordExecution({
     );
   }
 
+  const indexKey = executionIndexKey(executionId);
+
+  // Persist pending intent before R2 write so a crash mid-write resumes with
+  // the exact same execution_id and created_at on retry.
+  if (!resumingPending) {
+    await storage.put(nonceKey, {
+      state: "pending",
+      fingerprint,
+      execution_id: executionId,
+      created_at: createdAt,
+    } satisfies StoredNonceState);
+  }
+
   await bucket.put(executionRecordKey(pageId, executionId), serialized, {
     httpMetadata: { contentType: "application/json; charset=utf-8" },
   });
 
   const summary: ExecutionSummary = {
     execution_id: executionId,
-    created_at: now,
+    created_at: createdAt,
     runtime: input.runtime,
     status: input.status,
     output_count: input.outputs.length,
@@ -447,7 +523,7 @@ export async function recordExecution({
   const receipt: RecordExecutionReceipt = {
     page_id: pageId,
     execution_id: executionId,
-    created_at: now,
+    created_at: createdAt,
     runtime: input.runtime,
     status: input.status,
     output_count: summary.output_count,
@@ -455,17 +531,26 @@ export async function recordExecution({
     size,
   };
 
-  await storage.put(indexKey, summary);
-  await storage.put(nonceKey, { fingerprint, receipt });
+  // Atomically commit both the index entry and the committed nonce receipt.
+  await storage.put({
+    [indexKey]: summary,
+    [nonceKey]: {
+      state: "committed",
+      fingerprint,
+      receipt,
+    } satisfies StoredNonceState,
+  });
   return receipt;
 }
 
-/** Read one stored execution record from R2. */
+/** Read one committed execution record from R2. */
 export async function readExecution({
+  storage,
   bucket,
   pageId,
   executionId,
 }: {
+  storage: ExecutionStorage;
   bucket: AssetR2Bucket | undefined;
   pageId: string;
   executionId: string;
@@ -473,6 +558,12 @@ export async function readExecution({
   if (!validExecutionId(executionId))
     invalid("execution_id must be 1-128 safe identifier characters", "invalid_execution_id");
   if (!bucket) throw new HttpError(503, "Execution storage is unavailable");
+  if (!(await hasExecution(storage, executionId)))
+    throw new HttpError(
+      404,
+      `Execution "${executionId}" not found on this Page`,
+      "execution_not_found",
+    );
   const object = await bucket.get(executionRecordKey(pageId, executionId));
   if (!object)
     throw new HttpError(

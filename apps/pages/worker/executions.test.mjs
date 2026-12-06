@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker from "./index.ts";
+import { gatewayFixture, pageId as fixturePageId, publicOrigin } from "./gateway-fixture.mjs";
 import { Storage, world } from "./projects-fixture.mjs";
 import { imageAssetKey } from "./image-assets.ts";
 import {
@@ -11,6 +12,8 @@ import {
   readExecution,
   recordExecution,
 } from "./executions.ts";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
+import { createPageData } from "../model/page.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import { MAX_EXECUTION_RECORD_BYTES } from "../shared/executions.ts";
 
@@ -245,15 +248,127 @@ test("recordExecution enforces idempotency, immutability, asset verification, si
   });
   assert.equal(second.status, "error");
 
-  const loaded = await readExecution({ bucket, pageId: PAGE_ID, executionId: "exec-001" });
+  const loaded = await readExecution({
+    storage,
+    bucket,
+    pageId: PAGE_ID,
+    executionId: "exec-001",
+  });
   assert.equal(loaded.schema_version, 1);
   assert.equal(loaded.outputs[0].output_type, "stream");
   assert.deepEqual(loaded.outputs[0].text, { inline: "42\n" });
 
+  // Uncommitted R2 object without an index entry is not served by readExecution.
+  await bucket.put(executionRecordKey(PAGE_ID, "orphan-exec"), JSON.stringify(loaded), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  await assert.rejects(
+    () => readExecution({ storage, bucket, pageId: PAGE_ID, executionId: "orphan-exec" }),
+    (err) => err.status === 404 && err.code === "execution_not_found",
+  );
+
+  // Canonical runtimed OutputManifest (with output_id and ContentRef traceback) is accepted.
+  const manifestReceipt = await recordExecution({
+    storage,
+    bucket,
+    pageId: PAGE_ID,
+    recorder: RECORDER,
+    args: {
+      page_id: PAGE_ID,
+      nonce: "exec-nonce-manifest",
+      runtime: "runtimed-python",
+      code: "raise ValueError('boom')",
+      outputs: [
+        {
+          output_id: "out-1",
+          output_type: "stream",
+          name: "stdout",
+          text: { inline: "starting\n" },
+        },
+        {
+          output_id: "out-2",
+          output_type: "error",
+          ename: "ValueError",
+          evalue: "boom",
+          traceback: { inline: "Traceback (most recent call last):\nValueError: boom" },
+        },
+      ],
+    },
+    now: "2026-12-06T00:00:03.000Z",
+  });
+  assert.equal(manifestReceipt.status, "error");
+  assert.equal(manifestReceipt.output_count, 2);
+
+  // Deeply nested inputs fail cleanly with 400 instead of overflowing the stack.
+  let nested = { leaf: 1 };
+  for (let i = 0; i < 40; i++) nested = { child: nested };
+  await assert.rejects(
+    () =>
+      recordExecution({
+        storage,
+        bucket,
+        pageId: PAGE_ID,
+        recorder: RECORDER,
+        args: {
+          page_id: PAGE_ID,
+          nonce: "exec-nonce-deep",
+          runtime: "monty-1.0",
+          code: "1",
+          inputs: nested,
+          outputs: [],
+        },
+      }),
+    (err) => err.status === 400,
+  );
+
+  // Crash between R2 put and atomic DO commit resumes with the same execution_id and created_at.
+  const flakyStorage = {
+    get: (k) => storage.get(k),
+    list: (opts) => storage.list(opts),
+    delete: (k) => storage.delete(k),
+    failNextBatch: true,
+    async put(keyOrEntries, value) {
+      if (typeof keyOrEntries === "object" && this.failNextBatch) {
+        this.failNextBatch = false;
+        throw new Error("simulated crash before atomic commit");
+      }
+      return storage.put(keyOrEntries, value);
+    },
+  };
+  const crashArgs = {
+    page_id: PAGE_ID,
+    nonce: "exec-nonce-resume",
+    runtime: "monty-1.0",
+    code: "2 + 2",
+    outputs: [{ output_type: "execute_result", data: { "text/plain": { inline: "4" } } }],
+  };
+  await assert.rejects(
+    () =>
+      recordExecution({
+        storage: flakyStorage,
+        bucket,
+        pageId: PAGE_ID,
+        recorder: RECORDER,
+        args: crashArgs,
+        now: "2026-12-06T00:00:04.000Z",
+      }),
+    /simulated crash/,
+  );
+  const resumed = await recordExecution({
+    storage: flakyStorage,
+    bucket,
+    pageId: PAGE_ID,
+    recorder: RECORDER,
+    args: crashArgs,
+    now: "2026-12-06T00:00:09.000Z",
+  });
+  assert.equal(resumed.created_at, "2026-12-06T00:00:04.000Z");
+  assert.equal(await hasExecution(storage, resumed.execution_id), true);
+
   const listed = await listExecutions({ storage, limit: 10 });
   assert.deepEqual(
     listed.map((item) => item.execution_id),
-    [second.execution_id, "exec-001"],
+    [resumed.execution_id, manifestReceipt.execution_id, second.execution_id, "exec-001"],
   );
 
   // Purge removes R2 execution keys.
@@ -410,8 +525,19 @@ test("end-to-end execution API, ACL isolation, pinned source_revision reads, and
     { waitUntil() {}, passThroughOnException() {} },
   );
   assert.equal(httpRead.status, 200);
-  assert.match(httpRead.headers.get("cache-control") ?? "", /immutable/);
+  assert.equal(httpRead.headers.get("cache-control"), "private, no-store");
   assert.equal((await httpRead.json()).execution_id, "monty-run-1");
+
+  // Malformed percent-encoding in the execution GET path returns 400, not 500.
+  const malformedRead = await worker.fetch(
+    new Request(`${origin}/api/pages/${pageId}/executions/%E0`, {
+      headers: { authorization: `Bearer ${w.auth.apiKey({ scopes: ["cloud:read"] })}` },
+    }),
+    w.env,
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(malformedRead.status, 400);
+  assert.equal((await malformedRead.json()).code, "invalid_execution_id");
 
   const httpDenied = await worker.fetch(
     new Request(`${origin}/api/pages/${pageId}/executions/monty-run-1`, {
@@ -470,4 +596,55 @@ test("end-to-end execution API, ACL isolation, pinned source_revision reads, and
   );
   assert.equal(guide.status, 200);
   assert.match(await guide.text(), /record_execution/);
+});
+
+test("same-origin browser cookie GET without Origin reads execution; cross-site cookie GET is refused", async (t) => {
+  const fixture = await gatewayFixture(t);
+  const bucket = memoryBucket();
+  fixture.env.PAGES_ASSETS = bucket;
+  fixture.page.env.PAGES_ASSETS = bucket;
+  fixture.page.ctx = { storage: new Storage() };
+  fixture.page.plain = undefined;
+  const pageDoc = createPageData({ title: "Cookie" });
+  fixture.page.handle = { doc: () => pageDoc };
+  fixture.page.metadata = {
+    ...fixture.page.metadata,
+    pageId: fixturePageId,
+    state: "active",
+    documentFormats: MEMBER_FORMATS,
+  };
+  await recordExecution({
+    storage: fixture.page.ctx.storage,
+    bucket,
+    pageId: fixturePageId,
+    recorder: RECORDER,
+    args: {
+      page_id: fixturePageId,
+      nonce: "cookie-exec-001",
+      execution_id: "cookie-run-1",
+      runtime: "monty-1.0",
+      code: "1 + 1",
+      outputs: [{ output_type: "execute_result", data: { "text/plain": { inline: "2" } } }],
+    },
+  });
+
+  const sameOrigin = await worker.fetch(
+    new Request(`${publicOrigin}/api/pages/${fixturePageId}/executions/cookie-run-1`, {
+      headers: { cookie: fixture.cookie, "sec-fetch-site": "same-origin" },
+    }),
+    fixture.env,
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(sameOrigin.status, 200, await sameOrigin.clone().text());
+  assert.equal(sameOrigin.headers.get("cache-control"), "private, no-store");
+  assert.equal((await sameOrigin.json()).execution_id, "cookie-run-1");
+
+  const crossSite = await worker.fetch(
+    new Request(`${publicOrigin}/api/pages/${fixturePageId}/executions/cookie-run-1`, {
+      headers: { cookie: fixture.cookie, "sec-fetch-site": "cross-site" },
+    }),
+    fixture.env,
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(crossSite.status, 403);
 });
