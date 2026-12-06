@@ -423,10 +423,17 @@ test("the offline checker exposes the pinned optional libraries' ESM exports", a
     "semiotic/xy",
     "semiotic/ordinal",
     "lucide-react",
+    "topojson-client",
     ...Object.keys(viewComponents),
   ]) {
     const names = Object.keys(await import(id))
-      .filter((name) => !(id === "lucide-react" && ["default", "module.exports"].includes(name)))
+      .filter(
+        (name) =>
+          !(
+            ["lucide-react", "topojson-client"].includes(id) &&
+            ["default", "module.exports"].includes(name)
+          ),
+      )
       .sort();
     writeFileSync(
       entry,

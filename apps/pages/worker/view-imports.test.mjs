@@ -186,36 +186,10 @@ test("react is accepted on a host with no catalog configuration, and the save pi
   // Default read_page omits libraries to avoid per-turn bloat; views: true and view_id include them.
   const defaultRead = await h.tool("read_page", { include_content: false });
   assert.equal(defaultRead.body.libraries, undefined);
-  const expectedLibraries = [
-    "react",
-    "react-dom",
-    "react-dom/client",
-    "react/jsx-runtime",
-    "d3",
-    "plotly.js",
-    "@observablehq/plot",
-    "@nteract/sift/parquet",
-    "pele",
-    "katex",
-    "semiotic/network",
-    "semiotic/xy",
-    "semiotic/ordinal",
-    "lucide-react",
-    "@/components/ui/button",
-    "@/components/ui/badge",
-    "@/components/ui/input",
-    "@/components/ui/label",
-    "@/components/ui/checkbox",
-    "@/components/ui/slider",
-    "@/components/ui/popover",
-    "@/components/ui/dropdown-menu",
-    "@/components/ui/switch",
-    "@/components/ui/tabs",
-  ];
   const viewsRead = await h.tool("read_page", { views: true });
-  assert.deepEqual(viewsRead.body.libraries, expectedLibraries);
+  assert.deepEqual(viewsRead.body.libraries, standardImports);
   const viewRead = await h.tool("read_page", { view_id: "chart" });
-  assert.deepEqual(viewRead.body.libraries, expectedLibraries);
+  assert.deepEqual(viewRead.body.libraries, standardImports);
   // A subpath the catalog doesn't list is still refused.
   h.code.set(ENTRY, `import { renderToString } from "react-dom/server";\n${render}`);
   const subpath = await h.edit([moduleView({ view_revision: "1" })]);

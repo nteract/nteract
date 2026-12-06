@@ -817,6 +817,9 @@ importers:
       semiotic:
         specifier: 3.15.1
         version: 3.15.1(@chenglou/pretext@1.0.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      topojson-client:
+        specifier: 3.1.0
+        version: 3.1.0
       use-sync-external-store:
         specifier: 1.6.0
         version: 1.6.0(react@19.2.7)
