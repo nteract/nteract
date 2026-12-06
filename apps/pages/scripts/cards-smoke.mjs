@@ -389,7 +389,9 @@ try {
         card(page, spec.title).locator(".page-card-preview").locator(spec.expect.selector).first(),
       ).toContainText(spec.expect.selector === "h1" ? "Goals for the release" : spec.expect.text);
     }
-    assert.ok(held.length > 0, "the library asked the server");
+    await expect
+      .poll(() => held.length, { message: "the library asked the server", timeout: 30000 })
+      .toBeGreaterThan(0);
     assert.equal(answered, 0, "rows and previews painted before any tools response");
     const before = await cardBoxes(page);
     await shoot(page, `cards-device-${label}.png`);
@@ -532,7 +534,9 @@ try {
   );
   await alice.reload();
   await expect(card(alice, "Device draft")).toBeVisible({ timeout: 30000 });
-  assert.ok(heldTools.length > 0, "the library asked the server");
+  await expect
+    .poll(() => heldTools.length, { message: "the library asked the server", timeout: 30000 })
+    .toBeGreaterThan(0);
   const listed = alice.waitForResponse(
     (response) =>
       response.url().endsWith("/api/tools") &&
