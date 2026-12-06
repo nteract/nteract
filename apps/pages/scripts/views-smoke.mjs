@@ -777,6 +777,26 @@ try {
   await reader.keyboard.press("Escape");
   await expect(maximize).toBeVisible();
   complete("expanded Vega-Lite chart shows live tooltips and closes with Escape");
+  // Give this reader a chart well outside the lazy-loading margin. A copied
+  // focus URL should draw it before the reader scrolls.
+  const linkedChart = await reader.context().newPage();
+  try {
+    await linkedChart.addInitScript(() => {
+      const style = document.createElement("style");
+      style.textContent = '.wordgard-view-embed[data-view-id="follows"] { margin-top: 20000px; }';
+      document.addEventListener("DOMContentLoaded", () => document.head.append(style), {
+        once: true,
+      });
+    });
+    await linkedChart.goto(`${origin}/p/${pageA}?view=follows`);
+    const expanded = linkedChart.locator('[data-view-id="follows"] :popover-open');
+    await expect(expanded).toBeVisible({ timeout: 30000 });
+    await expanded.getByRole("button", { name: "Close expanded view" }).click();
+    await expect.poll(() => new URL(linkedChart.url()).searchParams.has("view")).toBe(false);
+  } finally {
+    await linkedChart.close();
+  }
+  complete("a direct link expands a chart below the viewport");
 
   // (e) A pinned revision the source's history no longer holds draws its
   // data empty, with a sentence naming the source.

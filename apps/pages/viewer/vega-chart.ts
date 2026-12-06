@@ -329,6 +329,7 @@ export function mount(
     message.textContent = sentence;
     maximize.hidden = card || status !== "rendered";
     showHeader();
+    if (!maximize.hidden) expanded.maybeAutoOpen();
   };
 
   const cleanup = () => {

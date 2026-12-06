@@ -629,6 +629,7 @@ export function mount(
                                   onState(state, error) {
                                     if (controller.signal.aborted) return;
                                     maximize.hidden = state !== "ready";
+                                    if (!maximize.hidden) expanded.maybeAutoOpen();
                                     root.dataset.outputState = state;
                                     message.textContent =
                                       error ??

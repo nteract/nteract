@@ -469,6 +469,25 @@ try {
       .evaluate((img) => img.currentSrc),
   );
   await owner.screenshot({ path: `${output}/image-expanded.png` });
+  const focusedUrl = owner.url();
+  assert.equal(new URL(focusedUrl).searchParams.get("image"), asset.asset_id);
+  await owner.goBack();
+  await expect(imageViewer).toHaveCount(0);
+  await owner.goForward();
+  await expect(imageViewer.locator("img")).toBeVisible();
+  assert.equal(owner.url(), focusedUrl);
+  const shared = await owner.context().newPage();
+  try {
+    await shared.goto(focusedUrl);
+    await expect(shared.locator("dialog.diagram-viewer img")).toBeVisible();
+    await shared.keyboard.press("Escape");
+    await expect(shared.locator("dialog.diagram-viewer")).toHaveCount(0);
+    await expect.poll(() => new URL(shared.url()).searchParams.has("image")).toBe(false);
+    assert.equal(new URL(shared.url()).pathname, new URL(focusedUrl).pathname);
+  } finally {
+    await shared.close();
+  }
+
   await owner.keyboard.press("Escape");
   await expect(imageViewer).toHaveCount(0);
   // While editing, a double-click expands too, and Escape still reaches the viewer.
