@@ -10,7 +10,7 @@ export type PreviewStateName =
   | "publishing"
   | "unpublishing"
   | "failed";
-export type PreviewLayout = "caption" | "fill";
+export type PreviewLayout = import("../shared/preview-layouts.ts").PreviewLayout;
 export type PreviewCoverRef = { asset_id: string; name?: string; [key: string]: unknown };
 export type PreviewDraft = {
   title: string;
@@ -90,7 +90,7 @@ export const PREVIEW_EVENTS = [
 ];
 
 const isPreviewLayout = (layout: unknown): layout is PreviewLayout =>
-  typeof layout === "string" && PREVIEW_LAYOUTS.includes(layout);
+  typeof layout === "string" && PREVIEW_LAYOUTS.some((value) => value === layout);
 
 /**
  * The draft and prepared image are local UI state. Only the server's value
@@ -117,8 +117,8 @@ export function previewEditorTransition(
                 cover: event.value.snapshot.cover,
                 // A snapshot with no layout, or with no cover, is caption.
                 layout:
-                  event.value.snapshot.cover && event.value.snapshot.layout === "fill"
-                    ? "fill"
+                  event.value.snapshot.cover && isPreviewLayout(event.value.snapshot.layout)
+                    ? event.value.snapshot.layout
                     : "caption",
               }
             : state.draft,
@@ -170,7 +170,7 @@ export function previewEditorTransition(
               visual: event.visual,
               file: undefined,
               cover: null,
-              layout: "caption",
+              layout: event.visual === "text" ? "caption" : "fit",
             },
             prepared: null,
             edited: true,
@@ -180,7 +180,7 @@ export function previewEditorTransition(
         : state;
     case "choose_layout":
       return ["ready", "rendering", "render_failed"].includes(state.name) &&
-        state.draft.visual === "upload" &&
+        state.draft.visual !== "text" &&
         isPreviewLayout(event.layout) &&
         event.layout !== (state.draft.layout ?? "caption")
         ? {

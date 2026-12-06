@@ -144,7 +144,7 @@ test("snapshot updates are fenced; replay is safe; unpublishing revokes old imag
 });
 
 test("approved authors reach every preview with validated dimensions, and are fenced on retry", async (t) => {
-  const { id, send, manage, command } = await fixture(t);
+  const { w, id, send, manage, command } = await fixture(t);
   for (const author of [null, 42, "x".repeat(121)])
     assert.equal((await manage({ ...command(), author })).status, 400);
   const publish = { ...command(), author: "  Kyle Kelley  ", description: "" };
@@ -155,6 +155,10 @@ test("approved authors reach every preview with validated dimensions, and are fe
   assert.equal((await manage({ ...publish, author: "Someone else" })).status, 409);
   assert.equal((await (await manage()).json()).snapshot.author, "Kyle Kelley");
   const html = await (await send(`/p/${id}`)).text();
+  assert.doesNotMatch(html, /og:site_name/);
+  w.env.PAGES_BRAND_NAME = "Field & Lab";
+  const branded = await (await send(`/p/${id}`)).text();
+  assert.match(branded, /property="og:site_name" content="Field &amp; Lab"/);
   assert.match(html, /<title>Approved title · Pages<\/title>/);
   assert.match(html, /name="description" content="by Kyle Kelley"/);
   assert.match(html, /property="og:description" content="by Kyle Kelley"/);
@@ -180,7 +184,7 @@ test("older published previews need no author or assumed image dimensions", () =
     revision: 1,
   });
   assert.match(html, /og:description" content="Summary"/);
-  assert.doesNotMatch(html, /undefined|og:image:width|og:image:height|by /);
+  assert.doesNotMatch(html, /undefined|og:site_name|og:image:width|og:image:height|by /);
 });
 
 test("unknown, cross-Page, and non-image assets never publish; escaping prevents OG injection", async (t) => {
@@ -292,15 +296,17 @@ test("source covers survive owner reads but never enter the public envelope", as
   assert.equal((await (await manage()).json()).snapshot.cover, null);
 });
 
-test("a card layout is caption or fill, fill needs a cover, and reopening restores it", async (t) => {
+test("visual-only layouts need a cover and the host restores the published layout", async (t) => {
   const { w, id, send, manage, command } = await fixture(t);
   const cover = { asset_id: "c".repeat(64), name: "card.png" };
   await w.env.PAGES_ASSETS.put(imageAssetKey(id, cover.asset_id), image);
   for (const layout of [null, 1, "", "stretch", "FILL", ["fill"]])
     assert.equal((await manage({ ...command(), cover, layout })).status, 400, String(layout));
-  const coverless = await manage({ ...command(), layout: "fill" });
-  assert.equal(coverless.status, 400);
-  assert.match((await coverless.json()).error, /cover/);
+  for (const layout of ["fit", "fill"]) {
+    const coverless = await manage({ ...command(), layout });
+    assert.equal(coverless.status, 400);
+    assert.match((await coverless.json()).error, /cover/);
+  }
   assert.equal((await manage()).status, 200);
   assert.equal((await (await manage()).json()).revision, 0, "refused layouts publish nothing");
 
@@ -324,7 +330,13 @@ test("a card layout is caption or fill, fill needs a cover, and reopening restor
 
   assert.equal((await manage({ ...command(1), cover, layout: "caption" })).status, 200);
   assert.equal((await (await manage()).json()).snapshot.layout, "caption");
-  assert.equal((await manage({ ...command(2), cover })).status, 200);
+  const fit = { ...command(2), layout: "fit", cover };
+  assert.equal((await manage(fit)).status, 200);
+  assert.equal((await (await manage()).json()).snapshot.layout, "fit");
+  assert.equal((await manage(fit)).status, 200);
+  assert.equal((await manage({ ...fit, layout: "fill" })).status, 409);
+  assert.doesNotMatch(await (await send(`/p/${id}/preview.json`)).text(), /layout|cover|fit/);
+  assert.equal((await manage({ ...command(3), cover })).status, 200);
   assert.equal(
     (await (await manage()).json()).snapshot.layout,
     "caption",

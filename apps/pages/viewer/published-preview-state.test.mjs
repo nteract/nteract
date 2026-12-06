@@ -178,7 +178,7 @@ test("a selected visual's exact source is uploaded on approval and restored for 
   );
 });
 
-test("an uploaded cover starts filling the card; other visuals keep their caption", () => {
+test("an uploaded cover starts filling the card; Page visuals start fitted without a caption", () => {
   const start = {
     name: "ready",
     draft: { title: "Card", visual: "text", layout: "caption" },
@@ -195,12 +195,8 @@ test("an uploaded cover starts filling the card; other visuals keep their captio
   assert.equal(step(caption, { type: "choose_layout", layout: "stretch" }), caption);
   assert.equal(step(caption, { type: "choose_layout", layout: "fill" }).draft.layout, "fill");
   const chart = step(uploaded, { type: "choose_visual", visual: "0" });
-  assert.equal(chart.draft.layout, "caption", "a captured visual uses caption");
-  assert.equal(
-    step(chart, { type: "choose_layout", layout: "fill" }),
-    chart,
-    "only an uploaded cover can fill the card",
-  );
+  assert.equal(chart.draft.layout, "fit");
+  assert.equal(step(chart, { type: "choose_layout", layout: "caption" }).draft.layout, "caption");
   const text = step(uploaded, { type: "choose_visual", visual: "text" });
   assert.equal(text.draft.layout, "caption", "a text card uses caption");
   assert.equal(step(text, { type: "choose_layout", layout: "fill" }), text);
@@ -212,6 +208,7 @@ test("a loaded snapshot restores its layout, and one without a layout is caption
     step({ name: "loading", draft: {} }, { type: "loaded", value: { revision: 1, snapshot } })
       .draft;
   const base = { title: "Card", description: "", author: "" };
+  assert.equal(load({ ...base, cover, layout: "fit" }).layout, "fit");
   assert.equal(load({ ...base, cover, layout: "fill" }).layout, "fill");
   assert.equal(load({ ...base, cover, layout: "caption" }).layout, "caption");
   assert.equal(load({ ...base, cover }).layout, "caption", "older previews keep their look");

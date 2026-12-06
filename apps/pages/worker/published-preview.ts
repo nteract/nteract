@@ -7,7 +7,9 @@ import { validPageId } from "./registration.ts";
 import { imageAssetKey, readImageBody, inspectImage } from "./image-assets.ts";
 import { validAssetId } from "../shared/image-assets.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
+import { publishedLinkDescription } from "../shared/preview-description.ts";
 import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.ts";
+import { resolveDeploymentBrand } from "./deployment-brand.ts";
 import { withTimeout } from "./catalog-index.ts";
 import { escapeHtml, renderMetaTags, socialCard, socialCardTags } from "./site-tags.ts";
 
@@ -18,7 +20,7 @@ export type PagesR2Bucket = import("../types/pages.d.ts").PagesR2Bucket;
 export type PageMetadataRecord = import("./authz.ts").PageMetadataRecord;
 export type SocialCardDescriptor = import("./site-tags.ts").SocialCardDescriptor;
 export type AssetsFetcher = import("./site-tags.ts").AssetsFetcher;
-export type PreviewLayout = "caption" | "fill";
+export type PreviewLayout = import("../shared/preview-layouts.ts").PreviewLayout;
 export type PreviewCover = { asset_id: string; name: string };
 export type PublishedPreviewSnapshot = {
   title: string;
@@ -179,9 +181,9 @@ export function previewFields(command: PreviewCommand): {
     throw new HttpError(400, "Use a Page image and filename for the cover");
   const layout = command.layout === undefined ? "caption" : command.layout;
   if (typeof layout !== "string" || !PREVIEW_LAYOUTS.includes(layout as PreviewLayout))
-    throw new HttpError(400, "Use caption or fill for the card layout");
-  if (layout === "fill" && cover == null)
-    throw new HttpError(400, "Only an uploaded cover can fill the card");
+    throw new HttpError(400, "Use fit, fill or caption for the card layout");
+  if (layout !== "caption" && cover == null)
+    throw new HttpError(400, "A visual-only card needs a cover");
   const validatedCover =
     cover == null
       ? null
@@ -315,9 +317,7 @@ export const previewImageUrl = (
 
 export function previewDescription(preview: PublishedPreviewPublic | null | undefined): string {
   if (!preview) return "Open this Page. Sign in to check your access.";
-  return [preview.author && `by ${preview.author}`, preview.description]
-    .filter(Boolean)
-    .join(" · ");
+  return publishedLinkDescription(preview);
 }
 
 /**
@@ -329,12 +329,13 @@ export function previewTags(
   card: SocialCardDescriptor,
   pageId: string,
   preview: PublishedPreviewPublic | null | undefined,
+  brandName: string | null = null,
 ): string {
   const title = preview?.title ?? PRODUCT_NAME;
   const description = previewDescription(preview);
   const tags = {
     "og:type": "article",
-    "og:site_name": PRODUCT_NAME,
+    "og:site_name": brandName ?? (preview ? null : PRODUCT_NAME),
     "og:title": title,
     "og:description": description,
     "og:url": `${origin}/p/${pageId}`,
@@ -419,13 +420,15 @@ export async function publicPreviewResponse(
   const assets = env.ASSETS as AssetsFetcher;
   const shell = await assets.fetch(new Request(new URL("/", request.url)));
   if (!shell.ok) return shell;
+  const brand = resolveDeploymentBrand({ PAGES_BRAND_NAME: env.PAGES_BRAND_NAME });
+  const tags = previewTags(origin, socialCard(env), pageId, preview, brand.name);
   const html = (await shell.text())
     .replace(
       /<title>[^<]*<\/title>/,
       () =>
         `<title>${preview ? `${escapeHtml(preview.title)} · ` : ""}${escapeHtml(PRODUCT_NAME)}</title>`,
     )
-    .replace("</head>", () => `${previewTags(origin, socialCard(env), pageId, preview)}\n</head>`);
+    .replace("</head>", () => `${tags}\n</head>`);
   const outputHeaders = new Headers(shell.headers);
   for (const name of ["content-length", "content-encoding", "etag", "last-modified"])
     outputHeaders.delete(name);

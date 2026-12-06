@@ -19,30 +19,29 @@ characters), then prepare and explicitly publish a 1200×630 raster card:
   select a rendered image, chart, or Mermaid diagram from the open Page, or
   upload a cover image. The browser previews the exact bytes before upload; the
   host validates the raster and publishes only that Page-local asset.
-- **Card layouts:**
-  - `caption`: places the visual above a separate title and byline with no
-    cropping or dark overlays. Text cards always use `caption`. A Page-selected
-    visual publishes in `caption` and is saved as the cover, so reopening offers
-    both layouts (`fill` crops at the edges).
-  - `fill`: fills the full 1200×630 card with the cover (centered and
-    edge-cropped) with no title, byline, description, or product name drawn on
-    it; title and description still populate page metadata and image alt text.
-    Newly uploaded covers start in `fill`, with **Fill the card** / **Title
-    below** toggling between layouts.
-  - Stored layouts restore on reopen (previews stored without a layout default
-    to `caption`). The host rejects any other layout, or `fill` without a cover,
-    with `400`.
+- **Card layouts**
+  - **Fit whole image** (`fit`) centers the entire visual on the card with a
+    small margin. Page-selected charts, diagrams and images start here.
+  - **Fill the card** (`fill`) crops the cover edge-to-edge. Uploaded covers
+    start here. Both visual-only layouts leave the title and byline to the
+    receiving app's link preview.
+  - **Title below** (`caption`) fits the visual above a title band. Text cards
+    and older previews without a stored layout use `caption`.
+  - The host requires a cover for `fit` and `fill`. Reopening a saved
+    preview restores its layout.
 - **Metadata & attribution:** author is explicitly supplied for publication,
   never inferred from account or document ownership. OG, Twitter, and Slack
   descriptions lead with that byline. The host records validated image
   dimensions for OG metadata (older previews without dimensions still work).
   Published HTML puts the approved title in the document title and sets explicit
-  Twitter title, description, and image alt tags.
+  Twitter title, description, and image alt tags. A published card includes
+  the deployment’s configured site name when present. Without one, it omits
+  the generic site label.
 
 When publishing an uploaded cover or a Page-selected image, chart or diagram,
 its uncaptioned raster also enters the existing private Page asset storage.
 For a Page-selected visual this is the exact raster used to compose the card,
-bounded to its 1152×390 visual area so large or tall sources fit upload limits. The publication record retains the cover asset ID,
+bounded to one megapixel with a maximum 2048-pixel edge so large or tall sources fit upload limits. The publication record retains the cover asset ID,
 filename and card layout for owner settings; public metadata and image routes expose only
 the composed card. Reopening the editor restores that cover so text edits can
 redraw it without needing the live visual or capturing changed chart data.

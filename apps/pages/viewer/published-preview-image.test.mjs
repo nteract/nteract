@@ -26,11 +26,12 @@ test("extreme aspect ratios survive the capture library's dimension rounding", (
     assert.ok(Math.floor(width * scale) >= 1);
     assert.ok(Math.floor(height * scale) >= 1);
     const size = previewSourceSize(Math.floor(width * scale), Math.floor(height * scale));
-    assert.ok(size.width <= 1152 && size.height <= 390);
+    assert.ok(size.width <= 2048 && size.height <= 2048);
   }
 });
 
 test("retained visual sources fit the card and upload budget even for oversized captures", () => {
+  assert.deepEqual(previewSourceSize(1200, 630), { width: 1200, height: 630 });
   for (const [width, height] of [
     [16000, 12000],
     [64, 10000],
@@ -39,11 +40,11 @@ test("retained visual sources fit the card and upload budget even for oversized 
     [800, 600],
   ]) {
     const size = previewSourceSize(width, height);
-    assert.ok(size.width >= 1 && size.width <= 1152);
-    assert.ok(size.height >= 1 && size.height <= 390);
+    assert.ok(size.width >= 1 && size.width <= 2048);
+    assert.ok(size.height >= 1 && size.height <= 2048);
     assert.ok(size.width <= width && size.height <= height);
     assert.ok(
-      size.width * size.height * 4 < 2 * 1024 * 1024,
+      size.width * size.height * 4 < 5 * 1024 * 1024,
       "even raw RGBA fits below the 5 MiB upload limit",
     );
   }
@@ -133,7 +134,8 @@ test("cover choices and capture support output-frame chart iframes via chartSnap
   const prevDoc = globalThis.document;
   const prevGetComputedStyle = globalThis.getComputedStyle;
   globalThis.document = dom.window.document;
-  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#191919" });
+  const backgrounds = [];
   const drawn = [];
   const fakeCanvas = {
     width: 0,
@@ -144,7 +146,9 @@ test("cover choices and capture support output-frame chart iframes via chartSnap
       lineWidth: 0,
       font: "",
       textBaseline: "",
-      fillRect() {},
+      fillRect() {
+        backgrounds.push(this.fillStyle);
+      },
       createLinearGradient: () => ({ addColorStop() {} }),
       beginPath() {},
       roundRect() {},
@@ -172,6 +176,7 @@ test("cover choices and capture support output-frame chart iframes via chartSnap
       "11111111-1111-4111-8111-111111111111",
     );
     assert.equal(snapCalls, 1);
+    assert.ok(backgrounds.includes("#191919"), "private chart source retains its theme background");
     assert.ok(drawn.length >= 1);
     assert.equal(closed, true);
     assert.ok(out.blob instanceof Blob);
@@ -277,6 +282,10 @@ test("an uploaded cover filling the card draws no caption, title, byline or prod
   assert.deepEqual(rects, [[0, 0, 1200, 630]], "only the background under the image");
   assert.equal(bitmap.close.mock.callCount(), 1);
   paints.length = 0;
+  await renderPublishedPreview({ ...draft, layout: "fit" }, [], new AbortController().signal);
+  assert.deepEqual(paints, [[bitmap, 454.5, 24, 291, 582]]);
+  assert.deepEqual(text, [], "fitting the whole image leaves the title to the link preview");
+  paints.length = 0;
   await renderPublishedPreview({ ...draft, layout: "caption" }, [], new AbortController().signal);
   assert.deepEqual(paints, [[bitmap, 502.5, 24, 195, 390]], "caption keeps the fitted cover");
   assert.ok(text.includes("A finished card"));
@@ -361,7 +370,7 @@ test("an uploaded cover stays fully visible with a separate title and byline", a
   );
   assert.deepEqual(
     text.map((entry) => entry.value),
-    ["Title alone", "Pages"],
+    ["Title alone"],
     "an empty description adds no placeholder or extra text",
   );
 });

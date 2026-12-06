@@ -123,12 +123,6 @@
   color: #172a2b;
   background: radial-gradient(ellipse at 100% 0%, #dceae3, transparent 65%), #f7f8f5;
 }
-.preview-card-brand {
-  margin-bottom: auto;
-  font-size: 11px;
-  font-weight: 650;
-  color: #37665c;
-}
 .preview-card-draft strong {
   font-size: clamp(20px, 3vw, 28px);
   font-weight: 600;
@@ -148,6 +142,14 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+}
+.preview-link-copy {
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.preview-link-copy p {
+  color: var(--muted-foreground);
+  font-size: 13px;
 }
 .preview-card figcaption {
   display: flex;
@@ -494,8 +496,11 @@
   border-color: var(--foreground);
 }
 .preview-layout label:has(:focus-visible) {
-  outline: 2px solid var(--foreground);
-  outline-offset: 1px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.preview-layout input:focus-visible {
+  outline: none;
 }
 .published-preview .preview-layout input {
   width: auto;

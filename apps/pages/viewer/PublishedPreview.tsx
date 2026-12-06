@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { PRODUCT_NAME } from "../shared/product.ts";
+import { publishedLinkDescription } from "../shared/preview-description.ts";
 import { request } from "./request.ts";
 import { uploadPageImage, validateImageFile } from "./image-upload.ts";
 import { previewEditorTransition } from "./published-preview-state.ts";
@@ -47,6 +47,7 @@ export type PublishedPreviewProps = {
 };
 
 const COVER_LAYOUTS: readonly [PreviewLayout, string][] = [
+  ["fit", "Fit whole image"],
   ["fill", "Fill the card"],
   ["caption", "Title below"],
 ];
@@ -153,6 +154,9 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
       subscription.unsubscribe();
     };
   }, [state.name, state.nonce, state.draft, endpoint, session, visuals]);
+  const visualOnly =
+    state.draft.visual !== "text" &&
+    (state.draft.layout === "fit" || state.draft.layout === "fill");
   const ready = state.name === "ready";
   const editable = ready || ["rendering", "render_failed"].includes(state.name);
   const canPrepare = ready || state.name === "render_failed";
@@ -218,13 +222,20 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
                 />
               ) : (
                 <div className="preview-card-draft">
-                  <span className="preview-card-brand">{PRODUCT_NAME}</span>
                   {state.draft.visual !== "text" && (
                     <Image size={32} strokeWidth={1.25} aria-hidden="true" />
                   )}
-                  <strong>{state.draft.title || "Your Page title"}</strong>
-                  {state.draft.author && <p>by {state.draft.author}</p>}
-                  {state.draft.description && <p>{state.draft.description}</p>}
+                  {!visualOnly && <strong>{state.draft.title || "Your Page title"}</strong>}
+                  {!visualOnly && state.draft.author && <p>by {state.draft.author}</p>}
+                  {!visualOnly && state.draft.description && <p>{state.draft.description}</p>}
+                </div>
+              )}
+              {visualOnly && (
+                <div className="preview-link-copy">
+                  <strong>{state.draft.title}</strong>
+                  {(state.draft.author?.trim() || state.draft.description.trim()) && (
+                    <p>{publishedLinkDescription(state.draft)}</p>
+                  )}
                 </div>
               )}
               <figcaption>
@@ -345,7 +356,7 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
                   </button>
                 )}
               </div>
-              {state.draft.visual === "upload" && (
+              {state.draft.visual !== "text" && (
                 <fieldset className="preview-layout" disabled={!editable}>
                   <legend className="sr-only">Cover layout</legend>
                   {COVER_LAYOUTS.map(([layout, label]) => (
