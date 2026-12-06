@@ -1,7 +1,3 @@
-import { validExecutionId } from "./executions.ts";
-import { validAssetId } from "./image-assets.ts";
-import { validViewId } from "./views.ts";
-
 export type FocusKind = "view" | "image" | "execution";
 export type FocusTarget = {
   readonly kind: FocusKind;
@@ -473,11 +469,15 @@ export function shownThread(id: string, href: string = globalThis.location?.href
   return route.kind === "page" && route.pageId === id && thread ? thread : null;
 }
 
+const FOCUS_RESERVED = new Set(["constructor", "prototype", "__proto__"]);
+const FOCUS_PATTERNS: Readonly<Record<FocusKind, RegExp>> = Object.freeze({
+  view: /^[a-z0-9][a-z0-9_-]{0,63}$/,
+  image: /^[a-f0-9]{64}$/,
+  execution: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/,
+});
+
 function validFocusId(kind: FocusKind, value: string | null): value is string {
-  if (!value) return false;
-  if (kind === "view") return validViewId(value);
-  if (kind === "image") return validAssetId(value);
-  return validExecutionId(value);
+  return typeof value === "string" && FOCUS_PATTERNS[kind].test(value) && !FOCUS_RESERVED.has(value);
 }
 
 /**
@@ -596,10 +596,11 @@ export function writePageRoute(id: string | null | undefined, options: WritePage
         ? shownFocus(id, location?.href)
         : null
     : null;
-  const params = new URLSearchParams();
-  if (thread) params.set("thread", thread);
-  if (focus && validFocusId(focus.kind, focus.id)) params.set(focus.kind, focus.id);
-  const search = params.toString() ? `?${params.toString()}` : "";
+  const queryParts: string[] = [];
+  if (thread) queryParts.push(`thread=${encodeURIComponent(thread)}`);
+  if (focus && validFocusId(focus.kind, focus.id))
+    queryParts.push(`${focus.kind}=${encodeURIComponent(focus.id)}`);
+  const search = queryParts.length ? `?${queryParts.join("&")}` : "";
   const path = id
     ? isProjectId(id)
       ? `${projectPath(id)}${search}`
