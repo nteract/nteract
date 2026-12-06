@@ -28,6 +28,7 @@ const origin = "https://pages.example";
 // The documents Anthropic and OpenAI publish at these client ids.
 const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 const CLAUDE_CODE = "https://claude.ai/oauth/claude-code-client-metadata";
+const ANTIGRAVITY = "https://antigravity.google/oauth/client-metadata.json";
 const published = {
   [CLAUDE]: {
     client_id: CLAUDE,
@@ -214,6 +215,7 @@ test("Pages names its own clients; any other is called by the host of its id", (
   assert.equal(oauthClientName("pages-local-e2e"), "Local test client");
   assert.equal(oauthClientName(CLAUDE), "Claude");
   assert.equal(oauthClientName(CLAUDE_CODE), "Claude Code");
+  assert.equal(oauthClientName(ANTIGRAVITY), "Antigravity");
   assert.equal(oauthClientName("https://app.example/client.json"), "app.example");
   // A look-alike path on another host gets that host, not the product name.
   assert.equal(oauthClientName("https://claude.ai.example/oauth/x"), "claude.ai.example");
@@ -224,6 +226,7 @@ test("Pages names its own clients; any other is called by the host of its id", (
   assert.equal(oauthDriverName("pages-chatgpt"), "ChatGPT");
   assert.equal(oauthDriverName("pages-kilo"), "Kilo");
   assert.equal(oauthDriverName(CLAUDE_CODE), "Claude Code");
+  assert.equal(oauthDriverName(ANTIGRAVITY), "Antigravity");
   assert.equal(oauthDriverName("https://app.example/client.json"), "app.example");
   assert.equal(oauthDriverName("pages-local-e2e"), "MCP");
   assert.equal(oauthDriverName("unregistered"), "MCP");
@@ -235,6 +238,7 @@ test("Pages names its own clients; any other is called by the host of its id", (
   assert.equal(loggedClientId(undefined), undefined);
   assert.equal(loggedClientId("pages-kilo"), "pages-kilo");
   assert.equal(loggedClientId(CLAUDE), CLAUDE);
+  assert.equal(loggedClientId(ANTIGRAVITY), ANTIGRAVITY);
   assert.equal(loggedClientId("https://app.example/any/path-a-stranger-chose"), "app.example");
   assert.equal(loggedClientId("free text"), "unknown");
 });

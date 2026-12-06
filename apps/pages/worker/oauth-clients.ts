@@ -82,6 +82,7 @@ const CLIENT_NAMES = new Map([
   [LOCAL_TEST_CLIENT, "Local test client"],
   ["https://claude.ai/oauth/mcp-oauth-client-metadata", "Claude"],
   ["https://claude.ai/oauth/claude-code-client-metadata", "Claude Code"],
+  ["https://antigravity.google/oauth/client-metadata.json", "Antigravity"],
 ]);
 
 /** A refusal an OAuth endpoint answers with: `error` is the OAuth error code. */

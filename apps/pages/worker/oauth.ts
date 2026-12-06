@@ -553,6 +553,16 @@ async function authorize(
   return authorizationResponse(request, saved, origin, { code });
 }
 
+function tokenResource(params: URLSearchParams, env: PagesEnv, required: boolean): string {
+  const expected = publicOrigin(env) + "/mcp";
+  const resource = single(params, "resource", { required: false });
+  if (resource === undefined && !required) return expected;
+  if (!resource) throw new OAuthError("invalid_request", "Invalid resource.");
+  if (resource !== expected)
+    throw new OAuthError("invalid_target", "Request this Pages MCP resource.");
+  return resource;
+}
+
 async function token(
   request: Request,
   env: PagesEnv,
@@ -562,12 +572,10 @@ async function token(
   const params = await form(request);
   const client = publicClient(params, request, env);
   context.clientId = client.id;
-  const resource = single(params, "resource");
-  if (resource !== publicOrigin(env) + "/mcp")
-    throw new OAuthError("invalid_target", "Request this Pages MCP resource.");
   const grant = single(params, "grant_type");
   if (GRANT_TYPES.includes(grant)) context.grantType = grant;
   if (grant === "authorization_code") {
+    const resource = tokenResource(params, env, true);
     const redirectUri = single(params, "redirect_uri");
     // A named client has one callback. A metadata-document client's code is
     // bound in the store to the callback it was issued for.
@@ -584,6 +592,10 @@ async function token(
     );
   }
   if (grant === "refresh_token") {
+    // RFC 8707 section 2 allows omitting `resource` on refresh; clients such as
+    // Go's x/oauth2 do not send it. An explicit value still must match this
+    // deployment's MCP endpoint, and the store checks it against the grant.
+    const resource = tokenResource(params, env, false);
     const scope = single(params, "scope", { required: false, max: 256 });
     return json(
       await rotateRefreshToken(env, {

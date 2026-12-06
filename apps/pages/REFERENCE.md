@@ -698,7 +698,7 @@ The existing `pages.usage.v1` emission path also queues an allowlisted projectio
 UTC day and timestamp, principal id, driver, surface, action, Page id, outcome.
 It stores no titles, content, emails, display names, client/model labels or
 session ids. Drivers are classified as `Browser`, `API`, `MCP`, `Kilo`, `Codex`,
-`Claude`, `Claude Code`, `Claude Desktop`, `ChatGPT`, `Cursor`, `Gemini`, or
+`Claude`, `Claude Code`, `Claude Desktop`, `ChatGPT`, `Cursor`, `Gemini`, `Antigravity`, or
 `other`. `Claude` is a claude.ai connector and `MCP` an OAuth client Pages can't
 name; both are labels the host assigns to a grant whose client sends none.
 Unknown labels, including email-shaped drivers and a client named by its host,

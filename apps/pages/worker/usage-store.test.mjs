@@ -101,6 +101,7 @@ test("a grant's own driver label is a classified driver, never other", () => {
   const named = [
     "pages-chatgpt",
     "pages-kilo",
+    "https://antigravity.google/oauth/client-metadata.json",
     "https://claude.ai/oauth/mcp-oauth-client-metadata",
     "https://claude.ai/oauth/claude-code-client-metadata",
   ];
@@ -131,6 +132,7 @@ test("drivers are classified without dropping caller-labeled events", async (t) 
     "ChatGPT",
     "Cursor",
     "Gemini",
+    "Antigravity",
   ];
   const unknown = [
     "Kyle's Claude",
