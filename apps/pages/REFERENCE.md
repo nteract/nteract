@@ -34,12 +34,14 @@ characters), then prepare and explicitly publish a 1200×630 raster card:
   descriptions lead with that byline. The host records validated image
   dimensions for OG metadata (older previews without dimensions still work).
   Published HTML puts the approved title in the document title and sets explicit
-  Twitter title, description, and image alt tags.
+  Twitter title, description, and image alt tags. A published card includes
+  the deployment’s configured site name when present. Without one, it omits
+  the generic site label.
 
 When publishing an uploaded cover or a Page-selected image, chart or diagram,
 its uncaptioned raster also enters the existing private Page asset storage.
 For a Page-selected visual this is the exact raster used to compose the card,
-bounded to its 1152×582 visual area so large or tall sources fit upload limits. The publication record retains the cover asset ID,
+bounded to one megapixel with a maximum 2048-pixel edge so large or tall sources fit upload limits. The publication record retains the cover asset ID,
 filename and card layout for owner settings; public metadata and image routes expose only
 the composed card. Reopening the editor restores that cover so text edits can
 redraw it without needing the live visual or capturing changed chart data.

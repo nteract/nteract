@@ -110,15 +110,18 @@ export function previewFillRect(width: number, height: number): PreviewRect {
   };
 }
 
-/**
- * The card has only this many visual pixels. Keep private sources within
- * that budget, including tall images whose DOM capture would exceed uploads.
- */
+// Keep the uncropped source for switching layouts. One megapixel leaves room
+// below the 5 MiB upload limit even for noisy RGBA, while preserving a native
+// 1200 × 630 cover. Cap long edges for extreme aspect ratios.
+function previewSourceScale(width: number, height: number): number {
+  return Math.min(2048 / Math.max(width, height), Math.sqrt(1_048_576 / (width * height)));
+}
+
 export function previewSourceSize(
   width: number,
   height: number,
 ): { width: number; height: number } {
-  const scale = Math.min(1, 1152 / width, 582 / height);
+  const scale = Math.min(1, previewSourceScale(width, height));
   return {
     width: Math.max(1, Math.floor(width * scale)),
     height: Math.max(1, Math.floor(height * scale)),
@@ -130,7 +133,7 @@ export function previewSourceSize(
  * for thin visuals; the retained raster is bounded separately afterward.
  */
 export function previewCaptureScale(width: number, height: number): number {
-  return Math.max(1.1 / width, 1.1 / height, Math.min(2, 1152 / width, 582 / height));
+  return Math.max(1.1 / width, 1.1 / height, Math.min(2, previewSourceScale(width, height)));
 }
 
 const pngBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
@@ -193,7 +196,12 @@ export async function renderPublishedPreview(
         throw Error("That visual changed. Reopen Link preview to choose it again.");
 
       let captured: ImageBitmap | HTMLCanvasElement;
-      if (node.tagName === "IFRAME" && choice.node?.matches?.(".pages-chart-canvas")) {
+      const chart = node.tagName === "IFRAME" && choice.node.matches(".pages-chart-canvas");
+      // A chart snapshot has transparent pixels and axis colors from the Page theme.
+      const chartBackground = chart
+        ? getComputedStyle(choice.node).getPropertyValue("--background").trim()
+        : "";
+      if (chart) {
         const snap = await chartSnapshot(choice.node, { scale: 2 });
         signal.throwIfAborted();
         if (!snap) throw Error("Could not capture this chart. Choose a different visual.");
@@ -232,6 +240,10 @@ export async function renderPublishedPreview(
         visualCanvas.height = size.height;
         const visualContext = visualCanvas.getContext("2d");
         if (!visualContext) throw Error("Could not draw this preview. Choose a different image.");
+        if (chartBackground) {
+          visualContext.fillStyle = chartBackground;
+          visualContext.fillRect(0, 0, size.width, size.height);
+        }
         visualContext.drawImage(captured, 0, 0, size.width, size.height);
         visual = visualCanvas;
       } finally {

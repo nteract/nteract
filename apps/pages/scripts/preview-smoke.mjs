@@ -108,11 +108,13 @@ try {
   await page.getByRole("button", { name: "Publish preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const settings = (await api("/api/link-preview?page=" + id)).body;
+  assert.equal(settings.snapshot.layout, "fit");
   assert.equal(!!settings.snapshot.cover, true, "saved cover source");
   await page.reload();
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
   await open();
   await page.getByLabel("Author", { exact: true }).fill("Kyle Kelley");
+  await expect(page.locator(".preview-link-copy")).toContainText("by Kyle Kelley");
   const afterAuthor = await capture("after-author");
   const sameVisual = await page.evaluate(
     async ({ selected, afterAuthor }) => {
@@ -149,6 +151,32 @@ try {
   );
   assert.equal(response.status(), 401);
   await anon.close();
+
+  // Capture the chart while its axes use the dark theme, then inspect the
+  // prepared PNG. Reopening a light-mode capture in dark mode tests a different case.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
+  await open();
+  await page.getByRole("group", { name: "Page visuals" }).getByRole("button").first().click();
+  const darkChart = await capture("dark-chart");
+  const darkPixels = await page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let dark = 0;
+    for (let i = 0; i < pixels.length; i += 4)
+      if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) < 80) dark++;
+    return dark;
+  }, darkChart);
+  assert.ok(darkPixels > 20000, "dark chart retains its backdrop under light axis labels");
+  await page.emulateMedia({ colorScheme: "light" });
   // A valid tall Page image would produce a 10,000px capture at scale 2,
   // exceeding the host's source-image limit even though the final card fits.
   for (const [width, height] of [
@@ -213,7 +241,7 @@ try {
       },
       { id, asset: tallSettings.snapshot.cover.asset_id },
     );
-    assert.ok(dimensions.width <= 1152 && dimensions.height <= 582);
+    assert.ok(dimensions.width <= 2048 && dimensions.height <= 2048);
     assert.ok(dimensions.bytes < 5 * 1024 * 1024);
   }
   // An uploaded cover fills the whole card. Its corners are a known colour; a

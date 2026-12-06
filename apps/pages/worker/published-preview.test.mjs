@@ -296,15 +296,17 @@ test("source covers survive owner reads but never enter the public envelope", as
   assert.equal((await (await manage()).json()).snapshot.cover, null);
 });
 
-test("a card layout is caption or fill, fill needs a cover, and reopening restores it", async (t) => {
+test("visual-only layouts need a cover and the host restores the published layout", async (t) => {
   const { w, id, send, manage, command } = await fixture(t);
   const cover = { asset_id: "c".repeat(64), name: "card.png" };
   await w.env.PAGES_ASSETS.put(imageAssetKey(id, cover.asset_id), image);
   for (const layout of [null, 1, "", "stretch", "FILL", ["fill"]])
     assert.equal((await manage({ ...command(), cover, layout })).status, 400, String(layout));
-  const coverless = await manage({ ...command(), layout: "fill" });
-  assert.equal(coverless.status, 400);
-  assert.match((await coverless.json()).error, /cover/);
+  for (const layout of ["fit", "fill"]) {
+    const coverless = await manage({ ...command(), layout });
+    assert.equal(coverless.status, 400);
+    assert.match((await coverless.json()).error, /cover/);
+  }
   assert.equal((await manage()).status, 200);
   assert.equal((await (await manage()).json()).revision, 0, "refused layouts publish nothing");
 
@@ -328,7 +330,13 @@ test("a card layout is caption or fill, fill needs a cover, and reopening restor
 
   assert.equal((await manage({ ...command(1), cover, layout: "caption" })).status, 200);
   assert.equal((await (await manage()).json()).snapshot.layout, "caption");
-  assert.equal((await manage({ ...command(2), cover })).status, 200);
+  const fit = { ...command(2), layout: "fit", cover };
+  assert.equal((await manage(fit)).status, 200);
+  assert.equal((await (await manage()).json()).snapshot.layout, "fit");
+  assert.equal((await manage(fit)).status, 200);
+  assert.equal((await manage({ ...fit, layout: "fill" })).status, 409);
+  assert.doesNotMatch(await (await send(`/p/${id}/preview.json`)).text(), /layout|cover|fit/);
+  assert.equal((await manage({ ...command(3), cover })).status, 200);
   assert.equal(
     (await (await manage()).json()).snapshot.layout,
     "caption",

@@ -183,6 +183,7 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
       document.querySelector(`.preview-layout input[type='radio'][value='${value}']`);
     assert.equal(document.querySelector(".preview-layout legend").textContent, "Cover layout");
     assert.equal(layoutInput("fill").checked, true, "a new upload starts filling the card");
+    assert.equal(layoutInput("fit").closest("label").textContent, "Fit whole image");
     assert.equal(layoutInput("fill").closest("label").textContent, "Fill the card");
     assert.equal(layoutInput("caption").closest("label").textContent, "Title below");
     assert.equal(lastDraft.layout, "fill");

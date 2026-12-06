@@ -26,11 +26,12 @@ test("extreme aspect ratios survive the capture library's dimension rounding", (
     assert.ok(Math.floor(width * scale) >= 1);
     assert.ok(Math.floor(height * scale) >= 1);
     const size = previewSourceSize(Math.floor(width * scale), Math.floor(height * scale));
-    assert.ok(size.width <= 1152 && size.height <= 582);
+    assert.ok(size.width <= 2048 && size.height <= 2048);
   }
 });
 
 test("retained visual sources fit the card and upload budget even for oversized captures", () => {
+  assert.deepEqual(previewSourceSize(1200, 630), { width: 1200, height: 630 });
   for (const [width, height] of [
     [16000, 12000],
     [64, 10000],
@@ -39,8 +40,8 @@ test("retained visual sources fit the card and upload budget even for oversized 
     [800, 600],
   ]) {
     const size = previewSourceSize(width, height);
-    assert.ok(size.width >= 1 && size.width <= 1152);
-    assert.ok(size.height >= 1 && size.height <= 582);
+    assert.ok(size.width >= 1 && size.width <= 2048);
+    assert.ok(size.height >= 1 && size.height <= 2048);
     assert.ok(size.width <= width && size.height <= height);
     assert.ok(
       size.width * size.height * 4 < 5 * 1024 * 1024,
@@ -133,7 +134,8 @@ test("cover choices and capture support output-frame chart iframes via chartSnap
   const prevDoc = globalThis.document;
   const prevGetComputedStyle = globalThis.getComputedStyle;
   globalThis.document = dom.window.document;
-  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#191919" });
+  const backgrounds = [];
   const drawn = [];
   const fakeCanvas = {
     width: 0,
@@ -144,7 +146,9 @@ test("cover choices and capture support output-frame chart iframes via chartSnap
       lineWidth: 0,
       font: "",
       textBaseline: "",
-      fillRect() {},
+      fillRect() {
+        backgrounds.push(this.fillStyle);
+      },
       createLinearGradient: () => ({ addColorStop() {} }),
       beginPath() {},
       roundRect() {},
@@ -172,6 +176,7 @@ test("cover choices and capture support output-frame chart iframes via chartSnap
       "11111111-1111-4111-8111-111111111111",
     );
     assert.equal(snapCalls, 1);
+    assert.ok(backgrounds.includes("#191919"), "private chart source retains its theme background");
     assert.ok(drawn.length >= 1);
     assert.equal(closed, true);
     assert.ok(out.blob instanceof Blob);

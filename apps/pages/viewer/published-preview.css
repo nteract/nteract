@@ -143,6 +143,14 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.preview-link-copy {
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.preview-link-copy p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
 .preview-card figcaption {
   display: flex;
   justify-content: space-between;
@@ -488,8 +496,11 @@
   border-color: var(--foreground);
 }
 .preview-layout label:has(:focus-visible) {
-  outline: 2px solid var(--foreground);
-  outline-offset: 1px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.preview-layout input:focus-visible {
+  outline: none;
 }
 .published-preview .preview-layout input {
   width: auto;

@@ -7,6 +7,7 @@ import { validPageId } from "./registration.ts";
 import { imageAssetKey, readImageBody, inspectImage } from "./image-assets.ts";
 import { validAssetId } from "../shared/image-assets.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
+import { publishedLinkDescription } from "../shared/preview-description.ts";
 import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.ts";
 import { resolveDeploymentBrand } from "./deployment-brand.ts";
 import { withTimeout } from "./catalog-index.ts";
@@ -316,9 +317,7 @@ export const previewImageUrl = (
 
 export function previewDescription(preview: PublishedPreviewPublic | null | undefined): string {
   if (!preview) return "Open this Page. Sign in to check your access.";
-  return [preview.author && `by ${preview.author}`, preview.description]
-    .filter(Boolean)
-    .join(" · ");
+  return publishedLinkDescription(preview);
 }
 
 /**
