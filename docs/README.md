@@ -32,6 +32,7 @@ Start here to understand a subsystem. This is not a complete inventory.
 | Pages: product, editor, Projects, comments, and agent tools | [Pages guide](../apps/pages/README.md), [direction](../apps/pages/DIRECTION.md), [behavior reference](../apps/pages/REFERENCE.md), [contributor instructions](../apps/pages/AGENTS.md), [deployment](../apps/pages/DEPLOYMENT.md) |
 | Pages: indexed search over body text (research) | [`memos/pages-indexed-search.md`](memos/pages-indexed-search.md) |
 | Pages: comment notifications and the comment inbox (design) | [`memos/pages-comment-notifications.md`](memos/pages-comment-notifications.md) |
+| Pages: render links for agents and server-side renders (proposed) | [`adr/pages-render-links.md`](adr/pages-render-links.md) |
 | Sift: data exploration and table rendering | [Package guide](../packages/sift/README.md) |
 | Sift out-of-core tables, worker data side, pushdown queries (proposal) | [`memos/sift-out-of-core-exploration.md`](memos/sift-out-of-core-exploration.md), [`memos/arrow-bounded-head-and-progressive-fetch.md`](memos/arrow-bounded-head-and-progressive-fetch.md) |
 | Authenticated Automerge applications (research) | [`memos/authenticated-automerge-app-substrate/README.md`](memos/authenticated-automerge-app-substrate/README.md), [`memos/extensible-automerge-document-contracts.md`](memos/extensible-automerge-document-contracts.md) |
