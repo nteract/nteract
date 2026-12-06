@@ -99,6 +99,11 @@ try {
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
   await open();
   await page.getByRole("group", { name: "Page visuals" }).getByRole("button").first().click();
+  const fitChoice = page.getByRole("radio", { name: "Fit whole image" });
+  await expect(fitChoice).toBeChecked();
+  await page.getByRole("radio", { name: "Title below", exact: true }).check();
+  await capture("chart-with-caption");
+  await fitChoice.check();
   const selected = await capture("selected");
   await page.getByRole("button", { name: "Publish preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
@@ -117,7 +122,7 @@ try {
         await image.decode();
         const canvas = document.createElement("canvas");
         canvas.width = 1200;
-        canvas.height = 438;
+        canvas.height = 630;
         canvas.getContext("2d").drawImage(image, 0, 0);
         return canvas.toDataURL();
       };
@@ -127,8 +132,12 @@ try {
   );
   assert.equal(sameVisual, true, "reopened text edits keep the exact chart pixels");
   await page.screenshot({ path: output + "reopened.png" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: output + "reopened-dark.png" });
   await expect(page.getByRole("button", { name: "Remove cover", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: output + "reopened-narrow-dark.png" });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.screenshot({ path: output + "reopened-narrow.png" });
   await page.getByRole("button", { name: "Update public preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
@@ -204,7 +213,7 @@ try {
       },
       { id, asset: tallSettings.snapshot.cover.asset_id },
     );
-    assert.ok(dimensions.width <= 1152 && dimensions.height <= 390);
+    assert.ok(dimensions.width <= 1152 && dimensions.height <= 582);
     assert.ok(dimensions.bytes < 5 * 1024 * 1024);
   }
   // An uploaded cover fills the whole card. Its corners are a known colour; a

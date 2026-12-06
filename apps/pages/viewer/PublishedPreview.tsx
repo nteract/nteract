@@ -14,7 +14,6 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { PRODUCT_NAME } from "../shared/product.ts";
 import { request } from "./request.ts";
 import { uploadPageImage, validateImageFile } from "./image-upload.ts";
 import { previewEditorTransition } from "./published-preview-state.ts";
@@ -47,6 +46,7 @@ export type PublishedPreviewProps = {
 };
 
 const COVER_LAYOUTS: readonly [PreviewLayout, string][] = [
+  ["fit", "Fit whole image"],
   ["fill", "Fill the card"],
   ["caption", "Title below"],
 ];
@@ -218,7 +218,6 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
                 />
               ) : (
                 <div className="preview-card-draft">
-                  <span className="preview-card-brand">{PRODUCT_NAME}</span>
                   {state.draft.visual !== "text" && (
                     <Image size={32} strokeWidth={1.25} aria-hidden="true" />
                   )}
@@ -345,7 +344,7 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
                   </button>
                 )}
               </div>
-              {state.draft.visual === "upload" && (
+              {state.draft.visual !== "text" && (
                 <fieldset className="preview-layout" disabled={!editable}>
                   <legend className="sr-only">Cover layout</legend>
                   {COVER_LAYOUTS.map(([layout, label]) => (

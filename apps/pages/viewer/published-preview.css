@@ -123,12 +123,6 @@
   color: #172a2b;
   background: radial-gradient(ellipse at 100% 0%, #dceae3, transparent 65%), #f7f8f5;
 }
-.preview-card-brand {
-  margin-bottom: auto;
-  font-size: 11px;
-  font-weight: 650;
-  color: #37665c;
-}
 .preview-card-draft strong {
   font-size: clamp(20px, 3vw, 28px);
   font-weight: 600;

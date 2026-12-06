@@ -1,5 +1,4 @@
 import { imageAssetUrl, IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
-import { PRODUCT_NAME } from "../shared/product.ts";
 import { chartSnapshot } from "./chart-snapshots.ts";
 
 export type PreviewVisualChoice = { id: string; node: Element; label: string };
@@ -82,13 +81,17 @@ export function previewTextLines(
 }
 
 /**
- * Fit the entire visual above the caption, preserving axes and edge labels.
+ * Fit the entire visual inside the available height, preserving axes and edge labels.
  */
-export function previewCoverRect(width: number, height: number): PreviewRect {
-  const scale = Math.min(1152 / width, 390 / height);
+export function previewCoverRect(
+  width: number,
+  height: number,
+  availableHeight = 390,
+): PreviewRect {
+  const scale = Math.min(1152 / width, availableHeight / height);
   return {
     x: (1200 - width * scale) / 2,
-    y: 24 + (390 - height * scale) / 2,
+    y: 24 + (availableHeight - height * scale) / 2,
     width: width * scale,
     height: height * scale,
   };
@@ -115,7 +118,7 @@ export function previewSourceSize(
   width: number,
   height: number,
 ): { width: number; height: number } {
-  const scale = Math.min(1, 1152 / width, 390 / height);
+  const scale = Math.min(1, 1152 / width, 582 / height);
   return {
     width: Math.max(1, Math.floor(width * scale)),
     height: Math.max(1, Math.floor(height * scale)),
@@ -127,7 +130,7 @@ export function previewSourceSize(
  * for thin visuals; the retained raster is bounded separately afterward.
  */
 export function previewCaptureScale(width: number, height: number): number {
-  return Math.max(1.1 / width, 1.1 / height, Math.min(2, 1152 / width, 390 / height));
+  return Math.max(1.1 / width, 1.1 / height, Math.min(2, 1152 / width, 582 / height));
 }
 
 const pngBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
@@ -165,9 +168,7 @@ export async function renderPublishedPreview(
   context.fillStyle = draft.visual === "text" ? background : "#f7f8f5";
   context.fillRect(0, 0, 1200, 630);
   const textOnly = draft.visual === "text";
-  // Only a cover may fill the card: an upload, or a visual stored as the
-  // cover by an earlier publication. A visual read from the Page keeps its caption.
-  const fill = draft.visual === "upload" && draft.layout === "fill";
+  const layout = textOnly ? "caption" : (draft.layout ?? "caption");
 
   let sourceFile: File | undefined;
   if (!textOnly) {
@@ -246,18 +247,17 @@ export async function renderPublishedPreview(
     }
     try {
       signal.throwIfAborted();
-      const { x, y, width, height } = (fill ? previewFillRect : previewCoverRect)(
-        visual.width,
-        visual.height,
-      );
+      const { x, y, width, height } =
+        layout === "fill"
+          ? previewFillRect(visual.width, visual.height)
+          : previewCoverRect(visual.width, visual.height, layout === "fit" ? 582 : 390);
       context.drawImage(visual, x, y, width, height);
     } finally {
       if ("close" in visual) visual.close();
     }
   }
-  // A filled card is the author's finished design. The title and description
-  // still reach the page metadata and image alt text.
-  if (fill) return finish(canvas, signal, sourceFile);
+  // Visual-only layouts leave the title and byline to the receiving app.
+  if (layout !== "caption") return finish(canvas, signal, sourceFile);
   // A separate caption keeps text readable without tinting or covering data.
   if (!textOnly) {
     context.fillStyle = "#ffffff";
@@ -286,9 +286,6 @@ export async function renderPublishedPreview(
     const lines = previewTextLines(context, draft.description, 920, textOnly ? 3 : 1);
     lines.forEach((line, i) => context.fillText(line, 64, descriptionY + i * 40));
   }
-  context.fillStyle = "#37665c";
-  context.font = "500 22px system-ui, sans-serif";
-  context.fillText(PRODUCT_NAME, textOnly ? 64 : 1060, textOnly ? 62 : 600);
   return finish(canvas, signal, sourceFile);
 }
 

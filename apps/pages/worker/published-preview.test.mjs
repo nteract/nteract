@@ -144,7 +144,7 @@ test("snapshot updates are fenced; replay is safe; unpublishing revokes old imag
 });
 
 test("approved authors reach every preview with validated dimensions, and are fenced on retry", async (t) => {
-  const { id, send, manage, command } = await fixture(t);
+  const { w, id, send, manage, command } = await fixture(t);
   for (const author of [null, 42, "x".repeat(121)])
     assert.equal((await manage({ ...command(), author })).status, 400);
   const publish = { ...command(), author: "  Kyle Kelley  ", description: "" };
@@ -155,6 +155,10 @@ test("approved authors reach every preview with validated dimensions, and are fe
   assert.equal((await manage({ ...publish, author: "Someone else" })).status, 409);
   assert.equal((await (await manage()).json()).snapshot.author, "Kyle Kelley");
   const html = await (await send(`/p/${id}`)).text();
+  assert.doesNotMatch(html, /og:site_name/);
+  w.env.PAGES_BRAND_NAME = "Field & Lab";
+  const branded = await (await send(`/p/${id}`)).text();
+  assert.match(branded, /property="og:site_name" content="Field &amp; Lab"/);
   assert.match(html, /<title>Approved title · Pages<\/title>/);
   assert.match(html, /name="description" content="by Kyle Kelley"/);
   assert.match(html, /property="og:description" content="by Kyle Kelley"/);
@@ -180,7 +184,7 @@ test("older published previews need no author or assumed image dimensions", () =
     revision: 1,
   });
   assert.match(html, /og:description" content="Summary"/);
-  assert.doesNotMatch(html, /undefined|og:image:width|og:image:height|by /);
+  assert.doesNotMatch(html, /undefined|og:site_name|og:image:width|og:image:height|by /);
 });
 
 test("unknown, cross-Page, and non-image assets never publish; escaping prevents OG injection", async (t) => {
