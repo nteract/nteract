@@ -65,7 +65,7 @@ function clock() {
 }
 
 /** One embed of `viewId`, with its own viewport watcher. */
-function embed({ viewId = "sales", views, sources = {}, scheduler, chunk }) {
+function embed({ viewId = "sales", views, sources = {}, scheduler, chunk, ...options }) {
   let near = null;
   const frame = frameStub();
   const lifecycle = viewLifecycle({
@@ -81,11 +81,12 @@ function embed({ viewId = "sales", views, sources = {}, scheduler, chunk }) {
       return () => {};
     },
     load: chunk.load,
+    ...options,
   });
   return { lifecycle, frame, near: (value) => near?.(value) };
 }
 
-function fixture({ views = true, sources = {} } = {}) {
+function fixture({ views = true, sources = {}, ...options } = {}) {
   const { scheduler, advance } = clock();
   const holds = [];
   const chunk = chunkStub();
@@ -97,7 +98,7 @@ function fixture({ views = true, sources = {} } = {}) {
       return held;
     },
   };
-  const one = embed({ views: viewStub, sources, scheduler, chunk });
+  const one = embed({ views: viewStub, sources, scheduler, chunk, ...options });
   return {
     ...one,
     holds,
@@ -189,6 +190,28 @@ test("an offscreen embed holds nothing; near the viewport it holds its view whil
   f.advance(PARK);
   assert.equal(f.mounts[0].destroyed, true, "the park timer unmounts it");
   assert.equal(f.holds[0].released, true, "and lets the view go");
+});
+
+test("an embed hands its chunk the card mode and the frame rasterizer it was given", async () => {
+  const snapshotRasterizer = async () => "export default () => null;";
+  for (const [options, expected] of [
+    [{}, { card: false, snapshotRasterizer: undefined }],
+    [{ card: true }, { card: true, snapshotRasterizer: undefined }],
+    [
+      { card: true, snapshotRasterizer },
+      { card: true, snapshotRasterizer },
+    ],
+  ]) {
+    const f = fixture(options);
+    f.lifecycle.connect();
+    f.near(true);
+    f.advance(DELAY);
+    await flush();
+    const { card, snapshotRasterizer: passed } = f.mounts[0].attrs;
+    assert.deepEqual({ card, snapshotRasterizer: passed }, expected);
+    f.lifecycle.disconnect();
+    f.advance(PARK);
+  }
 });
 
 test("a moved embed reconnects within the park and keeps its chart and its view", async () => {

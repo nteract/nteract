@@ -4,6 +4,9 @@ import { isExecutableView } from "../shared/anywidget-view.ts";
 
 export type ViewProjection = import("./view-store.ts").ViewProjection;
 export type ViewRendererKind = "placeholder" | "anywidget" | "chart";
+/** Resolves with the frame rasterizer's text (scripts/build-output.mjs
+ * FRAME_RASTERIZER), which a card's snapshot request carries. */
+export type SnapshotRasterizer = () => Promise<string>;
 export type ViewOutputOptions = {
   view$: Observable<ViewProjection>;
   sources: import("./page-source-store.ts").PageSourceStore;
@@ -11,6 +14,7 @@ export type ViewOutputOptions = {
   pageId?: string;
   comments?: import("./embed-discussion.ts").EmbedComments | null;
   card?: boolean;
+  snapshotRasterizer?: SnapshotRasterizer;
   [key: string]: unknown;
 };
 
@@ -48,8 +52,10 @@ export function mount(container: HTMLElement, options: ViewOutputOptions): { des
               };
             }
             // A grid card is a raster image. Its renderer cannot read an
-            // opaque widget frame. Draw its caption without mounting code.
-            if (kind === "anywidget" && options.card) {
+            // opaque widget frame. Unless the caller supplies the frame
+            // rasterizer for a snapshot of the frame (anywidget-view.ts
+            // `card`), draw its caption without mounting code.
+            if (kind === "anywidget" && options.card && !options.snapshotRasterizer) {
               const caption = container.ownerDocument.createElement("p");
               caption.dataset.widgetCaption = "";
               container.append(caption);

@@ -9,7 +9,7 @@ import { CHART_MAX_CELLS, CHART_MAX_ROWS, checkChartSpec } from "../shared/chart
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { liveViewMaximize } from "./live-view-maximize.ts";
-import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
+import { pngDataUrl, registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 
@@ -78,14 +78,6 @@ function resolveLibraryOrigin(doc: Document): string {
 
 const pageTheme = (doc: Document): "dark" | "light" =>
   doc.documentElement?.classList?.contains("dark") ? "dark" : "light";
-
-function pngDataUrl(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk)
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  return `data:image/png;base64,${btoa(binary)}`;
-}
 
 const isColumnSet = (value: unknown): value is ColumnSet => {
   if (value === null || typeof value !== "object") return false;
