@@ -446,9 +446,15 @@ export function findUniqueVisibleRange(
       );
     return matchRange(id, effective, matches[occurrence - 1]);
   }
-  if (matches.length !== 1)
+  if (matches.length === 0)
     throw refused(
-      matches.length ? "match_many" : "match_zero",
+      "match_zero",
+      `${op} found 0 matches. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs) within a single paragraph or cell; read the node again if the text changed.`,
+      "match_text",
+    );
+  if (matches.length > 1)
+    throw refused(
+      "match_many",
       `${op} found ${matches.length} matches; exactly one is required. Use occurrence, context_before/context_after or a longer match_text.`,
       "match_text",
     );
@@ -486,7 +492,7 @@ export function findAllVisibleRanges(
   if (!ranges.length)
     throw refused(
       "match_zero",
-      `${effective.op} found 0 matches; at least one is required`,
+      `${effective.op} found 0 matches; at least one is required. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs).`,
       "match_text",
     );
   return ranges;

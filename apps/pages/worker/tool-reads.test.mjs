@@ -587,6 +587,39 @@ test("a sources read over its budget names source reads, not the outline", async
   }
 });
 
+test("a views read over its budget names views and suggests view_id", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const byId = new Map(
+    Array.from({ length: 30 }, (_, i) => [
+      `v${i}`,
+      {
+        title: "v".repeat(200),
+        media_type: ANYWIDGET_MEDIA_TYPE,
+        revision: "1",
+        data: {},
+        spec: "{}",
+        producer: {
+          kind: "edit_page",
+          at: "2026-11-15T00:00:00.000Z",
+          by: { displayName: "Test" },
+        },
+      },
+    ]),
+  );
+  const views = { ids: () => [...byId.keys()], doc: (id) => byId.get(id) };
+  const { status, body } = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, views: true, max_bytes: 4096 },
+    { revisions, views },
+  );
+  assert.equal(status, 413);
+  assert.equal(body.code, "read_budget_exceeded");
+  assert.match(body.error, /^Views exceed max_bytes \(4096\)\. Raise it, up to 262144, or/);
+  assert.match(body.error, /read one view with view_id/);
+  assert.doesNotMatch(body.error, /^Sources exceed/);
+});
+
 test("a CSV source reads back with its media type and no column summary", async (t) => {
   const { doc, revisions } = fixture(t);
   const assetId = "c".repeat(64);

@@ -216,6 +216,12 @@ test("react is accepted on a host with no catalog configuration, and the save pi
   assert.deepEqual(viewsRead.body.libraries, expectedLibraries);
   const viewRead = await h.tool("read_page", { view_id: "chart" });
   assert.deepEqual(viewRead.body.libraries, expectedLibraries);
+  const viewsFalseRead = await h.tool("read_page", { views: false, include_content: false });
+  assert.equal(viewsFalseRead.status, 200);
+  assert.equal(viewsFalseRead.body.libraries, undefined);
+  const missingViewRead = await h.tool("read_page", { view_id: "no-such-view" });
+  assert.equal(missingViewRead.status, 404);
+  assert.equal(missingViewRead.body.libraries, undefined);
   // A subpath the catalog doesn't list is still refused.
   h.code.set(ENTRY, `import { renderToString } from "react-dom/server";\n${render}`);
   const subpath = await h.edit([moduleView({ view_revision: "1" })]);
