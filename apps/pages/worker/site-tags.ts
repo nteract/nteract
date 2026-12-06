@@ -102,7 +102,9 @@ function warnOnce(event: string, fields: Record<string, unknown>) {
 }
 
 /**
- * The card `env` selects, as `{ version, key }`. `PAGES_SOCIAL_CARD` names
+ * The default social image and its deployment copy. PAGES_SHARE_DESCRIPTION
+ * and PAGES_SOCIAL_CARD_ALT independently supply optional text for link tags.
+ * `PAGES_SOCIAL_CARD` names
  * the deployment's own card by its PAGES_ASSETS key (BRAND_CARD_KEY), and the
  * key's digits are its version. Unset or empty selects the committed card,
  * and so does any value that doesn't match, which is logged once.
