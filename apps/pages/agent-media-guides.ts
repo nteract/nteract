@@ -201,7 +201,7 @@ ${list(core)}
 
 ## Map boundaries
 
-Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the identity filter below draws shared interior boundaries once. If the source already contains GeoJSON, pass it directly to Plot.geo or D3.
+Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. If the source already contains GeoJSON, pass it directly to Plot.geo or D3.
 
 \`\`\`js
 import { feature, mesh } from "topojson-client";
