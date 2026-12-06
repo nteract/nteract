@@ -1,6 +1,6 @@
 {
   "machine": "index-cooldown",
-  "description": "Whether an account's first pages may try D1 (worker/account-index-machine.mjs indexCooldownMachine). A walk that began on D1 and that D1 couldn't serve restarts; the refusal starts a cooldown so the restart reads the Catalog, and each walk restarts at most once per cooldown.",
+  "description": "Whether an account's first pages may try D1 (worker/account-index-machine.ts indexCooldownMachine). A walk that began on D1 and that D1 couldn't serve restarts; the refusal starts a cooldown so the restart reads the Catalog, and each walk restarts at most once per cooldown.",
   "states": [
     "open",
     "cooling"

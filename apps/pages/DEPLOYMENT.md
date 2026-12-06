@@ -1,36 +1,23 @@
 # Pages deployment
 
-The deployment helpers know four isolated celld targets: **Page10**
-(`page10.runtimed.run`), **Pages2** (`page2.runtimed.run`, on its
-own host, lab2), **Page11** (`page11.runtimed.run`, also on lab2), and
-**Page12** (`page12.runtimed.run`, also on lab2).
-[profiles.mjs](scripts/deployment/profiles.mjs) lists the profiles, and the
-deployment helpers reject any other target name.
+This guide covers a Pages deployment made from the
+[release package](#deployment-neutral-release-package), and the local celld
+that development and the browser E2E harness run. A deployment made from the
+release package belongs to its operator: it can hold documents people use, so
+nothing here is permission to reset it.
 
-A build of `main` reads `pages.page` format 3 and `pages.comments` format 2,
-and only Page10 and Page12 take it ([Document formats](#document-formats)). Pages2 and Page11 hold format 1
-documents. They take a build of the maintenance branch cut from the
-`pages-format-1` tag.
+A build of `main` reads `pages.page` format 3 and `pages.comments` format 2
+([Document formats](#document-formats)). A release that would break existing
+clients goes to a fresh deployment instead of carrying compatibility code.
+Deployment never copies data between deployments.
 
-A release that would break existing clients goes to a fresh target instead of
-carrying compatibility code. Deployment never copies data between targets.
-
-| Target | Rule ([DIRECTION.md](DIRECTION.md#rules-for-the-work)) |
-| --- | --- |
-| page10, pages2, page11, page12 | Demos. Reset freely; confirm the target a command addresses first |
-
-These are the targets the helpers deploy. A deployment an operator makes from
-the [release package](#deployment-neutral-release-package) is not one of them
-and is not a demo: it can hold documents people use, so nothing here is
-permission to reset it.
-
-Before any install, confirm application state, auth/catalog storage,
-deployment pointers, and routes are isolated. Project transfer alone is not a
+Before a deployment's first install, confirm its application state, auth and
+catalog storage, and routes are its own. Project transfer alone is not a
 complete archive of loose Pages, comments, sharing, or history.
 
 ## Where state lives
 
-A target stores state in two systems, and they do not play the same role.
+A deployment stores state in two systems, and they do not play the same role.
 Durable Objects and D1 are both durable. Being in D1 does not make a table an
 index, and being a Durable Object does not make it the only copy of a fact.
 Every table or key has one **normative** home: the place whose content is the
@@ -40,14 +27,14 @@ state, find out which kind it is.
 
 | Kind | Where | What | If lost or wrong |
 | --- | --- | --- | --- |
-| Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Restore point only ([Restore points](#restore-points)) |
+| Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Backup only |
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
-| Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
+| Normative, in D1 only | `page_tags` | Every Page's tags | Backup only. Nothing can rebuild it |
 | Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the search label the index was last brought current under. Written while search is on, the default; nothing writes them with `PAGES_SEARCH_INDEX=false` | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
-| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
+| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Backup only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Projection, in a Catalog object's SQLite | `comment_inbox_threads` | Each account's comment inbox rows, one per thread, built from each Page's comments document. Written while the inbox is on, the default | Rebuild: a Page host pushes its rows again on its next comment change. Arrival order follows the rebuild |
-| Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written while the inbox is on, the default | Restore point only. Read marks have no other copy, and an inbox refuses a lower revision |
-| Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
+| Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written while the inbox is on, the default | Backup only. Read marks have no other copy, and an inbox refuses a lower revision |
+| Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Backup. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
 in sync with it as a projection; D1 chooses listing candidates and never grants
@@ -82,8 +69,8 @@ supplies candidates (Pages the caller can see) and `page_tags` decides whether
 a candidate matches. See [Page tags](REFERENCE.md#page-tags).
 
 The search index is the first SQL in a Durable Object. Search is on by
-default ([Body-text search](REFERENCE.md#body-text-search)). No profile sets
-`PAGES_SEARCH_INDEX`, so every profile runs it under the label `1`.
+default ([Body-text search](REFERENCE.md#body-text-search)). Unset,
+`PAGES_SEARCH_INDEX` runs it under the label `1`.
 
 | `PAGES_SEARCH_INDEX` | Search |
 | --- | --- |
@@ -144,8 +131,7 @@ default ([Body-text search](REFERENCE.md#body-text-search)). No profile sets
   nothing. A shared Page shows no text unless its host opens its documents.
 
 The comment inbox push is on by default
-([Comment inbox push](REFERENCE.md#comment-inbox-push)). No profile sets
-`PAGES_COMMENT_INBOX`.
+([Comment inbox push](REFERENCE.md#comment-inbox-push)).
 
 | `PAGES_COMMENT_INBOX` | Comment inbox push |
 | --- | --- |
@@ -174,9 +160,11 @@ The comment inbox push is on by default
 The source includes a single-workspace app endpoint at `/api/slack/events`.
 It is disabled (404) unless the host supplies all of
 `PAGES_SLACK_SIGNING_SECRET`, `PAGES_SLACK_BOT_TOKEN`, and
-`PAGES_SLACK_TEAM_ID`. Keep the signing secret and bot token in the host's
-secret configuration, not source or generated artifacts. The public origin
-must be set to the deployment's HTTPS URL.
+`PAGES_SLACK_TEAM_ID`. A deployment that binds `STS` reads the signing secret
+and bot token from the bundle ([Runtime secrets from
+STS](#runtime-secrets-from-sts)); any other deployment keeps them in the
+host's secret configuration, not source or generated artifacts. The public
+origin must be set to the deployment's HTTPS URL.
 
 The operator owns the Slack app. Create it from this manifest
 (api.slack.com/apps, Create New App, From a manifest), with the deployment's
@@ -233,383 +221,134 @@ qualification above. The flexpane currently shows the public snapshot, not
 private document content. No Slack installation or credentials are provisioned
 by building Pages.
 
-The tunnel routes include the preview JSON/image, owner-management and Slack
-event endpoints on profiles with link previews enabled. Deploy the route update
-with the Worker; local tests alone do not exercise the public ingress.
-
 References: [Work Objects](https://docs.slack.dev/messaging/work-objects-implementation/)
 and [request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/).
 
-## Promote a target from the CI artifact
+## Release files and the library catalog
 
-**When this applies:** The gate's `pages-release` artifact is built from `main`,
-which reads `pages.page` format 3, so `install` refuses it on a target that
-holds format 1 (see [Document formats](#document-formats)). Use this artifact
-path only for targets that accept `main`'s document format, or as a reference
-for how `deploy.mjs prepare --from-artifact` works.
+`build-receipt.json` maps each content-hashed viewer chunk
+(`/chunks/<hash>.js`) to the sha256 of its bytes in `viewer_chunks`. Staging
+([stage-artifacts.mjs](scripts/stage-artifacts.mjs)) copies exactly those
+chunks, checks each one's bytes against its digest first, and refuses a changed
+chunk or a `public/chunks` directory that holds any other file.
 
-Every green push to `main` uploads a `pages-release` artifact. Page10 deploys
-from it, and its `build_id` matches a local build of the same commit. Pick the
-gate run that Page10 qualified, confirm browser E2E passed for its SHA, and run
-from `apps/pages` with `gh` signed in:
+The shell's own files are hashed the same way: `app-<hash>.js`,
+`app-<hash>.css`, `theme-<hash>.js`, `mermaid-<hash>.js`,
+`automerge-<hash>.wasm`, `sift-<hash>.wasm` and `sift-csv-<hash>.wasm`.
+`viewer_assets` in the receipt maps each to its sha256, and the name's hash
+must be the first 40 bits of that digest. Staging copies exactly those seven
+files, checks their bytes first, and refuses any other file of that shape in
+`public`.
 
-```sh
-git fetch origin main
-node scripts/deploy.mjs --target page10 plan
-node scripts/deploy.mjs --target page10 prepare --from-artifact GATE_RUN_ID --worktree
-node scripts/deploy.mjs --target page10 upload LOCAL_STAGE
-node scripts/deploy.mjs --target page10 install REMOTE_STAGE --apply
-node scripts/deploy.mjs --target page10 publish REMOTE_STAGE --apply
-```
+Every build carries the view library catalog under `public/catalog/<revision>/`:
+one ES module per library and its split chunks, Sift's WASM, and
+`manifest.json`, where `<revision>` is the sha256 of `manifest.json`.
 
-Pass `--attempt N` to select a rerun attempt (defaults to the run's latest).
+- **Staging verification.** `library_catalog` in `build-receipt.json` names the
+  revision and maps each file to its sha256. Staging copies only those files
+  and refuses a manifest whose sha256 disagrees with the revision, mismatched
+  file digests, or extra files/revisions under `public/catalog`.
+- **Runtime serving.** The Pages Worker serves these files directly with CORS
+  and immutable caching (so `_headers` omits them). The build embeds the revision in
+  both the Worker and viewer bundle regardless of `PAGES_OUTPUT_FRAME_URL`. A
+  view saved against an unserved catalog revision falls back to the current
+  revision without needing re-save.
 
-**Provenance and archive checks.** GitHub provenance is the trust root for the
-bytes. Before writing anything, `prepare --from-artifact` queries
-`gh api --hostname github.com` and enforces:
+The Worker also archives each used revision in the asset bucket (`PAGES_ASSETS`)
+under `catalog/<revision>/<file>` so views pinned to an older revision keep
+their exact libraries ([worker/library-archive.ts](worker/library-archive.ts)):
 
-- The run is `.github/workflows/authenticated-automerge-spike.yml` in
-  `nteract/nteract` (repository and owner checked by id), triggered by a `push`
-  to `main`, and green at that attempt. Its head SHA is the release's source.
-- The run holds exactly one `pages-release` artifact: unexpired, at most
-  64 MiB, and created while that attempt's `Pages release bundle` job succeeded.
-- Artifact metadata is re-read right before download and must keep the same id,
-  digest, and size. The ZIP downloads to a temp file whose sha256 must match
-  that digest before parsing.
-- Extraction refuses symlinks, absolute paths, `..` or `.git` segments, more
-  than 64 entries, or more than 128 MiB. The file set must be exactly the
-  receipt's `files` plus `build-receipt.json`, every file must match its
-  sha256, and the receipt must name the run's SHA and a clean tree.
+- **Lazy, atomic copy.** No deploy step is needed. The first request for a
+  build's own `manifest.json` copies the revision from build assets into
+  `PAGES_ASSETS` after sending the response, uploading non-manifest files with
+  bounded concurrency (6), verifying each file's sha256 against the manifest
+  and the manifest's against the revision, and writing `manifest.json` last. An
+  interrupted copy leaves no manifest, so readers see the revision as absent;
+  a retry lists keys already under `catalog/<revision>/` and copies only the
+  missing files before writing `manifest.json`.
+- **Retry and deadline.** Each isolate checks the bucket once per revision.
+  After a failed check or copy it backs off from 1 minute (doubling up to 1
+  hour) and logs `library_catalog.archive_failed` with the revision and reason.
+  Work still running after 2 minutes fails with reason `deadline` so dropped
+  runtime tasks never wedge the revision.
+- **Subrequests and fallback.** Archiving makes one bucket `head`, one bucket
+  `list` per 1,000 keys under the revision prefix, reads each unarchived
+  catalog file from assets once, and puts it once. Size the Worker subrequest
+  limit for the number of files in the revision. A host without the bucket
+  binding serves its build's catalog alone.
 
-These checks mirror the lab1 controller's provenance and archive checks. Change
-both together. The controller also enforces allowlisted GitHub actors; here,
-the operator picking the run replaces that check.
+The build reports the byte size and file count of each revision.
+Nothing deletes archived revisions; the retention rule is undecided. Page
+deletion removes only `pages/<pageId>/` keys and never touches `catalog/`.
 
-**Checkout and worktree handling.** `prepare` always runs against a checkout at
-the run's SHA so its source-fingerprint check binds the receipt to that exact
-commit:
+The receipt's `files` maps every file the release carries, except
+`build-receipt.json` itself, to its sha256: `index.js`, both WASM modules,
+`wrangler.json`, `public/index.html`, `public/connect.js`, `public/_headers`,
+the hashed chunks and shell assets above, and the library catalog's files. Staging refuses a receipt whose
+`files` lists anything else or leaves one out, and a file whose bytes changed
+since the build. The gate workflow's `release` job builds the
+[release package](#deployment-neutral-release-package) from a clean checkout,
+which stages this way, and checks the archive as the release workflow does
+before it publishes. The job uploads nothing.
 
-- **Without `--worktree`:** runs in the current checkout, which must be clean,
-  at the run's SHA, and have no `dist`. A failure after extraction deletes the
-  `dist` it wrote.
-- **With `--worktree`:** creates a detached worktree at
-  `.context/pages-promote/<sha>` and runs that worktree's own
-  `scripts/deploy.mjs prepare --from-artifact GATE_RUN_ID --attempt N`, which
-  re-verifies the run and artifact and performs the download, extraction, and
-  staging. Because the worktree has no `node_modules`, `NODE_PATH` lends it
-  this checkout's TypeScript (used only to follow imports for fingerprinting).
-  On failure, the worktree is removed.
-- **Commit requirements:** the gate SHA must already support `--from-artifact`
-  (an older `deploy.mjs` refuses the flags) and must keep Pages at the same
-  directory path as this checkout. To promote a SHA from before a directory
-  move, run from a checkout that predates the move.
+## HTTPS and HSTS
 
-**Stage manifest and retention.** The stage manifest records `release_artifact`
-(repository, run, attempt, artifact id, digest, size, creation and expiry
-times, `build_id`, receipt sha256, and `code_sha`, the commit whose scripts
-staged it). `prepare` refuses a `release_artifact` whose `head_sha` or
-`code_sha` does not match its `HEAD`.
+Every public deployment is HTTPS-only. Behind a proxy that ends TLS, the
+Worker can see `http:` in a request URL, so it reads the visitor's scheme from
+`CF-Visitor`, which the Cloudflare edge adds to each proxied request
+([transport-security.ts](worker/transport-security.ts)):
 
-The stage lands at the printed `prepared` path (`.context/pages-deploy/<sha>`
-inside the checkout that ran `prepare`, which is inside the worktree when using
-`--worktree`). Remove the worktree with `git worktree remove` after publishing.
-
-Promoting from the CI artifact removes two constraints: production needs no
-local laptop build, and promotion is no longer racing the next Page10 deploy
-before it prunes lab1's build directory. Artifacts expire after 30 days, so
-promote within that window or rebuild locally.
-
-## pages2 on lab2
-
-The `pages2` profile is a fresh, empty target on its own host:
-
-| Field | Value |
+| `CF-Visitor` scheme | Answer |
 | --- | --- |
-| Host | `lab2` (m7i.large, 8 GB) |
-| Hostname | `page2.runtimed.run` |
-| Service and user | `nteract-pages2` |
-| Prefix | `standalone/pages2` in the lab fleet bucket |
-| Listeners | `127.0.0.1:9482`, internal `127.0.0.1:19482` |
-| Firewall | table `nteract_pages2`, mark `0x00080000` |
-| Tunnel connectors | `cloudflared-pages2-a.service` (metrics `127.0.0.1:29482`) and `cloudflared-pages2-b.service` (`127.0.0.1:29492`), tunnel `nteract-pages2` |
-| Frozen neighbors | none |
+| `http` | `308` to `https:` on the `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` host (the request's host when unset), path and query kept, before any routing. This covers every method and path, `/health`, `/api/*` and `/mcp` included. A WebSocket upgrade gets the same `308` and no socket. |
+| `https` | Served, with `Strict-Transport-Security: max-age=31536000` |
+| absent or malformed | Served as-is, without HSTS |
 
-It carries every Pages flag, memory limit, Page quota default and D1 binding.
-Every Page it creates uses plain Automerge sync, and `RECORD_STORAGE_HISTORY`
-lists `automerge` for it. Its ports, table, mark and tunnel names differ from
-every lab1 profile; `deployment.test.mjs` checks that across all profiles.
+No route is exempt. A request without Cloudflare headers, such as one to
+`pnpm run dev` on localhost or to a local celld listener, is served as-is, and
+outside probes use `https://`. `X-Forwarded-Proto` is not read: the gateway
+treats it as untrusted client input.
 
-The D1 binding is Pages' `AUTH_D1` (`pages-next-auth`). Nothing needs creating
-by hand: celld keeps the database under `standalone/pages2` and creates it
-empty on first use, so pages2 has its own sessions, OAuth grants and quota
-rules. `quota-rules.mjs` and `d1.mjs` refuse to run until that first use has
-created the cell; one sign-in is enough.
+HSTS has no `includeSubDomains` or `preload`. Other `runtimed.run` hosts are not
+Pages', so this host does not pin them. The header is set per request, not in
+`public/_headers`, because it depends on the visitor's scheme.
 
-lab2 runs no shared cloudflared connector. The profile says so with
-`sharedTunnel: false`, and publication then checks that
-`/etc/cloudflared/config.yml` stays absent. If one appears, publication treats
-it like lab1's: a different tunnel ID, unchanged during the run.
-
-### Before the first install
-
-1. Provision the host with the sandbox's `provision-remote lab2`, and add lab2
-   to the `celld-lab` `node_hosts` so its instance role can read and write the
-   fleet bucket. Operator SSH must reach `lab2` with sudo.
-2. Install `/usr/local/bin/celld-v0.6.3` (the pinned sha256 in
-   [profiles.mjs](scripts/deployment/profiles.mjs)), `node`,
-   `/usr/local/bin/aws`, `nft`, `curl` and `/usr/bin/cloudflared` on lab2.
-3. Have a Cloudflare account token for `1cfb529b94b3d6cde3aaf49d1d6ed5e6` with
-   Tunnel edit and DNS edit on `runtimed.run`, the same token as the lab1
-   targets.
-4. Nothing on the identity provider: OIDC client
-   `1a90d36b-5b97-4ebb-a1bc-f3de7ddb70e0` accepts redirect URIs under
-   `*.runtimed.run`, which covers `https://page2.runtimed.run/oidc`.
-
-### Deploy
-
-From `apps/pages`, after review, commit, and a fresh build:
+After a deploy, check both answers through the edge:
 
 ```sh
-node scripts/deploy.mjs --target pages2 plan
-node scripts/deploy.mjs --target pages2 prepare
-node scripts/deploy.mjs --target pages2 upload LOCAL_STAGE
-node scripts/deploy.mjs --target pages2 install REMOTE_STAGE --apply
-CLOUDFLARE_API_TOKEN=... node scripts/deploy.mjs --target pages2 provision            # inspect
-CLOUDFLARE_API_TOKEN=... node scripts/deploy.mjs --target pages2 provision --apply    # first publication only
-node scripts/deploy.mjs --target pages2 publish REMOTE_STAGE --apply
+curl -sI https://<host>/health | grep -i strict-transport-security   # must print the header
+curl -sI http://<host>/health | grep -iE '^HTTP|^location'           # 308, location: https://<host>/health
 ```
 
-`install` refuses a non-empty `standalone/pages2` prefix, an occupied
-listener, table or mark, and any existing `nteract-pages2` path or user.
+If the HTTPS response has no `strict-transport-security`, the Worker did not
+see `CF-Visitor` (for example, a proxy dropped it), so plain HTTP is not being
+redirected either. With Always Use HTTPS on, the second check shows
+Cloudflare's own redirect instead.
 
-### Smoke checks
-
-```sh
-curl -fsS https://page2.runtimed.run/health                        # {"ok":true,"prototype":"pages-celld-native",...}
-curl -s -o /dev/null -w '%{http_code}\n' https://page2.runtimed.run/whoami   # 401 without a session
-```
-
-Then sign in at `https://page2.runtimed.run/` in a browser, create a Page, and
-check `/whoami` from that session returns the account.
-
-## Page10 release
-
-The allowlisted profile owns `page10.runtimed.run`, service `nteract-page10`,
-listeners `127.0.0.1:9480` / `127.0.0.1:19480`, and the `standalone/page10`
-prefix in the lab1 fleet bucket. It enables
-lossless cleanup with `CELLD_DURABILITY=bucket`, sharing,
-OAuth, the catalog index, and the hashed-asset, Project-link and index routes.
-It uses production Anaconda verification.
-
-From `apps/pages`, after review, commit, and a fresh build:
-
-```sh
-node scripts/deploy.mjs --target page10 plan
-node scripts/deploy.mjs --target page10 prepare
-node scripts/deploy.mjs --target page10 upload LOCAL_STAGE
-node scripts/deploy.mjs --target page10 install REMOTE_STAGE --apply
-node scripts/deploy.mjs --target page10 provision            # inspect
-node scripts/deploy.mjs --target page10 provision --apply    # first publication only
-node scripts/deploy.mjs --target page10 publish REMOTE_STAGE --apply
-```
-
-`provision` creates the target's tunnel and DNS record; see
-[Tunnel and DNS provisioning](#tunnel-and-dns-provisioning). A later release
-skips it, or runs it without `--apply` to confirm both are still in place.
-
-`plan` is read-only. Use the stage paths returned by the helpers. Preparation
-requires clean committed source and a matching build fingerprint. Only explicitly
-allowlisted artifacts are staged; credentials, local databases, and development
-state are excluded. Target-bound manifests and a deployment lock prevent stages
-or simultaneous operator commands from crossing service boundaries.
-
-Each target owns its `/opt`, `/etc`, and `/var/lib` directories, session secret,
-service account, firewall table/mark, and release stage. Page10's firewall mark
-is `0x00200000` and Pages' is `0x00100000`. The installer checks
-ownership and resource conflicts, preserves Durable Object bindings/migrations
-and persistent data, and touches only the selected service. Installation and
-publication require SSH and sudo on the target's host (lab1, or lab2 for pages2).
-
-Each installation copies `firewall.mjs` and `profiles.mjs` into its own
-`/opt/<service>`, and its unit's `ExecStartPre` runs that copy. A service keeps
-the copy of the release that installed it, so it restarts the same way until its
-next install.
-
-### App-only and full deploys
-
-`install` always runs `celld deploy`, which uploads the release and moves the
-fleet's deployment pointer. A running node adopts the new pointer at its next
-poll (`CELLD_DEPLOY_POLL_S`, 30 s) without restarting. Resident Durable Objects
-move to the new code within `CELLD_DEPLOY_MAX_AGE_S` (60 s). Open WebSockets
-stay up.
-
-A restart is different: celld drains, answers 503 while it hands cells off,
-and on a one-node fleet the handoff cannot succeed, so a restart is downtime.
-The installer therefore restarts only when something the process reads at
-startup changed ([activation.mjs](scripts/deployment/activation.mjs)). The
-unit counts as systemd loads it: the rendered fragment plus every drop-in in
-`DropInPaths`, by path and content.
-
-| Changed since the process started | Install does | `restart_reasons` |
-| --- | --- | --- |
-| Nothing but the release (app-only) | Adopt: no restart | |
-| `firewall.mjs` or `profiles.mjs` only | Adopt, and apply the firewall in place | |
-| Rendered unit fragment | Stage, verify, rename, `daemon-reload`, restart | `unit` |
-| A drop-in under `<unit>.d/` added, edited or removed | `daemon-reload` if pending, restart | `unit` |
-| `NeedDaemonReload=yes` before install (anything on disk not loaded) | `daemon-reload`, restart | `reload` |
-| celld executable (SHA-256) | Copy, restart | `celld` |
-| Configured `wrangler.json` (bindings, migrations, vars) | Restart | `config` |
-| No record and the process cannot be observed | Restart | `unknown` |
-| `install ... --apply --restart` | Restart | `requested` |
-| Service not active | Start | `inactive` |
-
-The installer renders the unit into a temporary directory under `/etc/systemd`
-with the same basename, runs `systemd-analyze verify` on it there, and only
-then renames it over `/etc/systemd/system/<service>.service`. A failed verify
-leaves the old file, the loaded definition and the fleet pointer untouched.
-It runs `daemon-reload` when the text changed or systemd reports
-`NeedDaemonReload=yes`, which also covers a unit an interrupted run renamed
-into place but never loaded. If systemd still reports `NeedDaemonReload=yes`
-after the reload, install stops before `celld deploy` and before any restart.
-All of this happens before `celld deploy`, so a unit problem never leaves the
-pointer moved.
-
-The firewall rules name the service cgroup, which lives as long as the process,
-so `ExecStartPre` does not need to run per deploy. A changed helper runs
-directly with `node /opt/<service>/firewall.mjs --target <target>`.
-
-`--restart` (`node scripts/deploy.mjs --target <target> install <stage> --apply
---restart`) restarts even when nothing changed: to roll a node by hand, or
-after changing something outside the unit that the process reads only at
-start.
-
-### Serving: local node, then the fleet
-
-After the restart or adoption, install waits twice:
-
-1. **Local node.** It polls `http://<listen>/health` every 2 s until `build`
-   equals the manifest's `build_receipt.build_id`, for up to 120 s after an
-   adoption or 240 s after a restart. This proves only the gateway of the node
-   on this host. The output reports it as `local_serving_after_ms`.
-2. **Every live node.** It lists the fleet's node leases
-   (`<prefix>/nodes/*.json`), skips expired ones, keeps the newest lease per
-   listener address (a restarted node's old lease lingers up to 10 s), and polls
-   `GET http://<addr>/state` on each lease's internal listener every 3 s until
-   every node's `deployment.version` equals the version `celld deploy`
-   reported, for up to 120 s. Nodes poll the pointer on their own schedules:
-   with two Page10 nodes, one adopted 9 s after the pointer moved and the other
-   26 s. The output reports `deployment_version`, `fleet_nodes` and
-   `fleet_serving_after_ms`. Peers must accept the probe on their internal
-   port from this host; see the second-node runbook in the sandbox
-   `celld-lab` README.
-
-After the local wait succeeds, install writes `/etc/<service>/running.json`:
-the SHA-256 of the unit (fragment plus loaded drop-ins), executable,
-configured `wrangler.json` and firewall helpers the process now runs with,
-keyed by its `MainPID` and start second. The next install compares against
-that record. A restart that fails, or never serves, leaves the old record; a
-retry restarts again as long as the same process is still running. If the
-process changed in between (a crash restart, a manual restart), the record no
-longer matches and the installer observes the new process instead.
-
-Without a record for the current process, the installer observes the
-process. Installers write their files before they restart, so it trusts a file
-only if it is older than the process start (`ExecMainStartTimestamp`): the
-fragment, each loaded drop-in, the configured `wrangler.json` from the newest
-earlier rollout, and the firewall helpers. `/proc/<pid>/exe` must hash to the
-executable. Anything else counts as `unknown` and restarts.
-
-`systemctl show --timestamp=unix` needs systemd 248 or later. lab1 and
-pages-node2 run systemd 255. On an older systemd the call fails and install
-stops before it changes anything.
-
-### When a wait times out
-
-Either timeout fails the install after `celld deploy` has moved the pointer.
-The error names both deployments and the way back:
-
-```text
-... did not serve within 120000 ms; last: <detail>. The fleet pointer names
-<new version>; the previous deployment <old version> is recorded in
-/etc/<service>/rollout-<sha>/previous-deployment.json. Roll back with:
-sudo runuser -u <service> -- /opt/<service>/celld deploy
-/opt/<service>/releases/<previous sha> --bucket s3://<bucket>/<prefix>
---region us-east-1 --json
-```
-
-The installer finds `<previous sha>` as the earlier rollout whose
-`deployment.json` names the previous version. The rollback moves the pointer
-back; nodes adopt it the same way, without a restart. A first deployment has no
-previous one, and the error says so.
-
-celld 0.6.3 bounds the drain with `CELLD_SHUTDOWN_TOTAL_MS` (40 s); the
-handoff gives up after 5/8 of it without progress (25 s). The profiles leave
-it at the default. Lowering it shortens a one-node restart by at most that
-interval, but it changes the unit (one restart to roll it in) and cuts the
-handoff budget once a fleet has a second node, where the handoff succeeds and
-the survivor would otherwise have to recover the stopped node's log. With
-app-only deploys, a restart is rare: a celld upgrade, a unit change, or a
-binding change.
-
-## Restore points
-
-The fleet bucket is versioned and keeps noncurrent versions for 14 days, so
-every object as of a moment stays recoverable without copying it. A restore
-point records the current version id of every key under the prefix without
-stopping the service:
-
-```sh
-aws s3api list-object-versions --bucket nteract-celld-lab-621741996708 \
-  --prefix standalone/<prefix>/ \
-  --query 'Versions[?IsLatest].{Key:Key,VersionId:VersionId,Size:Size}' \
-  --output json > versions.json
-aws s3 cp versions.json \
-  s3://nteract-celld-lab-621741996708/standalone/<prefix>-snapshots/<date>-<label>/versions.json
-```
-
-One restore point covers both Durable Object storage and the celld D1 database
-(`pages-next-auth`), returning both to the same moment:
-
-- Normative D1 tables such as `page_tags` revert with it; tags set after the
-  restore point are lost and cannot be rebuilt.
-- Projection tables revert to that moment too, and reconciliation repairs any
-  drift from the Durable Objects.
-- Take a restore point before any release that changes storage. App-only
-  releases do not need one: roll back by moving the fleet pointer to the
-  previous release ([When a wait times out](#when-a-wait-times-out)).
-- Restore points expire after 14 days when their noncurrent object versions
-  expire.
-
-To restore from a manifest:
-
-1. Stop the service on every node of the fleet.
-2. Copy each listed version back over its key (`aws s3api copy-object --copy-source '<bucket>/<key>?versionId=<id>'`).
-3. Delete current keys under the prefix that the manifest does not list.
-4. Move each node's `/var/lib/<service>` contents aside so no node resumes from
-   newer local state.
-5. Start the nodes.
+Cloudflare's **Always Use HTTPS** zone setting redirects at the edge before a
+request reaches the Worker. It complements the Worker redirect. It is a zone
+setting an operator changes in the Cloudflare dashboard; no helper here sets it.
 
 ## Celld binary verification and QA
 
-The runtime must match the official celld 0.6.3 Linux x86_64 executable at
-`/usr/local/bin/celld-v0.6.3`, including the SHA-256 in `CELLD_RELEASE`.
-Services run private copies; deployment does not replace the shared executable.
-The installer refuses a downgrade from a newer runtime or replacement of a
-custom build carrying the same version. Session secrets are generated on the
-host.
+Local development, the browser E2E harness and CI run the official celld 0.6.3
+Linux x86_64 executable. `CELLD_RELEASE` in
+[celld-release.mjs](scripts/celld-release.mjs) pins its version and SHA-256: the
+E2E harness refuses another version, and CI checks the executable's SHA-256
+before it runs.
 
-After publication, verify:
+After a deploy, verify:
 
 - Exact release/build hashes (`/health` reports `build` equal to the manifest's
-  `build_receipt.build_id`) and frozen-service fingerprints.
+  `build_receipt.build_id`).
 - Anonymous denial, real OIDC sign-in, MCP/API-key operations, live peers, and
   durable receipts.
 - Reconnect and restart recovery using disposable QA Pages. A process restart
   does not prove power-loss or object-store failover recovery.
 - Preservation of existing documents, sessions, ACLs, and assets.
 
-Copying a document or its assets between targets is separate from deployment;
-publishing does not migrate another environment's data.
+Copying a document or its assets between deployments is separate from
+deployment; a deploy does not migrate another environment's data.
 
 ## Reload banners and compatibility
 
@@ -624,7 +363,8 @@ record storage](#rollback-and-page-record-storage).
 
 ## D1 projection and rollback rules
 
-- **`PAGES_CATALOG_INDEX` gate.** Every profile sets `PAGES_CATALOG_INDEX=1`.
+- **`PAGES_CATALOG_INDEX` gate.** Local development and the E2E harness set
+  `PAGES_CATALOG_INDEX=1`; a Cloudflare deployment sets it in its own Wrangler file's `vars`.
   Changing this epoch label starts account reconciliation on the next listing
   (which may span several listings). Unsetting it disables the index so listings
   read Catalog entries directly, and also removes the D1 binding that tags use:
@@ -704,7 +444,7 @@ document, not a Page in the tree:
   entry (preserving title, quota slot, D1 owner row, and direct grants) marked
   `project_content: <project_id>` with no location fields; `space/<id>` records
   name it as `document_id`. This layout is location shape 2
-  (`LOCATION_SHAPE_VERSION` in `worker/location-shape.mjs`, stamped in
+  (`LOCATION_SHAPE_VERSION` in `worker/location-shape.ts`, stamped in
   `host/location/shape`).
 
 **Rollback floor.**
@@ -713,7 +453,7 @@ document, not a Page in the tree:
   Project content as a `home: true` root Page with `space/<id>.home_page_id`, or
   predate D1 schema 8). Nothing in this build reads or checks for that shape.
   The one-shot migration moved every Catalog to location shape 2 (production
-  converted 2026-11-05; page10 already converted). An older location pass
+  converted 2026-11-05). An older location pass
   mistakes shape 2 for shape 1, moves root Pages back under the content
   document, and fails D1 Space upserts against schema 8.
 - Any future rewrite of location entries must bump `LOCATION_SHAPE_VERSION`
@@ -727,49 +467,29 @@ document, not a Page in the tree:
 A Page's host record names its record storage. This build opens only
 `automerge` (plain Automerge sync) and refuses any other mode with
 "Unsupported Page record storage mode", except on a deleted Page, which serves
-nothing. Builds before a2c9d5dde don't know `automerge`, so a target that holds
-plain Automerge Pages can't run them.
+nothing. Builds before a2c9d5dde don't know `automerge`, so a deployment that
+holds plain Automerge Pages can't run them.
 
 Each build receipt lists the modes its Worker opens as `record_storage`
-(`shared/record-storage.mjs`); the release manifest carries the receipt. A
+(`shared/record-storage.ts`); the release manifest carries the receipt. A
 receipt without the list counts as opening only the Subduction modes, which
 covers every build before the list existed, including a2c9d5dde and #4770.
 
-Plain targets also require `plain_storage_formats` to include
-`doc-store-v2-host-actor-prefix`, from the same shared module. This capability
-covers DocStore v2 and host actor namespace admission. A missing list, even
-with `automerge` in `record_storage`, is refused by every entrypoint below.
-Older builds can discard incremental history or admit forged host actors.
+A deployment that holds plain Pages also needs `plain_storage_formats` to
+include `doc-store-v2-host-actor-prefix`, from the same shared module. This
+capability covers DocStore v2 and host actor namespace admission. A receipt
+without it is unsafe even with `automerge` in `record_storage`: older builds
+can discard incremental history or admit forged host actors.
 
 DocStore writes manifests only at `sync/<doc>/m2`. New readers prefer `m2`
 over legacy `m`; the legacy key is removed only after `m2` is durable. Old
 viewer bundles sharing IndexedDB see no manifest for upgraded documents and
 must resync, rather than interpreting a v2 manifest as a v1 document.
 
-A target may hold a mode when `RECORD_STORAGE_HISTORY` in
-`scripts/deployment/profiles.mjs` lists it, or a release installed on the host
-was configured with that `PAGES_RECORD_STORAGE`. Page10 and Pages list
-`automerge`.
-
-A release that lacks one of those modes is refused, naming the target, the
-release and the reason, by:
-
-- `deploy.mjs prepare` and `upload`, from the local manifest;
-- `deploy.mjs install`, which reads the staged manifest over SSH before
-  running the stage's installer. A stage brings its own `install.mjs`, and
-  one from before this check never runs it, so install an older release
-  from a current checkout;
-- `install.mjs` itself, before any write, which also reads the configured
-  `wrangler.json` of every release under `/opt/<service>/releases`;
-- the timeout message, which doesn't name a `celld deploy` rollback to such a
-  release.
-
-There is no override. A direct `celld deploy` of a release directory bypasses
-every check. Page10 holds `automerge` Pages, so it can't roll back past
-a2c9d5dde, and can't install a2c9d5dde or #4770 through deploy.mjs either,
-because their receipts predate the list. Builds listing `automerge` but lacking
-`doc-store-v2-host-actor-prefix` are also unsafe and refused. Pages is held to
-the same floor.
+Check a release's `record_storage` and `plain_storage_formats` before
+installing it or rolling back to it. A deployment that holds `automerge` Pages
+can't roll back past a2c9d5dde, and can't run a2c9d5dde or #4770 either,
+because their receipts predate the list.
 
 ## Projects and their storage identity
 
@@ -786,7 +506,7 @@ Storage keeps every Space name exactly as 3548b9750 writes it:
 - the D1 `pages_catalog_spaces` table, the `space_id` column and the
   `host/index/spaces-*` markers. There is no migration 5.
 
-`worker/project-api.mjs` is the only place the names meet. The gateway maps each
+`worker/project-api.ts` is the only place the names meet. The gateway maps each
 call's tool name and `project_id` to the stored names, and each result's
 `space_id`, `space`, `spaces` and `kind: "space"` back. Messages and error
 codes aren't stored, so they say Project at the source.
@@ -847,7 +567,7 @@ logs one line:
 `purged`, `deletion` and `placement` differ, never their values. Such a Page was
 at risk, not damaged: this build keeps its installed record. An active Page then
 finishes the creation and drops the intent; a trashed or deleted Page keeps the
-intent and logs again on each cold start. After a deploy, search the target's logs
+intent and logs again on each cold start. After a deploy, search the deployment's logs
 for `page.creation_intent_conflict` to see whether any Page is affected.
 
 A Page that an earlier build already reinstalled has no intent left, because the
@@ -870,31 +590,16 @@ There is no repair tool. To repair a Page:
 
 ## Document formats
 
-A **document format** is the per-document-type schema number (`pages.page` 3 /
-`pages.comments` 2 on `page10` and `page12`, versus 1 / 1 on `pages2`
-and `page11`), whereas a **stored form** ([below](#stored-forms-and-rollback-rules))
-is the storage layout around those documents (`v1`: rich-text blocks, separate
-comments document, and plain Automerge sync, versus the earlier stored forms
-the format 1 targets never used).
+A **document format** is the per-document-type schema number (`pages.page` 3
+and `pages.comments` 2 in a build of `main`), whereas a **stored form**
+([below](#stored-forms-and-rollback-rules)) is the storage layout around those
+documents (`v1`: rich-text blocks, separate comments document, and plain
+Automerge sync, versus earlier stored forms).
 
-`TARGET_DOCUMENT_FORMATS` in [profiles.mjs](scripts/deployment/profiles.mjs)
-names the format of each document type that a target holds. Install and
-rollback refuse a release whose build receipt does not list that format under
-`document_formats`.
-
-| Target | `pages.page` | `pages.comments` |
-| --- | --- | --- |
-| page10, page12 | 3 | 2 |
-| pages, pages2, page11 | 1 | 1 |
-
-A build of `main` reads `pages.page` format 3 and `pages.comments` format 2
-only, so only `page10` and `page12` accept it. The controller checks out the commit it
-deploys and reads this table from it, so a commit that changes page10's
-formats installs on page10 with no change on the host. The same check stops a
-revert to a build that reads earlier formats.
-
-The table is the operator's statement of what a target holds, and it gates
-the release only. The Page host checks each Page's own record: a record
+Each build receipt lists the formats its build reads under
+`document_formats`. A release that does not read a deployment's formats cannot
+open its documents, so check the receipt before installing it or rolling back
+to it. The Page host checks each Page's own record: a record
 stores its documents' formats as `documentFormats`, from creation or
 registration on. Discovery reports those formats, the socket requires them,
 and a record in any format the running build doesn't write is refused with
@@ -903,25 +608,24 @@ still list, trash, restore and permanently delete it
 ([REFERENCE.md](REFERENCE.md#document-formats-in-the-host-record)).
 
 A record without the stamp, or stamped with `pages.page` 2 and
-`pages.comments` 1, is refused the same way. page10 is emptied for format 3,
-since format 3 moves node ids ([DIRECTION.md](DIRECTION.md#rules-for-the-work)):
-its owners delete its earlier Pages through the product, and a Page that
-remains is refused one by one rather than opened. No command empties a
-target.
+`pages.comments` 1, is refused the same way. Format 3 moves node ids
+([DIRECTION.md](DIRECTION.md#rules-for-the-work)), so a deployment moves to it
+by starting empty: a Page that remains in an earlier format is refused one by
+one rather than opened. No command empties a deployment.
 
 ## Stored forms and rollback rules
 
 Unlike the per-type document format numbers above, **stored form** describes
-the host storage layout: every serving target holds only the `v1` stored form
+the host storage layout: a deployment of this build holds only the `v1` stored form
 (rich-text blocks, comments in their own document, `comments_doc` on every live
 or trashed host record, and plain Automerge sync), replacing earlier stored
 forms.
 
 | Rule | Why |
 | --- | --- |
-| Don't restore a backup taken before 2026-11-05 onto a target running this build | It holds forms this build refuses with `409 stored_form_unsupported`; a live Page record without `comments_doc` fails at boot |
+| Don't restore a backup taken before 2026-11-05 onto a deployment running this build | It holds forms this build refuses with `409 stored_form_unsupported`; a live Page record without `comments_doc` fails at boot |
 | Roll back only to a build that has #4884 | Earlier admission requires `body` on every comment message; this build writes none |
-| Never revert #4884 on `main`; fix forward | page10 deploys `main` automatically |
+| Never revert #4884 on `main`; fix forward | Released builds come from `main` |
 | `MIN_VIEWER_PROTOCOL` is 3 | Earlier viewers write refused comment forms (`outdated_form`) and must reload |
 | Subduction Pages are refused ("Unsupported Page record storage mode") | This build has no Subduction code |
 
@@ -929,8 +633,7 @@ Leftover records from the migrations (`host/comments-migration/*`, converted
 Subduction records under `repo/`, `host/actor/`, `host/binding/`,
 `host/signer`) stay until a purge deletes them. Nothing reads them. Purging a
 Page whose record carries `recordStorageMigratedFrom` deletes its converted
-Subduction records from the Page's own storage (`purgeConvertedRecords`). The
-root-only `/etc/<service>/operator-secret` file is unused.
+Subduction records from the Page's own storage (`purgeConvertedRecords`).
 
 For a separately created v2 namespace, document its own format and rollback
 floor. A reset permission alone does not establish that old data or receivers
@@ -939,10 +642,10 @@ are absent.
 ## Old PageRecords objects
 
 The `PageRecords` class and `PAGE_RECORDS` binding are declared with an empty
-class body (`worker/page-records.mjs`). No code calls the binding: purge
+class body (`worker/page-records.ts`). No code calls the binding: purge
 does not call a Page's `PageRecords` object, and no path reads, writes or
-clears an object's storage. The operator sweep left every target empty, and
-no release-package build writes a `buffered` Page.
+clears an object's storage. No release-package build writes a `buffered`
+Page.
 
 Removing the class needs a `deleted_classes` migration. celld 0.6.3 knows
 `new_sqlite_classes`, `old_tag`, `new_tag` and `steps`, not `deleted_classes`,
@@ -952,9 +655,9 @@ does the `v2 new_sqlite_classes: ["PageRecords"]` migration tag.
 ## Page quotas
 
 Each account may hold a limited number of active Pages and, separately, the
-same number in Trash. The profile's `pageQuota` sets the target's default, which
-the installer writes as `PAGES_DEFAULT_PAGE_QUOTA`; every profile sets 250. Without the
-variable the Worker uses 250. Changing the default needs a new install.
+same number in Trash. `PAGES_DEFAULT_PAGE_QUOTA` sets the deployment's default.
+Without the variable the Worker uses 250. Changing the default needs a deploy
+with the new value.
 
 Rules in D1 override the default for one account or one email domain:
 
@@ -972,9 +675,9 @@ CREATE TABLE pages_quota_rules (
 | Precedence | Rule | Example |
 | --- | --- | --- |
 | 1 | `principal` equal to the authenticated account ID | `('principal', 'user:example:Member42', 1000)` |
-| 2 | `email` equal to the account's server-verified email | `('email', 'rgbkrk@gmail.com', 1000)` |
+| 2 | `email` equal to the account's server-verified email | `('email', 'someone@example.com', 1000)` |
 | 3 | `domain` equal to that email's domain, lowercased | `('domain', 'anaconda.com', 500)` |
-| 4 | the target default | `PAGES_DEFAULT_PAGE_QUOTA` |
+| 4 | the deployment default | `PAGES_DEFAULT_PAGE_QUOTA` |
 
 A rule replaces the default and may be lower. Setting `0` pauses the account:
 it cannot create, restore, or add sub-pages or Projects, while existing Pages
@@ -994,110 +697,6 @@ the default.
   reads retry after 30 seconds, and a hanging schema setup is abandoned after
   30 seconds so a recovered D1 resumes applying rules without a restart.
 
-### Changing quota rules
-
-`scripts/quota-rules.mjs` lists, sets and deletes rules from an operator
-machine. It builds the SQL locally and sends it over SSH stdin to one fixed
-command on the target's host. That command runs `celld d1 execute`, which goes
-through the live owner of `pages-next-auth`, under its fence and in one
-transaction. The host, service, binary, bucket and database come from the
-target's deployment profile.
-
-Every command names its target. There is no default, so a command rerun from
-shell history after a new target ships still writes where it said it would.
-A command without `--target` exits 2 before it sends anything.
-
-```bash
-node scripts/quota-rules.mjs --target page10 check      # tables, schema version, rule count
-node scripts/quota-rules.mjs --target page10 list
-node scripts/quota-rules.mjs --target page10 set principal user:example:Member42 1000
-node scripts/quota-rules.mjs --target page10 get    email rgbkrk@gmail.com
-node scripts/quota-rules.mjs --target page10 set    email rgbkrk@gmail.com 1000 --note "design partner"
-node scripts/quota-rules.mjs --target page10 set    domain anaconda.com 500
-node scripts/quota-rules.mjs --target page10 set    email someone@example.com 0
-node scripts/quota-rules.mjs --target pages2 delete domain anaconda.com
-```
-
-| Option | Meaning |
-| --- | --- |
-| `--target NAME` | Required for every command: one of the deployment profiles. Only a profile with `pageQuota` and `d1` is accepted. |
-| `--ssh-host HOST` | SSH destination, the profile's host (`lab1`) by default, for example `root@lab1`. |
-| `--dry-run` | Print the remote script and every SQL step, and write nothing. `delete` runs its read-only preflight to show the stored rows it would remove; every other command sends nothing. |
-| `--create-only` | `set` only: refuse when the rule already exists. |
-| `--note TEXT` | `set` only: a note of at most 200 characters. |
-
-Run it with Node 22.18 or later, which loads `sharing.ts` without a build step.
-The SSH user must be root or able to `sudo -n -u` the target's service user
-(`nteract-page10`, `nteract-pages2`, and so on): the service's
-loopback firewall resets connections from any other uid.
-
-- **Values.** The script never accepts SQL. The kind is `principal`, `email`, or `domain`.
-  Values are normalized as the Worker normalizes them
-  (`worker/quota-rule-match.mjs`, shared by both), and a value no account could
-  match is refused. The limit is a whole number from 0 to 10,000. Values and
-  notes reach the SQL only as `CAST(X'<hex>' AS TEXT)`.
-- **Limit 0** pauses Page creation for the match: the account can't create or
-  restore Pages, or add sub-pages or Projects. It keeps its Pages, can read
-  them, and can still move them to Trash.
-- **`set` writes the whole rule.** Leaving out `--note` clears the note. The
-  script reads the row back in the same transaction and prints it. It refuses a
-  new rule when the table already holds 1,000, because past that the Worker
-  ignores every rule.
-- **Stored spellings.** The Worker normalizes stored values again, so a row
-  written by hand as `Example.COM` still matches `example.com`. `get` and `list`
-  print stored values quoted, and flag a row that isn't canonical or that a
-  newer row for the same match shadows. `delete` removes every stored row the
-  Worker reads as the named rule, however it is spelled. `set` writes the
-  canonical form; an older spelling stays stored but no longer applies.
-- **Guards.** Before it reads any SQL, the remote command checks that the binary
-  is celld 0.6.3 and that the cell `__D1Database:c131e246…` is already in the
-  target's bucket. celld creates an empty database for a `database_id` it
-  hasn't seen, so a wrong id would otherwise write somewhere no Worker reads.
-  Before every write, `set` and `delete` run the `check` query: both
-  `pages_quota_rules` and `pages_quota_schema` must exist. Schema version 1 supports email and domain rules. Principal
-  rules require version 2.
-  The script never creates a table. The Worker's migration owns both, so after
-  deploying a quota build, call `list_pages` once before the first rule.
-- **Receipts name the target.** Every `set` and `delete` result, every
-  failure and read-back message, and the dry-run header name the target and
-  its prefix, for example `on page10
-  (s3://nteract-celld-lab-621741996708/standalone/page10)`. Commands the
-  script suggests, such as the `get` to reconcile with, carry the same
-  `--target` and `--ssh-host`.
-- **Five-minute cache.** Each Worker isolate reads the rule table at most once
-  every five minutes. A change can take that long to apply, and different
-  isolates can disagree until then. Poll `list_pages` for `quota.limit` rather
-  than expecting it at once.
-
-For anything other than quota rules, use `scripts/d1.mjs` ([Querying
-D1](#querying-d1)).
-
-#### After a failed write
-
-An error doesn't prove that nothing was written. In qualification, a write
-that returned an error during an owner restart had committed. After any failed
-`set` or `delete`, the script reads the rule back once and never re-sends on
-its own.
-
-- **Requested state observed.** The read-back shows exactly the change asked
-  for: for `set`, the row carrying this run's `updated_at`; for `delete`, no
-  stored row for the rule. The script says the write landed and exits 0.
-- **Requested state not observed.** The script prints the current state and
-  exits 1. That state doesn't show the write failed. The write may have
-  committed, lost its response, and been replaced by a newer change before the
-  read-back; running it again would overwrite that change. Reconcile first:
-  find out who else changed the rule, and decide from the current state. The
-  message names the target and prints the exact `get` to run, with its
-  `--target`.
-- **Read-back failed.** The state is unknown. Run the printed
-  `node scripts/quota-rules.mjs --target <target> get …` and reconcile before
-  running anything again.
-
-A `delete` also reports "requested state not observed" without any error when
-a row changed between its preflight read and its write. Each row is deleted
-only if its `updated_at` still matches the preflight, so the changed row
-survives and is shown.
-
 A listing that finds a Catalog's stored Page counts wrong rewrites them and logs
 one line without the account:
 
@@ -1108,378 +707,71 @@ one line without the account:
 Expect it after a rollback build has written Catalog entries. Without a rollback,
 it points at a write path that skips the counts.
 
-## Querying D1
+### Changing quota rules
 
-The lab targets are test deployments for the team, so operators can read and
-write their D1 database by hand. `scripts/d1.mjs` sends SQL to the same fixed
-remote command `quota-rules.mjs` uses: it checks the celld version, refuses to
-run unless the database's cell already exists (celld creates an empty database
-for an id it hasn't seen), and runs `celld d1 execute` as the service user,
-through the database's live owner, in one transaction.
+[quota-rules.mjs](scripts/quota-rules.mjs) prints the SQL that reads or
+changes rules. It runs nothing: execute the statements against the
+deployment's auth D1 (the Worker's `DB` binding) with that deployment's own D1
+tooling, such as `wrangler d1 execute` for a Cloudflare deployment.
 
 ```bash
-node scripts/d1.mjs --target page10 "SELECT name FROM sqlite_master WHERE type = 'table'"
-node scripts/d1.mjs --target page10 "SELECT owner, state, COUNT(*) AS n FROM pages_catalog_pages GROUP BY owner, state"
-node scripts/d1.mjs --target page10 --file query.sql
-echo "SELECT 1" | node scripts/d1.mjs --target page10 -
+node scripts/quota-rules.mjs check      # tables, schema version, rule count
+node scripts/quota-rules.mjs list
+node scripts/quota-rules.mjs get    email someone@example.com
+node scripts/quota-rules.mjs set    principal user:example:Member42 1000
+node scripts/quota-rules.mjs set    email someone@example.com 1000 --note "design partner"
+node scripts/quota-rules.mjs set    domain example.com 500
+node scripts/quota-rules.mjs set    email paused@example.com 0
+node scripts/quota-rules.mjs delete domain example.com
+node scripts/quota-rules.mjs delete domain example.com --rows preflight.json
 ```
 
-`--target` is required, as for quota rules. Rows print one JSON object per line
-on stdout; the database, target and storage prefix print on stderr.
-
-- **The `pages_catalog_*` tables are projections.** The Page host and each
-  account's Catalog Durable Object are the source of truth; the Worker writes
-  those rows from them, so an edit to a row can be overwritten. Change Pages
-  through the Worker. See [Where state lives](#where-state-lives).
-- **`page_tags` is not a projection.** It is the only copy of every Page's tags.
-  A row you edit, or delete, stays that way, and nothing regenerates it. Change
-  tags with `PUT` and `DELETE /api/pages/<page_id>/tags/<tag>`. Take a [restore point](#restore-points) before
-  any hand edit.
-- **Auth lives here too.** `pages-next-auth` holds the OIDC sessions and OAuth
-  grants, codes and tokens beside the catalog projection, tags, quota and
-  invitation tables. Those are normative like tags. Deleting rows there signs
-  people out or revokes agents.
-- **A failed write may have committed.** celld can report an error for a write
-  that landed, as in [After a failed write](#after-a-failed-write). Read the
-  row back before running it again.
-
-The production Cloudflare deployment will not allow this; these steps are for
-the celld lab targets.
-
-## Tunnel and DNS provisioning
-
-This is first-publication setup for a new target, not a step to repeat for each
-release. `deploy.mjs provision` runs between `install` and `publish`. It calls
-the tunnel helper, then the DNS helper with the tunnel UUID the first step
-reports. It inspects by default; `--apply` creates only what is absent and never
-adopts, updates or deletes. Both steps are idempotent, so a rerun after a
-partial failure picks up where the last one stopped.
-
-```sh
-CLOUDFLARE_API_TOKEN=... node scripts/deploy.mjs --target page10 provision
-CLOUDFLARE_API_TOKEN=... node scripts/deploy.mjs --target page10 provision --apply
-```
-
-Inspection prints the tunnel and DNS state. Before the tunnel exists there is no
-UUID to check DNS against, so `dns` is `null`. With `--apply` it prints the new
-tunnel UUID and CNAME, never the tunnel secret or the token. The two helpers it
-calls still run on their own:
-
-```sh
-node scripts/deployment/tunnel.mjs --target page10 [--apply]
-node scripts/deployment/dns.mjs --target page10 TUNNEL_UUID [--apply]
-```
-
-`provision` reads `CLOUDFLARE_API_TOKEN` from the environment only and never
-writes it. It is an account token for `1cfb529b94b3d6cde3aaf49d1d6ed5e6` with
-Cloudflare Tunnel edit and DNS edit on `runtimed.run`. Set it for the one command;
-never write it to a file. An operator can read it from a password manager. A
-1Password service account lets provisioning run without a person at the
-keyboard: with `OP_SERVICE_ACCOUNT_TOKEN` set in the runner's environment,
-`op read` fetches the token for the one command. The runner still needs lab1
-SSH and sudo, because the tunnel step writes its files on the host.
-
-```sh
-CLOUDFLARE_API_TOKEN="$(op read 'op://<vault>/<item>/<field>')" \
-  node scripts/deploy.mjs --target page10 provision --apply
-```
-
-The tunnel step creates a locally managed tunnel named after the service
-(`nteract-page10`). Cloudflare returns a tunnel secret only when it is set, so the
-same run writes it over SSH to root-owned mode 0600 `/etc/nteract-page10/tunnel.json`
-and writes the nonsecret receipt `/etc/nteract-page10/tunnel-provisioning.json`.
-Both writes require the directory that installation created and refuse to
-replace an existing file. The command prints the tunnel UUID, never the secret.
-A tunnel that exists without credentials on the host must be deleted in
-Cloudflare before retrying. The receipt has this form:
-
-```json
-{
-  "schema": 1,
-  "account_id": "1cfb529b94b3d6cde3aaf49d1d6ed5e6",
-  "tunnel_id": "TUNNEL_UUID",
-  "name": "nteract-page10",
-  "config_src": "local"
-}
-```
-
-Publication rejects reused tunnel IDs, absent credentials, and conflicting
-configuration. It installs only the target's connector and verifies frozen
-service/connector configuration and PIDs. Do not use `cloudflared service
-install`, which targets the shared connector.
-
-The DNS step creates only an absent owned CNAME; conflicts are rejected.
-On a target's hostname, public ingress admits every path except a short refused
-list, `refusedPaths` in [routes.mjs](scripts/deployment/routes.mjs), then ends
-in a catch-all 404:
-
-| Refused | Why |
+| Option | Meaning |
 | --- | --- |
-| `/internal/` and everything under it | Durable Object host routes. The Worker and its Durable Objects call one another on these paths only; no request from outside may name one. |
-| `/dev/oidc` and everything under it | The loopback test issuer, which signs in whoever asks. The gateway mounts it only on a localhost hostname with `NOTEBOOK_CLOUD_LOCAL_OIDC` set. |
-| `/.well-known/celld/` and everything under it | celld's public listener answers `/.well-known/celld/health` itself, before the Worker. |
-| Any path with a `.` or `..` segment | The Worker's URL parser resolves dot segments, so `/x/../internal/create` would reach it as `/internal/create`. `/.well-known/...` has no such segment and is admitted. |
+| `--note TEXT` | `set` only: a note of at most 200 characters. |
+| `--rows FILE` | `delete` only: the rows the preflight returned, as JSON. |
 
-The Worker's gateway is the guard for these paths as well; the tunnel rule is
-a second one. A refused path gets the edge's own 404: empty, with no content type, which the
-Worker never sees. Every other path reaches the Worker, and its gateway
-(`worker/index.mjs`) is the guard: it answers the routes it serves, serves the
-app shell and its files, and answers its own JSON 404 for any other `/api/`
-path and for every `/internal/` path. A new gateway route or a new hashed
-asset needs no tunnel change. celld's public listener (`--listen`) hands every
-path but `/.well-known/celld/health` to the Worker; its operator routes,
-`/state` among them, are only on `--internal-listen`, which no tunnel reaches.
+`check`, `list` and `get` print one read-only statement each. `set` and
+`delete` print a `-- preflight` statement and a `-- write` statement apart.
+Run the preflight first and run the write only if the preflight shows both
+`pages_quota_rules` and `pages_quota_schema` and a schema version the script
+knows (1 or 2; principal rules need 2). A `set` also needs fewer than 1,000
+rules or a stored row for the rule. The script prints these conditions under
+the write.
 
-`cloudflared tunnel ingress rule` (cloudflared 2026.9.3) against a generated
-config refuses the paths above in plain, percent-encoded (`%2e%2e`, `%2F`,
-`%69`) and dot-segment forms, and admits `/internal`, `/dev/oidcX` and
-`/.well-known/oauth-authorization-server`. Before it starts a connector, the
-publisher asks the host's own cloudflared the same about each refused path,
-four dot-segment forms and an admitted path of each kind, and stops if one is
-wrong.
-
-A target with an output hostname keeps an allowlist there: `/health`,
-`/frame/v2/`, `catalog.json` and the catalog's hashed files, then a 404.
-
-Each target serves this route set on its own hostname and listener. Each
-publisher migrates only from an installation whose config it generates for its
-own target, and refuses another target's installation receipts.
-
-The ingress is built from `ROUTE_REGISTRY` in
-[routes.mjs](scripts/deployment/routes.mjs): named route groups enabled by the
-target's profile.
-
-- **Strippable vs. settled groups.** Every group is strippable unless marked
-  `settled`. Mark a group `settled` once every live installation has it; the
-  publisher refuses more than 2^16 combinations.
-- **Recognizing existing receipts.** When the installed receipt differs from
-  this release's sealed receipt, the publisher generates configs for every
-  combination of the target's strippable groups (present or absent). It accepts
-  `tunnel-installation.json` only if every config hash matches one of those,
-  every unit hash matches the legacy unit or slot units, and the receipt
-  re-serializes byte for byte. A hand-edited config or receipt is refused.
-- **Safe migration and rollback.** Publication migrates directly from the
-  recognized config on disk to the new config, and rolls back to those exact
-  bytes if startup fails. When changing a group's path string, add the old
-  string to the group's `earlier` list so previously sealed configs still match.
-- **`admitAll` transition.** The `admitAll` group switches a target's hostname
-  from the older allowlist groups (including strippable `libraryCatalogPaths`,
-  `/catalog/<revision>/<file>`) to admitting every non-refused path.
-  Publication recognizes older allowlist installations, hands off via connector
-  slots with byte-identical units, and restores the exact allowlist on failure.
-  Once every live installation seals `admitAll`, mark it `settled` and delete
-  the allowlist groups.
-
-`build-receipt.json` maps each content-hashed viewer chunk
-(`/chunks/<hash>.js`) to the sha256 of its bytes in `viewer_chunks`. `prepare`
-stages exactly those chunks, checks each one's bytes against its digest first,
-and refuses a changed chunk or a `public/chunks` directory that holds any other
-file.
-
-The shell's own files are hashed the same way: `app-<hash>.js`,
-`app-<hash>.css`, `theme-<hash>.js`, `mermaid-<hash>.js`,
-`automerge-<hash>.wasm`, `subduction-<hash>.wasm` and `sift-<hash>.wasm`.
-`viewer_assets` in the receipt maps each to its sha256, and the name's hash
-must be the first 40 bits of that digest. `prepare` stages exactly those seven
-files, checks their bytes first, and refuses any other file of that shape in
-`public`.
-
-Every build carries the view library catalog under `public/catalog/<revision>/`:
-one ES module per library and its split chunks, Sift's WASM, and
-`manifest.json`, where `<revision>` is the sha256 of `manifest.json`.
-
-- **Staging verification.** `library_catalog` in `build-receipt.json` names the
-  revision and maps each file to its sha256. `prepare` stages only those files
-  and refuses a manifest whose sha256 disagrees with the revision, mismatched
-  file digests, or extra files/revisions under `public/catalog`.
-- **Runtime serving.** The Pages Worker serves these files directly with CORS
-  and immutable caching (so `_headers` omits them), and the tunnel admits them
-  like any other path on the Pages hostname. The build embeds the revision in
-  both the Worker and viewer bundle regardless of `PAGES_OUTPUT_FRAME_URL`. A
-  view saved against an unserved catalog revision falls back to the current
-  revision without needing re-save.
-
-The Worker also archives each used revision in the asset bucket (`PAGES_ASSETS`)
-under `catalog/<revision>/<file>` so views pinned to an older revision keep
-their exact libraries ([worker/library-archive.mjs](worker/library-archive.mjs)):
-
-- **Lazy, atomic copy.** No deploy step is needed. The first request for a
-  build's own `manifest.json` copies the revision from build assets into
-  `PAGES_ASSETS` after sending the response, verifying each file's sha256
-  against the manifest and the manifest's against the revision, and writing
-  `manifest.json` last. An interrupted copy leaves no manifest, so readers see
-  the revision as absent and the next attempt re-uploads the same bytes.
-- **Retry and deadline.** Each isolate checks the bucket once per revision.
-  After a failed check or copy it backs off from 1 minute (doubling up to 1
-  hour) and logs `library_catalog.archive_failed` with the revision and reason.
-  Work still running after 2 minutes fails with reason `deadline` so dropped
-  runtime tasks never wedge the revision.
-- **Subrequests and fallback.** Archiving makes one bucket `head`, reads each
-  catalog file from assets once, and puts it once (34 subrequests for the
-  16-file catalog). A host without the bucket binding serves its build's
-  catalog alone.
-
-A revision costs about 11 MB of bucket storage, most of it Sift's WASM.
-Nothing deletes archived revisions; the retention rule is undecided. Page
-deletion removes only `pages/<pageId>/` keys and never touches `catalog/`.
-
-The receipt's `files` maps every file the release carries, except
-`build-receipt.json` itself, to its sha256: `index.js`, both WASM modules,
-`wrangler.json`, `public/index.html`, `public/connect.js`, `public/_headers`,
-the hashed chunks and shell assets above, and the library catalog's files. Staging refuses a receipt whose
-`files` lists anything else or leaves one out, and a file whose bytes changed
-since the build. The gate workflow's `release` job builds from a clean
-checkout, stages the bundle this way, and uploads it as the `pages-release`
-artifact.
-
-The REST routes take a tag as one percent-encoded segment (`:` and `/` are
-sent as `%3A` and `%2F`). The tunnel admits the path encoded or decoded, like
-any other path, and the Worker takes one raw segment and refuses a second.
-
-The OIDC client must allow `https://<hostname>/oidc` as a redirect URI before
-sign-in works on a new target. For example, add
-`https://page10.runtimed.run/oidc` to client
-`1a90d36b-5b97-4ebb-a1bc-f3de7ddb70e0`. That change is made in the identity
-provider; no helper here does it.
-
-### Gateway routes and the allowlist
-
-[tunnel-routes.test.mjs](scripts/tunnel-routes.test.mjs) checks that every
-live target admits, on its Pages hostname, a request for every route the
-gateway in `worker/index.mjs` answers, every viewer route and shell file it
-serves from `ASSETS`, and every file in the last build's `dist/public` (or,
-without a build, the names the build gives its files), and that it refuses
-`refusedPaths`. It reads `worker/*.mjs` for the paths the Worker and its
-Durable Objects call one another on and dispatch on, and fails if a host-only
-route is outside `/internal/`. It sends every `/internal/` path through the
-gateway as both deployment shapes deliver it, standalone celld behind
-cloudflared and Cloudflare Workers, and checks that the gateway answers its
-JSON 404 without calling a Durable Object. It also checks that the output
-hostname keeps its allowlist byte for byte.
-
-After a publish, check through the edge that the Worker answers its routes. Without a session, each answers JSON:
-
-```sh
-id=08c583e5-d29e-4f1e-b06b-333965254e94
-for path in /p/$id/meta.json /api/pages/$id/card-image /api/projects/prj_$id/assets; do
-  curl -s -o /dev/null -w "$path %{http_code} %{content_type}\n" "https://page10.runtimed.run$path"
-done   # 401 application/json each; an empty 404 is the edge refusing the path
-```
-
-### HTTPS and HSTS
-
-Every public target is HTTPS-only. The hop from cloudflared to the celld
-listener is plain HTTP, so the Worker sees `http:` in every request URL. It
-reads the visitor's scheme from `CF-Visitor`, which the Cloudflare edge adds to
-each proxied request and cloudflared passes through to celld and the Worker
-([transport-security.mjs](worker/transport-security.mjs)):
-
-| `CF-Visitor` scheme | Answer |
-| --- | --- |
-| `http` | `308` to `https:` on the `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` host (the request's host when unset), path and query kept, before any routing. This covers every method and path, `/health`, `/api/*` and `/mcp` included. A WebSocket upgrade gets the same `308` and no socket. |
-| `https` | Served, with `Strict-Transport-Security: max-age=31536000` |
-| absent or malformed | Served as-is, without HSTS |
-
-No route is exempt. The deploy helpers poll `/health` and `/state` on the
-local listener, which carries no Cloudflare headers, and outside probes use
-`https://`. The same goes for operator calls on the host such as
-`curl -H 'Host: page10.runtimed.run' http://127.0.0.1:9480/...`, and for
-`pnpm run dev` on localhost. `X-Forwarded-Proto` is not read: the gateway treats
-it as untrusted client input.
-
-HSTS has no `includeSubDomains` or `preload`. Other `runtimed.run` hosts are not
-Pages', so this host does not pin them. The header is set per request, not in
-`public/_headers`, because it depends on the visitor's scheme.
-
-After an install or publish, check both answers through the edge:
-
-```sh
-curl -sI https://<host>/health | grep -i strict-transport-security   # must print the header
-curl -sI http://<host>/health | grep -iE '^HTTP|^location'           # 308, location: https://<host>/health
-```
-
-If the HTTPS response has no `strict-transport-security`, the Worker did not
-see `CF-Visitor` (for example, celld dropped it), so plain HTTP is not being
-redirected either. With Always Use HTTPS on, the second check shows
-Cloudflare's own redirect instead.
-
-Cloudflare's **Always Use HTTPS** zone setting redirects at the edge before a
-request reaches the tunnel. It complements the Worker redirect. It is a zone
-setting an operator changes in the Cloudflare dashboard; no helper here sets it.
-
-### Connector handoff
-
-Page10 and Pages2 run their tunnel on two connector units, slots `a` and `b`
-(`cloudflared-page10-a.service`, `cloudflared-page10-b.service`, and the same
-with `pages2` for Pages2). One is live. Cloudflare balances a tunnel's
-traffic across every connector it holds, so two connectors can serve at once.
-
-cloudflared reads its ingress only at startup. Restarting a lone connector to
-load new routes leaves the edge with no origin: on SIGTERM cloudflared
-unregisters every edge connection at once, then waits out its grace period
-(30 s by default) before it exits, and systemd starts the new process only
-after that. The edge answers 530 the whole time (#4791). So publication never
-stops the last connector. When the routes on disk differ from the ones the
-live slot started with, it:
-
-1. Renames the validated config into place. The live slot keeps its old routes
-   in memory.
-2. Starts the idle slot. Each slot is `Type=notify`, and cloudflared reports
-   ready once its first edge connection registers.
-3. Polls the slot's metrics listener, `http://<metrics>/ready`, until it
-   answers 200 with all four of cloudflared's default edge connections
-   (30 tries, 1 s apart). If the tries run out with two or three, the slot
-   counts as ready: one lost connection still leaves an origin, and one
-   degraded edge location shouldn't block a deploy. Fewer than two fails the
-   handoff.
-4. Enables the slot, then keeps both connectors up for 5 s.
-5. Checks once more that the new slot runs and holds at least two
-   connections, then stops and disables the old unit. Slots run with
-   `--grace-period 10s`, so a stop finishes requests in flight within 10 s.
-
-`/etc/<service>/tunnel-connector.json` records which unit is live and which
-step is in flight (`starting`, `stopping`, `reverting`). The record is written
-before each step, so a retry resumes that step and never repeats a reported one.
-A resumed step checks the units first. If the new slot died before the old
-unit stopped, it starts again while the old one serves. If the old unit died,
-a running new slot is used as it is rather than restarted, since it is then
-the only connector.
-[connector-slots.mjs](scripts/deployment/connector-slots.mjs) holds the
-transitions, and its tests cover every state and event.
-
-If the new slot never becomes ready, publication stops it, restores the old
-config and installation receipt, and exits with the error. The old connector
-never stopped, so nothing restarts; if it died meanwhile, publication starts it
-again after the old config is back. While both connectors run, a request can
-reach either one: for those few seconds a new route can still answer 404 from
-the old connector's catch-all.
-
-Releases before slots ran one unit per target, `cloudflared-page10.service` and
-`cloudflared-pages2.service`. The first publication from this release takes
-that unit as live and hands off to slot `a` the same way, with or without a
-route change. The old unit's file stays in `/etc/systemd/system`, stopped and
-disabled. A record that is missing while a slot runs, a record that doesn't
-parse, or a slot unit file with other bytes stops publication before it writes
-anything; inspect both slots with `systemctl status` before fixing it by hand. Publishing a release from before
-slots onto a migrated target is refused, because it doesn't know the slot
-receipt; app rollback with `install` never publishes.
-
-To check a route-changing publish, probe health once a second from outside the
-host while `publish` runs, and confirm every sample is 200:
-
-```sh
-while :; do
-  printf '%s %s\n' "$(date -u +%T)" \
-    "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 https://page10.runtimed.run/health)"
-  sleep 1
-done
-```
-
-The publish result names the live unit (`service`, `connectorSlot`) and says
-whether a handoff ran (`connectorHandoff`). On the host,
-`journalctl -u cloudflared-page10-a.service -u cloudflared-page10-b.service`
-shows the new slot registering its connections before the old one logs
-`Initiating graceful shutdown`.
+- **Values.** The script never accepts SQL. The kind is `principal`, `email`,
+  or `domain`. Values are normalized as the Worker normalizes them
+  (`worker/quota-rule-match.ts`, shared by both), and a value no account could
+  match is refused. The limit is a whole number from 0 to 10,000. Values and
+  notes reach the SQL only as `CAST(X'<hex>' AS TEXT)`. Run it with Node 22.18
+  or later, which loads that module's TypeScript import without a build step.
+- **Limit 0** pauses Page creation for the match: the account can't create or
+  restore Pages, or add sub-pages or Projects. It keeps its Pages, can read
+  them, and can still move them to Trash.
+- **`set` writes the whole rule.** Leaving out `--note` clears the note. The
+  write reads the row back in the same transaction. It adds no new rule when
+  the table already holds 1,000, because past that the Worker ignores every
+  rule.
+- **Stored spellings.** The Worker normalizes stored values again, so a row
+  written by hand as `Example.COM` still matches `example.com`. The preflight
+  reads every stored row of the rule's kind. `set` writes the canonical form;
+  an older spelling stays stored but no longer applies.
+- **`delete` needs the preflight's rows.** Without `--rows`, `delete` prints
+  only the preflight. Save its rows as JSON, either an array of rows or the
+  result sets that hold them in `results`, and pass the file with `--rows`.
+  The script then prints the write, which removes every stored row the Worker
+  reads as the named rule, however it is spelled, and lists those rows. Each
+  row is deleted only if its `updated_at` still matches the preflight, so a row
+  changed since then survives and shows up in the write's read-back.
+- **The Worker owns the tables.** The script never creates a table. After
+  deploying a quota build, call `list_pages` once before the first rule.
+- **Five-minute cache.** Each Worker isolate reads the rule table at most once
+  every five minutes. A change can take that long to apply, and different
+  isolates can disagree until then. Poll `list_pages` for `quota.limit` rather
+  than expecting it at once.
+- **A failed write may have committed.** A D1 error doesn't prove that nothing
+  was written. Read the rule back with the `get` statement before running a
+  write again.
 
 ## Identity provider
 
@@ -1487,16 +779,16 @@ The standard Pages deployment uses Anaconda. Other deployments can use one of th
 
 - A pre-registered OIDC client can use [server OIDC sign-in](#server-oidc-sign-in).
 - `PAGES_AUTHSU_URL` enables [authsu passkey sign-in](#authsu-passkey-sign-in).
-- `PAGES_KILO_APP_URL` enables [Kilo redirect sign-in](worker/kilo-handoff.mjs).
+- `PAGES_KILO_APP_URL` enables [Kilo redirect sign-in](worker/kilo-handoff.ts).
 - `PAGES_TAILSCALE_LOGINS` enables [Tailscale sign-in](#tailscale-sign-in) on a tailnet.
 
-The [provider registry](worker/custom-providers.mjs) connects these sign-ins
-to the gateway. The [identity profile](identity-provider.mjs) describes the
+The [provider registry](worker/custom-providers.ts) connects these sign-ins
+to the gateway. The [identity profile](identity-provider.ts) describes the
 credentials and sharing capabilities available to people and agents.
 
 With any provider, each isolate remembers a browser session it read from
 D1 for at most 10 seconds, and never past the session's expiry
-([session-memo.mjs](worker/session-memo.mjs)). Signing out forgets it in the
+([session-memo.ts](worker/session-memo.ts)). Signing out forgets it in the
 isolate that handles the sign-out. After sign-out or sign out everywhere,
 another isolate may accept the session for up to 10 seconds. The bound is a
 constant, not a setting.
@@ -1535,7 +827,11 @@ Anaconda deployment configures its key verifier explicitly.
 
 ### authsu passkey sign-in
 
-Pages is a public OIDC client of [authsu](https://github.com/susu-dot-dev/authsu).
+authsu is a standard OAuth 2.1 and OpenID Connect provider. For sign-in, Pages
+is a public client of [authsu](https://github.com/susu-dot-dev/authsu): it
+identifies itself by the URL of its client metadata document and holds no
+secret. The organization directory uses a second, confidential identity, the
+app client, through [token exchange](#authsu-passkey-sign-in) below.
 People register a passkey and sign in on the issuer's frontend. Pages opens its
 own browser session after the authorization code exchange. MCP clients connect
 to the Pages OAuth server at the Pages origin and receive a Pages token for
@@ -1550,9 +846,16 @@ For a Pages site at `https://pages.example.org`, configure these Pages variables
 }
 ```
 
-`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. The login resource
-defaults to `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`. Set `PAGES_AUTHSU_RESOURCE` only if
-the issuer has registered a different login resource. Keep the existing Pages
+`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. Pages names its own
+public origin (`NOTEBOOK_CLOUD_PUBLIC_ORIGIN`) as the RFC 8707 `resource` on
+the authorize request and on the code and refresh exchanges, because authsu
+issues Pages a grant only for that app resource. Leave `PAGES_AUTHSU_RESOURCE`
+unset. Any value other than the Pages origin (including a trailing slash or a
+path) makes every request answer 500 `server_misconfigured`, health checks
+included, and logs `config.authsu_invalid` naming the setting, until it is
+removed. A malformed `PAGES_AUTHSU_URL` fails the same way. A deployment that
+leaves `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` unset has no origin to compare at
+startup, so a wrong resource there fails only sign-in and renewal. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
@@ -1562,14 +865,18 @@ different issuer needs a distinct principal namespace.
 Authsu can supply an optional issuer-hosted `picture` URL in a profile-scoped
 ID token and in organization directory entries. Pages uses the sign-in picture
 on the account button and the directory picture in member search. Signing in
-again reads a new picture claim. A missing or unavailable picture uses the
-existing account icon or member initials.
+again reads a new picture claim. Pages records the last verified picture URL
+for each issuer and principal in its D1 database. Readers of a Page can see
+that picture on the author's browser comments, including comments written
+before upload. An author with an existing session can sign in again to make
+their picture available after upgrading. If the issuer removes a picture or
+the image fails to load, the comment shows the author's initials.
 
 When upgrading from the initial authsu adapter, switch traffic to the new
 version in one cutover. Users sign in once after the cutover. During a
 split rollout the two versions can clear each other's session cookies. Rolling
 back to the old version also requires signing in again.
-New authsu sessions are bound to the issuer, Pages origin, login resource
+New authsu sessions are bound to the issuer, Pages origin, app resource
 and namespace. Changing one requires signing in again. Pages OAuth agent
 grants have their own lifetime. Before switching account directories, each
 account can revoke its grants and sessions on the old deployment through
@@ -1590,18 +897,19 @@ Configure the issuer and its passkey UI as well:
    Changing that hostname requires people to register new passkeys. Follow the
    [authsu operator runbook](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/docs/runbook.md)
    to initialize the issuer and authorize registrations.
-2. Register the Pages origin as the first-party **login resource** and the
-   exact URL `https://pages.example.org/oauth/client.json` as its trusted
-   client. In the referenced authsu implementation these are reviewed entries
-   in the issuer's [resource table](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/internal/resource/resource.go).
-   Update the production table for your deployment and deploy that issuer.
-   The separate MCP resource at the issuer serves a different audience.
+2. Register the Pages origin as the **app resource** and the exact URL
+   `https://pages.example.org/oauth/client.json` as its trusted client. In
+   authsu these are reviewed entries in its audience table
+   (`internal/audience`), and the app resource is compared whole against the
+   `resource` Pages sends. Update the table for your deployment and deploy
+   that issuer. Pages requests `openid email profile offline_access`. The app
+   resource defines `pages:*` and `mcp:*` scopes of its own, and authsu's own
+   scopes (such as `directory:read`) are `invalid_scope` there. Pages reaches
+   them only by the [token exchange](#authsu-directory-token-exchange) below.
 3. Check the issuer's `/.well-known/openid-configuration` returns its exact
    issuer origin. The issuer must be able to fetch the public Pages client
    document. Check that the document lists `https://pages.example.org/oidc`
-   as its redirect URI and `none` for token endpoint authentication. Operators
-   with an older tunnel allowlist must publish the current tunnel routes or
-   admit `/oauth/client.json` before enabling authsu.
+   as its redirect URI and `none` for token endpoint authentication.
 4. Visit `https://pages.example.org/api/auth/login`. Sign in with a passkey
    on the issuer's UI and confirm the browser returns to Pages and opens the
    library. To connect an agent, open `/connect` on the Pages site, approve
@@ -1618,12 +926,59 @@ Pages shows **Try again**. A cancelled sign-in creates no Pages session.
 
 The issuer can supply an organization ID, which Pages can offer under **Link
 access** on Pages and Projects. authsu supplies no verified email address for
-claiming email invitations. Its native bearer tokens cannot authorize the
-Pages MCP endpoint. Use the OAuth credentials issued by Pages.
+claiming email invitations. Tokens authsu issues are bound to the audience
+they were issued for (the Pages app, or authsu's own API) and are not accepted
+by the Pages MCP endpoint. Agents connect with the OAuth credentials Pages
+issues.
 
-For individual access, an authsu issuer can advertise `directory:read` in OIDC discovery and allow it on the first-party login resource. After a fresh sign-in, open the Page’s **Share** menu, search the person’s registered display name, check their account ID when names coincide, and select **Can view** and add them. The person must have enrolled in the same authsu organization. They can open the Page on their first Pages sign-in. An organization invitation alone creates no Page access.
+#### authsu directory token exchange
 
-Pages asks authsu to confirm the selected account at grant time. The grant applies to that Page and persists until its owner removes it. A short-lived access token is sealed in the owner’s membership record for directory requests and replaced on session renewal. An older issuer keeps the existing sign-in flow.
+Searching an authsu organization for people to share with needs a credential
+for authsu's own API, and the sign-in token is for the Pages app resource. Pages
+trades that token for one by [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
+token exchange, as authsu's one confidential client. Set the Worker secret
+`PAGES_AUTHSU_CLIENT_SECRET` to the value of authsu's `APP_CLIENT_SECRET`
+(32 to 256 visible ASCII characters, no spaces; authsu's `make
+config-set-app-client-secret` generates one and prints it once):
+
+```bash
+wrangler secret put PAGES_AUTHSU_CLIENT_SECRET
+```
+
+At each sign-in and each session renewal Pages posts to `<issuer>/oauth/token`
+with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the access
+token that code or refresh response just returned as the `subject_token`, the
+issuer origin as the `audience`, and `scope=org:read directory:read`. It
+authenticates with HTTP Basic only: the client id `app.susu.dev` (authsu's name
+for the app, not the Pages client document URL) and the secret, each
+form-urlencoded and then base64 encoded. It sends no `client_secret` or
+`client_assertion` parameter. The token authsu issues lasts five minutes and has
+no refresh token. Pages seals it for the account and organization and keeps
+neither the user's access token nor the exchanged one in the clear.
+
+Without the secret, or with one that is not 32 to 256 visible ASCII characters,
+Pages sends no exchange and the directory is off. A wrong or rotated secret is
+answered `invalid_client`, and an issuer without the secret configured answers
+503. In every case people still sign in, sessions still renew and **Link
+access** by organization stays available; only the member search in the **Share**
+menu is unavailable, until the next renewal after the secret is right. After
+rotating `APP_CLIENT_SECRET` in authsu, set the same value here; until then
+the exchange is refused and member search is unavailable. Each time Pages
+ends up with no credential it logs a `pages.authsu.directory_credential` line
+naming the state and nothing else: `refused`, `unavailable`, or `disabled`
+with `reason: "client_secret_unusable"` for a secret that is set but
+malformed. An unset or empty secret logs nothing.
+
+The exchanged token is the only directory credential, it lasts five minutes,
+and Pages does not keep the user's access token to exchange it again. The
+session's renewal is the only point where a fresh access token exists, so that
+is where Pages exchanges again. To keep a credential from lapsing before that,
+a session that holds one has a proof of at most five minutes, and the browser
+renews it a couple of minutes before it ends, which replaces the credential.
+A session without one keeps authsu's 15-minute proof. If the exchange fails
+at a renewal, the session and the organization evidence still renew; only the
+credential is missing, and member search is unavailable until the next
+renewal obtains one.
 
 ### Kilo sign-in
 
@@ -1634,7 +989,24 @@ without them:
   under, such as `pages-dev`. Pages sends it in place of its own address, and
   Kilo sends the browser back to the address it holds for that name.
 - `PAGES_KILO_EXCHANGE_SECRET`, a Worker secret of 32 characters or more: what
-  Kilo checks when Pages trades a sign-in code or an agent token.
+  Kilo checks when Pages trades a sign-in code or an agent token. On a
+  deployment that binds `STS`, the bundle supplies it.
+
+Two optional variables move Pages' server-to-server calls from that shared
+secret to short-lived STS service tokens. An enabled flag requires the `STS` binding; if minting is
+unavailable the call fails rather than falling back to the shared secret.
+Leave a flag unset or false to keep that call on the shared secret.
+
+- `PAGES_KILO_SCOPED_EXCHANGE=true`: the browser code exchange sends a token
+  for `web:pages-auth.exchange`, plus the callback `origin` and the
+  `verifier` that matches the `challenge` Kilo recorded at sign-in. The
+  callback state is prefixed `s1_`.
+- `PAGES_KILO_SCOPED_DIRECTORY=true`: member search and resolve send a token
+  for `web:pages-auth.organization-members.read` instead of the secret. The
+  searcher's proof is unchanged.
+
+Each flag is independent, and Kilo's receiver must admit the matching scope
+before a flag is turned on.
 
 A Kilo deployment differs in three ways:
 
@@ -1652,7 +1024,7 @@ A Kilo deployment differs in three ways:
   holds proof the account controls it. Pages keeps it only when an invitation
   could name it (the check inviting by email uses); any other value is
   treated as absent and the sign-in still succeeds. The exception is size:
-  Pages refuses any exchange answer over 16 KiB before reading a field, so an
+  Pages refuses any exchange answer over 32 KiB before reading a field, so an
   answer made that large by `verified_email` fails the browser sign-in
   (`kilo_protocol_error`) and the token exchange (503
   `sign_in_unavailable`). Without a usable address, invitations by email
@@ -1690,14 +1062,17 @@ Kilo's agent harness (a CLI or cloud agent with a Kilo session and no browser)
 gets a token from Kilo (`POST /api/auth/resource-token` with this deployment's
 audience) and sends it as `Authorization: Bearer <token>`. The token is an
 HS256 JWT that Kilo signs with a key Pages never holds. It lives five minutes,
-is at most 4,096 characters, and its claims are `version`, `kiloUserId`, `env`,
+is at most 16,384 characters, and its claims are `version`, `kiloUserId`, `env`,
 `aud` (the deployment's audience), `iat`, `exp`,
-`tokenPurpose: "delegated-workload"` and `credentialExchange: false`.
+`tokenPurpose: "delegated-workload"` and `credentialExchange: false`. On
+`pages-dev`, the classifier also forwards UTS `at+jwt` tokens with
+`scope: "pages-dev:tools.use"` whose protected header `alg` is in
+`EdDSA`, `ML-DSA-65`, or `ML-DSA-87`.
 
 A deployment needs nothing new: the same three `PAGES_KILO_*` settings. Pages
 treats a bearer as a Kilo token when it is a three-part JWT whose unverified
 `aud` is `PAGES_KILO_AUDIENCE` and whose `tokenPurpose` is
-`delegated-workload` ([worker/kilo-token.mjs](worker/kilo-token.mjs)). Those
+`delegated-workload` ([worker/kilo-token.ts](worker/kilo-token.ts)). Those
 claims only choose the check; they never become identity. Pages trades the
 token at Kilo's exchange, the same call the browser sign-in makes:
 
@@ -1735,7 +1110,7 @@ token or the secret. A 503 also produces the gateway's generic
 
 Each Worker isolate leases accepted tokens, keyed by SHA-256, so a token costs
 one exchange per isolate rather than one per call
-([worker/kilo-token-lease.mjs](worker/kilo-token-lease.mjs)):
+([worker/kilo-token-lease.ts](worker/kilo-token-lease.ts)):
 
 - **Lease lifetime.** Because Pages cannot read Kilo's clock, a lease ends at
   the earliest of: `exp` (by Pages' clock) minus 30 seconds, the token's whole
@@ -1785,12 +1160,12 @@ Both exchanges, the browser code and the agent token, answer with the
 account's `organizations`. Pages keeps each entry's `id` and `name` (Kilo's
 `role` is not read), at most 50, and drops malformed entries and repeated ids;
 an answer without a usable list counts as no organizations and never fails a
-sign-in ([worker/kilo-exchange.mjs](worker/kilo-exchange.mjs)).
+sign-in ([worker/kilo-exchange.ts](worker/kilo-exchange.ts)).
 
 Every successful exchange writes the principal's membership record to D1
 (`pages_organization_memberships`, migrated through
 `pages_organization_schema`,
-[worker/organization-memberships.mjs](worker/organization-memberships.mjs)):
+[worker/organization-memberships.ts](worker/organization-memberships.ts)):
 
 - **Row shape and ordering.** Each row stores the organization directory's
   `provider` (`kilo`), the organizations, `verified_at_ms` (when Pages sent the
@@ -1808,8 +1183,8 @@ Every successful exchange writes the principal's membership record to D1
   start write the same answer harmlessly).
 
 Pages owns this organization lens; Kilo is its first directory adapter
-([worker/organization-directory.mjs](worker/organization-directory.mjs),
-[worker/kilo-directory.mjs](worker/kilo-directory.mjs)):
+([worker/organization-directory.ts](worker/organization-directory.ts),
+[worker/kilo-directory.ts](worker/kilo-directory.ts)):
 
 - **Transition from `kilo_memberships`.** Earlier builds stored this evidence
   in `kilo_memberships` (`kilo_membership_schema`). This build runs those
@@ -1887,8 +1262,8 @@ most 30 seconds after the exchange that wrote it, and an open sync socket
 on a resident socket) sees it within at most 90 seconds (45 seconds on resident).
 
 A Project's owner can share it with one organization the same way
-(`acl.organizationAccess` on the Project record, set through
-`manage_project_access`):
+(`acl.organizationAccess` on the Project record, set through MCP `manage_access`
+/ host `manage_project_access`):
 
 - **Inherited access.** Organization members hold that role on the Project and
   every Page in it while both their org lease and the Page host's 60-second
@@ -1898,7 +1273,7 @@ A Project's owner can share it with one organization the same way
 - **Discovery via opened hints.** Because there is no member list to receive
   hints, the owner shares the Project's link directly. Opening the Project
   records an opened hint in the member's Catalog (`project-opened/<space_id>`,
-  [worker/project-opened.mjs](worker/project-opened.mjs)), separate from member
+  [worker/project-opened.ts](worker/project-opened.ts)), separate from member
   hints. Project listings merge owned Projects, member hints, and opened hints
   (deduped, shown only while readable).
 - **Storage bounds and lifecycle.** Writing an opened hint uses storage ops
@@ -1920,7 +1295,7 @@ A deployment can run on one machine in a tailnet, reached only through
 requests to Pages and adds `Tailscale-User-Login` and `Tailscale-User-Name`,
 after removing any copies the client sent. With `PAGES_TAILSCALE_LOGINS` set,
 `GET /api/auth/login` reads those headers and starts a session for the login
-they name ([worker/tailscale-signin.mjs](worker/tailscale-signin.mjs)). There
+they name ([worker/tailscale-signin.ts](worker/tailscale-signin.ts)). There
 is no redirect and no callback; `/oidc` answers 404.
 
 The headers are proof only behind Serve. Anything that reaches the Pages
@@ -1970,12 +1345,12 @@ a company domain, as Can view, Can comment or Can edit. Two things allow a
 domain, and a deployment needs both:
 
 1. A reviewed entry in the identity provider's `companyDomains` list in
-   [identity-provider.mjs](identity-provider.mjs). Adding one is a code change
+   [identity-provider.ts](identity-provider.ts). Adding one is a code change
    with its own review. Anaconda's list holds `anaconda.com`; Kilo's is empty,
    so a Kilo deployment has no company sharing whatever it sets.
 2. `PAGES_COMPANY_VIEW_DOMAINS`, a plain variable: the comma-separated domains
-   this deployment turns on, such as `anaconda.com`. A profile sets it with
-   `companyViewDomains`. Spaces around an entry are ignored.
+   this deployment turns on, such as `anaconda.com`. Spaces around an entry
+   are ignored.
 
 Every value, in the setting and in the reviewed lists, must be a lower-case
 ASCII hostname of two or more labels and at most 253 characters, each label 1
@@ -1986,8 +1361,8 @@ whitespace inside a value, a single label, a port or path, and an IP address
 or that the reviewed list doesn't name, turns company sharing off for the
 whole deployment: Pages offers no domain and grants nothing through a stored
 one until the setting is fixed. A bad reviewed entry fails when
-`identity-provider.mjs` loads, so it fails the tests, not a deployment
-([worker/domain-access.mjs](worker/domain-access.mjs) `companyViewDomains`).
+`identity-provider.ts` loads, so it fails the tests, not a deployment
+([worker/domain-access.ts](worker/domain-access.ts) `companyViewDomains`).
 
 A reader proves a domain with a verified email: a browser or OAuth sign-in
 counts for six hours, and an API key's account email until the provider lookup
@@ -2024,16 +1399,15 @@ Metadata uses global `fetch`, never a service or VPC binding. Public sites
 remain reachable; a site's authentication must still protect it from public
 Internet callers.
 
-`cloudflare-stage.mjs` generates these together, including for existing
-profiles that have neither setting. A profile cannot override them. The
-release archive carries the same pair in `wrangler.json` and its manifest.
-When updating the release pin for **pages-dev**, mirror both in
+The release package carries the pair in `wrangler.json`, and its manifest
+lists them in `structural_fields` and `structural_vars`. When updating the
+release pin for **pages-dev**, mirror both in
 `Kilo-Org/cloud/services/pages/wrangler.jsonc` in that same PR. Its predeploy
 build compares structural fields and variables before deploying, so an old
 config refuses the new package at build time while the previous Worker keeps
 serving. Copy the complete `compatibility_flags` array from the package;
-do not keep `global_fetch_private_origin` alongside it. No host marker,
-firewall rollout, new secret or client-by-client opt-in is needed.
+do not keep `global_fetch_private_origin` alongside it. No new secret or
+client-by-client opt-in is needed.
 
 The variable records the package's runtime contract; it does not itself make
 fetch safe. Keep the flag and variable together when deploying by another
@@ -2046,8 +1420,8 @@ consent.
 
 ### Native celld and other runtimes
 
-The native installer does not implement Cloudflare's routing flag and does
-not configure metadata egress. New metadata-based authorizations return 503
+celld does not implement Cloudflare's routing flag, and nothing here
+configures metadata egress for it. New metadata-based authorizations return 503
 unless the operator has established equivalent public-only HTTPS fetching
 and set `PAGES_OAUTH_METADATA_EGRESS=public-https`. The boundary must cover the
 actual connection after DNS resolution, including changed answers, private
@@ -2055,7 +1429,7 @@ IPv4/IPv6 destinations, proxies and destination translation. Setting the
 variable without that boundary is unsafe. There is no unrestricted fallback
 or exception for a familiar product name.
 
-On unqualified native deployments (including disposable page10), new
+On a native deployment without that boundary, new
 metadata-based sign-ins return 503 while existing grants still refresh and
 revoke, and fixed `pages-kilo` and `pages-chatgpt` clients do not fetch
 metadata. Local sign-in and fixed-client paths do not require metadata egress.
@@ -2069,10 +1443,10 @@ these checks.
 
 ## Telemetry
 
-Service units enable `CELLD_OTEL=1` and `CELLD_OTEL_RETENTION=30d` with celld's
-five-minute/5 MiB batching defaults. Every profile also sets
-`OTEL_TRACES_SAMPLER=always_on`. Requests reach it with a `traceparent` whose
-sampled flag is clear. For a request with an unsampled parent, celld's default
+A celld deployment turns telemetry on with `CELLD_OTEL=1` and sets its
+retention with `CELLD_OTEL_RETENTION`, such as `30d`; batching uses celld's
+five-minute/5 MiB defaults. Set `OTEL_TRACES_SAMPLER=always_on` as well.
+Requests reach it with a `traceparent` whose sampled flag is clear. For a request with an unsampled parent, celld's default
 `parentbased_always_on` sampler records nothing, including the Worker's
 `console` lines.
 
@@ -2080,11 +1454,11 @@ Spans record outbound fetch URLs in full. `create_page_asset_upload` with
 `file` fetches the caller's download URL, which can carry a short-lived signature in its query.
 Telemetry lives under the fleet bucket's `telemetry/` prefix, so it has the same
 readers as the Page documents and storage beside it. Restrict bucket read access
-accordingly; retention is 30 days. Verify actual Parquet delivery under
+accordingly. Verify actual Parquet delivery under
 `<fleet-prefix>/telemetry/{traces,logs}`; configuration alone is not evidence of
 delivery. Retention collects dated partitions, not an exact rolling-hour cutoff.
 Usage events are `pages.usage.v1` JSON log lines from
-[worker/usage.mjs](worker/usage.mjs), with principal, surface, driver, agent,
+[worker/usage.ts](worker/usage.ts), with principal, surface, driver, agent,
 client and model:
 
 - `mcp.initialize` on `/mcp`.
@@ -2122,7 +1496,7 @@ floor in one transaction and then deletes the old rows in bounded statements
 over one or more runs.
 
 Auth events are `pages.auth.v1` JSON log lines from
-[worker/auth-events.mjs](worker/auth-events.mjs), on the same channel and with
+[worker/auth-events.ts](worker/auth-events.ts), on the same channel and with
 the same 30-day retention. They are the record of who signed in or connected
 an agent: the auth tables hold only live state, and expired or revoked rows
 are deleted. Each line has `action`, `timestamp`, and, where known,
@@ -2175,7 +1549,7 @@ GROUP BY ALL ORDER BY day DESC, principal;"
 ```
 
 Pages on plain Automerge sync add two lines from
-[worker/plain-sync-log.mjs](worker/plain-sync-log.mjs), with the Page id but
+[worker/plain-sync-log.ts](worker/plain-sync-log.ts), with the Page id but
 no principal: `page.sync_refused` for a browser frame the host refused
 (`reason`, and for a fatal refusal the close `code`, `status` and `close`;
 repeats on one connection, including frames refused after its close, are
@@ -2199,7 +1573,7 @@ busy wall time as `dur`, and its slowest run as `<name>_max`. The header carries
 fixed metric names, durations and counts only: no ID, principal, title, path,
 hash or error text. It is never sent on `/mcp`, public routes or a refusal
 before authentication, and no `Timing-Allow-Origin` is sent.
-[worker/server-timing.mjs](worker/server-timing.mjs) defines the recorder and
+[worker/server-timing.ts](worker/server-timing.ts) defines the recorder and
 explains why a phase of pure CPU work reads as zero on Workers.
 
 Set the plain variable `PAGES_SERVER_TIMING=off` to stop sending it. It is a
@@ -2235,13 +1609,12 @@ status reports signed out and clears the cookie, authenticated routes answer
 ### The overlap
 
 The overlap counts from when the Worker starts signing with the new key: the
-install on lab1, the `wrangler secret put` on Cloudflare. It does not count
-from the rotation. It is the longest a value signed with an older key stays in
+`wrangler secret put` on Cloudflare. It does not count from the rotation. It is the longest a value signed with an older key stays in
 use:
 
-- **30 days** on targets with OAuth (every current Pages target).
+- **30 days** on deployments with OAuth.
   OAuth grants keep a snapshot of the session's email proof for the grant's
-  lifetime (`OAUTH_REFRESH_SECONDS`, `shared/oauth-grant.mjs`). Page quota
+  lifetime (`OAUTH_REFRESH_SECONDS`, `shared/oauth-grant.ts`). Page quota
   and domain-view rules check those proofs against their own verification
   time, with no age limit. Retiring the key sooner silently drops quota and
   domain rules for older grants until the client signs in again.
@@ -2254,74 +1627,6 @@ Cookies, proofs and cursors signed by the active key are all shorter-lived.
 A rotation also changes notebook-cloud's `account_key` once, which only resets
 its viewer's cached notebook list.
 
-### On lab1
-
-`/etc/<service>/session-keys.json` (root, `0600`) holds the keyring. Without
-it, the installer reads `session-secret` and writes it as the single secret, as
-before. With it, the installer writes only the keyring variable and never reads
-`session-secret`. A malformed keyring, or neither file, stops the installation
-before it writes anything.
-
-From `apps/pages`, with a prepared stage of the running release on the host. The
-stage must come from a build with the keyring (its manifest lists
-`session-keys.mjs`).
-
-```sh
-node scripts/deploy.mjs --target page10 rotate-key                      # plan
-node scripts/deploy.mjs --target page10 rotate-key --apply --from k1
-node scripts/deploy.mjs --target page10 install REMOTE_STAGE --apply
-# 30 days after that install (7 without OAuth)
-node scripts/deploy.mjs --target page10 retire-key                      # plan
-node scripts/deploy.mjs --target page10 retire-key --apply --from k2
-node scripts/deploy.mjs --target page10 install REMOTE_STAGE --apply
-```
-
-`rotate-key` and `retire-key` stream
-[session-keys.mjs](scripts/deployment/session-keys.mjs) from this checkout to the
-host and run it as root under the deployment lock. Plans and receipts list kids
-and times, never secrets. `--from` names the active kid the plan showed: a
-retried `--apply` after an uncertain result finds a different active kid and
-refuses, rather than adding a second key. Neither command touches the Worker.
-The keyring reaches it on the next install.
-
-**Rotate.** The first rotation seeds `k1` from `session-secret`, then moves
-that file to `session-secret.k1` before it writes the keyring. Rotation
-generates the new secret on the host. A secret with surrounding whitespace is
-refused rather than seeded, because the Worker would read different bytes. An
-interrupted rotation resumes from `session-secret.k1`. Moving the file aside
-makes an installer from before the keyring fail early. It reads
-`session-secret` before it writes any release file, so it can't deploy `k1`
-alone and sign out everyone who signed in under the new key.
-
-**Install.** The installer records in `/etc/<service>/session-keys-active.json`
-when every node began serving the keyring's active key, and which deployment
-that was. The record carries forward only while each install replaces the
-deployment it names with the same active key. A new active key, a rollback, a
-failed install or an install without the keyring in between restarts the
-clock. Each keyring install also rewrites the session variables in every older
-`/opt/<service>/releases/*/wrangler.json` to the current keyring and leaves
-their other variables as installed. A `celld deploy` rollback to one of them
-then signs with the current keys. A retired key can't come back with it, and
-retired secrets leave the host's disk at the next install. Earlier deployments
-in the bucket keep the variables they were deployed with.
-
-**Retire.** `retire-key` refuses until the installer's record names the
-keyring's active key, and the local node's `/state` reports the deployment that
-record names. It then waits the overlap from the record's time. `--kid`
-retires one key. `--force` skips the wait and the record check, and signs out
-whatever the retired keys still protect. Retiring `k1` deletes
-`session-secret.k1`. A retried retire reports `nothing_to_do`.
-
-**Rollback.** A timeout's rollback advice refuses a release from before the
-keyring, because it reads only `session-secret`, which rotation moved aside.
-`deploy.mjs install` of such a stage fails for the same reason. A direct
-`celld deploy` of such a release directory bypasses both. After a keyring
-install that directory carries only the keyring, which that build doesn't
-read, so it runs with no session key: it refuses every sign-in and reads no
-session rather than signing with a stale key. Even with `session-secret` restored, a build from before the
-keyring can't open `kid.iv.ct` seals: its refresh path fails with `503` for
-those sessions until they sign in again.
-
 ### On Cloudflare
 
 Store the keyring as a Worker secret. Workers secrets are write-only, so keep
@@ -2329,13 +1634,16 @@ the current keyring in the team secret store and edit a local copy with the
 same helper:
 
 ```sh
-node scripts/deployment/session-keys.mjs rotate --file KEYRING.json --secret-file SECRET   # plan
-node scripts/deployment/session-keys.mjs rotate --file KEYRING.json --apply --from k1
+node scripts/session-keys.mjs rotate --file KEYRING.json --secret-file SECRET   # plan
+node scripts/session-keys.mjs rotate --file KEYRING.json --secret-file SECRET --apply --from k1
 wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEYRING.json
 ```
 
-- **First rotation:** pass `--secret-file` to seed `k1` from the current single
-  secret. Once the keyring secret is active, remove the single secret with
+- **First rotation:** there is no keyring file yet, so `--secret-file` seeds
+  `k1` from the current single secret, on the plan and on the apply. A later
+  rotation reads the keyring file and needs no `--secret-file`; pass the
+  active kid the plan shows as `--from`. Once the keyring secret is active,
+  remove the single secret with
   `wrangler secret delete NOTEBOOK_CLOUD_APP_SESSION_SECRET`.
 - **Overlap timing:** `retire` measures the overlap (30 days by default) from
   `activated_at`, which `rotate` sets at rotation time. Run
@@ -2347,77 +1655,19 @@ wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEY
   and delete the local copy.
 - **Rollback guard:** before running `wrangler rollback` across a rotation,
   verify which `NOTEBOOK_CLOUD_APP_SESSION_KEYS` the target version runs with (a
-  pre-keyring version reads only the single secret). `prepare` refuses either
-  variable in a build's committed vars.
+  pre-keyring version reads only the single secret).
+- **STS-served keyring:** a deployment that binds `STS` reads the keyring from
+  its bundle instead ([Runtime secrets from
+  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to; every
+  isolate picks it up within five minutes, with no `wrangler secret put`.
 
 ## Cloudflare Workers package
 
-[cloudflare-stage.mjs](scripts/cloudflare-stage.mjs) packages a build for one
-Cloudflare Workers deployment. It is a tested packaging path, **not a qualified
-deployment**: no Workers deployment has run this release with people on it.
-
-The Worker's classes, migrations, cron triggers and asset handling come from
-[worker-shape.mjs](scripts/worker-shape.mjs), which the celld build also uses.
-Everything a deployment decides comes from a profile, a JSON file kept outside
-the repository:
-
-```json
-{
-  "name": "pages-example",
-  "account_id": "0123456789abcdef0123456789abcdef",
-  "workers_dev": true,
-  "d1": {
-    "auth": { "database_name": "pages-example-auth", "database_id": "D1_UUID" },
-    "usage": { "database_name": "pages-example-usage", "database_id": "D1_UUID" }
-  },
-  "r2_bucket": "pages-example-assets",
-  "vars": {
-    "NOTEBOOK_CLOUD_PUBLIC_ORIGIN": "https://pages-example.example.workers.dev"
-  }
-}
-```
-
-`account_id` is optional; without it Wrangler uses `CLOUDFLARE_ACCOUNT_ID` or
-asks. `vars` holds the deployment's plain variables: the public origin
-(required, an `https` origin), the identity provider's settings and any
-`PAGES_*` setting such as `PAGES_CATALOG_INDEX`. The helper refuses a profile
-with an unknown field, a D1 id that is not a UUID, or a variable that is a
-secret or a test switch.
-
-A deployment served from its own hostname names it, with the zone that holds
-it, and turns `workers_dev` off:
-
-```json
-{
-  "workers_dev": false,
-  "custom_domain": { "hostname": "pages.example.com", "zone_name": "example.com" },
-  "vars": { "NOTEBOOK_CLOUD_PUBLIC_ORIGIN": "https://pages.example.com" }
-}
-```
-
-The package then carries one route, `{ pattern, zone_name, custom_domain:
-true }`, and `wrangler deploy` attaches the domain and creates its DNS record.
-The zone must be in the same Cloudflare account as the Worker. The helper
-refuses a custom domain that is not the public origin, and one beside
-`workers_dev: true`: the Worker checks requests against one origin, so a
-second address would serve pages a browser cannot use. Name the zone here and
-do not use `wrangler deploy --domain`, which cannot name it: the API then
-answers "Can't infer zone from route" for a zone it would find by name.
-Without `custom_domain` the package sets no route.
-
-Create the two D1 databases and the R2 bucket first, then put their names and
-ids in the profile. From `apps/pages`, with clean committed source and a
-matching Pages build:
-
-```sh
-node scripts/cloudflare-stage.mjs /tmp/pages-cloudflare-release PROFILE.json
-node_modules/.bin/wrangler deploy --config /tmp/pages-cloudflare-release/wrangler.json --dry-run
-```
-
-Use a new destination directory each time. The session keyring goes in with
-`wrangler secret put` ([On Cloudflare](#on-cloudflare)), never in the profile. A
-Worker with people on it also needs the memory, recovery and overload behaviour
-qualified on Workers; the limits in this release are sized for the celld hosts.
+A Cloudflare deployment runs the
+[release package](#deployment-neutral-release-package) with the operator's own
+Wrangler file. The package fixes what the code decides. The operator's file
+mirrors those fields and supplies everything the deployment decides; see
+[The operator's Wrangler file](#the-operators-wrangler-file).
 
 ### Deployment-neutral release package
 
@@ -2441,10 +1691,10 @@ structural, fixed by the code: `main`, `no_bundle`, `compatibility_date`,
 `assets`, `durable_objects`, `migrations`, `triggers`, `preview_urls`,
 `observability`, and the variables `NOTEBOOK_CLOUD_OIDC_FLOW` and
 `PAGES_OAUTH_METADATA_EGRESS`. These are
-profile-bound and absent from the package: `name`, `account_id`, `workers_dev`,
-`routes`, `d1_databases`, `r2_buckets`, and every other variable. A change to
-`worker-shape.mjs` or `structuralConfig()` changes what an operator must
-mirror in their own file.
+absent from the package, and the operator's own Wrangler file supplies them:
+`name`, `account_id`, `workers_dev`, `routes`, `d1_databases`, `r2_buckets`,
+and every other variable. A change to `worker-shape.mjs` or
+`structuralConfig()` changes what an operator must mirror in their own file.
 
 The archive also carries the [output Worker](#interactive-output-host), so
 one pin and one digest cover the Pages Worker and the frame shell it embeds.
@@ -2452,7 +1702,7 @@ one pin and one digest cover the Pages Worker and the frame shell it embeds.
 
 | File | Contents |
 | --- | --- |
-| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `pnpm run build` bundles it from `output/worker.mjs` |
+| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `pnpm run build` bundles it from `output/worker.ts` |
 | `output/wrangler.json` | `outputStructuralConfig()` in [cloudflare-stage.mjs](scripts/cloudflare-stage.mjs): `main`, `no_bundle`, `compatibility_date`. No name, route, account, `workers_dev`, binding or variable |
 
 The manifest lists both files in `entries` and their structural fields as
@@ -2487,6 +1737,99 @@ the shell deploys before the viewer that mounts the new path.
 A consumer whose archive check refuses unknown top-level entries must accept
 `output/` in the same change that pins the first release carrying it.
 
+### Runtime secrets from STS
+
+A deployment can have the Worker read its Pages runtime secrets from the
+`STS` SecretsBroker instead of holding copies:
+
+```json
+{
+  "services": [
+    {
+      "binding": "STS",
+      "service": "sts",
+      "entrypoint": "SecretsBroker",
+      "props": { "caller": "pages-example" }
+    }
+  ]
+}
+```
+
+`services` is a deployment's own field, like the D1 and R2 bindings, so it is
+not in the package. Binding it is the whole switch: a Worker with `env.STS`
+always requires `PAGES_KILO_EXCHANGE_SECRET` and `NOTEBOOK_CLOUD_APP_SESSION_KEYS`
+from the bundle. Slack previews are optional. Leave `PAGES_SLACK_TEAM_ID` unset
+or empty to keep previews off (404); no Slack credentials are required or
+passed to handlers. Before setting the team ID, provision `PAGES_SLACK_BOT_TOKEN`
+and `PAGES_SLACK_SIGNING_SECRET` in the deployment's STS grant. Both then
+become mandatory, even for requests unrelated to Slack.
+
+Each required name must be a non-empty string. If it is absent or listed as
+`missing`, the request fails with `500 server_misconfigured`. Logs name the
+missing keys, never their values. STS is authoritative: local copies cannot
+mask a broken grant. Deployments without STS continue to use their own values.
+
+The bundle is cached per isolate for five minutes. When the window ends, the
+Worker revalidates with the cached etag and accepts a `not_modified` answer;
+the first read past the window waits for that one RPC.
+When STS answers `unavailable` or the RPC fails or times out (five seconds),
+the Worker serves its last good bundle for up to 24 hours, then fails closed.
+`denied` fails immediately and never serves the last good copy, and a bundle
+the Worker cannot parse or a malformed keyring fails closed without entering
+the cache. Keep existing Worker copies while rollback to a pre-STS version is possible;
+delete them once rollback is no longer needed.
+
+Because traces would carry secret-holding requests, the package's structural
+config enables Worker observability with `traces: { "enabled": false }`, and a
+deployment mirrors that in its own file. STS refuses the grant otherwise.
+
+### The operator's Wrangler file
+
+The operator's file deploys the Pages Worker from the extracted archive. Copy
+every field in the manifest's `structural_fields` from the package's
+`wrangler.json`, and every variable in `structural_vars`. `main` and
+`assets.directory` are paths inside the archive. Then add what the deployment
+decides:
+
+- **Bindings.** The manifest's `bindings` names them: the D1 bindings `DB`
+  (auth, catalog and quota storage) and `PAGES_USAGE` (usage history), and the
+  R2 binding `PAGES_ASSETS`. Create the two databases and the bucket first,
+  then bind each name to its `database_name` and `database_id` or
+  `bucket_name`. Nothing in the package creates a resource.
+- **Variables.** `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, the identity provider's
+  settings and any other `PAGES_*` setting, such as `PAGES_CATALOG_INDEX`.
+  `NOTEBOOK_CLOUD_LOCAL_OIDC` and `PAGES_E2E_ONLY` are for local development
+  and tests; leave them unset.
+- **Secrets.** The session keyring or single session secret and the identity
+  provider's client secret go in with `wrangler secret put`
+  ([On Cloudflare](#on-cloudflare)), never as plain variables. A deployment
+  that binds `STS` gets the session keyring and Kilo exchange secret from the bundle, plus both
+  Slack keys when previews are enabled ([Runtime secrets from
+  STS](#runtime-secrets-from-sts)).
+- **Address.** A deployment has one address. Where the Worker authenticates a
+  request, it refuses an `Origin` other than `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`
+  (`requireSameOrigin` in `worker/auth.ts`), so a second address would serve
+  pages whose own requests it refuses. A deployment on its own hostname sets `workers_dev: false`, sets
+  `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` to that hostname's `https` origin, and
+  attaches the hostname with one route that names its zone:
+
+  ```json
+  {
+    "workers_dev": false,
+    "routes": [{ "pattern": "pages.example.com", "zone_name": "example.com", "custom_domain": true }]
+  }
+  ```
+
+  Name the zone in the route. `wrangler deploy --domain` sends only the
+  hostname, and Cloudflare's API can then answer "Can't infer zone from
+  route".
+
+Check the file with a dry run before the first deploy:
+
+```sh
+wrangler deploy --config WRANGLER_FILE --dry-run
+```
+
 ## Brand card
 
 A link to `/`, `/connect` or a Page with no published preview unfurls with the
@@ -2508,15 +1851,15 @@ sha256. An image drawn some other way gets the same key from
 `shasum -a 256 card.png | cut -c1-12`.
 
 Upload it, set the variable, then deploy. On Cloudflare, with the bucket the
-deployment's profile names:
+deployment binds as `PAGES_ASSETS`:
 
 ```sh
 node_modules/.bin/wrangler r2 object put <bucket>/brand/social-card-<v>.png \
   --file card.png --content-type image/png --remote
 ```
 
-Add `"PAGES_SOCIAL_CARD": "brand/social-card-<v>.png"` to the profile's
-`vars` (or the deployment's own Wrangler file), and deploy. The variable
+Add `"PAGES_SOCIAL_CARD": "brand/social-card-<v>.png"` to the `vars` of the
+deployment's own Wrangler file, and deploy. The variable
 belongs to the deployment: it is not one of the package's `structural_vars`,
 so a release package needs no change to carry it.
 
@@ -2535,6 +1878,90 @@ When the object is missing or can't be read, the card's URL answers with the
 built-in card for five minutes, and the isolate logs
 `site.social_card_unavailable` with the key and `missing` or `read_failed`.
 Unset the variable to go back to the built-in card.
+
+## Empty-state illustrations
+
+Pages bundles drawings for search, trash, project, shared, unread and comments.
+Set an HTTPS asset URL for any state in the deployment’s Wrangler vars. For
+example, a deployment serving its own search illustration can set:
+
+```json
+{
+  "PAGES_EMPTY_STATE_SEARCH_URL": "https://cdn.example.org/pages/search.03c46a.webp"
+}
+```
+
+Use the same naming pattern for the other states, such as
+`PAGES_EMPTY_STATE_TRASH_URL` or `PAGES_EMPTY_STATE_UNREAD_URL`.
+The Pages image route redirects the browser to the configured URL for that
+state. Use versioned URLs so a CDN can cache each illustration independently.
+Browsers can cache the redirect for five minutes. Unconfigured states use the
+bundled drawing, as does the viewer when a custom image fails to load.
+Each view fits the illustration inside 176 × 112 CSS pixels, smaller in
+the comments panel. The viewer supplies the accessible text.
+
+## First-visit starter Pages
+
+An empty library offers Focus Page, Design Doc and Dashboard. Selecting one
+creates a private Page in the signed-in account. Dashboard includes a copy of
+a four-week fictional cohort dataset in the new Page’s asset storage. Its chart
+and table both follow the Page’s named source.
+
+Set the Wrangler variable `PAGES_STARTERS` to a comma-separated list to choose
+and order the cards, for example `dashboard,focus`. The default is
+`focus,design,dashboard`. An empty string disables the picker. Dashboard
+requires the `PAGES_ASSETS` bucket binding. To supply your own opening
+content, set `PAGES_STARTER_FOCUS_MARKDOWN`, `PAGES_STARTER_DESIGN_MARKDOWN`
+or `PAGES_STARTER_DASHBOARD_MARKDOWN`. A new Dashboard appends the chart and
+table after that Markdown. Changes apply to future copies.
+
+## White-label theme tokens
+
+One Pages build serves every deployment. To customize a deployment’s colors,
+corner radius, elevation shadows (`--shadow-sm`, `--shadow-popover`,
+`--shadow-modal`, `--shadow-sheet`), or font stacks (`--output-ui-font`,
+`--output-mono-font`, `--output-document-font`) without forking components, set
+the Wrangler variable `PAGES_THEME_TOKENS` to a JSON object of allowlisted
+semantic custom properties from `src/styles/notebook-tokens.css` and
+`apps/pages/viewer/style.css` (either flat for `:root`, or split into `light`
+and `dark` maps):
+
+```json
+{
+  "PAGES_THEME_TOKENS": "{\"light\":{\"--primary\":\"#1a56db\",\"--radius\":\"0.5rem\"},\"dark\":{\"--primary\":\"#60a5fa\"}}"
+}
+```
+
+When configured, the Worker serves the compiled overrides at same-origin
+`/deployment-theme.css` (`Cache-Control: public, max-age=300`) and appends a
+content-hashed `<link rel="stylesheet" href="/deployment-theme.css?v=...">` to
+HTML responses so CSP stays `style-src 'self'`. When `PAGES_THEME_TOKENS` is
+unset or empty, no extra `<link>` is injected and no extra request is made.
+Unknown property names and unsafe values (`url(...)`, `expression(...)`, `;`,
+braces, control characters) are silently ignored.
+
+## White-label brand wordmark and mark
+
+Deployments can override the product wordmark, tab title, favicon, and
+light/dark brand marks via Wrangler vars without forking components:
+
+```json
+{
+  "PAGES_BRAND_NAME": "Quill",
+  "PAGES_BRAND_MARK_URL": "https://cdn.example.com/quill-mark.svg",
+  "PAGES_BRAND_MARK_DARK_URL": "https://cdn.example.com/quill-mark-dark.svg"
+}
+```
+
+- `PAGES_BRAND_NAME`: printable display name (up to 40 characters) replacing
+  `Pages` in the header brand, `<title>`, and `og:site_name`.
+- `PAGES_BRAND_MARK_URL` / `PAGES_BRAND_MARK_DARK_URL`: HTTPS asset URLs
+  redirected via same-origin `/brand-mark.svg` and `/brand-mark-dark.svg`
+  (`302`, `Referrer-Policy: no-referrer`, `?default` serves the built-in SVG).
+  When only `PAGES_BRAND_MARK_URL` is set, dark mode uses the same mark.
+- When none of these variables are set, responses pass through untouched with
+  no extra requests. OAuth pages with `img-src data:` keep the built-in `data:`
+  favicon while still adopting `PAGES_BRAND_NAME`.
 
 ## Copying a Project to a new target
 
@@ -2576,7 +2003,7 @@ Each step reads a bearer token from the environment and sends it only in the
 ```sh
 PAGES_SOURCE_TOKEN_FILE=~/.config/pages/anaconda-api-key \
   node scripts/project-transfer.mjs export \
-  --source https://page10.runtimed.run \
+  --source https://old-pages.example.com \
   --project prj_797f9475-6855-4ce5-8203-9f66cfc417c1 \
   --out guide.bundle.json
 ```
@@ -2588,7 +2015,7 @@ The bundle is JSON for review before import:
   "format": "nteract-pages-project-bundle",
   "version": 5,
   "bundle_id": "<uuid>",
-  "source": { "origin": "https://page10.runtimed.run", "project_id": "prj_…", "document_id": "…" },
+  "source": { "origin": "https://old-pages.example.com", "project_id": "prj_…", "document_id": "…" },
   "exported_at": "2026-11-01T00:00:00.000Z",
   "project": {
     "title": "…",
@@ -2637,7 +2064,7 @@ Bundle structure and compatibility rules:
   with `target_unsupported`.
 - **`markdown` and `blocks`.** `markdown` joins a Page's blocks with a blank
   line; `blocks` appears only on multi-block Pages so each block is written
-  separately. Because a Page10 target refuses math and HTML with
+  separately. Because Pages refuses math and HTML with
   `unsupported_markdown`, import writes such blocks as literal text. If you
   hand-edit `markdown`, update `blocks` to match or delete it (import refuses a
   mismatch).
@@ -2672,7 +2099,7 @@ outside the Project.
 node scripts/project-transfer.mjs import --bundle guide.bundle.json --dry-run
 PAGES_TARGET_TOKEN_FILE=~/.config/pages/anaconda-api-key \
   node scripts/project-transfer.mjs import \
-  --target https://page10.runtimed.run \
+  --target https://pages.example.com \
   --bundle guide.bundle.json
 ```
 
@@ -2752,11 +2179,19 @@ A body edit refused with `resync_required` needs none of these: the run rereads
 the Page and writes its whole body again, which gives the same result whether or not the edit
 applied.
 
+## Cloudflare Web Analytics
+
+For a proxied deployment using Cloudflare's automatic beacon injection, set
+`PAGES_CLOUDFLARE_WEB_ANALYTICS="1"` on the Pages host. This permits the
+beacon script in the viewer CSP. Reports use the existing same-origin
+`/cdn-cgi/rum` endpoint. Enable automatic injection separately in Cloudflare.
+The default viewer policy and the output frame do not include this permission.
+
 ## Interactive output host
 
 Set `PAGES_OUTPUT_FRAME_URL` in the deployment's Worker environment to use your
 own output host, for example `https://widgets.example.net/frame/v2/`. Without
-it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.mjs`. The URL must use
+it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.ts`. The URL must use
 HTTPS on a separate origin from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, without
 credentials, query parameters or fragments. Use a separate registrable domain
 for untrusted widget code, and never put application cookies on that domain.
@@ -2765,12 +2200,12 @@ The gateway puts the configured URL in the delivered app shell and sets its
 `frame-src` CSP to the same origin. Root, Page links and published-preview
 shells all use this configuration. These configured HTML responses are
 `no-store`; hashed application assets keep their normal caching. The build
-artifact does not need rebuilding for a different output host. Cloudflare
-profiles can set the variable in `vars`; other hosts pass it to the Worker
-environment. Changing this setting does not grant widgets credentials, Page
+artifact does not need rebuilding for a different output host. A Cloudflare
+deployment sets the variable in its own Wrangler file's `vars`; other hosts
+pass it to the Worker environment. Changing this setting does not grant widgets credentials, Page
 write access, or microphone access.
 
-The output shell is its own Worker, `output/worker.mjs`, on its own domain.
+The output shell is its own Worker, `output/worker.ts`, on its own domain.
 `pnpm run build` bundles it into `dist/output/worker.js`, and the
 [release package](#deployment-neutral-release-package) ships that module as
 `output/worker.js`. `wrangler.output.toml` deploys the same module by hand
@@ -2780,7 +2215,7 @@ it from `apps/pages`, so that the build command runs in this package. Its
 `scripts/output-smoke.mjs`, it answers `pages-output-v2` with no id.
 
 The shell serves the frame paths in `OUTPUT_FRAME_PATHS`
-(`shared/output-frame-paths.mjs`), and the viewer mounts `OUTPUT_FRAME_PATH`,
+(`shared/output-frame-paths.ts`), and the viewer mounts `OUTPUT_FRAME_PATH`,
 one of them. Each path serves the frame's bootstrap document
 (`@nteract/output-frame/bootstrap`) with `Cache-Control: public,
 max-age=300, no-transform`; `/health` and every other answer stay
@@ -2792,22 +2227,19 @@ path. Only a change to the bootstrap document adds a new versioned path,
 keeps serving the previous one for at least one release, and deploys the shell
 before the viewer that mounts the new path.
 
-On a target with an isolated output service (`output` in its profile), the
-installer (`scripts/deployment/install.mjs`) fetches the receipt's
-`output_frame_path` from that service before it installs anything. It refuses
-the release, with a message that names the path, unless the service answers
-200 with one attribute-free script, the bootstrap, whose sha256 is the
-receipt's `output_frame_bootstrap_sha256`. Update the output service first.
-The output service serves no view libraries: the Pages Worker serves its own
+Before a release goes live, its output host must serve the receipt's
+`output_frame_path` with one attribute-free script, the bootstrap, whose
+sha256 is the receipt's `output_frame_bootstrap_sha256`. Nothing in this
+repository checks that for a deployment; its operator runs step 4 of the
+release package's shell steps. Update the output host first.
+The output host serves no view libraries: the Pages Worker serves its own
 build's catalog at `/catalog/<revision>/`, and views load it from there unless
 the deployment names a [library origin](#library-origin).
-A Cloudflare deployment of `output/worker.js` has no such check in this
-repository; its operator runs step 4 of the release package's shell steps.
 
 ### Library origin
 
 A module view imports the libraries in the build's catalog (`d3`,
-`@observablehq/plot`, React, Sift) from `/catalog/<revision>/`. The view's
+`@observablehq/plot`, `plotly.js`, React, Sift) from `/catalog/<revision>/`. The view's
 frame loads them itself, from the frame's opaque origin. A deployment reached
 at a public address serves them from its own origin, and needs nothing set.
 
@@ -2853,6 +2285,15 @@ It uploads each file with its content type and
 `Cache-Control: public, max-age=31536000, immutable`, using wrangler's current
 login.
 
+The R2 publisher also writes KaTeX fonts and then their stylesheet under
+`assets/katex/<sha256-of-katex.css>/`. Any deployment can link to that
+stylesheet on the shared origin. Its URL stays valid when unrelated libraries
+change. The KaTeX module selects this path on the managed origin and the
+stylesheet beside the module on self-hosted origins. Font URLs are relative. Serve CSS as `text/css` and fonts as `font/woff2`, `font/woff`
+and `font/ttf` with the same CORS and cache headers as the modules.
+Set `PAGES_LIBRARY_ORIGIN=https://libraries.kilousercontent.com` to use the
+shared copy from any deployment carrying a published revision.
+
 Kilo's library origin is `https://libraries.kilousercontent.com`: the R2 bucket
 `nteract-pages-libraries` on the Kilo Code account, published by hand like the
 output shell. Publish a build's revision there before deploying that build to
@@ -2863,8 +2304,7 @@ this way, 404s included.
 The setting must name a public host. Pages checks that it is an HTTPS origin
 but can't tell a public address from a private one; a library origin on the
 tailnet fails with the same `local` address space error. Set it with the
-deployment's other vars, as for `PAGES_TAILSCALE_LOGINS`; the installer's
-profiles don't carry it.
+deployment's other vars, as for `PAGES_TAILSCALE_LOGINS`.
 
 Whoever can write to the library host can add catalog revisions, and a view's
 pin names a revision, so keep only catalogs from builds you trust there.

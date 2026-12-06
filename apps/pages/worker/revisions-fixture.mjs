@@ -1,6 +1,6 @@
 // Test support: a Page host's revision table over in-memory storage. The
 // Worker never imports it.
-import { headsFor, revisionsFor } from "./revisions.mjs";
+import { headsFor, revisionsFor } from "./revisions.ts";
 
 /** `{ handles(requests), handle(doc, heads), heads(doc, handle, name) }`, the shape readTool and
  * readChangesTool take as `revisions`, backed by its own storage. */

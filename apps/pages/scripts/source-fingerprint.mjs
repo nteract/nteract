@@ -1,11 +1,16 @@
+// @ts-check
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { RECORD_STORAGE_MODES, PLAIN_STORAGE_FORMATS } from "../shared/record-storage.mjs";
-import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.mjs";
+import { viewComponents } from "../shared/widget-imports.ts";
+import { RECORD_STORAGE_MODES, PLAIN_STORAGE_FORMATS } from "../shared/record-storage.ts";
+import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.ts";
 
+// Directories that are never source: build output, installs, test output,
+// and `upstream` and `.source-cache`, which a checkout set up before Pages
+// joined the workspace still holds.
 const excluded = new Set([
   ".output-dist",
   ".wrangler",
@@ -18,19 +23,28 @@ const excluded = new Set([
   ".celld",
   ".git",
 ]);
+/** @param {string | Uint8Array} bytes */
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+/** @param {string} app */
 const repository = (app) =>
   execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: app, encoding: "utf8" }).trim();
 
-/** Hash only the Pages app, the pinned upstream setup, and imported local source. */
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?["'](\.[^"']+)["']/g;
+
+/** Hash only the Pages app, the workspace manifests, and imported local source.
+ * @param {string} app
+ */
 export function sourceFingerprint(app, { root = repository(app), verifyInstalled = false } = {}) {
-  // Install/publish can import the adapter without build dependencies. Only
-  // preparation needs TypeScript, resolved from this trusted checkout.
+  // Importing this module needs no build dependencies. Taking a fingerprint
+  // needs TypeScript, resolved from this trusted checkout.
+  /** @type {typeof import("typescript")} */
   const ts = createRequire(import.meta.url)("typescript");
   app = path.resolve(app);
   root = path.resolve(root);
+  /** @type {Set<string>} */
   const inputs = new Set();
   let outputPackageVerified = false;
+  /** @param {string} file */
   const generated = (file) => {
     const relative = path.relative(app, file);
     return (
@@ -39,6 +53,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       relative.split(path.sep).some((segment) => excluded.has(segment))
     );
   };
+  /** @param {string} file */
   function add(file) {
     file = path.resolve(file);
     const relative = path.relative(root, file);
@@ -48,6 +63,17 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       throw new Error("Source input must be a regular file: " + relative);
     if (inputs.has(file)) return;
     inputs.add(file);
+    if (file.endsWith(".css")) {
+      for (const match of readFileSync(file, "utf8").matchAll(CSS_IMPORT)) {
+        const target = path.resolve(path.dirname(file), match[1]);
+        if (!existsSync(target) || !lstatSync(target).isFile())
+          throw new Error(
+            "Unresolved CSS import: " + match[1] + " in " + path.relative(root, file),
+          );
+        add(target);
+      }
+      return;
+    }
     if (!/\.[cm]?[jt]sx?$/.test(file)) return;
     const source = ts.createSourceFile(
       file,
@@ -55,6 +81,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       ts.ScriptTarget.Latest,
       true,
     );
+    /** @param {import("typescript").Node} node */
     function visit(node) {
       const specifier =
         ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
@@ -66,32 +93,33 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
         const name = specifier.text;
         let base = name.startsWith(".")
           ? path.resolve(path.dirname(file), name)
-          : name.startsWith("@cloud/")
-            ? path.join(root, "apps/notebook-cloud/src", name.slice(7))
-            : name === "@nteract/output-frame"
-              ? path.join(root, "packages/output-frame/src/host.mjs")
-              : name.startsWith("@nteract/output-frame/")
-                ? path.join(root, "packages/output-frame/src", name.slice(22))
-                : name === "@nteract/local-oidc"
-                  ? path.join(root, "packages/local-oidc/src/index.ts")
-                  : name === "@nteract/identity"
-                    ? path.join(root, "packages/identity/src/index.ts")
-                    : name === "@nteract/session"
-                      ? path.join(root, "packages/session/src/index.ts")
-                      : name === "@nteract/sharing-panel"
-                        ? path.join(root, "packages/sharing-panel/src/index.ts")
-                        : name === "@nteract/mermaid-renderer"
-                          ? path.join(root, "packages/mermaid-renderer/src/index.ts")
-                          : undefined;
-        // An import into a generated directory, such as the pinned upstream
-        // checkout, is not source: setup.mjs and upstream-provenance.json pin it.
+          : name === "@nteract/output-frame"
+            ? path.join(root, "packages/output-frame/src/host.ts")
+            : name.startsWith("@nteract/output-frame/")
+              ? path.join(root, "packages/output-frame/src", name.slice(22))
+              : name === "@nteract/local-oidc"
+                ? path.join(root, "packages/local-oidc/src/index.ts")
+                : name === "@nteract/identity"
+                  ? path.join(root, "packages/identity/src/index.ts")
+                  : name === "@nteract/session"
+                    ? path.join(root, "packages/session/src/index.ts")
+                    : name === "@nteract/sharing-panel"
+                      ? path.join(root, "packages/sharing-panel/src/index.ts")
+                      : name === "@nteract/mermaid-renderer"
+                        ? path.join(root, "packages/mermaid-renderer/src/index.ts")
+                        : name.startsWith("@/components/ui/")
+                          ? path.join(root, "src/components/ui", name.slice(16))
+                          : name === "@/lib/utils"
+                            ? path.join(root, "src/lib/utils.ts")
+                            : undefined;
+        // An import into a generated directory, such as the frame runtime in
+        // .output-dist, is not source: the files that generate it are.
         if (base && generated(base)) base = undefined;
         if (base) {
           const resolved = [
             base,
             ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].map((ext) => base + ext),
-            path.join(base, "index.ts"),
-            path.join(base, "index.js"),
+            ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].map((ext) => path.join(base, `index${ext}`)),
           ].find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
           if (!resolved)
             throw new Error(
@@ -132,6 +160,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
     }
     visit(source);
   }
+  /** @param {string} directory */
   function walk(directory) {
     for (const name of readdirSync(directory).sort()) {
       if (
@@ -152,7 +181,14 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   // The walk covers these. Naming them fails the fingerprint when one is missing.
   for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
     add(path.join(app, name));
-  for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"])
+  for (const name of [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "scripts/licenses/katex-fonts.txt",
+    "src/styles/notebook-tokens.css",
+    ...Object.keys(viewComponents).map((id) => "src/" + id.slice(2) + ".tsx"),
+  ])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(
     [...inputs]
@@ -165,6 +201,18 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   return { algorithm: "sha256-paths-and-content-v1", sha256: sha256(JSON.stringify(files)), files };
 }
 
+/**
+ * @typedef {object} BuildReceiptOptions
+ * @property {string} [expectedFingerprint]
+ * @property {string[]} [viewerChunks]
+ * @property {string[]} [viewerAssets]
+ * @property {string[]} [releaseFiles]
+ * @property {{ revision?: string; files: string[] }} [libraryCatalog]
+ * @property {string[]} [outputFiles]
+ * @property {string} [outputFrameBootstrapSha256]
+ * @property {ReturnType<typeof import("../model/document-types.ts").formatsByType>} [documentFormats]
+ */
+
 /** `viewerChunks` lists the viewer's hashed chunk files and `viewerAssets` its
  * hashed shell assets (paths in dist). The receipt maps each to the sha256 of
  * its bytes as built; staging copies exactly these files and only when their
@@ -173,7 +221,10 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
  * receipt's `files` maps each to its sha256, so a staged bundle can be
  * checked file by file without the source tree. `outputFiles` lists the
  * output Worker's files (stage-artifacts.mjs `OUTPUT_WORKER`), certified apart
- * from `files` because only the release package carries them. */
+ * from `files` because only the release package carries them.
+ * @param {string} app
+ * @param {BuildReceiptOptions} [options]
+ */
 export function writeBuildReceipt(
   app,
   {
@@ -191,6 +242,7 @@ export function writeBuildReceipt(
   const fingerprint = sourceFingerprint(app, { root, verifyInstalled: true });
   if (expectedFingerprint && expectedFingerprint !== fingerprint.sha256)
     throw new Error("Source changed during the build; rebuild before validating");
+  /** @param {string[]} files */
   const certify = (files) =>
     Object.fromEntries(
       [...files].sort().map((file) => [file, sha256(readFileSync(path.join(app, "dist", file)))]),
@@ -204,13 +256,12 @@ export function writeBuildReceipt(
     ),
     // Matches the X-Pages-Build header and /health `build` of this bundle.
     build_id: fingerprint.sha256.slice(0, 12),
-    // The Page record storage modes this build's Worker opens. Deployment
-    // refuses a release whose receipt lacks a mode the target may hold.
+    // The Page record storage modes this build's Worker opens. A deployment
+    // compares them with the modes its Pages are stored in.
     record_storage: [...RECORD_STORAGE_MODES],
     plain_storage_formats: [...PLAIN_STORAGE_FORMATS],
-    // The formats of each document type this build reads, by type. Deployment
-    // refuses a release that does not read the formats a target's documents
-    // are in.
+    // The formats of each document type this build reads, by type. A build
+    // that does not read a deployment's document formats cannot open them.
     document_formats: documentFormats,
     viewer_chunks: certify(viewerChunks),
     viewer_assets: certify(viewerAssets),
@@ -223,8 +274,8 @@ export function writeBuildReceipt(
     // module. The release package ships that module as output/worker.js.
     output_frame_paths: [...OUTPUT_FRAME_PATHS],
     // The frame path this build's viewer mounts, and the sha256 of the
-    // bootstrap script it expects there. An installer compares the script the
-    // output host serves with it before switching (deployment/install.mjs).
+    // bootstrap script it expects there. A deployment compares the script its
+    // output host serves with it before switching.
     output_frame_path: OUTPUT_FRAME_PATH,
     output_frame_bootstrap_sha256: outputFrameBootstrapSha256,
     output_files: certify(outputFiles),

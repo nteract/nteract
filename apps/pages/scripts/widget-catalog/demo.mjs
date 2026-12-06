@@ -1,4 +1,5 @@
-import { localClient, pageEdits } from "./local-client.mjs";
+// @ts-check
+import { localClient, pageEdits, record } from "./local-client.mjs";
 // Seed a persistent Page over the local OAuth / MCP path, then exercise both
 // widgets in a new reader session. The only inputs are synthetic counts.
 import assert from "node:assert/strict";
@@ -18,6 +19,7 @@ try {
       "These example counts illustrate our dogfooding activity. Both views use the same controls. Open Activity controls in Sources to see both views that import it.",
     nonce: crypto.randomUUID(),
   });
+  assert.ok(typeof page_id === "string");
   const link = origin + "/p/" + page_id;
   console.log(link);
   const { edit, source } = pageEdits(tool, page_id);
@@ -55,23 +57,25 @@ try {
         view_revision: null,
       },
     ]);
-    await edit([{ op: "insert_node", node: { type: "view", attrs: { view_id: id } } }]);
+    await edit([{ op: "insert_node", type: "view", attrs: { view_id: id } }]);
   }
   const read = await tool("read_page", { page_id, view_id: "activity" });
-  assert.equal(read.view.view_type, "module");
+  const view = record(read.view);
+  assert.equal(view.view_type, "module");
   // The view pins the catalog the Page host serves from its own origin.
-  const pin = read.view.catalog_revision;
+  const pin = view.catalog_revision;
+  assert.ok(typeof pin === "string");
   const manifest = await (await fetch(`${origin}/catalog/${pin}/manifest.json`)).text();
   assert.equal(createHash("sha256").update(manifest).digest("hex"), pin);
-  assert.deepEqual(read.view.imports["activity-controls"], { source_id: "controls" });
-  assert.ok(read.libraries.includes("@observablehq/plot"));
+  assert.deepEqual(record(view.imports)["activity-controls"], { source_id: "controls" });
+  assert.ok(Array.isArray(read.libraries) && read.libraries.includes("@observablehq/plot"));
   await page.goto(link);
   const chart = page.frameLocator('iframe[title="Daily activity"]');
   const roles = page.frameLocator('iframe[title="Participation"]');
-  for (const [width, scheme] of [
+  for (const [width, scheme] of /** @type {const} */ ([
     [1200, "light"],
     [390, "dark"],
-  ]) {
+  ])) {
     await page.setViewportSize({ width, height: 950 });
     await page.emulateMedia({ colorScheme: scheme });
     await page.reload();

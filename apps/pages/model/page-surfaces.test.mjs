@@ -10,10 +10,10 @@ import fc from "fast-check";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import { pagePreview } from "./page-preview.mjs";
-import { cardContent } from "./page-card.mjs";
-import { openingTitleWarning } from "./title-warning.mjs";
-import { encode } from "./wordgard-doc.mjs";
+import { pagePreview } from "./page-preview.ts";
+import { cardContent } from "./page-card.ts";
+import { openingTitleWarning } from "./title-warning.ts";
+import { encode } from "./wordgard-doc.ts";
 import { SHAPES, PAGE_ID } from "../test/address-inputs.mjs";
 import { pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 
@@ -41,7 +41,7 @@ const load = async (options) => {
   );
 };
 const { PagePreview, previewNodes } = await load({
-  entryPoints: [fileURLToPath(new URL("../viewer/PagePreview.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("../viewer/PagePreview.tsx", import.meta.url))],
   plugins: [externalPackages],
 });
 

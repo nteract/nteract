@@ -7,8 +7,8 @@ import {
   initialAgents,
   openingEffects,
   transition,
-} from "./connected-agents-machine.mjs";
-import { agentAccess, routeMissing } from "./ConnectedAgents.jsx";
+} from "./connected-agents-machine.ts";
+import { agentAccess, routeMissing } from "./ConnectedAgents.tsx";
 
 const kilo = { id: "a".repeat(43), name: "Kilo" };
 const chatgpt = { id: "b".repeat(43), name: "ChatGPT" };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_PAGE_QUOTA as WORKER_MAX_PAGE_QUOTA } from "../worker/page-quota.mjs";
+import { MAX_PAGE_QUOTA as WORKER_MAX_PAGE_QUOTA } from "../worker/page-quota.ts";
 import {
   MAX_PAGE_QUOTA,
   TRASH_REQUESTS,
@@ -11,7 +11,7 @@ import {
   previewPurge,
   purgeSummary,
   restorePage,
-} from "./trash.mjs";
+} from "./trash.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 function recorder() {

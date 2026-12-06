@@ -1,18 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { filter, firstValueFrom } from "rxjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { maintainBrowserSession } from "./browser-session.mjs";
-import { sessionRefreshMachine } from "./session-refresh-machine.mjs";
-import { OUTAGE_MS } from "./reconnect-machine.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
+import { maintainBrowserSession } from "./browser-session.ts";
+import { sessionRefreshMachine } from "./session-refresh-machine.ts";
+import { OUTAGE_MS } from "./reconnect-machine.ts";
 import {
+  PAGE_RECONNECTING,
   SERVER_UNREACHABLE,
   SESSION_ENDED,
   screenBanners,
   sessionAnswerNotice,
   sessionCheckBanner,
-} from "./alerts.mjs";
-import { REQUEST_TIMEOUT_MS, request as pagesRequest } from "./request.mjs";
+} from "./alerts.ts";
+import { REQUEST_TIMEOUT_MS, request as pagesRequest } from "./request.ts";
 
 const TABLE = new URL("../test/fixtures/machines/session-refresh.json", import.meta.url);
 const identity = { principal: "one", displayName: "Kyle" };
@@ -294,7 +295,7 @@ test("a transient failure while signed out waits for a retry", async (t) => {
 });
 
 /**
- * A tab's session check as main.jsx shows it: the notice sessionCheckBanner
+ * A tab's session check as main.tsx shows it: the notice sessionCheckBanner
  * or sessionAnswerNotice picks, set by each answer. The server answers
  * through request(), so gateway pages and refusals classify as they do live.
  * `at` is the fake monotonic clock.
@@ -432,9 +433,7 @@ test("a healthy Page whose renewal keeps failing shows the same single notice", 
   await screen.renewAfter(60_000);
   assert.deepEqual(screen.banners(healthy), [SERVER_UNREACHABLE]);
   // A Page that reports its own outage too still shows one notice.
-  assert.deepEqual(screen.banners({ ...healthy, problem: SERVER_UNREACHABLE }), [
-    SERVER_UNREACHABLE,
-  ]);
+  assert.deepEqual(screen.banners({ ...healthy, problem: PAGE_RECONNECTING }), [PAGE_RECONNECTING]);
   screen.set("ok");
   await screen.renewAfter(60_000);
   assert.deepEqual(screen.banners(healthy), []);
@@ -480,7 +479,7 @@ test("a wall-clock jump during a session-check outage neither hides nor hastens 
 });
 
 test("the default outage clock ignores wall-clock jumps", async (t) => {
-  const { monotonicNow } = await import("./monotonic.mjs");
+  const { monotonicNow } = await import("./monotonic.ts");
   t.mock.timers.enable({ apis: ["Date"], now: 86_400_000 });
   const before = monotonicNow();
   t.mock.timers.setTime(Date.now() + 3_600_000);
@@ -516,7 +515,7 @@ test("a refused renewal during an outage replaces the notice with one sign-in ba
       const prompt = "Sign in again to sync this Page. Keep it open while you sign in.";
       assert.deepEqual(
         screen.banners({
-          problem: SERVER_UNREACHABLE,
+          problem: PAGE_RECONNECTING,
           authRequired: true,
           authProblem: prompt,
           accessProblem: "",

@@ -1,19 +1,3 @@
-@import "./code-highlight.css";
-
-.wordgard-editor {
-  position: relative;
-  min-width: 0;
-}
-.wordgard-editor .wordgard-document {
-  --wg-highlight-color: var(--primary);
-  --wg-panel-color: var(--popover);
-  --wg-border-color: var(--border);
-  border: 0;
-  outline: none;
-  font: inherit;
-  color: inherit;
-  line-height: 1.7;
-}
 .wordgard-editor .wg-selected-node {
   outline-color: var(--primary);
 }
@@ -59,7 +43,7 @@
    An ancestor that scrolls or clips sideways, such as the comment popover's
    draft box (comments.css), must leave the same room or it clips the caret
    and scrolls by the room. Agent presence marks measure the text column, not
-   wg-content's border box (WordgardEditor.jsx). */
+   wg-content's border box (WordgardEditor.tsx). */
 :root {
   --wg-caret-room: 4px;
 }
@@ -70,164 +54,10 @@
 .wordgard-document > wg-scroller > wg-content {
   padding-inline: var(--wg-caret-room);
 }
-/* Prose rules below also style the read-only preview (PagePreview.jsx), whose
-   content sits in .preview-content instead of the editor's wg-content. :where
-   keeps each rule's specificity what the wg-content selector alone gives. */
-.wordgard-document :is(wg-content, :where(.preview-content)) {
-  display: block;
-  outline: none;
-  min-height: 1.7em;
-  padding-block: 8px;
-  overflow-wrap: anywhere;
+.wordgard-document {
+  --lock-link-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='11' x='3' y='11' rx='2' ry='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/svg%3E");
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) p {
-  margin: 0 0 1em;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) h1,
-.wordgard-document :is(wg-content, :where(.preview-content)) h2,
-.wordgard-document :is(wg-content, :where(.preview-content)) h3 {
-  line-height: 1.3;
-  margin: 1.2em 0 0.6em;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) > :first-child {
-  margin-top: 0;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) ul,
-.wordgard-document :is(wg-content, :where(.preview-content)) ol {
-  padding-inline-start: 1.5em;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) li > p {
-  margin: 0.15em 0;
-}
-/* A checkbox starts where a bullet's disc starts (about 0.45em in from the
-   text edge), and the item text follows it, so a task list reads as indented
-   as a bulleted list instead of hanging the box on the paragraph edge. */
-.wordgard-document :is(wg-content, :where(.preview-content)) ul[data-task-list] {
-  padding-inline-start: 1.9em;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) .wordgard-task-item {
-  list-style: none;
-  position: relative;
-}
-/* One rule for the editor's task text and the loading preview's, so the swap
-   from preview to editor doesn't move task items. It has to outrank the
-   general paragraph rule above. */
-.wordgard-document
-  :is(wg-content, :where(.preview-content))
-  :is(.wordgard-task-content, li[data-task-checked] > div)
-  > p {
-  margin: 0.15em 0;
-}
-.wordgard-task-control {
-  position: absolute;
-  inset-inline-start: -1.9em;
-  top: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 1.9em;
-  height: 1.7em;
-  padding-inline-start: 0.45em;
-  cursor: pointer;
-}
-.wordgard-task-control input[type="checkbox"] {
-  appearance: auto;
-  margin: 0;
-  width: 15px;
-  height: 15px;
-  accent-color: var(--primary);
-  cursor: inherit;
-}
-.wordgard-task-control input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 3px;
-}
-.wordgard-task-item[data-checked="true"] > .wordgard-task-content > p {
-  color: var(--muted-foreground);
-  text-decoration: line-through;
-}
-/* The loading preview (viewer/PagePreview.jsx) draws a task item as
-   li[data-task-checked] > input + div. Lay it out like the editor's task item,
-   so the swap to the live editor doesn't show a bullet and a stray box. */
-.wordgard-document .preview-content li[data-task-checked] {
-  list-style: none;
-  position: relative;
-}
-.wordgard-document .preview-content li[data-task-checked] > input[type="checkbox"] {
-  position: absolute;
-  inset-inline-start: calc(-1.9em + 0.45em);
-  top: calc((1.7em - 15px) / 2);
-  appearance: auto;
-  margin: 0;
-  width: 15px;
-  height: 15px;
-  accent-color: var(--primary);
-}
-.wordgard-document .preview-content li[data-task-checked="true"] > div > p {
-  color: var(--muted-foreground);
-  text-decoration: line-through;
-}
-@media (pointer: coarse) {
-  .wordgard-task-item,
-  .wordgard-document .preview-content li[data-task-checked] {
-    min-height: 44px;
-  }
-  .wordgard-document .preview-content li[data-task-checked] > input[type="checkbox"] {
-    inset-inline-start: -21.5px;
-    top: 6.5px;
-  }
-  .wordgard-task-control {
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    inset-inline-start: -36px;
-    top: -8px;
-  }
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-/* A link to another of this deployment's Pages (link-destination.mjs
-   linkAttributes) ends in a small Page glyph, lucide's FileText, and a link
-   to one of its Projects in a Project glyph, lucide's Boxes, the icon the
-   library, the picker and the Project chip draw Projects with. CSS draws
-   it, so no widget enters the editor: a pseudo-element is never selected,
-   copied or a caret position, and the link text is unchanged. It is an
-   inline box holding a word joiner, so the glyph never wraps away from the
-   link's last word; the icon is the box's padding, masked. The empty
-   alternative text keeps the word joiner out of the link's accessible name;
-   the first declaration is for browsers without alternative text. A link
-   draws as one element however its text is formatted (PagesLink's rank in
-   model/wordgard-doc.mjs, PagePreview.jsx joinLinks), so it has one glyph. */
-.wordgard-document
-  :is(wg-content, :where(.preview-content))
-  :is(a.page-link, a.project-link)::after {
-  content: "\2060";
-  content: "\2060" / "";
-  margin-inline-start: 0.16em;
-  padding-inline-start: 0.85em;
-  background-color: var(--muted-foreground);
-  -webkit-mask: var(--link-glyph) left center / 0.85em 0.85em no-repeat;
-  mask: var(--link-glyph) left center / 0.85em 0.85em no-repeat;
-  user-select: none;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) a.page-link {
-  --link-glyph: var(--page-link-glyph);
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) a.project-link {
-  --link-glyph: var(--project-link-glyph);
-}
-.wordgard-document
-  :is(wg-content, :where(.preview-content))
-  :is(a.page-link, a.project-link):dir(rtl)::after {
-  -webkit-mask-position: right center;
-  mask-position: right center;
-}
-/* A labeled link whose target this reader can't open (page-chits.mjs
+/* A labeled link whose target this reader can't open (page-chits.ts
    markLabeledLinks) draws its glyph as a lock, lucide's Lock, the icon the
    hover card's unavailable face shows, in the muted colour of an
    unavailable chit. Only the glyph's mask and the colour change, so the
@@ -237,7 +67,7 @@
   --link-glyph: var(--lock-link-glyph);
   color: var(--muted-foreground);
 }
-/* A bare link to another Page or a Project draws as a chit (page-chits.mjs):
+/* A bare link to another Page or a Project draws as a chit (page-chits.ts):
    the URL's text is hidden and a widget shows the glyph first, then the
    title this reader sees. The chit is a pill that wraps as one unit and
    never splits; a long title truncates. */
@@ -279,33 +109,6 @@
 .wordgard-document wg-content a.wg-chit:is([data-state="loading"], [data-state="unavailable"]) {
   color: var(--muted-foreground);
 }
-.wordgard-document {
-  --page-link-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5'/%3E%3Cpath d='M10 9H8M16 13H8M16 17H8'/%3E%3C/svg%3E");
-  --lock-link-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='11' x='3' y='11' rx='2' ry='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/svg%3E");
-  --project-link-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z'/%3E%3Cpath d='m7 16.5-4.74-2.85'/%3E%3Cpath d='m7 16.5 5-3'/%3E%3Cpath d='M7 16.5v5.17'/%3E%3Cpath d='M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z'/%3E%3Cpath d='m17 16.5-5-3'/%3E%3Cpath d='m17 16.5 4.74-2.85'/%3E%3Cpath d='M17 16.5v5.17'/%3E%3Cpath d='M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z'/%3E%3Cpath d='M12 8 7.26 5.15'/%3E%3Cpath d='m12 8 4.74-2.85'/%3E%3Cpath d='M12 13.5V8'/%3E%3C/svg%3E");
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) s {
-  text-decoration-thickness: 1px;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) hr {
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: 1.5em 0;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) pre {
-  font:
-    14px/1.6 ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
-  border-radius: 10px;
-  background: var(--muted);
-  color: var(--foreground);
-  padding: 44px 16px 16px;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  position: relative;
-}
 .wordgard-document .wg-code-language {
   font:
     12px/1.4 ui-sans-serif,
@@ -325,30 +128,6 @@
 .wordgard-document .wg-code-language:hover {
   background: var(--accent);
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) img {
-  max-width: 100%;
-  height: auto;
-}
-/* A Page image (wordgard-images.mjs): the img, with Comment and Expand in its
-   top-right corner while it is hovered, holds focus, or is selected in the
-   focused editor (an unfocused block keeps its selection undrawn). The
-   unaligned widget stays inline: Wordgard measures it for vertical caret
-   motion, and an inline-block there stops ArrowDown leaving the last line. The
-   box inside it is inline-block so the corner is the image's. */
-.wordgard-document [data-image-align] {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  margin-left: 0;
-  margin-right: auto;
-}
-.wordgard-document [data-image-align="center"] {
-  margin-left: auto;
-}
-.wordgard-document [data-image-align="right"] {
-  margin-left: auto;
-  margin-right: 0;
-}
 .wordgard-document .pages-image-box {
   position: relative;
   display: inline-block;
@@ -358,9 +137,9 @@
   top: 6px;
   right: 6px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--background) 88%, transparent);
-  box-shadow: 0 1px 3px #0003;
+  box-shadow: var(--shadow-sm);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease-out;
@@ -441,7 +220,7 @@
 .wordgard-caret-layer .peer-caret.is-idle {
   opacity: 0.4;
 }
-/* Agent caret glide (experiment, feature-flags.mjs): a faint caret where an
+/* Agent caret glide (experiment, feature-flags.ts): a faint caret where an
    agent's caret was before its last move. The fade runs as an animation. */
 .wordgard-caret-layer .agent-caret-ghosts {
   position: absolute;
@@ -546,7 +325,7 @@
   border: 2px solid var(--background);
   border-radius: 50%;
   background: var(--peer-color);
-  box-shadow: 0 1px 3px #0003;
+  box-shadow: var(--shadow-sm);
 }
 .wordgard-caret-layer .agent-dot.is-idle {
   opacity: 0.4;
@@ -618,7 +397,7 @@
   max-width: 100%;
   height: auto;
 }
-/* A dataframe node (viewer/wordgard-dataframes.mjs). Sift sizes its grid
+/* A dataframe node (viewer/wordgard-dataframes.ts). Sift sizes its grid
    from the container, so the canvas has a fixed height. Sift's own stylesheet
    is keyed on .sift-root and loads with the table; its neutrals fall back to
    the theme tokens (--background, --card, --foreground, --border).
@@ -716,10 +495,10 @@
     height: 320px;
   }
 }
-/* A Vega-Lite chart (viewer/vega-chart.mjs): a figure in the text column.
+/* A Vega-Lite chart (viewer/vega-chart.ts): a figure in the text column.
    The title in the Page's type sits above the drawing, with no card around
    it; both start at the column's left edge, and the drawing fills the
-   column's width (vega-frame.mjs). The axes, legend and tooltip inside are
+   column's width (vega-frame.ts). The axes, legend and tooltip inside are
    Vega-Lite's own. */
 .pages-chart {
   display: flex;
@@ -736,6 +515,45 @@
 }
 .pages-chart-header[hidden] {
   display: none;
+}
+:is(.pages-chart, .pages-anywidget-view):popover-open {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  background: var(--background);
+  color: var(--foreground);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+:popover-open .live-view-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+:popover-open .live-view-stage iframe {
+  /* The output host sets inline width:100% and tracks the content's height. */
+  width: var(--live-view-width) !important;
+  max-width: none;
+  margin-inline: auto;
+  zoom: var(--live-view-scale);
+}
+.live-view-zoom {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+:is(.pages-chart, .pages-anywidget-view):popover-open .wordgard-diagram-maximize[hidden] {
+  display: inline-flex;
 }
 .pages-chart-title {
   flex: 1;
@@ -785,15 +603,15 @@
 .pages-chart-message[hidden] {
   display: none;
 }
-/* A view node's embed (viewer/wordgard-views.mjs, viewer/view-embed.mjs):
+/* A view node's embed (viewer/wordgard-views.ts, viewer/view-embed.ts):
    the chart above, or the chart's own frame with one sentence while there is
    no chart to show. A sentence naming a source the chart couldn't read sits
    under the chart.
 
    Until the chart draws, the embed reserves the height this browser last
-   drew it at (`--pages-view-reserve`, set by wordgard-views.mjs from
-   view-heights.mjs), or the default, 365px: what a Vega-Lite bar chart with
-   a title and no height in its spec draws at here (vega-frame.mjs
+   drew it at (`--pages-view-reserve`, set by wordgard-views.ts from
+   view-heights.ts), or the default, 365px: what a Vega-Lite bar chart with
+   a title and no height in its spec draws at here (vega-frame.ts
    DEFAULT_HEIGHT for the plot, plus the x axis, the frame and the title
    row), measured in Chromium with a 1280px window (scripts/views-layout-smoke.mjs).
    The frame with its sentence stretches to fill the reserve, and the
@@ -803,7 +621,7 @@
 
    The reserve lets go once the embed shows a chart Vega has finished (drawn
    or in its error state), a ready/failed/unavailable widget, or a sentence that stays: a blocked view or one
-   not on this Page, data that couldn't load (view-draw.mjs "blocked" and
+   not on this Page, data that couldn't load (view-draw.ts "blocked" and
    "failed"), or a chart chunk that didn't load. */
 .wordgard-view-embed {
   display: flex;
@@ -980,7 +798,7 @@
     sans-serif;
   white-space: normal;
 }
-/* The expanded viewer (diagram-viewer.mjs): a modal dialog over the whole
+/* The expanded viewer (diagram-viewer.ts): a modal dialog over the whole
    viewport, a bar of controls, and a stage a diagram or image pans and zooms in.
    The bar clears a phone's notch and rounded corners through the safe-area
    insets. */
@@ -1117,10 +935,6 @@
   text-underline-offset: 4px;
 }
 @media (max-width: 600px) {
-  .wordgard-document :is(wg-content, :where(.preview-content)) pre {
-    padding-top: 56px;
-    padding-inline: 12px;
-  }
   .wordgard-diagram-header {
     min-height: 52px;
   }
@@ -1151,24 +965,6 @@
     max-width: calc(100% - 116px);
   }
 }
-
-.wordgard-document :is(wg-content, :where(.preview-content)) table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  margin: 12px 0 20px;
-  font-size: 0.94em;
-}
-.wordgard-document :is(wg-content, :where(.preview-content)) td,
-.wordgard-document :is(wg-content, :where(.preview-content)) th {
-  border: 1px solid var(--border);
-  padding: 10px 12px;
-  vertical-align: top;
-  font-weight: 400;
-  text-align: left;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .wordgard-document :is(wg-content, :where(.preview-content)) [data-table-header="true"] {
   background: var(--muted);
   font-weight: 600;
@@ -1185,9 +981,9 @@
   overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--popover);
-  box-shadow: 0 8px 28px #00000014;
+  box-shadow: var(--shadow-popover);
   color: var(--popover-foreground);
   font:
     13px/1.4 ui-sans-serif,
@@ -1247,10 +1043,6 @@
   color: var(--secondary-foreground);
 }
 @media (max-width: 600px) {
-  .wordgard-document :is(wg-content, :where(.preview-content)) td,
-  .wordgard-document :is(wg-content, :where(.preview-content)) th {
-    padding: 8px;
-  }
   .pages-table-menu button {
     min-height: 44px;
   }
@@ -1263,9 +1055,9 @@
   gap: 4px;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--popover);
-  box-shadow: 0 8px 28px #00000014;
+  box-shadow: var(--shadow-popover);
   color: var(--popover-foreground);
 }
 .pages-highlight-menu button {
@@ -1342,4 +1134,611 @@
   -webkit-text-fill-color: currentColor;
   text-align: center;
   pointer-events: none;
+}
+
+span.pages-equation {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 0 3px;
+  margin: 0 -2px;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+span.pages-equation:has([role="button"]):hover {
+  background: var(--accent);
+}
+span.pages-equation.is-editing {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Inline source reveal (`$<input>$`) in prose flow. */
+.pages-equation-reveal {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid var(--ring);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.9em;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+.pages-equation-reveal:focus-within {
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.pages-equation-reveal.is-conflict {
+  border-color: var(--destructive);
+}
+.pages-equation-delim {
+  color: var(--muted-foreground);
+  user-select: none;
+  flex: none;
+}
+.pages-equation-reveal-sizer {
+  display: inline-grid;
+  align-items: center;
+  min-width: 1ch;
+  max-width: min(36ch, calc(100% - 2ch));
+}
+.pages-equation-reveal-sizer::after {
+  content: attr(data-value) "\200b";
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre;
+  padding: 0 1px;
+  font: inherit;
+}
+.pages-equation-reveal-input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 1ch;
+  padding: 0 1px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  outline: none;
+  box-sizing: border-box;
+}
+.pages-equation-reveal-input:focus-visible {
+  outline: none;
+}
+div.pages-equation {
+  position: relative;
+  max-width: 100%;
+  margin-block: 4px;
+}
+.pages-equation-display-inner {
+  position: relative;
+  border-radius: 8px;
+  transition: background-color 120ms ease;
+}
+.pages-equation-display-inner:has(> .pages-equation-rendered[role="button"]):hover {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+div.pages-equation .pages-equation-rendered {
+  max-width: 100%;
+  overflow-x: auto;
+  text-align: center;
+  padding: 12px 16px;
+}
+.pages-equation [role="button"] {
+  cursor: pointer;
+}
+.pages-equation [role="button"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.pages-equation-actions {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.pages-equation-display-inner:hover .pages-equation-actions,
+.pages-equation-display-inner:focus-within .pages-equation-actions {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .pages-equation-actions {
+    opacity: 1;
+  }
+}
+
+/* Suppress Wordgard's sharp node-selection box on active/open equations. */
+.wordgard-editor .wg-selected-node:has(> .pages-equation),
+.wordgard-editor .pages-equation.wg-selected-node {
+  outline-color: transparent;
+}
+
+/* Live realtime display equation editor: preview header + native Wordgard
+   editable <pre> source + footer bar stitched into one card. */
+.pages-equation-live-preview {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--background);
+  user-select: none;
+}
+.pages-equation-card-preview {
+  min-height: 56px;
+  padding: 16px;
+  text-align: center;
+  overflow-x: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pages-equation-card-preview.is-empty {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.wordgard-editor pre.pages-equation-source {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
+  outline: none;
+}
+.pages-equation-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--muted);
+  user-select: none;
+}
+.pages-equation-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.pages-equation-status {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pages-equation-status.is-hint {
+  color: var(--warning);
+}
+.pages-equation-status.is-error {
+  color: var(--destructive);
+}
+.pages-equation-btn[hidden] {
+  display: none;
+}
+.pages-equation-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pages-equation-btn:hover {
+  background: var(--accent);
+}
+.pages-equation-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pages-equation-btn-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+}
+.pages-equation-btn-primary:hover {
+  opacity: 0.9;
+  background: var(--primary);
+}
+
+/* Floating MathML preview pill above the inline `$...$` source reveal. */
+.math-preview-pill {
+  position: fixed;
+  z-index: 100;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+.math-preview-pill.is-conflict {
+  border-color: var(--destructive);
+  padding: 10px 12px;
+}
+.math-preview-pill-math {
+  text-align: center;
+  overflow-x: auto;
+  min-height: 1.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.math-preview-pill-math.is-empty {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.math-preview-pill-copy {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+.math-preview-pill-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+wg-content sup[data-footnote-id] {
+  cursor: pointer;
+  color: var(--primary);
+  position: relative;
+  display: inline-block;
+  font-size: 0;
+  line-height: 0.8rem;
+  vertical-align: 0.35rem;
+}
+wg-content sup[data-footnote-id]::after {
+  content: "*";
+  position: relative;
+
+  font-size: 0.72rem;
+  margin-inline: 0.08em;
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  wg-content sup[data-footnote-id]::before {
+    content: "";
+    position: absolute;
+    inset: -0.35rem -0.38rem;
+  }
+}
+.page-footnote-popup a {
+  text-decoration: underline;
+}
+.page-footnote-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0.75rem 2.8rem 0.75rem 0.875rem;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-popover);
+  width: min(22rem, calc(100vw - 1rem));
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+.page-footnote-popup .footnote-close {
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.page-footnote-popup .footnote-delete {
+  display: block;
+  margin-top: 0.5rem;
+  padding-inline: 0;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.page-footnote-popup .footnote-close:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -5px;
+}
+
+.wordgard-document :is(wg-content, :where(.preview-content)) .wordgard-task-item {
+  list-style: none;
+  position: relative;
+}
+.wordgard-task-control {
+  position: absolute;
+  inset-inline-start: -1.9em;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 1.9em;
+  height: 1.7em;
+  padding-inline-start: 0.45em;
+  cursor: pointer;
+}
+.wordgard-task-control input[type="checkbox"] {
+  appearance: auto;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: inherit;
+}
+.wordgard-task-control input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.wordgard-task-item[data-checked="true"] > .wordgard-task-content > p {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+@media (pointer: coarse) {
+  .wordgard-task-item {
+    min-height: 44px;
+  }
+  .wordgard-task-control {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    inset-inline-start: -36px;
+    top: -8px;
+  }
+}
+
+.rich-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  padding: 0.1rem 0;
+}
+.rich-toolbar.is-floating {
+  position: fixed;
+  z-index: 5;
+  max-width: calc(100vw - 2rem);
+  /* Keep the normal row's box size so placement cannot toggle on resize. */
+  padding: 0.1rem 0;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border-radius: var(--radius-md);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    var(--shadow-popover);
+}
+.toolbar-host:has(.is-floating) {
+  border-bottom-color: transparent;
+}
+.toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.toolbar-separator {
+  width: 1px;
+  height: 22px;
+  margin: 0 0.35rem;
+  background: var(--border);
+  flex-shrink: 0;
+}
+.toolbar-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 35px;
+  height: 36px;
+  padding: 0 0.5rem;
+  border-radius: 0.35rem;
+}
+.toolbar-icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+}
+.toolbar-button[aria-pressed="true"],
+.toolbar-button.is-active {
+  background: var(--accent);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.highlight-button[data-highlight] {
+  box-shadow:
+    inset 0 -3px 0 color-mix(in oklab, var(--pages-highlight) 80%, transparent),
+    inset 0 0 0 1px var(--border);
+}
+:root.dark .highlight-button[data-highlight] {
+  box-shadow:
+    inset 0 -3px 0 var(--pages-highlight),
+    inset 0 0 0 1px var(--border);
+}
+.toolbar-button[aria-pressed="mixed"] {
+  background: var(--accent);
+  color: var(--foreground);
+  box-shadow: inset 0 -2px var(--ring);
+}
+.toolbar-select {
+  height: 36px;
+  width: 132px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  padding: 0 0.5rem;
+  color: inherit;
+  background: transparent;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.toolbar-select:hover {
+  background: var(--accent);
+}
+@media (max-width: 900px) {
+  .toolbar-button {
+    min-width: 44px;
+    height: 44px;
+  }
+  .toolbar-select {
+    height: 44px;
+    width: 124px;
+  }
+  .toolbar-separator {
+    margin: 0 0.2rem;
+  }
+}
+
+.peer-caret {
+  position: relative;
+  border-left: 2px solid var(--peer-color, #8161aa);
+  pointer-events: none;
+}
+.peer-caret > span {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  background: var(--peer-color, #8161aa);
+  color: var(--peer-foreground, white);
+  font: 11px system-ui;
+  padding: 2px 5px;
+  white-space: nowrap;
+  border-radius: 3px;
+  max-width: calc(100vw - 2rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.peer-selection {
+  background: color-mix(in srgb, var(--peer-color, #8263ac) 17%, transparent);
+}
+/* An agent's selection: the passage a search read hit, or the text a write
+   just changed, before it collapses to a caret. */
+.agent-selection {
+  background: color-mix(in srgb, var(--peer-color) 22%, transparent);
+  border-radius: 2px;
+}
+.agent-progress-passage {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  border-bottom: 1px dotted color-mix(in srgb, var(--primary) 45%, transparent);
+}
+.remote-edit {
+  border-bottom: 2px solid var(--peer-color, var(--warning));
+  animation: illumination 2s ease-out;
+}
+/* A comment anchor is a translucent orange fill with an underline. Over a
+   highlight, the underline marks the comment's extent in both themes. */
+.comment-passage {
+  background: color-mix(in oklab, var(--comment-anchor) var(--comment-anchor-fill), transparent);
+  border-bottom: 2px solid var(--comment-anchor-line);
+}
+.comment-passage-active {
+  background: color-mix(
+    in oklab,
+    var(--comment-anchor) calc(var(--comment-anchor-fill) * 2),
+    transparent
+  );
+}
+/* The passage an open inline composer is commenting on. Focus sits in the
+   popover, so this stands in for the selection it replaced. */
+.comment-draft-passage {
+  background: color-mix(
+    in oklab,
+    var(--comment-anchor) calc(var(--comment-anchor-fill) * 1.4),
+    transparent
+  );
+  border-bottom: 2px solid var(--comment-anchor-line);
+}
+/* A thread the inline composer just created pulses once, then rests. */
+.comment-passage-created {
+  animation: comment-created 1.6s ease-out;
+}
+@keyframes comment-created {
+  from {
+    background: color-mix(
+      in oklab,
+      var(--comment-anchor) calc(var(--comment-anchor-fill) * 2.4),
+      transparent
+    );
+  }
+}
+/* Images and charts carry discussions in the corner control. The node still
+   carries the passage attributes used for navigation and composer placement. */
+:is(.wordgard-view-node, .pages-image-node):is(.comment-passage, .comment-draft-passage) {
+  background: transparent;
+  border-bottom: 0;
+  animation: none;
+}
+/* A node from a newer build: a notice in place of the node. */
+.unknown-node {
+  display: block;
+  padding: 0.85rem 1rem;
+  border: 1px dashed var(--border);
+  border-radius: 0.45rem;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+span.unknown-node {
+  display: inline-block;
+  padding: 0 0.4rem;
+}
+.unknown-node::before {
+  content: attr(data-pages-notice);
+}
+@keyframes illumination {
+  from {
+    background: color-mix(in srgb, var(--peer-color, var(--warning)) 18%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .remote-edit,
+  .comment-passage-created {
+    animation: none;
+  }
 }

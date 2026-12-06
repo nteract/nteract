@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { stampFeatures } from "../model/schema-features.mjs";
+import { blockAddress } from "../model/addresses.ts";
+import { stampFeatures } from "../model/schema-features.ts";
 import { world } from "./projects-fixture.mjs";
-import { headsFor } from "./revisions.mjs";
-import { PROJECT_CONTENT_OPERATIONS } from "./project-content.mjs";
-import { tools } from "../mcp.mjs";
+import { headsFor } from "./revisions.ts";
+import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
+import { tools } from "../mcp.ts";
 
 // The Projects fixture stubs native transport. Supply mutable document handles
 // for journal tests; record-admission behavior has its own integration suite.
@@ -68,14 +68,18 @@ test("every content tool rejects absent or ambiguous selectors before mapping", 
   const w = await world(t);
   t.mock.method(w.env.PROJECTS, "getByName", () => assert.fail("must not resolve"));
   for (const operation of PROJECT_CONTENT_OPERATIONS) {
-    for (const args of [
-      {},
-      { page_id: crypto.randomUUID(), project_id: `prj_${crypto.randomUUID()}` },
-    ]) {
-      const result = await w.call("owner", operation, args);
-      assert.equal(result.status, 400, operation);
-      assert.equal(result.body.code, "invalid_arguments", operation);
-    }
+    const missing = await w.call("owner", operation, {});
+    assert.equal(missing.status, 400, operation);
+    assert.equal(missing.body.code, "invalid_arguments", operation);
+    assert.match(missing.body.error, /Pass page_id or project_id/, operation);
+
+    const both = await w.call("owner", operation, {
+      page_id: crypto.randomUUID(),
+      project_id: `prj_${crypto.randomUUID()}`,
+    });
+    assert.equal(both.status, 400, operation);
+    assert.equal(both.body.code, "invalid_arguments", operation);
+    assert.match(both.body.error, /including one inside a Project[\s\S]*never both/, operation);
   }
   assert.equal((await w.call("owner", "read_page", { project_id: null })).status, 400);
 });
@@ -332,7 +336,7 @@ test("patch, comment and presence tools resolve the same content and receipt sco
   });
   assert.equal(insert.status, 200, JSON.stringify(insert.body));
   const after = (await w.call("owner", "read_page", { project_id: project.project_id })).body;
-  const inserted = after.blocks.find((block) => block.markdown.includes("Original passage."));
+  const inserted = after.outline.entries.at(-1);
   const patch = {
     page_id: project.document_id,
     revision: after.revision,

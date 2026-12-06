@@ -7,12 +7,12 @@ import { JSDOM } from "jsdom";
 import * as A from "@automerge/automerge";
 import { Leaf, parse, serialize, Slice } from "wordgard/doc";
 import { GardState } from "wordgard/state";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { blockMarkdown, parseAgentMarkdown, textPath, validateRich } from "../model/richtext.mjs";
-import { markdownCommentSpans } from "../model/comment-content.mjs";
-import { markdownlessNode } from "../model/richtext-spans.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
-import { pasteStrikethroughTags } from "./wordgard-shortcuts.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { blockMarkdown, parseAgentMarkdown, textPath, validateRich } from "../model/richtext.ts";
+import { markdownCommentSpans } from "../model/comment-content.ts";
+import { markdownlessNode } from "../model/richtext-spans.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
+import { pasteStrikethroughTags } from "./wordgard-shortcuts.ts";
 import { Wordgard } from "wordgard/editor";
 import {
   decode,
@@ -28,7 +28,7 @@ import {
   PagesView,
   pastedCommentHTML,
   pastedPageHTML,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 
 const hasOpaque = (doc) => {
   let found = false;
@@ -228,4 +228,14 @@ test("comment Markdown from an agent refuses math and HTML, as a Page body's doe
   assert.ok(spans.some((span) => span.type === "text" && span.marks?.strike));
   assert.throws(() => markdownCommentSpans("Math $x$"), { code: "unsupported_markdown" });
   assert.throws(() => markdownCommentSpans("<b>tag</b>"), { code: "unsupported_markdown" });
+});
+
+test("a Page equation pasted into a comment keeps its LaTeX as text", () => {
+  const dom = new JSDOM("");
+  const parser = new dom.window.DOMParser();
+  const html =
+    '<p>Try <span data-pages-tex="x^2">preview</span></p><div data-pages-tex="a=b">preview</div>';
+  const parsed = parser.parseFromString(pastedCommentHTML(html, parser), "text/html");
+  assert.equal(parsed.querySelector("[data-pages-tex]"), null);
+  assert.equal(parsed.body.textContent, "Try x^2a=b");
 });

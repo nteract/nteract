@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { nodeFields, projectReadContent } from "./read-content.mjs";
-import { projectPage } from "./page.mjs";
-import { exportMarkdown, parseMarkdown, richDoc, setRichMarkdown } from "./richtext.mjs";
+import { nodeFields, projectReadContent } from "./read-content.ts";
+import { projectPage } from "./page.ts";
+import { exportMarkdown, parseMarkdown, richDoc, setRichMarkdown } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { stampFeatures } from "./schema-features.mjs";
-import { nativeRead } from "./native-read.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { stampFeatures } from "./schema-features.ts";
+import { nativeRead } from "./native-read.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 function page(blocks) {
   return A.change(A.from({ page_id: "read-fixture", title: "A title", blocks: {} }), (doc) => {
@@ -27,6 +27,45 @@ function read(doc, args) {
 }
 
 const expectedError = (status, code) => (error) => error.status === status && error.code === code;
+
+test("image reads follow the selected passage, deduplicate occurrences, and bound the result", () => {
+  const id = crypto.randomUUID();
+  const ids = ["a", "b", "c", "d", "e"].map((c) => c.repeat(64));
+  const image = (asset, pageId = id) => `![pic](/api/pages/${pageId}/assets/${asset})`;
+  const doc = A.change(
+    page([
+      {
+        id: "one",
+        markdown: [
+          "# First",
+          image(ids[0]),
+          image(ids[0]),
+          image(ids[2], crypto.randomUUID()),
+          "# Second",
+          ...ids.slice(1).map((asset) => image(asset)),
+        ].join("\n\n"),
+      },
+    ]),
+    (draft) => {
+      draft.page_id = id;
+    },
+  );
+  assert.deepEqual(read(doc, { include_images: true, section: "First" }).image_asset_ids, [ids[0]]);
+  assert.deepEqual(
+    read(doc, { include_images: true, section: "Second" }).image_asset_ids,
+    ids.slice(1),
+  );
+  assert.deepEqual(read(doc, { include_images: true }).image_asset_ids, ids);
+  const manifest = read(doc).image_manifest;
+  assert.equal(manifest.assets[0].occurrence_count, 2);
+  assert.equal(manifest.assets[0].occurrences.length, 2);
+  assert.notEqual(
+    manifest.assets[0].occurrences[0].node_id,
+    manifest.assets[0].occurrences[1].node_id,
+  );
+  assert.equal(manifest.assets[0].followup.tool, "read_asset");
+  assert.equal(read(doc).image_asset_ids, undefined);
+});
 
 test("nested images have bounded typed occurrence metadata, not link or code matches", () => {
   const src = `/api/pages/${crypto.randomUUID()}/assets/${"a".repeat(64)}`;
@@ -70,7 +109,7 @@ const contentJSON = (value) =>
     ),
   );
 
-test("default and block-id reads return node_id, position and markdown in document order", () => {
+test("default and block-id reads return position and markdown in document order without block node_id", () => {
   let doc = page([
     { id: "later", markdown: "Later", position: "a2" },
     { id: "first", markdown: "Old import", position: "a0" },
@@ -81,8 +120,7 @@ test("default and block-id reads return node_id, position and markdown in docume
     // A field a peer added is never returned.
     d.blocks.first.extension = { version: 2 };
   });
-  const expected = projectPage(doc).blocks.map(({ id, position, markdown }) => ({
-    node_id: blockAddress(doc, id),
+  const expected = projectPage(doc).blocks.map(({ position, markdown }) => ({
     position,
     markdown,
   }));
@@ -95,7 +133,7 @@ test("default and block-id reads return node_id, position and markdown in docume
   assert.equal(selected.blocks[0].partial, undefined);
   assert.equal(selected.nodes, undefined);
   for (const block of read(doc).blocks)
-    assert.deepEqual(Object.keys(block).sort(), ["markdown", "node_id", "position"]);
+    assert.deepEqual(Object.keys(block).sort(), ["markdown", "position"]);
   assert.deepEqual(selected.selection, { type: "nodes", node_ids: ids });
 });
 
@@ -109,11 +147,10 @@ test("a section inside one rich block includes its heading and children until a 
   ]);
   const result = read(doc, { section: "Target 🌊" });
   assert.equal(result.blocks.length, 1);
-  assert.equal(result.blocks[0].node_id, blockAddress(doc, "one"));
+  assert.equal(result.blocks[0].node_id, undefined);
   assert.equal(result.blocks[0].partial, true);
   assert.deepEqual(Object.keys(result.blocks[0]).sort(), [
     "markdown",
-    "node_id",
     "nodes",
     "partial",
     "position",
@@ -141,8 +178,8 @@ test("sections span blocks and respect headings in excluded blocks as boundaries
   ]);
   const result = read(doc, { section: "Target" });
   assert.deepEqual(
-    result.blocks.map((block) => block.node_id),
-    [blockAddress(doc, "start"), blockAddress(doc, "middle")],
+    result.blocks.map((block) => String(block.position)),
+    ["a0", "a1"],
   );
   assert.deepEqual(result.blocks[1].nodes, nodeAddresses(doc, "middle").slice(0, 3));
   assert.equal(result.blocks[1].markdown, "Second.\n\n## Child\n\nThird.");
@@ -150,8 +187,8 @@ test("sections span blocks and respect headings in excluded blocks as boundaries
     read(doc, {
       section: "Target",
       node_ids: [blockAddress(doc, "start"), blockAddress(doc, "tail")],
-    }).blocks.map((block) => block.node_id),
-    [blockAddress(doc, "start")],
+    }).blocks.map((block) => String(block.position)),
+    ["a0"],
   );
 });
 
@@ -229,14 +266,14 @@ test("search context crosses block edges but does not pull content outside node_
   ]);
   const block = (key) => blockAddress(doc, key);
   assert.deepEqual(
-    read(doc, { search: ["Needle"] }).blocks.map((entry) => entry.node_id),
-    [block("before"), block("match"), block("after")],
+    read(doc, { search: ["Needle"] }).blocks.map((entry) => String(entry.position)),
+    ["a0", "a1", "a2"],
   );
   assert.deepEqual(
-    read(doc, { search: ["Needle"], node_ids: [block("match")] }).blocks.map(
-      (entry) => entry.node_id,
+    read(doc, { search: ["Needle"], node_ids: [block("match")] }).blocks.map((entry) =>
+      String(entry.position),
     ),
-    [block("match")],
+    ["a1"],
   );
   assert.deepEqual(read(doc, { search: ["Needle"], node_ids: [block("before")] }).blocks, []);
 });
@@ -294,31 +331,22 @@ test("outline-only reads expose revision-bound node addresses and no content blo
   assert.deepEqual(result.blocks, []);
   const one = nodeAddresses(doc, "one"),
     two = nodeAddresses(doc, "two");
-  // Only a block's first node names its block.
+  // Outline entries omit internal block container ids.
   assert.deepEqual(
-    result.outline.map(({ node_id, block, type, heading_path }) => ({
+    result.outline.map(({ node_id, type, heading_path }) => ({
       node_id,
-      block,
       type,
       heading_path,
     })),
     [
-      { node_id: one[0], block: blockAddress(doc, "one"), type: "heading", heading_path: ["A"] },
-      { node_id: one[1], block: undefined, type: "heading", heading_path: ["A", "B"] },
-      { node_id: one[2], block: undefined, type: "paragraph", heading_path: ["A", "B"] },
-      {
-        node_id: two[0],
-        block: blockAddress(doc, "two"),
-        type: "paragraph",
-        heading_path: ["A", "B"],
-      },
-      { node_id: two[1], block: undefined, type: "heading", heading_path: ["C"] },
+      { node_id: one[0], type: "heading", heading_path: ["A"] },
+      { node_id: one[1], type: "heading", heading_path: ["A", "B"] },
+      { node_id: one[2], type: "paragraph", heading_path: ["A", "B"] },
+      { node_id: two[0], type: "paragraph", heading_path: ["A", "B"] },
+      { node_id: two[1], type: "heading", heading_path: ["C"] },
     ],
   );
-  assert.deepEqual(
-    result.outline.map((entry) => "block" in entry),
-    [true, false, false, true, false],
-  );
+  assert.ok(result.outline.every((entry) => !("block" in entry)));
   for (const entry of result.outline) {
     assert.equal("block_id" in entry, false);
     assert.equal("node_index" in entry, false);
@@ -418,8 +446,8 @@ test("a large selected node is returned intact for the wrapper to budget, never 
 
 test("outline entries and changed nodes carry attrs, summary and node_type", async () => {
   const { createPageData, initializePage, orderedBlockIds, applyPageOperation } =
-    await import("./page.mjs");
-  const { projectReadChanges } = await import("./read-changes.mjs");
+    await import("./page.ts");
+  const { projectReadChanges } = await import("./read-changes.ts");
   let doc = A.from(createPageData({ pageId: "outline_attrs", title: "Attrs" }));
   doc = A.change(doc, (draft) =>
     initializePage(
@@ -487,9 +515,9 @@ test("outline entries and changed nodes carry attrs, summary and node_type", asy
 });
 
 test("outline fields bound per-item values, cover ragged tables and name unknown parents", async () => {
-  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
-  const { textPath } = await import("./richtext.mjs");
-  const { OUTLINE_MAX_ITEMS } = await import("./read-content.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.ts");
+  const { textPath } = await import("./richtext.ts");
+  const { OUTLINE_MAX_ITEMS } = await import("./read-content.ts");
   const S = (value) => new A.ImmutableString(value);
   const tasks = Array.from(
     { length: OUTLINE_MAX_ITEMS + 5 },
@@ -540,8 +568,8 @@ test("outline fields bound per-item values, cover ragged tables and name unknown
 });
 
 test("a stored pages-opaque marker an older build wrote reads as an unknown node", async () => {
-  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
-  const { textPath } = await import("./richtext.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.ts");
+  const { textPath } = await import("./richtext.ts");
   let doc = A.change(A.from(createPageData({ pageId: "opaque", title: "Opaque" })), (draft) =>
     initializePage(draft, "After"),
   );
@@ -561,11 +589,11 @@ test("a stored pages-opaque marker an older build wrote reads as an unknown node
   assert.doesNotMatch(result.blocks[0].markdown, /kept/);
 });
 
-test("a list item that opens with a block other than a paragraph reads back and writes back unchanged", async () => {
-  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
-  const { blockMarkdown, setRichMarkdownKeepingNodes, textPath } = await import("./richtext.mjs");
-  const { updateSpansConfig } = await import("./marks.mjs");
-  const { stampSpans } = await import("./schema-features.mjs");
+test("a list item that opens with a block other than a paragraph reads back with its node id", async () => {
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.ts");
+  const { textPath } = await import("./richtext.ts");
+  const { updateSpansConfig } = await import("./marks.ts");
+  const { stampSpans } = await import("./schema-features.ts");
   const pageId = "44444444-4444-4444-8444-444444444444";
   const src = `/api/pages/${pageId}/assets/${"e".repeat(64)}`;
   const S = (value) => new A.ImmutableString(value);
@@ -676,12 +704,6 @@ test("a list item that opens with a block other than a paragraph reads back and 
     assert.equal(read.blocks[0].markdown, expected);
     assert.equal(read.outline.length, 1, expected);
     assert.ok(read.outline[0].node_id, expected);
-    // Writing the read back unchanged writes nothing.
-    const after = A.change(A.clone(doc), (draft) =>
-      setRichMarkdownKeepingNodes(draft, id, expected),
-    );
-    assert.deepEqual(A.getHeads(after), A.getHeads(doc), expected);
-    assert.equal(blockMarkdown(after.blocks[id]), expected);
   }
   // Agent writes of the same shapes read back.
   for (const markdown of ["- # Heading", "- a\n- ```\n  x\n  ```", "- ***"]) {
@@ -692,7 +714,7 @@ test("a list item that opens with a block other than a paragraph reads back and 
 });
 
 test("node_ids select a block whole or a node with its uncapped fields", async () => {
-  const { OUTLINE_MAX_ITEMS } = await import("./read-content.mjs");
+  const { OUTLINE_MAX_ITEMS } = await import("./read-content.ts");
   const tasks = Array.from({ length: OUTLINE_MAX_ITEMS + 3 }, (_, i) => `- [x] t${i}`).join("\n");
   const src = `/api/pages/read-fixture/assets/${"b".repeat(64)}`;
   const doc = page([
@@ -705,9 +727,10 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   // A block's id selects the whole block in blocks, and no nodes.
   const whole = read(doc, { node_ids: [block] });
   assert.deepEqual(
-    whole.blocks.map((entry) => entry.node_id),
-    [block],
+    whole.blocks.map((entry) => String(entry.position)),
+    ["a0"],
   );
+  assert.equal(whole.blocks[0].node_id, undefined);
   assert.equal(whole.blocks[0].partial, undefined);
   assert.equal("nodes" in whole, false);
 
@@ -718,7 +741,7 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   assert.equal(named.nodes.length, 1);
   const [node] = named.nodes;
   assert.equal(node.node_id, ids[1]);
-  assert.equal(node.block, block);
+  assert.equal(node.block, undefined);
   assert.equal(node.type, "task-list");
   assert.deepEqual(node.heading_path, ["Tasks"]);
   assert.equal(node.markdown, tasks);
@@ -736,8 +759,8 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   // A block and a node from another block together.
   const mixed = read(doc, { node_ids: [blockAddress(doc, "two"), ids[0]] });
   assert.deepEqual(
-    mixed.blocks.map((entry) => entry.node_id),
-    [blockAddress(doc, "two")],
+    mixed.blocks.map((entry) => String(entry.position)),
+    ["a1"],
   );
   assert.deepEqual(
     mixed.nodes.map((entry) => entry.node_id),
@@ -757,4 +780,35 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
     () => projectReadContent(doc, { node_ids: [image.node_id] }),
     expectedError(400, "wrong_address_kind"),
   );
+});
+
+test("image discovery bounds asset and occurrence metadata and validates lowerable budgets", () => {
+  const id = crypto.randomUUID();
+  const assets = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const doc = A.change(
+    page([
+      {
+        id: "one",
+        markdown: [...Array(20).fill(assets[0]), ...assets.slice(1)]
+          .map((asset) => `![pic](/api/pages/${id}/assets/${asset})`)
+          .join("\n\n"),
+      },
+    ]),
+    (draft) => {
+      draft.page_id = id;
+    },
+  );
+  const manifest = read(doc).image_manifest;
+  assert.equal(manifest.assets.length, 32);
+  assert.equal(manifest.total_assets, 40);
+  assert.equal(manifest.truncated, true);
+  assert.equal(manifest.assets[0].occurrence_count, 20);
+  assert.equal(manifest.assets[0].occurrences.length, 16);
+  for (const args of [
+    { max_images: 5 },
+    { max_images: -1 },
+    { max_image_bytes: 5242881 },
+    { max_images: 0.5 },
+  ])
+    assert.throws(() => read(doc, args), expectedError(400, "invalid_read_selector"));
 });

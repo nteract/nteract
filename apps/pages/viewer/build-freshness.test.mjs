@@ -8,16 +8,16 @@ import {
   VISIBLE_RECHECK_MS,
   ReloadGate,
   UNSENT_COMMENT,
-} from "./build-freshness.mjs";
+} from "./build-freshness.ts";
 import * as Automerge from "@automerge/automerge";
-import { observeResponses, request } from "./request.mjs";
-import { CLOSE_DRAIN_MS, PageSession } from "./session.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { FakeSession, deferred, manualTimers } from "./session-fixture.mjs";
+import { observeResponses, request } from "./request.ts";
+import { CLOSE_DRAIN_MS, PageSession } from "./session.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { SessionHost } from "./session-host.ts";
+import { FakeSession, deferred, manualTimers } from "./session-fixture.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { closeTrashedSessions } from "./trash.mjs";
+import { closeTrashedSessions } from "./trash.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc");
@@ -263,7 +263,7 @@ test("a raised floor during a failed reload keeps edits paused", async () => {
   g.scheduler.flush();
   const { ok, message } = await result;
   assert.equal(ok, false);
-  assert.match(message, /haven't saved yet/);
+  assert.match(message, /couldn’t confirm your latest edits were saved/);
   assert.deepEqual([...session.pauses], ["protocol"], "only the reload's pause is released");
   assert.equal(session.editsPaused, true);
 });
@@ -379,7 +379,7 @@ test("Reload names closed Pages waiting in IndexedDB and asks before reloading",
   );
   assert.equal(
     result.message,
-    "Edits on Garden notes and Plans haven't reached the server yet. They're saved in this browser and sync when you open those Pages again.",
+    "Your edits to Garden notes and Plans are saved in this browser. Open those Pages here again and Pages will try to sync them.",
   );
   assert.equal(g.reloaded(), 0);
   // Opening one of them supersedes its record; the new session owns the receipt.
@@ -390,7 +390,7 @@ test("Reload names closed Pages waiting in IndexedDB and asks before reloading",
   const again = await waiting;
   assert.equal(
     again.message,
-    "Edits on Plans haven't reached the server yet. They're saved in this browser and sync when you open that Page again.",
+    "Your edits to Plans are saved in this browser. Open that Page here again and Pages will try to sync them.",
   );
   // Reload anyway: the checkpoints stay in IndexedDB for the next open.
   assert.deepEqual(await g.reload({ acceptCheckpoints: true }), { ok: true });

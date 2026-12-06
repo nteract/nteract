@@ -7,8 +7,8 @@ import {
   linkedPage,
   linkedTarget,
   pageLink,
-} from "../shared/page-links.mjs";
-import { inAppLink } from "../viewer/heading-links.mjs";
+} from "../shared/page-links.ts";
+import { inAppLink } from "../viewer/heading-links.ts";
 
 const here = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const id = "2b160b47-6df1-4983-81eb-489ca5a26812";
@@ -73,7 +73,7 @@ const ROWS = [
   ["/projects", null],
   ["/pages", null],
   ["/", null],
-  // Unsafe schemes and malformed text never count (model/marks.mjs safeUrl).
+  // Unsafe schemes and malformed text never count (model/marks.ts safeUrl).
   ["javascript:alert(1)", null],
   ["JaVaScRiPt:alert(1)", null],
   [`javascript:location='/p/${id}'`, null],

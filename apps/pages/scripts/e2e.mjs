@@ -24,7 +24,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
+import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 
@@ -38,6 +38,7 @@ const minute = 60_000;
 // optional `env` adds variables to its child's environment.
 const sharing = (...flags) => ["scripts/local-sharing-e2e.mjs", ...flags];
 const SUITES = Object.freeze([
+  { name: "footnotes", script: "scripts/footnotes-smoke.mjs", timeout: 2 * minute },
   { name: "sources-panel", harness: sharing("--sources-panel"), timeout: 4 * minute },
   { name: "published-preview", script: "scripts/preview-smoke.mjs", timeout: 3 * minute },
   {
@@ -132,7 +133,7 @@ const SUITES = Object.freeze([
     timeout: 2 * minute,
   },
   { name: "smoke", script: "scripts/smoke.mjs", timeout: 2 * minute },
-  // Draws viewer/vega-chart.mjs from a fixture page; needs no celld.
+  // Draws viewer/vega-chart.ts from a fixture page; needs no celld.
   { name: "chart", harness: ["scripts/chart-smoke.mjs"], timeout: 2 * minute },
   { name: "output-frame", harness: ["scripts/output-smoke.mjs"], timeout: 2 * minute },
   // Firefox applies an import map only while no module has loaded in the frame.
@@ -149,6 +150,7 @@ const SUITES = Object.freeze([
   },
   { name: "task-lists", harness: sharing("--task-lists"), timeout: 3 * minute },
   { name: "images", harness: sharing("--images"), timeout: 4 * minute },
+  { name: "starter-pages", harness: sharing("--starter-pages"), timeout: 4 * minute },
   { name: "datasets", harness: sharing("--datasets"), timeout: 4 * minute },
   { name: "views", harness: sharing("--views"), timeout: 6 * minute },
   { name: "views-layout", harness: sharing("--views-layout"), timeout: 4 * minute },
@@ -183,6 +185,7 @@ const SUITES = Object.freeze([
   },
   { name: "revocation", harness: sharing("--revocation"), timeout: 4 * minute },
   { name: "projects", harness: sharing("--projects"), timeout: 6 * minute },
+  { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
   {
     name: "content-activity",
     harness: sharing("--content-activity"),

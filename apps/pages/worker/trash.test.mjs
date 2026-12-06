@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
-import { Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
-import { pageAccess, pageGrant, pageState } from "./access.mjs";
-import { fingerprint } from "./mutations.mjs";
-import { HORIZON, inspectOperation, RECEIPT_LIFETIME_MS } from "./operation-journal.mjs";
-import { countCapacity, lifecycleSlot } from "./catalog.mjs";
-import { PURGE_PREVIEW_TTL_MS } from "./trash.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
+import { Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
+import { pageAccess, pageGrant, pageState } from "./access.ts";
+import { fingerprint } from "./mutations.ts";
+import { HORIZON, inspectOperation, RECEIPT_LIFETIME_MS } from "./operation-journal.ts";
+import { countCapacity, lifecycleSlot } from "./catalog.ts";
+import { PURGE_PREVIEW_TTL_MS } from "./trash.ts";
 import { Storage, coldPage, fixture, pageId, trashArgs } from "./trash-fixture.mjs";
 
 /** The Page limit these tests set for the account. */

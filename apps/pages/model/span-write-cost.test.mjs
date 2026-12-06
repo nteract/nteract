@@ -6,35 +6,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, setRichMarkdownKeepingNodes } from "./richtext.mjs";
+import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { projectReadContent } from "./read-content.ts";
 
 const pageId = "77777777-7777-4777-8777-777777777777";
 const item = (i) =>
   `- [ ] **Step ${i}: move \`svc-${i}\`** and check **alerts** in [the runbook](https://example.org/${i})`;
 const LIST = Array.from({ length: 16 }, (_, i) => item(i + 1)).join("\n");
 
-function rewrite(doc, key, markdown) {
-  return A.change(doc, (draft) => {
-    setRichMarkdownKeepingNodes(draft, key, markdown);
-  });
-}
-
-test("rewriting a task list to tick one item writes only that item's change", () => {
+test("toggling a task item by id writes only its checked attribute", () => {
   let doc = A.change(A.from(createPageData({ pageId, title: "Plan" })), (draft) =>
     initializePage(draft, LIST),
   );
-  const [key] = orderedBlockIds(doc);
+  const node_id = projectReadContent(doc).outline[0].items[0].node_id;
   const added = [];
   for (let i = 0; i < 12; i++) {
-    const markdown = blockMarkdown(doc.blocks[key], pageId);
-    const ticked =
-      i % 2 === 0
-        ? markdown.replace("- [ ] **Step 1:", "- [x] **Step 1:")
-        : markdown.replace("- [x] **Step 1:", "- [ ] **Step 1:");
-    assert.notEqual(ticked, markdown);
     const before = A.stats(doc).numOps;
-    doc = rewrite(doc, key, ticked);
+    doc = A.change(doc, (draft) =>
+      applyPageOperation(draft, {
+        operation: "edit_page",
+        arguments: { operations: [{ op: "set_node", node_id, attrs: { checked: i % 2 === 0 } }] },
+      }),
+    );
+    assert.equal(projectReadContent(doc, { node_ids: [node_id] }).nodes[0].checked, i % 2 === 0);
     added.push(A.stats(doc).numOps - before);
   }
   // One attribute write per tick, and the same count every time.

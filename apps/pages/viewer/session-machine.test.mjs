@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
-import { PageSession } from "./session.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { encodeSnapshot, writeLocalPage } from "./local-pages.mjs";
-import { reject } from "../shared/machine.mjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
+import { PageSession } from "./session.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { encodeSnapshot, writeLocalPage } from "./local-pages.ts";
+import { reject } from "../shared/machine.ts";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   REJECT,
   isLive,
@@ -21,7 +21,7 @@ import {
   retirementOf,
   viewerSessionMachine,
   viewerSessionSpec,
-} from "./session-machine.mjs";
+} from "./session-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/viewer-session.json", import.meta.url);
 

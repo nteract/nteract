@@ -5,7 +5,7 @@ import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { history, undo, redo } from "wordgard/history";
 import { Command, deleteUnit, enter, insertText, toggleMark } from "wordgard/command";
 import { codeBlock, codeBlockLanguage, orderedList } from "wordgard/schema";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { browser, host } from "../sync/test-helpers.mjs";
 
 /** Resolve once `check` stops throwing; rethrow its last error after 4 s. */
@@ -20,18 +20,18 @@ async function eventually(check, timeout = 4000) {
     }
   }
 }
-import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
+import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
 import { Leaf, Slice } from "wordgard/doc";
-import { textPath, blockMarkdown } from "../model/richtext.mjs";
+import { textPath, blockMarkdown } from "../model/richtext.ts";
 import {
   ADJUSTED_NESTING_CASES,
   ADJUSTED_NESTING_WORDS,
   richFromSource,
 } from "../model/richtext-test-support.mjs";
-import { updateSpansExactly } from "../model/richtext-format.mjs";
-import { repairBlockMarkers } from "../model/richtext-page.mjs";
+import { updateSpansExactly } from "../model/richtext-format.ts";
+import { repairBlockMarkers } from "../model/richtext-page.ts";
 import {
   schema,
   Paragraph,
@@ -47,14 +47,14 @@ import {
   PagesHighlight,
   decode,
   encode,
-} from "./wordgard-model.mjs";
-import { MARK_REGISTRY } from "../model/marks.mjs";
+} from "./wordgard-model.ts";
+import { MARK_REGISTRY } from "../model/marks.ts";
 import FEATURE_FILE from "../model/features.json" with { type: "json" };
 import {
   documentFeatures,
   featureRegistry,
   installFeatureRegistryForTests,
-} from "../model/schema-features.mjs";
+} from "../model/schema-features.ts";
 import {
   commitEditorTransactions,
   createWordgardBinding,
@@ -63,8 +63,8 @@ import {
   wordgardForeignMarks,
   wordgardHistory,
   wordgardListStarts,
-} from "./wordgard-binding.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+} from "./wordgard-binding.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 const fixture = (markdown = "hello 🌊 world") =>
   replicaOf(A.change(A.from({ blocks: { one: { markdown } } }), (d) => richFromSource(d, "one")));
 /** A replica of `doc` that publishes its own and received changes. */

@@ -1,0 +1,302 @@
+// The runtime secrets this Worker reads from the `STS` service binding, by
+// their bundle names.
+//
+// A deployment that binds `STS` (`service: "sts"`, entrypoint
+// `SecretsBroker`, `props.caller` naming this Worker) holds no copy of them:
+// the binding is the authority, and a bundle that lacks a required name fails the
+// request instead of reading a Worker secret or var as a fallback. A
+// deployment without the binding (`celld`, lab1, local tests) keeps `env`
+// unchanged, byte for byte.
+
+import { assertSessionKeyring } from "@nteract/session";
+
+/** The exact names the Pages STS grant covers. */
+const CORE_SECRET_NAMES = [
+  "NOTEBOOK_CLOUD_APP_SESSION_KEYS",
+  "PAGES_KILO_EXCHANGE_SECRET",
+] as const;
+const SLACK_SECRET_NAMES = ["PAGES_SLACK_BOT_TOKEN", "PAGES_SLACK_SIGNING_SECRET"] as const;
+
+const PAGES_SECRET_NAMES = [...CORE_SECRET_NAMES, ...SLACK_SECRET_NAMES] as const;
+
+type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
+
+/** The STS entrypoint as a consumer's service binding exposes it. */
+export type BundleBinding = {
+  getBundle(request: { ifNoneMatch?: string }): Promise<unknown>;
+};
+
+const SESSION_KEYS_NAME = "NOTEBOOK_CLOUD_APP_SESSION_KEYS";
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_STALE_MS = 24 * 60 * 60 * 1000;
+const ATTEMPT_TIMEOUT_MS = 5_000;
+
+/** A bundle the timeout or a transport failure ended, as opposed to a shape
+ * this build cannot read. Only this outcome may serve the last good bundle. */
+const UNAVAILABLE = Symbol("sts-secrets-unavailable");
+const TIMED_OUT = Symbol("sts-secrets-timed-out");
+
+/** A bundle this Worker cannot read. It never carries a secret value. */
+export class PagesSecretsError extends Error {
+  constructor(reason: string) {
+    super(`Pages secrets are unavailable: ${reason}`);
+    this.name = "PagesSecretsError";
+  }
+}
+
+type Cached = {
+  etag?: string;
+  values: Map<PagesSecretName, string>;
+  fetchedAt: number;
+  expiresAt: number;
+};
+
+/** A resolved bundle per STS binding, shared by every request and Durable
+ * Object in the isolate. Only values and their expiry live here: an in-flight
+ * RPC belongs to the request that started it and is never cached. */
+type Admission = { bundle: Cached; useUntil: number };
+type BindingState = { issued: number; confirmed: number; bundle?: Cached };
+const loaded = new WeakMap<BundleBinding, BindingState>();
+
+/** True when this deployment reads its Pages secrets from STS. */
+export function hasSts(env: object | null | undefined): env is { STS: BundleBinding } {
+  return (
+    typeof (env as { STS?: { getBundle?: unknown } } | null | undefined)?.STS?.getBundle ===
+    "function"
+  );
+}
+
+function stsBinding(env: object): BundleBinding | null {
+  if (!("STS" in env)) return null;
+  if (!hasSts(env)) throw new PagesSecretsError("invalid STS binding");
+  return Reflect.get(env, "STS") as BundleBinding;
+}
+
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  const { promise: timeout, reject } = Promise.withResolvers<never>();
+  const timer = setTimeout(() => reject(TIMED_OUT), ATTEMPT_TIMEOUT_MS);
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function release(result: unknown): void {
+  try {
+    if (typeof result !== "object" || result === null) return;
+    const dispose = Reflect.get(result, Symbol.dispose);
+    if (typeof dispose === "function") dispose.call(result);
+  } catch {
+    // Releasing an RPC result never changes what was read.
+  }
+}
+
+type Attempt =
+  | { kind: "ok"; etag?: string; stale: boolean; values: Map<PagesSecretName, string> }
+  | { kind: "not_modified"; etag: unknown; stale: boolean }
+  | { kind: "denied" }
+  | { kind: "unavailable" };
+
+/** Validates the bundle's shape. Only names, never values, reach an error. */
+function parseResult(result: unknown): Attempt {
+  if (typeof result !== "object" || result === null || Array.isArray(result))
+    throw new PagesSecretsError("bundle failed");
+  const status: unknown = Reflect.get(result, "status");
+  if (status === "denied") return { kind: "denied" };
+  if (status === "unavailable") return { kind: "unavailable" };
+  // A copy the manager had to serve from its last-known state is not safe for
+  // a keyring: a rotation may already have moved past it.
+  const stale = Reflect.get(result, "stale") !== false;
+  if (status === "not_modified")
+    return { kind: "not_modified", etag: Reflect.get(result, "etag"), stale };
+  if (status !== "ok") throw new PagesSecretsError("bundle failed");
+
+  const secrets: unknown = Reflect.get(result, "secrets");
+  if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets))
+    throw new PagesSecretsError("bundle secrets are not an object");
+  const missing: unknown = Reflect.get(result, "missing");
+  const lackingNames = Array.isArray(missing) ? missing : [];
+  const values = new Map<PagesSecretName, string>();
+  for (const name of PAGES_SECRET_NAMES) {
+    const entry: unknown = Object.hasOwn(secrets, name) ? Reflect.get(secrets, name) : undefined;
+    const value: unknown =
+      typeof entry === "object" && entry !== null && !Array.isArray(entry)
+        ? Reflect.get(entry, "value")
+        : undefined;
+    if (!lackingNames.includes(name) && typeof value === "string" && value !== "")
+      values.set(name, value);
+  }
+  const lacking = CORE_SECRET_NAMES.filter((name) => !values.has(name));
+  if (lacking.length) throw new PagesSecretsError(`bundle lacks ${lacking.join(", ")}`);
+  const etag: unknown = Reflect.get(result, "etag");
+  return {
+    kind: "ok",
+    etag: typeof etag === "string" && etag.length > 0 ? etag : undefined,
+    stale,
+    values,
+  };
+}
+
+/** Parses and disposes the RPC result in one promise, so a result that
+ * settles after the deadline is still released. A transport failure names no
+ * secret and is one more `unavailable` bundle. */
+function parseAttempt(binding: BundleBinding, ifNoneMatch?: string): Promise<Attempt> {
+  return Promise.resolve()
+    .then(() =>
+      ifNoneMatch === undefined ? binding.getBundle({}) : binding.getBundle({ ifNoneMatch }),
+    )
+    .then(
+      (result) => {
+        try {
+          return parseResult(result);
+        } finally {
+          release(result);
+        }
+      },
+      (): Attempt => ({ kind: "unavailable" }),
+    );
+}
+
+/** The last good bundle while it is younger than the stale budget; null once
+ * it is too old to hold a keyring. */
+function lastGood(cached: Cached | undefined): Cached | null {
+  if (cached === undefined) return null;
+  return Date.now() - cached.fetchedAt >= MAX_STALE_MS ? null : cached;
+}
+
+function settle(
+  cached: Cached | undefined,
+  attempt: Exclude<Attempt, { kind: "unavailable" }>,
+): Cached {
+  switch (attempt.kind) {
+    case "denied":
+      throw new PagesSecretsError("bundle returned denied");
+    case "not_modified": {
+      if (attempt.stale) throw new PagesSecretsError("bundle is stale");
+      if (cached === undefined) throw new PagesSecretsError("bundle not modified without a copy");
+      if (!cached.etag || attempt.etag !== cached.etag)
+        throw new PagesSecretsError("bundle validator mismatch");
+      return {
+        ...cached,
+        fetchedAt: Date.now(),
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      };
+    }
+    case "ok": {
+      if (attempt.stale) throw new PagesSecretsError("bundle is stale");
+      const keyring = attempt.values.get(SESSION_KEYS_NAME);
+      if (keyring === undefined) throw new PagesSecretsError("bundle session keyring is missing");
+      try {
+        assertSessionKeyring({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: keyring });
+      } catch {
+        throw new PagesSecretsError("bundle session keyring is invalid");
+      }
+      return {
+        etag: attempt.etag,
+        values: attempt.values,
+        fetchedAt: Date.now(),
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      };
+    }
+  }
+}
+
+async function readBundle(binding: BundleBinding): Promise<Admission> {
+  let state = loaded.get(binding);
+  if (!state) {
+    state = { issued: 0, confirmed: 0 };
+    loaded.set(binding, state);
+  }
+  const cached = state.bundle;
+  if (cached && Date.now() < cached.expiresAt)
+    return { bundle: cached, useUntil: cached.expiresAt };
+  const sequence = ++state.issued;
+  try {
+    const attempt = await withTimeout(parseAttempt(binding, cached?.etag));
+    if (attempt.kind === "unavailable") {
+      throw UNAVAILABLE;
+    }
+    const bundle = settle(cached, attempt);
+    if (sequence >= state.confirmed) {
+      state.confirmed = sequence;
+      state.bundle = bundle;
+    }
+  } catch (error) {
+    if (error !== TIMED_OUT && error !== UNAVAILABLE) {
+      if (sequence >= state.confirmed) {
+        state.confirmed = sequence;
+        delete state.bundle;
+      }
+      throw error instanceof PagesSecretsError ? error : new PagesSecretsError("bundle failed");
+    }
+    const fallback = lastGood(state.bundle);
+    if (fallback) {
+      // This request already waited for STS. Its queued handler may use the
+      // outage allowance without extending the shared cache or its stale limit.
+      return {
+        bundle: fallback,
+        useUntil: Math.min(Date.now() + CACHE_TTL_MS, fallback.fetchedAt + MAX_STALE_MS),
+      };
+    }
+    throw new PagesSecretsError(
+      error === TIMED_OUT ? "bundle timed out" : "bundle returned unavailable",
+    );
+  }
+  // An overlapping request may already have observed rotation or denial.
+  const current = lastGood(state.bundle);
+  if (!current) throw new PagesSecretsError("bundle is no longer current");
+  return { bundle: current, useUntil: current.expiresAt };
+}
+
+function applyBundle<T extends object>(env: T, binding: BundleBinding, bundle: Cached): T {
+  const team = Reflect.get(env, "PAGES_SLACK_TEAM_ID");
+  const slackEnabled = typeof team === "string" && team.length > 0;
+  // A cached bundle accepted by a Slack-off request must not admit a Slack-on one.
+  if (slackEnabled) {
+    const missing = SLACK_SECRET_NAMES.filter((name) => !bundle.values.has(name));
+    if (missing.length) {
+      const state = loaded.get(binding);
+      if (state?.bundle === bundle) delete state.bundle; // Retry after the grant is fixed.
+      throw new PagesSecretsError(`bundle lacks ${missing.join(", ")}`);
+    }
+  }
+  const secured: T = Object.assign({}, env);
+  Reflect.deleteProperty(secured, "NOTEBOOK_CLOUD_APP_SESSION_SECRET");
+  if (!slackEnabled) {
+    for (const name of SLACK_SECRET_NAMES) Reflect.deleteProperty(secured, name);
+  }
+  for (const name of slackEnabled ? PAGES_SECRET_NAMES : CORE_SECRET_NAMES)
+    Object.defineProperty(secured, name, {
+      value: bundle.values.get(name),
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+  return secured;
+}
+
+/** Replaces the STS-governed secrets with the broker's values. A
+ * deployment without the binding keeps `env` unchanged. */
+export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
+  const binding = stsBinding(env);
+  if (binding === null) return env;
+  return applyBundle(env, binding, (await readBundle(binding)).bundle);
+}
+
+/** Start the request-owned read at admission; its queue slot consumes the result. */
+export function prepareQueuedPagesSecrets<T extends object>(
+  env: T,
+): (() => Promise<T>) | undefined {
+  if (!hasSts(env)) return "STS" in env ? () => withPagesSecrets(env) : undefined;
+  const binding = env.STS;
+  const pending = readBundle(binding);
+  // Refusal can arrive before the queued handler starts.
+  void pending.catch(() => {});
+  return async () => {
+    const { bundle, useUntil } = await pending;
+    return applyBundle(
+      env,
+      binding,
+      loaded.get(binding)?.bundle === bundle && Date.now() < useUntil
+        ? bundle
+        : (await readBundle(binding)).bundle,
+    );
+  };
+}

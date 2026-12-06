@@ -5,19 +5,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
   PageSourceStore,
   SourceUnavailable,
   projectSources,
   sourcesAnswer,
   sourcesAnswer$,
-} from "./page-source-store.mjs";
-import { STATES as OPEN_STATES } from "./host-doc-open-machine.mjs";
-import { HostDocReplica } from "./host-doc-replica.mjs";
-import { Store } from "./store.mjs";
-import { followSource, markDrawnVersion, versionKey } from "./source-follow.mjs";
+} from "./page-source-store.ts";
+import { STATES as OPEN_STATES } from "./host-doc-open-machine.ts";
+import { HostDocReplica } from "./host-doc-replica.ts";
+import { Store } from "./store.ts";
+import { followSource, markDrawnVersion, versionKey } from "./source-follow.ts";
 
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const tick = () => new Promise((resolve) => setImmediate(resolve));

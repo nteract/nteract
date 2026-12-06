@@ -4,10 +4,10 @@
 // the same answers as the operation, and the refusals the wrapper adds.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
-import { requireSameOrigin } from "./auth.mjs";
+import worker from "./index.ts";
+import { requireSameOrigin } from "./auth.ts";
 import { gatewayFixture, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
-import { listArguments, tagFromSegment } from "./rest-api.mjs";
+import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { world } from "./projects-fixture.mjs";
 
 const query = (text) => listArguments(new URLSearchParams(text));
@@ -197,7 +197,7 @@ test("GET /api/pages is a read: a read-only key lists, and nobody unauthenticate
   const { w } = await tagged(t);
   assert.equal((await w.rest("reader", "GET", "/api/pages")).status, 200);
   const anonymous = await (
-    await import("./index.mjs")
+    await import("./index.ts")
   ).default.fetch(new Request("https://pages.invalid/api/pages"), w.env);
   assert.equal(anonymous.status, 401);
 });

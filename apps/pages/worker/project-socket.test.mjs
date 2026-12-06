@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { hostTreeOf } from "../sync/host-handle.mjs";
-import { decodeFrame, encodeFrame } from "../sync/wire.mjs";
-import { Page } from "./index.mjs";
+import { BUILD_FORMATS } from "../model/document-types.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { hostTreeOf } from "../sync/host-handle.ts";
+import { decodeFrame, encodeFrame } from "../sync/wire.ts";
+import { Page } from "./index.ts";
 
 // Minimal Cloudflare WebSocketPair double that delivers close codes and binary
 // frames across the pair, so `Page.connect` runs its real plain-sync lease path.

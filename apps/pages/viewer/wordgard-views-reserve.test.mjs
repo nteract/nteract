@@ -11,7 +11,7 @@ import {
   heightRecorder,
   viewFrame,
   viewLifecycle,
-} from "./wordgard-views.mjs";
+} from "./wordgard-views.ts";
 
 let window;
 before(() => {
@@ -63,7 +63,7 @@ function observerStub() {
   return { made, Observer: FakeResizeObserver };
 }
 
-/** The embed's DOM as view-embed.mjs and vega-chart.mjs leave it in
+/** The embed's DOM as view-embed.ts and vega-chart.ts leave it in
  * `viewState`, with the chart's figure in `chartStatus`. */
 function embedDom({ viewState, chartStatus = "rendered" }) {
   const { dom } = viewFrame({ viewId: "view_sales" });

@@ -1,10 +1,10 @@
 // A raw peer for a Page: direct Automerge sync client on an authenticated
 // socket, with none of the viewer's or tools' rules. Smokes use it to write
 // what a browser or a misbehaving client would.
-import { SyncClient } from "../sync/client.mjs";
-import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
-import { socketTransport } from "../sync/wire.mjs";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
+import { SyncClient } from "../sync/client.ts";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
+import { socketTransport } from "../sync/wire.ts";
+import { BUILD_FORMATS } from "../model/document-types.ts";
 
 /** `discovery` is the /api/connect body for `pageId`. */
 export async function plainPeer({ origin, pageId, cookie, discovery, features = [] }) {

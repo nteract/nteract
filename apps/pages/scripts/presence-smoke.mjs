@@ -1,25 +1,15 @@
 // Local OIDC + real MCP + two native browser peers. Never uses live credentials.
 // Run against the built local Pages fixture; this script does not start servers.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { caretAndQuoteAttached } from "./presence-expectations.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9896";
-const url = new URL(origin);
-assert.equal(url.origin, origin);
-assert.equal(url.hostname, "localhost");
-assert.equal(url.protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-presence-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");
+const output = await smokeOutput("/tmp/pages-presence-browser");
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { origin, completed: [], errors: [], screenshots: [] };
 const leases = [];
 let a,
@@ -124,7 +114,7 @@ async function signIn() {
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(redact(error.message).slice(0, 1000)));
   await page.goto(origin + "/api/auth/login", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   const session = await page.evaluate(async () => (await fetch("/api/auth/session")).json());
@@ -273,7 +263,7 @@ try {
   const first = await apiTool(a, "report_page_progress", {
     page_id: pageId,
     message: "Checking the shared passage",
-    targets: [{ node_id: baseline.blocks[0].node_id, match_text: anchorText }],
+    targets: [{ node_id: baseline.outline.entries[0].node_id, match_text: anchorText }],
     revision: baseline.revision,
   });
   assert.equal(typeof first.lease_token, "string");

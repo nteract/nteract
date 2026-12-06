@@ -42,10 +42,9 @@ At that date, celld hosted notebook-cloud previews and the Page8 QA service.
 | Deployment | What runs | Runtime and storage | Source |
 |------------|-----------|---------------------|--------|
 | `main.runtimed.run` and `<id>.runtimed.run` PR previews | `apps/notebook-cloud` Workers, packaged by `scripts/celld-local.mjs export` in CI | celld on EC2. The private `nteract/preview-infra` controller owns the runtime version, bindings, storage, and credentials. This repo does not pin that runtime. | `.github/preview/README.md`, `apps/notebook-cloud/DEPLOY.md` |
-| `page8.runtimed.run` | Pages experiment: `Page`, `Catalog`, and `PageRecords` Durable Objects; D1 for server sessions and MCP OAuth state; R2 `PAGES_ASSETS` for images | Official celld 0.6.3 Linux x86_64, SHA-256 pinned in `CELLD_RELEASE`. One profile host, `lab1`. `CELLD_DURABILITY=bucket` against an S3 fleet bucket under `standalone/page8`. Ingress through a dedicated Cloudflare Tunnel. Anaconda production OIDC. | `apps/pages/DEPLOYMENT.md`, `scripts/build.mjs`, `scripts/deployment/profiles.mjs`, `scripts/deployment/install.mjs` |
+| `page8.runtimed.run` | Pages experiment: `Page`, `Catalog`, and `PageRecords` Durable Objects; D1 for server sessions and MCP OAuth state; R2 `PAGES_ASSETS` for images | Official celld 0.6.3 Linux x86_64, SHA-256 pinned in `CELLD_RELEASE`. One profile host, `lab1`. `CELLD_DURABILITY=bucket` against an S3 fleet bucket under `standalone/page8`. Ingress through a dedicated Cloudflare Tunnel. Anaconda production OIDC. | `apps/pages/DEPLOYMENT.md`, `scripts/build.mjs` |
 
-Page7 and earlier Pages services are frozen; the deploy helpers refuse to
-mutate them. `preview.runt.run` stays on Cloudflare.
+Page7 and earlier Pages services were frozen. `preview.runt.run` stays on Cloudflare.
 
 Both lines still depend on Cloudflare: `runtimed.run` is a Cloudflare DNS
 zone, and Page8 ingress runs through a Cloudflare Tunnel. In `bucket` mode a
@@ -149,7 +148,7 @@ What the source shows today:
   it is not visible here. The app bootstraps its catalog schema on first use
   either way (`ensureCatalogSchema` in
   `apps/notebook-cloud/src/storage.ts`). Pages bootstraps its D1 tables the
-  same way, with `CREATE TABLE IF NOT EXISTS` in `worker/oauth-store.mjs` and
+  same way, with `CREATE TABLE IF NOT EXISTS` in `worker/oauth-store.ts` and
   `packages/session/src/oidc-session-store.ts`. Pages `install.mjs` runs
   `celld deploy`, not D1 migrations.
 - A celld D1 database has one writer. Every statement dispatches to the cell

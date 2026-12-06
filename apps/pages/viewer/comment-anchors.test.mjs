@@ -6,10 +6,10 @@ import * as A from "@automerge/automerge";
 import { Leaf } from "wordgard/doc";
 import { GardState } from "wordgard/state";
 import { history, undo } from "wordgard/history";
-import { captureSelectionTarget, selectionContext } from "../model/comments.mjs";
+import { captureSelectionTarget, selectionContext } from "../model/comments.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
-import { schema } from "./wordgard-model.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+import { schema } from "./wordgard-model.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 
 function page(markdown) {
   let doc = A.change(A.from({ blocks: { one: { markdown } } }), (d) => richFromSource(d, "one"));

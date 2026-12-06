@@ -38,10 +38,10 @@ const { Wordgard } = await import("wordgard/editor");
 const { GardState, GardSelection } = await import("wordgard/state");
 const { tables } = await import("wordgard/table");
 const { Cell, HeaderCell } = await import("wordgard/types");
-const { textPath } = await import("../model/richtext.mjs");
+const { textPath } = await import("../model/richtext.ts");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
-const { decode, schema } = await import("./wordgard-model.mjs");
-const { selectedTable, tableKeys } = await import("./wordgard-tables.mjs");
+const { decode, schema } = await import("./wordgard-model.ts");
+const { selectedTable, tableKeys } = await import("./wordgard-tables.ts");
 
 function editor(markdown) {
   const native = A.change(A.from({ blocks: { one: { markdown } } }), (d) =>

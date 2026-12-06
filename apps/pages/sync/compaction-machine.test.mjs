@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COMPACTION_READY, MAX_COMPACTION_SKIP, compactionStep } from "./compaction-machine.mjs";
+import { COMPACTION_READY, MAX_COMPACTION_SKIP, compactionStep } from "./compaction-machine.ts";
 
 const compacting = (failures) => ({ phase: "compacting", failures });
 const backoff = (failures, skip) => ({ phase: "backoff", failures, skip });

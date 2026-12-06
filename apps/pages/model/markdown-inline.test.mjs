@@ -3,12 +3,12 @@ import test from "node:test";
 import fc from "fast-check";
 import { build } from "esbuild";
 import * as A from "@automerge/automerge";
-import { parseInlineMarkdown } from "./markdown-inline.mjs";
-import { parseAgentMarkdown } from "./markdown-import.mjs";
-import { encode, Paragraph } from "./wordgard-doc.mjs";
-import { tokenizer } from "./markdown-tokenizer.mjs";
-import { createPageData, initializePage, applyPageOperation, projectPage } from "./page.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { parseInlineMarkdown } from "./markdown-inline.ts";
+import { parseAgentMarkdown } from "./markdown-import.ts";
+import { encode, Paragraph } from "./wordgard-doc.ts";
+import { tokenizer } from "./markdown-tokenizer.ts";
+import { createPageData, initializePage, applyPageOperation, projectPage } from "./page.ts";
+import { blockAddress } from "./addresses.ts";
 
 // Test-only previous inline contract over the retained PM-returning full parser.
 function previous(source) {
@@ -104,7 +104,7 @@ test("generated single-line Markdown retains runs and refusal priority", () => {
 });
 test("native inline module import graph excludes PM", async () => {
   const result = await build({
-    entryPoints: [new URL("./markdown-inline.mjs", import.meta.url).pathname],
+    entryPoints: [new URL("./markdown-inline.ts", import.meta.url).pathname],
     bundle: true,
     write: false,
     metafile: true,

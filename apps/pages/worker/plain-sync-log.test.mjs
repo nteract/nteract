@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Refusal } from "../sync/host.mjs";
+import { Refusal } from "../sync/host.ts";
 import {
   ROUNDS_EMPTY,
   ROUND_BUCKETS_MS,
   roundsStep,
   syncRefusedRecord,
   syncRoundsRecord,
-} from "./plain-sync-log.mjs";
+} from "./plain-sync-log.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
 const now = new Date("2026-11-04T00:00:00Z");

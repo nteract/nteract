@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Leaf } from "wordgard/doc";
 import { GardState, GardSelection, Transaction } from "wordgard/state";
-import { schema, Paragraph, PagesImage } from "./wordgard-model.mjs";
-import { selectedImage } from "./image-selection.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+import { schema, Paragraph, PagesImage } from "./wordgard-model.ts";
+import { selectedImage } from "./image-selection.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 
 const image = PagesImage.of({ src: "/api/pages/test/assets/image", alt: "Cat" });
 const doc = (before = "Before ", after = " after") =>

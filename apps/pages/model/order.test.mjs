@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { positionForInsertion } from "./order.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { positionForInsertion } from "./order.ts";
+import { blockAddress } from "./addresses.ts";
 
 function edit(doc, operations) {
   return A.change(doc, (draft) =>
@@ -72,10 +72,12 @@ test("block membership is a map and positions use case-sensitive scalar ordering
     orderedBlockIds({
       blocks: {
         later: { position: new A.RawString("a0") },
+        legacy: { position: "Zz" },
+        missing: {},
         earlier: { position: new A.RawString("Zz") },
       },
     }),
-    ["earlier", "later"],
+    ["missing", "earlier", "legacy", "later"],
   );
   assert.deepEqual(orderedBlockIds(A.load(A.save(doc))), orderedBlockIds(doc));
 });

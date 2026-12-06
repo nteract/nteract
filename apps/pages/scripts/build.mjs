@@ -1,11 +1,13 @@
+// @ts-check
+import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
 import { celldCborPlugin } from "./celld-cbor.mjs";
-import { AUTH_D1, USAGE_D1 } from "./deployment/profiles.mjs";
+import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
-import { workerWasmPlugin } from "./worker-modules.mjs";
+import { checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 import { mermaidSource } from "./browser-mermaid.mjs";
 import { wasmUrlDefine } from "./browser-wasm.mjs";
 import { siftCsvWasmPath, siftWasmPath } from "./browser-sift.mjs";
-import { formatsByType } from "../model/document-types.mjs";
+import { formatsByType } from "../model/document-types.ts";
 import { sourceFingerprint, writeBuildReceipt } from "./source-fingerprint.mjs";
 import { OUTPUT_WORKER, releaseFilesOf } from "./stage-artifacts.mjs";
 import { bootstrapSha256, bundleOutputWorker, writeFrameHtml } from "./build-output.mjs";
@@ -44,7 +46,7 @@ const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const dist = path.join(app, "dist");
 const expectedFingerprint = sourceFingerprint(app, { verifyInstalled: true }).sha256;
-// The Worker and viewer embed the same build id; shared/build-identity.mjs
+// The Worker and viewer embed the same build id; shared/build-identity.ts
 // reads it. Keep the length aligned with writeBuildReceipt's build_id.
 const buildDefine = { __PAGES_BUILD__: JSON.stringify(expectedFingerprint.slice(0, 12)) };
 // A failed in-place build must not leave an older receipt beside mixed outputs.
@@ -59,11 +61,15 @@ for (const name of await readdir(path.join(dist, "public")))
     await rm(path.join(dist, "public", name));
 
 // Source name → hashed dist path for each shell asset (VIEWER_ASSETS).
+/** @type {Record<string, string>} */
 const assets = {};
+/** @param {string} name
+ * @param {string | Uint8Array} bytes */
 async function writeAsset(name, bytes) {
   assets[name] = hashedAssetPath(name, bytes);
   await writeFile(path.join(dist, assets[name]), bytes);
 }
+/** @param {{outputFiles: import("esbuild").OutputFile[]}} result */
 const firstOutput = ({ outputFiles }) => outputFiles[0].contents;
 
 // Hashed before theme.js, which preloads it on routes that open a document.
@@ -75,7 +81,7 @@ await writeAsset(
   "theme.js",
   firstOutput(
     await build({
-      entryPoints: [path.join(app, "viewer/theme-bootstrap.mjs")],
+      entryPoints: [path.join(app, "viewer/theme-bootstrap.ts")],
       bundle: true,
       format: "iife",
       platform: "browser",
@@ -97,22 +103,22 @@ await writeAsset(
       platform: "browser",
       target: "es2022",
       minify: true,
-      tsconfig: path.join(app, "tsconfig.json"),
+      tsconfig: path.join(app, "tsconfig.runtime.json"),
       outfile: path.join(dist, "public/mermaid.js"),
       write: false,
       define: { "process.env.NODE_ENV": '"production"' },
     }),
   ),
 );
-// Sift's WASM loads only when a Page shows a Parquet dataframe (viewer/sift-table.jsx).
+// Sift's WASM loads only when a Page shows a Parquet dataframe (viewer/sift-table.tsx).
 await writeAsset("sift.wasm", await readFile(siftWasmPath(app)));
-// Sift's CSV WASM loads the first time a Page reads a CSV (viewer/module-csv.mjs).
+// Sift's CSV WASM loads the first time a Page reads a CSV (viewer/module-csv.ts).
 await writeAsset("sift-csv.wasm", await readFile(siftCsvWasmPath(app)));
 
 // The view library catalog, served by the Worker from
-// public/catalog/<revision>/ (worker/library-catalog.mjs). Only this build's
+// public/catalog/<revision>/ (worker/library-catalog.ts). Only this build's
 // revision stays in public/. It is built before the viewer and the Worker,
-// which both carry its revision (shared/library-catalog.mjs): the Worker
+// which both carry its revision (shared/library-catalog.ts): the Worker
 // records it on every view save, and the viewer loads it for a view whose
 // pinned catalog this host doesn't serve.
 await rm(path.join(dist, LIBRARY_CATALOG_DIRECTORY), { recursive: true, force: true });
@@ -154,6 +160,7 @@ const { preloads, styles } = split;
 // A view's chart code loads only when a chart nears the viewport, and Vega
 // itself lives only in the output-frame library catalog.
 const chart = chartChunk(viewer.metafile);
+/** @param {string} file */
 const kib = (file) => `${(viewer.metafile.outputs[file].bytes / 1024).toFixed(1)} KiB`;
 console.log(
   `Viewer: app.js ${kib("public/app.js")}, editor ${kib(chart.editor)}, chart ${chart.chunk} ${kib(chart.chunk)}`,
@@ -172,9 +179,13 @@ console.log(
 // esbuild also writes CSS for the lazily loaded chunk. app.css already holds
 // those rules, in the order the shell imports them, so nothing loads it.
 const appStyles = await readFile(path.join(dist, "public/app.css"), "utf8");
+const homeCssBytes = Buffer.byteLength(appStyles);
+if (homeCssBytes >= 100 * 1024)
+  throw new Error(`Home app.css is ${homeCssBytes} bytes; keep render-blocking CSS under 100 KiB`);
+console.log(`Home app.css: ${homeCssBytes} bytes`);
 for (const file of styles) {
   if (!stylesCovered(await readFile(path.join(dist, file), "utf8"), appStyles))
-    throw new Error(`app.css is missing rules from ${file}; import that CSS from main.jsx`);
+    throw new Error(`app.css is missing rules from ${file}; import that CSS from main.tsx`);
   await rm(path.join(dist, file));
 }
 // No chunk imports app.js or app.css; only index.html and the Worker's own
@@ -186,17 +197,22 @@ for (const name of ["app.js", "app.css"]) {
 }
 
 await build({
-  entryPoints: [path.join(app, "worker/index.mjs")],
+  entryPoints: [path.join(app, "worker/index.ts")],
   bundle: true,
   format: "esm",
   platform: "browser",
   target: "es2022",
   conditions: ["workerd"],
-  tsconfig: path.join(app, "tsconfig.json"),
+  tsconfig: path.join(app, "tsconfig.runtime.json"),
   external: ["node:*"],
   outfile: path.join(dist, "index.js"),
   // The Worker's own pages (/connect, OAuth) load the hashed theme and styles.
-  define: { ...buildDefine, ...catalogDefine, ...shellAssetDefine(Object.values(assets)) },
+  define: {
+    ...buildDefine,
+    ...catalogDefine,
+    ...checkerDefines(),
+    ...shellAssetDefine(Object.values(assets)),
+  },
   plugins: [celldCborPlugin(), workerWasmPlugin(dist)],
 });
 // The output Worker, with the same build id: the module the release package
@@ -206,7 +222,20 @@ await writeFile(
   path.join(dist, OUTPUT_WORKER),
   await bundleOutputWorker(app, buildDefine, { skipFrameHtml: true }),
 );
-await copyFile(path.join(app, "viewer/connect-agent.js"), path.join(dist, "public/connect.js"));
+for (const state of EMPTY_STATE_ART)
+  await copyFile(
+    path.join(app, "viewer/empty-states", state + ".webp"),
+    path.join(dist, "public" + emptyArtPath(state)),
+  );
+await build({
+  entryPoints: [path.join(app, "viewer/connect-agent.ts")],
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: "es2022",
+  minify: true,
+  outfile: path.join(dist, "public/connect.js"),
+});
 await writeFile(
   path.join(dist, "public/index.html"),
   withProductName(
@@ -229,8 +258,8 @@ await writeFile(
     [...viewerChunks, ...Object.values(assets)],
   ),
 );
-// The installer hashes this file's bytes and restarts celld when they change
-// (scripts/deployment/activation.mjs), so the key order is part of the output.
+// Local celld runs dist as a Worker project with this file as its config. Its
+// key order is part of the build output: scripts/build.test.mjs pins it.
 const { triggers, vars, ...shape } = workerShape();
 await writeFile(
   path.join(dist, "wrangler.json"),
@@ -239,14 +268,7 @@ await writeFile(
       name: "nteract-pages-next",
       main: "index.js",
       ...shape,
-      d1_databases: [
-        {
-          binding: AUTH_D1.binding,
-          database_name: AUTH_D1.database_name,
-          database_id: AUTH_D1.database_id,
-        },
-        USAGE_D1,
-      ],
+      d1_databases: [AUTH_D1, USAGE_D1],
       triggers,
       // celld scopes this bucket beneath the deployment's fleet prefix.
       r2_buckets: [{ binding: "PAGES_ASSETS", bucket_name: "pages-images" }],

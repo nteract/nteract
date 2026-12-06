@@ -10,8 +10,8 @@ import {
   restartCelld,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
+} from "./smoke-harness.ts";
+import { BUILD_FORMATS } from "../model/document-types.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-admission-browser" });
 const celldLog = process.env.PAGES_CELLD_LOG;
@@ -76,7 +76,7 @@ const recordBanners = () => {
   window.__pagesBanners = [];
   const seen = new WeakSet();
   const scan = () => {
-    for (const banner of document.querySelectorAll(".error[role=alert]")) {
+    for (const banner of document.querySelectorAll(".error[role=alert], .app-error[role=alert]")) {
       if (seen.has(banner)) continue;
       seen.add(banner);
       window.__pagesBanners.push(banner.textContent);

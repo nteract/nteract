@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import worker from "../worker/index.mjs";
-import { agentGuide, guidePartNames, guideUploadCommand } from "../agent-guide.mjs";
-import { issueAssetUpload } from "../worker/asset-uploads.mjs";
-import { MCP_ERROR_CODES, tools } from "../mcp.mjs";
-import { CLIENT_ERROR_CODES, RETRYABLE_SERVER_CODES } from "../worker/auth.mjs";
-import { MOVE_STATUS } from "../worker/move-page.mjs";
-import { HOST_REFUSAL_CODES } from "../worker/host-busy.mjs";
-import { STATUS_FALLBACK_CODES } from "../worker/project-api.mjs";
-import { READ_ERROR_CODES } from "../worker/tool-reads.mjs";
-import { CHANGE_ERROR_CODES } from "../worker/tool-changes.mjs";
-import { COPY_ERROR_CODES } from "../worker/dataset-copies.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
-import { identityProvider } from "../identity-provider.mjs";
+import worker from "../worker/index.ts";
+import { agentGuide, guidePartNames, guideUploadCommand } from "../agent-guide.ts";
+import { issueAssetUpload } from "../worker/asset-uploads.ts";
+import { MCP_ERROR_CODES, tools } from "../mcp.ts";
+import { CLIENT_ERROR_CODES, RETRYABLE_SERVER_CODES } from "../worker/auth.ts";
+import { MOVE_STATUS } from "../worker/move-page.ts";
+import { HOST_REFUSAL_CODES } from "../worker/host-busy.ts";
+import { STATUS_FALLBACK_CODES } from "../worker/project-api.ts";
+import { READ_ERROR_CODES } from "../worker/tool-reads.ts";
+import { CHANGE_ERROR_CODES } from "../worker/tool-changes.ts";
+import { COPY_ERROR_CODES } from "../worker/dataset-copies.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
+import { identityProvider } from "../identity-provider.ts";
 import {
   checkAccountCommand,
   claudeCodeAddCommand,
@@ -23,7 +23,7 @@ import {
   kiloConfig,
   pagesAgentEnvrc,
   saveKeyCommand,
-} from "../agent-client-setup.mjs";
+} from "../agent-client-setup.ts";
 
 /** The `code: "..."` literals in a source file, relative to this test. */
 const codeLiterals = (path) =>
@@ -32,9 +32,9 @@ const codeLiterals = (path) =>
   );
 
 test("MCP_ERROR_CODES lists every code the MCP endpoint writes itself", () => {
-  // A new code literal in mcp.mjs fails here until it is listed, and the
+  // A new code literal in mcp.ts fails here until it is listed, and the
   // guide test below fails until the guide documents it.
-  assert.deepEqual(new Set(codeLiterals("../mcp.mjs")), new Set(MCP_ERROR_CODES));
+  assert.deepEqual(new Set(codeLiterals("../mcp.ts")), new Set(MCP_ERROR_CODES));
 });
 
 const origin = "https://page10.runtimed.run";
@@ -87,8 +87,8 @@ test("GET llms.txt is readable without authentication and explains the supported
     ...READ_ERROR_CODES,
     ...CHANGE_ERROR_CODES,
     ...COPY_ERROR_CODES,
-    ...codeLiterals("../worker/tool-reads.mjs"),
-    ...codeLiterals("../worker/tool-changes.mjs"),
+    ...codeLiterals("../worker/tool-reads.ts"),
+    ...codeLiterals("../worker/tool-changes.ts"),
   ]))
     assert.match(codeList, new RegExp(`\\b${code}\\b`), code);
   assert.equal(guide.match(/^### One (document )?title/gm).length, 1, "one title section");
@@ -176,7 +176,7 @@ test("GET llms.txt is readable without authentication and explains the supported
     "create_page_asset_upload's file argument",
     "openai/fileParams",
     "do not invent a download URL from its file ID",
-    "only HTTPS files.oaiusercontent.com downloads",
+    "direct HTTPS downloads from subdomains of oaiusercontent.com",
     "insert_image",
     "result.edits has an entry per insert_image",
     "wrong_address_kind",
@@ -239,7 +239,7 @@ test("guide has callers send their own nonce and name revisions, never heads or 
     /retry_key_prefix|retry_token|retry_until|retry_expired|idempotency_key|base_heads|expected_heads|since_heads|comment_heads|stale_heads|current_heads/,
   );
   assert.doesNotMatch(guide, /[a-f0-9]{64}/);
-  assert.match(prose, /Send a new UUID as nonce for each new request/);
+  assert.match(prose, /Send a unique non-empty nonce for each new request/);
   assert.match(prose, /another account's identical nonce is another request/);
   assert.match(guide, /"nonce": "<new UUID>"/);
   assert.match(guide, /"revision": "<revision from read_page>"/);
@@ -307,7 +307,7 @@ test("guide teaches project_id content addressing and document_id with no home c
     prose,
     /call read_page with project_id instead of page_id, and edit it with edit_page the same way/,
   );
-  assert.match(prose, /page_id is the content document's ID \(document_id on get_project\)/);
+  assert.match(prose, /page_id is the content document's ID \(document_id on list_projects\)/);
   assert.match(
     prose,
     /Returns project_id, title, description, revision, role \(owner, editor, commenter or viewer\), owner, url and document_id/,
@@ -320,7 +320,7 @@ test("guide teaches project_id content addressing and document_id with no home c
   assert.match(prose, /direct access never reveals the Project/);
   assert.match(
     prose,
-    /update_project changes catalog metadata, not the content document's title or body/,
+    /manage_project action "update" changes catalog metadata, not the content document's title or body/,
   );
   assert.match(
     prose,
@@ -338,7 +338,10 @@ test("guide teaches project_id content addressing and document_id with no home c
 
 test("guide distinguishes whole Project sharing from direct Page grants and editing consent", () => {
   const prose = agentGuide(env).replace(/\s+/g, " ");
-  assert.match(prose, /All four access tools require separately approved pages:share for OAuth/);
+  assert.match(
+    prose,
+    /Both access tools \(get_access, manage_access\) require separately approved pages:share for OAuth/,
+  );
   assert.match(prose, /Editing consent alone never authorizes sharing/);
   assert.match(
     prose,
@@ -349,7 +352,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   assert.match(prose, /No outbound email is sent or required/);
   assert.match(prose, /Do not search an email directory or look up a principal ID/);
   assert.match(prose, /claim requires the recipient's verified email/);
-  assert.match(prose, /Claim occurs on an authenticated get_project or list_projects call/);
+  assert.match(prose, /Claim occurs on an authenticated list_projects call/);
   assert.match(prose, /not asynchronously on sign-in/);
   assert.match(
     prose,
@@ -363,7 +366,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   assert.match(prose, /Invites contain id, email, role and expiresAt \(epoch milliseconds\)/);
   assert.match(prose, /an old receipt is not a fresh roster/);
   assert.match(prose, /Project company-domain sharing is not supported/);
-  assert.match(prose, /manage_project_access takes action: set_organization_access/);
+  assert.match(prose, /manage_access takes action: set_organization_access/);
   assert.match(prose, /list_projects shows the Project only after they open its url once/);
   assert.match(prose, /send them the link yourself/);
   assert.match(prose, /up to 15 seconds after revocation/);

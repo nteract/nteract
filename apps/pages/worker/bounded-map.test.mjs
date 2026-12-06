@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundedMap } from "./bounded-map.mjs";
-import { catalogSource } from "./catalog-index.mjs";
-import { Catalog, sharedCheckBounds } from "./index.mjs";
+import { boundedMap } from "./bounded-map.ts";
+import { catalogSource } from "./catalog-index.ts";
+import { Catalog, sharedCheckBounds } from "./index.ts";
 import { Storage } from "./trash-fixture.mjs";
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));

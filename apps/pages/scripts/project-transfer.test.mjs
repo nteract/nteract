@@ -5,12 +5,13 @@ import path from "node:path";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { generateKeyBetween } from "fractional-indexing";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
-import { projectReadContent } from "../model/read-content.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { inspectAsset } from "../worker/image-assets.mjs";
+import { blockAddress } from "../model/addresses.ts";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { projectReadContent } from "../model/read-content.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { inspectAsset } from "../worker/image-assets.ts";
 import { createHash } from "node:crypto";
-import { imageAssetUrl as assetPath } from "../shared/image-assets.mjs";
+import { imageAssetUrl as assetPath } from "../shared/image-assets.ts";
 import {
   BUNDLE_FORMAT,
   EDIT_BATCH,
@@ -24,6 +25,7 @@ import {
   importBundle,
   imageInventory,
   remapImages,
+  freshState,
   memoryStore,
   pagesClient,
   planImport,
@@ -39,7 +41,7 @@ const KEY = "pages-test-key-0123456789";
 const quick = { sleep: async () => {}, now: () => Date.parse("2026-11-01T00:00:00Z") };
 // A rerun once the target may have collected the first run's receipts.
 const expired = { ...quick, now: () => quick.now() + RECEIPT_WINDOW_MS };
-const MUTATIONS = new Set(["create_project", "create_page", "edit_page"]);
+const MUTATIONS = new Set(["manage_project", "create_page", "edit_page"]);
 test("theme body lifecycle transition table persists batch progress and rejects invalid events", () => {
   const operations = Array(EDIT_BATCH + 1).fill({ op: "set_image" });
   const installing = themeBodyTransition(null, { type: "plan", operations, revision: "r1" });
@@ -181,7 +183,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
     const { page_id: _selector, ...rest } = args;
     return { page, rest, extra: { kind: "page" } };
   }
-  // Match model/read-content.mjs:327-329: `entry.block` is set only on
+  // Match model/read-content.ts:327-329: `entry.block` is set only on
   // nodeIndex === 0 of each block. Pages created via create_page /
   // create_project carry a single `blockId` across all of their nodes.
   const entriesOf = (page) => {
@@ -272,28 +274,29 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
         },
       };
     },
-    async list_projects() {
+    async list_projects(args = {}) {
+      if (args.project_id !== undefined) {
+        const project = projects.get(args.project_id);
+        return project
+          ? { ok: true, body: { ...project, revision: 0, role: "owner", owner: "anaconda:owner" } }
+          : fail("project_not_found");
+      }
       return {
         ok: true,
         body: {
-          projects: [...projects.values()].map(({ project_id, title, document_id }) => ({
-            project_id,
-            title,
-            document_id,
+          projects: [...projects.values()].map((project) => ({
+            ...project,
+            revision: 0,
             role: "owner",
+            owner: "anaconda:owner",
           })),
           next_cursor: null,
         },
       };
     },
-    async get_project(args) {
-      const project = projects.get(args.project_id);
-      return project
-        ? { ok: true, body: { ...project, revision: 0, role: "owner", owner: "anaconda:owner" } }
-        : fail("project_not_found");
-    },
-    create_project: (args) =>
-      idempotent("create_project", args, () => {
+    manage_project: (args) =>
+      idempotent("manage_project", args, () => {
+        if (args.action !== "create") return fail("invalid_arguments");
         const { project_id, content } = seedProject(args);
         return {
           ok: true,
@@ -393,10 +396,10 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
           else if (op.op === "insert_markdown")
             place({ id: crypto.randomUUID(), markdown: op.markdown });
           else if (op.op === "insert_node") {
-            const { attrs } = op.node;
-            // validateNodeInsertion's shape (model/page.mjs).
+            const { attrs } = op;
+            // validateNodeInsertion's shape (model/page.ts).
             if (
-              op.node.type !== "dataframe" ||
+              op.type !== "dataframe" ||
               Object.keys(attrs).some(
                 (key) => !["asset_id", "media_type", "title"].includes(key),
               ) ||
@@ -407,7 +410,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
               return fail("invalid_node");
             const { asset_id } = attrs;
             if (!assets.has(`${page.page_id}/${asset_id}`)) return fail("dataset_not_found");
-            place(dataframeBlock(page.page_id, op.node.attrs));
+            place(dataframeBlock(page.page_id, op.attrs));
           } else if (op.op === "set_image") {
             // An image's id is `<index>@<block id>`, as the outline reports it.
             const [imageIndex, blockId] = op.node_id.split("@");
@@ -454,7 +457,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
   async function assetRoute(url, init) {
     const path = url.slice(origin.length);
     assetCalls.push({ method: init.method, path });
-    // The server limits a pages_ token to /mcp by path (worker/auth.mjs).
+    // The server limits a pages_ token to /mcp by path (worker/auth.ts).
     if (token.startsWith("pages_"))
       return Response.json({ error: "This credential is limited to Pages MCP" }, { status: 403 });
     if (init.headers.Authorization !== `Bearer ${token}`)
@@ -1131,8 +1134,8 @@ test("import fills the content through project_id, puts the top level at parent 
   );
   assert.deepEqual(
     target.pages.get(id("Alpha")).blocks.map((block) => block.markdown),
-    // Math becomes the literal text Page10 accepts.
-    ["First section.", "\\$\\$x\\$\\$"],
+    // Equation source survives transfer to the destination Page.
+    ["First section.", "$$x$$"],
   );
   for (const call of target.calls.filter((call) => MUTATIONS.has(call.name))) {
     assert.match(call.args.nonce, /^[a-f0-9]{40}$/);
@@ -1191,7 +1194,7 @@ test("a lost Project creation resumes the same Project", async () => {
   const { bundle } = await exportGuide();
   const target = fakePages(TARGET);
   const store = memoryStore();
-  target.hooks.dropResponse = (name) => name === "create_project";
+  target.hooks.dropResponse = (name) => name === "manage_project";
   await assert.rejects(
     importBundle(client(target, TARGET), bundle, { store, attempts: 1, ...quick }),
     (error) => error.uncertain,
@@ -1384,6 +1387,68 @@ test("import refuses the bundle's own source and a state file from another bundl
     importBundle(client(target, TARGET), bundle, { store, ...quick }),
     /different bundle/,
   );
+});
+
+test("corrupt import state stops before any request or state change", async () => {
+  const { bundle } = linkBundle();
+  const pending = {
+    step: "project",
+    operation: "manage_project",
+    requested_at: "2026-01-01T00:00:00Z",
+    args: { action: "create", nonce: "test-create" },
+  };
+  const invalid = [
+    { pending: { ...pending, args: null } },
+    { pending: { ...pending, requested_at: "unreadable" } },
+    { pending: { ...pending, args: {} } },
+    { pending: { ...pending, args: { action: "update", nonce: "test-create" } } },
+    { pending: { ...pending, step: "page:unknown", operation: "create_page" } },
+    { reconciliation_required: { ...pending, recorded_at: null } },
+    { reconciliation_required: { ...pending, recorded_at: "unreadable" } },
+    {
+      reconciliation_required: {
+        ...pending,
+        recorded_at: pending.requested_at,
+        requested_at: "unreadable",
+      },
+    },
+    {
+      reconciliation_required: {
+        ...pending,
+        step: "body:page",
+        operation: "edit_page",
+        recorded_at: pending.requested_at,
+      },
+    },
+    {
+      reconciliation_required: {
+        ...pending,
+        args: { action: "update", nonce: "test-create" },
+        recorded_at: pending.requested_at,
+      },
+    },
+    ...["page:", "page:unknown"].map((step) => ({
+      reconciliation_required: {
+        ...pending,
+        step,
+        operation: "create_page",
+        recorded_at: pending.requested_at,
+      },
+    })),
+    { bodies: { entry: { phase: "installed", revision: 4 } } },
+    { bodies: { entry: { phase: "installing", revision: "r1", next: 10, operations: [] } } },
+  ];
+  for (const patch of invalid) {
+    const target = fakePages(TARGET);
+    const initial = { ...freshState(bundle, TARGET), ...patch };
+    const store = memoryStore(initial);
+    await assert.rejects(
+      importBundle(client(target, TARGET), bundle, { store, ...quick }),
+      /invalid import record/,
+    );
+    assert.deepEqual(store.peek(), initial);
+    assert.equal(target.calls.length, 0);
+  }
 });
 
 test("import refuses a version 1 state file, whose keys carry a retry_key_prefix, before any write", async () => {
@@ -1798,7 +1863,7 @@ test("an expired Project create is adopted only by explicit ID", async () => {
   const { bundle } = linkBundle();
   const target = fakePages(TARGET);
   const store = memoryStore();
-  target.hooks.dropResponse = (name) => name === "create_project";
+  target.hooks.dropResponse = (name) => name === "manage_project";
   await assert.rejects(
     importBundle(client(target, TARGET), bundle, { store, attempts: 1, ...quick }),
     (error) => error.uncertain,
@@ -1871,7 +1936,7 @@ test("an expired body batch is rewritten from a fresh read and converges", async
   }
 });
 
-/** Bytes with a valid Parquet container (worker/image-assets.mjs
+/** Bytes with a valid Parquet container (worker/image-assets.ts
  * inspectParquet): PAR1, a body, its length as the footer, PAR1. */
 function frameBytes(label) {
   const body = new TextEncoder().encode(label);
@@ -2041,7 +2106,8 @@ test("bodyOperations carries entry.block across nodes, uses only node ops, and f
   const frame = (asset_id) => ({ dataframe: { asset_id, src: "/x", media_type: PARQUET } });
   const node = (asset_id, after) => ({
     op: "insert_node",
-    node: { type: "dataframe", attrs: { asset_id, media_type: PARQUET } },
+    type: "dataframe",
+    attrs: { asset_id, media_type: PARQUET },
     ...(after !== undefined && { after_node_id: after }),
   });
   assert.deepEqual(
@@ -2171,7 +2237,7 @@ test("bodyOperations converges against the real Automerge Page model across reru
   assert.equal(cleared.read.blocks[0].markdown, "");
 
   // 6. Legacy 2-block PageDoc fails closed instead of leaving a stray blank block.
-  const firstBlockId = cleared.read.blocks[0].node_id;
+  const firstBlockId = blockAddress(doc, orderedBlockIds(doc)[0]);
   const multiDoc = A.change(doc, (draft) => {
     applyPageOperation(draft, {
       operation: "edit_page",
@@ -2182,11 +2248,10 @@ test("bodyOperations converges against the real Automerge Page model across reru
       },
     });
   });
-  assert.equal(orderedBlockIds(multiDoc).length, 2);
-  const multiRead = projectReadContent(multiDoc, { comments: "none" });
+  const multiRead = projectReadContent(multiDoc, {});
   assert.throws(
-    () => bodyOperations(multiRead.outline, [{ markdown: "Collapsed" }]),
-    /legacy multi-block Pages/,
+    () => bodyOperations(multiRead.outline, [{ markdown: "Cleaned." }], multiRead.blocks.length),
+    /Target Page has 2 blocks/,
   );
 });
 
@@ -2420,7 +2485,7 @@ test("a source or target whose Projects carry no document_id is refused before a
   const { bundle } = linkBundle();
   const target = fakePages(TARGET);
   target.hooks.before = (name) =>
-    name === "create_project"
+    name === "manage_project"
       ? { ok: true, body: { project_id: "prj_11111111-1111-4111-8111-111111111111", revision: 0 } }
       : undefined;
   await assert.rejects(

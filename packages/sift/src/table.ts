@@ -1,5 +1,5 @@
 import { clearCache, layout, type PreparedText, prepare } from "@chenglou/pretext";
-import { createOdometer } from "@nteract/odometer";
+import { createOdometer } from "./odometer";
 import {
   animationFrameScheduler,
   distinctUntilChanged,

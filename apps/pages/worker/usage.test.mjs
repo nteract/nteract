@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
   LABEL_LIMIT,
@@ -18,7 +18,7 @@ import {
   usageDropped,
   usageEvent,
   usageOperation,
-} from "./usage.mjs";
+} from "./usage.ts";
 
 const identity = {
   principal: "anaconda:user-1",
@@ -315,11 +315,11 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   // A refusal before invoke() authenticates still names the caller.
   const refused = await post({
     method: "tools/call",
-    params: { name: "get_project", arguments: { space_id: "sp_x" } },
+    params: { name: "list_projects", arguments: { space_id: "sp_x" } },
   });
   assert.equal(refused.status, 200);
   const refusedCall = toolCalls().at(-1);
-  assert.equal(refusedCall.operation, "get_project");
+  assert.equal(refusedCall.operation, "list_projects");
   assert.equal(refusedCall.outcome, "http_400");
   assert.equal(refusedCall.principal, tool.principal);
   assert.equal(refusedCall.kind, "tool");
@@ -329,7 +329,7 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   const missing = await post({
     method: "tools/call",
     params: {
-      name: "get_project",
+      name: "list_projects",
       arguments: { project_id: "prj_66666666-6666-4666-8666-666666666666" },
     },
   });
@@ -363,7 +363,7 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   // The refused call is also a failure row, with no principal or Page id.
   const failures = env.PAGES_USAGE.rows("SELECT * FROM pages_usage_failures");
   assert.equal(failures.length, toolCalls().filter((call) => call.outcome !== "ok").length);
-  const failed = failures.find((row) => row.operation === "get_project");
+  const failed = failures.find((row) => row.operation === "list_projects");
   assert.equal(failed.status, 400);
   assert.equal(failed.error_code, refusedCall.error_code);
   assert.doesNotMatch(JSON.stringify(failures), new RegExp(`${tool.principal}|${pageId}`));

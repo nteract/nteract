@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { plainPeer } from "./plain-peer.mjs";
 import { mobileCommentWalkthrough } from "./mobile-comment-walkthrough.mjs";
 import { expectPendingInvite } from "./sharing-rows.mjs";
@@ -24,7 +24,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-commenter-browser" });
 const browser = await launchSmokeBrowser();
@@ -122,7 +122,7 @@ try {
   checkpoint("the owner invites a commenter from the sharing panel");
 
   const read = (await tool(owner, "read_page", { page_id: pageId })).body;
-  const blockId = read.blocks[0].node_id;
+  const blockId = read.outline.entries[0].node_id;
   const ownerComment = await tool(owner, "manage_page_comment", {
     page_id: pageId,
     action: "add",

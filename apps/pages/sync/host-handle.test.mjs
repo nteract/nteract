@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentIdToBinary, interpretAsDocumentId } from "../shared/automerge-url.mjs";
-import { PlainByteStore, treeOf } from "../worker/plain-sync.mjs";
-import { SyncClient } from "./client.mjs";
-import { DocStore, MemoryByteStore } from "./doc-store.mjs";
+import { documentIdToBinary, interpretAsDocumentId } from "../shared/automerge-url.ts";
+import { PlainByteStore, treeOf } from "../worker/plain-sync.ts";
+import { SyncClient } from "./client.ts";
+import { DocStore, MemoryByteStore } from "./doc-store.ts";
 import { handleContract } from "./handle-contract.mjs";
 import { PlainHostStorage, plainHostFixture } from "./plain-host-fixture.mjs";
-import { framePipe } from "./wire.mjs";
-import { handleLifecycle } from "./host-handle.mjs";
+import { framePipe } from "./wire.ts";
+import { handleLifecycle } from "./host-handle.ts";
 
 handleContract("HostRepo adapter", async (t) => {
   const documentId = interpretAsDocumentId(new Uint8Array(16).fill(1));

@@ -15,6 +15,7 @@ import {
   managedPythonPackageDefaults,
   MANAGED_PYTHON_WORKSTATION,
 } from "./managed-python.ts";
+import { parseOidcSigningAlgorithms } from "@nteract/session";
 import {
   AuthError,
   BEARER_AUTH_TOKEN_PROTOCOL_PREFIX,
@@ -3753,28 +3754,42 @@ function latestNotebookOgImageUrlForRequest(
 }
 
 function oidcHealth(env: Env): {
-  status: "configured" | "partial" | "disabled";
+  status: "configured" | "partial" | "disabled" | "invalid";
   jwks: "remote" | "pinned" | "none";
   audience: "client_id" | "explicit" | "none";
   principal_namespace: "configured" | "default";
+  signing_algorithms: "default" | "configured" | "invalid";
 } {
   const hasIssuer = Boolean(env.NOTEBOOK_CLOUD_OIDC_ISSUER?.trim());
   const hasClientId = Boolean(env.NOTEBOOK_CLOUD_OIDC_CLIENT_ID?.trim());
   const hasAudience = Boolean(env.NOTEBOOK_CLOUD_OIDC_AUDIENCE?.trim());
   const hasPinnedJwks = Boolean(env.NOTEBOOK_CLOUD_OIDC_JWKS_JSON?.trim());
   const hasPrincipalNamespace = Boolean(env.NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE?.trim());
+  const hasSigningAlgorithms = env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS !== undefined;
+  let signingAlgorithmsStatus: "default" | "configured" | "invalid" = "default";
+  if (hasSigningAlgorithms) {
+    try {
+      parseOidcSigningAlgorithms(env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS);
+      signingAlgorithmsStatus = "configured";
+    } catch {
+      signingAlgorithmsStatus = "invalid";
+    }
+  }
   const status =
-    hasIssuer && hasClientId
-      ? "configured"
-      : hasIssuer || hasClientId || hasAudience || hasPinnedJwks
-        ? "partial"
-        : "disabled";
+    signingAlgorithmsStatus === "invalid"
+      ? "invalid"
+      : hasIssuer && hasClientId
+        ? "configured"
+        : hasIssuer || hasClientId || hasAudience || hasPinnedJwks || hasSigningAlgorithms
+          ? "partial"
+          : "disabled";
 
   return {
     status,
     jwks: hasPinnedJwks ? "pinned" : status === "configured" ? "remote" : "none",
     audience: hasAudience ? "explicit" : hasClientId ? "client_id" : "none",
     principal_namespace: hasPrincipalNamespace ? "configured" : "default",
+    signing_algorithms: signingAlgorithmsStatus,
   };
 }
 

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { applyTheme, createThemeStore, MODE_KEY, readThemePreferences } from "./theme.mjs";
+import { applyTheme, createThemeStore, MODE_KEY, readThemePreferences } from "./theme.ts";
 
 function environment({ mode, dark = false, blocked = false } = {}) {
   const { window } = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -194,4 +194,22 @@ test("the iOS caret fallback is gated to iOS and leaves collaborator carets alon
   assert.match(block, /wg-cursor-layer > \.wg-cursor-v \{\s*visibility: hidden;/);
   assert.doesNotMatch(block, /wordgard-caret-layer|wg-cursor-h/);
   assert.doesNotMatch(css.replace(block, ""), /caret-color/);
+});
+
+test("viewer stylesheets use canonical shadcn tokens instead of retired legacy aliases", async () => {
+  const dir = new URL(".", import.meta.url);
+  const files = (await readdir(dir))
+    .filter((name) => name.endsWith(".css") || name === "card-shell.ts")
+    .sort();
+  assert.ok(files.includes("style.css"));
+  assert.ok(files.includes("card-shell.ts"));
+  const retired =
+    /--(?:surface|canvas|paper|line|accent-soft|focus|warning-soft|warning-border)(?![\w-])/;
+  for (const name of files) {
+    const css = (await readFile(new URL(name, dir), "utf8")).replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+      "",
+    );
+    assert.doesNotMatch(css, retired, `${name} must use canonical notebook-tokens.css names`);
+  }
 });

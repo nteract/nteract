@@ -5,21 +5,21 @@ import { Decoration } from "wordgard/editor";
 import {
   applyComment as applyCommentTo,
   projectComments as projectCommentsOf,
-} from "../model/comments.mjs";
-import { createProgressTargets } from "../model/presence.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { textPath } from "../model/richtext.mjs";
+} from "../model/comments.ts";
+import { createProgressTargets } from "../model/presence.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
-import { stampFeatures } from "../model/schema-features.mjs";
-import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.mjs";
-import { decode } from "./wordgard-model.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+import { stampFeatures } from "../model/schema-features.ts";
+import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.ts";
+import { decode } from "./wordgard-model.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 import {
   createWordgardCollaboration,
   publishWordgardSelection,
   wordgardCommentRanges,
   wordgardCommentSelection,
-} from "./wordgard-collaboration.mjs";
+} from "./wordgard-collaboration.ts";
 
 // One document plays both roles here: it holds the blocks anchors resolve
 // against and the comments document's `threads`.
@@ -298,7 +298,13 @@ test("native comment anchors follow edits and choose active or narrower overlapp
       ["narrow", "first", "passage"],
       ["other", "second", "passage"],
     ])
-      ids[name] = applyComment(d, { action: "add", block_id, selected_text, body: name }).thread_id;
+      ids[name] = applyComment(d, {
+        action: "add",
+        block_id,
+        selected_text,
+        occurrence: 1,
+        body: name,
+      }).thread_id;
   });
   const h = harness(doc);
   const range = () =>
@@ -349,6 +355,7 @@ test("revealing a comment preserves selection, reply focus, read-only state, and
       action: "add",
       block_id: "first",
       selected_text: "passage",
+      occurrence: 1,
       body: "Look here",
     }).thread_id;
   });
@@ -711,7 +718,7 @@ const marks = (h) =>
   });
 
 test("the edit underline takes the editor's caret color only from a host-attested change", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("Hello world"));
   const at = h.replica.doc.blocks.first.richText.indexOf("world");
   const [hash] = batch(h, [["a1".repeat(16), (d, path) => A.splice(d, path, at, 0, "new ")]]);
@@ -731,7 +738,7 @@ test("the edit underline takes the editor's caret color only from a host-atteste
 });
 
 test("a person's edit is named only for a change hash the host attested to its actor", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("Hello world"));
   const actor = "d1".repeat(16);
   const [hash] = batch(h, [[actor, (d, path) => A.splice(d, path, 0, 0, "Ana says ")]]);
@@ -759,7 +766,7 @@ test("a person's edit is named only for a change hash the host attested to its a
 });
 
 test("typing into text that just arrived takes those characters out of the earlier mark", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("x"));
   // The host's whole paragraph reaches this editor as one remote change, as
   // when an editor mounts before its first sync. Within its mark's lifetime,
@@ -799,7 +806,7 @@ test("typing into text that just arrived takes those characters out of the earli
 });
 
 test("a tool edit's change identity wins over an actor profile; the host actor stays neutral", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const host = "e1".repeat(16);
   const person = "e2".repeat(16);
   const h = harness(fixture("one two"));
@@ -836,7 +843,7 @@ test("a tool edit's change identity wins over an actor profile; the host actor s
 });
 
 test("adjacent and interleaved inserts from two agents in one batch keep their own colors", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const ALPHA = { principal: "user:kyle", driver: "Kilo", agent: "release agent" };
   const OMEGA = { principal: "user:kyle", driver: "Kilo", agent: "rich text" };
   const color = (who) =>
@@ -892,7 +899,7 @@ test("formatting-only changes and unknown changes stay neutral", () => {
 });
 
 test("many changes from one actor in one batch each find their own author", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("x"));
   const host = "c5".repeat(16);
   const agents = Array.from({ length: 24 }, (_, i) => ({
@@ -920,7 +927,7 @@ test("many changes from one actor in one batch each find their own author", asyn
 });
 
 test("two unlabeled MCP sessions get different colors", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const a = presenceColor("user:kyle", "Kilo", null, "aaaaaaaaaaaaaaaa").background;
   const b = presenceColor("user:kyle", "Kilo", null, "bbbbbbbbbbbbbbbb").background;
   assert.notEqual(a, b);
@@ -972,4 +979,45 @@ test("comment anchors resolve once per projection map, and only for their own bl
   assert.equal(moved.count, 2);
   assert.equal(moved.ranges[0].from, first.ranges[0].from + 5);
   assert.equal(moved.ranges[0].to, first.ranges[0].to + 5);
+});
+
+test("first remote sync into an empty editor does not flash remote-edit illumination, while later edits do", () => {
+  const h = harness(fixture(""));
+  // A whitespace-only remote update keeps the editor blank and does not arm illumination.
+  batch(h, [["e0".repeat(16), (d, path) => A.splice(d, path, 0, 0, "   ")]]);
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "whitespace sync does not illuminate");
+  // Opening load arrives as a remote change into an empty block: no flash.
+  batch(h, [["e1".repeat(16), (d, path) => A.splice(d, path, 0, 3, "Opening text.")]]);
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "initial load does not illuminate");
+
+  // Subsequent live peer edit after content is present illuminates normally.
+  batch(h, [["e2".repeat(16), (d, path) => A.splice(d, path, 13, 0, " Peer addition.")]]);
+  assert.ok(entries(h.collaboration.ranges()).length > 0, "later remote edits illuminate");
+  h.collaboration.destroy();
+});
+
+test("local typing into an empty editor arms illumination for subsequent remote edits", () => {
+  const h = harness(fixture(""));
+  const before = h.replica.doc;
+  const afterLocal = A.change(A.clone(before), (d) =>
+    A.splice(d, textPath("first"), 0, 0, "Local start"),
+  );
+  h.replica.doc = afterLocal;
+  h.collaboration.observeChange({
+    nativeBefore: before,
+    nativeAfter: afterLocal,
+    before: current(before),
+    after: current(afterLocal),
+    changes: projectChanges(current(before).doc, current(afterLocal).doc),
+    actors: [A.getActorId(afterLocal)],
+    remote: false,
+  });
+  assert.equal(entries(h.collaboration.ranges()).length, 0, "local typing never illuminates");
+
+  batch(h, [["e3".repeat(16), (d, path) => A.splice(d, path, 11, 0, " + peer")]]);
+  assert.ok(
+    entries(h.collaboration.ranges()).length > 0,
+    "remote edit after local text illuminates",
+  );
+  h.collaboration.destroy();
 });

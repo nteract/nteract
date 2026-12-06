@@ -4,7 +4,7 @@ import {
   OPENED_PROJECT_HINTS,
   OPENED_PROJECT_REFRESH_MS,
   recordOpenedProject,
-} from "./project-opened.mjs";
+} from "./project-opened.ts";
 
 /** Storage over a Map, as a Catalog's is. The first `list` after `hold()`
  * reads its snapshot, reports it read, and returns it only on `release()`,

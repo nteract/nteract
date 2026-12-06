@@ -7,8 +7,7 @@ import tailwindcss from "@tailwindcss/vite";
 const wasmPkg = resolve(__dirname, "../../crates/sift-wasm/pkg");
 
 // Every declared dependency and peer stays an import, including subpaths such
-// as react/jsx-runtime. Only first-party code and the private @nteract/odometer
-// (a devDependency consumers cannot install) are inlined.
+// as react/jsx-runtime. Only first-party code is inlined.
 const manifest = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")) as {
   dependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;

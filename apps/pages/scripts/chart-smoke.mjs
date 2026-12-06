@@ -3,6 +3,7 @@
 // controls (bound slider + hover tooltip + point selection), live light/dark
 // theme switching, bounded PNG snapshots, card-mode rasterization, and zero
 // off-origin requests from a hostile declarative spec.
+import { launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -10,8 +11,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { chromium, expect } from "@playwright/test";
-import { viewerCsp } from "../shared/viewer-csp.mjs";
+import { expect } from "@playwright/test";
+import { viewerCsp } from "../shared/viewer-csp.ts";
 import { writeFrameHtml } from "./build-output.mjs";
 import { buildLibraryCatalog, writeLibraryCatalog } from "./library-catalog.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
@@ -48,19 +49,15 @@ try {
     format: "esm",
     platform: "browser",
     target: "es2022",
-    tsconfig: path.join(app, "tsconfig.json"),
+    tsconfig: path.join(app, "tsconfig.runtime.json"),
     outfile: path.join(site, "fixture.js"),
     define: {
       __PAGES_LIBRARY_CATALOG__: JSON.stringify(catalog.revision),
     },
   });
 
-  const css = await readFile(path.join(app, "viewer/wordgard.css"), "utf8");
-  await writeFile(path.join(site, "styles.css"), css);
-  await writeFile(
-    path.join(site, "code-highlight.css"),
-    await readFile(path.join(app, "viewer/code-highlight.css"), "utf8"),
-  );
+  for (const name of ["wordgard.css", "wordgard-prose.css", "code-highlight.css"])
+    await writeFile(path.join(site, name), await readFile(path.join(app, "viewer", name)));
 
   let frameUrl = "";
   const MIME = {
@@ -79,7 +76,8 @@ try {
     <meta charset="utf-8" />
     <meta name="pages-output-frame-url" content="${frameUrl}" />
     <meta name="pages-chart-smoke-attacker" content="${attackerOrigin}" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/wordgard.css" />
+    <link rel="stylesheet" href="/wordgard-prose.css" />
     <style>
       :root { --background: #fff; --foreground: #111827; --muted-foreground: #6b7280; --border: #e5e7eb; --card: #fff; --card-foreground: #111827; }
       :root.dark { --background: #111318; --foreground: #eaecef; --muted-foreground: #9ca3af; --border: #2c3440; --card: #181c24; --card-foreground: #eaecef; }
@@ -133,7 +131,7 @@ try {
   outputFrame = await startLocalOutputFrame(pageOrigin);
   frameUrl = outputFrame.url;
 
-  browser = await chromium.launch({
+  browser = await launchSmokeBrowser({
     headless: true,
     args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
   });

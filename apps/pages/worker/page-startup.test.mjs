@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   pageStartup,
   recordAnswerable,
@@ -8,7 +8,7 @@ import {
   startupOf,
   storedTitleProjection,
   recordCommentsUuid,
-} from "./page-startup.mjs";
+} from "./page-startup.ts";
 
 const TABLE = new URL("../test/fixtures/machines/page-startup.json", import.meta.url);
 

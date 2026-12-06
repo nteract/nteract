@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, setRichMarkdownKeepingNodes, textPath } from "./richtext.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { validateRichSpans } from "./richtext-spans.mjs";
-import { decode, encode } from "./wordgard-doc.mjs";
-import { blockAddress } from "./addresses.mjs";
-import { readDataframe, dataframeFor, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { projectReadContent } from "./read-content.ts";
+import { validateRichSpans } from "./richtext-spans.ts";
+import { decode, encode } from "./wordgard-doc.ts";
+import { blockAddress } from "./addresses.ts";
+import { readDataframe, dataframeFor, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
 const asset_id = "a".repeat(64);
@@ -23,7 +23,7 @@ function edit(doc, operations) {
 }
 const entry = (doc) =>
   projectReadContent(doc, { include_content: false }).outline.find((n) => n.type === "dataframe");
-const insert = (attrs) => ({ op: "insert_node", node: { type: "dataframe", attrs } });
+const insert = (attrs) => ({ op: "insert_node", type: "dataframe", attrs });
 /** The fixture with a dataframe in a block of its own after the prose. */
 function withFrame(attrs) {
   const doc = fixture();
@@ -56,9 +56,9 @@ test("follow and pin survive storage, decode, admission and Markdown read-back w
     assert.equal(spans[0].value.attrs.src, undefined);
     const markdown = blockMarkdown(doc.blocks[key], pageId);
     assert.match(markdown, /source: usage/);
-    const rewritten = A.change(A.clone(doc), (draft) =>
-      setRichMarkdownKeepingNodes(draft, key, `Before\n\n${markdown}\n\nAfter`),
-    );
+    const rewritten = edit(doc, [
+      { op: "insert_markdown", after_node_id: read.node_id, markdown: "After" },
+    ]);
     assert.equal(entry(rewritten).node_id, read.node_id);
     assert.deepEqual(entry(rewritten).attrs, read.attrs);
   }
@@ -156,15 +156,17 @@ test("a source table's Markdown refuses a shifted container with node guidance",
     ]);
   });
   const before = A.getCursor(doc, textPath(key), 1);
-  const markdown = blockMarkdown(doc.blocks[key], pageId);
   assert.throws(
     () =>
-      A.change(A.clone(doc), (draft) =>
-        setRichMarkdownKeepingNodes(draft, key, `> New quote\n\nBetween\n\n${markdown}`),
-      ),
-    (error) =>
-      error.code === "markdownless_node" &&
-      /holding dataframe usage changed position/.test(error.message),
+      edit(doc, [
+        {
+          op: "replace_nodes",
+          node_id: projectReadContent(doc).outline.find((node) => node.type === "blockquote")
+            .node_id,
+          markdown: "New quote",
+        },
+      ]),
+    { code: "markdownless_node" },
   );
   assert.equal(A.getCursor(doc, textPath(key), 1), before);
 });

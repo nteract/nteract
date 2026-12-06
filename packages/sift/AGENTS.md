@@ -98,7 +98,7 @@ const explorer = engineStateToExplorerState(engine.getState()) // → SQL, panda
 ### Packaging
 
 - `vite.lib.config.ts` externalizes every declared dependency and peer. Only
-  first-party code and the private `@nteract/odometer` are inlined.
+  first-party code is inlined.
 - `@nteract/sift/wasm` is wasm-pack's glue for DOM-free hosts such as a
   Cloudflare Worker. Call `initSync({ module })` with `@nteract/sift/sift.wasm`,
   then call `sift-wasm` exports directly (`parquet_footer_summary`,

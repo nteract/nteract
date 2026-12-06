@@ -9,13 +9,13 @@ import {
   stateAt,
   transition,
   writeTargets,
-} from "./agent-presence.mjs";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { textPath } from "./richtext.mjs";
-import { readTool } from "../worker/tool-reads.mjs";
+} from "./agent-presence.ts";
+import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { textPath } from "./richtext.ts";
+import { readTool } from "../worker/tool-reads.ts";
 import { revisionTable } from "../worker/revisions-fixture.mjs";
-import { resolvePeerSelection } from "./presence.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { resolvePeerSelection } from "./presence.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 const target = [{ kind: "block", block_id: "b" }];
 const read = (at) => ({ type: "read", at, targets: target });
@@ -223,4 +223,20 @@ test("targeted reads produce passages or hits; broad reads produce none", async 
   assert.equal(one.block_id, id);
   assert.equal(resolve(doc, one).quote, "Should carets fade out?");
   assert.deepEqual(readTargets(doc, { ...nodes, include_content: false }, {}), []);
+});
+
+test("a table row's or list item's id reads that row or item as a passage", async () => {
+  const { doc } = fixture("| A | B |\n| --- | --- |\n| a1 | b1 |\n\n- first\n- second");
+  const { outline } = await readBody(doc, { include_content: false });
+  const table = outline.entries.find((entry) => entry.type === "table");
+  const list = outline.entries.find((entry) => entry.type === "bullet-list");
+  for (const [id, quote] of [
+    [table.rows[1].node_id, /a1[\s\S]*b1/],
+    [list.items[1].node_id, /^second$/],
+  ]) {
+    const args = { node_ids: [id] };
+    const [one] = readTargets(doc, args, await readBody(doc, args));
+    assert.equal(one.kind, "passage");
+    assert.match(resolve(doc, one).quote, quote);
+  }
 });

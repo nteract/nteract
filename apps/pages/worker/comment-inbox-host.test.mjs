@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.mjs";
-import { commentsDocumentId } from "./comments-store.mjs";
-import { Page } from "./index.mjs";
-import { treeOf } from "./plain-sync.mjs";
+import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.ts";
+import { commentsDocumentId } from "./comments-store.ts";
+import { Page } from "./index.ts";
+import { treeOf } from "./plain-sync.ts";
 import { Storage } from "./trash-fixture.mjs";
 import {
   applyInboxPush,
@@ -13,7 +13,7 @@ import {
   listInbox,
   markInboxRead,
   migrateCommentInbox,
-} from "./user-comment-inbox.mjs";
+} from "./user-comment-inbox.ts";
 
 // The comment inbox push on a real Page host: real tool, sharing and
 // lifecycle paths, in-memory host storage, and a Catalog namespace whose
@@ -134,7 +134,7 @@ async function host(t, { gate }) {
     await settle();
   };
   const firstBlock = async () =>
-    (await tool("read_page", { comments: "none" })).body.blocks[0].node_id;
+    (await tool("read_page", { comments: "none" })).body.outline.entries[0].node_id;
   const setRole = async (role, nonce) => {
     const response = await call("/internal/access", {
       action: "set_role",
@@ -319,13 +319,13 @@ test("a comments frame's handler starts the pass only once the frame is applied"
     pump();
   };
 
-  await page.pumpCommentInboxAfter({ t: "sync", doc: "another-document" });
-  await page.pumpCommentInboxAfter({ t: "eph", doc: frame.doc });
-  await page.pumpCommentInboxAfter(undefined);
+  await page.pumpAfterSyncFrame({ t: "sync", doc: "another-document" });
+  await page.pumpAfterSyncFrame({ t: "eph", doc: frame.doc });
+  await page.pumpAfterSyncFrame(undefined);
   assert.equal(pumps, 0, "only a comments sync frame waits and pumps");
 
   const calls = h.inboxCalls().length;
-  const handled = page.pumpCommentInboxAfter(frame);
+  const handled = page.pumpAfterSyncFrame(frame);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(pumps, 0, "the frame is not applied yet");
   // The frame's change is applied on the sync host's queue, under no

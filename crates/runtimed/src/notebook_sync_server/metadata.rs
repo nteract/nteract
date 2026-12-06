@@ -62,11 +62,7 @@ pub(crate) async fn seed_trust_from_doc_metadata(room: &NotebookRoom, source: &s
         return;
     };
 
-    let mut metadata = std::collections::HashMap::new();
-    if let Ok(runt_value) = serde_json::to_value(&snapshot.runt) {
-        metadata.insert("runt".to_string(), runt_value);
-    }
-    let info = crate::trust::extract_trust_info(&metadata);
+    let info = trust_info_from_snapshot(&snapshot);
 
     if matches!(info.status, crate::trust::TrustStatus::NoDependencies) {
         return;
@@ -1301,8 +1297,7 @@ pub(crate) fn verify_trust_from_file(
             Ok(nb) => {
                 let metadata = nb
                     .get("metadata")
-                    .and_then(|m| m.as_object())
-                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .map(NotebookMetadataSnapshot::from_metadata_value)
                     .unwrap_or_default();
                 let sources: Vec<String> = nb
                     .get("cells")
@@ -1334,24 +1329,41 @@ pub(crate) fn verify_trust_from_file(
                     .unwrap_or_default();
                 (metadata, dependencies)
             }
-            Err(_) => (std::collections::HashMap::new(), Vec::new()),
+            Err(_) => (NotebookMetadataSnapshot::default(), Vec::new()),
         },
-        Err(_) => (std::collections::HashMap::new(), Vec::new()),
+        Err(_) => (NotebookMetadataSnapshot::default(), Vec::new()),
     };
 
-    let mut info = crate::trust::extract_trust_info(&metadata);
+    let mut info = trust_info_from_snapshot(&metadata);
     include_pep723_dependencies(&mut info, pep723_dependencies.clone());
     trust_state_from_info(info, pep723_dependencies, store)
+}
+
+/// Extract the dependencies trust covers from a metadata snapshot: the typed
+/// `uv`, `conda` and `pixi` sections. Environment setup installs only from
+/// those, so a section kept raw in `RuntMetadata::extra` declares nothing to
+/// approve. The file check and the document check both read through here so
+/// they cannot disagree about the same metadata.
+pub(crate) fn trust_info_from_snapshot(
+    snapshot: &NotebookMetadataSnapshot,
+) -> crate::trust::TrustInfo {
+    let typed = notebook_doc::metadata::RuntMetadata {
+        uv: snapshot.runt.uv.clone(),
+        conda: snapshot.runt.conda.clone(),
+        pixi: snapshot.runt.pixi.clone(),
+        ..Default::default()
+    };
+    let mut metadata = std::collections::HashMap::new();
+    if let Ok(runt_value) = serde_json::to_value(&typed) {
+        metadata.insert("runt".to_string(), runt_value);
+    }
+    crate::trust::extract_trust_info(&metadata)
 }
 
 /// Extract every dependency covered by notebook approval from canonical doc state.
 pub(crate) fn trust_info_from_doc(doc: &NotebookDoc) -> crate::trust::TrustInfo {
     let snapshot = doc.get_metadata_snapshot().unwrap_or_default();
-    let mut metadata = std::collections::HashMap::new();
-    if let Ok(runt_value) = serde_json::to_value(&snapshot.runt) {
-        metadata.insert("runt".to_string(), runt_value);
-    }
-    let mut info = crate::trust::extract_trust_info(&metadata);
+    let mut info = trust_info_from_snapshot(&snapshot);
     let pep723_dependencies = pep723_dependencies_from_cells(&doc.get_cells()).unwrap_or_default();
     include_pep723_dependencies(&mut info, pep723_dependencies);
     info
@@ -1397,25 +1409,7 @@ pub(crate) fn verify_trust_from_snapshot(
     snapshot: &NotebookMetadataSnapshot,
     store: &crate::trusted_packages::TrustedPackageStore,
 ) -> TrustState {
-    let mut metadata = std::collections::HashMap::new();
-    if let Ok(runt_value) = serde_json::to_value(&snapshot.runt) {
-        metadata.insert("runt".to_string(), runt_value);
-    }
-    trust_state_from_metadata(&metadata, store)
-}
-
-/// Shared finalization: extract dep info from raw metadata, then ask the
-/// allowlist whether every name is approved.
-#[cfg(test)]
-fn trust_state_from_metadata(
-    metadata: &std::collections::HashMap<String, serde_json::Value>,
-    store: &crate::trusted_packages::TrustedPackageStore,
-) -> TrustState {
-    trust_state_from_info(
-        crate::trust::extract_trust_info(metadata),
-        Vec::new(),
-        store,
-    )
+    trust_state_from_info(trust_info_from_snapshot(snapshot), Vec::new(), store)
 }
 
 fn trust_state_from_info(

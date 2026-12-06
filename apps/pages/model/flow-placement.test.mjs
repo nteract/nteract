@@ -1,14 +1,14 @@
 // Inserts with no node anchor write into the Page's first or last block, so
-// a Page an agent builds in pieces stays one flow (model/flow-placement.mjs).
+// a Page an agent builds in pieces stays one flow (model/flow-placement.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown } from "./richtext.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { projectComments } from "./comments.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockMarkdown } from "./richtext.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.mjs";
+import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.ts";
 
 const PAGE = "66666666-6666-4666-8666-666666666666";
 const KEY = "main";
@@ -58,9 +58,7 @@ test("a Page built in pieces by appends is one block", () => {
   for (const markdown of ["## One", "Body one.", "## Two", "- a\n- b", "Closing."])
     ({ doc } = edit(doc, [{ op: "insert_markdown", markdown }]));
   doc = edit(doc, [{ op: "insert_image", asset_id: ASSET, alt: "Chart" }]).doc;
-  doc = edit(doc, [
-    { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: ASSET } } },
-  ]).doc;
+  doc = edit(doc, [{ op: "insert_node", type: "dataframe", attrs: { asset_id: ASSET } }]).doc;
   assert.deepEqual(orderedBlockIds(doc), [KEY]);
   assert.equal(nodeAddresses(doc, KEY).length, 8);
 });
@@ -155,6 +153,22 @@ test("an append stays out of a block a later operation inserts after", () => {
     { op: "insert_markdown", markdown: "After the block", after_node_id: blockAddress(doc, last) },
   ]).doc;
   assert.equal(all(after), "First\n\n> Quote\n\nAfter the block\n\nAppended");
+});
+
+test("a block stays reserved until its last whole-block edit in a batch", () => {
+  const doc = page("Alpha");
+  const id = blockAddress(doc, KEY);
+  const { doc: after } = edit(doc, [
+    { op: "replace_match", node_id: id, match_text: "Alpha", replacement: "Beta" },
+    { op: "insert_markdown", after_node_id: null, markdown: "Before" },
+    { op: "replace_match", node_id: id, match_text: "Beta", replacement: "Gamma" },
+    { op: "insert_markdown", markdown: "After" },
+  ]);
+  const keys = orderedBlockIds(after);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1], KEY);
+  assert.equal(blockMarkdown(after.blocks[keys[0]], PAGE), "Before");
+  assert.equal(blockMarkdown(after.blocks[KEY], PAGE), "Gamma\n\nAfter");
 });
 
 test("an agent's first append and a person's first keystrokes in a blank Page both survive", () => {

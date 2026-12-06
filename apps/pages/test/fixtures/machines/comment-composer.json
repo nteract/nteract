@@ -1,6 +1,6 @@
 {
   "machine": "comment-composer",
-  "description": "The inline comment composer's popover lifecycle. The draft body and captured passage live beside it in viewer/comment-composer.mjs. viewer/comment-composer.test.mjs runs each row through the pure machine and drives it through CommentComposer.",
+  "description": "The inline comment composer's popover lifecycle. The draft body and captured passage live beside it in viewer/comment-composer.ts. viewer/comment-composer.test.mjs runs each row through the pure machine and drives it through CommentComposer.",
   "states": [
     "idle",
     "open",

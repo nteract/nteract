@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { secretHash } from "@nteract/session";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { world } from "./projects-fixture.mjs";
-import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.mjs";
-import { imageAssetKey } from "./image-assets.mjs";
-import { MAX_DATASET_COPIES, takeAssetHints } from "./dataset-copies.mjs";
-import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.ts";
+import { imageAssetKey } from "./image-assets.ts";
+import { MAX_DATASET_COPIES, takeAssetHints } from "./dataset-copies.ts";
+import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const origin = "https://pages.invalid";
 // A pyarrow table, shared with the upload tests.
@@ -181,7 +181,8 @@ async function setup(t) {
 
 const dataframe = (asset_id, asset_from) => ({
   op: "insert_node",
-  node: { type: "dataframe", attrs: { asset_id } },
+  type: "dataframe",
+  attrs: { asset_id },
   ...(asset_from !== undefined && { asset_from }),
 });
 const source = (source_id, asset_id, asset_from) => ({
@@ -361,7 +362,7 @@ test("a malformed asset_from, or one on an operation without an asset, is invali
     dataframe(absentId, 7),
     dataframe(absentId, `${a}x`),
     { op: "set_title", title: "x", asset_from: a },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "v" } }, asset_from: a },
+    { op: "insert_node", type: "view", attrs: { view_id: "v" }, asset_from: a },
   ]) {
     const refused = await edit({ page_id: b }, [op]);
     assert.equal(refused.status, 400, JSON.stringify(op));

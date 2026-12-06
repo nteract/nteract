@@ -6,12 +6,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { PageSourceStore } from "./page-source-store.mjs";
-import { VIEW_STATUS, createViewDraw, viewNote } from "./view-draw.mjs";
-import { VIEW_MEDIA_TYPE } from "./view-store.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { checkChartSpec } from "../shared/chart-spec.ts";
+import { PageSourceStore } from "./page-source-store.ts";
+import { VIEW_STATUS, createViewDraw, viewNote } from "./view-draw.ts";
+import { VIEW_MEDIA_TYPE } from "./view-store.ts";
 
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const tick = () => new Promise((resolve) => setImmediate(resolve));

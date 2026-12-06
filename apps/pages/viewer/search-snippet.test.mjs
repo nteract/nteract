@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { snippetSegments } from "./search-snippet.mjs";
+import { snippetSegments } from "./search-snippet.ts";
 
 const runs = (text, marks) =>
   snippetSegments({ text, marks }).map(({ text: part, marked }) => (marked ? `[${part}]` : part));

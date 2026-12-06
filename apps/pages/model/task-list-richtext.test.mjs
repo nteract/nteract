@@ -8,9 +8,9 @@ import {
   textPath,
   validateRich,
   blockMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { decode, encode, TaskList, TaskChecked } from "./wordgard-doc.mjs";
+import { decode, encode, TaskList, TaskChecked } from "./wordgard-doc.ts";
 
 const path = textPath("one");
 const fixture = (markdown) =>

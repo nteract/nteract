@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { SqlStorage } from "./catalog-fixture.mjs";
-import { DEFAULT_SEARCH_INDEX_EPOCH } from "./search-gate.mjs";
-import { Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { DEFAULT_SEARCH_INDEX_EPOCH } from "./search-gate.ts";
+import { Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { Storage, immutableHeaders, world } from "./projects-fixture.mjs";
-import { SEARCH_PUSH_KEY } from "./search-push.mjs";
-import { clearSearchText } from "./user-search-index.mjs";
+import { SEARCH_PUSH_KEY } from "./search-push.ts";
+import { clearSearchText } from "./user-search-index.ts";
 
 // Body-text search end to end in one process: real Page hosts push to real
 // Catalogs (SQLite behind each Catalog's storage), and search_pages goes

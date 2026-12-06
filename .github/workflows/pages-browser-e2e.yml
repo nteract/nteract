@@ -1,36 +1,25 @@
 name: Pages browser E2E
 
-# Trailing browser coverage for Pages. It runs on the same changes as the
-# Pages experiment workflow in a separate workflow run. Production promotion
-# still requires this workflow to be green for the exact source SHA.
+# Production promotion requires a green run for the exact main SHA.
 on:
   pull_request:
-    paths:
-      - apps/pages/**
-      - apps/notebook-cloud/src/**
-      - packages/local-oidc/src/**
-      - packages/output-frame/**
-      - packages/identity/**
-      - packages/session/**
-      - packages/mermaid-renderer/**
-      - packages/sharing-panel/**
-      - pnpm-workspace.yaml
-      - pnpm-lock.yaml
-      - src/styles/notebook-tokens.css
-      - .github/workflows/pages-browser-e2e.yml
+    types: [opened, reopened, synchronize, labeled]
   push:
     branches: [main]
     paths:
       - apps/pages/**
-      - apps/notebook-cloud/src/**
+      - scripts/licenses/katex-fonts.txt
       - packages/local-oidc/src/**
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
+      - src/components/ui/**
+      - src/lib/utils.ts
       - src/styles/notebook-tokens.css
       - .github/workflows/pages-browser-e2e.yml
   workflow_dispatch:
@@ -38,16 +27,17 @@ on:
 permissions:
   contents: read
 
-# Pull requests cancel superseded runs. Every main push runs to completion on
-# its own SHA, so each candidate for production promotion gets an E2E result.
-concurrency:
-  group: pages-browser-e2e-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   # Every Page syncs with plain Automerge sync, so one leg covers it.
   browser-e2e:
     name: Pages browser E2E (local celld)
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'ci:pages-e2e') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'ci:pages-e2e'))
+    concurrency:
+      group: pages-browser-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -68,7 +58,7 @@ jobs:
       - name: Prepare pinned upstream packages
         run: pnpm run setup
       # The release asset is gzip; CELLD_RELEASE.sha256 pins the decompressed
-      # executable that Page8 runs, so both hashes are checked.
+      # executable the E2E harness requires, so both hashes are checked.
       - name: Install official celld 0.6.3 (Linux x86_64)
         env:
           CELLD_URL: https://github.com/denoland/celld/releases/download/v0.6.3/celld-x86_64-unknown-linux-gnu.gz
@@ -77,7 +67,7 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/celld.gz" "$CELLD_URL"
           echo "$CELLD_GZ_SHA256  $RUNNER_TEMP/celld.gz" | sha256sum --check --strict
           gunzip --stdout "$RUNNER_TEMP/celld.gz" > "$RUNNER_TEMP/celld"
-          expected=$(node --input-type=module -e 'import { CELLD_RELEASE } from "./scripts/deployment/profiles.mjs"; console.log(CELLD_RELEASE.sha256)')
+          expected=$(node --input-type=module -e 'import { CELLD_RELEASE } from "./scripts/celld-release.mjs"; console.log(CELLD_RELEASE.sha256)')
           echo "$expected  $RUNNER_TEMP/celld" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/celld"
           "$RUNNER_TEMP/celld" --version

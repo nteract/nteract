@@ -3,18 +3,18 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { GardState, Transaction } from "wordgard/state";
 import { Leaf } from "wordgard/doc";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
-import { schema } from "./wordgard-model.mjs";
-import { textPath } from "../model/richtext.mjs";
+import { createWordgardBinding } from "./wordgard-binding.ts";
+import { projectChanges } from "./wordgard-projection.ts";
+import { schema } from "./wordgard-model.ts";
+import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
-import { captureImageInsertion, resolveImageInsertion } from "./image-upload.mjs";
+import { captureImageInsertion, resolveImageInsertion } from "./image-upload.ts";
 import {
   resolveUploadPreview,
   setUploadPreview,
   uploadPreview,
   uploadPreviews,
-} from "./upload-preview.mjs";
+} from "./upload-preview.ts";
 
 const pageId = "page_preview";
 const text = (value) => [Leaf.text(value)];

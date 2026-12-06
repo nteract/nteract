@@ -6,7 +6,7 @@ import {
   readBoundedBytes,
   readBoundedText,
   safeReturnTo,
-} from "./http-safety.mjs";
+} from "./http-safety.ts";
 
 const ORIGIN = "https://pages.example";
 

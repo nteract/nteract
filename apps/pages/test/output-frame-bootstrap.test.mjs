@@ -71,7 +71,7 @@ window.${RUNTIME_ENTRY} = (event) => { (window.entered ??= []).push(event); };`;
 const boot = (runtime, extra = {}) => ({ type: BOOT_MESSAGE, runtime, ...extra });
 
 // The bootstrap as served. A change to it needs a new frame path
-// (shared/output-frame-paths.mjs); update these pins only with one.
+// (shared/output-frame-paths.ts); update these pins only with one.
 const BOOTSTRAP_SCRIPT_SHA256 = "c9afd2b4fa9e2c9fa69c72d272201e7d563592c035f4f1cf535c046d42f8fa8f";
 const BOOTSTRAP_HTML_BYTES = 754;
 

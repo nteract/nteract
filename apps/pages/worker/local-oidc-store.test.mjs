@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createLocalOidcIssuer } from "@nteract/local-oidc";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { localOidcStore } from "./local-oidc-store.mjs";
+import { localOidcStore } from "./local-oidc-store.ts";
 
 const ISSUER = "http://localhost:8787/dev/oidc";
 const CLIENT_ID = "pages-e2e";

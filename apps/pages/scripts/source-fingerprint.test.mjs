@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PLAIN_STORAGE_FORMATS, RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
 import { sourceFingerprint } from "./source-fingerprint.mjs";
 
 test("artifact fingerprints need source only; builds also reject missing or stale installed code", (t) => {
@@ -24,17 +25,17 @@ test("artifact fingerprints need source only; builds also reject missing or stal
     JSON.stringify({
       name: "@nteract/output-frame",
       type: "module",
-      exports: "./src/host.mjs",
+      exports: "./src/host.ts",
     }),
   );
-  write("packages/output-frame/src/host.mjs", "export const mount = () => {};");
-  write("packages/output-frame/src/runtime.mjs", "export const runtime = 1;");
+  write("packages/output-frame/src/host.ts", "export const mount = () => {};");
+  write("packages/output-frame/src/runtime.ts", "export const runtime = 1;");
   write("packages/output-frame/src/styles.css", "button { color: red; }");
 
   // The deployment controller hashes an artifact checkout without node_modules.
   const artifact = sourceFingerprint(app, { root });
   assert.ok(artifact.files["packages/output-frame/src/styles.css"]);
-  assert.ok(artifact.files["packages/output-frame/src/runtime.mjs"]);
+  assert.ok(artifact.files["packages/output-frame/src/runtime.ts"]);
   assert.throws(
     () => sourceFingerprint(app, { root, verifyInstalled: true }),
     /Cannot find module/,
@@ -50,4 +51,106 @@ test("artifact fingerprints need source only; builds also reject missing or stal
     () => sourceFingerprint(app, { root, verifyInstalled: true }),
     /differs from this checkout/,
   );
+});
+
+test("fingerprint follows imported auth source and ignores output and unrelated churn", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pages-inputs-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, "apps/pages");
+  const write = (file, value) => {
+    const absolute = path.join(root, file);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, value);
+  };
+  for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
+    write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
+  write("apps/pages/worker.mjs", 'import "@nteract/session"; import "@nteract/local-oidc";');
+  // The build writes .output-dist. An import into it has no file to follow
+  // before a build, and the fingerprint neither follows nor needs it.
+  write("apps/pages/output/worker.ts", 'import "../.output-dist/frame-html.mjs";');
+  write("packages/local-oidc/src/index.ts", "export const local = true;");
+  write("packages/identity/src/index.ts", 'export * from "./scope-capabilities";');
+  write("packages/identity/src/scope-capabilities.ts", "export const scopes = ['reader'];");
+  write(
+    "packages/session/src/index.ts",
+    'export * from "./session-keyring.ts"; export * from "@nteract/identity";',
+  );
+  write("packages/session/src/session-keyring.ts", "export const kid = 'k1';");
+  const original = sourceFingerprint(app, { root });
+  assert.equal(sourceFingerprint(app, { root }).sha256, original.sha256);
+  for (const output of [
+    "dist/app.js",
+    ".output-dist/frame-html.mjs",
+    "node_modules/fake/index.js",
+    "test-results/out.txt",
+    "upstream/packages/automerge-repo/src/index.ts",
+    ".source-cache/README.md",
+    ".celld/state",
+    ".env",
+    ".dev.vars",
+  ])
+    write("apps/pages/" + output, "not an input");
+  write("unrelated/README.md", "unrelated change");
+  assert.equal(sourceFingerprint(app, { root }).sha256, original.sha256);
+  write("packages/session/src/session-keyring.ts", "export const kid = 'k2';");
+  assert.notEqual(sourceFingerprint(app, { root }).sha256, original.sha256);
+  const updated = sourceFingerprint(app, { root }).sha256;
+  write("apps/pages/new.mjs", "export const feature = true;");
+  assert.notEqual(sourceFingerprint(app, { root }).sha256, updated);
+  assert.ok(original.files["packages/identity/src/index.ts"]);
+  assert.ok(original.files["packages/identity/src/scope-capabilities.ts"]);
+  assert.ok(original.files["packages/session/src/index.ts"]);
+  assert.ok(original.files["packages/session/src/session-keyring.ts"]);
+});
+
+test("fingerprint follows aliased shared UI primitives and notebook-tokens.css", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pages-ui-fingerprint-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, "apps/pages");
+  const write = (file, value) => {
+    const absolute = path.join(root, file);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, value);
+  };
+  for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
+    write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
+  write("src/styles/notebook-tokens.css", ":root { --radius: 0.625rem; }");
+  write("src/styles/brand-override.css", ":root { --primary: #111; }");
+  write(
+    "apps/pages/viewer/tailwind.css",
+    '@import "../../../src/styles/notebook-tokens.css";\n@import "../../../src/styles/brand-override.css";\n',
+  );
+  write("src/lib/utils.ts", "export const cn = (...xs) => xs.join(' ');");
+  write(
+    "src/components/ui/button/index.tsx",
+    'import { cn } from "@/lib/utils"; export const Button = () => cn("rounded-md");',
+  );
+  write("apps/pages/viewer/sample.tsx", 'export { Button } from "@/components/ui/button";');
+
+  const first = sourceFingerprint(app, { root });
+  assert.ok(first.files["src/styles/notebook-tokens.css"]);
+  assert.ok(first.files["src/styles/brand-override.css"]);
+  assert.ok(first.files["src/components/ui/button/index.tsx"]);
+  assert.ok(first.files["src/lib/utils.ts"]);
+
+  write(
+    "src/components/ui/button/index.tsx",
+    'import { cn } from "@/lib/utils"; export const Button = () => cn("rounded-lg");',
+  );
+  const second = sourceFingerprint(app, { root });
+  assert.notEqual(second.sha256, first.sha256);
+
+  write("src/styles/brand-override.css", ":root { --primary: #222; }");
+  assert.notEqual(sourceFingerprint(app, { root }).sha256, second.sha256);
+});
+
+test("the build receipt lists every record storage mode the Worker opens", () => {
+  assert.deepEqual([...RECORD_STORAGE_MODES], ["automerge"]);
+  assert.deepEqual(PLAIN_STORAGE_FORMATS, ["doc-store-v2-host-actor-prefix"]);
+  const source = readFileSync(new URL("./source-fingerprint.mjs", import.meta.url), "utf8");
+  assert.match(source, /record_storage: \[\.\.\.RECORD_STORAGE_MODES\]/);
+  assert.match(source, /plain_storage_formats: \[\.\.\.PLAIN_STORAGE_FORMATS\]/);
+  assert.match(source, /document_formats: documentFormats/);
+  const worker = readFileSync(new URL("../worker/index.ts", import.meta.url), "utf8");
+  assert.match(worker, /!RECORD_STORAGE_MODES\.includes\(metadata\.recordStorage\)/);
 });

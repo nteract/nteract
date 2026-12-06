@@ -2,24 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { Storage, fixture, pageId, commentsUuid } from "./trash-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
-import { commentsDocUuid, commentsDocumentId } from "./comments-store.mjs";
-import {
-  BUILD_FORMATS,
-  MEMBER_FORMATS,
-  parseDocumentDescriptor,
-} from "../model/document-types.mjs";
-import { PageSession } from "../viewer/session.mjs";
-import { previewAnswer } from "../viewer/early-session.mjs";
-import { Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { commentsDocUuid, commentsDocumentId } from "./comments-store.ts";
+import { BUILD_FORMATS, MEMBER_FORMATS, parseDocumentDescriptor } from "../model/document-types.ts";
+import { PageSession } from "../viewer/session.ts";
+import { previewAnswer } from "../viewer/early-session.ts";
+import { Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { pageState } from "./access.mjs";
-import { ASSET_AUTHORIZE_PATH, ASSET_UPLOAD_OPERATION } from "./asset-uploads.mjs";
+import { pageState } from "./access.ts";
+import { ASSET_AUTHORIZE_PATH, ASSET_UPLOAD_OPERATION } from "./asset-uploads.ts";
 
 test("connect describes host-owned IDs without changing document bytes or host metadata", async (t) => {
   const f = await fixture(t);
@@ -529,7 +525,7 @@ test("the owner lists, trashes, restores and permanently deletes a Page in a for
 });
 
 // The browser's stopped screen for such a Page offers Move to Trash, or Trash
-// once it's there, only from this answer (viewer/unopened-page.mjs).
+// once it's there, only from this answer (viewer/unopened-page.ts).
 test("the access read says who may trash a Page in a format this build doesn't write", async (t) => {
   const { f, loads } = await storedPage(t);
   const access = async (who) => {

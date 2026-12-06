@@ -7,27 +7,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { VirtualTimeScheduler, asyncScheduler } from "rxjs";
-import { SyncClient } from "../sync/client.mjs";
-import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
+import { SyncClient } from "../sync/client.ts";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
 import { until } from "../sync/test-helpers.mjs";
-import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.mjs";
-import { PAGE_FAMILY_MODULES } from "../worker/document-modules.mjs";
-import { PlainSync, treeOf } from "../worker/plain-sync.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { readableFormats } from "../model/document-types.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { MISSING_ATTEMPTS, lookAgainDelay, retryDelay } from "./host-doc-open-machine.mjs";
+import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
+import { PAGE_FAMILY_MODULES } from "../worker/document-modules.ts";
+import { PlainSync, treeOf } from "../worker/plain-sync.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { readableFormats } from "../model/document-types.ts";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { MISSING_ATTEMPTS, lookAgainDelay, retryDelay } from "./host-doc-open-machine.ts";
 import {
   LOOKUP_TIMEOUT_MS,
   HostDocReplica,
   UNAVAILABLE,
   evictUnavailable,
   monotonicClock,
-} from "./host-doc-replica.mjs";
-import { monotonicNow } from "./monotonic.mjs";
+} from "./host-doc-replica.ts";
+import { monotonicNow } from "./monotonic.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const ID = "sources-1";

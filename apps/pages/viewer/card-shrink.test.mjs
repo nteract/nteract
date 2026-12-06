@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BehaviorSubject, Subject, VirtualTimeScheduler, of } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   CARD_SHRINK_GAP_MS,
   CardShrink,
@@ -9,8 +9,8 @@ import {
   shrinkCard,
   smallerCard,
   startCardShrink,
-} from "./card-shrink.mjs";
-import { CardShrinkOffers, largerThanCapture } from "./card-shrink-offers.mjs";
+} from "./card-shrink.ts";
+import { CardShrinkOffers, largerThanCapture } from "./card-shrink-offers.ts";
 
 const A = "a".repeat(64);
 const P1 = "11111111-1111-4111-8111-111111111111";

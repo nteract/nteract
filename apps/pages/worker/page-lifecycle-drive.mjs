@@ -16,15 +16,15 @@ import { isDeepStrictEqual } from "node:util";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { SqliteD1 } from "../test/sqlite-d1.mjs";
-import { loadTable } from "../shared/machine-test.mjs";
-import { Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { loadTable } from "../shared/machine-test.ts";
+import { Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { pageState } from "./access.mjs";
-import { PURGE_PREVIEW_TTL_MS } from "./trash.mjs";
-import { catalogIndexDatabase } from "./catalog-index.mjs";
+import { pageState } from "./access.ts";
+import { PURGE_PREVIEW_TTL_MS } from "./trash.ts";
+import { catalogIndexDatabase } from "./catalog-index.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
-import { operationKey } from "./mutations.mjs";
+import { operationKey } from "./mutations.ts";
 
 export const TABLE = new URL("../test/fixtures/machines/page-lifecycle.json", import.meta.url);
 const CHILD_ID = "66666666-6666-4666-8666-666666666666";
@@ -197,7 +197,7 @@ function watchMemory(page, trace) {
  * lifecycle writes: records and receipts, the creation intent, and syncs. */
 function watchStorage(storage, trace, cuts) {
   // What was written since the last sync: "none", only revision bookkeeping
-  // (worker/revisions.mjs), or "other". A barrier over bookkeeping alone is
+  // (worker/revisions.ts), or "other". A barrier over bookkeeping alone is
   // no lifecycle effect.
   let pending = "none";
   const bookkeeping = (name) => name.startsWith("host/revision/");

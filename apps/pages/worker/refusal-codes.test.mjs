@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { fixture, trashArgs } from "./trash-fixture.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import { proposeAccessUpdate } from "./access.ts";
 
 // The refusal carries current_revision, and says to resend at it only when
 // the edit doesn't depend on content that may have changed: resending a
@@ -59,7 +59,7 @@ test("guarded writes refuse a stale or malformed revision with a code, not just 
   }
   const badKey = await f.tool("owner", "edit_page", {
     revision: await f.revision(),
-    nonce: "short",
+    nonce: "",
     operations: [{ op: "set_title", title: "Changed" }],
   });
   assert.equal(badKey.status, 400);
@@ -284,6 +284,34 @@ test("a receipt for edits the native gate refused answers schema_unsupported at 
   assert.equal(malformed.status, 400);
 });
 
+test("a repeated passage returns the match count until an occurrence is chosen", async (t) => {
+  const f = await fixture(t);
+  const args = {
+    revision: await f.revision(),
+    action: "add",
+    node_id: f.block,
+    selected_text: "i",
+    body: "Here",
+  };
+  const refused = await f.tool("owner", "manage_page_comment", { ...args, nonce: "ambiguous" });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, "invalid_comment_selector");
+  assert.equal(refused.body.match_count, 2);
+  const missing = await f.tool("owner", "manage_page_comment", {
+    ...args,
+    occurrence: 3,
+    nonce: "out-of-range",
+  });
+  assert.equal(missing.status, 400);
+  assert.equal(missing.body.match_count, 2);
+  const added = await f.tool("owner", "manage_page_comment", {
+    ...args,
+    occurrence: 2,
+    nonce: "disambiguated",
+  });
+  assert.equal(added.status, 200);
+});
+
 test("a thread batch names unknown threads, refuses readers, and applies for editors", async (t) => {
   const f = await fixture(t);
   const [threadId] = Object.keys(f.commentsDoc().threads);
@@ -366,7 +394,7 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
     { op: "replace_match", node_id: f.block, match_text: "Friday", replacement_markdown: "$x$" },
   ]);
   assert.equal(math.status, 400);
-  assert.equal(math.body.code, "unsupported_markdown");
+  assert.equal(math.body.code, "invalid_edit_selector");
   // A comment body is Markdown unless it says plain; its refusal names both ways out.
   const comment = await f.tool("owner", "manage_page_comment", {
     nonce: "comment-math",

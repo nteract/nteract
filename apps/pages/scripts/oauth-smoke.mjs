@@ -1,12 +1,13 @@
 // Real local OIDC/PKCE/consent and MCP SDK qualification. No hosted credentials.
+import { launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { redirectingClient } from "./fixtures/local-api-keys.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.ts";
 
 // A failed browser navigation can include the callback URL in its diagnostics.
 function redactOAuth(message) {
@@ -33,15 +34,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     };
   };
   const clients = new Set();
-  const browser = await chromium.launch({
-    headless: true,
-    // Defense in depth: even a missed interception must never resolve a public
-    // callback host. Disable proxies so they cannot bypass this local-only DNS.
-    args: [
-      "--no-proxy-server",
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-    ],
-  });
+  const browser = await launchSmokeBrowser({ isolateNetwork: true });
   let owner, collaborator, pageId;
   const endpoint = origin + "/mcp";
   const callback = origin + "/oauth/test/callback";
@@ -330,7 +323,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
         operations: [
           {
             op: "replace_match",
-            node_id: read.blocks[0].node_id,
+            node_id: read.outline.entries[0].node_id,
             match_text: "garden",
             replacement: text,
           },
@@ -508,7 +501,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const loginUrl = new URL(login.headers().location);
     loginUrl.searchParams.set("login_hint", "alice@localhost");
     await collaborator.goto(loginUrl.href, { waitUntil: "domcontentloaded" });
-    await expect(collaborator.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(collaborator.locator(".account-actions")).toBeVisible();
     const identity = (await sessionApi(collaborator, "/api/auth/session")).body.identity;
     assert.ok(identity?.principal);
     const collaboratorGrant = await startGrant(collaborator, fullScope);

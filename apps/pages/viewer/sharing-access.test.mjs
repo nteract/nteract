@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSharingAccess, SHARING_FRESH_MS, sharingAvailable } from "./sharing-access.mjs";
+import { createSharingAccess, SHARING_FRESH_MS, sharingAvailable } from "./sharing-access.ts";
 
 const session = (pageId = "page-a", principal = "account-a") => ({
   pageId,
@@ -23,6 +23,17 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const tick = () => Promise.resolve();
+
+test("the HTTP reader accepts a sharing ledger and rejects a malformed access record", async (t) => {
+  let reply = ledger();
+  t.mock.method(globalThis, "fetch", async () => Response.json(reply));
+  const cache = createSharingAccess(session());
+  await cache.read();
+  assert.deepEqual(cache.getSnapshot().value, reply);
+
+  reply = { access: "owner" };
+  await assert.rejects(cache.read({ force: true }), { code: "INVALID_RESPONSE" });
+});
 
 test("preload and repeated opens share one request and retain the fresh ledger", async () => {
   const response = deferred(),

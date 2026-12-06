@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { PageSession, pageSyncAddress } from "./session.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { socketTransport } from "../sync/wire.ts";
+import { connectionFailureRetries, PageSession, pageSyncAddress } from "./session.ts";
 
 const activityMessage = (revision = 1, epoch = "epoch-one") => ({
   kind: "page-activity",
@@ -37,6 +38,85 @@ test("the sync address pins the freshly discovered activity epoch, and names pla
   assert.equal(legacy.protocol, "ws:");
   assert.equal(legacy.searchParams.has("activity_epoch"), false);
 });
+
+const discoveryAccess = {
+  role: "owner",
+  generation: 0,
+  revision: 0,
+  canRead: true,
+  canWrite: true,
+};
+
+test("signed-out discovery pauses the session until sign-in", async (t) => {
+  const session = new PageSession("fixture");
+  t.mock.method(session, "registerDraft", async () => {});
+  t.mock.method(globalThis, "fetch", async () => Response.json({ identity: null }));
+  await assert.rejects(session.openConnection(false), (error) => {
+    assert.equal(error.status, 401);
+    assert.equal(connectionFailureRetries(error), false);
+    return true;
+  });
+  assert.equal(session.authRequired, true);
+  assert.equal(session.connection, undefined);
+});
+
+for (const [description, answer, error] of [
+  [
+    "malformed identity",
+    { identity: { principal: 42 }, serverSenderId: "host" },
+    /Invalid Page connection/,
+  ],
+  [
+    "missing host sender",
+    { identity: { principal: "account", displayName: "Reader" } },
+    /Missing host sender ID/,
+  ],
+]) {
+  test(`discovery with a ${description} leaves access untouched`, async (t) => {
+    const session = new PageSession("fixture");
+    t.mock.method(session, "registerDraft", async () => {});
+    const accessBefore = session.access;
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ ...answer, access: discoveryAccess }),
+    );
+    await assert.rejects(session.openConnection(false), error);
+    assert.equal(session.access, accessBefore);
+    assert.equal(session.authRequired, false);
+    assert.equal(session.connection, undefined);
+    assert.equal(session.identity, undefined);
+  });
+}
+
+for (const [description, access, documentId, message] of [
+  ["unknown role", { ...discoveryAccess, role: "superuser" }, "local", /Invalid Page access/],
+  ["invalid revision", { ...discoveryAccess, revision: -1 }, "local", /Invalid Page access/],
+  [
+    "invalid generation",
+    { ...discoveryAccess, generation: "bogus" },
+    "local",
+    /Invalid Page access/,
+  ],
+  ["wrong document", discoveryAccess, "another", /does not match its local document/],
+]) {
+  test(`discovery rejects ${description} before applying authentication`, async (t) => {
+    const session = new PageSession("fixture");
+    session.localPage = { document_id: "local" };
+    t.mock.method(session, "registerDraft", async () => {});
+    const auth = t.mock.method(session, "acceptAuthentication");
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({
+        identity: { principal: "account", displayName: "Reader" },
+        serverSenderId: "host",
+        documentId,
+        access,
+      }),
+    );
+    await assert.rejects(session.openConnection(false), message);
+    assert.equal(auth.mock.callCount(), 0);
+    assert.equal(session.connection, undefined);
+    assert.equal(session.identity, undefined);
+  });
+}
 
 test("a rejected stale-epoch upgrade retires the discovered activity before retry", async (t) => {
   const session = new PageSession("fixture");
@@ -108,6 +188,7 @@ test("the sync socket sends nothing once it starts closing", async (t) => {
     }),
   );
   const wire = [];
+  let sendCalls = 0;
   t.mock.method(globalThis, "WebSocket", function () {
     Object.defineProperty(this, "binaryType", { value: "blob", writable: true });
     Object.defineProperty(this, "readyState", { value: 0, writable: true });
@@ -116,25 +197,28 @@ test("the sync socket sends nothing once it starts closing", async (t) => {
     this.close = () => {
       this.readyState = 2;
     };
+    // Browsers do not throw on send() in CLOSING/CLOSED; they log and drop.
     this.send = (bytes) => {
-      if (this.readyState !== 1)
-        throw new Error("WebSocket is already in CLOSING or CLOSED state.");
-      wire.push(bytes);
+      sendCalls++;
+      if (this.readyState === 1) wire.push(bytes);
     };
   });
   t.mock.method(session, "handshakeWithDeadline", async (socket) => {
+    const transport = socketTransport(socket);
+    const frame = { t: "sync", doc: "0".repeat(32), m: Uint8Array.of(1), r: 1 };
     socket.readyState = 1;
-    socket.send(Uint8Array.of(1));
+    transport.send(frame);
     // The viewer gives up on this socket while the transport still has a
     // frame in flight, as a reconnect or an access change does.
     socket.close();
-    socket.send(Uint8Array.of(2));
+    transport.send({ ...frame, m: Uint8Array.of(2), r: 2 });
     socket.readyState = 3;
-    socket.send(Uint8Array.of(3));
+    transport.send({ ...frame, m: Uint8Array.of(3), r: 3 });
     throw Object.assign(Error("The sync connection closed."), { status: 503 });
   });
   await assert.rejects(session.openConnection(false), { status: 503 });
-  assert.deepEqual(wire, [Uint8Array.of(1)]);
+  assert.equal(sendCalls, 1);
+  assert.equal(wire.length, 1);
 });
 
 test("activity trusts only the current host and ordered snapshots in its admitted epoch", (t) => {

@@ -9103,6 +9103,55 @@ fn test_verify_trust_from_snapshot_no_deps() {
     assert!(!result.pending_launch);
 }
 
+/// The file check runs before load and the document check after it. Both
+/// must read the same metadata the same way, or trust flips once the room
+/// loads.
+#[test]
+fn file_and_document_trust_agree_on_untyped_runt() {
+    let cases = [
+        (
+            "missing_schema_version",
+            serde_json::json!({"uv": {"dependencies": ["trust-agreement-pkg"]}}),
+            crate::trust::TrustStatus::Untrusted,
+        ),
+        (
+            "unreadable_uv_section",
+            serde_json::json!({
+                "schema_version": "1",
+                "uv": {"dependencies": ["trust-agreement-pkg"], "requires-python": 3},
+            }),
+            crate::trust::TrustStatus::NoDependencies,
+        ),
+    ];
+    for (case, runt, expected) in cases {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("trust.ipynb");
+        let metadata = serde_json::json!({
+            "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
+            "runt": runt,
+        });
+        let notebook = serde_json::json!({
+            "cells": [], "metadata": metadata, "nbformat": 4, "nbformat_minor": 5,
+        });
+        std::fs::write(&path, notebook.to_string()).unwrap();
+        let mut doc = NotebookDoc::new("trust-agreement");
+        doc.set_metadata_snapshot(&NotebookMetadataSnapshot::from_metadata_value(&metadata))
+            .unwrap();
+
+        let store = unavailable_test_store();
+        assert_eq!(
+            verify_trust_from_file(&path, &store).status,
+            expected,
+            "{case}: file"
+        );
+        assert_eq!(
+            verify_trust_from_doc(&doc, &store).status,
+            expected,
+            "{case}: doc"
+        );
+    }
+}
+
 #[test]
 fn test_verify_trust_from_file_pep723_requires_approval() {
     let tmp = tempfile::TempDir::new().unwrap();

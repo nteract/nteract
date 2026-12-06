@@ -1,17 +1,15 @@
 // Run against this worktree's loopback-only Pages dev fixture. No public writes.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { readFile, mkdir } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
-import { cbor } from "../shared/cbor.mjs";
-import { resolveCommentDraft } from "../viewer/comment-draft.mjs";
+import { cbor } from "../shared/cbor.ts";
+import { resolveCommentDraft } from "../viewer/comment-draft.ts";
 
-const origin = process.env.PAGES_ORIGIN;
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS;
-assert.ok(output);
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN);
+const output = await smokeOutput();
+const browser = await launchSmokeBrowser();
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   let refuse = false;

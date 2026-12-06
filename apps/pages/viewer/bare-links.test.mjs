@@ -1,4 +1,4 @@
-// A plain-text paste of one URL becomes a bare link (bare-links.mjs). The
+// A plain-text paste of one URL becomes a bare link (bare-links.ts). The
 // browser E2E (scripts/page-links-smoke.mjs) pastes for real; these tests
 // drive Wordgard's two clipboard facets the way its paste path does: text
 // parsers first (skipped for paste as plain text), then paste handlers.
@@ -40,12 +40,12 @@ const { Wordgard } = await import("wordgard/editor");
 const { GardState, GardSelection } = await import("wordgard/state");
 const { history, undo } = await import("wordgard/history");
 const { Command } = await import("wordgard/command");
-const { textPath } = await import("../model/richtext.mjs");
+const { textPath } = await import("../model/richtext.ts");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
-const { createPageData, initializePage, orderedBlockIds } = await import("../model/page.mjs");
-const { blockMarkdown } = await import("../model/richtext.mjs");
-const { decode, encode, schema, PagesLink, Strong } = await import("./wordgard-model.mjs");
-const { bareLinkPaste, bareUrl } = await import("./bare-links.mjs");
+const { createPageData, initializePage, orderedBlockIds } = await import("../model/page.ts");
+const { blockMarkdown } = await import("../model/richtext.ts");
+const { decode, encode, schema, PagesLink, Strong } = await import("./wordgard-model.ts");
+const { bareLinkPaste, bareUrl } = await import("./bare-links.ts");
 
 function editor(markdown) {
   const native = A.change(A.from({ blocks: { one: { markdown } } }), (d) =>

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { MOBILE_COMMENT_HINT, mobileCommentScope } from "./mobile-comment.mjs";
+import { MOBILE_COMMENT_HINT, mobileCommentScope } from "./mobile-comment.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", {
   url: "http://localhost/p/page-a",
@@ -29,7 +29,7 @@ after(() => {
 });
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./MobileBar.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./MobileBar.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

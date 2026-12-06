@@ -40,7 +40,7 @@ test("production source has no ProseMirror imports", () => {
 
 test("complete worker and viewer dependency graphs contain no ProseMirror", async () => {
   const result = await build({
-    entryPoints: [join(root, "worker/index.mjs"), join(root, "viewer/main.jsx")],
+    entryPoints: [join(root, "worker/index.ts"), join(root, "viewer/main.tsx")],
     outdir: "unused",
     bundle: true,
     write: false,
@@ -56,7 +56,7 @@ test("complete worker and viewer dependency graphs contain no ProseMirror", asyn
       "pages-sift-csv-assets",
     ],
     loader: { ".css": "empty", ".svg": "dataurl" },
-    tsconfig: join(root, "tsconfig.json"),
+    tsconfig: join(root, "tsconfig.runtime.json"),
   });
   assert.deepEqual(
     Object.keys(result.metafile.inputs).filter((path) =>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { titleProjection, TITLE_STORE_RETRY_MS } from "./title-projection.mjs";
+import { titleProjection, TITLE_STORE_RETRY_MS } from "./title-projection.ts";
 
 const now = Date.parse("2026-11-05T00:00:00Z");
 const project = (state, title = "A", extra = {}) =>

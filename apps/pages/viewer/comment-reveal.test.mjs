@@ -1,7 +1,7 @@
 // @ts-check
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { passageReveal } from "./comment-reveal.mjs";
+import { passageReveal } from "./comment-reveal.ts";
 
 const threads = [{ id: "t1" }, { id: "t2" }];
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { ADMISSION_OUTCOMES, admissionCloseOutcome } from "../shared/admission.mjs";
+import { ADMISSION_OUTCOMES, admissionCloseOutcome } from "../shared/admission.ts";
 import {
   ADMISSION_CODES,
   ADMISSION_REASONS,
@@ -11,10 +11,10 @@ import {
   admissionReason,
   logAdmissionDenied,
   withAdmissionReason,
-} from "./admission-reasons.mjs";
-import { authenticate } from "./auth.mjs";
-import { default as gateway, Page } from "./index.mjs";
-import { DocumentPolicy, PermissionDenied, leaseExpiryError } from "./policy.mjs";
+} from "./admission-reasons.ts";
+import { authenticate } from "./auth.ts";
+import { default as gateway, Page } from "./index.ts";
+import { DocumentPolicy, PermissionDenied, leaseExpiryError } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
@@ -220,7 +220,7 @@ test("a never-created draft answers its owner with the unified 403", async (t) =
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   t.mock.method(console, "warn", () => {});
-  // viewer/session.mjs reconcileExpiredRegistration renews the registration
+  // viewer/session.ts reconcileExpiredRegistration renews the registration
   // on page_access_denied; every client gets this answer, header or not.
   const missing = await disclosureFixture(auth, undefined);
   for (const path of ["/api/connect", "/api/sync", "/api/saved"])

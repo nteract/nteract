@@ -3,8 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker from "./index.mjs";
-import { titledShell } from "./page-shell.mjs";
+import worker from "./index.ts";
+import { titledShell } from "./page-shell.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import {
   COMMITTED_CARD,
@@ -13,8 +13,8 @@ import {
   siteTags,
   socialCard,
   socialCardUrl,
-} from "./site-tags.mjs";
-import { SOCIAL_CARD_VERSION } from "../shared/social-card.mjs";
+} from "./site-tags.ts";
+import { SOCIAL_CARD_VERSION } from "../shared/social-card.ts";
 import { withProductName } from "../scripts/viewer-chunks.mjs";
 
 const origin = "https://pages.example";

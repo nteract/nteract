@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  PAGE_RECONNECTING,
+  SAVE_UNCONFIRMED,
+  hidesSavedIndicator,
   SERVER_UNREACHABLE,
   SERVER_UNREACHABLE_ACTION,
   bannerMessages,
@@ -9,8 +12,8 @@ import {
   screenBanners,
   sessionAnswerNotice,
   sessionCheckBanner,
-} from "./alerts.mjs";
-import { request } from "./request.mjs";
+} from "./alerts.ts";
+import { request } from "./request.ts";
 
 async function failureOf(response) {
   try {
@@ -132,15 +135,21 @@ test("one banner region per screen", () => {
   const outage = { message: SERVER_UNREACHABLE, signIn: false };
   assert.deepEqual(screenBanners({ sessionNotice: signIn }), [SESSION_ENDED]);
   assert.deepEqual(
-    screenBanners({ sessionNotice: outage, page: { ...page, problem: SERVER_UNREACHABLE } }),
-    [SERVER_UNREACHABLE],
+    screenBanners({ sessionNotice: outage, page: { ...page, problem: PAGE_RECONNECTING } }),
+    [PAGE_RECONNECTING],
   );
+  assert.deepEqual(
+    screenBanners({ sessionNotice: outage, page: { ...page, problem: SAVE_UNCONFIRMED } }),
+    [SERVER_UNREACHABLE, SAVE_UNCONFIRMED],
+  );
+  assert.equal(hidesSavedIndicator(SERVER_UNREACHABLE), false);
+  assert.equal(hidesSavedIndicator(SAVE_UNCONFIRMED), true);
   // The Page's own sign-in prompt stands in for the sign-in notice, and a
   // sync problem from before sign-in is not shown beside it.
   assert.deepEqual(
     screenBanners({
       sessionNotice: signIn,
-      page: { ...page, authRequired: true, authProblem: prompt, problem: SERVER_UNREACHABLE },
+      page: { ...page, authRequired: true, authProblem: prompt, problem: PAGE_RECONNECTING },
     }),
     [],
   );

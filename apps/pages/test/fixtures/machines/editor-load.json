@@ -1,6 +1,6 @@
 {
   "machine": "editor-load",
-  "description": "The viewer's one dynamic import of the Page editor chunk (and the WASM runtimes behind it). It starts at boot on Page routes and on first use from the index routes. A failed import stays failed until the tab reloads. Runs against viewer/editor-load-machine.mjs in viewer/editor-loader.test.mjs.",
+  "description": "The viewer's one dynamic import of the Page editor chunk (and the WASM runtimes behind it). It starts at boot on Page routes and on first use from the index routes. A failed import stays failed until the tab reloads. Runs against viewer/editor-load-machine.ts in viewer/editor-loader.test.mjs.",
   "states": [
     "idle",
     "loading",
@@ -10,7 +10,8 @@
   "events": [
     "start",
     "loaded",
-    "failed"
+    "failed",
+    "stylesFailed"
   ],
   "unreachable": [
     [
@@ -22,6 +23,11 @@
       "idle",
       "failed",
       "The import runs only after start"
+    ],
+    [
+      "idle",
+      "stylesFailed",
+      "A Page open starts the editor before its styles"
     ]
   ],
   "rows": [
@@ -197,6 +203,67 @@
         "state": {
           "name": "failed",
           "message": "404"
+        },
+        "effects": [],
+        "rejected": "The editor import already settled"
+      }
+    },
+    {
+      "label": "the render stylesheet fails with the module loading",
+      "state": {
+        "name": "loading"
+      },
+      "event": {
+        "type": "stylesFailed",
+        "message": "missing stylesheet"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "message": "missing stylesheet"
+        },
+        "effects": [
+          {
+            "type": "checkBuild"
+          }
+        ]
+      }
+    },
+    {
+      "label": "the render stylesheet fails with the module ready",
+      "state": {
+        "name": "ready"
+      },
+      "event": {
+        "type": "stylesFailed",
+        "message": "missing stylesheet"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "message": "missing stylesheet"
+        },
+        "effects": [
+          {
+            "type": "checkBuild"
+          }
+        ]
+      }
+    },
+    {
+      "label": "the render stylesheet fails with the module failed",
+      "state": {
+        "name": "failed",
+        "message": "first failure"
+      },
+      "event": {
+        "type": "stylesFailed",
+        "message": "missing stylesheet"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "message": "first failure"
         },
         "effects": [],
         "rejected": "The editor import already settled"

@@ -1,4 +1,4 @@
-/* Syntax tokens (code-highlight.mjs), in nteract's classic editor palette
+/* Syntax tokens (code-highlight.ts), in nteract's classic editor palette
    (src/components/editor/highlight-styles.ts). The selectors outrank
    Wordgard's built-in token theme. */
 :is(.wordgard-document, .pages-code-highlight) {

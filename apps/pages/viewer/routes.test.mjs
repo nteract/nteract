@@ -38,7 +38,7 @@ import {
   libraryRequest,
   normalizeLibraryView,
   sameLibraryRequest,
-} from "../shared/routes.mjs";
+} from "../shared/routes.ts";
 const id = "1a160b47-6df1-4983-81eb-489ca5a26812";
 test("canonical and existing shared Page links resolve to the same document", () => {
   const expected = { kind: "page", pageId: id, path: `/p/${id}`, slug: null };
@@ -597,7 +597,7 @@ test("a Page's scroll position survives its slug arriving or changing in the add
     },
   };
   rememberScroll(640, { history, location });
-  // The title's slug arrives in place, the way address-slug.mjs writes it.
+  // The title's slug arrives in place, the way address-slug.ts writes it.
   history.replaceState(history.state, "", `/p/${id}/Quarterly-plan#plan`);
   assert.equal(savedScroll({ history, location }), 640);
   // A rename changes it; a reload or Back to this entry still restores.

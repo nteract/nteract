@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
+import { PRODUCT_NAME, tabTitle } from "../shared/product.ts";
 
 test("the product is called Pages in headers and tab titles", () => {
   assert.equal(PRODUCT_NAME, "Pages");

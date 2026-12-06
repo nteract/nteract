@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { serialQueue, serialQueueBounds } from "./serial-queue.mjs";
-import { Space } from "./spaces.mjs";
+import { Catalog, Page } from "./index.ts";
+import { serialQueue, serialQueueBounds } from "./serial-queue.ts";
+import { Space } from "./spaces.ts";
 
 const turns = async (n = 20) => {
   for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -17,7 +17,7 @@ function objectState(extra = {}) {
     aborts,
     abort(reason) {
       aborts.push(reason);
-      throw reason;
+      throw new Error(reason);
     },
     ...extra,
   };
@@ -71,7 +71,7 @@ test("a request that never settles resets the object at the bound", async (t) =>
   assert.equal(ctx.aborts.length, 0);
   t.mock.timers.tick(1);
   assert.equal(ctx.aborts.length, 1);
-  assert.match(ctx.aborts[0].message, /Try again/);
+  assert.match(ctx.aborts[0], /Try again/);
   const [, entry] = logged.at(-1);
   assert.equal(entry.stage, "test-queue");
   assert.equal(entry.status, 503);
@@ -140,10 +140,17 @@ test("a Catalog stuck on a Page fetch resets, and listings queued behind it do n
     sync: async () => {},
   };
   const ctx = objectState({ id: { name: `user:anaconda-fixture:${auth.subject}` }, storage });
-  let pageRequests = 0;
+  const pageFetch = Promise.withResolvers();
   const catalog = new Catalog(ctx, {
     ...auth.env,
-    PAGES: { getByName: () => ({ fetch: () => (pageRequests++, never()) }) },
+    PAGES: {
+      getByName: () => ({
+        fetch() {
+          pageFetch.resolve();
+          return never();
+        },
+      }),
+    },
   });
   const token = auth.apiKey();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
@@ -153,11 +160,23 @@ test("a Catalog stuck on a Page fetch resets, and listings queued behind it do n
       headers: { authorization: `Bearer ${token}` },
       body: JSON.stringify({ operation, arguments: args }),
     });
-  catalog.fetch(request("create_page", { title: "Stuck", nonce: "stuck-create" }));
-  for (let i = 0; i < 200 && pageRequests === 0; i++) await turns(1);
-  assert.equal(pageRequests, 1, "the create reached its Page fetch");
+  const create = catalog.fetch(request("create_page", { title: "Stuck", nonce: "stuck-create" }));
+  await Promise.race([
+    pageFetch.promise,
+    create.then((response) =>
+      assert.fail(`create returned HTTP ${response.status} before the Page fetch`),
+    ),
+  ]);
+  const queued = Promise.withResolvers();
+  const queue = catalog.queue;
+  t.mock.method(catalog, "queue", (work) => {
+    const result = queue(work);
+    queued.resolve();
+    return result;
+  });
   let listed = false;
-  catalog.fetch(request("list_pages", {})).then(() => (listed = true));
+  const listing = catalog.fetch(request("list_pages", {})).then(() => (listed = true));
+  await Promise.race([queued.promise, listing]);
   t.mock.timers.tick(serialQueueBounds.runMs);
   assert.equal(ctx.aborts.length, 1);
   await turns();

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "./index.mjs";
-import { advertiseBuild } from "./build-advertisement.mjs";
+import worker from "./index.ts";
+import { advertiseBuild } from "./build-advertisement.ts";
 import {
   BUILD_HEADER,
   MIN_VIEWER_PROTOCOL,
   MIN_VIEWER_PROTOCOL_HEADER,
   PAGES_BUILD,
-} from "../shared/build-identity.mjs";
+} from "../shared/build-identity.ts";
 
 const origin = "http://localhost:9894";
 

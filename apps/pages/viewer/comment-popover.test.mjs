@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commentPopoverPosition, commentSheetPosition, passageRect } from "./comment-popover.mjs";
+import { commentPopoverPosition, commentSheetPosition, passageRect } from "./comment-popover.ts";
 
 const viewport = { left: 0, top: 60, right: 1200, bottom: 800 };
 const place = (anchor, size = {}) =>

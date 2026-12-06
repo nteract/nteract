@@ -172,8 +172,14 @@ calling the review clear.
 Run the review with an installed reviewer agent, not a general one:
 
 ```bash
-kilo run --agent kilo-review "<target, mutation boundary and lens>"
+kilo run --agent kilo-review --model kilo/thinkingmachines/inkling-2-small "<target, mutation boundary and lens>"
 ```
+
+The reviewer runs on Inkling Small 2. Pass `--model` on every run, so the model
+is on record and does not depend on the machine's Kilo default. A machine may
+also pin it with a `model:` line in the reviewer agent's own frontmatter. If
+Inkling Small 2 wrote the change under review, pick a different model for that
+review. A review comes from a different model than the one that wrote the change.
 
 `kilo-review` denies edits in its own configuration and may run the builds and
 tests its allowlist names. `kilo-review-source-only` reads files and never
@@ -192,13 +198,26 @@ the tool calls and file contents ahead of it are not findings.
 
 - Queue a pull request with `gh pr merge <number> --squash --auto`. It enters
   the queue when its required checks pass, and the queue squash-merges it.
-- Main requires three checks, all jobs of the Build workflow: `Lint & Format`,
-  `JS Tests & Benchmarks`, and `Build shared UI artifacts`. The queue runs them
-  again on the commit it would put on `main`.
-- Only Build runs in the queue. The Pages, Smoke, and Nix workflows run on the
-  pull request and on `main` after the merge. Read their results on the pull
-  request before you queue it, and on `main` afterward.
-- The queue is not a review. Queue a pull request only when you may merge it.
+- Main requires four checks, all jobs of the Build workflow: `Lint & Format`,
+  `JS Tests & Benchmarks`, `Build shared UI artifacts`, and `Pages typecheck`.
+  The queue runs them again on the commit it would put on `main`.
+- `Pages typecheck` runs `tsc` and then the Pages build, so a bundle rule such
+  as the home route's size ceiling fails the queue. It is gated on the `pages`
+  path filter in `build.yml`: `apps/pages`, the workspace packages Pages
+  resolves, the root `package.json`, lockfile and workspace manifest, and the
+  shared style tokens. A change that touches none of them leaves it skipped,
+  and GitHub counts a skipped required check as passed. `Lint & Format` also
+  starts on that filter, so a Pages-only change is formatted and linted too.
+- Once review is complete, you have merge authorization, and the relevant fast
+  PR checks pass, queue the PR. For Pages, check the native test shards,
+  integration and release package checks. Investigate any known relevant
+  failure. Pending trailing canaries can finish after queueing.
+- Only Build runs in the queue. Full Pages browser E2E runs on relevant pushes
+  to `main`. Add `ci:pages-e2e` to run the suite on the PR and on later
+  pushes while labeled. If the merge decision depends on that result, wait
+  for it before queueing. Otherwise, queue once the relevant fast checks pass.
+  Before promoting Pages, confirm both Pages experiment and Pages browser E2E
+  passed for the exact source SHA on `main`.
 - In `build.yml`, a lane that treats a queue entry like a pull request reads
   `needs.changes.outputs.pr_like`. Do not test `github.event_name` against
   `pull_request` in a lane.

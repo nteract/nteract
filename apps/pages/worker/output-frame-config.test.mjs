@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { outputFrameAssets } from "./output-frame-config.mjs";
-import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.mjs";
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
+import { outputFrameAssets } from "./output-frame-config.ts";
+import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.ts";
+import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
 import { VIEWER_CSP } from "../scripts/viewer-chunks.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 
 const origin = "https://pages.example";
 const frame = "https://widgets.example/frame/v2/";
@@ -121,6 +121,23 @@ test("gateway applies runtime frame configuration to root, bare and slugged Page
       path,
     );
   }
+});
+
+test("only opted-in viewer shells admit the Cloudflare Web Analytics beacon", async () => {
+  const beacon = "https://static.cloudflareinsights.com/beacon.min.js";
+  for (const setting of [undefined, "0", "1"]) {
+    const shell = await worker.fetch(new Request(origin + "/pages"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_CLOUDFLARE_WEB_ANALYTICS: setting,
+      ASSETS: { fetch: async () => asset() },
+    });
+    const expected =
+      setting === "1"
+        ? VIEWER_CSP.replace("'wasm-unsafe-eval';", `'wasm-unsafe-eval' ${beacon} ${beacon}/;`)
+        : VIEWER_CSP;
+    assert.equal(shell.headers.get("content-security-policy"), expected);
+  }
+  assert.ok(!VIEWER_CSP.includes("cloudflareinsights.com"));
 });
 
 test("a local authsu issuer can serve profile images only under img-src", async () => {
@@ -244,7 +261,7 @@ test("configured URL dollar sequences remain literal in the meta attribute", asy
 });
 
 // The frame URL is the one host setting the shell carries. The viewer bundle
-// carries its own library catalog revision (shared/library-catalog.mjs).
+// carries its own library catalog revision (shared/library-catalog.ts).
 test("a configured shell is the build's HTML with one meta, the frame URL", async () => {
   const assets = outputFrameAssets({ fetch: async () => asset() }, frame, origin);
   const body = await (await assets.fetch(new Request(origin))).text();

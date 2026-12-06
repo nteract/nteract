@@ -1,6 +1,6 @@
 {
   "machine": "move-page",
-  "description": "One move_page request through the owner's Catalog: journal inspection, settling the Page's and parent's reservations, planning with model/location.mjs, one put, and the durability barrier. Rows run against the transition and the Catalog interpreter.",
+  "description": "One move_page request through the owner's Catalog: journal inspection, settling the Page's and parent's reservations, planning with model/location.ts, one put, and the durability barrier. Rows run against the transition and the Catalog interpreter.",
   "states": ["received", "settling", "planning", "writing", "replied", "refused"],
   "events": ["inspected", "settled", "planned", "synced"],
   "unreachable": [

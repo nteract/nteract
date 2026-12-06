@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
-import { pageSearchSections } from "../model/search-sections.mjs";
-import { retryDelay } from "./content-activity.mjs";
-import { SEARCH_PUSH_KEY } from "./search-push.mjs";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { pageSearchSections } from "../model/search-sections.ts";
+import { retryDelay } from "./content-activity.ts";
+import { SEARCH_PUSH_KEY } from "./search-push.ts";
 import {
   SearchCallRefused,
   SearchPushWriter,
   removeDeletedPage,
   searchPushBounds,
   searchPushWriterMachine,
-} from "./search-push-writer.mjs";
+} from "./search-push-writer.ts";
 import {
   applyPagePush,
   clearSearchText,
   migrateSearchIndex,
   removePage,
-} from "./user-search-index.mjs";
+} from "./user-search-index.ts";
 
 const NOW = Date.parse("2026-11-30T00:00:00.000Z");
 const unread = { name: "unread" };

@@ -5,14 +5,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { Store } from "./store.mjs";
+import { Store } from "./store.ts";
 import {
   VIEW_MEDIA_TYPE,
   VIEW_SENTENCES,
   projectView,
   viewProjection,
   viewStore,
-} from "./view-store.mjs";
+} from "./view-store.ts";
 
 const spec = {
   mark: "bar",

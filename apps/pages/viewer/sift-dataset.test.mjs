@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { DATAFRAME_LIMITS, ensureSiftStyles, fetchDataset } from "./sift-dataset.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { DATAFRAME_LIMITS, ensureSiftStyles, fetchDataset } from "./sift-dataset.ts";
 
 const src = `/api/pages/33333333-3333-4333-8333-333333333333/assets/${"b".repeat(64)}`;
 const respond =

@@ -9,17 +9,17 @@ import {
   connectionFailureRetries,
   listLocalPages,
   retireLocalPage,
-} from "./session.mjs";
-import { readLocalPage, decodeSnapshot, writeLocalPage, encodeSnapshot } from "./local-pages.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+} from "./session.ts";
+import { readLocalPage, decodeSnapshot, writeLocalPage, encodeSnapshot } from "./local-pages.ts";
+import { createPageData, initializePage } from "../model/page.ts";
 import {
   documentIdToBinary,
   generateAutomergeUrl,
   interpretAsDocumentId,
-} from "../shared/automerge-url.mjs";
-import { readRegistration } from "../worker/registration.mjs";
+} from "../shared/automerge-url.ts";
+import { readRegistration } from "../worker/registration.ts";
 import { host as syncHost, until } from "../sync/test-helpers.mjs";
-import { framePipe } from "../sync/wire.mjs";
+import { framePipe } from "../sync/wire.ts";
 
 function browser(t) {
   const values = new Map();
@@ -1133,7 +1133,7 @@ test("an offline comment survives a reload: both documents restore from the chec
   );
   // A comments document as discovery would have named it; offline, the
   // replica creates it locally the way the host's deterministic genesis does.
-  const { commentsGenesis } = await import("../model/comments-doc.mjs");
+  const { commentsGenesis } = await import("../model/comments-doc.ts");
   const comments = await first.repo.import(
     A.save(commentsGenesis("c0000000-0000-4000-8000-0000000000aa")),
   );

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
-import { projectReadContent } from "./read-content.mjs";
-import { blockAddress } from "./addresses.mjs";
-import { blockMarkdown } from "./richtext-page.mjs";
-import { nativeRead, readMarkdown, readKind, readText } from "./native-read.mjs";
+import { projectReadContent } from "./read-content.ts";
+import { blockAddress } from "./addresses.ts";
+import { blockMarkdown } from "./richtext-page.ts";
+import { nativeRead, readMarkdown, readKind, readText } from "./native-read.ts";
 import fc from "fast-check";
 import { pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 import {
@@ -18,11 +18,11 @@ import {
   TaskChecked,
   CodeBlockLanguage,
   Alignment,
-} from "./wordgard-doc.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
+} from "./wordgard-doc.ts";
+import { projectReadChanges } from "./read-changes.ts";
 import { build } from "esbuild";
-import { validateRich } from "./richtext-spans.mjs";
-import { setNode } from "./set-node.mjs";
+import { validateRich } from "./richtext-spans.ts";
+import { setNode } from "./set-node.ts";
 
 const block = (type, parents = [], attrs = {}, isEmbed = false) => ({
   type: "block",
@@ -633,7 +633,7 @@ for (const [name, spans] of [
   });
 
 test("reader module and image bridge import graphs exclude PM", async () => {
-  for (const module of ["native-read.mjs", "image-ids.mjs"]) {
+  for (const module of ["native-read.ts", "image-ids.ts"]) {
     const result = await build({
       entryPoints: [new URL(module, import.meta.url).pathname],
       bundle: true,

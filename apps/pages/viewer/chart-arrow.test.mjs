@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Decimal, Dictionary, Int32, Int64, Table, makeData, makeVector } from "apache-arrow";
-import { chartTable, decimalNumber } from "./chart-arrow.mjs";
+import { chartTable, decimalNumber } from "./chart-arrow.ts";
 
 /** 128-bit two's-complement words, low first, for each BigInt. */
 function decimalWords(values) {

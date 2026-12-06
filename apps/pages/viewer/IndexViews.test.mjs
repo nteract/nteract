@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { PAGE_CARDS_GATHER_MS } from "./page-cards.mjs";
+import { PAGE_CARDS_GATHER_MS } from "./page-cards.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", {
   url: "http://localhost/pages",
@@ -17,7 +17,15 @@ for (const [key, value] of Object.entries({
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  Node: dom.window.Node,
+  NodeFilter: dom.window.NodeFilter,
+  Element: dom.window.Element,
   HTMLElement: dom.window.HTMLElement,
+  HTMLInputElement: dom.window.HTMLInputElement,
+  Event: dom.window.Event,
+  CustomEvent: dom.window.CustomEvent,
+  MutationObserver: dom.window.MutationObserver,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
   location: dom.window.location,
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
@@ -32,7 +40,8 @@ dom.window.HTMLDialogElement.prototype.showModal = function () {
 dom.window.HTMLDialogElement.prototype.close = function () {
   this.open = false;
 };
-after(() => {
+after(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
   dom.window.close();
   for (const [key, descriptor] of saved)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -41,11 +50,10 @@ after(() => {
 // jsdom can't follow a link. Modified clicks reach here only after React's
 // handlers have left them alone, so stopping them here keeps that check real.
 document.addEventListener("click", (event) => event.preventDefault());
-const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx"; export * from "./Inbox.jsx"; export * as bodySearchChunk from "./body-search-chunk.mjs";',
+      'export * from "./IndexViews.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./ProjectView.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -54,24 +62,41 @@ const bundle = await build({
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  tsconfig: fileURLToPath(new URL("../tsconfig.runtime.json", import.meta.url)),
   // The inbox draws the Comments panel's rows; their styles don't matter here.
   loader: { ".css": "empty" },
   plugins: [
     {
       name: "test-component",
       setup(build) {
-        build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
-          path: pathToFileURL(require.resolve(path)).href,
-          external: true,
-        }));
+        build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
+          if (
+            path.startsWith("@/") ||
+            path.startsWith("@radix-ui/") ||
+            path === "class-variance-authority" ||
+            path === "clsx" ||
+            path === "tailwind-merge"
+          )
+            return;
+          return {
+            path: pathToFileURL(
+              createRequire(
+                resolveDir ? pathToFileURL(resolveDir + "/package.json") : import.meta.url,
+              ).resolve(path),
+            ).href,
+            external: true,
+          };
+        });
       },
     },
   ],
 });
 const {
-  IndexNav,
+  InboxLink,
   Library,
   ProjectsIndex,
+  ProjectFilterBar,
+  visibleProjects,
   SubPages,
   Inbox,
   INBOX_EMPTY,
@@ -82,9 +107,9 @@ const {
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act, StrictMode } = await import("react");
-const { ListingCache } = await import("./listing-cache.mjs");
+const { ListingCache } = await import("./listing-cache.ts");
 const { VirtualTimeScheduler } = await import("rxjs");
-const { CLOCK_PERIOD_MS, Clock } = await import("./clock.mjs");
+const { CLOCK_PERIOD_MS, Clock } = await import("./clock.ts");
 const { createRoot } = await import("react-dom/client");
 
 const id = (n) => `1a160b47-6df1-4983-81eb-${String(n).padStart(12, "0")}`;
@@ -149,6 +174,14 @@ const tab = (host, label) =>
   [...host.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
     (element) => element.textContent === label,
   );
+const projectChit = (host, label) =>
+  [...host.querySelectorAll(".project-filter-bar .project-chit")].find(
+    (element) => element.querySelector(".project-chit-label")?.textContent === label,
+  );
+const groupButton = (host, label) =>
+  [...host.querySelectorAll('[role="group"][aria-label="Group by"] button')].find(
+    (element) => element.textContent === label,
+  );
 const key = (target, init) =>
   act(() => {
     target.dispatchEvent(
@@ -205,7 +238,6 @@ const libraryProps = (overrides) => ({
   onOpenProject: () => {},
   onCreate: () => {},
   onTrash: () => {},
-  onCopyLink: () => {},
   onWarm: () => {},
   onError: () => {},
   onRetry: (retry) => retry(),
@@ -293,7 +325,6 @@ test("the library lists every Page with Project labels, opens rows and Projects 
         onViewChange: (view, how) => events.push(["view", view, how]),
         onOpen: (pageId, link) => events.push(["open", pageId, link?.slug]),
         onOpenProject: (id) => events.push(["project", id]),
-        onCopyLink: (pageId, path) => events.push(["copy", pageId, path]),
         onWarm: () => events.push(["warm"]),
         onError: (message) => events.push(["error", message]),
       }),
@@ -301,7 +332,7 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   );
   const { host } = app;
   assert.equal(host.querySelector("h1").textContent, "Pages");
-  assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity", ""]);
+  assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity"]);
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Untitled"]);
   assert.ok(
     host.querySelector('ul.index-page-list[aria-label="Previous 7 days"]'),
@@ -325,11 +356,7 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   assert.match(spoken[0], /^Last active .+, .*2\d{3}/, "screen readers hear the age and full time");
   assert.equal(spoken[1], "Last active unknown");
   assert.equal(host.querySelectorAll(".index-cell-updated time").length, 1, "no time, no <time>");
-  assert.equal(
-    host.querySelector(".index-nav [aria-current=page]").textContent,
-    "Pages",
-    "the nav marks where you are",
-  );
+  assert.equal(host.querySelector(".index-nav"), null, "no floating Pages/Projects pill nav");
   assert.deepEqual(calls[0], ["list_pages", { limit: 50 }]);
   assert.ok(host.querySelector('[role="group"][aria-label="Display"]'), "the display toggle shows");
 
@@ -338,15 +365,10 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   await click(row);
   await click(label);
   await click(row, { metaKey: true });
-  await click(button(host, "Copy link to Roadmap"));
+  assert.equal(host.querySelector(".index-row-action"), null, "no row copy-link button");
   assert.deepEqual(
     events.filter(([kind]) => kind !== "view"),
-    [
-      ["warm"],
-      ["open", id(1), "Roadmap"],
-      ["project", projectId],
-      ["copy", id(1), `/p/${id(1)}/Roadmap`],
-    ],
+    [["warm"], ["open", id(1), "Roadmap"], ["project", projectId]],
     "a Project label opens the Project, and a modified click stays with the browser",
   );
 
@@ -410,7 +432,7 @@ test("tabs list All, Your items or Shared with you, and each choice pushes the a
   assert.equal(views.at(-1)[0].access, "shared");
   assert.deepEqual(views.at(-1)[1], { replace: false }, "a tab pushes a history entry");
   assert.equal(pressed()[2][1], "true");
-  const project = menuButton(host, "Project");
+  const project = projectChit(host, "Launch");
   assert.equal(project.getAttribute("aria-disabled"), "true");
   assert.match(project.getAttribute("title"), /Projects hold only your own Pages/);
   assert.match(
@@ -418,13 +440,13 @@ test("tabs list All, Your items or Shared with you, and each choice pushes the a
     /Switch to All or Your items/,
   );
   await click(project);
-  assert.equal(menuItems(host).length, 0, "the Project menu doesn't open on the shared tab");
+  assert.equal(project.getAttribute("aria-pressed"), "false", "Project chits stay inert on shared");
 
   await click(tab(host, "Your items"));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch", "Loose notes", "Archive"]);
-  assert.equal(project.getAttribute("aria-disabled"), null);
+  assert.equal(projectChit(host, "Launch").getAttribute("aria-disabled"), null);
 
   await click(tab(host, "All"));
   await settle();
@@ -437,9 +459,10 @@ test("tabs list All, Your items or Shared with you, and each choice pushes the a
   await app.unmount();
 });
 
-test("a Project filter lists Your items in that Project; Any project clears it", async () => {
+test("a Project filter lists Your items in that Project; toggling or Clear resets it", async () => {
   const calls = [];
   const views = [];
+  const openedProjects = [];
   const app = await mount(
     createElement(
       Library,
@@ -448,20 +471,17 @@ test("a Project filter lists Your items in that Project; Any project clears it",
         projects: PROJECTS,
         clock: fixedClock(),
         onViewChange: (view, how) => views.push([view, how]),
+        onOpenProject: (id) => openedProjects.push(id),
       }),
     ),
   );
   const { host } = app;
-  await click(menuButton(host, "Project"));
   assert.deepEqual(
-    menuItems(host).map((item) => [item.textContent, item.getAttribute("aria-checked")]),
-    [
-      ["Any project", "true"],
-      ["Launch", "false"],
-      ["Notes", "false"],
-    ],
+    text(host, ".project-filter-bar .project-chit-label"),
+    ["Launch", "Notes"],
+    "small Project counts render inline chits",
   );
-  await click(menuItem(host, "Launch"));
+  await click(projectChit(host, "Launch"));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned", project_id: projectId });
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch"]);
@@ -470,20 +490,27 @@ test("a Project filter lists Your items in that Project; Any project clears it",
     { replace: false },
   ]);
   assert.equal(tab(host, "Your items").getAttribute("aria-pressed"), "true", "Your items");
-  assert.equal(menuButton(host, "Project").getAttribute("aria-label"), "Project: Launch");
+  assert.equal(projectChit(host, "Launch").getAttribute("aria-pressed"), "true");
+  const openLink = host.querySelector(".library-project-banner a.library-project-open");
+  assert.equal(openLink.getAttribute("href"), `/project/${projectId}`);
+  await click(openLink);
+  assert.deepEqual(openedProjects, [projectId], "the active Project banner opens the Project");
 
   await click(tab(host, "Shared with you"));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "shared" }, "the shared tab drops it");
   await click(tab(host, "Your items"));
-  await pick(host, "Project", "Notes");
-  await pick(host, "Project", "Any project");
+  await click(projectChit(host, "Notes"));
+  await settle();
+  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned", project_id: prjNotes });
+  await click(projectChit(host, "Notes"));
+  await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
   await app.unmount();
 
   // An address naming a Project the account's Projects don't hold still
   // filters: list_projects' first page may not have it yet (created a moment
-  // ago, or past the first 100). Only list_pages can say it's unknown.
+  // ago, or past the first 50). Only list_pages can say it's unknown.
   for (const projects of [[], PROJECTS.filter((project) => project.project_id !== prjNotes)]) {
     const unknown = await mount(
       createElement(
@@ -496,10 +523,7 @@ test("a Project filter lists Your items in that Project; Any project clears it",
         }),
       ),
     );
-    assert.equal(
-      menuButton(unknown.host, "Project").getAttribute("aria-label"),
-      "Project: Project",
-    );
+    assert.equal(projectChit(unknown.host, "Project").getAttribute("aria-pressed"), "true");
     assert.deepEqual(text(unknown.host, ".index-row-link"), ["Archive"]);
     assert.equal(unknown.host.querySelector(".library-filter-notice"), null);
     await unknown.unmount();
@@ -533,7 +557,7 @@ test("a Project the account can't list says so and offers to clear the filter", 
     ),
   );
   const { host } = app;
-  assert.equal(menuButton(host, "Project").getAttribute("aria-label"), "Project: Unknown Project");
+  assert.equal(projectChit(host, "Unknown Project").getAttribute("aria-pressed"), "true");
   const notice = host.querySelector(".library-filter-notice");
   assert.match(notice.textContent, /This Project isn't one you can open\./);
   assert.equal(button(host, "Try again"), undefined, "clearing the filter is the way out");
@@ -590,7 +614,8 @@ test("sort by title, and group by Project or date with headings and counts", asy
     ]);
 
   // Default `/` groups by date without sending another request.
-  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Date");
+  assert.equal(groupButton(host, "By date").getAttribute("aria-pressed"), "true");
+  assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "false");
   assert.equal(calls.length, 2, "StrictMode's two loads, no extra request");
   assert.deepEqual(headings(), [
     ["Today", "2"],
@@ -605,8 +630,9 @@ test("sort by title, and group by Project or date with headings and counts", asy
   );
   assert.equal(host.querySelectorAll(".index-columns").length, 1, "one column header");
 
-  // Explicitly choosing None ungroups into one list named Pages and writes group: null (?group=none).
-  await pick(host, "Group", "None");
+  // Clicking the active group button ungroups into one list named Pages and writes group: null (?group=none).
+  await click(groupButton(host, "By date"));
+  await settle();
   assert.equal(calls.length, 2, "grouping is presentation: no request");
   assert.equal(host.querySelector(".library-group"), null);
   assert.ok(host.querySelector('ul.index-page-list[aria-label="Pages"]'), "one list named Pages");
@@ -615,7 +641,8 @@ test("sort by title, and group by Project or date with headings and counts", asy
     { replace: false },
   ]);
 
-  await pick(host, "Group", "Date");
+  await click(groupButton(host, "By date"));
+  await settle();
   assert.equal(calls.length, 2, "grouping is presentation: no request");
   assert.deepEqual(headings(), [
     ["Today", "2"],
@@ -626,10 +653,11 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.deepEqual(views.at(-1)[0].group, "date");
   assert.deepEqual(views.at(-1)[1], { replace: false });
 
-  await pick(host, "Group", "Project");
+  await click(groupButton(host, "By Project"));
+  await settle();
   assert.deepEqual(
     text(host, ".index-columns span"),
-    ["Name", "Last activity", ""],
+    ["Name", "Last activity"],
     "the group heading names the source, so the column goes",
   );
   assert.equal(host.querySelector(".index-cell-source"), null);
@@ -664,28 +692,28 @@ test("sort by title, and group by Project or date with headings and counts", asy
     ["Your items", "1"],
     ["Shared with you", "1"],
   ]);
-  await click(menuButton(host, "Group"));
-  const date = menuItem(host, "Date");
-  assert.equal(date.getAttribute("aria-disabled"), "true", "date groups need Last activity");
-  assert.match(date.textContent, /Sort by Last activity to group by date/);
-  await click(date);
-  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Project");
-  await key(host.querySelector('[role="menu"]'), { key: "Escape" });
+  const dateBtn = groupButton(host, "By date");
+  assert.equal(dateBtn.getAttribute("aria-disabled"), "true", "date groups need Last activity");
+  assert.match(dateBtn.getAttribute("title"), /Sort by Last activity to group by date/);
+  await click(dateBtn);
+  assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "true");
 
   // Switching back to Last activity while grouped by Project keeps Project grouping.
   await pick(host, "Sort", "Last activity");
-  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Project");
-  await pick(host, "Group", "Date");
+  assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "true");
+  await click(groupButton(host, "By date"));
+  await settle();
   await pick(host, "Sort", "Title");
   assert.equal(host.querySelector(".library-group"), null, "title sort ungroups date groups");
-  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: None");
+  assert.equal(groupButton(host, "By date").getAttribute("aria-pressed"), "false");
+  assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "false");
   assert.deepEqual(views.at(-1), [
     { query: "", access: null, sort: "title", projectId: null, group: null },
     { replace: false },
   ]);
   // Switching Last activity -> Title -> Last activity returns cleanly to default By date.
   await pick(host, "Sort", "Last activity");
-  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Date");
+  assert.equal(groupButton(host, "By date").getAttribute("aria-pressed"), "true");
   assert.deepEqual(headings(), [
     ["Today", "2"],
     ["Yesterday", "1"],
@@ -773,32 +801,12 @@ test("group headings fold their rows, keep their counts, and remember folds per 
   await click(button(host, "Load more Pages"));
   await settle();
   assert.deepEqual(state()[0], ["Launch", "3", "false", true, 0]);
+  assert.equal(host.querySelector(".library-fold-button"), null, "no collapse-all toolbar button");
 
-  // Fold all and Unfold all, from the Group menu.
-  await click(menuButton(host, "Group"));
-  const action = (label) =>
-    [...host.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === label);
-  assert.ok(host.querySelector('[role="menu"] [role="separator"]'));
-  assert.equal(action("Fold all").getAttribute("aria-disabled"), null);
-  await click(action("Fold all"));
-  assert.ok(
-    state().every(([, , expanded, hidden]) => expanded === "false" && hidden),
-    "every group folds",
-  );
-  assert.equal(document.activeElement, menuButton(host, "Group"), "focus returns to the menu");
-  await click(menuButton(host, "Group"));
-  assert.equal(action("Fold all").getAttribute("aria-disabled"), "true");
-  await click(action("Fold all"));
-  assert.ok(
-    state().every(([, , expanded]) => expanded === "false"),
-    "a disabled action is inert",
-  );
-  assert.ok(host.querySelector('[role="menu"]'), "and leaves the menu open");
-  await click(action("Unfold all"));
-  assert.ok(state().every(([, , expanded]) => expanded === "true"));
+  // Unfolding every group returns localStorage to clean state; folding again survives remount per account.
+  await click(toggle("Launch"));
+  await click(toggle("Shared with you"));
   assert.equal(window.localStorage.getItem("nteract.pages.folds"), null, "nothing left to keep");
-
-  // Folds survive a remount, under a renamed Project, but only for alice.
   await click(toggle("Launch"));
   await app.unmount();
   const renamed = [{ project_id: projectId, title: "Launch, renamed" }, PROJECTS[1]];
@@ -814,26 +822,16 @@ test("group headings fold their rows, keep their counts, and remember folds per 
     "another account keeps its own folds",
   );
   // Date groups fold apart from Project groups.
-  await pick(bob.host, "Group", "Date");
+  await click(groupButton(bob.host, "By date"));
+  await settle();
   assert.ok(
     [...bob.host.querySelectorAll(".library-group-toggle")].every(
       (element) => element.getAttribute("aria-expanded") === "true",
     ),
   );
-  await click(menuButton(bob.host, "Group"));
-  assert.equal(
-    [...bob.host.querySelectorAll('[role="menuitem"]')]
-      .find((item) => item.textContent === "Unfold all")
-      .getAttribute("aria-disabled"),
-    "true",
-    "nothing folded, nothing to unfold",
-  );
-  await key(bob.host.querySelector('[role="menu"]'), { key: "Escape" });
-  await pick(bob.host, "Group", "None");
+  await click(groupButton(bob.host, "By date"));
+  await settle();
   assert.equal(bob.host.querySelector(".library-group-toggle"), null);
-  await click(menuButton(bob.host, "Group"));
-  assert.equal(bob.host.querySelector('[role="menuitem"]'), null, "no folds without groups");
-  await key(bob.host.querySelector('[role="menu"]'), { key: "Escape" });
   await bob.unmount();
   window.localStorage.removeItem("nteract.pages.folds");
 });
@@ -862,7 +860,8 @@ test("each group heading wears its accent: Projects by ID, fixed groups, and dat
     ["Your items", "items", null],
     ["Notes", "4", null],
   ]);
-  await pick(app.host, "Group", "Date");
+  await click(groupButton(app.host, "By date"));
+  await settle();
   assert.deepEqual(accents(), [
     ["Today", "date", "0"],
     ["Yesterday", "date", "1"],
@@ -916,8 +915,13 @@ test("a new view keeps the results in place: no status line above them, and one 
   assert.equal(progress.dataset.active, "false");
   assert.equal(body.dataset.stale, "false");
   assert.equal(body.querySelector(".sr-only[role=status]").textContent, "");
-  const empty = body.querySelector(".library-state.library-empty");
+  const empty = body.querySelector(".library-state .library-empty");
   assert.equal(empty.textContent, "Nothing is shared with you yet.");
+  const art = body.querySelector(".empty-state-art");
+  assert.equal(art.getAttribute("src"), "/empty-shared.webp");
+  assert.equal(art.getAttribute("referrerpolicy"), "no-referrer");
+  art.dispatchEvent(new window.Event("error"));
+  assert.equal(art.getAttribute("src"), "/empty-shared.webp?default");
 
   // Back to All: nothing to dim, so Loading… takes the empty message's box.
   await click(tab(host, "All"));
@@ -1012,9 +1016,11 @@ test("drafts on this device lead All and Your items, and the offline fallback li
   await setInput(input, "");
   await submitSearch(host);
   await settle();
-  await pick(host, "Group", "Project");
+  await click(groupButton(host, "By Project"));
+  await settle();
   assert.equal(host.querySelector(".library-group-label").textContent, "On this device");
-  await pick(host, "Group", "None");
+  await click(groupButton(host, "By Project"));
+  await settle();
   assert.deepEqual(text(host, ".index-row-local"), ["On this device"]);
   await click(tab(host, "Your items"));
   await settle();
@@ -1040,7 +1046,8 @@ test("drafts on this device lead All and Your items, and the offline fallback li
   );
   assert.deepEqual(text(offline.host, ".index-row-link"), ["Draft", "Roadmap"]);
   assert.equal(offline.host.querySelector(".library-group-label").textContent, "On this device");
-  await pick(offline.host, "Group", "None");
+  await click(groupButton(offline.host, "By date"));
+  await settle();
   assert.deepEqual(text(offline.host, ".index-row-local"), ["On this device", "On this device"]);
   assert.ok(button(offline.host, "Try again"));
   assert.equal(errors.length > 0, true, "the banner says the server is unreachable");
@@ -1117,9 +1124,11 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
     assert.deepEqual(events, [["warm"], ["open", id(1)]]);
     await click(cards[1]);
     assert.deepEqual(events.at(-1), ["open", id(2)]);
-    await pick(app.host, "Group", "None");
+    await click(groupButton(app.host, "By date"));
+    await settle();
     assert.ok(app.host.querySelector('ul.index-grid[aria-label="Pages"]'), "ungrouped grid");
-    await pick(app.host, "Group", "Project");
+    await click(groupButton(app.host, "By Project"));
+    await settle();
     assert.ok(app.host.querySelector('ul.index-grid[aria-label="Launch"]'), "grouped grid");
     await mounted.pop().unmount();
 
@@ -1127,8 +1136,7 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
     mounted.push(again);
     assert.ok(again.host.querySelector(".index-grid"), "a remount reads the stored mode");
     await click(again.host.querySelector('button[aria-label="List view"]'));
-    await click(again.host.querySelector('button[aria-label="Copy link to Launch"]'));
-    assert.deepEqual(events.at(-1), ["copy", id(2), `/p/${id(2)}/Launch`]);
+    assert.ok(again.host.querySelector(".index-page-list"), "switches back to list view");
     assert.equal(window.localStorage.getItem("nteract.pages.view"), "list");
     await mounted.pop().unmount();
 
@@ -1222,7 +1230,7 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
     assert.ok(second.querySelector(".index-card-placeholder"), "no card keeps the icon");
     await mounted.pop().unmount();
 
-    // List mode never asks for cards.
+    // List mode never asks for cards (neither inline nor via page_cards).
     window.localStorage.setItem("nteract.pages.view", "list");
     calls.length = 0;
     mounted.push(await mount(createElement(Library, libraryProps({ tool, principal: "user:me" }))));
@@ -1230,6 +1238,11 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
     assert.deepEqual(
       calls.filter(([name]) => name === "page_cards"),
       [],
+    );
+    assert.equal(
+      calls.find(([name]) => name === "list_pages")[1].include_cards,
+      undefined,
+      "list mode omits include_cards",
     );
     await mounted.pop().unmount();
 
@@ -1242,7 +1255,50 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
       calls.filter(([name]) => name === "page_cards"),
       [],
     );
+    assert.equal(
+      calls.find(([name]) => name === "list_pages")[1].include_cards,
+      undefined,
+      "grid without principal omits include_cards",
+    );
     assert.ok(mounted[0].host.querySelector(".index-card-placeholder"));
+    await mounted.pop().unmount();
+
+    // When list_pages returns inline cards, Grid mode paints them immediately
+    // with zero page_cards round-trips.
+    window.localStorage.setItem("nteract.pages.view", "grid");
+    const inlineCalls = [];
+    const inlineTool = async (name, args) => {
+      inlineCalls.push([name, args]);
+      if (name === "list_pages")
+        return {
+          pages: [
+            { page_id: id(1), title: "Roadmap", content_updated_at: twoDaysAgo },
+            { page_id: id(2), title: "Empty" },
+          ],
+          cards: { [id(1)]: card, [id(2)]: null },
+          next_cursor: null,
+          principal: "user:me",
+        };
+      return { principal: "user:me", cards: {} };
+    };
+    const inlineApp = await mount(
+      createElement(Library, libraryProps({ tool: inlineTool, principal: "user:me" })),
+    );
+    mounted.push(inlineApp);
+    await gathered();
+    assert.equal(
+      inlineCalls.find(([name]) => name === "list_pages")[1].include_cards,
+      true,
+      "grid mode requests include_cards",
+    );
+    assert.deepEqual(
+      inlineCalls.filter(([name]) => name === "page_cards"),
+      [],
+      "inline cards skip the second page_cards round-trip",
+    );
+    const [inlineFirst, inlineSecond] = inlineApp.host.querySelectorAll(".index-card-link");
+    assert.equal(inlineFirst.querySelector(".page-card-preview h1").textContent, "Goals");
+    assert.ok(inlineSecond.querySelector(".index-card-placeholder"));
     await mounted.pop().unmount();
   } finally {
     // A failed assertion must not leave a grid mounted: its timers would
@@ -1425,24 +1481,25 @@ test("199 ASCII characters and an emoji, typed or pasted, leave one string every
   }
 });
 
-test("the index nav links Pages and Projects and leaves modified clicks to the browser", async () => {
-  const kinds = [];
+test("/projects New Project button opens the ProjectCreator dialog", async () => {
   const { host, unmount } = await mount(
-    createElement(IndexNav, { current: "pages", onNavigate: (kind) => kinds.push(kind) }),
+    createElement(ProjectsIndex, {
+      tool: async () => ({ projects: [], next_cursor: null }),
+      onNavigate: () => {},
+      onOpenProject: () => {},
+    }),
   );
-  const links = [...host.querySelectorAll("a")];
-  assert.deepEqual(
-    links.map((link) => [link.textContent, link.getAttribute("href")]),
-    [
-      ["Pages", "/"],
-      ["Projects", "/projects"],
-    ],
+  const createBtn = [...host.querySelectorAll(".library-heading button")].find(
+    (b) => b.textContent.trim() === "New Project",
   );
-  assert.equal(links[0].getAttribute("aria-current"), "page");
-  await click(links[1]);
-  await click(links[0], { ctrlKey: true });
-  assert.deepEqual(kinds, ["projects"]);
+  assert.ok(createBtn, "renders New Project button in /projects heading");
+  await click(createBtn);
+  for (let i = 0; i < 20 && !document.querySelector('[role="dialog"].container-dialog'); i++)
+    await settle();
+  const dialog = document.querySelector('[role="dialog"].container-dialog');
+  assert.ok(dialog, "clicking New Project on /projects opens the creation dialog");
   await unmount();
+  await settle();
 });
 
 test("/projects lists each Project with its description and opens it", async () => {
@@ -1581,13 +1638,13 @@ test("a new view from Back or Forward applies in place: a grouping alone asks fo
   await render({});
   await settle();
   const listed = calls.length;
-  const group = menuButton(host, "Group");
+  const group = groupButton(host, "By Project");
   group.focus();
   // Back to ?group=project: the same rows, grouped.
   await render({ group: "project" });
   await settle();
   assert.equal(calls.length, listed, "no request for a grouping");
-  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Project");
+  assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "true");
   assert.ok(host.querySelector(".library-group"));
   assert.equal(document.activeElement, group, "focus stays on the control");
   // Back to ?show=shared&q=plan: one request, and the box shows the search.
@@ -1972,7 +2029,104 @@ test("a search shows matches in Page text above the title matches, and opens a P
   await app.unmount();
 });
 
-test("an empty search says what search covers, and a body match replaces the empty message", async () => {
+test("search deduplicates Pages already shown in In the text and labels remaining title hits", async () => {
+  const calls = [];
+  const openedProjects = [];
+  const tool = async (name, args) => {
+    calls.push([name, args]);
+    if (name === "search_pages") {
+      return bodyAnswer([bodyHit(1, { title: "Roadmap" })]);
+    }
+    return {
+      pages: [
+        { page_id: id(1), title: "Roadmap", updated_at: "2026-10-12T10:00:00Z" },
+        { page_id: id(2), title: "Roadmap 2", updated_at: "2026-10-12T09:00:00Z" },
+      ],
+      next_cursor: null,
+      principal: "user:alice",
+    };
+  };
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool,
+        projects: [
+          {
+            project_id: projectId,
+            title: "Roadmap Hub",
+            description: "Launch plans",
+            role: "owner",
+          },
+        ],
+        onOpenProject: (pid) => openedProjects.push(pid),
+      }),
+    ),
+  );
+  const { host } = app;
+  await searchFor(host, "road");
+  assert.deepEqual(text(host, ".library-matching-project-link"), ["Roadmap Hub"]);
+  assert.deepEqual(text(host, ".library-matching-project-desc"), ["Launch plans"]);
+  assert.deepEqual(text(host, ".library-text-title"), ["Roadmap"]);
+  const titlesHeading = host.querySelector(".library-titles-heading");
+  assert.equal(titlesHeading.textContent, "In titles");
+  const titlesRegion = titlesHeading.closest("section");
+  assert.ok(titlesHeading.id);
+  assert.equal(titlesRegion.getAttribute("aria-labelledby"), titlesHeading.id);
+  assert.ok(titlesRegion.contains(host.querySelector(".index-row-link")));
+  assert.deepEqual(
+    text(host, ".index-row-link"),
+    ["Roadmap 2"],
+    "Roadmap already appeared in In the text so it does not duplicate below",
+  );
+  await click(host.querySelector(".library-matching-project-link"));
+  assert.deepEqual(openedProjects, [projectId]);
+  const filter = host.querySelector('button[aria-label="Filter Pages in Roadmap Hub"]');
+  assert.ok(filter);
+  await click(filter);
+  await settle();
+  assert.equal(calls.at(-1)[1].project_id, projectId);
+  await app.unmount();
+
+  // When every title match is already in "In the text", neither "In titles"
+  // nor the empty-state message shows; while a newer body search is in flight
+  // (stale), rows are not hidden against the previous query's body hits.
+  const bodyReplies = [];
+  let listedTitle = "Roadmap";
+  const staleTool = async (name) => {
+    if (name === "search_pages") {
+      const next = deferred();
+      bodyReplies.push(next);
+      return next.promise;
+    }
+    return {
+      pages: [{ page_id: id(1), title: listedTitle, updated_at: "2026-10-12T10:00:00Z" }],
+      next_cursor: null,
+      principal: "user:alice",
+    };
+  };
+  const dedup = await mount(createElement(Library, libraryProps({ tool: staleTool })));
+  await searchFor(dedup.host, "road");
+  bodyReplies[0].resolve(bodyAnswer([bodyHit(1, { title: "Roadmap" })]));
+  await settle();
+  assert.equal(dedup.host.querySelector(".library-titles-heading"), null);
+  assert.equal(dedup.host.querySelector(".index-row-link"), null);
+  assert.equal(dedup.host.querySelector(".library-empty"), null);
+
+  listedTitle = "Roadmap update";
+  await searchFor(dedup.host, "update");
+  assert.equal(dedup.host.querySelector(".library-text").getAttribute("data-stale"), "true");
+  assert.deepEqual(
+    text(dedup.host, ".index-row-link"),
+    ["Roadmap update"],
+    "stale body hits from the previous query never hide fresh rows",
+  );
+  bodyReplies[1].resolve(bodyAnswer([]));
+  await settle();
+  await dedup.unmount();
+});
+
+test("a completed empty search shows one caption, and a body match replaces it", async () => {
   const calls = [];
   const app = await mount(
     createElement(
@@ -1991,10 +2145,8 @@ test("an empty search says what search covers, and a body match replaces the emp
   await searchFor(host, "zzz");
   assert.equal(host.querySelector(".library-text"), null);
   assert.equal(host.querySelector(".library-empty").textContent, "No Pages match “zzz”.");
-  assert.equal(
-    host.querySelector(".library-empty-note").textContent,
-    "Search covers titles, and text in Pages you own or that are shared with you directly.",
-  );
+  assert.equal(host.querySelector(".empty-state-art").getAttribute("src"), "/empty-search.webp");
+  assert.equal(host.querySelector(".pages-empty").textContent, "No Pages match “zzz”.");
   await app.unmount();
 });
 
@@ -2017,10 +2169,9 @@ test("a deployment without body search is asked once per tab and looks as it alw
   assert.equal(memory.get("user:alice"), false);
   assert.equal(app.host.querySelector(".library-text"), null);
   assert.equal(
-    app.host.querySelector("p.library-empty.library-state").textContent,
+    app.host.querySelector(".library-state .library-empty").textContent,
     "No Pages match “heron”.",
   );
-  assert.equal(app.host.querySelector(".library-empty-note"), null);
   await searchFor(app.host, "egret");
   await app.unmount();
   // Another visit in the same tab asks nothing either.
@@ -2087,7 +2238,8 @@ test("a Project filter scopes the text search, and a Project the account doesn't
     { query: "heron", limit: 10, project_id: projectId, access: "owned" },
   ]);
   assert.ok(host.querySelector(".library-text"));
-  await pick(host, "Project", "Notes");
+  await click(projectChit(host, "Notes"));
+  await settle();
   assert.deepEqual(searches(calls).at(-1)[1], {
     query: "heron",
     limit: 10,
@@ -2324,7 +2476,6 @@ test("an account remembered as having no body search never loads the chunk", asy
   await searchFor(app.host, "egret");
   assert.equal(chunk.loads, 0);
   assert.deepEqual(searches(calls), []);
-  assert.equal(app.host.querySelector(".library-empty-note"), null);
   await app.unmount();
 });
 
@@ -2465,9 +2616,9 @@ test("Try again and Enter resubmit both retry a failed body search for the same 
   await app.unmount();
 });
 
-const { InboxCount } = await import("./comment-inbox-count.mjs");
+const { InboxCount } = await import("./comment-inbox-count.ts");
 
-test("the library's Inbox shows the waiting count after it paints, refreshes on focus, and hides without an inbox", async () => {
+test("the library refreshes the Inbox count after it paints and on focus, and InboxLink formats the waiting badge", async () => {
   const calls = [];
   let waiting = 3;
   let unavailable = false;
@@ -2491,44 +2642,156 @@ test("the library's Inbox shows the waiting count after it paints, refreshes on 
   const inboxCount = new InboxCount({ call: tool });
   // The shell binds the count to the signed-in account.
   inboxCount.bind("user:alice");
-  const { host, unmount } = await mount(
-    createElement(
-      Library,
-      libraryProps({ tool, inboxCount, onOpenInbox: () => opened.push("inbox") }),
-    ),
-  );
+  const { unmount } = await mount(createElement(Library, libraryProps({ tool, inboxCount })));
   try {
     const asked = () => calls.filter(([name]) => name === "list_comment_inbox");
     assert.equal(calls[0][0], "list_pages", "the count asks after the library's own listing");
     assert.ok(asked().length > 0);
     for (const [, args] of asked()) assert.deepEqual(args, { limit: 1 });
+    assert.equal(inboxCount.store.snapshot().waiting, 3);
     const before = asked().length;
-    const link = host.querySelector("a.library-inbox");
-    assert.equal(link.getAttribute("href"), "/inbox");
-    assert.equal(link.getAttribute("aria-label"), "Inbox, 3 waiting on you");
-    assert.equal(link.textContent.trim(), "Inbox3");
-    assert.equal(button(host, "Recent comments"), undefined, "the dialog is gone");
-    await click(link);
-    assert.deepEqual(opened, ["inbox"]);
-    await click(link, { metaKey: true });
-    assert.deepEqual(opened, ["inbox"], "a modified click stays with the browser");
 
     waiting = 0;
     await act(() => window.dispatchEvent(new window.Event("focus")));
     await settle();
     assert.equal(asked().length, before + 1);
-    assert.equal(link.getAttribute("aria-label"), "Inbox");
-    assert.equal(host.querySelector(".library-inbox-count"), null, "no number at zero");
+    assert.equal(inboxCount.store.snapshot().waiting, 0);
 
     unavailable = true;
     await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
     await settle();
-    assert.equal(host.querySelector("a.library-inbox"), null);
+    assert.equal(inboxCount.store.snapshot().name, "unavailable");
     await act(() => window.dispatchEvent(new window.Event("focus")));
     await settle();
     assert.equal(asked().length, before + 2, "nothing asks again once the inbox is unavailable");
   } finally {
     await unmount();
+  }
+
+  const badge = await mount(
+    createElement(InboxLink, { waiting: 3, active: true, onOpen: () => opened.push("inbox") }),
+  );
+  const link = badge.host.querySelector("a.library-inbox");
+  assert.equal(link.getAttribute("href"), "/inbox");
+  assert.equal(link.getAttribute("aria-current"), "page");
+  assert.equal(link.getAttribute("aria-label"), "Inbox, 3 waiting on you");
+  assert.equal(link.textContent.trim(), "Inbox3");
+  await click(link);
+  assert.deepEqual(opened, ["inbox"]);
+  await click(link, { metaKey: true });
+  assert.deepEqual(opened, ["inbox"], "a modified click stays with the browser");
+  await badge.rerender(createElement(InboxLink, { waiting: 0, onOpen: () => {} }));
+  assert.equal(badge.host.querySelector("a.library-inbox").getAttribute("aria-label"), "Inbox");
+  assert.equal(badge.host.querySelector(".library-inbox-count"), null, "no number at zero");
+  await badge.unmount();
+});
+
+test("ProjectFilterBar caps inline chits above 5, promotes the active Project, and filters via popover", async () => {
+  const many = Array.from({ length: 12 }, (_, index) => ({
+    project_id: `prj_00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    title: `Project ${index + 1}`,
+  }));
+  const picked = [];
+  const opened = [];
+  let created = 0;
+  assert.equal(visibleProjects(many.slice(0, 5), null).overflow, 0);
+  const split = visibleProjects(many, many[9].project_id);
+  assert.equal(split.inline.length, 4);
+  assert.equal(split.inline[0].project_id, many[9].project_id, "active overflow Project promotes");
+  assert.equal(split.overflow, 8);
+
+  const app = await mount(
+    createElement(ProjectFilterBar, {
+      projects: many,
+      selectedProjectId: null,
+      onSelect: (projectId) => picked.push(projectId),
+      onOpenProject: (projectId) => opened.push(projectId),
+      onCreateProject: () => created++,
+    }),
+  );
+  const { host } = app;
+  assert.deepEqual(text(host, ".project-chit-label"), [
+    "Project 1",
+    "Project 2",
+    "Project 3",
+    "Project 4",
+  ]);
+  const more = host.querySelector(".project-chit-more");
+  assert.match(more.textContent, /All Projects.*12/);
+  await click(more);
+  const input = host.querySelector('.project-popover input[type="search"]');
+  assert.ok(input);
+  await setInput(input, "Project 11");
+  assert.deepEqual(text(host, ".project-popover-name"), ["Project 11"]);
+  await click(host.querySelector(".project-popover-open"));
+  assert.deepEqual(opened, [many[10].project_id]);
+  await click(more);
+  await click(host.querySelectorAll(".project-popover-pick")[10]);
+  assert.deepEqual(picked, [many[10].project_id]);
+  assert.equal(host.querySelector(".project-popover"), null, "picking closes the popover");
+  // Escape closes the popover and returns focus to the trigger.
+  await click(more);
+  assert.ok(host.querySelector(".project-popover"));
+  await act(() =>
+    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+  );
+  assert.equal(host.querySelector(".project-popover"), null);
+  assert.equal(document.activeElement, more);
+  // Outside pointerdown dismisses the popover.
+  await click(more);
+  assert.ok(host.querySelector(".project-popover"));
+  await act(() => document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
+  assert.equal(host.querySelector(".project-popover"), null);
+  await click(more);
+  await click(host.querySelector(".project-popover-create"));
+  assert.equal(created, 1);
+  await app.unmount();
+});
+
+test("Project banner Add Page is offered only for owner and editor roles while New Page stays constant", async () => {
+  for (const [role, expectsProjectCreate] of [
+    ["owner", true],
+    ["editor", true],
+    ["commenter", false],
+    ["viewer", false],
+  ]) {
+    const created = [];
+    const createdIn = [];
+    const app = await mount(
+      createElement(
+        Library,
+        libraryProps({
+          tool: catalogTool(),
+          view: { projectId },
+          projects: [
+            {
+              project_id: projectId,
+              title: "Tinker and Inkling Experiments",
+              description: "Long description that stays left of the banner actions.",
+              role,
+            },
+          ],
+          clock: fixedClock(),
+          onCreate: () => created.push("plain"),
+          onCreateInProject: (id) => createdIn.push(id),
+        }),
+      ),
+    );
+    const primary = app.host.querySelector(".library-create-button");
+    assert.equal(primary.textContent.trim(), "New Page", `role ${role} keeps top-right New Page`);
+    await click(primary);
+    assert.deepEqual(created, ["plain"]);
+
+    const addBtn = app.host.querySelector(".library-project-add");
+    if (expectsProjectCreate) {
+      assert.equal(addBtn?.textContent.trim(), "Add Page", `role ${role} shows banner Add Page`);
+      await click(addBtn);
+      assert.deepEqual(createdIn, [projectId], `role ${role} creates in Project`);
+    } else {
+      assert.equal(addBtn, null, `role ${role} hides banner Add Page`);
+      assert.deepEqual(createdIn, []);
+    }
+    await app.unmount();
   }
 });
 
@@ -2600,6 +2863,22 @@ const inboxProps = (overrides) => ({
   onOpen: () => {},
   onError: () => {},
   ...overrides,
+});
+
+test("every completed empty Inbox tab pairs its caption with the tray", async () => {
+  for (const [view, caption] of Object.entries(INBOX_EMPTY)) {
+    const { host, unmount } = await mount(
+      createElement(Inbox, inboxProps({ view, tool: async () => inboxAnswer([]) })),
+    );
+    try {
+      await settle();
+      const empty = host.querySelector(".pages-empty");
+      assert.equal(empty.querySelector("img").getAttribute("src"), "/empty-unread.webp");
+      assert.equal(empty.querySelector(".pages-empty-caption").textContent, caption);
+    } finally {
+      await unmount();
+    }
+  }
 });
 
 test("the inbox groups threads by Page in the server's order and draws each as the panel's row", async () => {

@@ -1,6 +1,7 @@
+// @ts-check
 // Draws the link-preview card for the product's own pages (`/`, `/connect`
 // and every Page link with no published preview) and writes it to
-// shared/social-card.mjs, which the Worker serves (worker/site-tags.mjs).
+// shared/social-card.ts, which the Worker serves (worker/site-tags.ts).
 //
 //   node scripts/social-card.mjs                      # the card in the repo
 //   node scripts/social-card.mjs --logo logo.png --png card.png
@@ -24,8 +25,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
-import { PRODUCT_NAME } from "../shared/product.mjs";
-import { brandCardKey } from "../worker/site-tags.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
+import { brandCardKey } from "../worker/site-tags.ts";
 
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
@@ -34,8 +35,9 @@ const app = fileURLToPath(new URL("..", import.meta.url));
 /** The nteract logo drawn for dark backgrounds, in a full checkout. A
  * Pages-only checkout passes `--logo`. */
 const DEFAULT_LOGO = path.join(app, "../../logo-dark.svg");
-const DEFAULT_MODULE = path.join(app, "shared/social-card.mjs");
+const DEFAULT_MODULE = path.join(app, "shared/social-card.ts");
 
+/** @type {Record<string, string | undefined>} */
 const LOGO_TYPES = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -44,13 +46,16 @@ const LOGO_TYPES = {
   ".svg": "image/svg+xml",
 };
 
+const HTML_ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+/** @param {string} value */
 const escapeHtml = (value) =>
   String(value).replace(
     /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    (c) => HTML_ENTITIES[/** @type {keyof typeof HTML_ENTITIES} */ (c)],
   );
 
-/** `file` as a data URL the card's page can show without a request. */
+/** `file` as a data URL the card's page can show without a request.
+ * @param {string} file */
 export function logoDataUrl(file) {
   const type = LOGO_TYPES[path.extname(file).toLowerCase()];
   if (!type) throw new Error(`Use a PNG, JPEG, WebP or SVG logo, not ${path.basename(file)}`);
@@ -73,6 +78,7 @@ const PAGE_GAP = 13;
  * downward, where the line is, and the card's edges cut more of each Page. */
 const PAGE_TILT = 5;
 
+/** @param {number} value */
 const n = (value) => value.toFixed(1);
 
 // The drawn Pages are about themselves: who wrote this Page this week. The
@@ -142,7 +148,8 @@ function writersTable() {
 }
 
 /** The card as a page: fixed text and drawing, `name` and `logo` (a data
- * URL) escaped into it. It loads nothing. */
+ * URL) escaped into it. It loads nothing.
+ * @param {{name?: string, logo: string}} options */
 export function cardHtml({ name = PRODUCT_NAME, logo }) {
   if (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(logo ?? ""))
     throw new Error("The card's logo must be an image data URL");
@@ -218,6 +225,7 @@ const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   return c >>> 0;
 });
+/** @param {string} type @param {Buffer} data */
 function chunk(type, data) {
   const out = Buffer.alloc(12 + data.length);
   out.writeUInt32BE(data.length, 0);
@@ -234,14 +242,19 @@ function chunk(type, data) {
  * bytes; alpha is ignored. Colours are reduced to at most 256 by median cut
  * over the colours present, with no dithering: the card is flat colour and
  * antialiased edges, where dither noise costs bytes and shows.
+ * @param {Uint8Array | Uint8ClampedArray} rgba
+ * @param {number} width
+ * @param {number} height
  */
 export function encodePalettePng(rgba, width, height) {
+  /** @type {Map<number, number>} */
   const counts = new Map();
   for (let i = 0; i < rgba.length; i += 4) {
     const key = (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   let boxes = [[...counts].map(([key, count]) => [key >> 16, (key >> 8) & 255, key & 255, count])];
+  /** @param {number[][]} box */
   const spread = (box) => {
     let best = { channel: 0, range: -1 };
     for (let channel = 0; channel < 3; channel++) {
@@ -258,7 +271,7 @@ export function encodePalettePng(rgba, width, height) {
   while (boxes.length < 256) {
     // Split the box with the widest channel, at its pixel-weighted median.
     let pick = -1;
-    let widest = { range: 0 };
+    let widest = { range: 0, channel: 0 };
     boxes.forEach((box, index) => {
       if (box.length < 2) return;
       const candidate = spread(box);
@@ -277,6 +290,7 @@ export function encodePalettePng(rgba, width, height) {
     boxes.splice(pick, 1, box.slice(0, cut), box.slice(cut));
   }
   const palette = Buffer.alloc(boxes.length * 3);
+  /** @type {Map<number, number>} */
   const indexOf = new Map();
   boxes.forEach((box, index) => {
     const total = box.reduce((sum, colour) => sum + colour[3], 0);
@@ -291,9 +305,9 @@ export function encodePalettePng(rgba, width, height) {
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
-      rows[y * (width + 1) + 1 + x] = indexOf.get(
-        (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2],
-      );
+      const key = (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
+      // Every source colour was assigned to a palette box above.
+      rows[y * (width + 1) + 1 + x] = /** @type {number} */ (indexOf.get(key));
     }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
@@ -309,6 +323,7 @@ export function encodePalettePng(rgba, width, height) {
 }
 
 /** The card's pixels, drawn by Chromium at one device pixel per CSS pixel. */
+/** @param {string} html */
 async function renderCard(html) {
   const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch();
@@ -325,8 +340,8 @@ async function renderCard(html) {
     // A long product name shrinks to the column instead of running under the
     // drawn Page.
     await page.evaluate(() => {
-      const heading = document.querySelector("h1");
-      const room = heading.closest(".words").clientWidth;
+      const heading = /** @type {HTMLHeadingElement} */ (document.querySelector("h1"));
+      const room = /** @type {Element} */ (heading.closest(".words")).clientWidth;
       const size = parseFloat(getComputedStyle(heading).fontSize);
       if (heading.scrollWidth > room)
         heading.style.fontSize = `${Math.floor((size * room) / heading.scrollWidth)}px`;
@@ -339,6 +354,7 @@ async function renderCard(html) {
       const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       const context = canvas.getContext("2d");
+      if (!context) throw new Error("Unable to read the card pixels from the canvas");
       context.drawImage(bitmap, 0, 0);
       const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
       let text = "";
@@ -352,18 +368,18 @@ async function renderCard(html) {
   }
 }
 
-/** The card's version: the first 12 hex digits of its sha256. */
+/** The card's version: the first 12 hex digits of its sha256. @param {Uint8Array} png */
 export const cardVersion = (png) => createHash("sha256").update(png).digest("hex").slice(0, 12);
 
 /** The PAGES_ASSETS key a deployment stores `png` under and names in
- * PAGES_SOCIAL_CARD (worker/site-tags.mjs socialCard). */
+ * PAGES_SOCIAL_CARD (worker/site-tags.ts socialCard). @param {Uint8Array} png */
 export const cardKey = (png) => brandCardKey(cardVersion(png));
 
 /** The module the Worker imports: the card's bytes, their digest for the
- * URL, and the size the tags state. */
+ * URL, and the size the tags state. @param {Buffer} png */
 export function cardModule(png) {
   return `// The link-preview card for the product's own pages: ${CARD_WIDTH}x${CARD_HEIGHT}, served at
-// SOCIAL_CARD_PATH by the Worker (worker/site-tags.mjs). Link unfurlers fetch
+// SOCIAL_CARD_PATH by the Worker (worker/site-tags.ts). Link unfurlers fetch
 // it by absolute URL, so it needs a route; inlining the bytes keeps it out of
 // the asset build and the release file lists.
 //
@@ -380,13 +396,15 @@ export const SOCIAL_CARD_BASE64 =
 `;
 }
 
+/** @param {string[]} argv */
 function readArguments(argv) {
+  /** @type {{logo: string, name: string, png: string | null}} */
   const options = { logo: DEFAULT_LOGO, name: PRODUCT_NAME, png: null };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (!["--logo", "--name", "--png"].includes(flag) || argv[i + 1] === undefined)
       throw new Error("Usage: social-card.mjs [--logo FILE] [--name NAME] [--png FILE]");
-    options[flag.slice(2)] = argv[++i];
+    options[/** @type {"logo" | "name" | "png"} */ (flag.slice(2))] = argv[++i];
   }
   return options;
 }

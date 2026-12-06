@@ -5,7 +5,7 @@ import { Leaf } from "wordgard/doc";
 import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { history, undo } from "wordgard/history";
 import { Decoration } from "wordgard/editor";
-import { schema, CodeBlock, CodeBlockLanguage, LineBreak } from "./wordgard-model.mjs";
+import { schema, CodeBlock, CodeBlockLanguage, LineBreak } from "./wordgard-model.ts";
 
 // These tests exercise native editor transactions; styles and SVG mounting
 // are qualified separately by the real-browser Wordgard smoke.
@@ -16,7 +16,7 @@ const {
   diagramFrame,
   maximizeButton,
   renderedSvg,
-} = await import("./wordgard-widgets.mjs");
+} = await import("./wordgard-widgets.ts");
 
 function withDocument(run) {
   const { window } = new JSDOM("<!doctype html><body></body>");

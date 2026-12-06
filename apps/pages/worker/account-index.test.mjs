@@ -3,7 +3,7 @@
 // real Catalog and Page hosts (projects-fixture.mjs).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
   accountIndexMachine,
@@ -13,7 +13,7 @@ import {
   pageIndexMarkMachine,
   pageIndexMarkState,
   opensIndex,
-} from "./account-index-machine.mjs";
+} from "./account-index-machine.ts";
 import {
   catalogIndexBounds,
   markCatalogIndexDirty,
@@ -21,7 +21,7 @@ import {
   migrateCatalogIndex,
   reconcileAccountIndex,
   settlePageMark,
-} from "./catalog-index.mjs";
+} from "./catalog-index.ts";
 import { Storage, world } from "./projects-fixture.mjs";
 
 const TABLE = new URL("../test/fixtures/machines/account-index.json", import.meta.url);

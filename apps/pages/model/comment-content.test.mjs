@@ -4,9 +4,9 @@ import * as A from "@automerge/automerge";
 import {
   applyComment as applyCommentTo,
   projectComments as projectCommentsOf,
-} from "./comments.mjs";
-import { projectReadComments as projectReadCommentsOf } from "./read-comments.mjs";
-import { projectReadChanges as projectReadChangesOf } from "./read-changes.mjs";
+} from "./comments.ts";
+import { projectReadComments as projectReadCommentsOf } from "./read-comments.ts";
+import { projectReadChanges as projectReadChangesOf } from "./read-changes.ts";
 import { currentForm } from "./richtext-test-support.mjs";
 
 // Comment content, isolated from document separation: one document plays
@@ -22,11 +22,11 @@ import {
   validateCommentSpans,
   markdownCommentSpans,
   plainCommentSpans,
-} from "./comment-content.mjs";
-import { pageSpans } from "./richtext-spans.mjs";
+} from "./comment-content.ts";
+import { pageSpans } from "./richtext-spans.ts";
 import { unmarkedSpans } from "./richtext-test-support.mjs";
-import { parseAgentMarkdown } from "./markdown-import.mjs";
-import { schema, Paragraph, PagesImage } from "./wordgard-doc.mjs";
+import { parseAgentMarkdown } from "./markdown-import.ts";
+import { schema, Paragraph, PagesImage } from "./wordgard-doc.ts";
 import { Leaf } from "wordgard/doc";
 
 const identity = { principal: "fixture", displayName: "Writer", driver: "Test" };
@@ -191,10 +191,14 @@ test("Markdown comments refuse math and HTML and name both ways out", () => {
     const { doc, path } = add(fixture(), body, { body_format: "plain" });
     assert.equal(commentMarkdown(messageAt(doc, path)), body);
   }
-  for (const body of ["$x^2$", "$$\\int f$$"])
+  for (const body of ["$x^2$", "$$\\int f$$", "> $$\n> x\n> $$", "$`x^2`$2"])
     assert.throws(() => add(fixture(), body, { body_format: undefined }), {
       code: "unsupported_markdown",
     });
+  assert.doesNotThrow(() => add(fixture(), "```math\n$x^2$\n```", { body_format: undefined }));
+  assert.doesNotThrow(() =>
+    add(fixture(), "See $a [link](https://example.com/$)", { body_format: undefined }),
+  );
   // Escaped markers are text, not math or HTML.
   for (const body of ["Costs \\$x\\$ each", "Use \\<b>"])
     assert.doesNotThrow(() => add(fixture(), body, { body_format: undefined }), body);

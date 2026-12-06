@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, projectPage, applyPageOperation } from "../model/page.mjs";
+import { createPageData, initializePage, projectPage, applyPageOperation } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { projectReadComments } from "../model/read-comments.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
-import { readTargets } from "../model/agent-presence.mjs";
-import { PageActivity } from "./page-activity.mjs";
-import { readTool } from "./tool-reads.mjs";
+import { projectReadComments } from "../model/read-comments.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { readTargets } from "../model/agent-presence.ts";
+import { PageActivity } from "./page-activity.ts";
+import { readTool } from "./tool-reads.ts";
 import { revisionTable } from "./revisions-fixture.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
-import { authorOf } from "../model/author.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { authorOf } from "../model/author.ts";
 function fixture(t, markdown = "# First\n\nKeep this passage.\n\n# Second\n\nOther content.") {
   let doc = A.from(createPageData({ pageId: "read-fixture", title: "Read fixture" }));
   // The heads before the content: a revision the fixture Page has moved past.
@@ -37,6 +37,19 @@ const read = (doc, args = {}, op = "read_page") =>
     revisions: revisionsOf.get(doc),
     commentsDoc: commentsOf.get(doc),
   });
+
+test("opting out of image content preserves legacy and source-only reads", async (t) => {
+  const { doc } = fixture(t);
+  for (const args of [{}, { sources: true }]) {
+    assert.deepEqual(await read(doc, { ...args, include_images: false }), await read(doc, args));
+  }
+  const outline = await read(doc, {
+    include_content: false,
+    include_images: true,
+    outline_limit: 1,
+  });
+  assert.equal(outline.body.code, "invalid_read_selector");
+});
 
 test("presence is automatic when active, omitted when idle, captured before the revision is named, and counted in the read budget", async (t) => {
   const { doc, revisions } = fixture(t);
@@ -329,21 +342,23 @@ test("a read with only page_id returns every block and thread by id; explicit bo
   const revision = await revisions.handle("page", before);
   const legacy = await read(doc, { page_id: doc.page_id });
   assert.equal(legacy.status, 200);
-  // Every block whole, under its id; every thread; both revisions; the stamp.
+  // Every block whole (without block node_id), the outline, every thread, both revisions, the stamp.
   const page = projectPage(doc);
   assert.deepEqual(legacy.body, {
     page_id: page.page_id,
     title: page.title,
-    blocks: page.blocks.map(({ id, position, markdown }) => ({
-      node_id: blockAddress(doc, id),
+    blocks: page.blocks.map(({ position, markdown }) => ({
       position,
       markdown,
     })),
+    outline: legacy.body.outline,
     comments: projectReadComments(doc, { state: "all" }, commentsOf.get(doc)),
     revision,
     comment_revision: await revisions.handle("comments", A.getHeads(commentsOf.get(doc))),
     schema_features: ["comments-doc"],
   });
+  assert.ok(legacy.body.outline.entries.length > 0);
+  assert.ok(legacy.body.outline.entries.every((entry) => entry.block === undefined));
   assert.equal(legacy.body.comments[0].node_id, blockAddress(doc, blockId));
   assert.doesNotMatch(JSON.stringify(legacy.body), new RegExp(blockId));
   const body = await read(doc, { comments: "none" });
@@ -574,6 +589,80 @@ test("a sources read over its budget names source reads, not the outline", async
   }
 });
 
+test("a views read over its budget names views and suggests view_id", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const byId = new Map(
+    Array.from({ length: 30 }, (_, i) => [
+      `v${i}`,
+      {
+        title: "v".repeat(200),
+        media_type: ANYWIDGET_MEDIA_TYPE,
+        revision: "1",
+        data: {},
+        spec: "{}",
+        producer: {
+          kind: "edit_page",
+          at: "2026-11-15T00:00:00.000Z",
+          by: { displayName: "Test" },
+        },
+      },
+    ]),
+  );
+  const views = { ids: () => [...byId.keys()], doc: (id) => byId.get(id) };
+  const { status, body } = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, views: true, max_bytes: 4096 },
+    { revisions, views },
+  );
+  assert.equal(status, 413);
+  assert.equal(body.code, "read_budget_exceeded");
+  assert.match(body.error, /^Views exceed max_bytes \(4096\)\. Raise it, up to 262144, or/);
+  assert.match(body.error, /read one view with view_id/);
+  assert.doesNotMatch(body.error, /^Sources exceed/);
+
+  const assetId = "b".repeat(64);
+  const by = authorOf({ principal: "user:one", displayName: "One", driver: "Test" });
+  const sourcesDoc = A.change(
+    A.clone(sourcesGenesis("5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f53")),
+    (d) =>
+      setSources(
+        d,
+        [
+          {
+            op: "set_source",
+            source_id: "s1",
+            name: "data",
+            asset_id: assetId,
+            source_revision: null,
+          },
+        ],
+        { mediaTypes: new Map([[assetId, "application/vnd.apache.parquet"]]), by },
+      ),
+  );
+  t.after(() => A.free(sourcesDoc));
+
+  const both = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, sources: true, views: true, max_bytes: 4096 },
+    { revisions, sourcesDoc, views },
+  );
+  assert.equal(both.status, 413);
+  assert.match(both.body.error, /^Sources and views exceed max_bytes \(4096\)\./);
+  assert.match(both.body.error, /source_id or one view with view_id/);
+
+  const mixed = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, source_id: "s1", views: true, max_bytes: 4096 },
+    { revisions, sourcesDoc, views },
+  );
+  assert.equal(mixed.status, 413);
+  assert.match(mixed.body.error, /^Sources and views exceed max_bytes \(4096\)\./);
+  assert.match(mixed.body.error, /read one view with view_id/);
+});
+
 test("a CSV source reads back with its media type and no column summary", async (t) => {
   const { doc, revisions } = fixture(t);
   const assetId = "c".repeat(64);
@@ -597,6 +686,7 @@ test("a CSV source reads back with its media type and no column summary", async 
   );
   t.after(() => A.free(sourcesDoc));
   const summarized = [];
+  const csv = "city,pop\nAustin,979882\n";
   const { status, body } = await readTool(
     doc,
     "read_page",
@@ -605,14 +695,68 @@ test("a CSV source reads back with its media type and no column summary", async 
       revisions,
       sourcesDoc,
       datasetSummary: async (id) => (summarized.push(id), { columns: [] }),
+      sourceText: async (id) => (id === assetId ? { text: csv, truncated: false } : null),
     },
   );
   assert.equal(status, 200, JSON.stringify(body));
   assert.equal(body.source.media_type, "text/csv");
   assert.equal(body.source.asset_id, assetId);
   assert.equal(body.source.summary, null);
+  assert.equal(body.source.text, csv);
+  assert.equal(body.source.truncated, undefined);
   assert.deepEqual(summarized, [], "only a Parquet source is summarized");
   assert.equal(body.sources[0].media_type, "text/csv");
+
+  // Oversized text trims to fit max_bytes and flags truncated: true without splitting surrogate pairs.
+  const huge = "😀".repeat(4000);
+  const trimmed = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, source_id: "cities", max_bytes: 4096 },
+    {
+      revisions,
+      sourcesDoc,
+      sourceText: async () => ({ text: huge, truncated: false }),
+    },
+  );
+  assert.equal(trimmed.status, 200, JSON.stringify(trimmed.body));
+  assert.equal(trimmed.body.source.truncated, true);
+  assert.ok(trimmed.body.source.text.length > 0 && trimmed.body.source.text.length < huge.length);
+  assert.ok(
+    !/[\ud800-\udfff]/.test(
+      trimmed.body.source.text.replace(/[\ud800-\udbff][\udc00-\udfff]/g, ""),
+    ),
+  );
+
+  // A single-source read whose non-trimmable metadata exceeds max_bytes suggests a larger max_bytes.
+  let bigHistory = A.clone(sourcesDoc);
+  for (let i = 1; i <= 25; i++) {
+    bigHistory = A.change(bigHistory, (draft) => {
+      setSources(
+        draft,
+        [
+          {
+            op: "set_source",
+            source_id: "cities",
+            name: `${"x".repeat(180)}-${i}`,
+            asset_id: assetId,
+            source_revision: String(i),
+          },
+        ],
+        { mediaTypes: new Map([[assetId, "text/csv"]]), by },
+      );
+    });
+  }
+  t.after(() => A.free(bigHistory));
+  const overSingle = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, source_id: "cities", max_bytes: 4096 },
+    { revisions, sourcesDoc: bigHistory },
+  );
+  assert.equal(overSingle.status, 413);
+  assert.match(overSingle.body.error, /larger max_bytes/);
+  assert.doesNotMatch(overSingle.body.error, /sources:true/);
 });
 
 test("a malformed widget keeps Page reads and its repair revision available", async (t) => {
@@ -621,7 +765,7 @@ test("a malformed widget keeps Page reads and its repair revision available", as
     applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
-        operations: [{ op: "insert_node", node: { type: "view", attrs: { view_id: "widget" } } }],
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "widget" } }],
       },
     }),
   );
@@ -658,4 +802,183 @@ test("a malformed widget keeps Page reads and its repair revision available", as
   assert.equal(full.status, 200);
   assert.deepEqual(full.body.view.spec, {});
   assert.equal(full.body.view.revision, "7");
+});
+
+test("reads capture view versions before awaits and refresh joins at unchanged content heads", async (t) => {
+  const { doc, comments, revisions } = fixture(t);
+  const { RoomReadProjection } = await import("../model/room-read-projection.ts");
+  const placed = A.change(doc, (d) =>
+    applyPageOperation(d, {
+      operation: "edit_page",
+      arguments: {
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "widget" } }],
+      },
+    }),
+  );
+  const contentProjection = new RoomReadProjection();
+  let current = {
+    title: "Before",
+    media_type: ANYWIDGET_MEDIA_TYPE,
+    revision: "1",
+    data: {},
+    spec: "{}",
+    producer: { kind: "edit_page", at: "2026-11-15T00:00:00.000Z", by: { displayName: "Test" } },
+  };
+  const context = {
+    commentsDoc: comments,
+    revisions,
+    contentProjection,
+    views: { ids: () => ["widget"], doc: () => current },
+  };
+  const pending = readTool(placed, "read_page", { include_content: false, views: true }, context);
+  current = { ...current, title: "After", revision: "2" };
+  const captured = await pending;
+  assert.equal(captured.status, 200, JSON.stringify(captured.body));
+  assert.equal(captured.body.views[0].title, "Before");
+  assert.equal(
+    captured.body.outline.entries.find((e) => e.type === "view").summary.title,
+    "Before",
+  );
+  const projection = contentProjection.read(placed);
+  const refreshed = await readTool(
+    placed,
+    "read_page",
+    { include_content: false, views: true },
+    context,
+  );
+  assert.equal(refreshed.body.views[0].title, "After");
+  assert.equal(
+    refreshed.body.outline.entries.find((e) => e.type === "view").summary.title,
+    "After",
+  );
+  assert.equal(contentProjection.read(placed), projection);
+});
+
+test("source replacement during an awaited read keeps bytes and revision paired to the captured source", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const oldAsset = "a".repeat(64),
+    newAsset = "b".repeat(64);
+  const by = authorOf({ principal: "user:one", displayName: "One", driver: "Test" });
+  const original = A.change(A.clone(sourcesGenesis("5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f51")), (d) =>
+    setSources(
+      d,
+      [
+        {
+          op: "set_source",
+          source_id: "data",
+          name: "Data",
+          asset_id: oldAsset,
+          source_revision: null,
+        },
+      ],
+      { mediaTypes: new Map([[oldAsset, "text/csv"]]), by },
+    ),
+  );
+  const context = {
+    revisions,
+    sourcesDoc: original,
+    sourceText: async (id) => ({ text: id, truncated: false }),
+  };
+  const pending = readTool(doc, "read_page", { source_id: "data" }, context);
+  context.sourcesDoc = A.change(original, (d) =>
+    setSources(
+      d,
+      [{ op: "set_source", source_id: "data", asset_id: newAsset, source_revision: "1" }],
+      { mediaTypes: new Map([[newAsset, "text/csv"]]), by },
+    ),
+  );
+  const captured = await pending;
+  assert.equal(captured.body.source.asset_id, oldAsset);
+  assert.equal(captured.body.source.text, oldAsset);
+  assert.deepEqual(
+    await revisions.heads("sources", captured.body.sources_revision),
+    A.getHeads(original),
+  );
+  const fresh = await readTool(doc, "read_page", { source_id: "data" }, context);
+  assert.equal(fresh.body.source.asset_id, newAsset);
+  assert.equal(fresh.body.source.text, newAsset);
+});
+
+test("presence cannot fail reads that omit it or mask invalid selectors", async (t) => {
+  const { doc, revisions, comments } = fixture(t);
+  const context = {
+    revisions,
+    commentsDoc: comments,
+    getPresence() {
+      throw Error("Presence roster too large");
+    },
+  };
+  for (const [operation, args, status] of [
+    ["list_page_comments", {}, 200],
+    ["read_page", { include_content: false }, 200],
+    ["read_page", { sources: true }, 200],
+    ["read_page", { views: true }, 200],
+    ["read_page", { max_bytes: -1 }, 400],
+    ["read_page", { section: 42 }, 400],
+    ["read_page", { include_content: "no" }, 400],
+  ]) {
+    const result = await readTool(doc, operation, args, context);
+    assert.equal(result.status, status, JSON.stringify(result.body));
+  }
+  await assert.rejects(readTool(doc, "read_page", {}, context), /Presence roster too large/);
+});
+
+test("content reads freeze presence before the first await", async (t) => {
+  const { doc, revisions } = fixture(t);
+  const presence = {
+    heads: A.getHeads(doc),
+    observed_at: 1,
+    participants: [{ principal: "user:one", displayName: "Before" }],
+    progress: [],
+  };
+  const pending = readTool(
+    doc,
+    "read_page",
+    { comments: "none" },
+    { revisions, getPresence: () => presence },
+  );
+  presence.participants[0].displayName = "After";
+  const result = await pending;
+  assert.equal(result.body.presence.participants[0].displayName, "Before");
+});
+
+import { mixedImageRead } from "./mixed-image-read.ts";
+
+test("read budgets reserve all post-host image manifest enrichment", async (t) => {
+  const pageId = crypto.randomUUID();
+  let doc = A.from(createPageData({ pageId, title: "Manifest budget" }));
+  const markdown = Array.from(
+    { length: 32 },
+    (_, i) => `![pic](/api/pages/${pageId}/assets/${i.toString(16).padStart(64, "0")})`,
+  ).join("\n\n");
+  doc = A.change(doc, (d) => initializePage(d, markdown));
+  t.after(() => A.free(doc));
+  const revisions = revisionTable();
+  const args = { include_images: true, comments: "none", outline_limit: 1 };
+  const first = await readTool(doc, "read_page", args, { revisions });
+  assert.equal(first.status, 200);
+  const max_bytes = Buffer.byteLength(JSON.stringify(first.body)) + 512;
+  const unreserved = structuredClone(first.body);
+  await mixedImageRead(
+    { get: async () => null },
+    pageId,
+    unreserved.image_manifest,
+    {},
+    new AbortController().signal,
+  );
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(unreserved)) > max_bytes,
+    "the old fixed reserve cannot cover 32 omissions",
+  );
+  const bounded = await readTool(doc, "read_page", { ...args, max_bytes }, { revisions });
+  if (bounded.status === 200) {
+    await mixedImageRead(
+      { get: async () => null },
+      pageId,
+      bounded.body.image_manifest,
+      {},
+      new AbortController().signal,
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(bounded.body)) <= max_bytes);
+  } else assert.equal(bounded.body.code, "read_budget_exceeded");
 });

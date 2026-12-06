@@ -25,7 +25,7 @@
 //
 // The owner creates the Pages, edits each once (which writes its JSON card)
 // and opens each, so their own tab captures the card images
-// (viewer/card-capture.mjs) as it does in production. Each measured load is
+// (viewer/card-capture.ts) as it does in production. Each measured load is
 // a new browser context with an empty HTTP cache, signed in by cookie, on the
 // grid at 1440x900, throttled to Chrome DevTools' "Fast 4G" preset (9 Mbit/s
 // down, 1.5 up, 165 ms latency, each at DevTools' 90%) through CDP. Static
@@ -141,7 +141,7 @@ try {
     const authorize = new URL(begin.headers().location);
     authorize.searchParams.set("login_hint", "dev@localhost");
     await owner.goto(authorize.href, { waitUntil: "domcontentloaded" });
-    await expect(owner.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    await expect(owner.locator(".account-actions")).toBeVisible({
       timeout: 60000,
     });
   }
@@ -161,7 +161,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "notes",
           replacement: "review",
         },

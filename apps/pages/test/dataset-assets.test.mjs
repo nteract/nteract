@@ -7,7 +7,7 @@ import {
   isParquetFile,
   parseAssetPath,
   titleFromFile,
-} from "../shared/dataset-assets.mjs";
+} from "../shared/dataset-assets.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const assetId = "a".repeat(64);

@@ -12,7 +12,7 @@ import {
   withRepeatSafety,
   legibleHostRefusal,
   legibleNamespace,
-} from "./host-busy.mjs";
+} from "./host-busy.ts";
 
 const hostRefusal = () =>
   new Response(HOST_BUSY_TEXT, { status: 503, headers: { "content-type": "text/plain" } });

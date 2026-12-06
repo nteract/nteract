@@ -1,0 +1,1716 @@
+import { readAsset } from "./asset-reads.ts";
+import { DOWNLOAD_AUTHORIZE_PATH, downloadRefusal } from "./asset-downloads.ts";
+import { configuredStarters } from "../shared/starter-pages.ts";
+import { emptyStateArt } from "./empty-state-art.ts";
+import {
+  DEPLOYMENT_THEME_PATH,
+  deploymentThemeResponse,
+  injectDeploymentTheme,
+} from "./deployment-theme.ts";
+import { deploymentBrandAssetResponse, injectDeploymentBrand } from "./deployment-brand.ts";
+import { mixedImageRead } from "./mixed-image-read.ts";
+import type { ImageManifest } from "../model/read-content.ts";
+import { isMap } from "../model/view-record.ts";
+import {
+  anonymousToolList,
+  authorizeAssetSource,
+  authorizeCardImage,
+  authorizeImage,
+  authorizeUpload,
+  forwarded,
+  requireProjectReader,
+  withOwnOrigin,
+} from "./gateway-forward.ts";
+import { bodyAgent } from "./page-request.ts";
+import { hasNonce } from "../model/nonce.ts";
+import { handleLocalOidcRequest } from "@nteract/local-oidc";
+import {
+  assertSessionKeyring,
+  beginServerOidcLogin,
+  completeServerOidcLogin,
+  deleteServerOidcSession,
+  loadServerSession,
+  serverOidcSessionStatus,
+} from "@nteract/session";
+import { sessionKeysFailure } from "./session-keys.ts";
+import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
+import type { BundleBinding } from "./sts-secrets.ts";
+import { authsuConfigFailure } from "./authsu-config.ts";
+import { httpsRedirect, withTransportSecurity } from "./transport-security.ts";
+import {
+  browserAccountMenu,
+  browserSessionOptions,
+  localPictureOrigin,
+} from "./browser-account.ts";
+import { logAuthEvent, sessionRowPrincipal } from "./auth-events.ts";
+import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
+import { checkInlineBatchSize } from "../model/sources-doc.ts";
+import { handleMcp } from "../mcp.ts";
+import { withMcpAgent } from "./client-provenance.ts";
+import {
+  declaredLabels,
+  logUsage,
+  mcpClientLabel,
+  requestClient,
+  takeReplayedReceipt,
+  usageDropped,
+  usageOperation,
+  withModernMcpClient,
+} from "./usage.ts";
+import { flushUsage } from "./usage-store.ts";
+import { runScheduled } from "./scheduled.ts";
+import {
+  RENAMED_TOOLS,
+  invalidArguments,
+  invokeProjectApi,
+  refusalCode,
+  unknownOperation,
+  withRefusalCode,
+} from "./project-api.ts";
+import { agentGuideResponse } from "../agent-guide.ts";
+import { connectAgentResponse } from "../connect-agent.ts";
+import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
+import { handleAccountAuth } from "./account-auth.ts";
+import { forgetServerAppSession } from "./session-memo.ts";
+import {
+  ASSET_UPLOAD_OPERATION,
+  uploadSource,
+  uploadCapabilityToken,
+  uploadRefusal,
+} from "./asset-uploads.ts";
+import { sessionStoreReady } from "./isolate-setup.ts";
+import { isBrowserNavigation, startingPage } from "./starting-page.ts";
+import {
+  browserSessionProvider,
+  handleProviderDocument,
+  handleProviderSignIn,
+} from "./custom-providers.ts";
+import { signInCallbackOptions } from "./sign-in-failure.ts";
+import { localOidcStore } from "./local-oidc-store.ts";
+import {
+  authenticate,
+  accountIdentity,
+  requireSameOrigin,
+  requireWrite,
+  HttpError,
+  errorResponse,
+  logFailure,
+  json,
+  readJson,
+  sessionTag,
+} from "./auth.ts";
+import { ADMISSION_ROUTES, admissionErrorResponse } from "./admission-reasons.ts";
+import { buildAdvertisement } from "../shared/build-identity.ts";
+import { advertiseBuild } from "./build-advertisement.ts";
+import {
+  bufferedResponse,
+  readResponseJson,
+  untilAborted,
+  withinToolDeadline,
+} from "./tool-deadline.ts";
+import { isLoopbackHost } from "./http-safety.ts";
+import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
+import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
+import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
+import { handleSlackPreview } from "./slack-previews.ts";
+import { catalogTitle } from "./catalog.ts";
+import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
+import { cardObjectReaders, handleCardImage } from "./card-images.ts";
+import {
+  NO_TIMING,
+  PHASE_TIMING_HEADER,
+  TIMING_REQUEST_HEADER,
+  attachTiming,
+  createTiming,
+  serverTimingEnabled,
+  timingFor,
+  withServerTiming,
+} from "./server-timing.ts";
+import { listArguments, tagFromSegment } from "./rest-api.ts";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { validPageId } from "./registration.ts";
+import {
+  readPageImage,
+  authenticateAssets,
+  handleImageAssets,
+  privateImageResponse,
+} from "./image-assets.ts";
+import {
+  COPY_REQUIRED_HEADER,
+  copyHintedDatasets,
+  copyRefusal,
+  takeAssetHints,
+} from "./dataset-copies.ts";
+import { MAX_DEPTH } from "../model/location.ts";
+import { requirePageIdArgument, requireSpaceIdArgument } from "./spaces.ts";
+import { handleFileImport } from "./import-file.ts";
+import {
+  PROJECT_CONTENT_OPERATIONS,
+  contentSelector,
+  resolveProjectContent,
+} from "./project-content.ts";
+import { resolvePageQuota } from "./page-quota.ts";
+import { holdUntilSettled } from "./request-hold.ts";
+import {
+  CARDS_LANE,
+  CARDS_LANE_HEADER,
+  CATALOG_LANE_HEADER,
+  INBOX_LANE,
+  INBOX_OPERATIONS,
+  SEARCH_LANE,
+} from "./catalog-lanes.ts";
+import { legibleEnv, withRepeatSafety } from "./host-busy.ts";
+import { checkArguments, hostArguments } from "./tool-arguments.ts";
+import { handleLinkPreview, readLinkRoute } from "./link-previews.ts";
+import { agentShellResponse } from "./agent-shell.ts";
+import { pageShellSlug, slugShellResponse } from "./page-shell.ts";
+import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
+import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.ts";
+import { outputFrameAssets } from "./output-frame-config.ts";
+import { libraryCatalogResponse } from "./library-catalog.ts";
+
+type Args = Record<string, unknown>;
+type Identity = Awaited<ReturnType<typeof authenticate>>;
+type Timing = import("./server-timing.ts").ServerTimingRecorder;
+type Context = import("./request-hold.ts").WaitUntilContext;
+type Seen = { identity?: Identity };
+type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
+  import("./library-catalog.ts").LibraryCatalogEnv &
+  Parameters<typeof handleLocalOidcRequest>[1] &
+  Parameters<typeof beginServerOidcLogin>[1] &
+  Parameters<typeof authsuProfilePictures>[0] & {
+    DB?: import("../types/pages.d.ts").PagesD1Database;
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
+    PAGES_LIBRARY_ORIGIN?: string;
+    PAGES_OUTPUT_FRAME_URL?: string;
+    PAGES_CLOUDFLARE_WEB_ANALYTICS?: string;
+    PAGES_THEME_TOKENS?: string;
+    PAGES_BRAND_NAME?: string;
+    PAGES_BRAND_MARK_URL?: string;
+    PAGES_BRAND_MARK_DARK_URL?: string;
+    STS?: BundleBinding;
+    NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
+    PAGES_KILO_EXCHANGE_SECRET?: string;
+    PAGES_SLACK_BOT_TOKEN?: string;
+    PAGES_SLACK_SIGNING_SECRET?: string;
+  };
+
+async function decorateHtmlResponse(
+  response: Response,
+  env: GatewayEnv,
+  url: URL | undefined,
+  options: { anyStatus?: boolean } = {},
+): Promise<Response> {
+  const themed = await injectDeploymentTheme(response, env.PAGES_THEME_TOKENS, options);
+  return injectDeploymentBrand(themed, env, { ...options, requestUrl: url });
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function responseRecord(body: unknown): Args {
+  if (!isMap(body)) throw new HttpError(502, "The host returned an invalid response");
+  return body;
+}
+const operations = new Set([
+  "list_pages",
+  // The library grid's cards. /api/tools only: no MCP tool describes it.
+  "page_cards",
+  // Body-text search (search-catalog.ts). Its MCP tool is listed only
+  // where search is on (mcp.ts listedTools).
+  "search_pages",
+  // The account's comment inbox and its read marks
+  // (comment-inbox-read.ts). MCP reads the inbox only as list_page_comments
+  // without a Page, the `agents` view (mcp.ts); the marks are /api/tools only.
+  ...INBOX_OPERATIONS,
+  "create_page",
+  "read_page",
+  "read_asset",
+  "read_page_changes",
+  "list_page_comments",
+  "read_page_presence",
+  "report_page_progress",
+  ASSET_UPLOAD_OPERATION,
+  "edit_page",
+  "manage_page_comment",
+  "reply_page_comment",
+  "delete_page",
+  "restore_page",
+  "purge_page",
+  "move_page",
+  "create_space",
+  "list_spaces",
+  "get_space",
+  "update_space",
+  "delete_project",
+  "get_project_access",
+  "manage_project_access",
+  "get_page_access",
+  "manage_page_access",
+]);
+/** Operations only the REST routes call (`PUT` and `DELETE`
+ * /api/pages/<id>/tags/<tag>). Neither /mcp nor /api/tools names them. */
+const REST_OPERATIONS = new Set(["put_page_tag", "delete_page_tag"]);
+/** Project operations, under their stored Space names where a rollback build
+ * reads the same records (project-api.ts maps callers' Project names onto
+ * these); delete_project has no older name. Each goes through the caller's
+ * own Catalog, which calls the Project with the caller's credentials. */
+const spaceOperations = [
+  "create_space",
+  "list_spaces",
+  "get_space",
+  "update_space",
+  "delete_project",
+];
+/** Catalog-owned Page lifecycle operations and the Page route each one uses. */
+export const lifecycleRoutes = {
+  delete_page: "/internal/trash",
+  restore_page: "/internal/restore",
+  purge_page: "/internal/purge",
+};
+export const noop = async () => {};
+/** A Page's owner Catalog, reached with a host request. It answers IDs
+ * only; callers filter them with the caller's access. */
+export const locationRequest = (query: Args) =>
+  new Request("https://pages.internal/internal/location", {
+    method: "POST",
+    body: JSON.stringify(query),
+  });
+export const publicIdentity = ({ principal, displayName, driver }: Identity) => ({
+  principal,
+  displayName,
+  driver,
+});
+/** Catalog operations that apply the account's Page limit, or report it. */
+const QUOTA_OPERATIONS = new Set([
+  "list_pages",
+  "create_page",
+  "register_page",
+  "create_space",
+  "delete_page",
+  "restore_page",
+]);
+/** The resolved Page limit for a Catalog forward (page-quota.ts). It sits
+ * beside `arguments`, never inside them, so a caller can't set it, and
+ * /internal/catalog is reachable only through the host. Timed as `quota`. */
+async function quotaFields(
+  env: GatewayEnv,
+  identity: Identity,
+  operation: string,
+  timing = NO_TIMING,
+) {
+  if (!QUOTA_OPERATIONS.has(operation)) return {};
+  const listing = operation === "list_pages";
+  const quota = await timing.measure("quota", () =>
+    resolvePageQuota(env, identity, Date.now(), { includeFallback: listing }),
+  );
+  return {
+    page_limit: quota.limit,
+    ...(listing && { page_fallback_limit: quota.fallbackLimit ?? quota.limit }),
+  };
+}
+
+/** Ask the Catalog to time its phases on `internal`, a gateway forward, when
+ * this request is timed. */
+function askCatalogPhases(internal: Request, timing: Timing) {
+  if (timing !== NO_TIMING) internal.headers.set(TIMING_REQUEST_HEADER, "1");
+  return internal;
+}
+
+/** `response`, a Catalog answer, without its phase timings, which join
+ * `timing` as `cat_` metrics. The header never leaves the gateway. */
+function takeCatalogPhases(response: Response, timing: Timing) {
+  const phases = response.headers.get(PHASE_TIMING_HEADER);
+  if (phases === null) return response;
+  timing.merge(phases, { prefix: "cat_" });
+  const headers = new Headers(response.headers);
+  headers.delete(PHASE_TIMING_HEADER);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+const READ_OPERATIONS = [
+  "get_project_access",
+  "get_page_access",
+  "list_pages",
+  "page_cards",
+  "search_pages",
+  "list_comment_inbox",
+  "read_page",
+  "read_asset",
+  "read_page_changes",
+  "list_page_comments",
+  "read_page_presence",
+  "list_spaces",
+  "get_space",
+];
+
+/** Whether repeating `operation` after a lost answer is safe: a read, a
+ * progress renewal or clear (the lease names its session), or a write with a
+ * valid nonce, whose receipt a repeat with the same nonce and arguments
+ * returns. A progress creation is not: a repeat mints a second session and
+ * the first one's lease is lost, so it gets lease advice. */
+const safeToRepeat = (operation: string, args: Args) => {
+  // Issuing an upload URL changes nothing; a repeat issues another one.
+  if (operation === ASSET_UPLOAD_OPERATION) return true;
+  // Tags are a set: adding or removing one twice changes nothing.
+  if (REST_OPERATIONS.has(operation)) return true;
+  if (operation === "report_page_progress")
+    return typeof args?.progress_id === "string" && typeof args?.lease_token === "string"
+      ? true
+      : "lease";
+  return READ_OPERATIONS.includes(operation) || hasNonce(args);
+};
+
+/** Run one public tool call. `call` is the call as its caller sent it,
+ * `{ transport, operation, args }` in the API's names, checked against the
+ * arguments its operation takes (tool-arguments.ts) once the credential may
+ * make the call: a credential that can't learns that first. */
+async function invoke(
+  request: Request,
+  env: GatewayEnv,
+  operation: string,
+  input: unknown = {},
+  seen?: Seen,
+  call?: Parameters<typeof checkArguments>[0],
+) {
+  const rest = call?.transport === "http-rest";
+  if (!operations.has(operation) && !(rest && REST_OPERATIONS.has(operation)))
+    throw unknownOperation(operation, operations);
+  if (!isMap(input)) throw invalidArguments();
+  let args = hostArguments(operation, input);
+  const identity = await authenticate(request, env);
+  if (seen) seen.identity = identity;
+  if (
+    [
+      "get_project_access",
+      "manage_project_access",
+      "get_page_access",
+      "manage_page_access",
+    ].includes(operation)
+  ) {
+    if (identity.credentialKind === "oauth" && !identity.canShare)
+      throw new HttpError(403, "Pages sharing permission is required", "oauth_insufficient_scope");
+    const read = operation.startsWith("get_");
+    if (!read) requireWrite(identity);
+    if (call) checkArguments(call, identity);
+    if (operation.endsWith("project_access")) {
+      requireSpaceIdArgument(args.space_id);
+      const response = await env.CATALOGS.getByName(identity.principal).fetch(
+        forwarded(request, "/internal/catalog", { operation, arguments: { ...args, read } }),
+      );
+      return enrichAccessProfilePictures(env.DB, response);
+    }
+    const pageId = requirePageIdArgument(args.page_id);
+    const response = await env.PAGES.getByName(pageId).fetch(
+      forwarded(request, "/internal/access", { ...args, read }),
+    );
+    return enrichAccessProfilePictures(env.DB, response);
+  }
+  if (!READ_OPERATIONS.includes(operation)) requireWrite(identity);
+  if (call) checkArguments(call, identity);
+  if (["get_space", "update_space", "delete_project"].includes(operation))
+    requireSpaceIdArgument(args.space_id);
+  if (operation === "page_cards") return await pageCards(request, env, identity, args);
+  if (operation === "search_pages") return await searchPages(request, env, identity, args);
+  if (INBOX_OPERATIONS.includes(operation))
+    return await commentInbox(request, env, identity, operation, args);
+  if (
+    [
+      "list_pages",
+      "create_page",
+      "move_page",
+      ...Object.keys(lifecycleRoutes),
+      ...spaceOperations,
+    ].includes(operation)
+  ) {
+    if (
+      operation === "list_pages" &&
+      args.include_cards !== undefined &&
+      typeof args.include_cards !== "boolean"
+    )
+      throw new HttpError(400, "include_cards must be a boolean", "invalid_arguments");
+    const includeCards = operation === "list_pages" && args.include_cards === true;
+    const catalogArgs =
+      operation === "list_pages" && Object.hasOwn(args, "include_cards")
+        ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== "include_cards"))
+        : args;
+    const timing = timingFor(request);
+    const body = {
+      operation,
+      arguments: catalogArgs,
+      ...(await quotaFields(env, identity, operation, timing)),
+    };
+    const safe = safeToRepeat(operation, catalogArgs);
+    // `catalog` is the call as the gateway sees it: the Catalog's queue wait
+    // and its work, which its own `cat_` phases break down.
+    const response = await timing.measure("catalog", () =>
+      withinToolDeadline(
+        async (signal) =>
+          takeCatalogPhases(
+            await bufferedResponse(
+              await withRepeatSafety(
+                await untilAborted(
+                  env.CATALOGS.getByName(identity.principal).fetch(
+                    askCatalogPhases(forwarded(request, "/internal/catalog", body), timing),
+                    { signal },
+                  ),
+                  signal,
+                ),
+                safe,
+                signal,
+              ),
+              signal,
+            ),
+            timing,
+          ),
+        { safe },
+      ),
+    );
+    if (!includeCards || response.status !== 200 || catalogArgs.in_trash === true) return response;
+    return await withListedCards(response, env, timing);
+  }
+  const projectId = PROJECT_CONTENT_OPERATIONS.has(operation) ? contentSelector(args) : null;
+  const directPageId = projectId ? undefined : requirePageIdArgument(args.page_id);
+  // Mapping, Page admission and response projection share one deadline.
+  const safe = safeToRepeat(operation, args);
+  return withinToolDeadline(
+    async (signal) => {
+      if (projectId) {
+        await untilAborted(
+          requireProjectReader(request, env, projectId, { opened: operation === "read_page" }),
+          signal,
+        );
+        args = await resolveProjectContent(env, { ...args, project_id: projectId }, signal);
+      }
+      const pageId = directPageId ?? requirePageIdArgument(args.page_id);
+      if (operation === "read_asset") {
+        const resolve = (arguments_: Record<string, unknown>) =>
+          untilAborted(
+            env.PAGES.getByName(pageId).fetch(
+              forwarded(request, "/internal/tool", { operation, arguments: arguments_ }),
+            ),
+            signal,
+          );
+        const admitted = await resolve(args);
+        if (!admitted.ok) return bufferedResponse(admitted, signal);
+        const resolved = responseRecord(await readResponseJson(admitted, signal));
+        const result = await readAsset(
+          env.PAGES_ASSETS,
+          pageId,
+          resolved.asset_id as string,
+          args,
+          signal,
+        );
+        if (result.delivery === "download" && !resolved.download_url) {
+          const download = await resolve({
+            page_id: pageId,
+            asset_id: resolved.asset_id,
+            representation: "download",
+          });
+          if (!download.ok) return bufferedResponse(download, signal);
+          Object.assign(resolved, await readResponseJson(download, signal));
+        }
+        return privateImageResponse(
+          json({
+            ...result,
+            ...resolved,
+            ...(projectId && { kind: "project", project_id: projectId }),
+          }),
+        );
+      }
+      if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {
+        if (Object.keys(args).some((key) => !["page_id", "file", "source"].includes(key)))
+          throw new HttpError(
+            400,
+            `With file, ${ASSET_UPLOAD_OPERATION} takes page_id (or project_id) and file, with optional source`,
+            "invalid_arguments",
+          );
+        // Transfer bytes at the Worker edge; access stays with the Page host.
+        const imported = await untilAborted(
+          handleFileImport(request, env, {
+            pageId,
+            file: args.file,
+            source: uploadSource(args.source),
+            authorize: (write, completion) =>
+              authorizeImage(request, env, pageId, write, completion),
+          }),
+          signal,
+        );
+        if (!projectId || !imported.ok) return bufferedResponse(imported, signal);
+        // Named as every Project-addressed answer is, below.
+        const body = responseRecord(await readResponseJson(imported, signal));
+        return json({ ...body, kind: "project", project_id: projectId }, imported.status);
+      }
+      // Transient and storage failures use this request's repeat safety,
+      // as a timeout does.
+      const forward = async (extra: Args) =>
+        withRepeatSafety(
+          await untilAborted(
+            env.PAGES.getByName(pageId).fetch(
+              forwarded(request, "/internal/tool", { operation, arguments: args, ...extra }),
+              { signal },
+            ),
+            signal,
+          ),
+          safe,
+          signal,
+        );
+      let response;
+      if (operation === "edit_page") {
+        let hints;
+        ({ args, hints } = takeAssetHints(args));
+        // Inline set_source text past its JSON cap would pass the host's
+        // request limit; refuse it here with the cap and the upload named.
+        try {
+          checkInlineBatchSize(args.operations);
+        } catch (error) {
+          if (
+            !isMap(error) ||
+            typeof error.status !== "number" ||
+            typeof error.message !== "string"
+          )
+            throw error;
+          throw new HttpError(
+            error.status,
+            error.message,
+            typeof error.code === "string" ? error.code : undefined,
+          );
+        }
+        response = await forward(hints.size ? { asset_hints: [...hints.keys()] } : {});
+        if (response.status === 409 && response.headers.get(COPY_REQUIRED_HEADER) === "required") {
+          const { asset_ids } = responseRecord(await readResponseJson(response, signal));
+          try {
+            await untilAborted(
+              copyHintedDatasets({
+                assetIds: strings(asset_ids),
+                hints,
+                destination: { page_id: pageId, project_id: projectId ?? undefined },
+                bucket: env.PAGES_ASSETS,
+                authorizeSource: (source) => authorizeAssetSource(request, env, source, signal),
+              }),
+              signal,
+            );
+          } catch (error) {
+            return copyRefusal(error);
+          }
+          // Every asset is on this Page now, or the edit is refused as it
+          // would be without asset_from. Edit access is checked again.
+          response = await forward({});
+        }
+      } else response = await forward({});
+      if (!response.ok || (operation !== "read_page" && !projectId))
+        return bufferedResponse(response, signal);
+      const body = responseRecord(await readResponseJson(response, signal));
+      // A project_id address answers only to a caller who can read the
+      // Project; locationView then reports it as Project content. A direct
+      // grant alone reads by document ID and is never told the Project.
+      // Every other tool's answer names it as read_page does: kind project
+      // beside project_id, so its link is the Project's, not the document's.
+      if (projectId && operation !== "read_page") {
+        delete body._owner;
+        body.kind = "project";
+        body.project_id = projectId;
+      } else await locationView(request, env, body, signal);
+      if (
+        operation === "read_page" &&
+        args.include_images === true &&
+        Array.isArray(body.image_asset_ids) &&
+        body.image_asset_ids.length > 0
+      ) {
+        if (body.image_asset_ids.length) {
+          const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
+          if (!access.ok) return bufferedResponse(access, signal);
+        }
+        body.image_content = await mixedImageRead(
+          env.PAGES_ASSETS,
+          pageId,
+          body.image_manifest as ImageManifest,
+          args,
+          signal,
+        );
+      }
+      return json(body, response.status);
+    },
+    { safe },
+  );
+}
+
+/** Which of `ids` the caller's Catalog allows cards for (page-cards.ts
+ * allowedPageCards): `{ body: { allowed, principal } }`, or `{ refused }`
+ * with the Catalog's own refusal. No Page document loads. */
+async function allowedCards(
+  request: Request,
+  env: GatewayEnv,
+  identity: Pick<Identity, "principal">,
+  ids: string[],
+) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", {
+      operation: "page_cards",
+      arguments: { page_ids: ids },
+    }),
+    timing,
+  );
+  // The access step reads and never writes the Catalog, so it runs outside
+  // the Catalog's queue (catalog-lanes.ts). `forwarded` drops every caller
+  // header outside its allowlist, so only this line can set the lane.
+  internal.headers.set(CARDS_LANE_HEADER, CARDS_LANE);
+  // An <img> fetch sends no Origin; this request is the gateway's own.
+  if (!internal.headers.has("origin"))
+    internal.headers.set("origin", new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) => {
+      const response = takeCatalogPhases(
+        await untilAborted(
+          env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+          signal,
+        ),
+        timing,
+      );
+      // A refusal passes through as the Catalog wrote it, JSON or not.
+      if (response.status !== 200) return { refused: await bufferedResponse(response, signal) };
+      return { body: responseRecord(await readResponseJson(response, signal)) };
+    }),
+  );
+}
+
+/**
+ * page_cards (page-cards.ts). The caller's Catalog answers which IDs it
+ * allows, outside its serial queue; the card objects are read here, so a
+ * slow bucket never holds the account's listings or writes. Only the allowed
+ * IDs reach the bucket.
+ */
+async function pageCards(request: Request, env: GatewayEnv, identity: Identity, args: Args) {
+  const ids = parsePageCardIds(args.page_ids);
+  const decided = await allowedCards(request, env, identity, ids);
+  if (decided.refused) return decided.refused;
+  const allowed = strings(decided.body.allowed);
+  const bucket = env.PAGES_ASSETS;
+  // Every R2 read is one `r2` run: a card object, and a legacy card's image
+  // pointer.
+  const timing = timingFor(request);
+  const cards = bucket
+    ? await readPageCards(ids, allowed, {
+        ...cardObjectReaders(bucket, (read) => timing.measure("r2", read)),
+        onError: (error) => logFailure(error, "page-cards"),
+      })
+    : Object.fromEntries(ids.map((id) => [id, null]));
+  return json({ cards, principal: decided.body.principal ?? identity.principal });
+}
+
+/**
+ * Attach up to PAGE_CARDS_MAX cards from the assets bucket to a 200 list_pages
+ * response when the library grid asked for `include_cards`. Every Page in
+ * `pages` was just authorized by the caller's Catalog, so no second Catalog
+ * hop or shared-Page re-check runs, and card reads run outside the Catalog's
+ * serial queue under readPageCards' own bounded deadline.
+ */
+async function withListedCards(
+  response: Response,
+  env: GatewayEnv,
+  timing: ReturnType<typeof timingFor>,
+): Promise<Response> {
+  const listed = responseRecord(await response.json());
+  const rawPages = Array.isArray(listed.pages) ? listed.pages : [];
+  const cardIds = [
+    ...new Set(
+      rawPages
+        .slice(0, PAGE_CARDS_MAX)
+        .map((page) => (isMap(page) && typeof page.page_id === "string" ? page.page_id : null))
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  const bucket = env.PAGES_ASSETS;
+  const cards =
+    cardIds.length === 0
+      ? {}
+      : bucket
+        ? await readPageCards(cardIds, cardIds, {
+            ...cardObjectReaders(bucket, (read) => timing.measure("r2", read)),
+            onError: (error) => logFailure(error, "page-cards"),
+          })
+        : Object.fromEntries(cardIds.map((id) => [id, null]));
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.set("content-type", "application/json; charset=utf-8");
+  return new Response(JSON.stringify({ ...listed, cards }), { status: response.status, headers });
+}
+
+/**
+ * search_pages (search-catalog.ts), in the caller's own Catalog. It reads
+ * the account's search index and never writes a Catalog key, so it runs in
+ * the Catalog's `search` lane, outside its serial queue (catalog-lanes.ts),
+ * under the tool deadline list_pages runs under. `args.space_id` is the
+ * public `project_id` (project-api.ts).
+ */
+async function searchPages(request: Request, env: GatewayEnv, identity: Identity, args: Args) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", { operation: "search_pages", arguments: args }),
+    timing,
+  );
+  // `forwarded` drops every caller header outside its allowlist, so only
+  // this line can set the lane.
+  internal.headers.set(CATALOG_LANE_HEADER, SEARCH_LANE);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) =>
+      takeCatalogPhases(
+        await bufferedResponse(
+          await withRepeatSafety(
+            await untilAborted(
+              env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+              signal,
+            ),
+            true,
+            signal,
+          ),
+          signal,
+        ),
+        timing,
+      ),
+    ),
+  );
+}
+
+/**
+ * `list_comment_inbox` and `mark_comment_inbox_read`
+ * (comment-inbox-read.ts), in the caller's own Catalog. They read and
+ * write only the account's inbox tables, so they run in the Catalog's
+ * `inbox` lane, outside its serial queue (catalog-lanes.ts), under the
+ * tool deadline. Either operation is safe to send again: a mark names
+ * message ids and a mark-all a cursor the inbox has already reached, so a
+ * repeat reads nothing the first did not. A repeat can count as a thread's
+ * latest mark (user-comment-inbox.ts pruneMarks); the mark naming a row's
+ * newest message is kept whatever its age, so a read row stays read.
+ */
+async function commentInbox(
+  request: Request,
+  env: GatewayEnv,
+  identity: Identity,
+  operation: string,
+  args: Args,
+) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", { operation, arguments: args }),
+    timing,
+  );
+  // `forwarded` drops every caller header outside its allowlist, so only
+  // this line can set the lane.
+  internal.headers.set(CATALOG_LANE_HEADER, INBOX_LANE);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) =>
+      takeCatalogPhases(
+        await bufferedResponse(
+          await withRepeatSafety(
+            await untilAborted(
+              env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+              signal,
+            ),
+            true,
+            signal,
+          ),
+          signal,
+        ),
+        timing,
+      ),
+    ),
+  );
+}
+
+/**
+ * Add what the caller may see of a read_page result's location. The Page
+ * admitted the caller's read and names its owner. The owner's Catalog, the
+ * only record of location, answers the Page's ancestor IDs and Project in
+ * one call. Each ancestor and the Project then answer with the caller's own
+ * credentials, so a breadcrumb or ID appears only when the caller could open
+ * it: the chain stops at the first Page the caller cannot read, and space_id
+ * appears only when the Project is readable. Direct access to a Page never
+ * reveals its Project. This runs in the stateless gateway: a Page never calls
+ * its owner's Catalog.
+ */
+async function locationView(request: Request, env: GatewayEnv, body: Args, signal: AbortSignal) {
+  const owner = body._owner;
+  delete body._owner;
+  body.kind = "page";
+  body.breadcrumbs = [];
+  // Each read, body included, is bounded by its own timeout and by the
+  // request's deadline. Only the request deadline ends the whole view.
+  const readable = async (namespace: GatewayEnv["PAGES"], name: string, outbound: Request) => {
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(
+      () => controller.abort(new Error("Location read timed out")),
+      catalogIndexTimeouts.verify,
+    );
+    try {
+      const response = await untilAborted(
+        namespace.getByName(name).fetch(outbound, { signal: controller.signal }),
+        controller.signal,
+      );
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return null;
+      }
+      return responseRecord(await readResponseJson(response, controller.signal));
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      logFailure(error, "breadcrumbs");
+      return null;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+    }
+  };
+  const location =
+    typeof owner === "string"
+      ? await readable(env.CATALOGS, owner, locationRequest({ page_id: body.page_id }))
+      : null;
+  if (!location) return;
+  // Top-level Pages in Your items.
+  if (!location.space_id && !location.parent_id) {
+    body.space_id = null;
+    body.parent_id = null;
+    return;
+  }
+  if (
+    !Array.isArray(location.ancestors) ||
+    !location.ancestors.every((id): id is string => typeof id === "string")
+  )
+    return;
+  const ancestors: string[] = location.ancestors.slice(0, MAX_DEPTH);
+  const parents = await Promise.all(
+    ancestors.map((pageId) =>
+      readable(env.PAGES, pageId, forwarded(request, "/internal/catalog", {})),
+    ),
+  );
+  const chain: Args[] = [];
+  for (const [index, parent] of parents.entries()) {
+    if (!parent || (parent.state && parent.state !== "active")) break;
+    chain.unshift({ kind: "page", page_id: ancestors[index], title: catalogTitle(parent.title) });
+  }
+  const reachedRoot = location.complete && chain.length === location.ancestors.length;
+  if (location.parent_id && chain.at(-1)?.page_id === location.parent_id)
+    body.parent_id = location.parent_id;
+  const space =
+    typeof location.space_id === "string" && location.space_id
+      ? await readable(
+          env.PROJECTS,
+          location.space_id,
+          // Decorating a response never claims an invitation.
+          forwarded(request, "/internal/space/read", {
+            space_id: location.space_id,
+            claim: false,
+          }),
+        )
+      : null;
+  if (space) {
+    body.space_id = location.space_id;
+    if (!location.parent_id) body.parent_id = null;
+    // A Project's content document reads as the Project itself, only for a
+    // caller who can read the Project.
+    if (location.content) body.kind = "project";
+    // The whole chain is visible to whoever can read the Project in this build.
+    if (reachedRoot) chain.unshift({ kind: "space", space_id: space.space_id, title: space.title });
+  }
+  body.breadcrumbs = chain;
+}
+
+/** Operation names a usage event may record: internal operations, the
+ * public tool names that map onto them, and browser registration. */
+const USAGE_OPERATIONS = new Set([
+  ...operations,
+  ...REST_OPERATIONS,
+  ...Object.values(RENAMED_TOOLS),
+  "register_page",
+]);
+
+/** The largest failed answer whose body is read for its error code. */
+const FAILURE_BODY_LIMIT = 64 * 1024;
+
+/** A failed tool answer's error code and phase timings, for the usage record.
+ * The code is the one a JSON caller sees: the body's own `code` (or
+ * `error.code`), else what withRefusalCode adds for its status. The body is
+ * read only when it is JSON and declares at most FAILURE_BODY_LIMIT bytes, or
+ * declares no length. usageEvent keeps the code only when it is a code-shaped
+ * token, and the body's `error_reason` only when it is a listed reason
+ * (model/edit-refusals.ts); nothing else from the body is kept. Phases come from the request's
+ * own recorder, since `Server-Timing` is set on the answer after this runs. */
+async function failureDetail(response: Response, timing: Timing) {
+  const detail = { phases: timing.header() || undefined };
+  const length = Number(response.headers.get("content-length"));
+  if (!(response.headers.get("content-type") ?? "").includes("json")) return detail;
+  if (Number.isFinite(length) && length > FAILURE_BODY_LIMIT) return detail;
+  try {
+    const text = await response.clone().text();
+    if (text.length > FAILURE_BODY_LIMIT) return detail;
+    const body: unknown = JSON.parse(text);
+    if (!isMap(body)) return detail;
+    return {
+      ...detail,
+      errorCode:
+        body.code ??
+        (isMap(body.error) ? body.error.code : undefined) ??
+        refusalCode(response.status, body),
+      errorReason: body.error_reason,
+    };
+  } catch {
+    // An unreadable body records the status alone.
+  }
+  return detail;
+}
+
+/** Records one usage event for a tool call (or, for MCP, a resource list or
+ * read) on `surface` once its response is known. `seen` collects the identity
+ * the caller authenticated. A create_page that created a Page also records
+ * page.create with its id; a replayed receipt records only the call. */
+function toolUsage(
+  request: Request,
+  surface: import("./usage.ts").UsageSurface,
+  operation: unknown,
+  args: unknown,
+  kind: import("./usage.ts").UsageKind = "tool",
+  env: GatewayEnv,
+  timing = NO_TIMING,
+) {
+  const started = Date.now();
+  const seen: Seen = {};
+  const labels = requestClient(request);
+  return {
+    seen,
+    async finish(received: Response) {
+      const { response, replayed } = takeReplayedReceipt(received);
+      try {
+        const name = usageOperation(operation, USAGE_OPERATIONS);
+        const length = Number(response.headers.get("content-length"));
+        const failure = response.ok ? {} : await failureDetail(response, timing);
+        const common = {
+          surface,
+          identity: seen.identity,
+          labels,
+          operation: name,
+          kind,
+          pageId: isMap(args) ? args.page_id : undefined,
+          projectId: isMap(args) ? args.project_id : undefined,
+          status: response.status,
+          outcome: response.ok ? "ok" : `http_${response.status}`,
+          latencyMs: Date.now() - started,
+        };
+        logUsage({ action: "tool.call", ...common, ...failure, bytes: length || undefined }, env);
+        if (name === "create_page" && response.ok && !replayed) {
+          const body: unknown = await response.clone().json();
+          logUsage(
+            {
+              action: "page.create",
+              ...common,
+              pageId: isMap(body) ? body.page_id : undefined,
+              projectId: (isMap(body) ? body.project_id : undefined) ?? common.projectId,
+            },
+            env,
+          );
+        }
+      } catch {
+        // Usage telemetry never fails the request.
+        usageDropped();
+      }
+      return response;
+    },
+  };
+}
+
+export default {
+  async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
+    // celld answers a stub fetch to a saturated object itself, with a plain
+    // 503; the gateway is the first code that can name it (host-busy.ts).
+    try {
+      // Plain HTTP through Cloudflare is redirected before anything else runs
+      // (transport-security.ts).
+      const insecure = httpsRedirect(request, env);
+      if (insecure) return insecure;
+      // View library files are public build output: they answer before the
+      // configuration checks and any account code, and never touch a
+      // cookie (library-catalog.ts). `ctx` holds the archive of this
+      // build's revision past the response.
+      const library = await libraryCatalogResponse(request, env, ctx);
+      if (library) return withTransportSecurity(request, library);
+      // The governed runtime secrets come from the STS bundle on a deployment
+      // that binds it; a bundle this build cannot read fails the request
+      // instead of falling back to a Worker secret.
+      let secured: GatewayEnv;
+      try {
+        secured = await withPagesSecrets(env);
+      } catch (error) {
+        if (!(error instanceof PagesSecretsError)) throw error;
+        console.error("[pages-native]", {
+          service: "nteract-pages-native",
+          event: "config.secrets_unavailable",
+          reason: error.message,
+          timestamp: new Date().toISOString(),
+        });
+        return withTransportSecurity(
+          request,
+          Response.json(
+            { error: "Pages is misconfigured", code: "server_misconfigured" },
+            { status: 500, headers: { "cache-control": "no-store" } },
+          ),
+        );
+      }
+      const misconfigured = sessionKeysFailure(secured);
+      if (misconfigured) return withTransportSecurity(request, misconfigured);
+      const authsuMisconfigured = authsuConfigFailure(secured);
+      if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
+      return withTransportSecurity(
+        request,
+        advertiseBuild(request, await gateway.fetch(request, legibleEnv(secured), ctx)),
+      );
+    } finally {
+      flushUsage(env, ctx);
+    }
+  },
+  async scheduled(controller: Parameters<typeof runScheduled>[0], env: GatewayEnv) {
+    const secured = await withPagesSecrets(env);
+    assertSessionKeyring(secured);
+    await runScheduled(controller, secured);
+  },
+};
+
+const gateway = {
+  async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      // The test issuer is never mounted on a public hostname, even if a local
+      // environment flag is accidentally copied into deployment configuration.
+      if (env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(url.hostname)) {
+        const local = await handleLocalOidcRequest(request, env, { store: localOidcStore(env.DB) });
+        if (local) return local;
+      }
+      if (url.pathname === "/api/starters" && request.method === "GET")
+        return Response.json(
+          configuredStarters(env.PAGES_STARTERS).filter(
+            (id) => id !== "dashboard" || !!env.PAGES_ASSETS,
+          ),
+        );
+      if (url.pathname === "/connect")
+        return await decorateHtmlResponse(await connectAgentResponse(request, env), env, url);
+      if (url.pathname === DEPLOYMENT_THEME_PATH) return deploymentThemeResponse(request, env);
+      const brandAsset = deploymentBrandAssetResponse(request, url, env);
+      if (brandAsset) return brandAsset;
+      if (url.pathname.startsWith("/empty-")) {
+        const art = await emptyStateArt(request, url, env);
+        if (art) return art;
+      }
+      if (url.pathname === SOCIAL_CARD_PATH) return await socialCardResponse(request, env);
+      if (url.pathname === "/api/slack/events") return await handleSlackPreview(request, env);
+      if (url.pathname === "/llms.txt" || url.pathname.startsWith("/llms/"))
+        return agentGuideResponse(request, env);
+      if (url.pathname === "/health")
+        return json({ ok: true, prototype: "pages-celld-native", ...buildAdvertisement() });
+      // Only a browser opening the bare home URL should enter the sign-in flow.
+      const signInHome =
+        env.PAGES_SIGNED_OUT_HOME === "sign-in" &&
+        request.method === "GET" &&
+        url.pathname === "/" &&
+        !url.search &&
+        isBrowserNavigation(request);
+      try {
+        await sessionStoreReady(request, env, signInHome);
+      } catch (error) {
+        if (!ADMISSION_ROUTES.includes(url.pathname)) throw error;
+        if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
+          logFailure(error, "gateway");
+        return admissionErrorResponse(error, { stage: "gateway" });
+      }
+      if (signInHome) {
+        const session = await loadServerSession(env, request, Math.floor(Date.now() / 1000));
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: session ? "/pages" : "/api/auth/login?return_to=%2Fpages",
+            "Cache-Control": "private, no-store",
+            Vary: "Accept, Cookie, Authorization, Sec-Fetch-Mode",
+          },
+        });
+      }
+      const providerDocument = handleProviderDocument(request, env);
+      if (providerDocument) return providerDocument;
+      const oauth = await handleOAuth(request, env, ctx, () =>
+        browserSessionProvider(env, request),
+      );
+      if (oauth) return await decorateHtmlResponse(oauth, env, url, { anyStatus: true });
+      if (url.pathname === "/whoami") {
+        if (request.method !== "GET") {
+          const response = json({ error: "Use GET" }, 405);
+          response.headers.set("allow", "GET");
+          return response;
+        }
+        const identity = await authenticate(request, env);
+        return json({
+          account: accountIdentity(identity),
+          credential: { kind: identity.credentialKind, can_write: identity.canWrite },
+        });
+      }
+      const providerSignIn = await handleProviderSignIn(request, env);
+      if (providerSignIn) return providerSignIn;
+      if (url.pathname === "/api/auth/login" && request.method === "GET")
+        return beginServerOidcLogin(request, env);
+      if (url.pathname === "/oidc")
+        return completeServerOidcLogin(request, env, noop, signInCallbackOptions(env));
+      if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+        requireSameOrigin(request, env);
+        // The audit line names who signed out; a missing or unreadable
+        // session still signs out.
+        const signedIn = await loadServerSession(env, request, Math.floor(Date.now() / 1000)).catch(
+          () => null,
+        );
+        const signedOut = await deleteServerOidcSession(request, env);
+        await forgetServerAppSession(env, request);
+        if (signedIn)
+          await logAuthEvent({
+            action: "sign_out",
+            principal: sessionRowPrincipal(signedIn),
+            credential: "oidc",
+          });
+        return signedOut;
+      }
+      const account = await handleAccountAuth(request, env);
+      if (account) return account;
+      if (url.pathname === "/api/auth/session" && request.method === "GET") {
+        let refreshed;
+        if (!request.headers.has("authorization")) {
+          refreshed = await serverOidcSessionStatus(request, env, noop, {
+            ...browserSessionOptions(env),
+            provider: browserSessionProvider(env, request),
+            hold: (work) => holdUntilSettled(ctx, work),
+          });
+          // A renewal may have changed or ended the session; the expiry
+          // below comes from the row as it is now.
+          await forgetServerAppSession(env, request);
+          if (!refreshed.ok) return refreshed;
+        }
+        let identity = null;
+        try {
+          identity = await authenticate(request, env);
+        } catch (error) {
+          if (!isMap(error) || error.status !== 401) throw error;
+        }
+        const response = json(
+          identity
+            ? {
+                identity: publicIdentity(identity),
+                ...(await browserAccountMenu(request, env, identity)),
+                canWrite: identity.canWrite,
+                expiresAt: identity.expiresAt,
+                // This host serves account-auth.ts, which only a browser
+                // session may call. A viewer shows Connected agents and Sign
+                // out everywhere only when this is true.
+                accountControls: identity.credentialKind === "oidc",
+              }
+            : { identity: null, canWrite: false },
+        );
+        const cookie = refreshed?.headers.get("set-cookie");
+        if (cookie) response.headers.set("set-cookie", cookie);
+        return response;
+      }
+      if (url.pathname === "/mcp") {
+        requireSameOrigin(request, env);
+        if (await anonymousToolList(request)) {
+          // Tool definitions are static and carry no account data. Every other
+          // method needs a credential.
+          return await handleMcp(
+            request,
+            async () => {
+              throw new HttpError(401, "Sign in to call Pages tools");
+            },
+            env,
+          );
+        }
+        const identity = await authenticate(request, env);
+        return await handleMcp(
+          request,
+          async (operation, args, { kind = "tool", agent, client } = {}) => {
+            // A 2026-07-28 request (client present, possibly null) names its
+            // client per request, never by a session it was issued.
+            const mcpRequest =
+              client === undefined ? request : await withModernMcpClient(request, client);
+            const timing = serverTimingEnabled(env) ? createTiming() : NO_TIMING;
+            const invocationRequest = attachTiming(withMcpAgent(mcpRequest, agent), timing);
+            const usage = toolUsage(mcpRequest, "mcp", operation, args, kind, env, timing);
+            // A refusal before invoke() authenticates still names the caller,
+            // with the session the invocation request carries: for a
+            // 2026-07-28 request, its client's, never a header it sent.
+            usage.seen.identity =
+              client === undefined
+                ? identity
+                : { ...identity, session: await sessionTag(mcpRequest, identity.principal) };
+            let response;
+            try {
+              response = await invokeProjectApi(
+                (internal, internalArgs) =>
+                  invoke(invocationRequest, env, internal, internalArgs, usage.seen, {
+                    transport: "mcp",
+                    operation,
+                    args,
+                  }),
+                operation,
+                args,
+              );
+            } catch (error) {
+              response = errorResponse(error, "mcp-operation");
+            }
+            return usage.finish(response);
+          },
+          env,
+          {
+            canShare: !(identity.credentialKind === "oauth" && !identity.canShare),
+            onInitialize: (params) => {
+              const declared = declaredLabels(request);
+              const mcpClient = mcpClientLabel(params.clientInfo);
+              logUsage(
+                {
+                  action: "mcp.initialize",
+                  surface: "mcp",
+                  identity,
+                  labels: {
+                    ...declared,
+                    ...(!declared.client && mcpClient && { client: mcpClient }),
+                    ...(mcpClient && { mcp_client: mcpClient }),
+                  },
+                  protocolVersion: params.protocolVersion,
+                },
+                env,
+              );
+            },
+          },
+        );
+      }
+      if (url.pathname === "/api/pages/register" && request.method === "POST") {
+        const started = Date.now();
+        const identity = await authenticate(request, env);
+        requireWrite(identity);
+        const args = await readJson(request);
+        const quota = await quotaFields(env, identity, "register_page");
+        const { response, replayed } = takeReplayedReceipt(
+          await withinToolDeadline(async (signal) =>
+            bufferedResponse(
+              await untilAborted(
+                env.CATALOGS.getByName(identity.principal).fetch(
+                  forwarded(request, "/internal/catalog", {
+                    operation: "register_page",
+                    arguments: args,
+                    ...quota,
+                  }),
+                  { signal },
+                ),
+                signal,
+              ),
+              signal,
+            ),
+          ),
+        );
+        // The browser creates a Page by registering it; a retry that replays
+        // the stored receipt created nothing.
+        if (response.ok && !replayed)
+          logUsage(
+            {
+              action: "page.create",
+              surface: "browser-sync",
+              identity,
+              labels: requestClient(request),
+              operation: "register_page",
+              pageId: isMap(args) ? args.page_id : undefined,
+              status: response.status,
+              outcome: "ok",
+              latencyMs: Date.now() - started,
+            },
+            env,
+          );
+        return response;
+      }
+      if (url.pathname === "/api/tools" && request.method === "POST") {
+        // Phase timings go only on an answer to a caller who authenticated.
+        const timing = serverTimingEnabled(env) ? createTiming() : NO_TIMING;
+        const endTotal = timing.start("total");
+        let response;
+        let usage = toolUsage(request, "http-tools", undefined, undefined, "tool", env, timing);
+        try {
+          const input = await readJson(request);
+          const body = isMap(input) ? input : {};
+          usage = toolUsage(
+            request,
+            "http-tools",
+            body?.operation,
+            body?.arguments,
+            "tool",
+            env,
+            timing,
+          );
+          const invocationRequest = attachTiming(withMcpAgent(request, bodyAgent(body)), timing);
+          const operation = body.operation;
+          if (typeof operation !== "string") throw unknownOperation(operation, operations);
+          response = await invokeProjectApi(
+            (internal, internalArgs) =>
+              invoke(invocationRequest, env, internal, internalArgs, usage.seen, {
+                transport: "http-tools",
+                operation,
+                args: body.arguments,
+              }),
+            operation,
+            body.arguments,
+            { env },
+          );
+        } catch (error) {
+          response = errorResponse(error, "gateway");
+        }
+        const answer = await withRefusalCode(await usage.finish(response));
+        endTotal();
+        return usage.seen.identity ? withServerTiming(answer, timing) : answer;
+      }
+      if (url.pathname === "/api/pages") {
+        // list_pages, with its query string as its arguments.
+        let response;
+        const timing = serverTimingEnabled(env) ? createTiming() : NO_TIMING;
+        let usage = toolUsage(request, "http-rest", undefined, undefined, "tool", env, timing);
+        try {
+          if (request.method !== "GET") throw new HttpError(405, "Use GET");
+          const args = listArguments(url.searchParams);
+          usage = toolUsage(request, "http-rest", "list_pages", args, "tool", env, timing);
+          const listing = attachTiming(withOwnOrigin(request, env), timing);
+          response = await invokeProjectApi(
+            (internal, internalArgs) =>
+              invoke(listing, env, internal, internalArgs, usage.seen, {
+                transport: "http-rest",
+                operation: "list_pages",
+                args,
+              }),
+            "list_pages",
+            args,
+            { env },
+          );
+        } catch (error) {
+          response = errorResponse(error, "gateway");
+        }
+        return await withRefusalCode(await usage.finish(response));
+      }
+      const tagRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/tags\/([^/]+)$/);
+      if (tagRoute) {
+        // One tag of one Page: PUT adds it, DELETE removes it.
+        const operation = { PUT: "put_page_tag", DELETE: "delete_page_tag" }[request.method];
+        let args: { page_id: string; tag?: string } = { page_id: tagRoute[1] };
+        let response;
+        let usage = toolUsage(request, "http-rest", operation, args, "tool", env);
+        try {
+          if (!operation) throw new HttpError(405, "Use PUT or DELETE");
+          args = { page_id: tagRoute[1], tag: tagFromSegment(tagRoute[2]) };
+          response = await invoke(request, env, operation, args, usage.seen, {
+            transport: "http-rest",
+            operation,
+            args,
+          });
+        } catch (error) {
+          response = errorResponse(error, "gateway");
+        }
+        return await withRefusalCode(await usage.finish(response));
+      }
+      const imageRoute = url.pathname.match(
+        /^\/api\/(pages|projects)\/([^/]+)\/assets(?:\/([^/]+))?$/,
+      );
+      if (imageRoute) {
+        const [, container, id, assetId] = imageRoute;
+        // An upload capability from create_page_asset_upload authorizes one
+        // thing: a POST of file bytes to its own Page's asset route. It never
+        // reaches authenticate(), so it is never sent to the API-key verifier
+        // or read as an OAuth token, and no other route accepts its scheme.
+        if (url.searchParams.has("download")) {
+          if (container !== "pages" || !assetId || !["GET", "HEAD"].includes(request.method))
+            return await withRefusalCode(
+              privateImageResponse(errorResponse(downloadRefusal(), "image-assets")),
+            );
+          const token = url.searchParams.get("download") ?? "";
+          const download = privateImageResponse(
+            await handleImageAssets(request, env, {
+              pageId: id,
+              assetId,
+              identify: () => undefined,
+              authorize: () =>
+                env.PAGES.getByName(id).fetch(
+                  new Request("https://pages.internal" + DOWNLOAD_AUTHORIZE_PATH, {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      "x-pages-download": token,
+                      "x-pages-download-asset": assetId,
+                    },
+                    body: JSON.stringify({ page_id: id, asset_id: assetId }),
+                  }),
+                ),
+            }),
+          );
+          if (download.ok)
+            download.headers.set("Content-Disposition", `attachment; filename="${assetId}"`);
+          download.headers.set("Referrer-Policy", "no-referrer");
+          return await withRefusalCode(download);
+        }
+        const capability = uploadCapabilityToken(request);
+        if (capability !== undefined) {
+          if (container !== "pages" || assetId !== undefined || request.method !== "POST")
+            return await withRefusalCode(
+              privateImageResponse(errorResponse(uploadRefusal("misused"), "image-assets")),
+            );
+          return await withRefusalCode(
+            await handleImageAssets(request, env, {
+              pageId: id,
+              identify: () => requireSameOrigin(request, env),
+              authorize: (write, assetId) => authorizeUpload(request, env, id, capability, assetId),
+            }),
+          );
+        }
+        // A Project's assets belong to its content document.
+        let pageId = id;
+        if (container === "projects") {
+          try {
+            // The route's own credential check comes before the Project
+            // lookup, which forwards the bearer to the Project host.
+            await authenticateAssets(
+              request,
+              env,
+              assetId === undefined && request.method === "POST",
+            );
+            await requireProjectReader(request, env, id);
+            const target = await resolveProjectContent(
+              env,
+              { project_id: id },
+              new AbortController().signal,
+            );
+            pageId = requirePageIdArgument(target.page_id);
+          } catch (error) {
+            return await withRefusalCode(
+              privateImageResponse(errorResponse(error, "image-assets")),
+            );
+          }
+        }
+        // API-key clients upload here too; their refusals get a code as on /api/tools.
+        return await withRefusalCode(
+          await handleImageAssets(request, env, {
+            pageId,
+            assetId,
+            authorize: (write) => authorizeImage(request, env, pageId, write),
+            // A dataset copied from another Page: the source's own read check,
+            // exactly as a read of its asset URL asks it.
+            authorizeSource: (sourceId) => authorizeImage(request, env, sourceId, false),
+          }),
+        );
+      }
+      const picturesRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/comment-author-pictures$/);
+      if (picturesRoute) {
+        if (request.method !== "POST") throw new HttpError(405, "Use POST");
+        const identity = await authenticate(request, env);
+        if (identity.credentialKind !== "oidc")
+          throw new HttpError(403, "A signed-in browser session is required");
+        const pageId = picturesRoute[1];
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        const body = await readJson(request);
+        if (
+          !isMap(body) ||
+          !Array.isArray(body.principals) ||
+          body.principals.length > 50 ||
+          body.principals.some((p) => typeof p !== "string" || !p.length || p.length > 512)
+        )
+          throw new HttpError(400, "Provide up to 50 author principals", "invalid_arguments");
+        const admitted = await env.PAGES.getByName(pageId).fetch(
+          forwarded(request, "/internal/comment-authors", { principals: body.principals }),
+        );
+        if (!admitted.ok) return admitted;
+        const { principals } = responseRecord(await admitted.json());
+        if (
+          !Array.isArray(principals) ||
+          !principals.every((id): id is string => typeof id === "string")
+        )
+          throw new HttpError(502, "Invalid author list from the Page host");
+        const pictures = env.PAGES_AUTHSU_URL
+          ? await authsuProfilePictures(env, principals)
+          : env.PAGES_KILO_APP_URL
+            ? await lookupProfilePictures(env.DB, principals)
+            : new Map<string, string>();
+        return json({ pictures: Object.fromEntries(pictures) });
+      }
+      const cardImageRoute = url.pathname.match(
+        /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
+      );
+      if (cardImageRoute) {
+        const [, pageId, file] = cardImageRoute;
+        // Reads are timed; an upload is not. Only a caller who authenticated
+        // reaches authorizeRead, so only its answer carries the timings.
+        const timing =
+          request.method !== "PUT" && serverTimingEnabled(env) ? createTiming() : NO_TIMING;
+        attachTiming(request, timing);
+        const endTotal = timing.start("total");
+        let authenticated = false;
+        const answer = await handleCardImage(request, env, {
+          pageId,
+          file,
+          authorizeUpload: (args) => authorizeCardImage(request, env, pageId, args),
+          // A card image is read where its card is: page_cards' decision.
+          authorizeRead: async (identity) => {
+            authenticated = true;
+            const decided = await allowedCards(request, env, identity, [pageId]);
+            return (
+              !decided.refused &&
+              Array.isArray(decided.body?.allowed) &&
+              decided.body.allowed.includes(pageId)
+            );
+          },
+          recheckUpload: () => authorizeImage(request, env, pageId, false),
+        });
+        endTotal();
+        return authenticated ? withServerTiming(answer, timing) : answer;
+      }
+      if (url.pathname === "/api/link-preview") {
+        await authenticate(request, env);
+        const pageId = url.searchParams.get("page");
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        if (!["GET", "POST"].includes(request.method)) throw new HttpError(405, "Use GET or POST");
+        const internal = forwarded(
+          request,
+          PREVIEW_MANAGE,
+          request.method === "GET" ? { action: "read" } : await readJson(request),
+        );
+        if (!internal.headers.has("origin"))
+          internal.headers.set(
+            "origin",
+            new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin,
+          );
+        return env.PAGES.getByName(pageId).fetch(internal);
+      }
+      if (url.pathname === ORGANIZATION_MEMBERS_PATH)
+        return await organizationMembersRoute(request, env, await authenticate(request, env));
+      if (url.pathname === "/api/access") {
+        await authenticate(request, env);
+        const pageId = url.searchParams.get("page");
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id", "invalid_page_id");
+        if (!["GET", "POST"].includes(request.method)) throw new HttpError(405, "Use GET or POST");
+        // This route forwards without invoke(), so it applies the same
+        // argument step invoke() does: a role of CLEAR reaches the Page as null.
+        const accessArgs = request.method === "POST" ? await readJson(request) : {};
+        const internal = forwarded(request, "/internal/access", {
+          ...hostArguments("manage_page_access", isMap(accessArgs) ? accessArgs : {}),
+          read: request.method === "GET",
+        });
+        // The original request already passed authentication/origin checks.
+        // This host-created POST uses the configured public origin: a tunnel
+        // can give the inbound URL a private HTTP origin instead.
+        if (!internal.headers.has("origin"))
+          internal.headers.set(
+            "origin",
+            new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin,
+          );
+        const response = await env.PAGES.getByName(pageId).fetch(internal);
+        return enrichAccessProfilePictures(env.DB, response);
+      }
+      if (ADMISSION_ROUTES.includes(url.pathname)) {
+        let identity;
+        try {
+          identity = await authenticate(request, env);
+          const id = url.searchParams.get("page");
+          if (!validPageId(id)) throw new HttpError(400, "Invalid page");
+          return await env.PAGES.getByName(id).fetch(request);
+        } catch (error) {
+          if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
+            logFailure(error, "gateway");
+          return admissionErrorResponse(error, { stage: "gateway", identity });
+        }
+      }
+      // What a link to a Page or a Project shows its reader
+      // (link-previews.ts). Only /p/<id>/{meta,card}.json and
+      // /project/<id>/{meta,card}.json; everything else under /p/, /project/
+      // and /s/ is the app's.
+      const pictureOrigin = localPictureOrigin(env);
+      const cloudflareWebAnalytics = env.PAGES_CLOUDFLARE_WEB_ANALYTICS === "1";
+      if (
+        env.PAGES_OUTPUT_FRAME_URL !== undefined ||
+        env.PAGES_LIBRARY_ORIGIN !== undefined ||
+        pictureOrigin ||
+        cloudflareWebAnalytics
+      ) {
+        env = Object.create(env, {
+          ASSETS: {
+            value: outputFrameAssets(
+              env.ASSETS,
+              env.PAGES_OUTPUT_FRAME_URL,
+              env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || url.origin,
+              env.PAGES_LIBRARY_ORIGIN,
+              pictureOrigin ?? undefined,
+              cloudflareWebAnalytics,
+            ),
+          },
+        });
+      }
+      const linkRoute = readLinkRoute(url.pathname);
+      if (linkRoute) return await handleLinkPreview(request, env, linkRoute, { logFailure });
+      const publicPreview = /^\/p\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(
+        url.pathname,
+      );
+      // Every app shell below passes through agentShellResponse
+      // (agent-shell.ts), which adds the headers a reader that runs no
+      // script sees, and turns a missing file into a 404.
+      if (publicPreview && validPageId(publicPreview[1]))
+        return await decorateHtmlResponse(
+          agentShellResponse(
+            request,
+            await publicPreviewResponse(request, env, publicPreview[1], publicPreview[2]),
+          ),
+          env,
+          url,
+        );
+      if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
+        return json({ error: "Not found" }, 404);
+      // A Page link with a slug: the shell titled with the slug's words, for
+      // link previews (page-shell.ts).
+      const publicOrigin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
+      const card = socialCard(env);
+      const slug = pageShellSlug(request, url);
+      if (slug)
+        return await decorateHtmlResponse(
+          agentShellResponse(
+            request,
+            await publicPreviewResponse(request, env, url.pathname.split("/")[2], null, () =>
+              slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
+            ),
+          ),
+          env,
+          url,
+        );
+      return await decorateHtmlResponse(
+        agentShellResponse(
+          request,
+          await siteShellResponse(request, env.ASSETS, publicOrigin, card),
+        ),
+        env,
+        url,
+      );
+    } catch (error) {
+      // A browser opening a sign-in route while Pages starts gets a page
+      // that loads it again, not the JSON refusal.
+      const starting = startingPage(request, error);
+      if (starting) {
+        logFailure(error, "gateway");
+        return await decorateHtmlResponse(starting, env, URL.parse(request.url) ?? undefined, {
+          anyStatus: true,
+        });
+      }
+      const response = errorResponse(error, "gateway");
+      return new URL(request.url).pathname === "/mcp" && response.status === 401
+        ? mcpAuthChallenge(env, response)
+        : response;
+    }
+  },
+};

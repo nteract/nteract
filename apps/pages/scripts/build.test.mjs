@@ -1,3 +1,4 @@
+import { EMPTY_STATE_ART } from "../shared/empty-state-art.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -18,8 +19,8 @@ import vm from "node:vm";
 import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { releaseFilesOf } from "./stage-artifacts.mjs";
-import { USAGE_D1 } from "./deployment/profiles.mjs";
-import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.mjs";
+import { USAGE_D1 } from "./d1-databases.mjs";
+import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.ts";
 import { browserMermaidPlugin, mermaidSource } from "./browser-mermaid.mjs";
 import {
   CRITICAL_PATH_CEILING,
@@ -40,8 +41,15 @@ import {
   withModulePreloads,
   withProductName,
 } from "./viewer-chunks.mjs";
-import { FAVICON_HREF } from "../shared/favicon.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import {
+  BRAND_MARK_DARK_SVG,
+  BRAND_MARK_HTML,
+  BRAND_MARK_SVG,
+  FAVICON_HREF,
+  FAVICON_LINK,
+  TAB_ICON_HREF,
+} from "../shared/brand-mark.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 
@@ -148,6 +156,13 @@ for (const fails of [true, false])
       try {
         // Execute the actual build entry point; only bundling and receipts are
         // stubbed. The fixture never supplies deployment bindings or triggers.
+        write(
+          "shared/empty-state-art.ts",
+          readFileSync(new URL("../shared/empty-state-art.ts", import.meta.url)),
+        );
+        for (const state of EMPTY_STATE_ART)
+          write("viewer/empty-states/" + state + ".webp", "fixture image");
+        write("node_modules/lucide-react/index.js", "exports.Bookmark = {};");
         write("scripts/build.mjs", readFileSync(new URL("./build.mjs", import.meta.url), "utf8"));
         write("scripts/celld-cbor.mjs", "export const celldCborPlugin = () => ({});");
         write(
@@ -155,18 +170,20 @@ for (const fails of [true, false])
           readFileSync(new URL("./browser-mermaid.mjs", import.meta.url), "utf8"),
         );
         for (const name of [
+          "browser-lazy-styles.mjs",
+          "browser-tailwind.mjs",
           "browser-wasm.mjs",
           "browser-sift.mjs",
           "viewer-chunks.mjs",
           "stage-artifacts.mjs",
           "worker-shape.mjs",
           "worker-modules.mjs",
-          "deployment/profiles.mjs",
+          "d1-databases.mjs",
         ])
           write(`scripts/${name}`, readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
         write(
-          "model/document-types.mjs",
-          readFileSync(new URL("../model/document-types.mjs", import.meta.url), "utf8"),
+          "model/document-types.ts",
+          readFileSync(new URL("../model/document-types.ts", import.meta.url), "utf8"),
         );
         // The output frame's build is stubbed; the Worker's bytes land in dist.
         write(
@@ -188,12 +205,12 @@ for (const fails of [true, false])
           ].join("\n"),
         );
         for (const name of [
-          "anywidget-view.mjs",
-          "output-frame-paths.mjs",
-          "viewer-csp.mjs",
-          "favicon.mjs",
-          "product.mjs",
-          "schedule.mjs",
+          "anywidget-view.ts",
+          "output-frame-paths.ts",
+          "viewer-csp.ts",
+          "brand-mark.ts",
+          "product.ts",
+          "schedule.ts",
         ])
           write(
             `shared/${name}`,
@@ -223,8 +240,8 @@ for (const fails of [true, false])
             return {metafile: {outputs: {
               'public/app.js': {inputs: {}, imports: [], bytes: 14},
               'public/app.css': {inputs: {}, imports: [], bytes: 14},
-              'public/chunks/ABCDEFGH.js': {inputs: {'../viewer/WordgardEditor.jsx': {}}, imports: [], bytes: 14},
-              'public/chunks/CHARTAAA.js': {inputs: {'../viewer/view-chart.mjs': {}}, imports: [], bytes: 14}
+              'public/chunks/ABCDEFGH.js': {inputs: {'../viewer/WordgardEditor.tsx': {}}, imports: [], bytes: 14},
+              'public/chunks/CHARTAAA.js': {inputs: {'../viewer/view-chart.ts': {}}, imports: [], bytes: 14}
             }}};
           }
           writeFileSync(options.outfile, 'fixture worker ' + (options.define?.__PAGES_LIBRARY_CATALOG__ ?? ''));
@@ -267,7 +284,7 @@ for (const fails of [true, false])
             "viewer/index.html",
             readFileSync(new URL("../viewer/index.html", import.meta.url), "utf8"),
           );
-          write("viewer/connect-agent.js", "fixture connect");
+          write("viewer/connect-agent.ts", "export {};");
         }
         write("dist/build-receipt.json", JSON.stringify({ fingerprint: { sha256: "source-A" } }));
         write("dist/index.js", "source-A bundle");
@@ -287,8 +304,8 @@ for (const fails of [true, false])
             [USAGE_D1],
           );
           assert.deepEqual(config.triggers, { crons: [USAGE_CRON, AUTH_CRON] });
-          // The installer restarts celld when this file's bytes change, so a
-          // reordered key is a restart on every live target.
+          // The key order is part of the build output, so a reordered key
+          // is a change to the file a deployment reads.
           assert.deepEqual(Object.keys(config), [
             "name",
             "main",
@@ -422,7 +439,7 @@ test("an eager Mermaid source import fails the browser build instead of growing 
 
 test("the blocking theme asset applies preferences without loading the editor", async () => {
   const result = await build({
-    entryPoints: [path.join(app, "viewer/theme-bootstrap.mjs")],
+    entryPoints: [path.join(app, "viewer/theme-bootstrap.ts")],
     bundle: true,
     write: false,
     platform: "browser",
@@ -437,7 +454,14 @@ test("the blocking theme asset applies preferences without loading the editor", 
     Object.keys(result.metafile.inputs)
       .map((file) => path.basename(file))
       .sort(),
-    ["early-session.mjs", "routes.mjs", "theme-bootstrap.mjs", "theme.mjs", "wasm-preload.mjs"],
+    [
+      "early-session.ts",
+      "routes.ts",
+      "startup-reload.ts",
+      "theme-bootstrap.ts",
+      "theme.ts",
+      "wasm-preload.ts",
+    ],
   );
   const classes = new Set();
   const root = {
@@ -457,8 +481,14 @@ test("the blocking theme asset applies preferences without loading the editor", 
       return new Promise(() => {});
     },
   };
-  vm.runInNewContext(output, { window, URL, AbortController, performance });
-  // The viewer's first session refresh takes this request (early-session.mjs).
+  vm.runInNewContext(output, {
+    window,
+    document: window.document,
+    URL,
+    AbortController,
+    performance,
+  });
+  // The viewer's first session refresh takes this request (early-session.ts).
   assert.deepEqual(fetches, [["/api/auth/session", ["signal"]]]);
   assert.ok(window.__pagesEarlySession);
   // On a Page route the head script also starts that Page's discovery.
@@ -466,6 +496,7 @@ test("the blocking theme asset applies preferences without loading the editor", 
   const pageId = "5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70";
   vm.runInNewContext(output, {
     window: { ...window, location: { href: `https://pages.example/p/${pageId}` } },
+    document: window.document,
     URL,
     AbortController,
     performance,
@@ -485,6 +516,18 @@ test("the blocking theme asset applies preferences without loading the editor", 
   assert.ok(html.indexOf(script) < html.indexOf("</head>"));
 });
 
+test("Pages checks and executes the same workspace package sources", () => {
+  const workspacePaths = (name) => {
+    const config = JSON.parse(readFileSync(path.join(app, name), "utf8"));
+    return Object.fromEntries(
+      Object.entries(config.compilerOptions.paths).filter(([specifier]) =>
+        specifier.startsWith("@nteract/"),
+      ),
+    );
+  };
+  assert.deepEqual(workspacePaths("tsconfig.runtime.json"), workspacePaths("tsconfig.json"));
+});
+
 test("shared renderer resolves ESM imports through fixture paths without a root install", async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "pages-renderer-dependencies-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -497,10 +540,10 @@ test("shared renderer resolves ESM imports through fixture paths without a root 
     'import purify from "dompurify"; import {mount} from "pele"; export const renderer = [purify,mount];',
   );
   const { paths } = JSON.parse(
-    readFileSync(path.join(app, "tsconfig.json"), "utf8"),
+    readFileSync(path.join(app, "tsconfig.runtime.json"), "utf8"),
   ).compilerOptions;
   writeFileSync(
-    path.join(fixture, "tsconfig.json"),
+    path.join(fixture, "tsconfig.runtime.json"),
     JSON.stringify({
       compilerOptions: { paths: { dompurify: paths.dompurify, pele: paths.pele } },
     }),
@@ -521,7 +564,7 @@ test("shared renderer resolves ESM imports through fixture paths without a root 
     platform: "browser",
     format: "esm",
     metafile: true,
-    tsconfig: path.join(fixture, "tsconfig.json"),
+    tsconfig: path.join(fixture, "tsconfig.runtime.json"),
   });
   assert.match(result.outputFiles[0].text, /browser purifier/);
   assert.match(result.outputFiles[0].text, /browser renderer/);
@@ -550,44 +593,63 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   const shell = inputsOf(["public/app.js", ...preloads]);
   for (const editorOnly of [
     "wasm-ready:pages-wasm-ready",
-    "viewer/session.mjs",
-    "viewer/local-pages.mjs",
-    "viewer/WordgardEditor.jsx",
+    "viewer/session.ts",
+    "viewer/session-machine.ts",
+    "viewer/reconnect-machine.ts",
+    "viewer/local-pages.ts",
+    "viewer/WordgardEditor.tsx",
+    "viewer/MarginThreads.tsx",
+    "viewer/SourcesLine.tsx",
+    "viewer/comment-composer.ts",
+    "viewer/CommentRichText.tsx",
+    "viewer/comment-thread-mark.ts",
   ])
     assert.equal(shell.includes(editorOnly), false, editorOnly);
-  for (const shellInput of ["viewer/main.jsx", "viewer/local-catalog.mjs"])
+  for (const input of shell) {
+    if (input.endsWith(".css")) continue;
+    assert.doesNotMatch(
+      input,
+      /wordgard|@automerge\/automerge|@codemirror/i,
+      `the home shell statically pulls in ${input}`,
+    );
+  }
+  for (const shellInput of ["viewer/main.tsx", "viewer/local-catalog.ts"])
     assert.ok(shell.includes(shellInput), shellInput);
   const [editor] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.mjs",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.ts",
   );
-  assert.ok(editor, "page-editor.mjs is its own chunk");
+  assert.ok(editor, "page-editor.ts is its own chunk");
   assert.ok(inputsOf([editor]).includes("wasm-ready:pages-wasm-ready"));
+  const editorStyles = chunks.find(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/wordgard.css",
+  );
+  assert.ok(editorStyles, "the live editor styles load separately from the Home warm-up");
   // The card image shrink pass loads on the library's first large image.
   const [shrink] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-shrink.mjs",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-shrink.ts",
   );
-  assert.ok(shrink, "card-shrink.mjs is its own chunk");
-  assert.equal(shell.includes("viewer/card-shrink.mjs"), false);
+  assert.ok(shrink, "card-shrink.ts is its own chunk");
+  assert.equal(shell.includes("viewer/card-shrink.ts"), false);
   // Body search loads on the library's first listed query.
   const [bodySearch] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.mjs",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.ts",
   );
-  assert.ok(bodySearch, "body-search-chunk.mjs is its own chunk");
+  assert.ok(bodySearch, "body-search-chunk.ts is its own chunk");
   for (const textOnly of [
-    "viewer/body-search.mjs",
-    "viewer/body-search-machine.mjs",
-    "viewer/BodySearchSection.jsx",
-    "viewer/search-snippet.mjs",
+    "viewer/body-search.ts",
+    "viewer/body-search-machine.ts",
+    "viewer/BodySearchSection.tsx",
+    "viewer/search-snippet.ts",
   ]) {
     assert.equal(shell.includes(textOnly), false, textOnly);
     assert.ok(inputsOf([bodySearch]).includes(textOnly), textOnly);
   }
   // The comment inbox screen loads when /inbox shows.
   const [inbox] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/Inbox.jsx",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/Inbox.tsx",
   );
-  assert.ok(inbox, "Inbox.jsx is its own chunk");
-  for (const inboxOnly of ["viewer/Inbox.jsx", "viewer/comment-inbox-machine.mjs"])
+  assert.ok(inbox, "Inbox.tsx is its own chunk");
+  for (const inboxOnly of ["viewer/Inbox.tsx", "viewer/comment-inbox-machine.ts"])
     assert.equal(shell.includes(inboxOnly), false, inboxOnly);
   // /inbox is an index route: what it loads leaves the editor out.
   const staticClosure = (file, seen = new Set()) => {
@@ -597,6 +659,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       if (item.kind === "import-statement") staticClosure(item.path, seen);
     return seen;
   };
+  assert.equal(staticClosure(editor).has(editorStyles), false);
   const inboxLoads = [...staticClosure(inbox)];
   assert.equal(inboxLoads.includes(editor), false, "the inbox chunk doesn't load the editor");
   for (const input of inputsOf(inboxLoads))
@@ -604,13 +667,13 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // The Comments panel's Next waiting thread control loads when the panel
   // shows a thread while threads wait, and brings nothing of the editor.
   const [nextWaiting] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/NextWaiting.jsx",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/NextWaiting.tsx",
   );
-  assert.ok(nextWaiting, "NextWaiting.jsx is its own chunk");
+  assert.ok(nextWaiting, "NextWaiting.tsx is its own chunk");
   for (const nextOnly of [
-    "viewer/NextWaiting.jsx",
-    "viewer/comment-inbox-next.mjs",
-    "viewer/comment-inbox-next-machine.mjs",
+    "viewer/NextWaiting.tsx",
+    "viewer/comment-inbox-next.ts",
+    "viewer/comment-inbox-next-machine.ts",
   ]) {
     assert.equal(shell.includes(nextOnly), false, nextOnly);
     assert.ok(inputsOf([nextWaiting]).includes(nextOnly), nextOnly);
@@ -619,6 +682,74 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.equal(nextLoads.includes(editor), false, "the next-thread chunk doesn't load the editor");
   for (const input of inputsOf(nextLoads))
     assert.doesNotMatch(input, /wordgard|CommentRichText/, `the next-thread chunk loads ${input}`);
+  const starterCards = chunks.find(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/StarterCards.tsx",
+  );
+  assert.ok(starterCards, "the first-visit picker loads only for an empty library");
+  assert.equal(shell.includes("viewer/StarterCards.tsx"), false);
+  // The shared shadcn/Radix modal shell loads only when a ContainerDialog opens.
+  const [dialogSurface] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/DialogSurface.tsx",
+  );
+  assert.ok(dialogSurface, "DialogSurface.tsx is its own chunk");
+  assert.equal(shell.includes("viewer/DialogSurface.tsx"), false);
+  const dialogLoads = [...staticClosure(dialogSurface)];
+  assert.equal(dialogLoads.includes(editor), false, "the dialog chunk doesn't load the editor");
+  const [trashView] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/TrashView.tsx",
+  );
+  assert.ok(trashView, "TrashView.tsx loads only for /trash");
+  assert.equal(shell.includes("viewer/TrashView.tsx"), false);
+  assert.equal(
+    [...staticClosure(trashView)].includes(editor),
+    false,
+    "the Trash chunk doesn't load the editor",
+  );
+  const [accountDialogs] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/AccountDialogs.tsx",
+  );
+  assert.ok(accountDialogs, "AccountDialogs.tsx loads only when a modal opens");
+  assert.equal(shell.includes("viewer/AccountDialogs.tsx"), false);
+  assert.equal(
+    [...staticClosure(accountDialogs)].includes(editor),
+    false,
+    "the account dialogs chunk doesn't load the editor",
+  );
+  assert.equal(
+    shell.includes("viewer/PageLinkCard.tsx"),
+    false,
+    "PageLinkCard loads behind page-editor.ts, not in app.js",
+  );
+  const [pagePicker] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/PagePicker.tsx",
+  );
+  assert.ok(pagePicker, "PagePicker.tsx loads only when the switcher opens");
+  assert.equal(shell.includes("viewer/PagePicker.tsx"), false);
+  assert.equal(
+    [...staticClosure(pagePicker)].includes(editor),
+    false,
+    "the picker chunk doesn't load the editor",
+  );
+  const [stateScreens] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/StateScreens.tsx",
+  );
+  assert.ok(stateScreens, "StateScreens.tsx loads only for refusal/stopped screens");
+  assert.equal(shell.includes("viewer/StateScreens.tsx"), false);
+  assert.equal(
+    [...staticClosure(stateScreens)].includes(editor),
+    false,
+    "the state-screens chunk doesn't load the editor",
+  );
+  assert.equal(
+    shell.includes("viewer/ProjectCreator.tsx"),
+    false,
+    "ProjectCreator loads behind AccountDialogs.tsx, not in app.js",
+  );
+  assert.equal(
+    shell.includes("viewer/ContainerDialog.tsx"),
+    false,
+    "ContainerDialog leaves app.js once every modal consumer is lazy",
+  );
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -630,7 +761,19 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
         ),
       ),
     ].sort(),
-    [editor, shrink, bodySearch, inbox, nextWaiting].sort(),
+    [
+      editor,
+      editorStyles,
+      shrink,
+      bodySearch,
+      inbox,
+      nextWaiting,
+      starterCards,
+      trashView,
+      accountDialogs,
+      pagePicker,
+      stateScreens,
+    ].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within
@@ -639,9 +782,26 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.deepEqual(critical.files.sort(), ["public/app.js", ...preloads].sort());
   assert.equal(critical.files.includes(editor), false);
   assert.ok(critical.bytes <= CRITICAL_PATH_CEILING);
-  // CSS from the editor chunk is already in app.css, in the shell's import order.
+  // Lazy stylesheets self-inject via browser-lazy-styles.mjs instead of inflating app.css.
   const css = (file) => result.outputFiles.find((output) => output.path === path.join(dist, file));
   for (const file of styles) assert.ok(stylesCovered(css(file).text, css("public/app.css").text));
+  assert.match(css("public/app.css").text, /\.account-avatar\{/);
+  const appCssInputs = Object.keys(outputs["public/app.css"].inputs).map(local);
+  for (const lazyStyle of [
+    "viewer/comments.css",
+    "viewer/formatting-toolbar.css",
+    "viewer/link-popover.css",
+    "viewer/page-link-card.css",
+    "viewer/pane-header.css",
+    "viewer/published-preview.css",
+    "viewer/save-status.css",
+    "viewer/sharing-panel.css",
+    "viewer/sources-panel.css",
+    "viewer/starter-cards.css",
+    "viewer/wordgard.css",
+  ]) {
+    assert.equal(appCssInputs.includes(lazyStyle), false, `app.css must not bundle ${lazyStyle}`);
+  }
 });
 
 test("the viewer split check refuses a shell that waits for WASM or an unexpected output", () => {
@@ -650,11 +810,11 @@ test("the viewer split check refuses a shell that waits for WASM or an unexpecte
   const lazy = { path: "public/chunks/EDITOR23.js", kind: "dynamic-import" };
   assert.deepEqual(
     split({
-      "public/app.js": output({ "../viewer/main.jsx": {} }, [
+      "public/app.js": output({ "../viewer/main.tsx": {} }, [
         { path: "public/chunks/SHARED23.js", kind: "import-statement" },
         lazy,
       ]),
-      "public/chunks/SHARED23.js": output({ "../viewer/store.mjs": {} }),
+      "public/chunks/SHARED23.js": output({ "../viewer/store.ts": {} }),
       "public/chunks/EDITOR23.js": output({ "wasm-ready:pages-wasm-ready": {} }, [
         { path: "public/chunks/SHARED23.js", kind: "import-statement" },
       ]),
@@ -699,15 +859,15 @@ test("the critical path check refuses the editor, body search, a WASM runtime, o
   const metafile = (shared) => ({
     inputs: {},
     outputs: {
-      "public/app.js": output({ "../viewer/main.jsx": {} }, [
+      "public/app.js": output({ "../viewer/main.tsx": {} }, [
         statically("public/chunks/SHARED23.js"),
         lazy,
       ]),
       "public/chunks/SHARED23.js": output(shared, [], 250),
-      "public/chunks/EDITOR23.js": output({ "../viewer/page-editor.mjs": {} }, [], 10_000),
+      "public/chunks/EDITOR23.js": output({ "../viewer/page-editor.ts": {} }, [], 10_000),
     },
   });
-  const plain = metafile({ "../viewer/store.mjs": {} });
+  const plain = metafile({ "../viewer/store.ts": {} });
   assert.deepEqual(criticalPath(plain, 350), {
     files: ["public/app.js", "public/chunks/SHARED23.js"],
     bytes: 350,
@@ -717,12 +877,12 @@ test("the critical path check refuses the editor, body search, a WASM runtime, o
     /critical path .* is 350 bytes, past its ceiling of 349.*raise CRITICAL_PATH_CEILING .* on purpose/,
   );
   assert.throws(
-    () => criticalPath(metafile({ "../viewer/page-editor.mjs": {} }), 1e9),
-    /must load page-editor[.]mjs lazily/,
+    () => criticalPath(metafile({ "../../worktree/apps/pages/viewer/page-editor.ts": {} }), 1e9),
+    /must load page-editor[.]ts lazily/,
   );
   assert.throws(
-    () => criticalPath(metafile({ "../viewer/body-search-chunk.mjs": {} }), 1e9),
-    /must load body-search-chunk[.]mjs lazily/,
+    () => criticalPath(metafile({ "viewer/body-search-chunk.ts": {} }), 1e9),
+    /must load body-search-chunk[.]ts lazily/,
   );
   for (const runtime of ["wasm-ready:pages-wasm-ready", "../node_modules/x/runtime.wasm"])
     assert.throws(
@@ -837,16 +997,32 @@ test("the inlined tab icon is a complete 32x32 PNG", () => {
   assert.equal(chunks.at(-1).type, "IEND");
 });
 
-test("index.html inlines the nteract app icon as its tab icon", () => {
+test("the inlined Pages marks match the files in brand/", () => {
+  assert.equal(BRAND_MARK_SVG, readFileSync(path.join(app, "brand/pages-logo.svg"), "utf8"));
+  assert.equal(
+    BRAND_MARK_DARK_SVG,
+    readFileSync(path.join(app, "brand/pages-logo-dark.svg"), "utf8"),
+  );
+  // The tab icon puts both bodies in one document, so their ids must differ.
+  const ids = (svg) => [...svg.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
+  assert.deepEqual(
+    ids(BRAND_MARK_SVG).filter((id) => ids(BRAND_MARK_DARK_SVG).includes(id)),
+    [],
+  );
+  const tabIcon = decodeURIComponent(TAB_ICON_HREF.slice("data:image/svg+xml,".length));
+  assert.ok(tabIcon.includes("@media (prefers-color-scheme:dark)"));
+  assert.equal(tabIcon.includes("<title>"), false);
+});
+
+test("index.html inlines the Pages mark as its tab icon", () => {
   const source = readFileSync(path.join(app, "viewer/index.html"), "utf8");
   const html = withInlineFavicon(source);
-  assert.equal(
-    html.split(`<link rel="icon" type="image/png" sizes="32x32" href="${FAVICON_HREF}" />`).length,
-    2,
-  );
+  assert.equal(html.split(FAVICON_LINK).length, 2);
+  assert.ok(FAVICON_LINK.includes(`type="image/png" sizes="32x32" href="${FAVICON_HREF}"`));
+  assert.ok(FAVICON_LINK.includes(`type="image/svg+xml" sizes="any" href="${TAB_ICON_HREF}"`));
   assert.equal(html.includes("/favicon.png"), false);
   assert.throws(() => withInlineFavicon(html), /reference [/]favicon[.]png exactly once/);
-  assert.throws(() => withInlineFavicon(source, "/favicon.ico"), /PNG data URL/);
+  assert.throws(() => withInlineFavicon(source, "/favicon.ico"), /tab icon links/);
 });
 
 test("index.html names the product in its tab title and header brand", () => {
@@ -854,11 +1030,11 @@ test("index.html names the product in its tab title and header brand", () => {
   for (const name of [PRODUCT_NAME, "Renamed Product"]) {
     const html = withProductName(source, name);
     assert.ok(html.includes(`<title>${name}</title>`), name);
-    assert.ok(html.includes(`class="brand">${name}</a>`), name);
+    assert.ok(html.includes(`class="brand">${BRAND_MARK_HTML}${name}</a>`), name);
   }
   const built = withProductName(source);
   assert.ok(built.includes("<title>Pages</title>"));
-  assert.ok(built.includes('class="brand">Pages</a>'));
+  assert.ok(built.includes(`class="brand">${BRAND_MARK_HTML}Pages</a>`));
   assert.throws(() => withProductName("<p>no shell</p>"), /one <title> and one brand link/);
 });
 
@@ -900,7 +1076,7 @@ test("the Worker's own pages load the hashed theme and stylesheet", async () => 
   });
   assert.throws(() => shellAssetDefine(files.filter((file) => file !== theme)), /one hashed theme/);
   const result = await build({
-    entryPoints: [path.join(app, "shared/shell-assets.mjs")],
+    entryPoints: [path.join(app, "shared/shell-assets.ts")],
     bundle: true,
     write: false,
     format: "esm",
@@ -916,7 +1092,7 @@ test("the Worker's own pages load the hashed theme and stylesheet", async () => 
     [theme.slice("public".length), styles.slice("public".length)],
   );
   // Unbundled code keeps the source names.
-  const shell = await import("../shared/shell-assets.mjs");
+  const shell = await import("../shared/shell-assets.ts");
   assert.deepEqual([shell.THEME_SCRIPT, shell.STYLESHEET], ["/theme.js", "/app.css"]);
 });
 
@@ -934,4 +1110,86 @@ test("the editor imports Mermaid from the URL the build passes", async () => {
     plugins: [browserMermaidPlugin(app, "/mermaid-ABCDEFGH.js")],
   });
   assert.match(result.outputFiles[0].text, /import\("\/mermaid-ABCDEFGH\.js"\)/);
+});
+
+test("bundled /mcp stamps __PAGES_BUILD__ into serverInfo.version for both protocol eras", async () => {
+  const buildId = "0123456789ab";
+  const result = await build({
+    entryPoints: [path.join(app, "mcp.ts")],
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "esm",
+    target: "es2022",
+    define: { __PAGES_BUILD__: JSON.stringify(buildId) },
+    plugins: [
+      {
+        name: "external-packages",
+        setup(b) {
+          b.onResolve({ filter: /^[^./]/ }, (args) => ({
+            path: import.meta.resolve(args.path),
+            external: true,
+          }));
+        },
+      },
+    ],
+  });
+  const bundled = await import(
+    "data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
+  );
+  const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
+  const noInvoke = async () => assert.fail("discovery must not invoke a tool");
+  const post = (body, headers = {}) =>
+    new Request("http://127.0.0.1:9477/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  const legacy = await bundled.handleMcp(
+    post({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "build-test", version: "1" },
+      },
+    }),
+    noInvoke,
+    env,
+  );
+  assert.deepEqual((await legacy.json()).result.serverInfo, {
+    name: PRODUCT_NAME,
+    version: buildId,
+  });
+
+  const modern = await bundled.handleMcp(
+    post(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "server/discover",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: "build-test", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      },
+      { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" },
+    ),
+    noInvoke,
+    env,
+  );
+  assert.deepEqual((await modern.json()).result._meta["io.modelcontextprotocol/serverInfo"], {
+    name: PRODUCT_NAME,
+    version: buildId,
+  });
 });

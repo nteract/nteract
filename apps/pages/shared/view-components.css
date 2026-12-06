@@ -1,0 +1,36 @@
+/* The frame supplies defaults for raw HTML controls. Shared primitives supply
+   their own sizes, borders and surfaces through the utilities layer. */
+@import "../viewer/tailwind.css";
+
+@layer components {
+  :where(
+    button[data-slot="button"],
+    button[role="checkbox"],
+    button[role="switch"],
+    button[role="tab"],
+    button[role="combobox"],
+    button[data-slot="dialog-close"]
+  ) {
+    justify-content: normal;
+    gap: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0 solid transparent;
+    background: transparent;
+    color: inherit;
+  }
+  :where(
+    button[data-slot="button"]:hover,
+    button[role="checkbox"]:hover,
+    button[role="switch"]:hover,
+    button[role="tab"]:hover,
+    button[role="combobox"]:hover,
+    button[data-slot="dialog-close"]:hover
+  ) {
+    filter: none;
+  }
+  :where(.border) {
+    border-style: solid;
+    border-color: var(--border);
+  }
+}

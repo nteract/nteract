@@ -10,8 +10,8 @@ import {
   documentIdToBinary,
   generateAutomergeUrl,
   interpretAsDocumentId,
-} from "../shared/automerge-url.mjs";
-import { SyncClient } from "../sync/client.mjs";
+} from "../shared/automerge-url.ts";
+import { SyncClient } from "../sync/client.ts";
 import {
   DENIED_COPY,
   PageSession,
@@ -20,16 +20,16 @@ import {
   refusalOf,
   listLocalPages,
   signingKeyRefused,
-} from "./session.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { applyComment } from "../model/comments.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { COMMENTS_FEATURE } from "../model/comments-doc.mjs";
+} from "./session.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { applyComment } from "../model/comments.ts";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { COMMENTS_FEATURE } from "../model/comments-doc.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { stampFeatures } from "../model/schema-features.mjs";
-import { admissionCloseOutcome } from "../shared/admission.mjs";
-import { retiredCopies } from "./retired-copies.mjs";
-import { decoder, encoder, entryStanding, key, store } from "./local-catalog.mjs";
+import { stampFeatures } from "../model/schema-features.ts";
+import { admissionCloseOutcome } from "../shared/admission.ts";
+import { retiredCopies } from "./retired-copies.ts";
+import { decoder, encoder, entryStanding, key, store } from "./local-catalog.ts";
 import {
   decodeSnapshot,
   encodeSnapshot,
@@ -38,7 +38,7 @@ import {
   readLocalPage,
   retireLocalPage,
   writeLocalPage,
-} from "./local-pages.mjs";
+} from "./local-pages.ts";
 
 const BODY = "Only the collaborator's browser still holds this sentence.";
 const COMMENT = "A comment that must survive in the archive.";

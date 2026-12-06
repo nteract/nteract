@@ -2,22 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
+import { Catalog, Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
-import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.mjs";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import {
   HORIZON,
   JOURNAL_LIMITS,
   RECEIPT_LIFETIME_MS,
   readRevision,
   reserveOperation,
-} from "./operation-journal.mjs";
-import { headsFor } from "./revisions.mjs";
+} from "./operation-journal.ts";
+import { headsFor } from "./revisions.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const start = Date.parse("2026-10-25T00:00:00Z");
 /** The key of the block `address` names in `doc`, or undefined. */
@@ -594,9 +595,10 @@ test("a malformed nonce or revision is refused before the journal is touched", a
   const f = fixture();
   const revision = await f.revision();
   for (const [args, code] of [
-    [{ nonce: "short", revision }, "invalid_nonce"],
-    [{ nonce: "x".repeat(65), revision }, "invalid_nonce"],
-    [{ nonce: "has:colon", revision }, "invalid_nonce"],
+    [{ nonce: "", revision }, "invalid_nonce"],
+    [{ nonce: "   ", revision }, "invalid_nonce"],
+    [{ nonce: "x".repeat(129), revision }, "invalid_nonce"],
+    [{ nonce: "has\nnewline", revision }, "invalid_nonce"],
     [{ revision }, "invalid_nonce"],
     [{ nonce: "no-revision" }, "invalid_revision"],
     [{ nonce: "comments-letter", revision: "c1" }, "invalid_revision"],
@@ -1151,10 +1153,8 @@ for (const operation of ["read_page", "list_page_comments"]) {
     assert.equal(f.updates(), 0);
     assert.match(before.revision, /^r\d+$/);
     if (operation === "read_page") {
-      assert.deepEqual(
-        before.blocks.map((block) => block.node_id),
-        [f.block],
-      );
+      assert.equal(before.blocks.length, 1);
+      assert.equal(before.blocks[0].node_id, undefined);
       assert.doesNotMatch(JSON.stringify(before), /Other block|Original comment/);
     } else {
       assert.deepEqual(
@@ -1324,7 +1324,10 @@ test("Page image insertion validates storage once and journals actual block iden
         op: "insert_image",
         asset_id: assetId,
         alt: "A cat",
-        after_node_id: before.blocks.at(-1).node_id,
+        after_node_id: blockAddress(
+          f.page.handle.doc(),
+          orderedBlockIds(f.page.handle.doc()).at(-1),
+        ),
       },
     ],
   };
@@ -1488,8 +1491,12 @@ test("Page dataframe insertion checks storage once and replays without it", asyn
     operations: [
       {
         op: "insert_node",
-        node: { type: "dataframe", attrs: { asset_id: assetId, title: "Usage" } },
-        after_node_id: before.blocks.at(-1).node_id,
+        type: "dataframe",
+        attrs: { asset_id: assetId, title: "Usage" },
+        after_node_id: blockAddress(
+          f.page.handle.doc(),
+          orderedBlockIds(f.page.handle.doc()).at(-1),
+        ),
       },
     ],
   };
@@ -1571,7 +1578,7 @@ test("Page dataframe preflight refuses missing, image, malformed and mismatched 
       nonce: `dataframe-${name.replaceAll(" ", "-")}`,
       operations: [
         { op: "set_title", title: "Must not apply" },
-        { op: "insert_node", node: { type: "dataframe", attrs } },
+        { op: "insert_node", type: "dataframe", attrs },
       ],
     };
     const response = await f.request("edit_page", args);

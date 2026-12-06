@@ -1,3 +1,4 @@
+// @ts-check
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -44,7 +45,7 @@ await writeFile(
     ...(configuredFrameUrl ? [`PAGES_OUTPUT_FRAME_URL=${configuredFrameUrl}`] : []),
     ...(process.env.PAGES_E2E_ONLY === "true" ? ["PAGES_E2E_ONLY=true"] : []),
     `PAGES_CATALOG_INDEX=${process.env.PAGES_CATALOG_INDEX ?? "1"}`,
-    // Body-text search (worker/search-gate.mjs) is on unless
+    // Body-text search (worker/search-gate.ts) is on unless
     // PAGES_SEARCH_INDEX says otherwise: `false` turns it off.
     ...(process.env.PAGES_SEARCH_INDEX
       ? [`PAGES_SEARCH_INDEX=${process.env.PAGES_SEARCH_INDEX}`]
@@ -57,6 +58,7 @@ await writeFile(
     "NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE=pages-next-local",
     ...[
       "PAGES_AUTHSU_URL",
+      "PAGES_AUTHSU_CLIENT_SECRET",
       "PAGES_AUTHSU_RESOURCE",
       "PAGES_AUTHSU_PRINCIPAL_NAMESPACE",
       "PAGES_SIGNED_OUT_HOME",
@@ -76,7 +78,8 @@ const child = spawn(
   ["dev", "dist", "--host", "127.0.0.1", "--port", String(port), "--no-watch", "--logs"],
   { cwd: app, stdio: "inherit" },
 );
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM"]))
+  process.on(signal, () => child.kill(signal));
 child.on("exit", async (code) => {
   await localOutputFrame?.close();
   process.exit(code ?? 1);

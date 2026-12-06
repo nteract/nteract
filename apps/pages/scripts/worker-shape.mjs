@@ -1,10 +1,11 @@
+// @ts-check
 // The part of the Wrangler configuration that the Worker's code decides. The
 // celld build (build.mjs) and the Cloudflare package (cloudflare-stage.mjs)
 // both spread it, so a new Durable Object class, migration or cron reaches
 // both. What differs per runtime or deployment stays with each caller: the
 // Worker's name, the entry path, and which D1 databases, R2 bucket and
 // variables the bindings point at.
-import { CRONS } from "../shared/schedule.mjs";
+import { CRONS } from "../shared/schedule.ts";
 
 export function workerShape() {
   return {
@@ -20,7 +21,7 @@ export function workerShape() {
       bindings: [
         { name: "PAGES", class_name: "Page" },
         { name: "CATALOGS", class_name: "Catalog" },
-        // Declared and bound; nothing calls it (worker/page-records.mjs).
+        // Declared and bound; nothing calls it (worker/page-records.ts).
         { name: "PAGE_RECORDS", class_name: "PageRecords" },
         // Projects keep the Space class: the class name is the storage identity for
         // Projects, and celld 0.6.3 refuses renamed_classes migrations.

@@ -10,7 +10,7 @@ import {
   parseListArguments,
   reportContentActivity,
   sealPosition,
-} from "./catalog-index.mjs";
+} from "./catalog-index.ts";
 import { at, catalogFixture, id, member, viewerAcl } from "./catalog-fixture.mjs";
 
 const DIRTY = "host/index/dirty";
@@ -287,7 +287,7 @@ function breakable(db) {
   return broken;
 }
 
-/** Walk as the viewer's listing machine does (viewer/listing-machine.mjs): a
+/** Walk as the viewer's listing machine does (viewer/listing-machine.ts): a
  * next page that fails with `invalid_cursor` restarts the listing from its
  * first page, whose rows replace the ones shown. */
 async function viewerWalk(f, args, between, onCursor = () => {}) {

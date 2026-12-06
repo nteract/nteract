@@ -1,3 +1,4 @@
+import { viewComponents } from "../shared/widget-imports.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -5,8 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import worker from "../worker/index.mjs";
-import { CHECK_VIEW_PATH } from "../agent-check-view.mjs";
+import worker from "../worker/index.ts";
+import { CHECK_VIEW_PATH } from "../agent-check-view.ts";
 
 const execFileAsync = promisify(execFile);
 const origin = "https://pages.example";
@@ -86,7 +87,14 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
     path.join(dir, "entry.js"),
     `import { readTitle } from "my-helper";
      import * as Plot from "@observablehq/plot";
+     import { Compass, LucideProvider } from "lucide-react";
+     import { TabsTrigger } from "@/components/ui/tabs";
+     import { Button } from "@/components/ui/button";
+     import { SankeyDiagram } from "semiotic/network";
+     import { BoxPlot } from "semiotic/ordinal";
      export async function render({ model, el, signal, host }) {
+       if (Compass({}) !== null || TabsTrigger({ children: "tab" }) !== "tab" || Button({ children: "button" }) !== "button") throw Error("Unexpected control stub");
+       if (LucideProvider({ children: "icon" }) !== "icon" || Button() !== null) throw Error("Unexpected component children");
        const title = await readTitle();
        const rows = await model.get("rows").csv({ typed: true });
        if (rows.length !== 2 || rows[0].count !== 10 || rows[0].active !== true)
@@ -104,6 +112,8 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
        const img = ctx.createImageData(2, 1);
        ctx.putImageData(img, 0, 0);
        Plot.plot({ marks: [] });
+       const { LineChart } = await import("semiotic/xy");
+       if (!SankeyDiagram || !BoxPlot || !LineChart) throw new Error("Missing chart export");
        el.replaceChildren(root);
        let themes = [host.getContext().theme];
        const unsub = host.onContextChange((next) => themes.push(next.theme));
@@ -272,4 +282,173 @@ test("check-view.mjs warns on leaked rAF/listeners and supports --anywidget mode
   ]);
   assert.equal(rWidget.code, 0, rWidget.stderr + rWidget.stdout);
   assert.equal(JSON.parse(rWidget.stdout).ok, true);
+});
+
+test("check-view.mjs offline stubs cover Plot and d3 named exports and DOM-backed d3 select/dropdowns", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-stubs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  const res = await worker.fetch(new Request(origin + CHECK_VIEW_PATH), env);
+  writeFileSync(checker, await res.text());
+
+  const plotEntry = path.join(dir, "plot-exports.js");
+  writeFileSync(
+    plotEntry,
+    `import {
+       plot, lineY, lineX, dotY, dotX, stackX, stackY, normalizeY,
+       dodgeY, dodgeX, linearRegressionY, tickX, tickY, link, arrow, auto
+     } from "@observablehq/plot";
+     export function render({ el }) {
+       const fig = plot({
+         marks: [
+           lineY([], {}), lineX([], {}), dotY([], {}), dotX([], {}),
+           stackX({}), stackY({}), normalizeY({}), dodgeY({}), dodgeX({}),
+           linearRegressionY([], {}), tickX([], {}), tickY([], {}),
+           link([], {}), arrow([], {}), auto([], {}),
+         ],
+       });
+       el.append(fig);
+     }`,
+  );
+  const rPlot = await runChecker(checker, [plotEntry, "--json"]);
+  assert.equal(rPlot.code, 0, rPlot.stderr + rPlot.stdout);
+  const plotReport = JSON.parse(rPlot.stdout);
+  assert.equal(plotReport.ok, true, JSON.stringify(plotReport));
+  assert.deepEqual(plotReport.warnings, []);
+
+  const d3Entry = path.join(dir, "d3-dropdown.js");
+  writeFileSync(
+    d3Entry,
+    `import * as d3 from "d3";
+     import {
+       create, stack, stackOrderNone, stackOffsetNone, scaleSequential,
+       scaleDiverging, range, ticks, ascending, descending, bisector,
+       flatGroup, transition, color, rgb
+     } from "d3";
+     export function render({ el }) {
+       const presets = {
+         q1: [{ k: "a", v: 10 }, { k: "b", v: 20 }],
+         q2: [{ k: "a", v: 30 }, { k: "b", v: 40 }],
+       };
+       const select = d3.select(el).append("select");
+       select.selectAll("option")
+         .data(Object.keys(presets))
+         .join("option")
+         .attr("value", (d) => d)
+         .text((d) => d.toUpperCase());
+
+       const chosen = select.property("value");
+       const series = presets[chosen];
+       if (!Array.isArray(series) || chosen !== "q1") {
+         throw new Error("Expected first option value 'q1', got " + String(chosen));
+       }
+       // Switching select.value updates selectedIndex / option.selected, and unmatched clears to "".
+       select.property("value", "q2");
+       if (select.property("value") !== "q2" || select.node().selectedIndex !== 1) {
+         throw new Error("Expected select value 'q2' at index 1");
+       }
+       select.property("value", "nonexistent");
+       if (select.property("value") !== "" || select.node().selectedIndex !== -1) {
+         throw new Error("Expected unmatched select value to yield '' and index -1");
+       }
+       select.property("value", "q1");
+
+       // Window listener added via d3.select(window).on() and cleared with null leaves no leak warning.
+       const onResize = () => {};
+       d3.select(window).on("resize.test", onResize);
+       d3.select(window).on("resize.test", null);
+
+       // Selection edge cases: exit() without data(), select(child) datum inheritance, color().copy(), nested groups(), range(0, 5, undefined).
+       d3.select(el).exit().remove();
+       const holder = d3.select(el).append("div").datum({ x: 42 });
+       holder.append("span");
+       if (holder.select("span").datum()?.x !== 42) throw new Error("select(child) lost datum");
+       if (color("#336699").copy({ opacity: 0.5 }).opacity !== 0.5) throw new Error("color.copy failed");
+       const nested = d3.groups(series, (d) => d.k, (d) => d.v);
+       if (!Array.isArray(nested[0][1])) throw new Error("d3.groups must nest arrays");
+       if (range(0, 5, undefined).length !== 5) throw new Error("range with undefined step failed");
+
+       const svg = create("svg").attr("width", 400).attr("height", 200);
+       const stacked = stack().keys(["v"]).order(stackOrderNone).offset(stackOffsetNone)(series);
+       if (stacked.length !== 1 || stacked[0].length !== 2) throw new Error("stack failed");
+       if (range(3).length !== 3 || ticks(0, 10, 5).length < 2) throw new Error("range/ticks failed");
+       if (ascending(1, 2) >= 0 || descending(1, 2) <= 0) throw new Error("comparators failed");
+       if (bisector((d) => d.v).left(series, 15) !== 1) throw new Error("bisector failed");
+       if (flatGroup(series, (d) => d.k).length !== 2) throw new Error("flatGroup failed");
+       scaleSequential(); scaleDiverging(); transition(); color("#fff"); rgb(0, 0, 0);
+       el.append(svg.node());
+     }`,
+  );
+  const rD3 = await runChecker(checker, [d3Entry, "--json"]);
+  assert.equal(rD3.code, 0, rD3.stderr + rD3.stdout);
+  const d3Report = JSON.parse(rD3.stdout);
+  assert.equal(d3Report.ok, true, JSON.stringify(d3Report));
+  assert.deepEqual(d3Report.warnings, []);
+
+  // Plotly: newPlot/react mount a child into el, relayout handles theme updates, and purge cleans up.
+  const plotlyEntry = path.join(dir, "plotly-view.mjs");
+  writeFileSync(
+    plotlyEntry,
+    `import Plotly from "plotly.js";
+     export async function render({ el, signal, host }) {
+       await Plotly.newPlot(el, [{ type: "bar", x: ["a", "b"], y: [1, 2] }], { title: "Demo" });
+       if (!el.querySelector(".js-plotly-plot")) throw new Error("Expected Plotly.newPlot to mount into el");
+       const off = host.onContextChange(({ theme }) => {
+         Plotly.relayout(el, { paper_bgcolor: theme === "dark" ? "#111" : "#fff" });
+       });
+       signal.addEventListener("abort", () => {
+         off();
+         Plotly.purge(el);
+       });
+     }`,
+  );
+  const rPlotly = await runChecker(checker, [plotlyEntry, "--json"]);
+  assert.equal(rPlotly.code, 0, rPlotly.stderr + rPlotly.stdout);
+  const plotlyReport = JSON.parse(rPlotly.stdout);
+  assert.equal(plotlyReport.ok, true, JSON.stringify(plotlyReport));
+  assert.equal(plotlyReport.themeSwitched, true);
+  assert.deepEqual(plotlyReport.warnings, []);
+});
+
+test("the offline checker exposes the pinned optional libraries' ESM exports", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-exports-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const entry = path.join(dir, "entry.mjs");
+  for (const id of [
+    "katex",
+    "pele",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
+    "lucide-react",
+    "topojson-client",
+    "maplibre-gl",
+    "wavesurfer.js",
+    "wavesurfer.js/dist/plugins/regions.esm.js",
+    ...Object.keys(viewComponents),
+  ]) {
+    const module = await import(id);
+    const names = (
+      id === "maplibre-gl" ? ["default", ...Object.keys(module.default)] : Object.keys(module)
+    )
+      .filter(
+        (name) =>
+          !(
+            ["lucide-react", "topojson-client"].includes(id) &&
+            ["default", "module.exports"].includes(name)
+          ),
+      )
+      .sort();
+    writeFileSync(
+      entry,
+      `import * as lib from "${id}";
+      export function render() {
+        if (JSON.stringify(Object.keys(lib).sort()) !== ${JSON.stringify(JSON.stringify(names))}) throw Error("Export mismatch for ${id}");
+      }`,
+    );
+    const result = await runChecker(checker, [entry, "--json"]);
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+  }
 });

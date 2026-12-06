@@ -171,12 +171,7 @@ export async function buildRendererPlugin(
     "src/build/renderer-plugin-builder.ts",
     "src/build/artifact-inputs.ts",
     ...(pluginName === "sift"
-      ? [
-          "crates/sift-wasm/pkg/sift_wasm_bg.wasm",
-          "packages/sift/src",
-          "packages/odometer/src",
-          "src",
-        ]
+      ? ["crates/sift-wasm/pkg/sift_wasm_bg.wasm", "packages/sift/src", "src"]
       : []),
   ]);
   const result = await build({

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { decodeFrame } from "../sync/wire.mjs";
+import { decodeFrame } from "../sync/wire.ts";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import {
@@ -16,7 +16,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 
@@ -126,7 +126,7 @@ const setSource = (pageId, source_id, asset_id, source_revision = null) =>
   editOk(pageId, [{ op: "set_source", source_id, name: source_id, asset_id, source_revision }]);
 const spec = (name = "sales") => ({
   data: { name },
-  mark: "bar",
+  mark: { type: "bar", tooltip: true },
   encoding: {
     x: { field: "region", type: "nominal" },
     y: { field: "total", type: "quantitative" },
@@ -151,7 +151,7 @@ async function setViewOk(...args) {
   return result.body;
 }
 const placeView = (pageId, view_id) =>
-  editOk(pageId, [{ op: "insert_node", node: { type: "view", attrs: { view_id } } }]);
+  editOk(pageId, [{ op: "insert_node", type: "view", attrs: { view_id } }]);
 
 const embeds = (page) => page.locator("wg-content section.wordgard-view-embed");
 const embed = (page, viewId) =>
@@ -385,14 +385,12 @@ try {
     const before = (await tool(owner, "read_page", { page_id: id })).body;
     const tab = await signIn("dev@localhost");
     await tab.goto(`${origin}/p/${id}`);
-    await expect
-      .poll(() => tab.locator(".document-title").evaluate((el) => el.value ?? el.textContent))
-      .toBe("Usage report");
+    const title = tab.getByRole("textbox", { name: "Page title", exact: true });
+    await expect(title).toHaveValue("Usage report", { timeout: 30000 });
     const line = tab.getByRole("group", { name: "Sources", exact: true });
     await expect(line).toHaveCount(0);
-    const margin = await tab
-      .locator(".document-title")
-      .evaluate((el) => getComputedStyle(el).marginBottom);
+    // Without a sources line, the live title keeps its normal 1.5rem margin.
+    await expect(title).toHaveCSS("margin-bottom", "24px");
     await tab.screenshot({ path: `${output}/sources-zero.png` });
     await editOk(id, [
       {
@@ -406,6 +404,7 @@ try {
     // Existing discovery retries an absent sources document while the title
     // subscribes; no table/chart is needed to trigger the lookup.
     await expect(line).toContainText("Usage", { timeout: 75000 });
+    await expect(title).toHaveCSS("margin-bottom", "4px");
     await expect(line).toContainText("added just now");
     await expect(line.locator("svg")).toHaveCount(1);
     const firstTime = await line.locator("time").getAttribute("datetime");
@@ -518,14 +517,9 @@ try {
     await tab.context().setOffline(false);
     const empty = await createPage("No sources", "A plain document.");
     await tab.goto(`${origin}/p/${empty}`);
-    await expect
-      .poll(() => tab.locator(".document-title").evaluate((el) => el.value ?? el.textContent))
-      .toBe("No sources");
+    await expect(title).toHaveValue("No sources", { timeout: 30000 });
     await expect(line).toHaveCount(0);
-    assert.equal(
-      await tab.locator(".document-title").evaluate((el) => getComputedStyle(el).marginBottom),
-      margin,
-    );
+    await expect(title).toHaveCSS("margin-bottom", "24px");
     await tab.context().close();
     complete(
       "sources line: zero/first/refresh/three/many, narrow layout, offline retention, unchanged content and Page navigation",
@@ -557,11 +551,13 @@ try {
   {
     await chartOf(embed(reader, "follows")).locator(".pages-chart-title").click();
     await expect(reader.getByRole("toolbar", { name: "Chart actions" })).toBeHidden();
+    await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
     await embed(reader, "follows")
       .getByRole("button", { name: "Comment on chart", exact: true })
       .click();
     const composer = reader.locator("#comment-popover");
     await expect(composer).toBeVisible();
+    await expect(composer.getByRole("textbox")).toBeFocused();
     await expect(composer).toHaveAttribute("data-placement", "below");
     await expect
       .poll(async () => {
@@ -623,6 +619,7 @@ try {
       "follows",
     );
     await expect(countedComment()).toHaveText("1");
+    await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
     await countedComment().click();
     await expect(reader.locator(".comments[open]")).toContainText(
       "Could we emphasize the measured points?",
@@ -752,19 +749,54 @@ try {
   await expectDrawn(embed(reader, "pinned"), ["east", "west", "north"]);
   complete("a new source revision redraws a following view; a pinned one stays");
 
-  // (g) Maximize opens the chart snapshot in the expanded image viewer, and Escape closes it.
-  await embed(reader, "follows").hover();
-  await chartOf(embed(reader, "follows")).locator(".wordgard-diagram-maximize").click();
-  const dialog = reader.locator("dialog.diagram-viewer");
+  const following = embed(reader, "follows");
+  const maximize = chartOf(following).getByRole("button", { name: "Maximize chart" });
+  await maximize.click();
+  const dialog = following.getByRole("dialog", { name: "Chart follows" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("img")).toBeVisible();
-  assert.ok(
-    await dialog.locator("img").evaluate((img) => img.naturalWidth > 0 && img.naturalHeight > 0),
-    "Maximize renders a non-empty raster snapshot",
-  );
+  await dialog.getByRole("button", { name: "Close expanded view" }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toHaveCount(1);
+  await reader.keyboard.press("Shift+Tab");
+  await expect
+    .poll(() => dialog.evaluate((el) => el.contains(el.ownerDocument.activeElement)))
+    .toBe(true);
+  const width = () =>
+    chartOf(following)
+      .locator("iframe")
+      .evaluate((el) => el.getBoundingClientRect().width);
+  const fitted = await width();
+  await chartOf(following).getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(width).toBeGreaterThan(fitted);
+  await chartOf(following).getByRole("button", { name: "Fit", exact: true }).click();
+  await expect.poll(width).toBeCloseTo(fitted, 0);
+  await marks(following).first().hover();
+  await expect(chartFrame(following).locator("#vg-tooltip-element")).toBeVisible();
   await reader.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  complete("Maximize opens and closes");
+  await expect(maximize).toBeVisible();
+  complete("expanded Vega-Lite chart shows live tooltips and closes with Escape");
+  // Give this reader a chart well outside the lazy-loading margin. A copied
+  // focus URL should draw it before the reader scrolls.
+  const linkedChart = await reader.context().newPage();
+  try {
+    await linkedChart.addInitScript(() => {
+      const style = document.createElement("style");
+      style.textContent = '.wordgard-view-embed[data-view-id="follows"] { margin-top: 20000px; }';
+      document.addEventListener("DOMContentLoaded", () => document.head.append(style), {
+        once: true,
+      });
+    });
+    await linkedChart.goto(`${origin}/p/${pageA}?view=follows`);
+    const expanded = linkedChart.locator('[data-view-id="follows"] :popover-open');
+    await expect(expanded).toBeVisible({ timeout: 30000 });
+    await expanded.getByRole("button", { name: "Close expanded view" }).click();
+    await expect.poll(() => new URL(linkedChart.url()).searchParams.has("view")).toBe(false);
+  } finally {
+    await linkedChart.close();
+  }
+  complete("a direct link expands a chart below the viewport");
 
   // (e) A pinned revision the source's history no longer holds draws its
   // data empty, with a sentence naming the source.

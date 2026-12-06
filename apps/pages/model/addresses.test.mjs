@@ -4,19 +4,20 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { positionForInsertion } from "./order.mjs";
-import { textPath } from "./richtext.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { nodeIds } from "./node-ids.mjs";
-import { imageIds } from "./image-ids.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { positionForInsertion } from "./order.ts";
+import { textPath } from "./richtext.ts";
+import { projectReadContent } from "./read-content.ts";
+import { nodeIds } from "./node-ids.ts";
+import { imageIds } from "./image-ids.ts";
+import { guardCommentIntent } from "./comment-guard.ts";
 import {
   ADDRESS_PATTERN,
   MAX_ADDRESS,
   addressIndex,
   blockAddress,
   resolveAddress,
-} from "./addresses.mjs";
+} from "./addresses.ts";
 
 const pageId = "66666666-6666-4666-8666-666666666666";
 const S = (value) => new A.ImmutableString(value);
@@ -460,14 +461,14 @@ test("every operation refuses an id of the wrong kind, naming what takes it", ()
   // neither.
   for (const operation of [
     { op: "insert_markdown", markdown: "x", after_node_id: image },
-    { op: "insert_node", node: dataframe, after_node_id: image },
+    { op: "insert_node", ...dataframe, after_node_id: image },
     { op: "insert_image", asset_id: ASSET, alt: "", after_node_id: image },
   ])
     refusedKind(
       doc,
       operation,
       new RegExp(
-        `^This id names an image; set_image changes it; to insert after it, name the node that holds it\\. ${operation.op} takes a block's id.*, or a node's id from the outline as after_node_id\\.$`,
+        `^This id names an image; set_image changes it; to insert after it, name the node that holds it\\. ${operation.op} takes a block's id.*, or a node's id from the outline${operation.op === "insert_markdown" ? ", or a table row's id from a table's rows field, or a list item's id from a list's items field" : ""} as after_node_id\\.$`,
       ),
     );
   refusedKind(
@@ -516,7 +517,7 @@ test("old address fields are refused like any field an operation doesn't take", 
     { op: "insert_markdown", markdown: "x", after_block_id: keys[0] },
     { op: "set_image", node_id: imageIds(doc, keys[0])[0].id, image_id: "1@ab", alt: "x" },
     { op: "insert_image", asset_id: ASSET, alt: "", after_block_id: null },
-    { op: "insert_node", node: dataframe, after_block_id: null },
+    { op: "insert_node", ...dataframe, after_block_id: null },
   ])
     assert.throws(
       () => edit(doc, [operation]),
@@ -599,7 +600,7 @@ test("inserts return the new ids, and the next request uses them with no read", 
       after_node_id: blockAddress(doc, keys[0]),
     },
     { op: "insert_image", asset_id: ASSET, alt: "Picture", after_node_id: null },
-    { op: "insert_node", node: dataframe },
+    { op: "insert_node", ...dataframe },
   ]);
   const [markdown, picture, table] = result.edits;
   // A block's id makes a new block, named by node_id. Null and an omitted
@@ -649,9 +650,9 @@ test("inserts return the new ids, and the next request uses them with no read", 
   assert.equal(next.edits.length, 5);
   assert.equal(next.edits[2].removed_block, true);
   assert.deepEqual(orderedBlockIds(second), keys);
-  const blocks = projectReadContent(second, {}).blocks;
+  const blocks = projectReadContent(second, { node_ids: [picture.block] }).blocks;
   assert.match(
-    blocks.find((entry) => entry.node_id === picture.block)?.markdown,
+    blocks[0]?.markdown,
     /^## New\n\nChanged text\n\n!\[Retitled\]\([^)]*\)\n\nAfter the image\n\nIntro /,
   );
   assert.deepEqual(nodesOf(second, keys[2]), nodesOf(doc, keys[2]));
@@ -695,4 +696,23 @@ test("no caller id reaches getCursorPosition through an edit batch", () => {
       false,
     );
   }
+});
+
+test("wrong_address_kind points block-id callers to outline.entries[].node_id and comments accept outline node_id", () => {
+  const { doc, keys } = page();
+  const block = blockAddress(doc, keys[0]);
+  const [paragraph] = nodesOf(doc, keys[0]);
+  assert.throws(
+    () => edit(doc, [{ op: "delete_node", node_id: block }]),
+    (error) =>
+      error.code === "wrong_address_kind" &&
+      /outline\.entries\[\]\.node_id instead of blocks\[\]\.node_id/.test(error.message),
+  );
+  // A non-passage comment given a top-level outline node_id resolves to its parent block.
+  const guarded = guardCommentIntent(doc, "manage_page_comment", {
+    action: "add",
+    node_id: paragraph,
+    body: "Note on this paragraph",
+  });
+  assert.equal(guarded.block_id, keys[0]);
 });

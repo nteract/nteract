@@ -12,8 +12,8 @@ import {
   libraryDecision,
   libraryManifestOutcome,
   libraryMap$,
-} from "./library-catalog.mjs";
-import { UNBUILT_LIBRARY_CATALOG } from "../shared/library-catalog.mjs";
+} from "./library-catalog.ts";
+import { UNBUILT_LIBRARY_CATALOG } from "../shared/library-catalog.ts";
 
 const origin = "https://pages.example";
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");

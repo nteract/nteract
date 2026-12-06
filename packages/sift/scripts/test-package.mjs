@@ -68,10 +68,6 @@ try {
   run("tar", ["-xzf", join(scratch, tarball), "--strip-components=1", "-C", packed]);
   const manifest = JSON.parse(await readFile(join(packed, "package.json"), "utf8"));
   const dependencies = { ...manifest.dependencies, ...manifest.peerDependencies };
-  assert(
-    !dependencies["@nteract/odometer"],
-    "Bundled private odometer must not be installed by consumers",
-  );
   assert(!Object.values(dependencies).some((value) => /^(workspace|link|file):/.test(value)));
   assert(
     !(await readdir(packed)).includes("src"),

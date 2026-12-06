@@ -5,32 +5,37 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { world } from "./projects-fixture.mjs";
-import worker from "./index.mjs";
+import { blockAddress } from "../model/addresses.ts";
+import { newCommentsDoc } from "../model/comments-test-support.mjs";
+import worker from "./index.ts";
 import { ServerSessionGrantRejected } from "@nteract/session";
 import { startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import {
   authsuClientDocument,
+  authsuConfigFailure,
   authsuIdentity,
   authsuSignIn,
+  AuthsuConfigError,
   AUTHSU_CLIENT_PATH,
-} from "./authsu-config.mjs";
+} from "./authsu-config.ts";
 import {
   authsuClientDocumentResponse,
   authsuSessionProvider,
   handleAuthsuSignIn,
-} from "./authsu-signin.mjs";
-import { browserSessionProvider, handleProviderDocument } from "./custom-providers.mjs";
-import { handleOAuth } from "./oauth.mjs";
-import { authenticate } from "./auth.mjs";
-import { AUTHSU_ORGANIZATION_NAME, authsuDirectory } from "./authsu-directory.mjs";
+} from "./authsu-signin.ts";
+import { browserSessionProvider, handleProviderDocument } from "./custom-providers.ts";
+import { handleOAuth } from "./oauth.ts";
+import { authenticate } from "./auth.ts";
+import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
+import { AUTHSU_ORGANIZATION_NAME, authsuDirectory } from "./authsu-directory.ts";
 import {
   organizationDirectory,
   organizationLeases,
   organizationProof,
   resetMembershipCache,
-} from "./organization-memberships.mjs";
-import { issueAuthorizationCode, exchangeAuthorizationCode } from "./oauth-store.mjs";
+} from "./organization-memberships.ts";
+import { issueAuthorizationCode, exchangeAuthorizationCode } from "./oauth-store.ts";
 import { secretHash } from "@nteract/session";
 
 const LEGACY_BINDING = "__Host-pages_authsu_login";
@@ -161,6 +166,7 @@ test("the authorize request asks for what authsu's contract takes", async (t) =>
   assert.equal(p.get("redirect_uri"), `${f.origin}/oidc`);
   assert.equal(p.get("scope"), "openid email profile offline_access");
   assert.equal(p.get("resource"), f.origin);
+  assert.equal(p.getAll("resource").length, 1);
   assert.equal(p.get("code_challenge_method"), "S256");
   assert.match(p.get("state"), /^[A-Za-z0-9_-]{43}$/);
   assert.match(p.get("nonce"), /^[A-Za-z0-9_-]{43}$/);
@@ -404,7 +410,7 @@ test("a callback that isn't one authsu sends is refused before the row is touche
     [`?code=${code}&state=${state}&state=${state}`, "callback_malformed"],
     [`?code=${code}&code=${code}&state=${state}`, "callback_malformed"],
     [`?code=${"c".repeat(2049)}&state=${state}`, "callback_malformed"],
-    [`?error=access_denied&state=${state}`, "provider_error"],
+    [`?error=server_error&state=${state}`, "provider_error"],
     [`?code=${code}&state=${state}&iss=https%3A%2F%2Fevil.example`, "issuer_mismatch"],
   ]) {
     f.lines.length = 0;
@@ -608,6 +614,8 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   f.authsu.claims((claims) => ({ ...claims, picture }));
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
+  const principal = principalFor(person);
+  assert.equal((await authsuProfilePictures(f.env, [principal])).get(principal), picture);
   const cookie = setCookie(done, SERVER_SESSION_COOKIE);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
@@ -617,12 +625,18 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   assert.equal(body.identity.displayName, "Ada");
   assert.equal(body.accountMenu.picture, picture);
   assert.equal(body.identity.picture, undefined);
+  assert.equal((await authsuProfilePictures(f.env, [principal])).get(principal), picture);
   assert.equal(f.authsu.exchanges().filter((e) => e.grant_type === "refresh_token").length, 1);
   // The renewed session still names the person, not their principal.
   const renewed = await sessionOf(f, {
     headers: { getSetCookie: () => status.headers.getSetCookie() },
   });
   assert.equal(renewed.displayName, "Ada");
+  f.authsu.claims((claims) => claims);
+  const nextLogin = await begin(f);
+  const nextDone = await callback(f, await throughAuthsu(nextLogin.authorize), nextLogin.cookie);
+  assert.equal(nextDone.status, 303);
+  assert.equal((await authsuProfilePictures(f.env, [principal])).has(principal), false);
 });
 
 test("a renewal whose ID token names another person ends the session", async (t) => {
@@ -649,10 +663,15 @@ test("a renewal whose ID token names another person ends the session", async (t)
     );
   const bundle = refreshBundle(f);
   // The same person: the grant carries the rotated token.
-  f.authsu.respond(answer(token({ sub: person.id, name: "Ada" })));
+  const picture = f.authsu.origin + "/api/pictures/renewed";
+  f.authsu.respond(answer(token({ sub: person.id, name: "Ada", picture })));
   const grant = await provider.refresh(bundle);
   assert.equal(grant.bundle.refreshToken, "susu_rt_next");
   assert.equal(grant.identity.principal, `user:authsu:${encodeURIComponent(person.id)}`);
+  assert.equal(
+    (await authsuProfilePictures(f.env, [grant.identity.principal])).get(grant.identity.principal),
+    picture,
+  );
   // A refresh may repeat the stored nonce or omit it. A nonce without a match is refused.
   const nonce = "n".repeat(43);
   for (const [held, returned, accepts] of [
@@ -671,7 +690,14 @@ test("a renewal whose ID token names another person ends the session", async (t)
   await assert.rejects(provider.refresh(bundle), ServerSessionGrantRejected);
   // A refresh with no ID token names the person the session already holds.
   f.authsu.respond(answer(undefined));
-  assert.equal((await provider.refresh(bundle)).identity.principal, grant.identity.principal);
+  assert.equal(
+    (await provider.refresh({ ...bundle, profile: { picture } })).identity.principal,
+    grant.identity.principal,
+  );
+  assert.equal(
+    (await authsuProfilePictures(f.env, [grant.identity.principal])).has(grant.identity.principal),
+    false,
+  );
 });
 
 test("authsu sign-in is off unless the deployment names authsu", async (t) => {
@@ -692,7 +718,7 @@ test("a deployment's authsu address must be a bare https origin", async (t) => {
   ])
     assert.throws(
       () => authsuSignIn({ ...f.env, PAGES_AUTHSU_URL: bad }, f.request("/")),
-      /misconfigured/,
+      AuthsuConfigError,
       bad,
     );
   // Plain http is for the loopback test issuer only.
@@ -706,7 +732,7 @@ test("a deployment's authsu address must be a bare https origin", async (t) => {
         },
         f.request("/"),
       ),
-    /misconfigured/,
+    AuthsuConfigError,
   );
   assert.equal(
     authsuSignIn(
@@ -719,6 +745,42 @@ test("a deployment's authsu address must be a bare https origin", async (t) => {
     ).clientId,
     "https://pages.example.test/oauth/client.json",
   );
+});
+
+test("an unusable authsu setting fails every request with a log naming the setting", async (t) => {
+  const f = await fixture(t);
+  const logged = [];
+  t.mock.method(console, "error", (...args) => logged.push(args));
+  const pages = { ...f.env, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example.test" };
+  const elsewhere = { PAGES_AUTHSU_RESOURCE: "https://elsewhere.example" };
+  for (const fine of [
+    pages,
+    { ...pages, PAGES_AUTHSU_RESOURCE: "https://pages.example.test" },
+    { PAGES_AUTHSU_URL: undefined, ...elsewhere },
+    // Without a configured origin there is nothing to compare at the entry.
+    { ...f.env, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: undefined, ...elsewhere },
+    // Errors that are not an authsu setting are left to the request.
+    { ...pages, PAGES_KILO_APP_URL: "https://kilo.example" },
+    { ...pages, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "not a url", ...elsewhere },
+  ])
+    assert.equal(authsuConfigFailure(fine), null);
+  assert.equal(logged.length, 0);
+  for (const [env, setting] of [
+    [{ ...pages, ...elsewhere }, "PAGES_AUTHSU_RESOURCE"],
+    [{ ...pages, PAGES_AUTHSU_URL: "https://auth.example/path" }, "PAGES_AUTHSU_URL"],
+  ]) {
+    const response = authsuConfigFailure(env);
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), {
+      error: "Pages is misconfigured",
+      code: "server_misconfigured",
+    });
+    const [, line] = logged.at(-1);
+    assert.equal(line.event, "config.authsu_invalid");
+    assert.match(line.reason, new RegExp(setting));
+    assert.ok(!line.reason.includes("elsewhere.example") && !line.reason.includes("/path"));
+  }
+  assert.equal(logged.length, 2);
 });
 
 test("an authsu deployment uses one provider for browser sign-in and account capabilities", () => {
@@ -739,7 +801,6 @@ test("an authsu deployment uses one provider for browser sign-in and account cap
 test("the callback spends its verifier only for the issuer and client that started sign-in", async (t) => {
   for (const change of [
     { PAGES_AUTHSU_URL: "https://other.example.test" },
-    { PAGES_AUTHSU_RESOURCE: "https://different.example.test/" },
     { PAGES_AUTHSU_PRINCIPAL_NAMESPACE: "user:different" },
   ]) {
     const f = await fixture(t);
@@ -923,6 +984,167 @@ async function renew(f, cookie) {
   return status.json();
 }
 
+test("sign-in never asks for an authsu scope, whatever the issuer advertises", async (t) => {
+  const f = await fixture(t, {}, { directoryMembers: [{ id: "m", name: "Dana Cruz", orgId }] });
+  // Discovery offers directory:read, as an issuer that serves the directory does.
+  const discovery = await (
+    await fetch(`${f.authsu.origin}/.well-known/openid-configuration`)
+  ).json();
+  assert.ok(discovery.scopes_supported.includes("directory:read"));
+  const started = await begin(f);
+  const scope = new URL(started.authorize).searchParams.get("scope").split(" ");
+  assert.deepEqual(scope.toSorted(), ["email", "offline_access", "openid", "profile"]);
+  assert.ok(!scope.includes("directory:read"));
+  // The app's own scopes are not requested either: authsu's per-resource
+  // defaults cover what Pages holds, and the session is Pages' authorization.
+  assert.ok(!scope.some((name) => /^(pages|mcp|org|directory):/.test(name)));
+  const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
+  assert.equal(done.status, 303);
+  assert.equal(f.authsu.authorizations().at(-1).scope, "openid email profile offline_access");
+});
+
+test("the code and refresh exchanges name the same resource as the authorize request", async (t) => {
+  const f = await fixture(t);
+  const cookie = await signInWithOrg(f);
+  const authorized = f.authsu.authorizations().at(-1);
+  assert.equal(authorized.resource, f.origin);
+  const [code] = f.authsu.exchanges();
+  assert.equal(code.grant_type, "authorization_code");
+  assert.equal(code.resource, f.origin);
+  assert.ok((await renew(f, cookie)).identity);
+  const refresh = f.authsu.exchanges().at(-1);
+  assert.equal(refresh.grant_type, "refresh_token");
+  assert.equal(refresh.resource, f.origin);
+});
+
+test("a sign-in for another audience is refused by authsu and starts no session", async (t) => {
+  // A deployment whose Pages origin authsu doesn't know as the app resource
+  // gets `invalid_target`. The fake knows the app by the client id's origin, so
+  // authorize it with a resource that isn't that origin.
+  const f = await fixture(t);
+  const started = await begin(f);
+  const url = new URL(started.authorize);
+  for (const resource of [
+    null,
+    "https://other.example",
+    `${f.origin}/`,
+    `${f.origin}/mcp`,
+    f.origin.replace("127.0.0.1", "localhost"),
+  ]) {
+    if (resource === null) url.searchParams.delete("resource");
+    else url.searchParams.set("resource", resource);
+    const refused = await fetch(url, { redirect: "manual" });
+    assert.equal(refused.status, 302);
+    const back = new URL(refused.headers.get("location"));
+    assert.equal(back.searchParams.get("error"), "invalid_target", String(resource));
+    assert.equal(back.searchParams.has("code"), false);
+    // Pages turns that callback into a failed sign-in, not a session.
+    const response = await callback(f, back.href, started.cookie);
+    assert.equal(response.status, 400);
+    assert.equal(await sessionOf(f, response), null);
+    assert.equal(reasons(f.lines).at(-1).reason, "provider_error");
+    // The refusal spent the transaction, so begin another for the next case.
+    Object.assign(started, await begin(f));
+    url.search = new URL(started.authorize).search;
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("authsu's own scopes are invalid at the app resource, as at the real issuer", async (t) => {
+  const f = await fixture(t);
+  const started = await begin(f);
+  const url = new URL(started.authorize);
+  const answer = async (scope) => {
+    url.searchParams.set("scope", scope);
+    const response = await fetch(url, { redirect: "manual" });
+    assert.equal(response.status, 302);
+    return new URL(response.headers.get("location")).searchParams;
+  };
+  for (const scope of [
+    "openid directory:read",
+    "openid email profile offline_access directory:read",
+    "openid org:read",
+    "openid profile openid",
+    "openid  profile",
+    "openid",
+    "",
+  ])
+    assert.equal((await answer(scope)).get("error"), "invalid_scope", JSON.stringify(scope));
+  // The vocabulary the app resource does define is accepted.
+  assert.ok((await answer("openid profile pages:read pages:write")).get("code"));
+  assert.ok((await answer("openid email profile offline_access")).get("code"));
+});
+
+test("the token endpoint refuses a resource that isn't the grant's, and spends nothing", async (t) => {
+  const f = await fixture(t);
+  const started = await begin(f);
+  const address = new URL(await throughAuthsu(started.authorize));
+  const verifier = (
+    await openServerSecret(
+      f.env,
+      f.env.DB.sqlite.prepare("SELECT sealed, state_hash FROM authsu_login_transactions").get()
+        .sealed,
+      `authsu-login:${f.env.DB.sqlite.prepare("SELECT state_hash FROM authsu_login_transactions").get().state_hash}`,
+    )
+  ).verifier;
+  const config = authsuSignIn(f.env, f.request("/"));
+  const post = (params) =>
+    fetch(`${f.authsu.origin}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(params),
+    });
+  const code = {
+    grant_type: "authorization_code",
+    client_id: config.clientId,
+    code: address.searchParams.get("code"),
+    redirect_uri: config.callback,
+    code_verifier: verifier,
+  };
+  const wrong = await post({ ...code, resource: "https://other.example" });
+  assert.equal(wrong.status, 400);
+  assert.equal((await wrong.json()).error, "invalid_target");
+  // The resource is optional at the token endpoint, and a matching one works.
+  // (The refused attempt consumed the code, as a code is single use.)
+  const gone = await post({ ...code, resource: config.resource });
+  assert.equal(gone.status, 400);
+  assert.equal((await gone.json()).error, "invalid_grant");
+
+  // A refresh with the wrong resource leaves the token good.
+  const cookie = await signInWithOrg(f);
+  const bundleRow = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
+  const bundle = await openServerSecret(
+    f.env,
+    bundleRow.sealed,
+    `session:${bundleRow.id}:${bundleRow.context}`,
+  );
+  const refresh = {
+    grant_type: "refresh_token",
+    client_id: config.clientId,
+    refresh_token: bundle.refreshToken,
+  };
+  const refused = await post({ ...refresh, resource: "https://other.example" });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).error, "invalid_target");
+  assert.equal((await post({ ...refresh, resource: config.resource })).status, 200);
+  assert.ok(cookie);
+});
+
+test("an authsu that refuses the audience or scope fails the sign-in as a protocol error", async (t) => {
+  for (const error of ["invalid_target", "invalid_scope"]) {
+    const f = await fixture(t);
+    const started = await begin(f);
+    const address = await throughAuthsu(started.authorize);
+    f.authsu.respond((_req, res) =>
+      res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error })),
+    );
+    const response = await callback(f, address, started.cookie);
+    assert.equal(response.status, 502, error);
+    assert.equal(reasons(f.lines).at(-1).reason, "authsu_protocol_error");
+    assert.equal(await sessionOf(f, response), null);
+  }
+});
+
 test("authsu reports organizations, through its own directory", async (t) => {
   const f = await fixture(t);
   assert.equal(identityProvider(f.env).organizations, true);
@@ -943,7 +1165,7 @@ test("authsu reports organizations, through its own directory", async (t) => {
   // An account authsu named no usable organization for holds none.
   for (const organizationId of [undefined, "", "  ", 7, "x".repeat(200)])
     assert.deepEqual(directory.memberships({ organizationId }).organizations, []);
-  // A sign-in without directory consent offers no picker.
+  // A sign-in without a directory credential offers no picker.
   assert.deepEqual(authsuDirectory(f.env).memberships({}).capabilities, []);
   await assert.rejects(directory.search({}), { name: "DirectoryUnavailable" });
   await assert.rejects(directory.resolve({}), { name: "DirectoryUnavailable" });
@@ -1189,81 +1411,88 @@ test("private home starts sign-in for guests and opens Pages for a returning ses
   assert.equal(returning.headers.get("location"), "/pages");
 });
 
-test("a directory pick grants viewer on one Page to one enrolled account", async (t) => {
-  const first = { id: "0190a0b0-0000-7000-8000-00000000a001", name: "River Park", orgId };
-  const second = { ...first, id: "0190a0b0-0000-7000-8000-00000000a002" };
-  const f = await fixture(
-    t,
-    { PAGES_AUTHSU_PRINCIPAL_NAMESPACE: "user:passkey" },
-    { directoryMembers: [first, second] },
-  );
-  const w = await world(t, { authsu: f.env });
-  f.env.DB = w.env.DB;
-  const owner = await signInWithOrg(f);
-  const call = async (cookie, path, body) => {
+function browserRoutes(f, w) {
+  const call = async (cookie, path, body, headers = {}) => {
     const response = await worker.fetch(
       new Request(new URL(path, f.origin), {
         method: body ? "POST" : "GET",
-        headers: { cookie, origin: f.origin, "content-type": "application/json" },
+        headers: {
+          ...(cookie && { cookie }),
+          origin: f.origin,
+          "content-type": "application/json",
+          ...headers,
+        },
         ...(body && { body: JSON.stringify(body) }),
       }),
       w.env,
     );
     return { status: response.status, data: await response.json() };
   };
-  const tool = (cookie, operation, args) =>
-    call(cookie, "/api/tools", { operation, arguments: args });
-  const create = async (title) => {
-    const r = await tool(owner, "create_page", { title, nonce: w.key() });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    return r.data.page_id;
-  };
-  const page = await create("Walkthrough");
-  const sibling = await create("Private notes");
-  const search = (query) =>
-    call(owner, "/api/organization-members", { organization_id: orgId, query });
-  assert.deepEqual((await search("Unknown")).data, { members: [] });
-  assert.deepEqual(
-    (await search("River")).data.members.map((m) => [m.name, m.account_id]),
-    [
-      [first.name, first.id],
-      [second.name, second.id],
-    ],
-  );
-  const renewed = await renew(f, owner);
-  assert.equal(renewed.identity.principal, `user:passkey:${person.id}`);
-  const path = `/api/access?page=${page}`;
-  const ledger = await call(owner, path);
-  assert.equal(ledger.data.memberSearch, true);
-  const grant = (member_id) =>
-    call(owner, path, {
-      action: "grant_organization_member",
-      organization_id: orgId,
-      member_id,
-      role: "viewer",
-      expected_revision: ledger.data.access.revision,
-      nonce: w.key(),
-    });
-  f.authsu.revoke(first.id);
-  assert.equal((await grant(first.id)).data.code, "member_not_found");
-  const granted = await grant(second.id);
-  assert.equal(granted.status, 200, JSON.stringify(granted.data));
-  assert.deepEqual(
-    granted.data.members.map((m) => [m.principal, m.role]),
-    [[`user:passkey:${second.id}`, "viewer"]],
-  );
+  const tool = (cookie, operation, args, headers) =>
+    call(cookie, "/api/tools", { operation, arguments: args }, headers);
+  return { call, tool };
+}
+
+test("comment pictures are limited to readable Pages and their visible human authors", async (t) => {
+  const second = { ...withOrg, id: "0190a0b0-0000-7000-8000-00000000a002" };
+  const f = await fixture(t);
+  const w = await world(t, { authsu: f.env });
+  f.env.DB = w.env.DB;
+  const picture = f.authsu.origin + "/api/pictures/owner";
+  f.authsu.claims((claims) => ({ ...claims, picture }));
+  const owner = await signInWithOrg(f);
   const reader = await signInWithOrg(f, second);
-  assert.equal((await tool(reader, "read_page", { page_id: page })).status, 200);
-  const edit = await tool(reader, "edit_page", {
-    page_id: page,
+  const { call, tool } = browserRoutes(f, w);
+  const created = await tool(owner, "create_page", {
+    title: "Discussion",
+    markdown: "Hello",
     nonce: w.key(),
-    revision: await w.revision(page),
-    operations: [{ op: "set_title", title: "Updated" }],
   });
-  assert.equal(edit.status, 403, JSON.stringify(edit.data));
-  const privateSibling = await tool(reader, "read_page", { page_id: sibling });
-  assert.equal(privateSibling.status, 403, JSON.stringify(privateSibling.data));
-  assert.equal((await call(owner, `/api/access?page=${sibling}`)).data.members.length, 0);
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  const page = created.data.page_id;
+  const pictures = (cookie, principals) =>
+    call(cookie, `/api/pages/${page}/comment-author-pictures`, { principals });
+  const who = principalFor(person);
+  const asked = [who, principalFor(second)];
+  assert.equal((await pictures(null, asked)).status, 401);
+  assert.equal((await pictures(reader, [])).status, 403);
+  assert.equal((await pictures(owner, Array(51).fill(who))).status, 400);
+  assert.deepEqual((await pictures(owner, asked)).data, { pictures: {} });
+  const access = `/api/access?page=${page}`;
+  const grant = await call(owner, access, {
+    action: "set_role",
+    principal: principalFor(second),
+    role: "viewer",
+    expected_revision: (await call(owner, access)).data.access.revision,
+    nonce: w.key(),
+  });
+  assert.equal(grant.status, 200, JSON.stringify(grant.data));
+  // The Project fixture stubs the transport and opens just the Page document.
+  const host = w.page(page);
+  host.commentsUuid = crypto.randomUUID();
+  let comments = newCommentsDoc(host.commentsUuid);
+  host.commentsHandle = {
+    doc: () => comments,
+    async update(fn) {
+      comments = fn(comments);
+    },
+    broadcast() {},
+  };
+  const doc = host.handle.doc();
+  const node_id = blockAddress(doc, Object.keys(doc.blocks)[0]);
+  const comment = (args, headers) =>
+    tool(owner, "manage_page_comment", { page_id: page, nonce: w.key(), ...args }, headers);
+  const add = { action: "add", node_id, body: "Hello" };
+  const agent = await comment(add, { "x-pages-driver": "Assistant" });
+  assert.equal(agent.status, 200, JSON.stringify(agent.data));
+  assert.deepEqual((await pictures(reader, asked)).data, { pictures: {} });
+  const human = await comment(add);
+  assert.equal(human.status, 200, JSON.stringify(human.data));
+  assert.deepEqual((await pictures(reader, asked)).data, { pictures: { [who]: picture } });
+  const { thread_id, message_id } = human.data.result;
+  const deleted = await comment({ action: "delete_message", thread_id, message_id });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.data));
+  assert.deepEqual((await pictures(reader, asked)).data, { pictures: {} });
 });
 
 test("failed authsu callbacks clear their per-state login cookie once observed or consumed", async (t) => {
@@ -1311,7 +1540,7 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   const providerErrState = new URL(providerErr.authorize).searchParams.get("state");
   const providerErrWithCookie = await callback(
     f,
-    `/oidc?error=access_denied&state=${providerErrState}`,
+    `/oidc?error=server_error&state=${providerErrState}`,
     providerErr.cookie,
   );
   assert.equal(providerErrWithCookie.status, 400);
@@ -1319,7 +1548,7 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   clearsCookie(providerErrWithCookie, providerErr.cookie);
   const providerErrNoCookie = await callback(
     f,
-    `/oidc?error=access_denied&state=${providerErrState}`,
+    `/oidc?error=server_error&state=${providerErrState}`,
     undefined,
   );
   assert.equal(providerErrNoCookie.status, 400);
@@ -1340,121 +1569,487 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   clearsCookie(sessionFailRes, sessionFail.cookie);
 });
 
-test("initial code exchange omitting unchanged scope still grants directory access when discovery advertised it", async (t) => {
-  const colleague = { id: "0190a0b0-0000-7000-8000-00000000a00a", name: "Dana Cruz", orgId };
-  const f = await fixture(t, {}, { directoryMembers: [colleague] });
-  f.authsu.signIn(withOrg);
-  resetMembershipCache();
-  const started = await begin(f);
-  const address = await throughAuthsu(started.authorize);
-  const nonce = new URL(started.authorize).searchParams.get("nonce");
-  const now = Math.floor(Date.now() / 1000);
-  f.authsu.respond((_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(
-      JSON.stringify({
-        token_type: "Bearer",
-        access_token: "initial-omitted-scope-token",
-        refresh_token: "susu_rt_initial_omitted_scope",
-        expires_in: 900,
-        id_token: f.authsu.sign({
-          iss: f.authsu.origin,
-          aud: f.origin + AUTHSU_CLIENT_PATH,
-          sub: withOrg.id,
-          name: withOrg.name,
-          email: withOrg.email,
-          oid: orgId,
-          nonce,
-          iat: now,
-          exp: now + 300,
-        }),
-      }),
-    ),
+const CLIENT_SECRET = "pages-authsu-client-secret-fixture-0123456789";
+const colleague = { id: "0190a0b0-0000-7000-8000-00000000a00a", name: "Dana Cruz", orgId };
+const directoryFixture = (t, extra = {}, issuer = {}) =>
+  fixture(
+    t,
+    { PAGES_AUTHSU_CLIENT_SECRET: CLIENT_SECRET, ...extra },
+    { directoryMembers: [colleague], appClientSecret: CLIENT_SECRET, ...issuer },
   );
-  const done = await callback(f, address, started.cookie);
-  assert.equal(done.status, 303);
-  const stored = f.env.DB.sqlite
-    .prepare("SELECT directory_credential, capabilities FROM pages_organization_memberships")
+const storedMembership = (f) =>
+  f.env.DB.sqlite
+    .prepare(
+      "SELECT organizations, directory_credential, capabilities FROM pages_organization_memberships",
+    )
     .get();
-  assert.ok(stored.directory_credential, "directory credential sealed when scope omitted");
-  assert.deepEqual(JSON.parse(stored.capabilities), ["member_search"]);
-  const sessionRow = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
-  const bundle = await openServerSecret(
+async function sessionBundle(f) {
+  const row = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
+  return openServerSecret(f.env, row.sealed, `session:${row.id}:${row.context}`);
+}
+const exchangesOf = (f) =>
+  f.authsu
+    .exchanges()
+    .filter((e) => e.grant_type === "urn:ietf:params:oauth:grant-type:token-exchange");
+const searchAs = (f, cookie, query = "Dana") =>
+  worker.fetch(
+    new Request(new URL("/api/organization-members", f.origin), {
+      method: "POST",
+      headers: { cookie, origin: f.origin, "content-type": "application/json" },
+      body: JSON.stringify({ organization_id: orgId, query }),
+    }),
     f.env,
-    sessionRow.sealed,
-    `session:${sessionRow.id}:${sessionRow.context}`,
   );
+
+test("sign-in trades its access token for a directory credential and member search works", async (t) => {
+  const f = await directoryFixture(t);
+  const cookie = await signInWithOrg(f);
+  // One exchange, as the app client, for authsu's own API, from the access
+  // token the code exchange just returned.
+  const [asked] = exchangesOf(f);
+  assert.equal(exchangesOf(f).length, 1);
+  assert.equal(asked.subject_token_type, "urn:ietf:params:oauth:token-type:access_token");
+  assert.equal(asked.audience, f.authsu.origin);
+  assert.equal(asked.scope, "org:read directory:read");
+  assert.ok(asked.subject_token.startsWith("susu_at_"));
+  // HTTP Basic alone: no secret, client id or assertion in the body.
+  for (const name of ["client_secret", "client_id", "client_assertion", "client_assertion_type"])
+    assert.equal(name in asked, false, name);
+  assert.equal(
+    asked.authorization,
+    `Basic ${Buffer.from(`app.susu.dev:${CLIENT_SECRET}`).toString("base64")}`,
+  );
+  const stored = storedMembership(f);
+  assert.deepEqual(JSON.parse(stored.capabilities), ["member_search"]);
+  assert.ok(stored.directory_credential);
+  // Neither access token is persisted: the credential is sealed and opaque.
+  assert.ok(!stored.directory_credential.includes(asked.subject_token));
+  const bundle = await sessionBundle(f);
   assert.equal(bundle.directoryScope, true);
+  assert.ok(!JSON.stringify(bundle).includes(asked.subject_token));
+  assert.ok(!JSON.stringify(bundle).includes("access"));
+  const answer = await searchAs(f, cookie);
+  assert.equal(answer.status, 200);
+  assert.deepEqual(
+    (await answer.json()).members.map((m) => m.name),
+    ["Dana Cruz"],
+  );
 });
 
-test("refresh omitting unchanged scope preserves directory access, while explicit scope without it drops it", async (t) => {
-  const colleague = { id: "0190a0b0-0000-7000-8000-00000000a009", name: "Sam Lee", orgId };
-  const f = await fixture(t, {}, { directoryMembers: [colleague] });
+test("the exchange needs the client secret: a wrong one leaves the directory off and sign-in intact", async (t) => {
+  const f = await directoryFixture(t, { PAGES_AUTHSU_CLIENT_SECRET: "x".repeat(40) });
   const cookie = await signInWithOrg(f);
-  const checkPicker = async () => {
-    const response = await worker.fetch(
-      new Request(new URL("/api/organization-members", f.origin), {
-        method: "POST",
-        headers: { cookie, origin: f.origin, "content-type": "application/json" },
-        body: JSON.stringify({ organization_id: orgId, query: "Sam" }),
-      }),
-      f.env,
-    );
-    return { status: response.status, body: await response.json() };
+  assert.equal(exchangesOf(f).length, 1);
+  const stored = storedMembership(f);
+  // The organization is recorded; there is no credential and so no search.
+  assert.deepEqual(
+    JSON.parse(stored.organizations).map((o) => o.id),
+    [orgId],
+  );
+  assert.equal(stored.directory_credential, null);
+  assert.deepEqual(JSON.parse(stored.capabilities), []);
+  assert.equal("directoryScope" in (await sessionBundle(f)), false);
+  assert.notEqual((await searchAs(f, cookie)).status, 200);
+  assert.ok((await renew(f, cookie)).identity, "the session still renews");
+});
+
+test("without PAGES_AUTHSU_CLIENT_SECRET the directory is off and nothing is exchanged", async (t) => {
+  for (const secret of [
+    undefined,
+    "",
+    "short",
+    `${"a".repeat(31)}`,
+    "a".repeat(257),
+    `${"a".repeat(31)} `,
+    `${"a".repeat(31)}\u00e9`,
+  ]) {
+    const f = await directoryFixture(t, { PAGES_AUTHSU_CLIENT_SECRET: secret });
+    const cookie = await signInWithOrg(f);
+    assert.equal(exchangesOf(f).length, 0, JSON.stringify(secret));
+    const stored = storedMembership(f);
+    assert.equal(stored.directory_credential, null);
+    assert.deepEqual(JSON.parse(stored.capabilities), []);
+    assert.equal("directoryScope" in (await sessionBundle(f)), false);
+    assert.ok((await renew(f, cookie)).identity);
+    assert.equal(exchangesOf(f).length, 0);
+  }
+});
+
+test("a renewal exchanges the fresh access token again, and the old credential is replaced", async (t) => {
+  const f = await directoryFixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  const cookie = await signInWithOrg(f);
+  const first = storedMembership(f).directory_credential;
+  clock += 20 * 60 * 1000;
+  resetMembershipCache();
+  assert.ok((await renew(f, cookie)).identity);
+  const [signIn, renewal] = exchangesOf(f);
+  assert.equal(exchangesOf(f).length, 2);
+  // The subject is the access token the refresh response brought.
+  assert.notEqual(renewal.subject_token, signIn.subject_token);
+  assert.ok(renewal.subject_token.startsWith("susu_at_"));
+  const second = storedMembership(f).directory_credential;
+  assert.ok(second);
+  assert.notEqual(second, first);
+  assert.equal((await sessionBundle(f)).directoryScope, true);
+  assert.equal((await searchAs(f, cookie)).status, 200);
+});
+
+test("a renewal whose exchange fails keeps the session, renews the evidence and leaves no credential until the next", async (t) => {
+  const f = await directoryFixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  await signInWithOrg(f);
+  const evidence = () =>
+    f.env.DB.sqlite.prepare("SELECT verified_at_ms FROM pages_organization_memberships").get()
+      .verified_at_ms;
+  const signedInAt = evidence();
+  assert.ok(storedMembership(f).directory_credential);
+  // authsu is briefly down for the exchange only: the refresh itself works.
+  let down = true;
+  const hooked = (url, init) =>
+    down && String(init?.body).includes("token-exchange")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(url, init);
+  const provider = authsuSessionProvider(f.env, f.request("/"), hooked);
+  const bundle = await sessionBundle(f);
+  clock += 10 * 60 * 1000;
+  const first = await provider.refresh(bundle);
+  assert.ok(first.identity);
+  assert.ok(evidence() > signedInAt, "the organization evidence was renewed");
+  assert.equal(storedMembership(f).directory_credential, null);
+  assert.deepEqual(JSON.parse(storedMembership(f).capabilities), []);
+  assert.equal("directoryScope" in first.bundle, false);
+  assert.ok(first.bundle.refreshToken !== bundle.refreshToken, "the rotated token is kept");
+  // With no credential the proof is bounded by authsu's access token alone.
+  assert.equal(first.expiresAt, Math.floor(clock / 1000) + 900);
+  down = false;
+  clock += 10 * 60 * 1000;
+  const second = await provider.refresh(first.bundle);
+  assert.equal(second.bundle.directoryScope, true);
+  assert.ok(storedMembership(f).directory_credential);
+});
+
+test("a session with a directory credential is renewed before the credential ends", async (t) => {
+  const f = await directoryFixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  const cookie = await signInWithOrg(f);
+  const row = () =>
+    f.env.DB.sqlite.prepare("SELECT access_expires_at FROM oidc_server_sessions").get();
+  // The exchanged token lives five minutes and nothing re-exchanges it between
+  // renewals, so the session's proof is no longer than that. Renewal starts two
+  // minutes before the proof ends, so the credential is replaced before it lapses.
+  assert.equal(row().access_expires_at, Math.floor(clock / 1000) + 300);
+  assert.equal((await searchAs(f, cookie)).status, 200);
+  clock += 4 * 60 * 1000;
+  assert.equal((await searchAs(f, cookie)).status, 200);
+  // A request near the end of the proof renews it and the credential with it.
+  resetMembershipCache();
+  const before = storedMembership(f).directory_credential;
+  const status = await worker.fetch(f.request("/api/auth/session", { cookie }), f.env);
+  assert.ok((await status.json()).identity);
+  assert.notEqual(storedMembership(f).directory_credential, before);
+  assert.equal(row().access_expires_at, Math.floor(clock / 1000) + 300);
+  clock += 4 * 60 * 1000;
+  assert.equal((await searchAs(f, cookie)).status, 200);
+});
+
+test("an exchange the issuer refuses or answers wrongly leaves no credential", async (t) => {
+  const body =
+    (value, status = 200) =>
+    (_req, res) =>
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+  const good = {
+    access_token: "susu_at_x",
+    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+    token_type: "Bearer",
+    expires_in: 300,
+    scope: "org:read directory:read",
   };
-  assert.equal((await checkPicker()).body.members.length, 1);
+  const cases = {
+    invalid_client: body({ error: "invalid_client" }, 401),
+    invalid_target: body({ error: "invalid_target" }, 400),
+    invalid_scope: body({ error: "invalid_scope" }, 400),
+    invalid_grant: body({ error: "invalid_grant" }, 400),
+    "a 5xx": body({}, 503),
+    "no access_token": body({ ...good, access_token: undefined }),
+    "an empty access_token": body({ ...good, access_token: "" }),
+    "the wrong issued_token_type": body({
+      ...good,
+      issued_token_type: "urn:ietf:params:oauth:token-type:jwt",
+    }),
+    "a missing issued_token_type": body({ ...good, issued_token_type: undefined }),
+    "a non-bearer token_type": body({ ...good, token_type: "mac" }),
+    "a zero lifetime": body({ ...good, expires_in: 0 }),
+    "a fractional lifetime": body({ ...good, expires_in: 1.5 }),
+    "a string lifetime": body({ ...good, expires_in: "300" }),
+    "a scope outside the allow-list": body({ ...good, scope: "org:read directory:read admin" }),
+    "a scope without directory:read": body({ ...good, scope: "org:read" }),
+    "a repeated scope": body({ ...good, scope: "org:read org:read" }),
+    "an empty scope": body({ ...good, scope: "" }),
+    "no scope": body({ ...good, scope: undefined }),
+    "a refresh token": body({ ...good, refresh_token: "susu_rt_x" }),
+    "an ID token": body({ ...good, id_token: "a.b.c" }),
+    "not JSON": (_req, res) => res.writeHead(200).end("nope"),
+  };
+  for (const [name, answer] of Object.entries(cases)) {
+    const f = await directoryFixture(t);
+    f.authsu.signIn(withOrg);
+    const started = await begin(f);
+    const address = await throughAuthsu(started.authorize);
+    // The code exchange reaches the fixture; the token exchange is answered as
+    // the case describes, by the next token request's override.
+    const fetcher = (url, init) => {
+      if (String(init?.body).includes("token-exchange")) f.authsu.respond(answer);
+      return fetch(url, init);
+    };
+    const done = await handleAuthsuSignIn(
+      f.request(address, { cookie: started.cookie }),
+      f.env,
+      fetcher,
+    );
+    assert.equal(done.status, 303, name);
+    const stored = storedMembership(f);
+    assert.equal(stored.directory_credential, null, name);
+    assert.deepEqual(JSON.parse(stored.capabilities), [], name);
+    assert.equal("directoryScope" in (await sessionBundle(f)), false, name);
+  }
+});
 
-  // Refresh #1 omits `scope` per RFC 6749 §5.1: directory access stays active.
-  f.authsu.respond((_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(
-      JSON.stringify({
-        token_type: "Bearer",
-        access_token: "refreshed-omitted-scope-token",
-        refresh_token: "susu_rt_omitted_scope",
-        expires_in: 900,
+test("the fixture issues exchanged tokens only to the app client, for a live app token", async (t) => {
+  const f = await directoryFixture(t);
+  await signInWithOrg(f);
+  const subject = exchangesOf(f)[0].subject_token;
+  const basic = (id, secret) =>
+    `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`;
+  const post = (params, authorization = basic("app.susu.dev", CLIENT_SECRET)) =>
+    fetch(`${f.authsu.origin}/oauth/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...(authorization ? { authorization } : {}),
+      },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: subject,
+        subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        audience: f.authsu.origin,
+        scope: "org:read directory:read",
+        ...params,
       }),
-    ),
+    });
+  const refused = async (response, status, error) => {
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).error, error);
+  };
+  assert.equal((await post({})).status, 200);
+  for (const authorization of [
+    null,
+    basic("app.susu.dev", "wrong".repeat(10)),
+    basic("other-client", CLIENT_SECRET),
+  ]) {
+    const response = await post({}, authorization);
+    assert.equal(response.headers.get("www-authenticate"), 'Basic realm="authsu"');
+    await refused(response, 401, "invalid_client");
+  }
+  await refused(await post({ client_secret: CLIENT_SECRET }, null), 401, "invalid_client");
+  // Basic is strict standard base64, as authsu reads it.
+  const strict = Buffer.from(`app.susu.dev:${CLIENT_SECRET}`).toString("base64url");
+  if (strict !== Buffer.from(`app.susu.dev:${CLIENT_SECRET}`).toString("base64"))
+    await refused(await post({}, `Basic ${strict}`), 401, "invalid_client");
+  await refused(
+    await post({}, `Basic ${basic("app.susu.dev", CLIENT_SECRET).slice(6)}!`),
+    401,
+    "invalid_client",
   );
-  assert.ok((await renew(f, cookie)).identity);
-  const afterOmitted = f.env.DB.sqlite
-    .prepare("SELECT directory_credential, capabilities FROM pages_organization_memberships")
-    .get();
-  assert.ok(afterOmitted.directory_credential, "directory credential preserved on omitted scope");
-  assert.deepEqual(JSON.parse(afterOmitted.capabilities), ["member_search"]);
+  // authsu's order: audience before scope before the subject itself.
+  await refused(
+    await post({ audience: "https://other.example", scope: "admin", subject_token: "susu_at_x" }),
+    400,
+    "invalid_target",
+  );
+  await refused(await post({ scope: "admin", subject_token: "susu_at_x" }), 400, "invalid_scope");
+  await refused(
+    await post({
+      requested_token_type: "urn:ietf:params:oauth:token-type:jwt",
+      subject_token: "susu_at_x",
+    }),
+    400,
+    "invalid_request",
+  );
+  await refused(await post({ client_assertion: "x" }), 400, "invalid_request");
+  await refused(await post({ audience: "https://other.example" }), 400, "invalid_target");
+  await refused(await post({ audience: `${f.origin}` }), 400, "invalid_target");
+  for (const scope of ["admin", "org:read pages:read", "org:read org:read", ""])
+    await refused(await post({ scope }), 400, "invalid_scope");
+  await refused(await post({ subject_token: "susu_at_unknown" }), 400, "invalid_grant");
+  await refused(await post({ subject_token: "susu_rt_not_an_access_token" }), 400, "invalid_grant");
+  f.authsu.revoke(withOrg.id);
+  await refused(await post({}), 400, "invalid_grant");
+});
 
-  // Refresh #2 explicitly omits directory:read from `scope`: directory access is dropped.
-  f.authsu.respond((_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(
-      JSON.stringify({
-        token_type: "Bearer",
-        access_token: "refreshed-narrowed-token",
-        refresh_token: "susu_rt_narrowed",
-        expires_in: 900,
-        scope: "openid profile",
-      }),
-    ),
-  );
-  assert.ok((await renew(f, cookie)).identity);
-  const afterDropped = f.env.DB.sqlite
-    .prepare("SELECT directory_credential, capabilities FROM pages_organization_memberships")
-    .get();
-  assert.equal(afterDropped.directory_credential, null);
-  assert.deepEqual(JSON.parse(afterDropped.capabilities), []);
+test("an issuer whose app client secret is unusable answers 503, not invalid_client", async (t) => {
+  const f = await directoryFixture(t, {}, { appClientSecret: "too short" });
+  await signInWithOrg(f);
+  const answer = await fetch(`${f.authsu.origin}/oauth/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: exchangesOf(f)[0].authorization,
+    },
+    body: new URLSearchParams(exchangesOf(f)[0]),
+  });
+  assert.equal(answer.status, 503);
+  assert.equal(storedMembership(f).directory_credential, null);
+});
 
-  // Refresh #3 omits `scope` after it was dropped: directory access stays dropped.
-  f.authsu.respond((_req, res) =>
-    res.writeHead(200, { "content-type": "application/json" }).end(
-      JSON.stringify({
-        token_type: "Bearer",
-        access_token: "refreshed-still-dropped-token",
-        refresh_token: "susu_rt_still_dropped",
-        expires_in: 900,
-      }),
-    ),
+test("the directory route takes exchanged tokens only, never the app token", async (t) => {
+  const f = await directoryFixture(t);
+  await signInWithOrg(f);
+  const subject = exchangesOf(f)[0].subject_token;
+  const ask = (token) =>
+    fetch(`${f.authsu.origin}/api/org/${orgId}/directory`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ query: "Dana" }),
+    });
+  assert.equal((await ask(subject)).status, 401);
+  assert.equal((await ask("susu_at_unknown")).status, 401);
+});
+
+test("PAGES_AUTHSU_SIGNING_ALGORITHMS validates eagerly and enforces algorithm policy", async (t) => {
+  const f = await fixture(t);
+  for (const invalid of ["", "ES384", "RS256,none", "HS256"]) {
+    const env = { ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: invalid };
+    assert.throws(() => authsuSignIn(env, f.request("/")), AuthsuConfigError, invalid);
+    const failed = authsuConfigFailure(env);
+    assert.equal(failed?.status, 500, invalid);
+  }
+  assert.equal(
+    authsuConfigFailure({ ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: "RS256,ML-DSA-65" }),
+    null,
   );
-  assert.ok((await renew(f, cookie)).identity);
-  const afterStillDropped = f.env.DB.sqlite
-    .prepare("SELECT directory_credential, capabilities FROM pages_organization_memberships")
-    .get();
-  assert.equal(afterStillDropped.directory_credential, null);
-  assert.deepEqual(JSON.parse(afterStillDropped.capabilities), []);
+  // Requiring ML-DSA-65 fails closed with 503 on runtimes without ML-DSA-65
+  // Web Crypto, or rejects the local RS256 fixture ID token during callback.
+  const pqEnv = { ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: "ML-DSA-65" };
+  const startResponse = await handleAuthsuSignIn(
+    f.request("/api/auth/login?return_to=%2Fpages"),
+    pqEnv,
+  );
+  if (startResponse.status === 503) {
+    assert.equal(reasons(f.lines).at(-1)?.reason, "signing_algorithm_unavailable");
+    return;
+  }
+  assert.equal(startResponse.status, 302);
+  const done = await callback(
+    { ...f, env: pqEnv },
+    await throughAuthsu(startResponse.headers.get("location")),
+    startResponse.headers.getSetCookie()[0].split(";", 1)[0],
+  );
+  assert.equal(done.status, 403);
+  assert.equal(reasons(f.lines).at(-1)?.reason, "id_token_invalid");
+});
+
+function denial(started) {
+  const authorize = new URL(started.authorize);
+  const url = new URL(authorize.searchParams.get("redirect_uri"));
+  url.searchParams.set("error", "access_denied");
+  url.searchParams.set("state", authorize.searchParams.get("state"));
+  url.searchParams.set("iss", authorize.origin);
+  return url.href;
+}
+
+test("cancelling keeps each shared destination and consumes only its own transaction", async (t) => {
+  const f = await fixture(t);
+  const destinations = ["/p/first?view=compact#passage", "/p/second", "/"];
+  const started = await Promise.all(destinations.map((returnTo) => begin(f, { returnTo })));
+  const cookie = started.map((entry) => entry.cookie).join("; ");
+  for (const [index, entry] of started.entries()) {
+    const response = await callback(f, denial(entry), cookie);
+    assert.equal(response.status, 303);
+    assert.equal(
+      response.headers.get("location"),
+      destinations[index] === "/" ? "/pages" : destinations[index],
+    );
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(setCookie(response, SERVER_SESSION_COOKIE), undefined);
+    assert.match(response.headers.getSetCookie().join(";"), /Max-Age=0/i);
+    assert.equal(rows(f.env).length, destinations.length - index - 1);
+    assert.equal((await callback(f, denial(entry), cookie)).status, 400);
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("cancellation cannot recover a destination without its browser binding", async (t) => {
+  const f = await fixture(t);
+  const other = await begin(f);
+  for (const cookie of [undefined, other.cookie]) {
+    const started = await begin(f, { returnTo: "/p/private#passage" });
+    const response = await callback(f, denial(started), cookie);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(reasons(f.lines).at(-1).reason, "binding_mismatch");
+    assert.doesNotMatch(await response.text(), /private|passage/);
+    assert.equal((await callback(f, denial(started), started.cookie)).status, 400);
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("expired and malformed cancellations cannot redirect or exchange a code", async (t) => {
+  const f = await fixture(t);
+  const started = await begin(f);
+  for (const mutate of [
+    (url) => url.searchParams.delete("state"),
+    (url) => url.searchParams.append("state", url.searchParams.get("state")),
+    (url) => url.searchParams.append("error", "access_denied"),
+    (url) => url.searchParams.set("code", "not-a-code"),
+    (url) => url.searchParams.set("iss", "https://another-issuer.example"),
+    (url) => url.searchParams.append("iss", "https://another-issuer.example"),
+  ]) {
+    const url = new URL(denial(started));
+    mutate(url);
+    const response = await callback(f, url.href, started.cookie);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(rows(f.env).length, 1);
+  }
+  f.env.DB.sqlite.exec("UPDATE authsu_login_transactions SET expires_at = 0");
+  assert.equal((await callback(f, denial(started), started.cookie)).status, 400);
+  assert.equal(reasons(f.lines).at(-1).reason, "transaction_expired");
+  assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("cancellation refuses unreadable or changed-deployment transactions", async (t) => {
+  const { sealServerSecret } = await import("@nteract/session");
+  const f = await fixture(t);
+  for (const field of ["sealed", "issuer", "client"]) {
+    const started = await begin(f, { returnTo: "/p/private" });
+    const [row] = rows(f.env);
+    let sealed = "unreadable";
+    if (field !== "sealed") {
+      const transaction = await openServerSecret(
+        f.env,
+        row.sealed,
+        `authsu-login:${row.state_hash}`,
+      );
+      if (field === "issuer") transaction.issuer = "https://another-issuer.example";
+      else transaction.client.namespace = "another-deployment";
+      sealed = await sealServerSecret(f.env, transaction, `authsu-login:${row.state_hash}`);
+    }
+    f.env.DB.sqlite
+      .prepare("UPDATE authsu_login_transactions SET sealed = ? WHERE state_hash = ?")
+      .run(sealed, row.state_hash);
+    const response = await callback(f, denial(started), started.cookie);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(
+      reasons(f.lines).at(-1).reason,
+      field === "sealed" ? "transaction_unreadable" : "deployment_changed",
+    );
+    assert.equal(rows(f.env).length, 0);
+  }
+  assert.equal(f.authsu.exchanges().length, 0);
 });

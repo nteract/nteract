@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { secretHash, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker from "./index.mjs";
-import { browserAccountMenu } from "./browser-account.mjs";
-import { authenticate } from "./auth.mjs";
-import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.mjs";
-import { kiloOrganizations, MAX_ORGANIZATIONS } from "./kilo-exchange.mjs";
-import { handleKiloSignIn } from "./kilo-handoff.mjs";
+import worker from "./index.ts";
+import { browserAccountMenu } from "./browser-account.ts";
+import { authenticate } from "./auth.ts";
+import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.ts";
+import { kiloOrganizations, MAX_ORGANIZATIONS } from "./kilo-exchange.ts";
+import { handleKiloSignIn } from "./kilo-handoff.ts";
 import {
   CACHE_MS,
   membershipRecord,
@@ -16,9 +16,9 @@ import {
   organizationProof,
   recordOrganizationMemberships,
   resetMembershipCache,
-} from "./organization-memberships.mjs";
-import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.mjs";
-import { invitationMatches } from "./sharing.mjs";
+} from "./organization-memberships.ts";
+import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.ts";
+import { invitationMatches } from "./sharing.ts";
 
 const origin = "http://127.0.0.1:9477";
 const audience = "pages-test";
@@ -440,7 +440,7 @@ test("a row another directory wrote is not evidence here", async (t) => {
 });
 
 /** A second isolate: its own copy of the module, so its own cache. */
-const otherIsolate = () => import(`./organization-memberships.mjs?isolate=${Math.random()}`);
+const otherIsolate = () => import(`./organization-memberships.ts?isolate=${Math.random()}`);
 const stored = async (env, principal) => {
   const row = await env.DB.prepare(
     "SELECT organizations FROM pages_organization_memberships WHERE principal = ?",

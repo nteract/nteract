@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { VirtualTimeScheduler } from "rxjs";
-import { IMAGE_INITIAL, imageTransition, imageLifecycle } from "./image-lifecycle.mjs";
+import { IMAGE_INITIAL, imageTransition, imageLifecycle } from "./image-lifecycle.ts";
 
 const source = {
   type: "source",

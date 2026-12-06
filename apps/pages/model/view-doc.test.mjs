@@ -1,5 +1,5 @@
-// A view's own document (model/view-doc.mjs) and the spec check its write
-// runs (shared/view-spec.mjs). The host contract is worker/views.test.mjs.
+// A view's own document (model/view-doc.ts) and the spec check its write
+// runs (shared/view-spec.ts). The host contract is worker/views.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
@@ -10,10 +10,10 @@ import {
   validateViewOperation,
   viewGenesis,
   viewSummary,
-} from "./view-doc.mjs";
-import { setSources, sourcesGenesis } from "./sources-doc.mjs";
-import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { VIEW_SPEC_MAX_BYTES, checkViewSpec } from "../shared/view-spec.mjs";
+} from "./view-doc.ts";
+import { setSources, sourcesGenesis } from "./sources-doc.ts";
+import { checkChartSpec } from "../shared/chart-spec.ts";
+import { VIEW_SPEC_MAX_BYTES, checkViewSpec } from "../shared/view-spec.ts";
 
 const uuid = "11111111-1111-4111-8111-111111111111";
 const by = { principal: "account:a", displayName: "A", driver: "Agent" };
@@ -248,14 +248,29 @@ test("a set_view refusal names the field it is about and the rule it broke", () 
       "A chart can't load data from a URL (at data).",
     );
     assert.equal(
-      message({ spec: { ...SPEC, data: { values: [] } }, data }),
-      "A chart reads named data, not inline values (at data).",
+      message({ spec: { ...SPEC, data: { values: null } }, data }),
+      "A chart's inline data.values must not be null (at data.values).",
     );
     assert.equal(
       message({ spec: { ...SPEC, $schema: "https://vega.github.io/schema/vega/v5.json" }, data }),
       "Only Vega-Lite specs are supported.",
     );
   }
+  // Inline data.values needs no data binding map (and rejects unused bindings).
+  const inlineOp = validateViewOperation({
+    op: "set_view",
+    view_id: "summary",
+    view_type: "vega-lite",
+    spec: { ...SPEC, data: { values: [{ day: "Mon", count: 3 }] } },
+  });
+  assert.deepEqual(inlineOp.data, {});
+  assert.equal(
+    message({
+      spec: { ...SPEC, data: { values: [{ day: "Mon", count: 3 }] } },
+      data: { usage: { source_id: "usage" } },
+    }),
+    'data names "usage", but the spec doesn\'t read it.',
+  );
   // Empty data names what the spec reads.
   assert.equal(
     message({ data: {} }),
@@ -462,4 +477,43 @@ test("a source named widget-imports has no say in the catalog an executable view
     assert.equal(edit.catalog_revision, catalog);
   });
   assert.equal(readView(doc, "daily").catalog_revision, catalog);
+});
+
+test("set_view defaults omitted title, treats omitted view_revision as create-only, and hints on name/type", () => {
+  assert.throws(() => validateViewOperation(op({ name: "Daily" })), {
+    code: "invalid_view",
+    message: "set_view uses title, not name",
+  });
+  assert.throws(() => validateViewOperation(op({ type: "module" })), {
+    code: "invalid_view",
+    message: "set_view uses view_type (module, anywidget, or vega-lite), not type",
+  });
+  const sourcesDoc = sources();
+  const minimal = {
+    op: "set_view",
+    view_id: "daily",
+    view_type: "vega-lite",
+    spec: SPEC,
+    data: { usage: { source_id: "usage" } },
+  };
+  let doc = A.change(viewGenesis(uuid), (draft) => {
+    setView(draft, minimal, { sourcesDoc, by });
+  });
+  assert.equal(readView(doc, "daily").title, "daily");
+  assert.equal(readView(doc, "daily").revision, "1");
+  // Omitting view_revision on an existing view refuses with stale_view.
+  assert.throws(
+    () => checkView(doc, minimal, { sourcesDoc }),
+    (error) =>
+      error.code === "stale_view" && error.status === 409 && error.details.view_revision === "1",
+  );
+  // Updating with a title, then updating again omitting title preserves the title.
+  doc = A.change(doc, (draft) => {
+    setView(draft, { ...minimal, title: "Daily usage", view_revision: "1" }, { sourcesDoc, by });
+  });
+  doc = A.change(doc, (draft) => {
+    setView(draft, { ...minimal, view_revision: "2" }, { sourcesDoc, by });
+  });
+  assert.equal(readView(doc, "daily").title, "Daily usage");
+  assert.equal(readView(doc, "daily").revision, "3");
 });

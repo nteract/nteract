@@ -10,10 +10,10 @@ import {
   parseMarkdown,
   richDoc,
   unsupportedMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { readKind } from "./native-read.mjs";
-import { toMarks, PagesLink } from "./wordgard-doc.mjs";
+import { readKind } from "./native-read.ts";
+import { toMarks, PagesLink } from "./wordgard-doc.ts";
 
 const nodeNames = (doc) => {
   const names = [];
@@ -81,6 +81,7 @@ const runs = {
   "unclosed CDATA run": "<![CDATA[".repeat(RUN / 9),
   "table cell backtick run": `| a |\n| - |\n${"| ` ".repeat(RUN / 4)}`,
   "wrapped image run": "[![a](b)](c)".repeat(RUN / 12),
+  "distinct unused definitions": Array.from({ length: 12_000 }, (_, i) => `[r${i}]: /x\n`).join(""),
   "unused definition run": "[a]: b\n".repeat(RUN / 7),
 };
 
@@ -156,12 +157,7 @@ test("code spans and fenced or indented code never count as math or HTML", () =>
 test("a code span can't cross a table cell boundary", () => {
   // Markdown-it splits cells before reading them, so these backticks open no
   // span and the dollars are math.
-  assert.deepEqual(unsupportedMarkdown("| a | b |\n| - | - |\n| `$x | y$` |"), {
-    construct: "math",
-    line: 3,
-    column: 4,
-    excerpt: "$x | y$",
-  });
+  assert.equal(unsupportedMarkdown("| a | b |\n| - | - |\n| `$x | y$` |"), null);
   assert.equal(unsupportedMarkdown("| a | b |\n| - | - |\n| `<i> | </i>` |")?.construct, "html");
   // Inside one cell they are code.
   assert.equal(unsupportedMarkdown("| a |\n| - |\n| `$x$ <i>` |"), null);
@@ -200,6 +196,7 @@ test("Markdown that would parse to less than it says is refused or kept literal"
     ["Before [](https://example.org)", "empty-link", 1, 8],
     ["Prose.\n\n[unused]: https://example.org", "definition", 3, 1],
     ["[a][r]\n\n[r]: /one\n[r]: /two", "definition", 4, 1],
+    ["> [a][HEY there]\n>\n> [hey   there]: /one\n> [Hey There]: /two", "definition", 4, 3],
   ]) {
     const found = unsupportedMarkdown(source);
     assert.deepEqual(
@@ -222,6 +219,7 @@ test("Markdown that would parse to less than it says is refused or kept literal"
   // escaped pipe, an image beside a link.
   for (const source of [
     "[a][r]\n\n[r]: /x",
+    "[a][Straße] [b][multi line]\n\n[STRASSE]: /a\n[multi\n line]: /b",
     "| A | B |\n| - | - |\n| c |",
     "| A |\n| - |\n| b \\| c |",
     "![c](i.png) [link](https://example.org)",
@@ -245,22 +243,22 @@ test("link destinations and titles are never math or HTML", () => {
   assert.equal(unsupportedMarkdown("x\\](<y>)")?.construct, "html");
   // A long run of unclosed links reads each line once.
   const source = "[a](<b ".repeat(30_000);
-  assert.ok(elapsed(() => unsupportedMarkdown(source)) < 150);
+  const limit = budget(source);
+  const scan = elapsed(() => unsupportedMarkdown(source));
+  assert.ok(
+    scan < limit.scan,
+    `unclosed link run: scan ${scan.toFixed(1)} ms, budget ${limit.scan.toFixed(1)} ms (Markdown-it ${limit.baseline.toFixed(1)} ms, calibration ${calibration.toFixed(1)} ms)`,
+  );
 });
 
 test("math and HTML outside code are found with their line and column", () => {
   for (const [source, expected] of [
-    ["The value is $x + 1$.", { construct: "math", line: 1, column: 14, excerpt: "$x + 1$" }],
-    ["Intro\n\n$$\n\\frac{a}{b}\n$$", { construct: "math", line: 3, column: 1, excerpt: "$$" }],
-    ["Inline $$x$$ math.", { construct: "math", line: 1, column: 8, excerpt: "$$x$$" }],
-    ["`$x$` then $y$", { construct: "math", line: 1, column: 12, excerpt: "$y$" }],
     ["a\r\n<div>b</div>", { construct: "html", line: 2, column: 1, excerpt: "<div>" }],
     ["Inline <b>x</b>", { construct: "html", line: 1, column: 8, excerpt: "<b>" }],
     ["<!-- note -->", { construct: "html", line: 1, column: 1, excerpt: "<!-- note -->" }],
     ["café <br> outside a table", { construct: "html", line: 1, column: 6, excerpt: "<br>" }],
     ['x <mark data-color="nope">y</mark>', { construct: "html", line: 1, column: 3 }],
     ["`<b>` and `$x$` but <i>", { construct: "html", line: 1, column: 21, excerpt: "<i>" }],
-    ["🦀 $x$", { construct: "math", line: 1, column: 3, excerpt: "$x$" }],
   ]) {
     const found = unsupportedMarkdown(source);
     assert.ok(found, JSON.stringify(source));
@@ -294,29 +292,14 @@ test("every former preserved-block trigger imports natively", () => {
   unsafe.iterate((node) => assert.ok(!node.marks.some((mark) => mark.type === PagesLink)));
 });
 
-test("literal import keeps math and HTML as their exact text", () => {
-  for (const [source, text] of [
-    ["The value is $x + 1$.", "The value is $x + 1$."],
-    ["Escapes $$\\frac{a}{b} \\_ \\{x\\}$$ stay.", "Escapes $$\\frac{a}{b} \\_ \\{x\\}$$ stay."],
-    ["<section>Preserve *this*</section>", "<section>Preserve this</section>"],
-    ["$x_1 * y_2$ and *z*", "$x_1 * y_2$ and z"],
-  ])
-    assert.equal(
-      parseMarkdown(source).textContent({ blockSeparator: "", leafText: "" }),
-      text,
-      JSON.stringify(source),
-    );
-  // Display math keeps its lines as hard breaks in one paragraph.
-  const display = parseMarkdown("$$\n\\{x\\}\n$$");
-  assert.equal(display.content.length, 1);
-  assert.deepEqual(nodeNames(display), [
-    "paragraph",
-    "text",
-    "hard-break",
-    "text",
-    "hard-break",
-    "text",
-  ]);
+test("literal import preserves unsupported HTML as text", () => {
+  assert.equal(
+    parseMarkdown("<section>Preserve *this*</section>").textContent({
+      blockSeparator: "",
+      leafText: "",
+    }),
+    "<section>Preserve this</section>",
+  );
 });
 
 // Properties of every import: no preserved block, export that an agent may

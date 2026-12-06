@@ -18,7 +18,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 
@@ -154,9 +154,7 @@ try {
       view_revision: null,
     },
   ]);
-  await editOk(pageId, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "sales" } } },
-  ]);
+  await editOk(pageId, [{ op: "insert_node", type: "view", attrs: { view_id: "sales" } }]);
 
   // A first visit stores the Page, its sources document and its view.
   const reader = await signIn("dev@localhost");

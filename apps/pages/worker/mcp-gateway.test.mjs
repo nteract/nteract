@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import worker from "./index.mjs";
-import { catalogIndexTimeouts } from "./catalog-index.mjs";
-import { TOOL_REQUEST_TIMEOUT_MS } from "./tool-deadline.mjs";
+import worker from "./index.ts";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { TOOL_REQUEST_TIMEOUT_MS } from "./tool-deadline.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const publicOrigin = "https://page10.runtimed.run";
@@ -507,10 +507,10 @@ test("a transient failure is retryable only for a request that is safe to repeat
   // A write that carries its nonce is safe to repeat.
   const repeated = await call("create_page", { title: "New", ...keyed });
   assert.equal(repeated.retryable, true);
-  // A nonce outside the pattern is refused, so it is never safe to repeat.
+  // A nonce outside the allowed bounds is refused, so it is never safe to repeat.
   const built = await call("create_page", {
     title: "New",
-    nonce: `v1_${"a".repeat(64)}_request-1`,
+    nonce: "a".repeat(129),
   });
   assert.equal(built.retryable, false);
 });

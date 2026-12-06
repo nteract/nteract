@@ -6,8 +6,8 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { Catalog, Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { Storage } from "./projects-fixture.mjs";
 

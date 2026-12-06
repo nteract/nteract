@@ -7,15 +7,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import "fake-indexeddb/auto";
 import { VirtualTimeScheduler } from "rxjs";
-import { PageSession, pageSyncAddress } from "./session.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { ReloadGate } from "./build-freshness.mjs";
-import { SAVE_TIMEOUT, SCHEMA_CHECKPOINT_FAILED } from "./reload-gate-machine.mjs";
-import { decodeSnapshot, readLocalPage } from "./local-pages.mjs";
+import { PageSession, pageSyncAddress } from "./session.ts";
+import { SessionHost } from "./session-host.ts";
+import { ReloadGate } from "./build-freshness.ts";
+import { SAVE_TIMEOUT, SCHEMA_CHECKPOINT_FAILED } from "./reload-gate-machine.ts";
+import { decodeSnapshot, readLocalPage } from "./local-pages.ts";
 
 const owner = {
   role: "owner",
@@ -151,22 +151,36 @@ test("a remote change that adds an unknown feature makes the open Page read-only
   assert.equal(s.doc.title, "Peer rename", "sync continues");
 });
 
-const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./SchemaNotice.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./SchemaNotice.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  tsconfig: fileURLToPath(new URL("../tsconfig.runtime.json", import.meta.url)),
   plugins: [
     {
       name: "test-component",
       setup(build) {
-        build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
-          path: pathToFileURL(require.resolve(path)).href,
-          external: true,
-        }));
+        build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
+          if (
+            path.startsWith("@/") ||
+            path.startsWith("@radix-ui/") ||
+            path === "class-variance-authority" ||
+            path === "clsx" ||
+            path === "tailwind-merge"
+          )
+            return;
+          return {
+            path: pathToFileURL(
+              createRequire(
+                resolveDir ? pathToFileURL(resolveDir + "/package.json") : import.meta.url,
+              ).resolve(path),
+            ).href,
+            external: true,
+          };
+        });
       },
     },
   ],

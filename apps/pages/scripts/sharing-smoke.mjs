@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { expectPendingInvite } from "./sharing-rows.mjs";
-import { api, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.mjs";
+import { api, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-sharing-browser" });
 const browser = await launchSmokeBrowser();
@@ -55,7 +55,7 @@ async function agentEdit(name, before, after, allowed = true) {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: before,
           replacement: after,
         },
@@ -65,7 +65,7 @@ async function agentEdit(name, before, after, allowed = true) {
   );
 }
 const content = (page) => page.locator("wg-content");
-/** Every `pending` flag this browser's local catalog (viewer/local-catalog.mjs)
+/** Every `pending` flag this browser's local catalog (viewer/local-catalog.ts)
  * stores for the Page, read in `page`. */
 const storedPending = (page) =>
   page.evaluate(async (pageId) => {
@@ -133,7 +133,7 @@ try {
     const authorize = new URL(begin.headers().location);
     authorize.searchParams.set("login_hint", email);
     await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    await expect(page.locator(".account-actions")).toBeVisible({
       timeout: 60000,
     });
     people.push(page);
@@ -214,11 +214,25 @@ try {
   await viewer.goto(`${origin}/p/${pageId}`);
   await expect(content(editor)).toContainText("shared garden");
   await expect(content(viewer)).toContainText("shared garden");
+  // Refresh the owner's ledger after the invitations have been claimed.
+  await owner.reload();
+  await owner.getByRole("button", { name: "Share", exact: true }).click();
+  const editorName = identities[1].body.identity.displayName;
+  const editorRole = owner.getByLabel(`Role for ${editorName}`, { exact: true });
+  await expect(editorRole).toHaveValue("editor");
+  await editorRole.selectOption("commenter");
+  await expect(editorRole).toBeEnabled();
+  assert.equal((await api(editor, `/api/connect?page=${pageId}`)).body.access.role, "commenter");
+  await editorRole.selectOption("editor");
+  await expect(editorRole).toBeEnabled();
+  report.completed.push(
+    "Owner changes a collaborator's role in Current access without searching again",
+  );
   const editorAccess = await api(editor, `/api/connect?page=${pageId}`),
     viewerAccess = await api(viewer, `/api/connect?page=${pageId}`);
   assert.equal(editorAccess.body.access.role, "editor");
   assert.equal(viewerAccess.body.access.role, "viewer");
-  await expect(content(editor)).toHaveAttribute("contenteditable", "true");
+  await expect(content(editor)).toHaveAttribute("contenteditable", "true", { timeout: 15000 });
   await expect(content(viewer)).not.toHaveAttribute("contenteditable", "true");
   report.completed.push(
     "Distinct OIDC accounts; private defaults; owner invite UI; viewer/editor admission",

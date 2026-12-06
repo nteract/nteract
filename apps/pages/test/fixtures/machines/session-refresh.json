@@ -1,6 +1,6 @@
 {
   "machine": "session-refresh",
-  "description": "The browser's session refreshes: one request in flight, renewals join it, and a refresh that can change the answer (visible, retry) supersedes it with one fresh request. A run of unreachable answers (a restart, a gateway error, a lost connection, the request deadline) is tracked from its first answer. A signed-in tab says nothing about it until it has lasted 20 s, then reports one outage; a tab with no account yet says the error on every unanswered check, however long the run, as it does for any failure the server answered. Runs against viewer/session-refresh-machine.mjs and through maintainBrowserSession in viewer/browser-session.test.mjs.",
+  "description": "The browser's session refreshes: one request in flight, renewals join it, and a refresh that can change the answer (visible, retry) supersedes it with one fresh request. A run of unreachable answers (a restart, a gateway error, a lost connection, the request deadline) is tracked from its first answer. A signed-in tab says nothing about it until it has lasted 20 s, then reports one outage; a tab with no account yet says the error on every unanswered check, however long the run, as it does for any failure the server answered. Runs against viewer/session-refresh-machine.ts and through maintainBrowserSession in viewer/browser-session.test.mjs.",
   "states": [
     "idle",
     "scheduled",

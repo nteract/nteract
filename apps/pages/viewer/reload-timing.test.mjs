@@ -10,14 +10,14 @@ import assert from "node:assert/strict";
 import { filter, map } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import * as A from "@automerge/automerge";
-import { CLOSE_DRAIN_MS, PageSession } from "./session.mjs";
-import { ReloadGate } from "./build-freshness.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { FakeSession } from "./session-fixture.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { CLOSE_DRAIN_MS, PageSession } from "./session.ts";
+import { ReloadGate } from "./build-freshness.ts";
+import { SessionHost } from "./session-host.ts";
+import { FakeSession } from "./session-fixture.ts";
+import { createPageData, initializePage } from "../model/page.ts";
 
 const SAVE_TIMEOUT =
-  "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again.";
+  "Pages couldn’t confirm your latest edits were saved, so this tab stayed open. Try Reload again in a moment.";
 const OUTCOMES = {
   o: { ok: true },
   x: { ok: false, cancelled: true },

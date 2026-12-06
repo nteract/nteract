@@ -10,31 +10,30 @@
 //
 // Then the Markdown cutover: a strikethrough or horizontal rule write stamps
 // its feature, so a baseline build's edits are refused; agent writes
-// with math get unsupported_markdown; and a draft that holds a preserved block
+// with math stamp the LaTeX feature; and a draft that holds a preserved block
 // from an older build is refused at registration and registers nothing.
 //
 //   PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { textPath } from "../model/richtext.mjs";
-import { chromium, expect } from "@playwright/test";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { textPath } from "../model/richtext.ts";
+import { expect } from "@playwright/test";
 import { eventually, plainPeer } from "./plain-peer.mjs";
 
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost", "Generated fixture requires local OIDC");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-schema-features-browser";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-schema-features-browser");
 const FUTURE = "e2e-future-feature";
 // What every current Page carries: its comments live in their own document.
 const CURRENT = ["comments-doc"];
-// viewer/SchemaNotice.jsx SCHEMA_UNSUPPORTED.
+// viewer/SchemaNotice.tsx SCHEMA_UNSUPPORTED.
 const SCHEMA_UNSUPPORTED =
   "This Page uses features this version doesn't support. Reload to update.";
 const report = { origin, completed: [], errors: [] };
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 let page,
   stage = "sign in";
 
@@ -114,7 +113,7 @@ try {
   page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.stack ?? error.message));
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 60_000,
   });
   const cookie = (await context.cookies(origin)).map((c) => `${c.name}=${c.value}`).join("; ");
@@ -200,7 +199,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: futureRead.body.blocks[0].node_id,
+        node_id: futureRead.body.outline.entries[0].node_id,
         match_text: "newer",
         replacement: "older",
       },
@@ -265,21 +264,18 @@ try {
   await expect(content().first()).toHaveAttribute("contenteditable", "true");
   checkpoint("strike and horizontal-rule stamp; a baseline build's edit is refused");
 
-  stage = "agent Markdown with math is refused with its position";
-  const math = await tool("create_page", {
-    title: "Math " + Date.now(),
-    markdown: "Intro\n\nArea: $\\pi r^2$ and `$kept$`.",
-    nonce: crypto.randomUUID(),
-  });
-  assert.equal(math.status, 400, JSON.stringify(math.body));
-  assert.equal(math.body.code, "unsupported_markdown");
-  assert.deepEqual(math.body.unsupported, {
-    construct: "math",
-    line: 3,
-    column: 7,
-    excerpt: "$\\pi r^2$",
-  });
-  checkpoint("create_page refuses math with unsupported_markdown, line and column");
+  stage = "agent Markdown with math stamps its feature and round-trips";
+  const formula = "Area: $\\pi r^2$ and `$kept$`. It costs $5 and $10.";
+  const mathPage = await create("Math " + Date.now(), formula);
+  const mathRead = await tool("read_page", { page_id: mathPage, comments: "none" });
+  assert.deepEqual(mathRead.body.schema_features, [...CURRENT, "latex-math"]);
+  await page.goto(origin + "/p/" + mathPage);
+  await expect(content().first().locator(".pages-equation math")).toHaveCount(1);
+  await expect(content().first().locator(".pages-equation annotation")).toHaveText("\\pi r^2");
+  await expect(content().first().locator("code")).toHaveText("$kept$");
+  await expect(content().first()).toContainText("It costs $5 and $10.");
+  assert.ok(mathRead.body.blocks[0].markdown.includes("$\\pi r^2$"));
+  checkpoint(stage);
 
   stage = "registration refuses a draft holding a preserved block";
   const draftId = crypto.randomUUID();

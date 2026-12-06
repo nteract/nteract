@@ -17,7 +17,7 @@ import {
   recordFormatsWritten,
   MEMBER_FORMATS,
   MEMBER_TYPES,
-} from "./document-types.mjs";
+} from "./document-types.ts";
 
 test("the registry names Page format 3, comments format 2, sources format 1 and view format 1", () => {
   assert.deepEqual(DOCUMENT_TYPES, {

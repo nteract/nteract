@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { textPath } from "./richtext.mjs";
+import { textPath } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
 import {
   createProgressTargets,
   resolveProgressTargets,
   resolvePeerSelection,
   validatePeerSelection,
-} from "./presence.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+} from "./presence.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 function fixture(markdown = "Before **🌊 passage** and after.") {
   return A.change(A.from({ blocks: {}, comments: {} }), (doc) => {
@@ -160,13 +160,10 @@ test("targets require known heads and bounded distinct passages", () => {
     () => targets(doc, "Before", { node_id: "999999@abcdef" }),
     expectedError(404, "presence_target_not_found"),
   );
-  // A target names a block; a node's id is the wrong kind.
+  // A target accepts a top-level node's id and resolves it to its block.
   const [node] = nodeAddresses(doc, "one");
   assert.ok(node);
-  assert.throws(
-    () => targets(doc, "Before", { node_id: node }),
-    expectedError(400, "wrong_address_kind"),
-  );
+  assert.equal(targets(doc, "Before", { node_id: node })[0].block_id, "one");
 });
 
 test("context disambiguates repeated passages and cannot cross rich structural boundaries", () => {

@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "../worker/index.mjs";
+import worker from "../worker/index.ts";
 import { readFileSync } from "node:fs";
 import {
   DATA_FORMAT_ADVICE,
   MEDIA_GUIDES,
   VISUAL_CHOICE_ADVICE,
   mediaGuide,
-} from "../agent-media-guides.mjs";
-import { agentGuide } from "../agent-guide.mjs";
-import { validateSourceOperation } from "../model/sources-doc.mjs";
-import { inspectOutputAsset } from "../shared/output-assets.mjs";
-import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
-import { validateViewOperation } from "../model/view-doc.mjs";
-import { validateEditFields, validateNodeInsertion } from "../model/page.mjs";
-import { compileAnywidgetSpec } from "../shared/anywidget-spec.mjs";
+} from "../agent-media-guides.ts";
+import { agentGuide } from "../agent-guide.ts";
+import { validateSourceOperation } from "../model/sources-doc.ts";
+import { inspectOutputAsset } from "../shared/output-assets.ts";
+import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
+import { validateViewOperation } from "../model/view-doc.ts";
+import { validateEditFields, validateNodeInsertion } from "../model/page.ts";
+import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
-import { tools } from "../mcp.mjs";
+import { standardImports } from "../shared/widget-imports.ts";
+import { tools } from "../mcp.ts";
 
 const origin = "https://pages.example";
 const env = {
@@ -118,16 +119,26 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     );
     assert.ok(guide.includes('"view_type": "module"'));
     assert.ok(guide.includes('"activity-controls"'));
-    assert.ok(guide.includes("read_page.libraries"));
+    assert.ok(guide.includes(`${site}/llms/libraries.txt`));
     assert.ok(guide.includes("view.catalog_revision"));
     // What a view can import, and what set_view does when it can't.
     assert.ok(
       guide.includes(
-        "A view's modules can import the names in read_page.libraries, a name bound in imports, data/<alias> for a file bound in data, or an https: URL.",
+        `A view's modules can import the names in [Hosted view libraries](${site}/llms/libraries.txt), a name bound in imports, data/<alias> for a file bound in data, or an https: URL.`,
       ),
     );
     assert.ok(!guide.includes("This host offers no libraries."));
     assert.ok(guide.includes("refuses the view with invalid_view when a static import can't load"));
+    const librariesText = await (
+      await worker.fetch(new Request(site + "/llms/libraries.txt"), config)
+    ).text();
+    assert.ok(librariesText.includes("https://semiotic.nteract.io/llms.txt"));
+    for (const name of standardImports) {
+      assert.ok(
+        librariesText.includes(`\`${name}\``),
+        `${site} /llms/libraries.txt missing ${name}`,
+      );
+    }
   }
 });
 
@@ -194,8 +205,8 @@ test("published tool examples pass current source and view validators", () => {
         } else {
           assert.equal(op.op, "insert_node");
           validateNodeInsertion(op);
-          assert.equal(op.node.type, "view");
-          assert.ok(op.node.attrs.view_id);
+          assert.equal(op.type, "view");
+          assert.ok(op.attrs.view_id);
           placements++;
         }
       }
@@ -229,7 +240,7 @@ test("the views guide teaches files asked with await, the table, and change list
     'const table = await model.get("activity").parquet();\n  el.append(Plot.barY(table, { x: "day", y: "people" }).plot());',
     'model.on("change:activity", draw);\n  await draw();',
     'For plain rows, read (await model.get("activity").parquet()).toArray()',
-    "A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names read_page.libraries lists.",
+    "A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names listed there.",
   ])
     assert.ok(guide.includes(sentence), sentence);
   assert.doesNotMatch(guide, /loadTableFile/);
@@ -371,4 +382,12 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
   const darkAssetDesc = tools.find(({ name }) => name === "edit_page").inputSchema.properties
     .operations.items.properties.dark_asset_id.description;
   assert.match(darkAssetDesc, /transparent backgrounds on diagrams/);
+  const editDesc = tools.find(({ name }) => name === "edit_page").description;
+  for (const snippet of ["set_source:", "set_view:", "insert_node:"])
+    assert.ok(editDesc.includes(snippet), snippet);
+  assert.ok(
+    views.includes(
+      'Plot.plot({\n    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],\n    style: "--plot-background: var(--card); color: var(--card-foreground)",\n  })',
+    ),
+  );
 });

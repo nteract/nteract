@@ -3,15 +3,15 @@
 // triggers mid-recovery.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   RECOVERY_RERUNS,
   REJECT,
   SignedOutRecovery,
   recoveryMachine,
   recoverySpec,
-} from "./signed-out-recovery.mjs";
-import { ProjectList } from "./project-list.mjs";
+} from "./signed-out-recovery.ts";
+import { ProjectList } from "./project-list.ts";
 
 const idle = (generation = 0) => ({ name: "idle", generation });
 const recovering = (rearm = false, reruns = 0, generation = 1) => ({

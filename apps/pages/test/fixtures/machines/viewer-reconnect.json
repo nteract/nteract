@@ -1,6 +1,6 @@
 {
   "machine": "viewer-reconnect",
-  "description": "Automatic reconnects for one viewer PageSession: a 10 s deadline on each socket's authenticated handshake, exponential backoff with a 60 s cap for transient failures, a stop on a refused signing key, a host's Retry-After as the least wait (capped at 60 s), a pause after six admission refusals in a row, and an outage report from the seventh transient failure in a row while retries continue. A tab hidden for five minutes parks (closes its socket on purpose, with no retry and no backoff) once the host has every edit, and reconnects when it shows or takes a local change. Runs against viewer/reconnect-machine.mjs in viewer/reconnect-machine.test.mjs.",
+  "description": "Automatic reconnects for one viewer PageSession: a 10 s deadline on each socket's authenticated handshake, exponential backoff with a 60 s cap for transient failures, a stop on a refused signing key, a host's Retry-After as the least wait (capped at 60 s), a pause after six admission refusals in a row, and an outage report from the seventh transient failure in a row while retries continue. A tab hidden for five minutes parks (closes its socket on purpose, with no retry and no backoff) once the host has every edit, and reconnects when it shows or takes a local change. Runs against viewer/reconnect-machine.ts in viewer/reconnect-machine.test.mjs.",
   "states": [
     "ready",
     "handshaking",
@@ -31,6 +31,7 @@
     "ready/failed": [
       "transient",
       "outage",
+      "busy-outage",
       "refusal",
       "last-refusal",
       "retry-after"
@@ -38,6 +39,7 @@
     "handshaking/failed": [
       "transient",
       "outage",
+      "busy-outage",
       "refusal",
       "last-refusal",
       "retry-after"
@@ -105,33 +107,107 @@
   "rows": [
     {
       "label": "scheduled admitted lease starts at base backoff",
-      "state": { "name": "ready", "attempts": 8, "refusals": 2 },
-      "event": { "type": "leaseExpired" },
-      "expect": { "state": { "name": "waiting", "attempts": 1, "refusals": 0 }, "effects": [{ "type": "schedule", "step": 500 }] }
+      "state": {
+        "name": "ready",
+        "attempts": 8,
+        "refusals": 2
+      },
+      "event": {
+        "type": "leaseExpired"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempts": 1,
+          "refusals": 0
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "step": 500
+          }
+        ]
+      }
     },
     {
       "label": "unadmitted lease is not a healthy connection",
-      "state": { "name": "handshaking", "attempts": 8, "refusals": 2 },
-      "event": { "type": "leaseExpired" },
-      "expect": { "state": { "name": "handshaking", "attempts": 8, "refusals": 2 }, "effects": [], "rejected": "No socket stayed admitted" }
+      "state": {
+        "name": "handshaking",
+        "attempts": 8,
+        "refusals": 2
+      },
+      "event": {
+        "type": "leaseExpired"
+      },
+      "expect": {
+        "state": {
+          "name": "handshaking",
+          "attempts": 8,
+          "refusals": 2
+        },
+        "effects": [],
+        "rejected": "No socket stayed admitted"
+      }
     },
     {
       "label": "late lease cannot change a pending retry",
-      "state": { "name": "waiting", "attempts": 8, "refusals": 2 },
-      "event": { "type": "leaseExpired" },
-      "expect": { "state": { "name": "waiting", "attempts": 8, "refusals": 2 }, "effects": [], "rejected": "No socket stayed admitted" }
+      "state": {
+        "name": "waiting",
+        "attempts": 8,
+        "refusals": 2
+      },
+      "event": {
+        "type": "leaseExpired"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempts": 8,
+          "refusals": 2
+        },
+        "effects": [],
+        "rejected": "No socket stayed admitted"
+      }
     },
     {
       "label": "lease cannot bypass key refusal",
-      "state": { "name": "refused", "attempts": 8, "refusals": 2 },
-      "event": { "type": "leaseExpired" },
-      "expect": { "state": { "name": "refused", "attempts": 8, "refusals": 2 }, "effects": [], "rejected": "No socket stayed admitted" }
+      "state": {
+        "name": "refused",
+        "attempts": 8,
+        "refusals": 2
+      },
+      "event": {
+        "type": "leaseExpired"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "attempts": 8,
+          "refusals": 2
+        },
+        "effects": [],
+        "rejected": "No socket stayed admitted"
+      }
     },
     {
       "label": "lease cannot bypass pause",
-      "state": { "name": "paused", "attempts": 8, "refusals": 6 },
-      "event": { "type": "leaseExpired" },
-      "expect": { "state": { "name": "paused", "attempts": 8, "refusals": 6 }, "effects": [], "rejected": "No socket stayed admitted" }
+      "state": {
+        "name": "paused",
+        "attempts": 8,
+        "refusals": 6
+      },
+      "event": {
+        "type": "leaseExpired"
+      },
+      "expect": {
+        "state": {
+          "name": "paused",
+          "attempts": 8,
+          "refusals": 6
+        },
+        "effects": [],
+        "rejected": "No socket stayed admitted"
+      }
     },
     {
       "label": "the first retry waits about half a second",
@@ -235,7 +311,8 @@
             "step": 32000
           },
           {
-            "type": "reportOutage"
+            "type": "reportOutage",
+            "kind": "unreachable"
           }
         ]
       }
@@ -264,7 +341,8 @@
             "step": 60000
           },
           {
-            "type": "reportOutage"
+            "type": "reportOutage",
+            "kind": "unreachable"
           }
         ]
       }
@@ -293,7 +371,8 @@
             "step": 60000
           },
           {
-            "type": "reportOutage"
+            "type": "reportOutage",
+            "kind": "unreachable"
           }
         ]
       }
@@ -432,7 +511,8 @@
             "minMs": 1000
           },
           {
-            "type": "reportOutage"
+            "type": "reportOutage",
+            "kind": "unreachable"
           }
         ]
       }
@@ -1071,7 +1151,8 @@
             "step": 32000
           },
           {
-            "type": "reportOutage"
+            "type": "reportOutage",
+            "kind": "unreachable"
           }
         ]
       }
@@ -1139,7 +1220,8 @@
             "step": 32000
           },
           {
-            "type": "reportOutage"
+            "type": "reportOutage",
+            "kind": "unreachable"
           }
         ]
       }
@@ -2764,6 +2846,75 @@
         },
         "effects": [],
         "rejected": "No reconnect is scheduled"
+      }
+    },
+    {
+      "label": "seventh consecutive busy failure from ready reports a busy outage",
+      "case": "busy-outage",
+      "state": {
+        "name": "ready",
+        "attempts": 6,
+        "refusals": 0
+      },
+      "event": {
+        "type": "failed",
+        "refused": false,
+        "busy": true
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempts": 7,
+          "refusals": 0
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "step": 32000
+          },
+          {
+            "type": "reportOutage",
+            "kind": "busy"
+          }
+        ]
+      }
+    },
+    {
+      "label": "seventh consecutive busy failure during handshake reports a busy outage",
+      "case": "busy-outage",
+      "state": {
+        "name": "handshaking",
+        "attempts": 6,
+        "refusals": 0
+      },
+      "event": {
+        "type": "failed",
+        "refused": false,
+        "busy": true
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempts": 7,
+          "refusals": 0
+        },
+        "effects": [
+          {
+            "type": "disarmHandshake"
+          },
+          {
+            "type": "abandonHandshake",
+            "reason": "failed"
+          },
+          {
+            "type": "schedule",
+            "step": 32000
+          },
+          {
+            "type": "reportOutage",
+            "kind": "busy"
+          }
+        ]
       }
     }
   ]

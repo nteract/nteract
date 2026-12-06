@@ -1,19 +1,11 @@
-// One disposable Page through real HTTP and MCP. The default uses local OIDC.
-// Live use is limited to Page10 and requires --allow-page10 plus an existing
-// authorized PAGES_API_KEY_FILE. This script never starts servers or deploys.
+// One disposable Page through real HTTP and MCP using local OIDC.
+// This script never starts servers or deploys.
+import { localSmokeOrigin } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { parseEnv } from "node:util";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { pageUrl } from "../shared/routes.mjs";
+import { pageUrl } from "../shared/routes.ts";
 
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9896";
-const target = new URL(origin);
-assert.equal(target.origin, origin, "PAGES_ORIGIN must be an origin without a trailing slash");
-const local = target.hostname === "localhost" && target.protocol === "http:";
-const page10 = origin === "https://page10.runtimed.run" && process.argv.includes("--allow-page10");
-assert.ok(local || page10, "Only local OIDC or explicitly opted-in Page10 is supported");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9896");
 const secrets = new Set();
 const report = { origin, completed: [], cleanedUp: false };
 const started = performance.now();
@@ -53,41 +45,6 @@ function request(path, options = {}) {
     redirect: "manual",
     signal: AbortSignal.timeout(Math.min(15000, remaining)),
   });
-}
-async function existingApiKey(path) {
-  const before = await lstat(path);
-  assert.ok(
-    before.isFile() && !before.isSymbolicLink(),
-    "API key file must be a regular nonsymlink file",
-  );
-  assert.equal(before.uid, process.getuid(), "API key file must belong to the current user");
-  assert.equal(before.mode & 0o077, 0, "API key file must be readable only by its owner");
-  assert.ok(before.size <= 65536, "API key file exceeds the bounded fixture size");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let source;
-  try {
-    const after = await file.stat();
-    assert.ok(
-      after.isFile() &&
-        after.dev === before.dev &&
-        after.ino === before.ino &&
-        after.uid === before.uid &&
-        (after.mode & 0o077) === 0 &&
-        after.size <= 65536,
-      "API key file changed while it was being opened",
-    );
-    source = await file.readFile("utf8");
-  } finally {
-    await file.close();
-  }
-  const key = /^\s*(?:export\s+)?ANACONDA_API_KEY\s*=/m.test(source)
-    ? parseEnv(source).ANACONDA_API_KEY?.trim()
-    : source.trim();
-  assert.ok(
-    key && !/[\r\n]/.test(key),
-    "API key file must contain a raw key or ANACONDA_API_KEY dotenv entry",
-  );
-  return key;
 }
 async function login() {
   const cookies = new Map();
@@ -186,17 +143,7 @@ const openingHeading = async () =>
   )?.node_id;
 
 try {
-  let authentication;
-  if (local) authentication = await login();
-  else {
-    assert.ok(
-      process.env.PAGES_API_KEY_FILE,
-      "Page10 requires an existing authorized PAGES_API_KEY_FILE",
-    );
-    const key = await existingApiKey(process.env.PAGES_API_KEY_FILE);
-    secrets.add(key);
-    authentication = { Authorization: `Bearer ${key}` };
-  }
+  const authentication = await login();
   headers = {
     ...authentication,
     Origin: origin,
@@ -278,13 +225,18 @@ try {
   const inserted = await mcp("edit_page", insertArgs);
   const withTitle = await read();
   // A null anchor writes before the first node, inside the first block.
-  assert.equal(withTitle.blocks[0].node_id, initial.blocks[0].node_id);
+  assert.equal(withTitle.blocks.length, 1);
   assert.equal(withTitle.blocks[0].markdown, `# ${fixtureTitle}\n\n${introduction}`);
   const titleHeading = await openingHeading();
   warning(inserted, titleHeading);
   complete(stage);
 
   stage = "an exact edit retry preserves its warning and heads after an unrelated patch";
+  const keepMatch = await http("read_page", {
+    page_id: pageId,
+    search: ["Keep this text unchanged."],
+    context_nodes: 0,
+  });
   const patched = await http("edit_page", {
     page_id: pageId,
     revision: withTitle.revision,
@@ -292,7 +244,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: initial.blocks[0].node_id,
+        node_id: keepMatch.blocks[0].nodes[0],
         match_text: "Keep this text unchanged.",
         replacement: "Preserve this text unchanged.",
       },

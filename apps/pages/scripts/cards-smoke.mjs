@@ -10,7 +10,7 @@
 // catalog read lands before the server's list never draws its title, while an
 // unregistered draft on the same device still shows.
 //
-// The library device cache (viewer/library-device-cache.mjs): with every
+// The library device cache (viewer/library-device-cache.ts): with every
 // tool call held, a reload paints the rows and their previews from the
 // device; releasing them moves no card and keeps layout shift under 0.1, at
 // a wide and a narrow width. A second account signed in on the same browser
@@ -29,7 +29,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-cards" });
 const shots = process.env.PAGES_CARD_SHOTS || output;
@@ -97,7 +97,12 @@ const PAGES = [
 ];
 
 async function edit(page, pageId, [from, to]) {
-  const read = await tool(page, "read_page", { page_id: pageId, comments: "none" });
+  const read = await tool(page, "read_page", {
+    page_id: pageId,
+    search: [from],
+    context_nodes: 0,
+    comments: "none",
+  });
   assert.equal(read.status, 200, JSON.stringify(read.body));
   const patched = await tool(page, "edit_page", {
     page_id: pageId,
@@ -106,7 +111,7 @@ async function edit(page, pageId, [from, to]) {
     operations: [
       {
         op: "replace_match",
-        node_id: read.body.blocks[0].node_id,
+        node_id: read.body.blocks[0].nodes[0],
         match_text: from,
         replacement: to,
       },
@@ -144,7 +149,7 @@ const card = (page, title) =>
     .filter({ has: page.locator(`.index-card-title[title="${title}"]`) });
 
 /** Run `action` ("get", "put" or "delete") on one entry of the local Page
- * catalog (viewer/local-catalog.mjs) in `page`'s browser. Entries are JSON;
+ * catalog (viewer/local-catalog.ts) in `page`'s browser. Entries are JSON;
  * "get" drops the Automerge snapshots. */
 const localCatalog = (page, action, key, value) =>
   page.evaluate(
@@ -186,7 +191,7 @@ const localCatalog = (page, action, key, value) =>
 const catalogKey = (principal, pageId) => `account/${encodeURIComponent(principal)}/${pageId}`;
 
 /** The library device cache's keys and records in `page`'s browser
- * (viewer/library-device-cache.mjs). */
+ * (viewer/library-device-cache.ts). */
 const deviceRecords = (page) =>
   page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
@@ -389,7 +394,9 @@ try {
         card(page, spec.title).locator(".page-card-preview").locator(spec.expect.selector).first(),
       ).toContainText(spec.expect.selector === "h1" ? "Goals for the release" : spec.expect.text);
     }
-    assert.ok(held.length > 0, "the library asked the server");
+    await expect
+      .poll(() => held.length, { message: "the library asked the server", timeout: 30000 })
+      .toBeGreaterThan(0);
     assert.equal(answered, 0, "rows and previews painted before any tools response");
     const before = await cardBoxes(page);
     await shoot(page, `cards-device-${label}.png`);
@@ -421,7 +428,9 @@ try {
     await expect(owner.locator(".library-view")).toBeVisible({ timeout: 60000 });
     const landed = (await probe(owner)).titles;
     await owner.goto(`${origin}/?grid=1`);
-    await expect(owner.locator(".library-empty")).toBeVisible({ timeout: 30000 });
+    await expect(owner.getByRole("heading", { name: "Get started", exact: true })).toBeVisible({
+      timeout: 30000,
+    });
     const session = (await api(owner, "/api/auth/session")).body.identity.principal;
     assert.notEqual(session, ownerPrincipal);
     const seen = [...landed, ...(await probe(owner)).titles];
@@ -530,7 +539,9 @@ try {
   );
   await alice.reload();
   await expect(card(alice, "Device draft")).toBeVisible({ timeout: 30000 });
-  assert.ok(heldTools.length > 0, "the library asked the server");
+  await expect
+    .poll(() => heldTools.length, { message: "the library asked the server", timeout: 30000 })
+    .toBeGreaterThan(0);
   const listed = alice.waitForResponse(
     (response) =>
       response.url().endsWith("/api/tools") &&

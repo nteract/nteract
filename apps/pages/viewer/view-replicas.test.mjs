@@ -13,9 +13,9 @@ import {
   MISSING_ATTEMPTS,
   lookAgainDelay,
   retryDelay,
-} from "./host-doc-open-machine.mjs";
-import { MAX_VIEWS, VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.mjs";
-import { VIEW_MEDIA_TYPE } from "./view-store.mjs";
+} from "./host-doc-open-machine.ts";
+import { MAX_VIEWS, VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
+import { VIEW_MEDIA_TYPE } from "./view-store.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";

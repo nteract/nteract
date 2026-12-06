@@ -4,7 +4,7 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
-@import "@nteract/odometer/style.css";
+@import "./odometer.css";
 /* Shared primitives aliased from @/components/ui live outside this package;
    @source pulls their utility classes into this build. */
 @source "../../../src/components/ui";

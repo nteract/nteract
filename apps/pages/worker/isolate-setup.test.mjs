@@ -3,15 +3,15 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { randomSecret, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { authenticate } from "./auth.mjs";
+import { authenticate } from "./auth.ts";
 import {
   isolateSetup,
   isolateSetupTimeouts,
   isolateSingleFlight,
   setupAction,
   setupTransition,
-} from "./isolate-setup.mjs";
-import worker from "./index.mjs";
+} from "./isolate-setup.ts";
+import worker from "./index.ts";
 
 // Real I/O turns. Tests mock only setTimeout, so these still advance.
 const turns = async (count = 50) => {

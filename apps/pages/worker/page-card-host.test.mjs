@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { cardKey, pageCard } from "../model/page-card.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
-import { CONTENT_ACTIVITY_KEY } from "./content-activity.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
+import { CONTENT_ACTIVITY_KEY } from "./content-activity.ts";
 import { fixture, pageId, trashArgs } from "./trash-fixture.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 
@@ -12,7 +12,7 @@ import { cardBucket } from "./card-bucket-fixture.mjs";
 // flush, the skip when the card didn't change, a card write that fails
 // without failing the edit, the host's own bucket adapter under the
 // ordering fence, and card writes racing a purge
-// (worker/page-card-writer.mjs).
+// (worker/page-card-writer.ts).
 
 /** Emit `change` with patches from the fixture's handle, as the repo does. */
 function emitting(page) {

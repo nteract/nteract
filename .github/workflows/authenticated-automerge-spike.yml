@@ -1,36 +1,42 @@
 name: Pages experiment
 
-# Unit tests, typecheck, and build for Pages. Browser E2E runs in
-# pages-browser-e2e.yml.
+# Typecheck, build, unit tests and a release package check for Pages. Browser
+# E2E runs in pages-browser-e2e.yml.
 
 on:
   pull_request:
     paths:
       - apps/pages/**
-      - apps/notebook-cloud/src/**
+      - scripts/licenses/katex-fonts.txt
       - packages/local-oidc/src/**
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
+      - src/components/ui/**
+      - src/lib/utils.ts
       - src/styles/notebook-tokens.css
       - .github/workflows/authenticated-automerge-spike.yml
   push:
     branches: [main]
     paths:
       - apps/pages/**
-      - apps/notebook-cloud/src/**
+      - scripts/licenses/katex-fonts.txt
       - packages/local-oidc/src/**
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
+      - src/components/ui/**
+      - src/lib/utils.ts
       - src/styles/notebook-tokens.css
       - .github/workflows/authenticated-automerge-spike.yml
   workflow_dispatch:
@@ -38,8 +44,8 @@ on:
 permissions:
   contents: read
 
-# Pull requests cancel superseded runs. Every main push runs to completion on
-# its own SHA so each candidate commit gets a green release bundle.
+# Pull requests cancel superseded runs. A run on main is never cancelled by a
+# later push.
 concurrency:
   group: authenticated-automerge-spike-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -71,12 +77,13 @@ jobs:
       - name: Build native Pages Worker and browser
         run: pnpm run build
 
-  # Builds the release bundle from a tree no test has run in, so the receipt
-  # can say source_dirty false. stageArtifacts checks every file against the
-  # receipt before it writes the bundle outside the checkout. A deploy of
-  # this artifact must still require the whole run to be green.
+  # Builds the release package from a tree no test has run in, with the steps
+  # pages-package-release.yml runs on main, then checks the archive the way that
+  # workflow's publish job does before it attests. A source change that would
+  # stop a release fails here, on the pull request. Nothing is uploaded: a
+  # published package comes only from the release workflow.
   release:
-    name: Pages release bundle
+    name: Pages release package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -100,48 +107,66 @@ jobs:
         run: pnpm run setup
       - name: Build native Pages Worker and browser
         run: pnpm run build
-      - name: Stage and verify the release bundle
+      - name: Package
+        id: package
         env:
-          RELEASE_DIR: ${{ runner.temp }}/pages-release
-          SOURCE_SHA: ${{ github.sha }}
+          OUT: ${{ runner.temp }}/pages-package
         run: |
-          node --input-type=module <<'EOF'
-          import { appendFileSync, readFileSync } from "node:fs";
-          import path from "node:path";
-          import { stageArtifacts } from "./scripts/stage-artifacts.mjs";
-
-          const { RELEASE_DIR, SOURCE_SHA, GITHUB_STEP_SUMMARY } = process.env;
-          stageArtifacts("dist", RELEASE_DIR);
-          const receipt = JSON.parse(
-            readFileSync(path.join(RELEASE_DIR, "build-receipt.json"), "utf8"),
-          );
-          if (receipt.source_sha !== SOURCE_SHA)
-            throw new Error(`Receipt source_sha ${receipt.source_sha} is not ${SOURCE_SHA}`);
-          if (receipt.source_dirty !== false)
-            throw new Error("Receipt says the build tree was dirty");
-          console.log(`build_id=${receipt.build_id}`);
-          console.log(`source_sha=${receipt.source_sha}`);
-          console.log(`files=${Object.keys(receipt.files).length}`);
-          appendFileSync(
-            GITHUB_STEP_SUMMARY,
-            [
-              "### Pages release bundle",
-              "",
-              `- build_id: \`${receipt.build_id}\``,
-              `- source_sha: \`${receipt.source_sha}\``,
-              `- files: ${Object.keys(receipt.files).length} certified, plus build-receipt.json`,
-              "",
-            ].join("\n"),
-          );
-          EOF
-      - name: Upload the release bundle
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: pages-release
-          path: ${{ runner.temp }}/pages-release
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}
+          node scripts/release-package.mjs "$OUT" | tee "$RUNNER_TEMP/package.json"
+          echo "build_id=$(jq -r .build_id "$RUNNER_TEMP/package.json")" >> "$GITHUB_OUTPUT"
+          echo "source_commit=$(jq -r .source_commit "$RUNNER_TEMP/package.json")" >> "$GITHUB_OUTPUT"
+          ls -l "$OUT"
+      # The publish job in pages-package-release.yml runs these checks on the
+      # package it is about to attest. That job runs no repository code, so it
+      # cannot share a script with this one: keep the two steps the same.
+      - name: Check the files against each other
+        working-directory: ${{ runner.temp }}/pages-package
+        env:
+          BUILD_ID: ${{ steps.package.outputs.build_id }}
+          SOURCE_COMMIT: ${{ steps.package.outputs.source_commit }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          [[ "$BUILD_ID" =~ ^[0-9a-f]{12}$ ]]
+          [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$SOURCE_COMMIT" = "$EXPECTED_COMMIT"
+          test "$(find . -type f | sort | tr '\n' ' ')" = "./pages-package-$BUILD_ID.manifest.json ./pages-package-$BUILD_ID.tar.gz ./pages-package-$BUILD_ID.tar.gz.sha256 "
+          sha256sum -c "pages-package-$BUILD_ID.tar.gz.sha256"
+          digest="$(sha256sum "pages-package-$BUILD_ID.tar.gz" | cut -d' ' -f1)"
+          test "$(jq -r .archive.sha256 "pages-package-$BUILD_ID.manifest.json")" = "$digest"
+          test "$(jq -r .build_id "pages-package-$BUILD_ID.manifest.json")" = "$BUILD_ID"
+          test "$(jq -r .source_commit "pages-package-$BUILD_ID.manifest.json")" = "$SOURCE_COMMIT"
+          # Only regular files, and only the entries a Pages package has.
+          tar -tvzf "pages-package-$BUILD_ID.tar.gz" | grep -v '^-' && exit 1
+          tar -tzf "pages-package-$BUILD_ID.tar.gz" | cut -d/ -f1 | sort -u | tr '\n' ' ' \
+            | grep -qx 'build-receipt.json output public worker wrangler.json '
+          # Every member path: the exact package layout, no dot components, no
+          # duplicates, the manifest's entry list.
+          archive="pages-package-$BUILD_ID.tar.gz"
+          manifest="pages-package-$BUILD_ID.manifest.json"
+          members="$RUNNER_TEMP/members"
+          tar -tzf "$archive" > "$members"
+          layout='^(build-receipt\.json|wrangler\.json|output/worker\.js|output/wrangler\.json|worker/[A-Za-z0-9_-][A-Za-z0-9._-]*|public/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*)$'
+          if grep -vE "$layout" "$members"; then
+            echo "::error::The archive has a member outside the package layout"
+            exit 1
+          fi
+          if grep -E '(^|/)\.\.?(/|$)' "$members"; then
+            echo "::error::The archive has a member with a . or .. component"
+            exit 1
+          fi
+          test -z "$(sort "$members" | uniq -d)"
+          grep -qx 'worker/index.js' "$members"
+          grep -qx 'output/worker.js' "$members"
+          grep -qx 'output/wrangler.json' "$members"
+          diff <(sort "$members") <(jq -r '.entries[].path' "$manifest" | sort)
+          {
+            echo "### Pages release package"
+            echo
+            echo "- build_id: \`$BUILD_ID\`"
+            echo "- source_commit: \`$SOURCE_COMMIT\`"
+            echo "- archive: $(jq -r .archive.bytes "$manifest") bytes, sha256 \`$digest\`"
+            echo "- entries: $(wc -l < "$members" | tr -d ' ')"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The native suite is most of the gate's wall time, so it runs as parallel
   # shards of the same file list. Node sorts the test files and gives file k to

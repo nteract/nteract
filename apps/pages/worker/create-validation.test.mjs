@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog, Page } from "./index.mjs";
+import { Catalog, Page } from "./index.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { operationKey } from "./mutations.mjs";
+import { operationKey } from "./mutations.ts";
 
 class Storage {
   values = new Map();

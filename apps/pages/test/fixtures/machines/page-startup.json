@@ -1,6 +1,6 @@
 {
   "machine": "page-startup",
-  "description": "How a Page host starts: a shared-Page check answers from the host record until a request needs the document, which boots the repo once inside blockConcurrencyWhile; a failed boot resets the object, and an object whose blockConcurrencyWhile rejected while its record read or boot ran is abandoned. Runs against worker/page-startup.mjs in worker/page-startup.test.mjs.",
+  "description": "How a Page host starts: a shared-Page check answers from the host record until a request needs the document, which boots the repo once inside blockConcurrencyWhile; a failed boot resets the object, and an object whose blockConcurrencyWhile rejected while its record read or boot ran is abandoned. Runs against worker/page-startup.ts in worker/page-startup.test.mjs.",
   "states": ["loading", "metadata", "booting", "ready", "failed", "abandoned"],
   "events": ["loaded", "catalog", "document", "booted", "bootFailed", "reset"],
   "unreachable": [

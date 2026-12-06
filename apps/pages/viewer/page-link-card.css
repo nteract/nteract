@@ -1,4 +1,4 @@
-/* The hover card for a link to another Page or a Project (PageLinkCard.jsx),
+/* The hover card for a link to another Page or a Project (PageLinkCard.tsx),
    drawn as the design's mockup: the popover tokens, a 12px radius and a
    softer, wider shadow than the link menu's surface (link-popover.css), so
    it reads as a preview rather than a menu. Its first screen is the library
@@ -9,21 +9,14 @@
   box-sizing: border-box;
   width: min(296px, calc(100vw - 24px));
   padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--popover, var(--surface));
-  color: var(--popover-foreground, var(--foreground));
-  box-shadow:
-    0 12px 32px #0000001f,
-    0 2px 6px #0000000f;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
   font-size: 13px;
   line-height: 1.4;
   animation: page-link-card-in 120ms ease-out;
-}
-:root.dark .page-link-card {
-  box-shadow:
-    0 14px 36px #000000a6,
-    0 0 0 1px #ffffff12;
 }
 @keyframes page-link-card-in {
   from {
@@ -102,25 +95,6 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
-}
-.page-link-card-actions :is(a, button) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13.5px;
-  font-weight: 550;
-  text-decoration: none;
-}
-.page-link-card-actions .subtle-button {
-  border-color: var(--border);
-}
-.page-link-card-actions svg {
-  width: 15px;
-  height: 15px;
 }
 .page-link-card-lock {
   display: flex;

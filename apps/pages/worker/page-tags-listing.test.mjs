@@ -10,9 +10,9 @@ import {
   migrateCatalogIndex,
   reportPageIndex,
   retirePageIndex,
-} from "./catalog-index.mjs";
+} from "./catalog-index.ts";
 import { at, catalogFixture, id, member, owner } from "./catalog-fixture.mjs";
-import { PAGE_TAGS_MIGRATIONS, migratePageTags } from "./page-tags-store.mjs";
+import { PAGE_TAGS_MIGRATIONS, migratePageTags } from "./page-tags-store.ts";
 
 /** Pages the member owns (1 to 4) and one shared with them (100), with tags. */
 const TAGS = new Map([

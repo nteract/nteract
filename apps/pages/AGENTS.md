@@ -13,8 +13,15 @@ Keep the two distinct.
 | Targets and releases | [DEPLOYMENT.md](DEPLOYMENT.md) |
 
 The gate workflow is `authenticated-automerge-spike.yml` ("Pages experiment").
-`scripts/promote-artifact.mjs` pins that name, so it changes with it. Pages is a
-product.
+Pages is a product.
+
+The required `Pages typecheck` check runs in the root `build.yml`, gated on the
+`pages` path filter there. That lane is install, `setup`, typecheck and build,
+with no tests. It is the one lane that compiles Pages in the merge queue, so the
+build's own rules, such as the home route's size ceiling, gate the merge there.
+The required `Lint & Format` check runs `vp check` for a Pages change as well.
+The native suite and the release package check stay in the gate workflow. The
+browser E2E runs in `pages-browser-e2e.yml`.
 
 ## Rules for rich-text work
 
@@ -76,25 +83,58 @@ product.
 
 Pages is in the root pnpm workspace (`@nteract/pages`) and declares shared
 workspace packages (`@nteract/identity`, `@nteract/session`,
-`@nteract/local-oidc`, `@nteract/output-frame`) as `workspace:*` dependencies.
-`tsconfig.json` `paths` lets `esbuild`, `tsx`, and `tsc` resolve workspace
-TypeScript source directly.
+`@nteract/local-oidc`, `@nteract/output-frame`, `@nteract/sharing-panel`,
+`@nteract/mermaid-renderer`) as `workspace:*` dependencies.
+Editors and CI read `tsconfig.json` to check workspace source and the renderer
+packages’ declarations. esbuild and tsx extend it with `tsconfig.runtime.json`
+to load the renderer packages’ JavaScript entry points.
 
 - Import a shared package by name: `@nteract/identity`, `@nteract/session`,
-  `@nteract/local-oidc`, `@nteract/output-frame`. Don't add a relative import
-  that leaves `apps/pages`. A few older ones remain; move one to a package name
-  when you touch it.
-- `@cloud/*` reaches into `apps/notebook-cloud/src`. Don't add imports through
-  it. When Pages needs code from there, move the code into a package first and
-  import the package from both apps.
+  `@nteract/local-oidc`, `@nteract/output-frame`, `@nteract/sharing-panel`,
+  `@nteract/mermaid-renderer`. Don't add a relative import
+  that leaves `apps/pages`, and don't reach into `apps/notebook-cloud/src`.
+  When Pages needs shared code, move it into a package under `packages/` first
+  and import the package from both apps.
+- **Shared shadcn UI primitives (`@/components/ui/*` and `@/lib/utils`)**: per
+  [ADR: Shared UI Primitives](../../docs/adr/shared-ui-primitives-package.md),
+  Pages aliases the monorepo's `src/components/ui/*` and `src/lib/utils.ts`
+  directly (just as `packages/sift` does) rather than vendoring copies.
+  `scripts/browser-tailwind.mjs` compiles only the Tailwind v4 utilities
+  referenced by `apps/pages/viewer/` and imported `src/components/ui/*` files
+  into `app.css` without preflight, so Wordgard prose styles are untouched.
+  Off-home-route stylesheets are injected on demand by
+  `scripts/browser-lazy-styles.mjs` rather than inflating render-blocking
+  `app.css`. Element resets in `viewer/style.css` sit in `@layer base` below
+  Tailwind's `@layer utilities`; existing unlayered viewer classes still outrank
+  `@layer utilities`, so migrate an element to Tailwind/shadcn rather than
+  layering utility classes onto a legacy unlayered class selector.
+- **Design Law**: Pages chrome follows the ratified Design Law in
+  [src/components/ui/AGENTS.md](../../src/components/ui/AGENTS.md#design-law-ratified-2026-07-07)
+  (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with
+  no offset, and skeleton-first loading). Optional build updates render as a
+  compact `.build-update-action` button in `.header-actions` (icon + dot on
+  phone widths) with zero vertical shift, escalating to a strip only if reload
+  blocks on unsaved edits or the protocol floor rises. Blocking page-level
+  banners render in `.status-stack` via `@/components/ui/notice`
+  (`variant="strip"`) as full-bleed tinted chrome strips (≤8% `--sev-*` tint,
+  1px bottom hairline) aligned edge-to-edge with `.app-header`. Keep
+  `.app-header` on `--background` with a 1px bottom hairline above any visible
+  strip so header, toolbar, banner and document stay visually distinct. Use
+  semantic tokens from
+  `src/styles/notebook-tokens.css` (`--background`, `--card`, `--popover`,
+  `--border`, `--accent`, `--ring`, `--radius-sm/md/lg`,
+  `--shadow-sm/popover/modal/sheet`, `--sev-*`). Do not add new hardcoded hex
+  colors, light-only shadows, or legacy aliases (`--surface`, `--canvas`,
+  `--paper`, `--line`, `--accent-soft`, `--focus`).
 
 When adding a shared source directory, include all three items in one pull
 request:
 
 1. Declare the `workspace:*` dependency in `package.json` (and path mapping in
-   `tsconfig.json` if importing TypeScript source directly).
+   both Pages tsconfigs if importing TypeScript source directly).
 2. Add it to `scripts/source-fingerprint.mjs`.
-3. Update the path filters in the Pages workflows.
+3. Update the path filters in the Pages workflows, and the `pages` filter in
+   `.github/workflows/build.yml`.
 
 ## Develop and verify
 
@@ -104,20 +144,23 @@ run setup and the Pages build from `apps/pages`
 issuer; `cargo xtask dev` doesn't start it.
 
 1. Run the narrow tests for the contract you changed.
-2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. New
-   `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly
-   checked by `tsconfig.typecheck.json`; add `// @ts-check` or migrate to `.ts`
-   when touching boundary modules.
+2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. TypeScript checks Pages runtime
+   sources, browser assets and build/release entrypoints with `strict` and
+   `checkJs`. New runtime modules and browser assets are checked automatically.
+   Standalone operator scripts in `scripts/` are included automatically.
+   The separate browser-frame entries are listed in `files`. Browser E2E
+   harnesses, benchmarks, and their dedicated helpers run in their own suites. The required `Pages typecheck` check runs the
+   same `pnpm run typecheck` and `pnpm run build`, so a type error or a failed
+   build fails the pull request.
 3. Browser changes: run the relevant E2E suites and check wide and narrow
    widths ([Verify changes](README.md#verify-changes)).
 4. From the repo root, before committing: `cargo xtask lint --fix`.
 
-The targets the deployment helpers know are demos and can be reset. A
-deployment someone made from the
-[release package](DEPLOYMENT.md#deployment-neutral-release-package) is not in
-that list. It takes builds of `main` and can hold documents people use: don't
-reset it or delete from it, and say so in the PR when a change stops a stored
-document from opening. Confirm which target a command
-addresses before it mutates anything. Read
+A deployment someone made from the
+[release package](DEPLOYMENT.md#deployment-neutral-release-package) takes
+builds of `main` and can hold documents people use: don't reset it or delete
+from it, and say so in the PR when a change stops a stored document from
+opening. Confirm which deployment a command addresses before it mutates
+anything. Read
 [DEPLOYMENT.md](DEPLOYMENT.md) before release work. Local tests don't qualify
 a live identity provider or object-store failover.

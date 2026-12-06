@@ -1,3 +1,4 @@
+// @ts-check
 // AFM example: bind recording (WAV) and dmel (Parquet columns: frame,
 // band, code, time_seconds). These imports run only in the output frame.
 import init, {
@@ -5,10 +6,14 @@ import init, {
 } from "https://cdn.jsdelivr.net/npm/parquet-wasm@0.9.0/esm/parquet_wasm.js";
 import { tableFromIPC } from "https://cdn.jsdelivr.net/npm/apache-arrow@17.0.0/+esm";
 
+/** @typedef {{recording: DataView<ArrayBuffer>, dmel: DataView<ArrayBuffer>, description?: string, time: number}} AudioState */
+
 export default {
+  /** @param {{model: import("@nteract/output-frame").AnyModel<AudioState>, el: HTMLElement, signal: AbortSignal}} props */
   async render({ model, el, signal }) {
     await init();
     signal.throwIfAborted();
+    /** @param {"recording" | "dmel"} name */
     const bytes = (name) => {
       const v = model.get(name);
       return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
@@ -48,6 +53,11 @@ export default {
     const note = el.appendChild(document.createElement("small"));
     note.textContent = `${frames} frames × ${bands} mel bands · 50 ms hop · 100 ms window · quantized codes 0–15`;
     const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      URL.revokeObjectURL(url);
+      throw new Error("The audio heatmap requires a 2D canvas");
+    }
+    /** @param {number} seconds */
     const draw = (seconds) => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const row of rows) {
@@ -67,6 +77,7 @@ export default {
       readout.textContent = `${seconds.toFixed(3)} s · frame ${frame}`;
       slider.value = String(seconds);
     };
+    /** @param {number} seconds */
     const seek = (seconds) => {
       audio.currentTime = seconds;
       model.set("time", seconds);

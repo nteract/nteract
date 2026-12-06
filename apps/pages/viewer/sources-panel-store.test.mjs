@@ -2,23 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
-import { Store } from "./store.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { Store } from "./store.ts";
 import {
   projectSourcesPanel,
   sourceMatchesQuery,
   sourceMediaLabel,
   sourcesPanelStore,
   sourcePlacements,
-} from "./sources-panel-store.mjs";
+} from "./sources-panel-store.ts";
 import {
   createPageData,
   initializePage,
   applyPageOperation,
   orderedBlockIds,
-} from "../model/page.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+} from "../model/page.ts";
+import { blockAddress } from "../model/addresses.ts";
 
 /** Each insert in `operations` in a block of its own, after the last block. */
 function appendBlocks(draft, operations) {
@@ -41,17 +41,15 @@ function pageWithViews() {
       appendBlocks(draft, [
         {
           op: "insert_node",
-          node: {
-            type: "dataframe",
-            attrs: {
-              binding: { source_id: "usage" },
-              media_type: "application/vnd.apache.parquet",
-              title: "Data",
-            },
+          type: "dataframe",
+          attrs: {
+            binding: { source_id: "usage" },
+            media_type: "application/vnd.apache.parquet",
+            title: "Data",
           },
         },
-        { op: "insert_node", node: { type: "view", attrs: { view_id: "chart" } } },
-        { op: "insert_node", node: { type: "view", attrs: { view_id: "chart" } } },
+        { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
+        { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
       ]);
     },
   );
@@ -79,13 +77,11 @@ test("attached tables appear without named sources and never become named-source
       draft,
       ["Results", "Second placement"].map((title) => ({
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: {
-            asset_id: "a".repeat(64),
-            title,
-            media_type: "application/vnd.apache.parquet",
-          },
+        type: "dataframe",
+        attrs: {
+          asset_id: "a".repeat(64),
+          title,
+          media_type: "application/vnd.apache.parquet",
         },
       })),
     );

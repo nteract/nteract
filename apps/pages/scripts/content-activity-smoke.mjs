@@ -19,8 +19,11 @@
 // Pages, the owner's agent replies, and the other account answers. The
 // threads wait on the owner, so the owner's library counts them in the
 // Inbox, which opens a thread on its passage and marks it read, and the
-// Comments panel's Next waiting thread opens the other. list_comment_activity
-// is checked over MCP.
+// Comments panel's Next waiting thread opens the other.
+//
+// Last, the agent's comment queue (list_page_comments without a Page): a
+// person's comment from the browser puts its thread there, the agent's reply
+// takes it out, and `after` returns only what arrived since.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -31,7 +34,7 @@ import {
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-content-activity",
@@ -101,7 +104,12 @@ async function patch(pageId, from, to) {
     revision: read.revision,
     nonce: crypto.randomUUID(),
     operations: [
-      { op: "replace_match", node_id: read.blocks[0].node_id, match_text: from, replacement: to },
+      {
+        op: "replace_match",
+        node_id: read.outline.entries[0].node_id,
+        match_text: from,
+        replacement: to,
+      },
     ],
   });
 }
@@ -226,7 +234,7 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     nonce: crypto.randomUUID(),
     operations: [{ op: "insert_markdown", markdown: `${FILLER}\n\n${passage}` }],
   });
-  await mcp("manage_page_access", {
+  await mcp("manage_access", {
     page_id: pageId,
     action: "set_role",
     principal: alice,
@@ -235,13 +243,17 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     expected_revision: 0,
     nonce: crypto.randomUUID(),
   });
-  const { blocks, revision } = await mcp("read_page", { page_id: pageId }, "editor");
+  const { blocks, revision } = await mcp(
+    "read_page",
+    { page_id: pageId, search: [passage], context_nodes: 0 },
+    "editor",
+  );
   const opened = await mcp(
     "manage_page_comment",
     {
       page_id: pageId,
       action: "add",
-      node_id: blocks.find((block) => JSON.stringify(block).includes(passage)).node_id,
+      node_id: blocks[0].nodes[0],
       selected_text: passage,
       revision,
       body,
@@ -367,39 +379,93 @@ async function checkInbox(pageId, title) {
   complete("a cold load of a thread's address lands on its passage");
 }
 
-async function checkCommentActivity(pageId) {
-  const { blocks } = await mcp("read_page", { page_id: pageId });
-  const opened = await mcp("manage_page_comment", {
-    page_id: pageId,
-    action: "add",
-    node_id: blocks[0].node_id,
-    body: "Is it ready?",
-    nonce: crypto.randomUUID(),
-  });
-  const discovered = await mcp("list_comment_activity");
-  const watch = discovered.pages.map(({ page_id, comment_revision }) => ({
-    page_id,
-    comment_revision,
-  }));
+/** A tool call from the signed-in tab, as the person: the session cookie
+ * names the account and the driver is the browser. */
+async function asPerson(operation, args) {
+  const { status, body } = await tab.evaluate(
+    async ({ operation, args }) => {
+      const response = await fetch("/api/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ operation, arguments: args }),
+      });
+      return { status: response.status, body: await response.json() };
+    },
+    { operation, args },
+  );
+  assert.equal(status, 200, `${operation}: ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** The agent's queue, read again until `done(threads)` holds. The Page host
+ * pushes after the comment's request answers, so a row arrives a moment
+ * later. */
+async function queueUntil(label, args, done, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const queue = await mcp("list_page_comments", args);
+    if (done(queue.threads)) return queue;
+    if (Date.now() >= deadline)
+      throw Error(`${label}: the queue never matched: ${JSON.stringify(queue)}`);
+    await sleep(250);
+  }
+}
+
+/** The owner comments on their Page from the browser. The thread reaches
+ * the owner's agent's queue with a link that opens it, the agent's reply
+ * takes it out, and a read `after` the cursor the agent kept returns only
+ * the person's next thread. */
+async function checkCommentQueue(pageId) {
+  const { outline } = await mcp("read_page", { page_id: pageId });
+  const ask = async (body) =>
+    (
+      await asPerson("manage_page_comment", {
+        page_id: pageId,
+        action: "add",
+        node_id: outline.entries[0].node_id,
+        body,
+        nonce: crypto.randomUUID(),
+      })
+    ).result.thread_id;
+  const asked = await ask("Is it ready?");
+  const found = await queueUntil("a person's comment", {}, (threads) =>
+    threads.some((row) => row.thread_id === asked),
+  );
+  const row = found.threads.find((entry) => entry.thread_id === asked);
+  assert.equal(row.page_id, pageId);
+  assert.equal(row.status, "open");
+  assert.equal(row.opening, "Is it ready?");
+  assert.equal(row.last.author.driver, "Browser");
+  assert.ok(row.url.endsWith(`?thread=${encodeURIComponent(asked)}`), row.url);
+  assert.equal(Object.hasOwn(row, "unread"), false, "the queue carries no read state");
+  complete("a person's comment puts its thread in the agent's queue");
+
   await mcp("manage_page_comment", {
     page_id: pageId,
     action: "reply",
-    thread_id: opened.result.thread_id,
+    thread_id: asked,
     body: "Ready for Friday",
     nonce: crypto.randomUUID(),
   });
-  const polled = await mcp("list_comment_activity", { watch });
-  assert.deepEqual(
-    polled.pages.flatMap((page) => page.messages.map((message) => message.preview)),
-    ["Ready for Friday"],
+  const answered = await queueUntil(
+    "the agent's reply",
+    {},
+    (threads) => !threads.some((entry) => entry.thread_id === asked),
   );
-  // Eight newer Pages put this quiet one outside discovery's first batch.
-  for (let i = 0; i < 8; i++)
-    await mcp("create_page", { title: "Recent library item " + i, nonce: crypto.randomUUID() });
-  const firstBatch = await mcp("list_comment_activity");
-  assert.ok(firstBatch.next_cursor);
-  assert.ok(!firstBatch.pages.some((page) => page.page_id === pageId));
-  complete("one list_comment_activity poll returns only the new reply");
+  complete("the agent's reply takes the thread out of its queue");
+
+  const next = await ask("And the launch note?");
+  const since = await queueUntil(
+    "a read after the kept cursor",
+    { after: answered.cursor },
+    (threads) => threads.length > 0,
+  );
+  assert.deepEqual(
+    since.threads.map((entry) => entry.thread_id),
+    [next],
+  );
+  complete("a queue read after its cursor returns only the new thread");
 }
 
 let browser, tab;
@@ -421,7 +487,7 @@ try {
   );
   complete("the edited Pages lead sort: activity");
   await checkInbox(agentPage, agentTitle);
-  await checkCommentActivity(tabPage);
+  await checkCommentQueue(tabPage);
 } catch (error) {
   report.failure = error.stack ?? String(error);
   report.errors.push(error.message);

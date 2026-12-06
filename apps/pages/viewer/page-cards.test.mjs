@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler, skip } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   PAGE_CARDS_BATCH,
   PAGE_CARDS_CONCURRENCY,
@@ -11,7 +11,7 @@ import {
   cardKeyOf,
   pageCardBatchMachine,
   pageCardMachine,
-} from "./page-cards.mjs";
+} from "./page-cards.ts";
 
 const CARD = { v: 1, card_hash: "h", blocks: [{ id: "b", content: [["p", {}, "Hi"]] }] };
 const BLANK = { v: 1, card_hash: "h", blocks: [] };
@@ -123,7 +123,7 @@ const rows = [
     event: { type: "left" },
     expect: ok({ name: "idle" }),
   },
-  // Cards this browser kept from an earlier visit (library-device-cache.mjs).
+  // Cards this browser kept from an earlier visit (library-device-cache.ts).
   {
     label: "a kept card draws before this visit asks",
     state: { name: "idle" },
@@ -206,14 +206,47 @@ const rows = [
     event: { type: "failed" },
     expect: ok(stale),
   },
+  // Server-confirmed cards delivered alongside list_pages (`include_cards`).
+  ...[{ name: "idle" }, stale, { name: "requested" }, revalidating, { name: "failed" }].flatMap(
+    (state) => [
+      {
+        case: "content",
+        state,
+        event: { type: "delivered", card: OTHER },
+        expect: ok({ name: "shown", card: OTHER }),
+      },
+      {
+        case: "blank",
+        state,
+        event: { type: "delivered", card: BLANK },
+        expect: ok({ name: "empty" }),
+      },
+      {
+        case: "missing",
+        state,
+        event: { type: "delivered", card: null },
+        expect: ok({ name: "empty" }),
+      },
+    ],
+  ),
+  {
+    state: shown,
+    event: { type: "delivered", card: OTHER },
+    expect: no(shown, "already shown"),
+  },
+  {
+    state: { name: "empty" },
+    event: { type: "delivered", card: CARD },
+    expect: no({ name: "empty" }, "already empty"),
+  },
 ];
 
 test("the page-card machine covers every state and event", async () => {
   assert.deepEqual(await runTable(pageCardMachine, rows), {
-    rows: 40,
-    pairs: 38,
+    rows: 57,
+    pairs: 45,
     unreachable: 11,
-    cases: 4,
+    cases: 19,
   });
 });
 
@@ -565,6 +598,53 @@ test("a grid without an account asks for nothing", async () => {
   assert.equal(calls.length, 0);
   assert.equal(cards.state(cardKeyOf(row(1))).name, "idle");
   stop();
+});
+
+test("accept delivers inline list_pages cards immediately, cancels waiting slots, and ignores other accounts", async (t) => {
+  const reported = [];
+  const { cards, calls, stop } = loader({
+    gatherMs: 50,
+    onCards: (entries) => reported.push(entries),
+  });
+  t.after(stop);
+  const first = row(1);
+  const second = row(2);
+  const third = row(3);
+  const listRows = [
+    { page_id: first.id, content_updated_at: first.contentUpdatedAt },
+    { page_id: second.id, content_updated_at: second.contentUpdatedAt },
+    { page_id: third.id, content_updated_at: third.contentUpdatedAt },
+  ];
+
+  // Wrong principal is ignored.
+  cards.accept(listRows, { [first.id]: CARD }, "someone-else");
+  assert.equal(cards.state(cardKeyOf(first)).name, "idle");
+  assert.deepEqual(reported, []);
+
+  // A card already waiting in the gather window is cancelled by accept().
+  cards.visible(first);
+  cards.accept(listRows, { [first.id]: CARD, [second.id]: null }, "me");
+  assert.deepEqual(cards.state(cardKeyOf(first)), { name: "shown", card: CARD });
+  assert.deepEqual(cards.state(cardKeyOf(second)), { name: "empty" });
+  assert.deepEqual(cards.state(cardKeyOf(third)), { name: "idle" });
+  assert.deepEqual(reported, [
+    [
+      { id: first.id, at: first.contentUpdatedAt, card: CARD },
+      { id: second.id, at: second.contentUpdatedAt, card: null },
+    ],
+  ]);
+
+  // Seeing already-delivered cards never triggers page_cards; seeing the
+  // third (not included in inline cards) still fetches via page_cards.
+  cards.visible(first);
+  cards.visible(second);
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(calls.length, 0, "no page_cards call for inline-delivered cards");
+
+  cards.visible(third);
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].ids, [third.id]);
 });
 
 test("one answer is one store update, however many cards it carries", async (t) => {

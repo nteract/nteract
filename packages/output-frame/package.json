@@ -3,26 +3,25 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
+  "main": "./src/host.ts",
+  "types": "./src/host.ts",
   "exports": {
-    ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/host.mjs"
-    },
-    "./runtime": "./src/runtime.mjs",
-    "./import-map": "./src/import-map.mjs",
-    "./payload": "./src/payload.mjs",
-    "./bootstrap": "./src/bootstrap.mjs",
-    "./lifecycle": "./src/lifecycle.mjs",
-    "./context": "./src/context.mjs",
+    ".": "./src/host.ts",
+    "./runtime": "./src/runtime.ts",
+    "./import-map": "./src/import-map.ts",
+    "./payload": "./src/payload.ts",
+    "./bootstrap": "./src/bootstrap.ts",
+    "./lifecycle": "./src/lifecycle.ts",
+    "./context": "./src/context.ts",
     "./styles.css": "./src/styles.css",
-    "./schema": "./src/schema.mjs",
-    "./byte-source": "./src/byte-source.mjs",
-    "./data": "./src/data.mjs",
-    "./column-set": "./src/column-set.mjs",
-    "./table": "./src/table.mjs",
-    "./file-object": "./src/file-object.mjs",
-    "./whole-file-total": "./src/whole-file-total.mjs",
-    "./read-budget": "./src/read-budget.mjs"
+    "./schema": "./src/schema.ts",
+    "./byte-source": "./src/byte-source.ts",
+    "./data": "./src/data.ts",
+    "./column-set": "./src/column-set.ts",
+    "./table": "./src/table.ts",
+    "./file-object": "./src/file-object.ts",
+    "./whole-file-total": "./src/whole-file-total.ts",
+    "./read-budget": "./src/read-budget.ts"
   },
   "dependencies": {
     "rxjs": "^7.8.2"

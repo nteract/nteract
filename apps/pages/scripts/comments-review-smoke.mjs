@@ -8,18 +8,18 @@
 // controls open above review and change the theme without ending it. Exiting
 // review leaves the Page at that same position. Measurements are written to
 // review-report.json before any assertion fails.
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-comments-review";
 // 1440 shows the navigator and conversation docked; 800 is the bottom sheet.
 const WIDTHS = [1440, 800];
 const HEIGHT = 900;
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: HEIGHT } });
 const page = await context.newPage();
 const report = { origin, widths: {}, failures: [], errors: [] };
@@ -139,7 +139,7 @@ const longBody = (topic) =>
 
 try {
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const markdown = Array.from({ length: 40 }, (_, index) =>
     index === 18
       ? "The first passage for review sits here."
@@ -153,11 +153,14 @@ try {
   const document = await call("read_page", { page_id: pageId });
   // Thread IDs in document order: review opens on the first, J moves to the second.
   const threadIds = [];
-  for (const quote of ["first passage for review", "second passage for review"]) {
+  for (const [quote, index] of [
+    ["first passage for review", 18],
+    ["second passage for review", 24],
+  ]) {
     const added = await mutate("manage_page_comment", {
       page_id: pageId,
       action: "add",
-      node_id: document.blocks.find((block) => JSON.stringify(block).includes(quote)).node_id,
+      node_id: document.outline.entries[index].node_id,
       selected_text: quote,
       body: longBody(quote),
       body_format: "plain",

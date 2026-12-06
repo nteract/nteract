@@ -12,8 +12,8 @@ import {
   writeFrameHtml,
 } from "./build-output.mjs";
 import { BOOTSTRAP_HTML, BOOTSTRAP_SCRIPT, RUNTIME_ENTRY } from "@nteract/output-frame/bootstrap";
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
-import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.mjs";
+import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.ts";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD_ID = "0123456789ab";
@@ -52,7 +52,7 @@ const headersOf = (response) => Object.fromEntries(response.headers);
 
 test("the output Worker serves the bootstrap at the frame path and nothing at others", async () => {
   await writeFrameHtml(app);
-  const { default: worker } = await import("../output/worker.mjs");
+  const { default: worker } = await import("../output/worker.ts");
   for (const method of ["GET", "HEAD"]) {
     const frame = await worker.fetch(
       new Request(`https://outputs.example${OUTPUT_FRAME_PATH}`, { method }),
@@ -96,7 +96,7 @@ test("the bootstrap's recorded sha256 is the sha256 of its script", async (t) =>
   assert.equal(FRAME_HTML, BOOTSTRAP_HTML);
   assert.equal(FRAME_BOOTSTRAP_SHA256, createHash("sha256").update(BOOTSTRAP_SCRIPT).digest("hex"));
   assert.equal(FRAME_BOOTSTRAP_SHA256, bootstrapSha256());
-  // What an installer reads back from a served document (deployment/install.mjs).
+  // What a deployment reads back from a served document.
   const served = /<script>([\s\S]*?)<\/script>/.exec(FRAME_HTML)[1];
   assert.equal(createHash("sha256").update(served).digest("hex"), FRAME_BOOTSTRAP_SHA256);
 });
@@ -157,7 +157,7 @@ test("the frame runtime the viewer sends is one strict classic script with its s
 });
 
 test("the output Worker run unbundled reports the bare version, with no build id", async () => {
-  const { default: worker } = await import("../output/worker.mjs");
+  const { default: worker } = await import("../output/worker.ts");
   const health = await worker.fetch(new Request("https://outputs.example/health"));
   assert.equal(await health.text(), "pages-output-v2");
 });

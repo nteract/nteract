@@ -70,6 +70,8 @@ export interface ProviderSessionOptions {
   retainAccountEmail?: boolean;
   /** Accept profile images only from this origin. */
   pictureOrigin?: string | null;
+  /** Accept any credential-free HTTPS profile image URL when `pictureOrigin` is unset. */
+  allowHttpsPicture?: boolean;
   /** Told about the sign-in, for an application's audit log. Never fails it. */
   onAuthEvent?: (event: { type: "sign_in"; principal: string }) => void;
 }

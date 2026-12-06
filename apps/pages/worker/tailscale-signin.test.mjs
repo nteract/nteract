@@ -7,11 +7,11 @@ import {
   SERVER_SESSION_COOKIE,
   ServerSessionGrantRejected,
 } from "@nteract/session";
-import { authenticate } from "./auth.mjs";
-import { browserSessionProvider, handleProviderSignIn } from "./custom-providers.mjs";
-import worker from "./index.mjs";
-import { decodeEncodedWords, tailscaleSignIn } from "./tailscale-config.mjs";
-import { handleTailscaleSignIn, tailscaleSessionProvider } from "./tailscale-signin.mjs";
+import { authenticate } from "./auth.ts";
+import { browserSessionProvider, handleProviderSignIn } from "./custom-providers.ts";
+import worker from "./index.ts";
+import { decodeEncodedWords, tailscaleSignIn } from "./tailscale-config.ts";
+import { handleTailscaleSignIn, tailscaleSessionProvider } from "./tailscale-signin.ts";
 
 const origin = "http://127.0.0.1:9478";
 const person = "person@example.test";
@@ -337,7 +337,7 @@ test("an OAuth grant stops working once its login leaves the list", async (t) =>
 });
 
 test("a deployment that names Kilo and Tailscale refuses Kilo too", async () => {
-  const { kiloClient } = await import("./kilo-config.mjs");
+  const { kiloClient } = await import("./kilo-config.ts");
   assert.throws(
     () =>
       kiloClient({

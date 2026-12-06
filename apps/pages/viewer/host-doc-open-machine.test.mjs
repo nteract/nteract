@@ -1,11 +1,11 @@
 // The host-doc-open table over every state and event, run through the pure
-// machine. Its interpreter (host-doc-replica.mjs) and PageSession's use of it
+// machine. Its interpreter (host-doc-replica.ts) and PageSession's use of it
 // are covered in host-doc-replica.test.mjs, view-replicas.test.mjs and
 // session-sources.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
-import { parseDocumentDescriptor } from "../model/document-types.mjs";
+import { runTable } from "../shared/machine-test.ts";
+import { parseDocumentDescriptor } from "../model/document-types.ts";
 import {
   MISSING_ATTEMPTS,
   OPEN_ATTEMPTS,
@@ -14,7 +14,7 @@ import {
   hostDocOpenMachine,
   lookAgainDelay,
   retryDelay,
-} from "./host-doc-open-machine.mjs";
+} from "./host-doc-open-machine.ts";
 
 const S1 = "s1";
 const S2 = "s2";

@@ -36,19 +36,19 @@ import {
   vectorFromArray,
 } from "apache-arrow";
 import { BehaviorSubject, of } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { checkChartSpec } from "../shared/chart-spec.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { parquetFromTable, parquetPairs } from "../test/parquet-fixture.mjs";
-import { chartTable } from "./chart-arrow.mjs";
-import { parquetColumns } from "./parquet-columns.mjs";
-import { PageSourceStore } from "./page-source-store.mjs";
-import { mount as mountChart } from "./vega-chart.mjs";
-import { mountVegaChart } from "./vega-frame.mjs";
-import { decodeArrow } from "./view-arrow.mjs";
-import { DATAFRAME_LIMITS } from "./sift-dataset.mjs";
-import { VIEW_MEDIA_TYPE, projectView } from "./view-store.mjs";
+import { chartTable } from "./chart-arrow.ts";
+import { parquetColumns } from "./parquet-columns.ts";
+import { PageSourceStore } from "./page-source-store.ts";
+import { mount as mountChart } from "./vega-chart.ts";
+import { mountVegaChart } from "./vega-frame.ts";
+import { decodeArrow } from "./view-arrow.ts";
+import { DATAFRAME_LIMITS } from "./sift-dataset.ts";
+import { VIEW_MEDIA_TYPE, projectView } from "./view-store.ts";
 
 const require = createRequire(import.meta.url);
 setWasmUrl(
@@ -570,7 +570,7 @@ test("struct fields named like object members read their values, and map keys st
 
 test("an embed draws its view, redraws on a new source version, and shows its sentences", () =>
   withDom(async (window) => {
-    const { mountViewEmbed } = await import("./view-embed.mjs");
+    const { mountViewEmbed } = await import("./view-embed.ts");
     const sources = sourcesOf({ sales: asset("a") });
     const { doc$, store } = storeOver(sources, {
       [asset("a")]: files.small,
@@ -650,7 +650,7 @@ const RESERVED = (() => {
 
 test("an embed holds its reserve while its sources are unknown, unreachable, and until the chart draws", () =>
   withDom(async (window) => {
-    const { mountViewEmbed } = await import("./view-embed.mjs");
+    const { mountViewEmbed } = await import("./view-embed.ts");
     const sources = sourcesOf({ sales: asset("a") });
     const doc$ = new BehaviorSubject(undefined);
     const store = new PageSourceStore({
@@ -706,7 +706,7 @@ test("an embed holds its reserve while its sources are unknown, unreachable, and
 
 test("a padded stored title reaches the chart and its label trimmed, and an unbounded one is refused", () =>
   withDom(async (window) => {
-    const { mountViewEmbed } = await import("./view-embed.mjs");
+    const { mountViewEmbed } = await import("./view-embed.ts");
     const { store } = storeOver(sourcesOf({ sales: asset("a") }), { [asset("a")]: files.small });
     const stored = (title) =>
       A.from({
@@ -746,7 +746,7 @@ test("a padded stored title reaches the chart and its label trimmed, and an unbo
 
 test("a 100,000-row source decodes and draws, and the cost is reported", () =>
   withDom(async (window) => {
-    const { mountViewEmbed } = await import("./view-embed.mjs");
+    const { mountViewEmbed } = await import("./view-embed.ts");
     const started = performance.now();
     const bytes = await decodeArrow(files.large, DATAFRAME_LIMITS);
     const decoded = performance.now();

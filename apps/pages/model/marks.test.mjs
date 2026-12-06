@@ -8,14 +8,14 @@ import {
   encodeMarkValue,
   formatAddSchema,
   updateSpansConfig,
-} from "./marks.mjs";
+} from "./marks.ts";
 import {
   createPageData,
   initializePage,
   applyPageOperation,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
+} from "./page.ts";
 import {
   blockMarkdown,
   parseMarkdown,
@@ -23,9 +23,9 @@ import {
   textPath,
   unsupportedMarkdown,
   validateRich,
-} from "./richtext.mjs";
-import { blockAddress } from "./addresses.mjs";
-import { expand, fromMarks, toMarks, Paragraph, PagesHighlight } from "./wordgard-doc.mjs";
+} from "./richtext.ts";
+import { blockAddress } from "./addresses.ts";
+import { expand, fromMarks, toMarks, Paragraph, PagesHighlight } from "./wordgard-doc.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Marks" }));
@@ -111,6 +111,15 @@ test("a bare mark tag is yellow and a line may start with one", () => {
   const spans = textMarks(doc, id);
   assert.deepEqual(spans[0], ["first", { highlight: "yellow" }]);
   assert.deepEqual(spans.at(-1), ["x", { highlight: "#abcdef" }]);
+});
+
+test("literal angle brackets before a highlight stay outside the mark", () => {
+  const { doc, id } = fixture("<<<mark>word</mark><<");
+  assert.deepEqual(textMarks(doc, id), [
+    ["<<", {}],
+    ["word", { highlight: "yellow" }],
+    ["<<", {}],
+  ]);
 });
 
 test("unbalanced, nested and unknown-color mark tags stay literal text", () => {
@@ -211,7 +220,7 @@ test("strikethrough round trips through Markdown and native spans", () => {
 
 test("a bare link round trips as an autolink", () => {
   // A bare link is a link whose href is its text, with no title: what a
-  // pasted URL becomes (viewer/bare-links.mjs) and what draws as a chit.
+  // pasted URL becomes (viewer/bare-links.ts) and what draws as a chit.
   // Agents read it as `<url>` and may write it back unchanged.
   const page = "https://pages.example/p/0b6f6a8e-5d2c-4c7b-9a7e-2f1d3c4b5a69";
   for (const url of [page, `${page}#a-heading`, "https://example.com/a?b=c"]) {

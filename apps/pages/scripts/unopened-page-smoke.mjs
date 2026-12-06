@@ -20,7 +20,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-unopened-browser" });
 const browser = await launchSmokeBrowser();
@@ -52,9 +52,8 @@ async function unopen(pageId) {
 const listed = async (page, pageId, args = {}) =>
   (await tool(page, "list_pages", args)).body.pages.some((entry) => entry.page_id === pageId);
 async function openTrash(page) {
-  await page.getByRole("button", { name: /, switch page$/ }).click();
-  await page.getByRole("dialog", { name: "Pages" }).getByRole("button", { name: "Trash" }).click();
-  await expect(page.getByRole("heading", { name: "Trash" })).toBeVisible();
+  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  await expect(page.locator(".trash-view")).toBeVisible();
 }
 /** This browser's local catalog entries for a Page: whether each is
  * pending and whether it records the Page as in Trash. */
@@ -242,7 +241,7 @@ try {
   const review = owner.locator(".purge-confirmation");
   await expect(review).toContainText("Its comments will be deleted.");
   await expect(review).toContainText("1 collaborator will lose access");
-  await review.getByRole("button", { name: "Delete permanently" }).click();
+  await review.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(owner.getByText("Page deleted permanently")).toBeVisible({ timeout: 30000 });
   assert.equal(await listed(owner, pageId, { in_trash: true }), false);
   complete("Restore and Delete permanently work for it from Trash");

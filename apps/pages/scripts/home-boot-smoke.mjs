@@ -1,5 +1,5 @@
 // When the library and a Page load the editor, on a real local host
-// (viewer/wasm-preload.mjs editorBoot). Home (/) starts the editor at boot,
+// (viewer/wasm-preload.ts editorBoot). Home (/) starts the editor at boot,
 // with theme.js preloading Automerge's WASM at fetchpriority="low" beside
 // app.js. /pages lists from the shell alone: neither the editor chunk nor the
 // WASM loads until a Page opens, and a click on a row opens it. A direct Page
@@ -15,7 +15,7 @@ import {
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-home-boot" });
 const report = { completed: [], errors: [], timings: {} };
@@ -28,8 +28,8 @@ const ROWS = ".index-row-link, .index-card-link";
 const signIn = (email) => signInLocal(browser, origin, email, { viewport: WIDE });
 
 /** A signed-in tab with an empty HTTP cache. */
-async function fresh(storageState, viewport) {
-  const context = await browser.newContext({ storageState, viewport });
+async function fresh(storageState, viewport, options = {}) {
+  const context = await browser.newContext({ storageState, viewport, ...options });
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.message));
   return page;
@@ -96,22 +96,26 @@ try {
   const storageState = await owner.context().storageState();
   // The editor chunk is the largest of app.js's dynamic imports (the other is
   // the card image shrink pass); the WASM is the hashed URL app.js names.
-  const { editorChunk, wasm } = await owner.evaluate(async () => {
+  const { editorChunk, editorStyles, wasm } = await owner.evaluate(async () => {
     const html = await (await fetch("/")).text();
     const app = html.match(/src="(\/app-[A-Z2-7]{8}\.js)"/)[1];
     const source = await (await fetch(app)).text();
     const imports = [...source.matchAll(/import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/g)].map(
       (match) => `/${match[1]}`,
     );
-    const sizes = await Promise.all(
-      imports.map(async (url) => (await (await fetch(url)).text()).length),
-    );
+    const modules = await Promise.all(imports.map(async (url) => (await fetch(url)).text()));
+    const sizes = modules.map((source) => source.length);
     return {
       editorChunk: imports.length ? imports[sizes.indexOf(Math.max(...sizes))] : null,
+      editorStyles:
+        imports[
+          modules.findIndex((source) => source.includes('style[data-pages-style="wordgard.css"]'))
+        ],
       wasm: source.match(/\/automerge-[A-Z2-7]{8}\.wasm/)?.[0] ?? null,
     };
   });
   assert.ok(editorChunk, "app.js imports the editor dynamically");
+  assert.ok(editorStyles, "the live editor styles load independently");
   assert.ok(wasm, "app.js names the hashed WASM");
 
   for (const [name, viewport] of [
@@ -134,6 +138,9 @@ try {
       editor_chunk_start: round(editorStart),
       wasm_start: round(found[0].startTime),
     };
+    // Wait for the warmed editor module to evaluate its toolbar stylesheet.
+    await expect(page.locator('style[data-pages-style="formatting-toolbar.css"]')).toHaveCount(1);
+    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(0);
     await page.screenshot({ path: path.join(output, `home-${name}.png`) });
     await page.context().close();
   }
@@ -150,11 +157,29 @@ try {
     await row.click();
     await expect(page).toHaveURL(/\/p\//, { timeout: 30000 });
     await expect(page.locator("wg-content").first()).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(1);
     assert.ok((await entries(page, editorChunk)).length > 0);
     assert.equal((await entries(page, wasm)).length, 1, "the open downloads the WASM once");
     await page.context().close();
   }
   complete("/pages loads neither the editor nor the WASM until a row opens a Page");
+
+  {
+    const page = await fresh(storageState, WIDE);
+    await page.route(origin + editorStyles, (route) => route.fulfill({ status: 404 }));
+    await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator('style[data-pages-style="formatting-toolbar.css"]')).toHaveCount(1);
+    await page.locator(ROWS).first().click();
+    await expect(page).toHaveURL(/\/p\//);
+    await expect(
+      page.locator(".build-update[role=alert]").getByRole("button", { name: "Reload" }),
+    ).toBeVisible();
+    await expect(page.locator("wg-content")).toHaveCount(0);
+    await page.context().close();
+  }
+  complete(
+    "a missing editor stylesheet offers Reload at the Page address after Home warmed the editor",
+  );
 
   for (const [name, viewport] of [
     ["wide", WIDE],
@@ -190,6 +215,77 @@ try {
     await page.context().close();
   }
   complete("A direct Page load preloads the WASM from <head>, downloaded once");
+
+  for (const [name, viewport] of [
+    ["wide", WIDE],
+    ["narrow", NARROW],
+  ]) {
+    const page = await fresh(undefined, viewport);
+    const address = `${origin}/p/${pages[0]}/shared?from=link#comment-1`;
+    // Even a failed app bundle leaves a native link that can reload the
+    // requested Page. No account or editor is needed for this recovery.
+    await page.route(/\/app-[A-Z2-7]{8}\.js$/, (route) => route.abort());
+    await page.goto(address, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("status")).toHaveText("Loading Pages…");
+    await expect(page.getByRole("link", { name: "Reload this page" })).toBeVisible();
+    await page.screenshot({ path: path.join(output, `startup-bundle-failed-${name}.png`) });
+    await page.unroute(/\/app-[A-Z2-7]{8}\.js$/);
+
+    let release;
+    let failSession = true;
+    const sessionGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/auth/session", async (route) => {
+      if (failSession) {
+        await sessionGate;
+        await route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } });
+      } else {
+        await route.fulfill({ json: { identity: null, canWrite: false } });
+      }
+    });
+    await page.getByRole("link", { name: "Reload this page" }).click();
+    await expect(page.getByRole("status")).toHaveText("Checking your session…");
+    await expect(page).toHaveURL(address);
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: path.join(output, `startup-session-pending-${name}.png`) });
+    release();
+    await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    await expect(page.locator(".app-error")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();
+    await page.screenshot({ path: path.join(output, `startup-session-failed-${name}.png`) });
+    await page.locator(".session-gate-details summary").click();
+    await expect(page.locator(".session-gate-details p")).toHaveText(
+      "Pages can't reach the server. Try again in a moment.",
+    );
+
+    failSession = false;
+    // A fragment must not turn Reload into an in-document anchor jump.
+    await page.getByRole("button", { name: "Reload this page" }).click();
+    await expect(page.getByRole("heading", { name: "Sign in to open this Page." })).toBeVisible();
+    await expect(page).toHaveURL(address);
+    await page.context().close();
+  }
+  for (const [name, viewport] of [
+    ["wide", WIDE],
+    ["narrow", NARROW],
+  ]) {
+    const page = await fresh(undefined, viewport, { colorScheme: "dark" });
+    const address = `${origin}/p/${pages[0]}/shared?from=link`;
+    await page.route("**/api/auth/session", (route) =>
+      route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } }),
+    );
+    await page.goto(address, { waitUntil: "domcontentloaded" });
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();
+    await page.screenshot({ path: path.join(output, `startup-session-failed-${name}-dark.png`) });
+    await page.context().close();
+  }
+  complete(
+    "A shared-link visitor can reload a failed bundle or session check without losing the Page",
+  );
 } catch (error) {
   report.failure = error.stack ?? String(error);
   report.errors.push(error.message);

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import * as A from "@automerge/automerge";
-import { SyncClient, dependencyRecoveryStep } from "./client.mjs";
-import { concat, DocStore, MemoryByteStore } from "./doc-store.mjs";
-import { Refusal } from "./host.mjs";
+import { SyncClient, dependencyRecoveryStep } from "./client.ts";
+import { concat, DocStore, MemoryByteStore } from "./doc-store.ts";
+import { Refusal } from "./host.ts";
 import { host } from "./test-helpers.mjs";
-import { MAX_FRAME_BYTES, decodeFrame, encodeFrame } from "./wire.mjs";
+import { MAX_FRAME_BYTES, decodeFrame, encodeFrame } from "./wire.ts";
 
 const id = "02".repeat(32);
 const history = (doc) =>
@@ -178,10 +178,10 @@ test("a real Bloom omission recovers on the same socket without another edit", a
 
 test("real dependency recovery records evidence; only explicit capture archives intact history", async (t) => {
   await import("fake-indexeddb/auto");
-  const { PageSession } = await import("../viewer/session.mjs");
+  const { PageSession } = await import("../viewer/session.ts");
   const { decodeSnapshot, encodeSnapshot, listLocalRecoveries, writeLocalPage } =
-    await import("../viewer/local-pages.mjs");
-  const { key, store } = await import("../viewer/local-catalog.mjs");
+    await import("../viewer/local-pages.ts");
+  const { key, store } = await import("../viewer/local-catalog.ts");
   const identity = { principal: crypto.randomUUID(), displayName: "Synthetic writer" };
   const session = new PageSession(crypto.randomUUID(), {
     authentication: { identity, canWrite: true },

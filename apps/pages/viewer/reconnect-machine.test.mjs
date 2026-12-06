@@ -3,7 +3,7 @@
 // use of it is covered in receipt-reconnect.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   MAX_STEP_MS,
   OUTAGE_ATTEMPTS,
@@ -11,16 +11,16 @@ import {
   backoffStep,
   reconnectDelay,
   viewerReconnectMachine,
-} from "./reconnect-machine.mjs";
+} from "./reconnect-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/viewer-reconnect.json", import.meta.url);
 
 test("the viewer-reconnect table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(viewerReconnectMachine, loadTable(TABLE)), {
-    rows: 125,
+    rows: 127,
     pairs: 90,
     unreachable: 0,
-    cases: 41,
+    cases: 43,
   });
 });
 

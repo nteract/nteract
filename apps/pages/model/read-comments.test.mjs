@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyComment as applyCommentTo } from "./comments.mjs";
-import { projectReadComments as projectReadCommentsOf } from "./read-comments.mjs";
+import { applyComment as applyCommentTo } from "./comments.ts";
+import { projectReadComments as projectReadCommentsOf } from "./read-comments.ts";
 import { currentForm } from "./richtext-test-support.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 // One document plays both roles here: it holds the blocks anchors resolve
 // against and the comments document's `threads`.
@@ -113,18 +113,13 @@ test("state, block and thread selectors intersect without resolving unrelated th
     projectReadComments(doc, { state: "resolved", thread_ids: [ids.first.thread_id] }),
     [],
   );
-  // node_id takes a block's id. A node's id is the wrong kind; a block's
-  // key or an id that names nothing is not a selector.
+  // node_id takes a block's id or a top-level node's id (scoping to passage
+  // threads inside that node); a block's key or unknown id is refused.
   const [nodeId] = nodeAddresses(doc, "first");
   assert.ok(nodeId);
-  assert.throws(
-    () => projectReadComments(doc, { node_id: nodeId }),
-    (error) => {
-      assert.equal(error.status, 400);
-      assert.equal(error.code, "wrong_address_kind");
-      assert.match(error.message, /list_page_comments takes a block's id/);
-      return true;
-    },
+  assert.deepEqual(
+    projectReadComments(doc, { node_id: nodeId }).map((value) => value.id),
+    [ids.first.thread_id],
   );
   for (const node_id of ["first", "999999@abcdef"])
     assert.throws(() => projectReadComments(doc, { node_id }), {
@@ -323,8 +318,8 @@ test("message order is chronological and full quotes/bodies are never silently s
 });
 
 test("a replica that hasn't synced yet projects no comments; legacy threads fail closed", async () => {
-  const { projectPage } = await import("./page.mjs");
-  const { threadsOf } = await import("./comments.mjs");
+  const { projectPage } = await import("./page.ts");
+  const { threadsOf } = await import("./comments.ts");
   // A browser replica opens empty and fills when the Page syncs.
   for (const empty of [A.init(), A.from({ blocks: {} })]) {
     assert.deepEqual(threadsOf(empty, undefined), {});

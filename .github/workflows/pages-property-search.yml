@@ -76,7 +76,7 @@ jobs:
             echo
             echo '```sh'
             echo "PAGES_FUZZ_SEED=$SEED PAGES_FUZZ_DEPTH=$DEPTH PAGES_FUZZ_PATH='<path from the log>' \\"
-            echo "  pnpm exec tsx --tsconfig tsconfig.json --test --test-name-pattern '<property>' <file>"
+            echo "  pnpm exec tsx --tsconfig tsconfig.runtime.json --test --test-name-pattern '<property>' <file>"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Search the Pages properties

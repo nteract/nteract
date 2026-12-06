@@ -1,17 +1,17 @@
 // One edit_page batch reads each block once and keeps the read for its later
-// operations (model/block-reads.mjs). A batch must give the same document,
+// operations (model/block-reads.ts). A batch must give the same document,
 // receipts, presence trace and refusal as the same operations sent one batch
 // each, where nothing is kept between operations.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, orderedBlockIds } from "./page.mjs";
-import { setRichMarkdown } from "./richtext-page.mjs";
-import { textPath } from "./richtext-format.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { spliceRuns, textRuns } from "./block-reads.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
+import { applyPageOperation, createPageData, orderedBlockIds } from "./page.ts";
+import { setRichMarkdown } from "./richtext-page.ts";
+import { textPath } from "./richtext-format.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { spliceRuns, textRuns } from "./block-reads.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
 import { fuzzParameters as parameters } from "../test/fuzz-parameters.mjs";
 import { freeing } from "../test/free-docs.mjs";
 

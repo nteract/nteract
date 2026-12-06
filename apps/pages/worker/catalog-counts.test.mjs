@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listAll } from "./catalog.mjs";
-import { countCache, countedStorage } from "./catalog-counts.mjs";
+import { listAll } from "./catalog.ts";
+import { countCache, countedStorage } from "./catalog-counts.ts";
 
 /** One microtask turn, so concurrent callers interleave between reads. */
 const yieldTurn = () => Promise.resolve();

@@ -9,17 +9,17 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
-import { LOOK_AGAIN_MS, MISSING_ATTEMPTS, retryDelay } from "./host-doc-open-machine.mjs";
-import { PageSession } from "./session.mjs";
+import { LOOK_AGAIN_MS, MISSING_ATTEMPTS, retryDelay } from "./host-doc-open-machine.ts";
+import { PageSession } from "./session.ts";
 import {
   derivedDocumentId,
   sourcesDocUuid,
   viewDocumentId as hostViewDocumentId,
-} from "../shared/document-ids.mjs";
+} from "../shared/document-ids.ts";
 import { until } from "../sync/test-helpers.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const SOURCES_ID = "5".repeat(32);

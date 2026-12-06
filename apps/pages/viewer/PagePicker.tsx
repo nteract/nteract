@@ -1,0 +1,266 @@
+import { matchingPages } from "./page-list.ts";
+import {
+  PROJECTS_PATH,
+  pageLinkPath,
+  pageTitleSlug,
+  projectPath,
+  isPlainNavigation,
+} from "../shared/routes.ts";
+import { useEffect, useRef, useState } from "react";
+import { Boxes, Check, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+export type PickerPage = { page_id: string; title?: string | null; [key: string]: unknown };
+export type PickerProject = { project_id: string; title?: string; [key: string]: unknown };
+export type PagePickerProps = {
+  open: boolean;
+  pages: PickerPage[];
+  loading?: boolean;
+  currentId?: string | null;
+  subPages?: import("react").ReactNode;
+  onClose: () => void;
+  onOpen: (pageId: string, options?: { slug?: string | null }) => unknown;
+  onCreate: () => void;
+  onTrash?: () => void;
+  onOpenIndex?: (kind: "pages" | "projects") => void;
+  projects?: readonly PickerProject[];
+  currentProjectId?: string | null;
+  onOpenProject?: (projectId: string) => void;
+  onCreateProject?: () => void;
+  createProject?: PickerProject | null;
+  onCreateInProject?: (projectId: string) => void;
+  creating?: boolean;
+  error?: string | null;
+};
+
+/**
+ * `createProject` (`{ project_id, title }`), when the current Page is in a
+ * Project this account owns or edits, splits New Page into "In <Project>", which
+ * calls `onCreateInProject(project_id)`, and "In Your items" (`onCreate`).
+ * `loading` says the Pages are still on their way: rather than none, or,
+ * while rows this tab remembered show, rather than all of them.
+ */
+export function PagePicker({
+  open,
+  pages,
+  loading = false,
+  currentId,
+  subPages,
+  onClose,
+  onOpen,
+  onCreate,
+  onTrash,
+  onOpenIndex,
+  projects = [],
+  currentProjectId,
+  onOpenProject,
+  onCreateProject,
+  createProject,
+  onCreateInProject,
+  creating,
+  error,
+}: PagePickerProps) {
+  const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) {
+      setQuery("");
+      element.showModal();
+      element.querySelector("input")?.focus();
+    } else if (!open && element.open) element.close();
+  }, [open]);
+
+  const matches: PickerPage[] = matchingPages(pages, query);
+
+  const matchedProjects: PickerProject[] = matchingPages(projects, query);
+
+  const indexLinks: Array<{
+    kind: "pages" | "projects";
+    href: string;
+    label: string;
+    Icon: import("lucide-react").LucideIcon;
+  }> = [
+    { kind: "pages", href: "/", label: "All Pages", Icon: Files },
+    { kind: "projects", href: PROJECTS_PATH, label: "All Projects", Icon: Boxes },
+  ];
+  return (
+    <dialog
+      ref={dialog}
+      className="page-picker"
+      aria-labelledby="page-picker-title"
+      onClose={() => {
+        if (!dialog.current?.open) onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === dialog.current) onClose();
+      }}
+    >
+      <div className="picker-content">
+        <div className="picker-heading">
+          <h2 id="page-picker-title">Pages</h2>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground max-sm:h-11 max-sm:w-11"
+            aria-label="Close Pages"
+            onClick={onClose}
+          >
+            <X size={20} aria-hidden="true" />
+          </Button>
+        </div>
+        {onOpenIndex && (
+          <nav className="picker-index" aria-label="Browse">
+            {indexLinks.map(({ kind, href, label, Icon }) => (
+              <a
+                key={kind}
+                href={href}
+                onClick={(event) => {
+                  if (!isPlainNavigation(event)) return;
+                  event.preventDefault();
+                  onClose();
+                  onOpenIndex(kind);
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {label}
+              </a>
+            ))}
+          </nav>
+        )}
+        {subPages}
+        <label className="picker-search">
+          <Search size={18} aria-hidden="true" />
+          <input
+            aria-label="Search Pages"
+            placeholder="Search pages"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            autoFocus
+          />
+        </label>
+        {createProject && onCreateInProject ? (
+          // The current Page is in a Project: New Page can land there or in
+          // Your items.
+          <div className="picker-create-choices" role="group" aria-label="New Page">
+            <Button
+              type="button"
+              className="picker-create"
+              disabled={creating}
+              title={`New Page in ${createProject.title || "Project"}`}
+              onClick={() => onCreateInProject(createProject.project_id)}
+            >
+              <Plus size={18} aria-hidden="true" />
+              <span className="picker-create-label">New Page</span>{" "}
+              <span className="picker-create-where">{`In ${createProject.title || "Project"}`}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="picker-create"
+              disabled={creating}
+              onClick={onCreate}
+            >
+              <Plus size={18} aria-hidden="true" />
+              <span className="picker-create-label">New Page</span>{" "}
+              <span className="picker-create-where">In Your items</span>
+            </Button>
+          </div>
+        ) : (
+          <Button type="button" className="picker-create" disabled={creating} onClick={onCreate}>
+            <Plus size={18} aria-hidden="true" /> New Page
+          </Button>
+        )}
+        {error && (
+          <p className="error picker-error" role="alert">
+            {error}
+          </p>
+        )}
+        <nav className="picker-list" aria-label="Pages" aria-busy={loading}>
+          {matches.map((page) => (
+            <a
+              className="picker-page"
+              href={pageLinkPath(page)}
+              key={page.page_id}
+              aria-current={page.page_id === currentId ? "page" : undefined}
+              onClick={(event) => {
+                if (!isPlainNavigation(event)) return;
+                event.preventDefault();
+                onClose();
+                void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
+              }}
+            >
+              <FileText size={18} aria-hidden="true" />
+              <span>{page.title || "Untitled"}</span>
+              {page.page_id === currentId && <Check size={16} aria-hidden="true" />}
+            </a>
+          ))}
+          {!matches.length ? (
+            <p className="muted" role={loading ? "status" : undefined}>
+              {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
+            </p>
+          ) : (
+            loading && (
+              <p className="muted picker-loading" role="status">
+                Loading every Page…
+              </p>
+            )
+          )}
+        </nav>
+        {onOpenProject && (projects.length > 0 || onCreateProject) && (
+          <nav className="picker-list picker-projects" aria-label="Projects">
+            <div className="picker-section-heading">
+              <h3 className="picker-section">Projects</h3>
+              {onCreateProject && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="picker-new-project h-8 px-2"
+                  onClick={() => {
+                    onClose();
+                    onCreateProject();
+                  }}
+                >
+                  <Plus size={16} aria-hidden="true" /> New Project
+                </Button>
+              )}
+            </div>
+            {matchedProjects.map((project) => (
+              <a
+                className="picker-page"
+                href={projectPath(project.project_id)}
+                key={project.project_id}
+                aria-current={project.project_id === currentProjectId ? "page" : undefined}
+                onClick={(event) => {
+                  if (!isPlainNavigation(event)) return;
+                  event.preventDefault();
+                  onClose();
+                  onOpenProject(project.project_id);
+                }}
+              >
+                <Boxes size={18} aria-hidden="true" />
+                <span>{project.title || "Untitled"}</span>
+              </a>
+            ))}
+          </nav>
+        )}
+        {onTrash && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="picker-trash"
+            onClick={() => {
+              onClose();
+              onTrash();
+            }}
+          >
+            <Trash2 size={16} aria-hidden="true" /> Trash
+          </Button>
+        )}
+      </div>
+    </dialog>
+  );
+}

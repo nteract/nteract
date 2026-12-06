@@ -15,21 +15,21 @@ import {
   initializePage,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { surfaceRead } from "./page-surface-read.mjs";
-import { readMarkdown } from "./native-read.mjs";
-import { imageIds } from "./image-ids.mjs";
-import { commentBodyProjection } from "./comment-read.mjs";
-import { commentDraftsMarkdown, pageMarkdown } from "./markdown-export.mjs";
-import { blockPreview } from "./page-preview.mjs";
-import { cardContent } from "./page-card.mjs";
-import { openingTitleWarning } from "./title-warning.mjs";
-import { shellBlocks } from "../viewer/card-shell.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { blockMarkdown, markdownlessNode, textPath } from "./richtext.mjs";
-import { repairBlockMarkers, setRichMarkdownKeepingNodes } from "./richtext-page.mjs";
+} from "./page.ts";
+import { projectReadChanges } from "./read-changes.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { surfaceRead } from "./page-surface-read.ts";
+import { readMarkdown } from "./native-read.ts";
+import { imageIds } from "./image-ids.ts";
+import { commentBodyProjection } from "./comment-read.ts";
+import { commentDraftsMarkdown, pageMarkdown } from "./markdown-export.ts";
+import { blockPreview } from "./page-preview.ts";
+import { cardContent } from "./page-card.ts";
+import { openingTitleWarning } from "./title-warning.ts";
+import { shellBlocks } from "../viewer/card-shell.ts";
+import { projectReadContent } from "./read-content.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { repairBlockMarkers } from "./richtext-page.ts";
 import {
   ADJUSTED_NESTING_CASES,
   ADJUSTED_NESTING_WORDS,
@@ -41,14 +41,14 @@ import {
   deleteContainer,
   nestedTable,
 } from "./richtext-test-support.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { stampSpans } from "./schema-features.mjs";
-import { nativeRead, nativeReadSpans } from "./native-read.mjs";
-import { blockAddresses, nodeIndexAt } from "./node-addresses.mjs";
-import { isKnownBlock, NODE_TYPES } from "./node-registry.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { updateSpansExactly } from "./richtext-format.mjs";
-import { nodeIds } from "./node-ids.mjs";
+import { updateSpansConfig } from "./marks.ts";
+import { stampSpans } from "./schema-features.ts";
+import { nativeRead, nativeReadSpans } from "./native-read.ts";
+import { blockAddresses, nodeIndexAt } from "./node-addresses.ts";
+import { isKnownBlock, NODE_TYPES } from "./node-registry.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { updateSpansExactly } from "./richtext-format.ts";
+import { nodeIds } from "./node-ids.ts";
 import {
   storedParents,
   Blockquote,
@@ -62,7 +62,7 @@ import {
   PagesUnknownEmbed,
   Paragraph,
   schema,
-} from "./wordgard-doc.mjs";
+} from "./wordgard-doc.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 import { fuzzParameters } from "../test/fuzz-parameters.mjs";
 import { plainSpans } from "../test/plain-spans.mjs";
@@ -127,14 +127,9 @@ const tool = (doc, id, operation, op) =>
     }),
   );
 
-/** The outline entries of the block whose id is `address`: its first
- * entry names the block, and the entries after it up to the next one that
- * names a block are its nodes. */
-function blockOutline(outline, address) {
-  const start = outline.findIndex((entry) => entry.block === address);
-  if (start < 0) return [];
-  const next = outline.findIndex((entry, index) => index > start && entry.block !== undefined);
-  return outline.slice(start, next < 0 ? undefined : next);
+/** The outline entries of the block whose id is `address`. */
+function blockOutline(doc, address) {
+  return projectReadContent(doc, { include_content: false, node_ids: [address] }).outline;
 }
 
 /** One writer's edit, chosen by `kind` with `pick` and `variant` as its
@@ -289,7 +284,7 @@ const writers = fc
 const refused = (error) =>
   error.code === "nodes_would_join" ||
   error.code === "node_not_found" ||
-  /applies to .+; match_text is in |not found|no match|matches; exactly one|can't format text inside a code block/i.test(
+  /applies to .+; match_text is in |not found|no match|found 0 matches|matches; exactly one|can't format text inside a code block/i.test(
     error.message,
   );
 
@@ -338,11 +333,11 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
   const native = nativeRead(doc.blocks[id], PAGE_ID).nodes;
   const addresses = blockAddresses(spans);
   if (!lossy) assert.equal(addresses.placed, true, label);
-  const outline = blockOutline(projectReadContent(doc, {}).outline, blockAddress(doc, id));
+  const outline = blockOutline(doc, blockAddress(doc, id));
   const markdown = blockMarkdown(doc.blocks[id], PAGE_ID);
   assert.equal(typeof markdown, "string", label);
   // A block holding a node this build can't place gives no ids
-  // (node-ids.mjs); its outline lists the agent reader's nodes.
+  // (node-ids.ts); its outline lists the agent reader's nodes.
   if (!addresses.placed) {
     assert.ok(
       outline.every((entry) => entry.node_id === null),
@@ -392,9 +387,14 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
     label,
   );
   assert.equal(ids.length, types.length, label);
-  // An id is null only for a paragraph of unmarked text.
+  // An id is null only for a paragraph of unmarked text, or a list whose first
+  // item has no outer list-item marker (so item 0's inner marker never aliases the list).
   for (const [index, entry] of ids.entries())
-    if (entry.id === null) assert.equal(types[index], "Paragraph", label);
+    if (entry.id === null)
+      assert.ok(
+        ["Paragraph", "BulletList", "OrderedList", "TaskList"].includes(types[index]),
+        `${label}: unexpected null id on ${types[index]}`,
+      );
   return { decoded, markdown, ids };
 }
 
@@ -831,11 +831,6 @@ test("an owner recovers a block with unreadable markers with an agent tool", () 
     );
     assert.equal(blockMarkdown(deleted.blocks[id], PAGE_ID), "", name);
     assert.equal(readAll(deleted, id, name).decoded.lossy, false, name);
-    const rewritten = A.change(A.clone(doc), (draft) =>
-      setRichMarkdownKeepingNodes(draft, id, "Fixed."),
-    );
-    assert.equal(blockMarkdown(rewritten.blocks[id], PAGE_ID), "Fixed.", name);
-    assert.equal(readAll(rewritten, id, name).decoded.lossy, false, name);
   }
 });
 
@@ -884,21 +879,6 @@ const editPage = (doc, operations, operation = "edit_page") =>
   A.change(A.clone(doc), (draft) =>
     applyPageOperation(draft, { operation, arguments: { operations } }),
   );
-/** Guarded setRichMarkdownKeepingNodes with "Fixed.", or null when
- * markdownlessNode or setRichMarkdownKeepingNodes refuses the block. */
-function rewriteOrRefuse(doc, id, label) {
-  if (markdownlessNode(doc.blocks[id], PAGE_ID)) return null;
-  let rewritten;
-  try {
-    rewritten = A.change(A.clone(doc), (draft) => setRichMarkdownKeepingNodes(draft, id, "Fixed."));
-  } catch (error) {
-    assert.equal(error.code, "markdownless_node", `${label}: ${error.message}`);
-    return null;
-  }
-  assert.equal(blockMarkdown(rewritten.blocks[id], PAGE_ID), "Fixed.", label);
-  return rewritten;
-}
-
 test("every reader draws a marker value this build can't read as a notice, and delete_node removes addressable ones", () => {
   for (const [name, value] of Object.entries(UNREADABLE_MARKERS)) {
     freeing((keep) => {
@@ -931,8 +911,6 @@ test("every reader draws a marker value this build can't read as a notice, and d
         );
       else assert.match(name, /a map|missing|not a map|image/, name);
       A.change(A.clone(doc), (draft) => assert.equal(repairBlockMarkers(draft, id), false, name));
-      const rewritten = rewriteOrRefuse(doc, id, name);
-      if (rewritten) keep(rewritten);
       const ids = nodeAddresses(doc, id);
       const target = stored.isEmbed ? ids[0] : ids[1];
       if (target) {
@@ -969,14 +947,11 @@ test("every reader draws a mark value this build can't read as plain text, and w
         ]),
       );
       assert.equal(blockMarkdown(replaced.blocks[id], PAGE_ID), "Fixed.", name);
-      const rewritten = rewriteOrRefuse(doc, id, name);
-      assert.ok(rewritten, name);
-      keep(rewritten);
     });
   }
 });
 
-test("set_node refuses a heading this build can't read; delete_node removes it and setRichMarkdownKeepingNodes rewrites it", () => {
+test("set_node refuses a heading this build can't read; delete_node removes it", () => {
   const { doc, id } = pageWithSpans([
     {
       type: "block",
@@ -1004,10 +979,7 @@ test("set_node refuses a heading this build can't read; delete_node removes it a
     );
   const deleted = editPage(doc, [{ op: "delete_node", node_id: nodeAddresses(doc, id)[0] }]);
   assert.equal(readAll(deleted, id, "deleted").decoded.newer, false);
-  const rewritten = rewriteOrRefuse(doc, id, "unreadable heading");
-  assert.equal(readAll(rewritten, id, "rewritten").decoded.newer, false);
   A.free(deleted);
-  A.free(rewritten);
   A.free(doc);
 });
 

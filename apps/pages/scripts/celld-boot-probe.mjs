@@ -23,7 +23,7 @@
 // the object, the next request booted again, and the old object went on
 // writing after the reset (and, with --limit, after the 30 s reset too). A
 // Page host refuses its own storage writes once it is abandoned this way
-// (page-startup's `abandoned`, worker/storage-guard.mjs); a change in what
+// (page-startup's `abandoned`, worker/storage-guard.ts); a change in what
 // celld does here should be noticed.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";

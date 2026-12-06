@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { Leaf, parse } from "wordgard/doc";
 import { JSDOM } from "jsdom";
-import { textPath, validateRich, blockMarkdown } from "../model/richtext.mjs";
+import { textPath, validateRich, blockMarkdown } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import {
   decode,
@@ -21,7 +21,7 @@ import {
   ListItem,
   PagesUnknownBlock,
   PagesUnknownEmbed,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 // The marker a writer puts before a top-level paragraph.
 const opening = () => ({
   type: "block",

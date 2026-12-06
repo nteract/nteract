@@ -12,7 +12,7 @@ import { createFrameData, dataDecision, receiveDataChange } from "@nteract/outpu
 import { preparePayload } from "@nteract/output-frame/payload";
 // The installed package's session, as test/anywidget.test.mjs loads it.
 const { createWidgetSession } = await import(
-  new URL("./anywidget.mjs", import.meta.resolve("@nteract/output-frame/runtime"))
+  new URL("./anywidget.ts", import.meta.resolve("@nteract/output-frame/runtime"))
 );
 
 const text = (value) => new TextEncoder().encode(value);

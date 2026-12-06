@@ -2,20 +2,41 @@
 // interpretation of it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { editorLoadMachine } from "./editor-load-machine.mjs";
-import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.mjs";
-import { SessionHost } from "./session-host.mjs";
+import { defineMachine } from "../shared/machine.ts";
+import { loadTable, runTable } from "../shared/machine-test.ts";
+import { editorLoadMachine } from "./editor-load-machine.ts";
+import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.ts";
+import { SessionHost } from "./session-host.ts";
 
 const TABLE = new URL("../test/fixtures/machines/editor-load.json", import.meta.url);
 
 test("the editor-load table runs through the pure machine", async () => {
-  assert.deepEqual(await runTable(editorLoadMachine, loadTable(TABLE)), {
-    rows: 10,
-    pairs: 10,
-    unreachable: 2,
+  const machine = defineMachine({
+    name: "editor-load",
+    states: ["idle", "loading", "ready", "failed"],
+    events: ["start", "loaded", "failed", "stylesFailed"],
+    unreachable: [
+      ["idle", "loaded", "The import runs only after start"],
+      ["idle", "failed", "The import runs only after start"],
+      ["idle", "stylesFailed", "A Page open starts the editor before its styles"],
+    ],
+    transition: editorLoadMachine.step,
+  });
+  assert.deepEqual(await runTable(machine, loadTable(TABLE)), {
+    rows: 13,
+    pairs: 13,
+    unreachable: 3,
     cases: 0,
   });
+});
+
+test("the editor import can only settle after start", () => {
+  for (const event of [{ type: "loaded" }, { type: "failed", message: "offline" }]) {
+    assert.throws(
+      () => editorLoadMachine.step(editorLoadMachine.initial, event),
+      /has not started/,
+    );
+  }
 });
 
 function deferred() {
@@ -61,6 +82,52 @@ test("waiting for the editor starts an import nothing started yet", async () => 
   assert.equal(loads, 1);
 });
 
+test("Home can warm the editor without styles, and a canceled open never installs it", async () => {
+  const styles = deferred();
+  let loads = 0;
+  let current = true;
+  const loader = new EditorLoader({
+    load: async () => ({}),
+    loadStyles: () => (loads++, styles.promise),
+  });
+  loader.start();
+  await loader.ready();
+  assert.equal(loads, 0);
+  const opening = loader.readyWhile(() => current);
+  assert.equal(loads, 1);
+  current = false;
+  styles.resolve();
+  assert.equal(await opening, null);
+});
+
+test("a stylesheet failure survives a late editor import and offers one build check", async () => {
+  const pending = deferred();
+  let styles = 0;
+  let checks = 0;
+  const loader = new EditorLoader({
+    load: () => pending.promise,
+    loadStyles: async () => {
+      styles++;
+      throw new Error("offline");
+    },
+    checkBuild: () => checks++,
+  });
+  await assert.rejects(
+    loader.readyWhile(() => true),
+    { code: "EDITOR_UNAVAILABLE" },
+  );
+  pending.resolve({});
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(
+    loader.readyWhile(() => true),
+    { code: "EDITOR_UNAVAILABLE" },
+  );
+  assert.equal(styles, 1);
+  assert.equal(checks, 1);
+  assert.equal(loader.store.snapshot().name, "failed");
+  assert.equal(loader.module, null);
+});
+
 for (const [label, load] of [
   ["rejects", () => Promise.reject(new TypeError("Failed to fetch dynamically imported module"))],
   [
@@ -101,7 +168,7 @@ test("a failing build check does not escape the loader", async () => {
   await assert.rejects(throwing.ready(), { code: "EDITOR_UNAVAILABLE" });
 });
 
-// main.jsx's create(): navigate, wait for the editor while the navigation and
+// main.tsx's create(): navigate, wait for the editor while the navigation and
 // account still hold, then create. Anything that moves either during the
 // download must stop creation before a draft is written.
 async function createAfterEditor(host, loader, account) {

@@ -4,14 +4,14 @@ import * as A from "@automerge/automerge";
 import MarkdownIt from "markdown-it";
 import fc from "fast-check";
 import { build } from "esbuild";
-import { commentDraftsMarkdown, pageMarkdown, unsentCommentsMarkdown } from "./markdown-export.mjs";
-import { applyPageOperation, createPageData, initializePage, projectPage } from "./page.mjs";
-import { blockAddress } from "./addresses.mjs";
-import { nativeReadSpans, readMarkdown } from "./native-read.mjs";
-import { codeTextUnmarked } from "./richtext-format.mjs";
-import { parseAgentMarkdown } from "./markdown-import.mjs";
-import { pageSpans } from "./richtext-spans.mjs";
-import { decode, encode } from "./wordgard-doc.mjs";
+import { commentDraftsMarkdown, pageMarkdown, unsentCommentsMarkdown } from "./markdown-export.ts";
+import { applyPageOperation, createPageData, initializePage, projectPage } from "./page.ts";
+import { blockAddress } from "./addresses.ts";
+import { nativeReadSpans, readMarkdown } from "./native-read.ts";
+import { codeTextUnmarked } from "./richtext-format.ts";
+import { parseAgentMarkdown } from "./markdown-import.ts";
+import { pageSpans } from "./richtext-spans.ts";
+import { decode, encode } from "./wordgard-doc.ts";
 import { pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 
 const page = (title, ...blocks) => ({ title, blocks: blocks.map((markdown) => ({ markdown })) });
@@ -473,7 +473,7 @@ test("independently generated editor drafts retain the previous Markdown project
 
 test("the complete draft export import graph excludes ProseMirror", async () => {
   const result = await build({
-    entryPoints: [new URL("./markdown-export.mjs", import.meta.url).pathname],
+    entryPoints: [new URL("./markdown-export.ts", import.meta.url).pathname],
     bundle: true,
     write: false,
     metafile: true,

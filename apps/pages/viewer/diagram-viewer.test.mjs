@@ -7,7 +7,7 @@ import {
   openDiagramViewer,
   openImageViewer,
   svgSize,
-} from "./diagram-viewer.mjs";
+} from "./diagram-viewer.ts";
 
 // jsdom has no layout or modal dialogs: the viewer falls back to an open
 // attribute and a zero-sized stage. Pan, zoom and fit geometry are covered by

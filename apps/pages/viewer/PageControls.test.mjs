@@ -31,7 +31,7 @@ after(() => {
 });
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./PageControls.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./PageControls.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

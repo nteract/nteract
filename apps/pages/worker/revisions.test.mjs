@@ -9,7 +9,7 @@ import {
   revisionFor,
   revisionKey,
   revisionPlan,
-} from "./revisions.mjs";
+} from "./revisions.ts";
 
 const at = Date.parse("2026-11-11T00:00:00Z");
 const heads = (label) => [label.repeat(64).slice(0, 64)];
@@ -144,6 +144,14 @@ test("an unknown handle is resync_required and a malformed one invalid_revision"
       code: "invalid_revision",
     });
   assert.throws(() => parseRevision("r1", "comments"), { code: "invalid_revision" });
+  assert.throws(() => parseRevision("s1", "page"), {
+    code: "invalid_revision",
+    message: /^revision must be the Page revision \(r…\), not sources_revision \(s…\)/,
+  });
+  assert.throws(() => parseRevision("c2", "page"), {
+    code: "invalid_revision",
+    message: /^revision must be the Page revision \(r…\), not comment_revision \(c…\)/,
+  });
   assert.equal(parseRevision("c42", "comments"), 42);
 });
 

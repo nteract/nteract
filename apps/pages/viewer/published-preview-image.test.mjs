@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.mjs";
+import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
 import {
   previewVisuals,
   previewVisualNode,
@@ -11,7 +11,7 @@ import {
   previewCaptureScale,
   previewTextLines,
   renderPublishedPreview,
-} from "./published-preview-image.mjs";
+} from "./published-preview-image.ts";
 
 const context = { measureText: (text) => ({ width: Array.from(text).length }) };
 

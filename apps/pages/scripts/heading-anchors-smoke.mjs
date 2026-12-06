@@ -9,16 +9,15 @@
 //
 // Each check waits on what the reader sees (a heading's position, the address,
 // a loaded image), never on a fixed delay.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { pageAddress } from "./page-address.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost", "Generated fixture requires local OIDC");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-heading-anchors";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-heading-anchors");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const completed = [];
 const VIEWPORT = { width: 1280, height: 800 };
@@ -46,7 +45,7 @@ async function signIn(email, options = {}) {
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", email);
   await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 30000,
   });
   return { context, page };
@@ -169,7 +168,8 @@ try {
     ].join("\n\n"),
   });
   const pageId = target.page_id;
-  const first = (await tool(owner.page, "read_page", { page_id: pageId })).blocks[0].node_id;
+  const first = (await tool(owner.page, "read_page", { page_id: pageId })).outline.entries[0]
+    .node_id;
   // Block 2: an image a few lines above the target heading.
   const png = await owner.page.evaluate(() => {
     const canvas = document.createElement("canvas");

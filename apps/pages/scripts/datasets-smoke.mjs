@@ -10,7 +10,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
@@ -73,7 +73,8 @@ async function editPage(operations) {
 }
 const dataframe = (asset_id, title) => ({
   op: "insert_node",
-  node: { type: "dataframe", attrs: { asset_id, ...(title && { title }) } },
+  type: "dataframe",
+  attrs: { asset_id, ...(title && { title }) },
 });
 const content = (page) => page.locator("wg-content").first();
 // The paragraph beside the tables, in whichever block's editor holds it. A
@@ -148,11 +149,10 @@ try {
   // when it got one, and the new node's id in nodes.
   const afterInsert = (await tool(owner, "read_page", { page_id: pageId })).body;
   const holderId = node.block ?? node.node_id;
-  const holder = afterInsert.blocks.find((block) => block.node_id === holderId);
-  assert.ok(
-    holder.markdown.includes(`[Dataframe: Usage by day](${dataset.asset_url})`),
-    holder.markdown,
+  const holder = afterInsert.blocks.find((block) =>
+    block.markdown.includes(`[Dataframe: Usage by day](${dataset.asset_url})`),
   );
+  assert.ok(holder, JSON.stringify(afterInsert.blocks));
   // A read with content carries no outline; the outline names the node's type.
   const { outline } = (await tool(owner, "read_page", { page_id: pageId, include_content: false }))
     .body;
@@ -297,18 +297,14 @@ try {
     const inserted = await edit([
       {
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: { binding: { source_id: "usage" }, title: "Follows usage" },
-        },
+        type: "dataframe",
+        attrs: { binding: { source_id: "usage" }, title: "Follows usage" },
       },
       dataframe(first.asset_id, "Pinned usage"),
       {
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: { binding: { source_id: "usage", revision: "1" }, title: "Pinned source" },
-        },
+        type: "dataframe",
+        attrs: { binding: { source_id: "usage", revision: "1" }, title: "Pinned source" },
       },
     ]);
     const nodeId = inserted.result.edits[0].nodes[0];
@@ -330,7 +326,7 @@ try {
         view_revision: null,
       },
     ]);
-    await edit([{ op: "insert_node", node: { type: "view", attrs: { view_id: "usage" } } }]);
+    await edit([{ op: "insert_node", type: "view", attrs: { view_id: "usage" } }]);
     const reader = await signIn("dev@localhost");
     await reader.addInitScript(() => {
       const measure = performance.measure.bind(performance);
@@ -497,18 +493,14 @@ try {
     const placed = await edit([
       {
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: { binding: { source_id: "rows" }, title: "CSV follows" },
-        },
+        type: "dataframe",
+        attrs: { binding: { source_id: "rows" }, title: "CSV follows" },
       },
       // A dataframe on an asset names its media type; Parquet is the default.
       {
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: { asset_id: first.asset_id, media_type: CSV, title: "CSV asset" },
-        },
+        type: "dataframe",
+        attrs: { asset_id: first.asset_id, media_type: CSV, title: "CSV asset" },
       },
     ]);
     assert.equal(placed.result.edits.length, 2, JSON.stringify(placed.result));

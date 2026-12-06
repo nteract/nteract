@@ -1,22 +1,22 @@
 // In-place inserts: insert_markdown, insert_image and insert_node with a
 // top-level node's id as after_node_id write into that node's block,
-// directly after it (model/insert-in-place.mjs).
+// directly after it (model/insert-in-place.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { imageIds } from "./image-ids.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { nativeRead } from "./native-read.mjs";
-import { documentFeatures } from "./schema-features.mjs";
-import { writeTargets } from "./agent-presence.mjs";
-import { projectComments } from "./comments.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { imageIds } from "./image-ids.ts";
+import { projectReadContent } from "./read-content.ts";
+import { projectReadChanges } from "./read-changes.ts";
+import { nativeRead } from "./native-read.ts";
+import { documentFeatures } from "./schema-features.ts";
+import { writeTargets } from "./agent-presence.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { imageAssetUrl } from "../shared/image-assets.mjs";
-import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
+import { imageAssetUrl } from "../shared/image-assets.ts";
+import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.ts";
 
 const PAGE = "44444444-4444-4444-8444-444444444444";
 const KEY = "main";
@@ -122,7 +122,8 @@ test("insert_node after a node writes a view or a dataframe into the block", () 
   const { doc: after, result } = edit(doc, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "daily" } },
+      type: "view",
+      attrs: { view_id: "daily" },
       after_node_id: alpha,
     },
   ]);
@@ -144,7 +145,8 @@ test("insert_node after a node writes a view or a dataframe into the block", () 
   const framed = edit(after, [
     {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: ASSET, title: "Usage" } },
+      type: "dataframe",
+      attrs: { asset_id: ASSET, title: "Usage" },
       after_node_id: now[1],
     },
   ]);
@@ -385,7 +387,8 @@ test("unmarked text after a leaf gets its marker before the insert, so it stays 
   doc = edit(doc, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "daily" } },
+      type: "view",
+      attrs: { view_id: "daily" },
       after_node_id: intro,
     },
   ]).doc;
@@ -439,7 +442,7 @@ test("an inline image's id is refused as an anchor; its paragraph's id is taken"
   for (const operation of [
     { op: "insert_markdown", markdown: "x", after_node_id: image },
     { op: "insert_image", asset_id: ASSET, alt: "", after_node_id: image },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } }, after_node_id: image },
+    { op: "insert_node", type: "view", attrs: { view_id: "a" }, after_node_id: image },
   ])
     refused(
       doc,
@@ -471,7 +474,7 @@ test("inserts chain across requests by the ids each receipt returns", () => {
   const [first, last] = ids(start);
   const { doc: batched, result } = edit(start, [
     { op: "insert_markdown", markdown: "Three", after_node_id: first },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "two" } }, after_node_id: first },
+    { op: "insert_node", type: "view", attrs: { view_id: "two" }, after_node_id: first },
     { op: "insert_markdown", markdown: "One", after_node_id: first },
     { op: "insert_markdown", markdown: "Last", after_node_id: last },
   ]);

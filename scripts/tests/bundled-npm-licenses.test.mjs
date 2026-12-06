@@ -71,12 +71,10 @@ test("workspace recursion includes transitive dependencies, resolved peers, ship
   const f = fixture(t);
   f.workspace(".", { dependencies: { "@nteract/sift": "link:packages/sift" }, devDependencies: { "@bokeh/bokehjs": "1.0.0", "test-only": "1.0.0" } });
   f.workspace("apps/notebook", { devDependencies: { "tw-animate-css": "1.0.0" } });
-  f.workspace("packages/sift", { dependencies: { nested: "link:../nested" }, devDependencies: { "@nteract/odometer": "link:../odometer" } });
+  f.workspace("packages/sift", { dependencies: { nested: "link:../nested" } });
   f.workspace("packages/nested", { dependencies: { alpha: "1.0.0" } });
-  f.workspace("packages/odometer");
   f.link(".", "@nteract/sift", "packages/sift");
   f.link("packages/sift", "nested", "packages/nested");
-  f.link("packages/sift", "@nteract/odometer", "packages/odometer");
   f.file("packages/sift/src/LICENSE.lucide", "Vendored icon copyright and license\n");
   f.file("src/components/outputs/LICENSE.ansi-to-react", "Vendored ANSI backspace attribution\n");
   f.pkg("alpha", { dependencies: { beta: "1.0.0" }, peerDependencies: { peer: "*" } });

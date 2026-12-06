@@ -122,16 +122,18 @@ The same keys are pinned in `NTERACT_STABLE_RELEASE_KEYS` and
 two copies to check a key from a second source.
 
 `SHA256SUMS` does not cover the editor assets attached to a release later
-(`notebook-cloud-assets-<channel>.tar.gz` and its `.sha256`). A release can be
-published without `SHA256SUMS.minisig` if signing failed; the installer then
-says the signature was not checked.
+(`notebook-cloud-assets-<channel>.tar.gz` and its `.sha256`). Checksum signing
+and build provenance attestations are required release jobs.
 
-The one-line `curl | bash` install checks every download against the release's
-`SHA256SUMS` before installing anything. When `minisign` is on `PATH`, it also
-checks the signature against the channel's keys and the tag. It does not
-verify the installer script itself: you trust the HTTPS transport that
-delivered it. Releases without
-`SHA256SUMS` install with a warning.
+The one-line `curl | bash` install requires `SHA256SUMS` and checks every
+download against it before installing anything. When `minisign` is on `PATH`,
+it also requires `SHA256SUMS.minisig` and verifies the signature against the
+channel's keys and the tag (if a stable release was just created and signing
+approval is still in flight, retry once `SHA256SUMS.minisig` is published or
+install an earlier `--tag`). It does not verify the installer script itself:
+you trust the HTTPS transport that delivered it. Pass `--allow-unsigned` only
+if you explicitly need to install a historical release or local fixture without
+`SHA256SUMS` or `SHA256SUMS.minisig`.
 
 To verify the installer before running it, fetch it with the checksum file
 and signature from one release:
@@ -343,8 +345,7 @@ nteract/nteract
 │   ├── runtimed-node/     # Node bindings for daemon
 │   ├── runtimed-wasm/     # JS wrapper for runtimed-wasm bindings
 │   ├── sift/              # Standalone data explorer and embeddable table UI
-│   ├── sift-csv/          # CSV loader for Sift
-│   └── odometer/          # Odometer component
+│   └── sift-csv/          # CSV loader for Sift
 ├── crates/                 # Rust workspace (key crates)
 │   ├── runt/              # Shared CLI; nteract-cli and legacy runt entrypoints
 │   ├── runtimed/          # Background daemon

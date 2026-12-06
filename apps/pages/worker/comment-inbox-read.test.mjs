@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tools } from "../mcp.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import { tools } from "../mcp.ts";
+import { proposeAccessUpdate } from "./access.ts";
 import { SqlStorage } from "./catalog-fixture.mjs";
-import { CATALOG_LANE_HEADER, INBOX_LANE } from "./catalog-lanes.mjs";
+import { CATALOG_LANE_HEADER, INBOX_LANE } from "./catalog-lanes.ts";
 import { world } from "./projects-fixture.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { readInbox } from "./comment-inbox-read.mjs";
-import { applyInboxPush, markInboxRead, migrateCommentInbox } from "./user-comment-inbox.mjs";
+import { readInbox } from "./comment-inbox-read.ts";
+import { applyInboxPush, markInboxRead, migrateCommentInbox } from "./user-comment-inbox.ts";
 
 // The comment inbox's person-facing operations through the public gateway:
 // real Catalogs over SQLite, and real Page hosts answering the shared-Page
@@ -388,16 +388,28 @@ test("a read-only key lists and cannot mark", async (t) => {
   assert.deepEqual(ids(await list("owner")), ["a"]);
 });
 
-test("with the inbox off both operations are unknown", async (t) => {
-  const { w, list, mark } = await inboxWorld(t);
+test("with the inbox off both operations are unknown, and so is the agent's queue", async (t) => {
+  const { w, create, list, mark } = await inboxWorld(t);
+  const pageId = await create();
   w.env.PAGES_COMMENT_INBOX = "false";
   for (const answer of [await list("owner"), await mark("owner", { through: 0 })]) {
     assert.equal(answer.status, 404, JSON.stringify(answer.body));
     assert.equal(answer.body.code, "comment_inbox_unavailable");
   }
+  const queue = await w.mcp("owner", "list_page_comments", {});
+  assert.equal(queue.isError, true, JSON.stringify(queue.body));
+  assert.deepEqual(queue.body, {
+    error: "The comment inbox is not available",
+    code: "comment_inbox_unavailable",
+  });
+  // One Page's threads do not need the inbox.
+  const one = await w.mcp("owner", "list_page_comments", { page_id: pageId });
+  assert.equal(one.isError, false, JSON.stringify(one.body));
+  assert.equal(one.body.page_id, pageId);
+  assert.ok(one.body.comments);
 });
 
-test("the inbox operations are /api/tools only: no MCP tool describes them", async (t) => {
+test("MCP reads the inbox only as list_page_comments without a Page", async (t) => {
   const { w } = await inboxWorld(t);
   for (const name of ["list_comment_inbox", "mark_comment_inbox_read"]) {
     assert.equal(
@@ -408,6 +420,101 @@ test("the inbox operations are /api/tools only: no MCP tool describes them", asy
     assert.equal(viaMcp.isError, true);
     assert.equal(viaMcp.body.code, "unknown_tool");
   }
+  // The queue form takes no view, so no other view reaches MCP.
+  const viewed = await w.mcp("owner", "list_page_comments", { view: "unread" });
+  assert.equal(viewed.body.code, "invalid_arguments");
+  // /api/tools keeps the queue's arguments to the inbox read.
+  const paged = await w.call("owner", "list_page_comments", {
+    page_id: crypto.randomUUID(),
+    limit: 5,
+  });
+  assert.equal(paged.status, 400, JSON.stringify(paged.body));
+  assert.equal(paged.body.code, "invalid_arguments");
+});
+
+test("list_page_comments without a Page is the agent's queue: open threads a person spoke in last", async (t) => {
+  const { w, push, create, list, ids } = await inboxWorld(t);
+  const pageId = await create();
+  const agent = {
+    principal: w.owner,
+    displayName: "Person",
+    driver: "Claude Code",
+    agent: { name: "Claude" },
+  };
+  push(w.owner, pageId, [
+    thread("asked", "m1", person(OTHER)),
+    thread("own", "m2", person(w.owner)),
+    thread("answered", "m3", agent, { actors: [person(OTHER), agent] }),
+    thread("closed", "m4", person(OTHER), { status: "resolved" }),
+  ]);
+  w.faults.set(pageId, "before");
+  const unread = ids(await list("owner"));
+  const queue = await w.mcp("reader", "list_page_comments", {});
+  assert.equal(queue.isError, false, JSON.stringify(queue.body));
+  assert.equal(w.faults.get(pageId), "before", "an owned row asks no Page host");
+  assert.deepEqual(
+    queue.body.threads.map((row) => row.thread_id),
+    ["asked", "own"],
+    "a person's last word waits on an agent, whoever the person is",
+  );
+  const [row] = queue.body.threads;
+  assert.deepEqual(Object.keys(row).sort(), [
+    "activity_seq",
+    "actors",
+    "last",
+    "message_count",
+    "opening",
+    "page_id",
+    "quote",
+    "status",
+    "thread_id",
+    "title",
+    "url",
+  ]);
+  assert.equal(row.url, `https://pages.invalid/p/${pageId}/Plan?thread=asked`);
+  assert.deepEqual(Object.keys(queue.body).sort(), ["cursor", "next_before", "partial", "threads"]);
+  // The read keeps no marks: the person's own inbox is as it was.
+  assert.deepEqual(ids(await list("owner")), unread);
+  assert.equal(unread.includes("asked"), true);
+
+  // An agent's reply takes the thread out; a new word from a person puts
+  // one in, and `after` returns only that.
+  push(w.owner, pageId, [
+    thread("asked", "m5", agent, { actors: [person(OTHER), agent] }),
+    thread("own", "m2", person(w.owner)),
+    thread("answered", "m6", person(OTHER), { actors: [person(OTHER), agent] }),
+    thread("closed", "m4", person(OTHER), { status: "resolved" }),
+  ]);
+  const since = await w.mcp("owner", "list_page_comments", { after: queue.body.cursor });
+  assert.deepEqual(
+    since.body.threads.map((row) => row.thread_id),
+    ["answered"],
+  );
+  assert.deepEqual(
+    since.body.threads[0].actors.map((actor) => actor.driver),
+    ["Browser", "Claude Code"],
+    "actors name the agent already in the thread",
+  );
+  const whole = await w.mcp("owner", "list_page_comments", {});
+  assert.deepEqual(
+    whole.body.threads.map((row) => row.thread_id),
+    ["answered", "own"],
+    "the agent's reply took `asked` out",
+  );
+  const paged = await w.mcp("owner", "list_page_comments", { limit: 1 });
+  assert.deepEqual(
+    paged.body.threads.map((row) => row.thread_id),
+    ["answered"],
+  );
+  const next = await w.mcp("owner", "list_page_comments", {
+    limit: 1,
+    before: paged.body.next_before,
+  });
+  assert.deepEqual(
+    next.body.threads.map((row) => row.thread_id),
+    ["own"],
+  );
+  assert.equal(next.body.next_before, null);
 });
 
 test("the Catalog's inbox lane takes only the inbox's operations", async (t) => {

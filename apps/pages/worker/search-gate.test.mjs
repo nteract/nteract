@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  DEFAULT_SEARCH_INDEX_EPOCH,
-  searchIndexEnabled,
-  searchIndexEpoch,
-} from "./search-gate.mjs";
+import { DEFAULT_SEARCH_INDEX_EPOCH, searchIndexEnabled, searchIndexEpoch } from "./search-gate.ts";
 
 test("search is on by default, off with false, and on under any other valid label", () => {
   assert.equal(DEFAULT_SEARCH_INDEX_EPOCH, "1");

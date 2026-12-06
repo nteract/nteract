@@ -1,8 +1,11 @@
+// @ts-check
 import * as Plot from "@observablehq/plot";
 
 // Daily active people in the archive's first project. `activity` is the bound
 // Parquet file; `parquet()` gives it as an Arrow-style table whose first 28
 // rows are that project's latest 28 days.
+/** @typedef {{day: string, people: number}} ActivityRow */
+/** @param {{model: import("@nteract/output-frame").AnyModel<{activity: import("@nteract/output-frame").FileObject}>, el: HTMLElement, signal: AbortSignal}} props */
 export async function render({ model, el, signal }) {
   const chart = document.createElement("div");
   const label = document.createElement("label");
@@ -12,17 +15,25 @@ export async function render({ model, el, signal }) {
   label.append(select);
   const detail = document.createElement("p");
   el.append(label, chart, detail);
+  /** @type {ActivityRow[]} */
   let rows = [];
   const read = async () => {
     const table = await model.get("activity").parquet();
-    const project = table.getChild("project_id").toArray();
-    const day = table.getChild("day").toArray();
-    const people = table.getChild("active_people").toArray();
+    const project = table.getChild("project_id")?.toArray();
+    const day = table.getChild("day")?.toArray();
+    const people = table.getChild("active_people")?.toArray();
+    if (!project || !day || !people)
+      throw new Error("Expected project, day and active people columns");
     rows = [];
-    for (let i = 0; i < table.numRows && project[i] === project[0]; i++)
-      rows.push({ day: day[i], people: people[i] });
+    for (let i = 0; i < table.numRows && project[i] === project[0]; i++) {
+      const label = day[i],
+        count = people[i];
+      if (typeof label !== "string" || typeof count !== "number")
+        throw new Error("Expected a day label and active people count");
+      rows.push({ day: label, people: count });
+    }
     detail.textContent = table.numRows.toLocaleString("en-US") + " rows in the archive";
-    detail.dataset.rows = String(table.numRows);
+    detail.dataset["rows"] = String(table.numRows);
   };
   const draw = () => {
     const days = rows.slice(0, Number(select.value)).reverse();
@@ -44,7 +55,7 @@ export async function render({ model, el, signal }) {
             x: "day",
             y: "people",
             fill: "var(--primary)",
-            title: (d) => d.day + " · " + d.people,
+            title: (/** @type {ActivityRow} */ d) => d.day + " · " + d.people,
           }),
         ],
       }),

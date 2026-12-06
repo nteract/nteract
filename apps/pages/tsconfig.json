@@ -4,32 +4,70 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
+    "noEmit": true,
+    "strict": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "allowJs": true,
+    "checkJs": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedSideEffectImports": true,
+    "allowUnusedLabels": false,
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
     "paths": {
-      "@cloud/*": [
-        "../notebook-cloud/src/*"
-      ],
-      "@nteract/identity": [
-        "../../packages/identity/src/index.ts"
-      ],
-      "@nteract/local-oidc": [
-        "../../packages/local-oidc/src/index.ts"
-      ],
-      "@nteract/session": [
-        "../../packages/session/src/index.ts"
-      ],
-      "@nteract/sharing-panel": [
-        "../../packages/sharing-panel/src/index.ts"
-      ],
-      "@nteract/mermaid-renderer": [
-        "../../packages/mermaid-renderer/src/index.ts"
-      ],
-      "dompurify": [
-        "./node_modules/dompurify/dist/purify.es.mjs"
-      ],
-      "pele": [
-        "./node_modules/pele/dist/pele.js"
-      ]
+      "activity-controls": ["./scripts/widget-catalog/activity-controls.mjs"],
+      "@nteract/identity": ["../../packages/identity/src/index.ts"],
+      "@nteract/local-oidc": ["../../packages/local-oidc/src/index.ts"],
+      "@nteract/session": ["../../packages/session/src/index.ts"],
+      "@nteract/sharing-panel": ["../../packages/sharing-panel/src/index.ts"],
+      "@nteract/mermaid-renderer": ["../../packages/mermaid-renderer/src/index.ts"],
+      "@/components/ui/*": ["../../src/components/ui/*"],
+      "@/lib/utils": ["../../src/lib/utils.ts"],
+      "dompurify": ["./node_modules/dompurify"],
+      "pele": ["./node_modules/pele"]
     }
-  }
+  },
+  "files": [
+    "../../packages/output-frame/src/host.ts",
+    "../../packages/output-frame/src/runtime.ts"
+  ],
+  "include": ["**/*"],
+  "exclude": [
+    "node_modules",
+    "test",
+    "**/*.test.*",
+    "**/*-fixture.mjs",
+    "**/*-fixtures.mjs",
+    "**/*-test-support.mjs",
+    "**/test-helpers.mjs",
+    "worker/page-lifecycle-drive.mjs",
+    "worker/plain-stub.mjs",
+    "sync/handle-contract.mjs",
+    "scripts/*-smoke.mjs",
+    "scripts/smoke.mjs",
+    "scripts/*-benchmark.mjs",
+    "scripts/*-probe.mjs",
+    "scripts/*-e2e.mjs",
+    "scripts/e2e.mjs",
+    "scripts/chart-start-timing.mjs",
+    "scripts/edge-proxy.mjs",
+    "scripts/mobile-comment-walkthrough.mjs",
+    "scripts/page-address.mjs",
+    "scripts/plain-peer.mjs",
+    "scripts/presence-expectations.mjs",
+    "scripts/sharing-rows.mjs",
+    "scripts/fixtures",
+    "dist",
+    "upstream",
+    ".source-cache",
+    ".output-dist",
+    ".celld",
+    ".wrangler"
+  ]
 }

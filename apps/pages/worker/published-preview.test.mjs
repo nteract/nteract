@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { world } from "./projects-fixture.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { imageAssetKey } from "./image-assets.mjs";
-import { COMMITTED_CARD, brandCardKey, socialCard, socialCardUrl } from "./site-tags.mjs";
-import { SOCIAL_CARD_VERSION } from "../shared/social-card.mjs";
+import { imageAssetKey } from "./image-assets.ts";
+import { COMMITTED_CARD, brandCardKey, socialCard, socialCardUrl } from "./site-tags.ts";
+import { SOCIAL_CARD_VERSION } from "../shared/social-card.ts";
 import {
   PREVIEW_KEY,
   publicationTransition,
   publishedSnapshot,
   previewTags,
-} from "./published-preview.mjs";
+} from "./published-preview.ts";
 
 const origin = "https://pages.invalid";
 const image = new Uint8Array(

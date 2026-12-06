@@ -11,7 +11,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-trash-browser" });
 const browser = await launchSmokeBrowser();
@@ -26,9 +26,8 @@ const signIn = (email) =>
     onError: (error) => report.errors.push(error.message),
   });
 async function openTrash(page) {
-  await page.getByRole("button", { name: /, switch page$/ }).click();
-  await page.getByRole("dialog", { name: "Pages" }).getByRole("button", { name: "Trash" }).click();
-  await expect(page.getByRole("heading", { name: "Trash" })).toBeVisible();
+  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  await expect(page.locator(".trash-view")).toBeVisible();
 }
 const listed = async (page, args = {}) =>
   (await tool(page, "list_pages", args)).body.pages.some((entry) => entry.page_id === pageId);
@@ -50,7 +49,7 @@ try {
     revision: read.revision,
     nonce: crypto.randomUUID(),
     action: "add",
-    node_id: read.blocks[0].node_id,
+    node_id: read.outline.entries[0].node_id,
     body: "Keep this comment",
   });
   assert.equal(commented.status, 200);
@@ -96,7 +95,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "keeps",
           replacement: "lost",
         },
@@ -187,9 +186,21 @@ try {
   await expect(review).toContainText("1 comment will be deleted.");
   await expect(review).toContainText("1 collaborator will lose access");
   await owner.screenshot({ path: `${output}/trash-purge-review.png` });
-  await review.getByRole("button", { name: "Delete permanently" }).click();
+  await review.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(owner.getByText("Page deleted permanently")).toBeVisible();
   await expect(owner.getByText("Trash is empty.")).toBeVisible();
+  const art = owner.locator('img[src="/empty-trash.webp"]');
+  for (const width of [390, 1280]) {
+    await owner.setViewportSize({ width, height: 820 });
+    await expect(art).toBeInViewport();
+    assert.ok(
+      await art.evaluate(async (img) => {
+        await img.decode();
+        return img.naturalWidth > 0 && img.getBoundingClientRect().right <= innerWidth;
+      }),
+    );
+    await owner.screenshot({ path: `${output}/trash-empty-${width}.png` });
+  }
   assert.equal((await tool(owner, "read_page", { page_id: pageId })).status, 404);
   assert.equal(await listed(owner, { in_trash: true }), false);
   report.cleaned = true;

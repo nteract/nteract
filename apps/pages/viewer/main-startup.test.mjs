@@ -1,4 +1,4 @@
-// main.jsx's real session startup, mounted in jsdom: the shell, browser
+// main.tsx's real session startup, mounted in jsdom: the shell, browser
 // session maintenance and the banner region, with only the network and the
 // editor chunk replaced.
 import assert from "node:assert/strict";
@@ -7,9 +7,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { SERVER_UNREACHABLE_ACTION } from "./alerts.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
-import { readPageRoute } from "../shared/routes.mjs";
+import { PAGE_RECONNECTING, SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
+import { readPageRoute } from "../shared/routes.ts";
+import { safeReturnTo } from "../worker/http-safety.ts";
 
 // Sign-out leaves for / through location.href, a navigation jsdom can't
 // follow. Every other jsdom error still prints.
@@ -38,7 +39,15 @@ for (const [key, value] of Object.entries({
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  Node: dom.window.Node,
+  NodeFilter: dom.window.NodeFilter,
+  Element: dom.window.Element,
   HTMLElement: dom.window.HTMLElement,
+  HTMLInputElement: dom.window.HTMLInputElement,
+  Event: dom.window.Event,
+  CustomEvent: dom.window.CustomEvent,
+  MutationObserver: dom.window.MutationObserver,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
   location: dom.window.location,
   history: dom.window.history,
   localStorage: dom.window.localStorage,
@@ -80,7 +89,7 @@ after(() => {
 
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./main.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./main.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -91,7 +100,7 @@ const bundle = await build({
       name: "test-shell",
       setup(build) {
         // The editor chunk loads the WASM runtimes; the landing never needs it.
-        build.onResolve({ filter: /\/page-editor\.mjs$/ }, () => ({
+        build.onResolve({ filter: /\/page-editor\.ts$/ }, () => ({
           path: "page-editor",
           namespace: "stub",
         }));
@@ -109,6 +118,8 @@ const bundle = await build({
             "export const SaveStatus = pick('SaveStatus', () => null);\n" +
             "export const PageControls = pick('PageControls', () => null);\n" +
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
+            "export const MarginThreads = pick('MarginThreads', () => null);\n" +
+            "export const SourcesLine = pick('SourcesLine', () => null);\n" +
             "export const CommentPopover = pick('CommentPopover', () => null);\n" +
             "export const WordgardEditor = pick('WordgardEditor', () => null);\n" +
             "export const orderedBlockIds = pick('orderedBlockIds', () => []);\n" +
@@ -138,7 +149,7 @@ const popstateListeners = [];
 }
 const { act } = await import("react");
 
-/** Mount main.jsx once, with `session` answering /api/auth/session and
+/** Mount main.tsx once, with `session` answering /api/auth/session and
  * `tools` answering /api/tools operations (a value, or a function of the
  * arguments that returns one or a Response). `connect` answers /api/connect,
  * `paths` answers other paths by pathname, and `head` runs where theme.js
@@ -170,20 +181,24 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
     return Response.json({ error: "Not in this fixture" }, { status: 404 });
   };
   head?.();
-  // A fresh module instance per boot: main.jsx renders at import.
+  // A fresh module instance per boot: main.tsx renders at import.
   await act(
     () => import(`data:text/javascript;base64,${source}#${requests.length}${Math.random()}`),
   );
   for (
     let i = 0;
-    i < 20 && document.querySelector('[role="status"]')?.textContent === "Connecting…";
+    i < 20 && document.querySelector('[role="status"]')?.textContent === "Checking your session…";
     i++
   )
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   return {
     requests,
     banners: () =>
-      [...document.querySelectorAll(".error[role=alert]")].map((node) => node.textContent),
+      [
+        ...document.querySelectorAll(
+          '.app-error[role=alert], .error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
+        ),
+      ].map((node) => node.textContent),
   };
 }
 
@@ -212,7 +227,8 @@ test("a first visit whose session check answers 401 lands signed out with no ban
 
 test("a signed-out visit to a Page link asks to sign in to that Page and returns to it", async () => {
   const pageId = "44444444-4444-4444-8444-444444444444";
-  history.replaceState(null, "", `/p/${pageId}`);
+  const address = `/p/${pageId}/shared?from=link#comment-1`;
+  history.replaceState(null, "", address);
   try {
     await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
     assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
@@ -229,14 +245,29 @@ test("a signed-out visit to a Page link asks to sign in to that Page and returns
     );
     assert.equal(
       signIn?.getAttribute("href"),
-      `/api/auth/login?return_to=${encodeURIComponent(`/p/${pageId}`)}`,
+      `/api/auth/login?return_to=${encodeURIComponent(address)}`,
     );
   } finally {
     history.replaceState(null, "", "/");
   }
 });
 
-test("a first visit that can't reach the server says so once", async () => {
+test("sign-in preserves a shared fragment containing a backslash through return-path validation", async () => {
+  const address = "/p/44444444-4444-4444-8444-444444444444/shared?from=link#section\\one";
+  history.replaceState(null, "", address);
+  try {
+    await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
+    const signIn = document.querySelector('a[href^="/api/auth/login"]');
+    const returnTo = new URL(signIn.href).searchParams.get("return_to");
+    const expected = address.replaceAll("\\", "%5C");
+    assert.equal(returnTo, expected);
+    assert.equal(safeReturnTo(returnTo, location.origin), expected);
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+test("a first visit that can't reach the server keeps the account unknown and offers reload", async () => {
   const app = await boot(
     () =>
       new Response("<!DOCTYPE html><title>503 | Cloudflare</title>", {
@@ -244,8 +275,72 @@ test("a first visit that can't reach the server says so once", async () => {
         headers: { "Content-Type": "text/html" },
       }),
   );
+  assert.equal(document.querySelector("h1")?.textContent, "Couldn't check your session");
+  assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
+  const gate = document.querySelector("main.session-gate");
+  assert.equal(gate?.dataset.state, "failed");
+  const alert = gate?.querySelector('[role="alert"]');
+  assert.match(alert?.textContent ?? "", /Couldn't check your session/);
+  assert.match(
+    alert?.textContent ?? "",
+    /We haven’t confirmed who’s signed in yet\. Give it another go\./,
+  );
+  assert.equal(
+    gate?.querySelector(".session-gate-actions button")?.textContent,
+    "Reload this page",
+  );
+  assert.equal(gate?.querySelector("details summary")?.textContent, "What happened?");
+  assert.equal(gate?.querySelector("details p")?.textContent, SERVER_UNREACHABLE_ACTION);
+  const emblem = gate?.querySelector(".session-gate-emblem");
+  assert.equal(emblem?.getAttribute("aria-hidden"), "true");
+  assert.deepEqual(
+    [...(emblem?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("alt")),
+    ["", ""],
+  );
+  assert.ok(emblem?.querySelector(".session-gate-badge"));
+  assert.deepEqual(app.banners(), []);
+});
+
+test("a slow first session check offers reload at the shared address, then settles signed out", async () => {
+  const path = "/p/44444444-4444-4444-8444-444444444444/shared?from=link#comment-1";
+  history.replaceState(null, "", path);
+  let answer;
+  const pending = new Promise((resolve) => {
+    answer = resolve;
+  });
+  try {
+    const app = await boot(() => pending);
+    assert.equal(document.querySelector('[role="status"]')?.textContent, "Checking your session…");
+    assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
+    assert.equal(document.querySelector("main.session-gate")?.dataset.state, "pending");
+    assert.equal(document.querySelector(".session-gate-badge"), null);
+    assert.equal(document.querySelector(".welcome a")?.href, `http://localhost${path}`);
+    assert.deepEqual(app.banners(), []);
+    await act(async () => {
+      answer(Response.json({ identity: null, canWrite: false }));
+    });
+    assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
+    assert.equal(document.querySelector(".welcome a")?.textContent, "agent guide");
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+test("a failed first session check can recover on the next visibility check", async () => {
+  let unavailable = true;
+  const app = await boot(() =>
+    unavailable
+      ? Response.json({ error: "Temporarily unavailable" }, { status: 503 })
+      : Response.json({ identity: null, canWrite: false }),
+  );
+  assert.equal(document.querySelector("h1")?.textContent, "Couldn't check your session");
+  assert.deepEqual(app.banners(), []);
+  unavailable = false;
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
   assert.equal(document.querySelector("h1")?.textContent, "A place to write together.");
-  assert.deepEqual(app.banners(), [SERVER_UNREACHABLE_ACTION]);
+  assert.deepEqual(app.banners(), []);
 });
 
 const signedIn = () =>
@@ -257,6 +352,34 @@ const catalog = {
 const settle = async () => {
   for (let i = 0; i < 10; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
 };
+
+test("initial session error detail stays in disclosure while signed-in renewal banners remain", async () => {
+  const initial = await boot(() =>
+    Response.json({ error: "Storage is read-only" }, { status: 500 }),
+  );
+  assert.equal(
+    document.querySelector("main.session-gate details p")?.textContent,
+    "Storage is read-only",
+  );
+  assert.deepEqual(initial.banners(), []);
+
+  let step = 0;
+  const app = await boot(() => {
+    if (step === 0) return signedIn();
+    if (step === 1) return Response.json({ error: "Storage is read-only" }, { status: 500 });
+    return Response.json({ error: "Session expired" }, { status: 401 });
+  }, catalog);
+  await settle();
+  assert.deepEqual(app.banners(), []);
+  step = 1;
+  await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+  await settle();
+  assert.deepEqual(app.banners(), ["Storage is read-only"]);
+  step = 2;
+  await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+  await settle();
+  assert.deepEqual(app.banners(), [SESSION_ENDED]);
+});
 
 test("/pages and /projects render from the shell without importing the editor", async () => {
   for (const [path, heading, tab, listing] of [
@@ -326,15 +449,19 @@ test("/inbox renders from the shell, keeps its filter in the address, and the li
     await act(() => [...document.querySelectorAll('[role="tab"]')][2].click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox?view=open");
-    await act(() => document.querySelector(".index-nav a").click());
+    await act(() => document.querySelector("header a.brand").click());
     await settle();
     assert.equal(location.pathname, "/");
-    const link = document.querySelector("a.library-inbox");
+    const link = document.querySelector("header a.library-inbox");
     assert.equal(link?.getAttribute("aria-label"), "Inbox, 1 waiting on you");
     await act(() => link.click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox");
     assert.equal(document.querySelector("main h1")?.textContent, "Inbox");
+    assert.equal(
+      document.querySelector("header a.library-inbox")?.getAttribute("aria-current"),
+      "page",
+    );
     assert.deepEqual(app.banners(), []);
   } finally {
     history.replaceState(null, "", "/");
@@ -358,7 +485,7 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
       "The comment inbox is not available here.",
     );
     const asked = app.requests.filter((name) => name === "list_comment_inbox").length;
-    await act(() => document.querySelector(".index-nav a").click());
+    await act(() => document.querySelector("header a.brand").click());
     await settle();
     assert.equal(location.pathname, "/");
     assert.equal(document.querySelector("a.library-inbox"), null);
@@ -372,16 +499,18 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
   }
 });
 
-test("Home is the Pages library and starts the editor import at boot", async () => {
+test("Home is the Pages library with header search, Inbox corner, Trash tab, and no Browse pill", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;
   await boot(signedIn, catalog);
   await settle();
   assert.equal(document.querySelector("main h1")?.textContent, "Pages");
   assert.equal(globalThis.__editorImports, before + 1);
-  const nav = [...document.querySelectorAll(".index-nav a")].map((link) => link.textContent);
-  assert.deepEqual(nav, ["Pages", "Projects"]);
-  assert.equal(document.querySelector(".index-nav [aria-current=page]")?.textContent, "Pages");
+  assert.equal(document.querySelector(".index-nav"), null, "no floating Pages/Projects pill nav");
+  assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on the dashboard");
+  assert.ok(document.querySelector('header input[type="search"]'), "omni search lives in header");
+  assert.ok(document.querySelector("header a.library-inbox"), "Inbox sits in the header corner");
+  assert.ok(document.querySelector(".library-tab-trash"), "Trash sits in the dashboard tabs");
   assert.ok(document.querySelector('[role="group"][aria-label="Display"]'), "no flag needed");
   assert.equal(
     document.querySelector('[aria-label="List view"]').getAttribute("aria-pressed"),
@@ -591,18 +720,14 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   const app = await boot(signedIn, gatedCatalog({}));
   await settle();
   const from = app.requests.length;
-  const pickGroup = async (label) => {
-    await click(document.querySelector('button[aria-label^="Group: "]'));
-    await click(
-      [...document.querySelectorAll('[role="menuitemradio"]')].find(
-        (item) => item.querySelector(".library-menu-label").textContent === label,
-      ),
+  const groupButton = (label) =>
+    [...document.querySelectorAll('[role="group"][aria-label="Group by"] button')].find(
+      (item) => item.textContent === label,
     );
-    await settle();
-  };
-  await pickGroup("Project");
+  await click(groupButton("By Project"));
+  await settle();
   assert.equal(location.pathname + location.search, "/?group=project");
-  const control = document.querySelector('button[aria-label^="Group: "]');
+  const control = groupButton("By Project");
   control.focus();
   history.back();
   await settle();
@@ -620,7 +745,8 @@ test("Back and Forward over a grouping ask for nothing", async () => {
     "items",
     "the Project groups come back",
   );
-  await pickGroup("None");
+  await click(groupButton("By Project"));
+  await settle();
   assert.equal(location.pathname + location.search, "/?group=none");
   assert.equal(markup(".library-group"), null);
   history.back();
@@ -665,7 +791,7 @@ test("Back from a Page paints the library from memory and lists it once", async 
 });
 
 // A Page whose host refuses its format shows a stopped screen
-// (UnopenedPage.jsx). It is what the Page route shows: every route change
+// (UnopenedPage.tsx). It is what the Page route shows: every route change
 // leaves it, and it never stays over the library.
 test("the stopped screen for a Page in an unopened format leaves with its route", async (t) => {
   t.after(() => delete globalThis.__openPage);
@@ -740,7 +866,7 @@ test("the stopped screen asks the host again for an account that signs in over i
 // The boot preview in the real shell: the head script's discovery, the
 // session check, and an editor whose Page open never finishes, so the shell
 // stays in "Opening" where the preview may show.
-const { startEarlyConnect } = await import("./early-session.mjs");
+const { startEarlyConnect } = await import("./early-session.ts");
 const PREVIEW_PAGE = "5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70";
 const SECRET = "Only Alice can read this.";
 const accountSession = (who) => () =>
@@ -772,7 +898,7 @@ async function bootPreview(who, answer) {
   });
 }
 const sessionCheck = async () => {
-  // A visible tab rechecks the session (browser-session.mjs).
+  // A visible tab rechecks the session (browser-session.ts).
   await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
   await settle();
 };
@@ -849,9 +975,9 @@ test("navigating away and back to the Page doesn't bring the boot preview back",
 // What the shell remembers for an account (the library's first pages and the
 // account's Projects) and the edits that change it, through the real shell.
 const { BehaviorSubject } = await import("rxjs");
-const { RECOVERY_RERUNS } = await import("./signed-out-recovery.mjs");
+const { RECOVERY_RERUNS } = await import("./signed-out-recovery.ts");
 const { CHECK_FAILED_MESSAGE, SAME_ACCOUNT_MESSAGE, SIGNED_OUT_MESSAGE } =
-  await import("./picker-walk.mjs");
+  await import("./picker-walk.ts");
 const { createElement, useEffect } = await import("react");
 const PLAN = "2b160b47-6df1-4983-81eb-489ca5a26812";
 const PROJECT = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
@@ -931,6 +1057,62 @@ const editorSurface = {
       ),
     ),
 };
+
+test("a lasting outage shows a sticky warning and hides the saved indicator until recovery", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  const session = fakeSession(ROADMAP, "one", "Outage fixture");
+  session.problem = PAGE_RECONNECTING;
+  globalThis.__openPage = async () => session;
+  globalThis.__editor = {
+    ...editorSurface,
+    SaveStatus: ({ statusKey }) =>
+      createElement("span", { className: "fixture-status" }, statusKey),
+  };
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  await settle();
+  const strip = '.status-stack > [data-variant="strip"][data-tone="warning"][role="alert"]';
+  assert.equal(document.querySelector(strip)?.textContent, PAGE_RECONNECTING);
+  assert.equal(document.querySelector(".fixture-status"), null);
+  await act(() => {
+    session.statusKey = "saving";
+    session.rename("Offline edit");
+  });
+  assert.equal(document.querySelector(strip)?.textContent, PAGE_RECONNECTING);
+  assert.equal(document.querySelector(".fixture-status")?.textContent, "saving");
+  for (const [canWrite, canComment, expected] of [
+    [true, true, "Reconnecting… You and others may not see each other’s latest edits yet."],
+    [
+      false,
+      true,
+      "Reconnecting… You may not see the latest edits, and others may not see your comments yet.",
+    ],
+    [false, false, "Reconnecting… You may not see the latest edits yet."],
+  ]) {
+    await act(() => {
+      Object.assign(session, {
+        problem: PAGE_RECONNECTING,
+        canWrite,
+        canComment,
+        statusKey: "saved",
+      });
+      session.rename("Reconnecting");
+    });
+    assert.equal(document.querySelector(strip)?.textContent, expected);
+    assert.equal(document.querySelector(".fixture-status"), null);
+  }
+  await act(() => {
+    session.problem = "";
+    session.statusKey = "saved";
+    session.rename("Recovered");
+  });
+  assert.equal(document.querySelector(strip), null);
+  assert.equal(document.querySelector(".fixture-status")?.textContent, "saved");
+});
 
 test("comment close returns focus only while the closing interaction still owns it", async (t) => {
   t.after(() => {
@@ -1818,6 +2000,7 @@ test("the account menu shows memberships and keeps a personal email in the name'
   const summary = document.querySelector(".account-actions summary");
   const img = summary.querySelector("img");
   assert.equal(img.src, accountMenu.picture);
+  assert.equal(img.className, "account-avatar");
   assert.equal(img.getAttribute("referrerpolicy"), "no-referrer");
   await act(async () => img.dispatchEvent(new window.Event("error")));
   assert.ok(summary.querySelector("svg"));
@@ -2017,6 +2200,104 @@ test("Project content documents offer neither Move nor Trash", async (t) => {
   assert.equal(!!pageAction("Move to Trash"), false);
 });
 
+test("an owned Project offers Delete Project… in its document menu, previews, and navigates home on confirm", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const calls = [];
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Launch");
+  await boot(signedIn, {
+    ...catalog,
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: PLAN,
+      title: "Launch",
+      role: "owner",
+      revision: 1,
+    }),
+    read_page: () => ({ page_id: PLAN, project_id: PROJECT, kind: "project", breadcrumbs: [] }),
+    delete_project: (args) => {
+      calls.push(args);
+      if (args.action === "preview") {
+        return {
+          project_id: PROJECT,
+          title: "Launch",
+          preview_token: "pp1.launch",
+          collaborators: [],
+          pending_invitations: 0,
+          comment_count: 0,
+        };
+      }
+      return { project_id: PROJECT, deleted: true };
+    },
+  });
+  const deleteAction = await until(() => pageAction("Delete Project…"));
+  assert.ok(deleteAction, "Project owner sees Delete Project… in document menu");
+  assert.equal(!!pageAction("Move to Trash"), false);
+  await click(deleteAction);
+  const confirmButton = await until(() =>
+    [...document.querySelectorAll(".delete-project-dialog button")].find((b) =>
+      b.textContent.includes("Delete permanently"),
+    ),
+  );
+  assert.ok(confirmButton, "preview loaded confirmation dialog");
+  await click(confirmButton);
+  await until(() => location.pathname === "/");
+  assert.ok(
+    await until(() => document.querySelector(".page-library")),
+    "returns cleanly to the home Library after Project deletion",
+  );
+  assert.doesNotMatch(document.body.textContent, /Retry opening Project/);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].action, "preview");
+  assert.equal(calls[1].action, "confirm");
+  assert.equal(calls[1].preview_token, "pp1.launch");
+});
+
+test("Delete Project… is hidden for Project members and ordinary Pages inside an owned Project", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Shared");
+  await boot(signedIn, {
+    ...catalog,
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: PLAN,
+      title: "Shared",
+      role: "editor",
+      revision: 1,
+    }),
+    read_page: () => ({ page_id: PLAN, project_id: PROJECT, kind: "project", breadcrumbs: [] }),
+  });
+  assert.ok(await until(() => pageAction("Copy link")));
+  assert.equal(!!pageAction("Delete Project…"), false, "Project editor cannot delete Project");
+
+  // Ordinary Page inside an owned Project offers Move to Trash, not Delete Project….
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  await boot(signedIn, {
+    ...catalog,
+    list_projects: () => ({
+      projects: [{ project_id: PROJECT, document_id: PLAN, title: "Launch", role: "owner" }],
+    }),
+    read_page: () => ({
+      page_id: ROADMAP,
+      project_id: PROJECT,
+      kind: "page",
+      breadcrumbs: [{ kind: "project", project_id: PROJECT, title: "Launch" }],
+    }),
+  });
+  assert.ok(await until(() => pageAction("Move to Trash")));
+  assert.equal(
+    !!pageAction("Delete Project…"),
+    false,
+    "ordinary Page inside owned Project must not offer Delete Project…",
+  );
+});
+
 test("an ordinary remote Page offers Trash only once its placement is known", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
@@ -2133,27 +2414,26 @@ test("a rename shows when Back returns to the library", async (t) => {
   await settle();
 });
 
-test("Back and Forward between library addresses close the Browse picker", async (t) => {
+test("Back from an open Page closes the switcher picker and hides it on the dashboard", async (t) => {
   cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
   history.replaceState(null, "", "/");
-  await boot(signedIn, gatedCatalog({}));
+  await boot(signedIn, { ...gatedCatalog({}), read_page: { breadcrumbs: [] } });
   await settle();
-  await click(
-    [...document.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
-      (element) => element.textContent === "Shared with you",
-    ),
-  );
+  assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on /");
+  await click(document.querySelector(".index-row-link"));
   await settle();
-  assert.equal(location.search, "?show=shared");
-  const browse = document.querySelector('button[aria-label="Browse, switch page"]');
-  await click(browse);
+  const switcher = document.querySelector("button.pages-trigger.document-switcher");
+  assert.ok(switcher, "switcher chevron appears on an open Page");
+  await click(switcher);
   await settle();
-  assert.equal(browse.getAttribute("aria-expanded"), "true");
+  assert.equal(switcher.getAttribute("aria-expanded"), "true");
   assert.ok(document.querySelector("dialog.page-picker[open]"));
   history.back();
   await settle();
   assert.equal(location.pathname + location.search, "/");
-  assert.equal(browse.getAttribute("aria-expanded"), "false");
+  assert.equal(document.querySelector(".pages-trigger"), null);
   assert.equal(markup("dialog.page-picker[open]"), null);
 });
 
@@ -2252,15 +2532,16 @@ test("a library answer for another account sets no quota and checks the session"
   }
 });
 
-test("closing the Browse picker aborts its walk, whose late 401 starts no recovery", async (t) => {
+test("closing the switcher picker aborts its walk, whose late 401 starts no recovery", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const gate = {};
   const app = await boot(signedIn, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: async (args) => {
-      // The library's first page answers; the picker's walk waits, then is
-      // refused as signed out.
       if (args.limit !== 100)
         return {
           pages: [{ page_id: ROADMAP, title: "Roadmap" }],
@@ -2275,7 +2556,7 @@ test("closing the Browse picker aborts its walk, whose late 401 starts no recove
   const sessions = sessionRequests(app);
   const projects = toolCalls(app, "list_projects");
   Object.assign(gate, closed());
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   await settle();
   assert.ok(document.querySelector("dialog.page-picker[open]"), "the walk is in flight");
   await click(document.querySelector('button[aria-label="Close Pages"]'));
@@ -2284,7 +2565,6 @@ test("closing the Browse picker aborts its walk, whose late 401 starts no recove
   await settle();
   assert.equal(sessionRequests(app), sessions, "the cancelled walk's 401 checks no session");
   assert.equal(toolCalls(app, "list_projects"), projects, "and asks for no Projects");
-  assert.deepEqual(rows(), ["Roadmap"], "nothing was forgotten");
 });
 
 test("a list_projects answer for another account checks the session, and stops at the cap", async (t) => {
@@ -2308,20 +2588,17 @@ test("a list_projects answer for another account checks the session, and stops a
   for (let i = 0; i < 4; i++) await settle();
   assert.equal(sessionRequests(app), sessions, "and then it stops");
   assert.equal(toolCalls(app, "list_projects"), projects);
-  const menu = document.querySelector('button[aria-haspopup="menu"][aria-label^="Project: "]');
-  if (menu) {
-    await click(menu);
-    await settle();
-  }
-  const choices = [...document.querySelectorAll('[role="menuitemradio"] .library-menu-label')].map(
+  const choices = [...document.querySelectorAll(".project-filter-bar .project-chit-label")].map(
     (label) => label.textContent,
   );
   assert.equal(choices.includes("His"), false, `Bob's Projects never show: ${choices.join(", ")}`);
 });
 
-test("the Browse picker never repaints a walk past the age limit or after a 401", async (t) => {
+test("the switcher picker never repaints a walk past the age limit or after a 401", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const gate = {};
   const walk = [
     { page_id: ROADMAP, title: "Roadmap" },
@@ -2329,6 +2606,7 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
   ];
   await boot(signedIn, {
     ...gatedCatalog(gate),
+    read_page: { breadcrumbs: [] },
     list_pages: async (args) => {
       if (gate.promise) await gate.promise;
       if (gate.refuse)
@@ -2336,7 +2614,6 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
           { error: "Sign in required", code: "unauthenticated" },
           { status: 401 },
         );
-      // The library's first page holds Roadmap; the picker's walk finds both.
       return {
         pages: args.limit === 100 ? walk : walk.slice(0, 1),
         next_cursor: null,
@@ -2345,7 +2622,7 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
     },
   });
   await settle();
-  const browse = document.querySelector('button[aria-label="Browse, switch page"]');
+  const switcher = () => document.querySelector("button.pages-trigger.document-switcher");
   const picked = () =>
     [...document.querySelectorAll("dialog.page-picker .picker-page span")].map(
       (span) => span.textContent,
@@ -2356,10 +2633,10 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
     await click(document.querySelector('button[aria-label="Close Pages"]'));
     await settle();
     Object.assign(gate, closed());
-    await click(browse);
+    await click(switcher());
     await settle();
   };
-  await click(browse);
+  await click(switcher());
   await settle();
   assert.deepEqual(picked(), ["Roadmap", "Their plan"]);
 
@@ -2377,6 +2654,8 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
   // A tool call refused as signed out, while the picker is closed.
   await click(document.querySelector('button[aria-label="Close Pages"]'));
   await settle();
+  await click(document.querySelector("header a.brand"));
+  await settle();
   delete gate.promise;
   gate.refuse = true;
   await click(
@@ -2386,8 +2665,12 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
   );
   await settle();
   gate.refuse = false;
+  await click(button("Try again"));
+  await settle();
+  await click(document.querySelector(".index-row-link"));
+  await settle();
   Object.assign(gate, closed());
-  await click(browse);
+  await click(switcher());
   await settle();
   assert.deepEqual(picked(), [], "no rows from before the 401");
   assert.equal(pickerStatus(), "Loading…");
@@ -2419,10 +2702,12 @@ test("leaving a Page the host deleted or stopped sharing forgets it", async (t) 
   await settle();
 });
 
-test("a 401 with the Browse picker open stops, says why while signed in, and closes once signed out", async (t) => {
+test("a 401 with the switcher picker open stops, says why while signed in, and closes once signed out", async (t) => {
   cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
   for (const signsOut of [false, true]) {
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", `/p/${ROADMAP}`);
     const server = { refuse: false, signedIn: true, refusals: 0 };
     // After 20 refusals the server answers 500 instead, which breaks a loop
     // so the count below fails the test rather than hanging the file.
@@ -2436,6 +2721,7 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
           ? signedIn()
           : Response.json({ error: "Sign in required", code: "unauthenticated" }, { status: 401 }),
       {
+        read_page: { breadcrumbs: [] },
         list_pages: () =>
           server.refuse
             ? refused()
@@ -2454,8 +2740,8 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
     server.refuse = true;
     server.signedIn = !signsOut;
     const from = app.requests.length;
-    const browse = document.querySelector('button[aria-label="Browse, switch page"]');
-    await click(browse);
+    const switcher = document.querySelector("button.pages-trigger.document-switcher");
+    await click(switcher);
     // Two seconds of real time: a loop would make hundreds of requests.
     for (let i = 0; i < 20; i++) await settle();
     const made = listings(app.requests, from);
@@ -2469,7 +2755,7 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
     );
     if (signsOut) {
       assert.equal(markup("dialog.page-picker[open]"), null, `${label}: closed`);
-      assert.equal(document.querySelector("h1")?.textContent, "A place to write together.");
+      assert.equal(document.querySelector(".account-actions"), null, `${label}: signed out`);
     } else {
       // Still signed in: the picker stays open, lists nothing and says why.
       assert.ok(document.querySelector("dialog.page-picker[open]"), `${label}: open`);
@@ -2484,13 +2770,14 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
   }
 });
 
-test("a Browse walk answered for another account says to retry once the session is the same", async (t) => {
+test("a switcher walk answered for another account says to retry once the session is the same", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
-  // The library's own first page answers for this account; every walk of the
-  // picker answers for Bob, while the session check keeps saying this account.
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const app = await boot(signedIn, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: (args) => ({
       pages: [{ page_id: ROADMAP, title: args.limit === 100 ? "Bob's" : "Roadmap" }],
       next_cursor: null,
@@ -2500,7 +2787,7 @@ test("a Browse walk answered for another account says to retry once the session 
   await settle();
   const from = app.requests.length;
   const sessions = sessionRequests(app);
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   const error = () => document.querySelector("dialog.page-picker .picker-error")?.textContent;
   assert.ok(markup("dialog.page-picker[open]"), "the picker stays open");
@@ -2511,7 +2798,7 @@ test("a Browse walk answered for another account says to retry once the session 
   // Reopening is the retry: one more walk.
   await click(document.querySelector('button[aria-label="Close Pages"]'));
   await settle();
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   assert.equal(listings(app.requests, from).list_pages, 2);
   assert.equal(error(), SAME_ACCOUNT_MESSAGE);
@@ -2519,14 +2806,15 @@ test("a Browse walk answered for another account says to retry once the session 
   await settle();
 });
 
-test("a Browse walk's session check that answers counts, even when the Projects request after it fails", async (t) => {
+test("a switcher walk's session check that answers counts, even when the Projects request after it fails", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
-  // The session keeps saying this account. Once the picker opens, every
-  // list_projects fails on the server.
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const server = { projectsFail: false };
   const app = await boot(signedIn, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: (args) => ({
       pages: [{ page_id: ROADMAP, title: args.limit === 100 ? "Bob's" : "Roadmap" }],
       next_cursor: null,
@@ -2540,7 +2828,7 @@ test("a Browse walk's session check that answers counts, even when the Projects 
   await settle();
   server.projectsFail = true;
   const from = app.requests.length;
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   assert.ok(listings(app.requests, from).list_projects >= 1, "the check asked for the Projects");
   assert.equal(
@@ -2551,10 +2839,11 @@ test("a Browse walk's session check that answers counts, even when the Projects 
   await settle();
 });
 
-test("a Browse walk answered for another account says so when the session check fails", async (t) => {
+test("a switcher walk answered for another account says so when the session check fails", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
-  // The first session check answers; every later one fails on the server.
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   let sessions = 0;
   const session = () =>
     sessions++ === 0
@@ -2562,6 +2851,7 @@ test("a Browse walk answered for another account says so when the session check 
       : Response.json({ error: "Service unavailable" }, { status: 500 });
   const app = await boot(session, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: (args) => ({
       pages: [{ page_id: ROADMAP, title: args.limit === 100 ? "Bob's" : "Roadmap" }],
       next_cursor: null,
@@ -2570,7 +2860,7 @@ test("a Browse walk answered for another account says so when the session check 
   });
   await settle();
   const from = app.requests.length;
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   const error = () => document.querySelector("dialog.page-picker .picker-error")?.textContent;
   assert.ok(markup("dialog.page-picker[open]"), "the picker stays open");
@@ -2614,15 +2904,75 @@ test("a 401 during recovery still ends with the account's Projects shown", async
   await settle();
   await settle();
   assert.equal(toolCalls(app, "list_projects"), projects + 3, "Back, recovery, and its rerun");
-  const menu = await until(() =>
-    document.querySelector('button[aria-haspopup="menu"][aria-label^="Project: "]'),
+  await until(() =>
+    [...document.querySelectorAll(".project-filter-bar .project-chit-label")].some(
+      (label) => label.textContent === "Launch",
+    ),
   );
-  await click(menu);
-  await settle();
-  const choices = [...document.querySelectorAll('[role="menuitemradio"] .library-menu-label')].map(
+  const choices = [...document.querySelectorAll(".project-filter-bar .project-chit-label")].map(
     (label) => label.textContent,
   );
   assert.ok(choices.includes("Launch"), `the Projects show: ${choices.join(", ")}`);
+});
+
+test("dashboard Trash tab and header omni search transition cleanly within the unified shell", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/");
+  await boot(signedIn, {
+    ...catalog,
+    list_pages: (args) => {
+      if (args.in_trash)
+        return {
+          pages: [{ page_id: PLAN, title: "Old draft", trashed_at: new Date().toISOString() }],
+          next_cursor: null,
+          principal: "one",
+        };
+      const all = [{ page_id: ROADMAP, title: "Roadmap" }];
+      const q = (args.query || "").toLowerCase();
+      return {
+        pages: q ? all.filter((p) => p.title.toLowerCase().includes(q)) : all,
+        next_cursor: null,
+        principal: "one",
+      };
+    },
+    list_projects: {
+      projects: [{ project_id: PROJECT, title: "Launch", document_id: PLAN }],
+      next_cursor: null,
+      principal: "one",
+    },
+  });
+  await settle();
+  assert.equal(document.querySelector(".pages-trigger"), null);
+  // Pressing / focuses the header omni search on dashboard screens.
+  await act(() =>
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "/", bubbles: true })),
+  );
+  assert.equal(document.activeElement, document.querySelector('header input[type="search"]'));
+
+  await click(document.querySelector(".library-tab-trash"));
+  await settle();
+  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.ok(document.querySelector("main.index-view.library-view.trash-view"));
+  assert.equal(document.querySelector(".library-tab-trash")?.getAttribute("aria-current"), "page");
+  assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill in Trash");
+
+  // Typing in header Omni Search from Trash transitions directly back to the library with the query.
+  const search = document.querySelector('header input[type="search"]');
+  assert.ok(search);
+  const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  await act(() => {
+    set.call(search, "road");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await settle();
+  assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+  assert.equal(document.querySelector('header input[type="search"]').value, "road");
+
+  // Switching to Trash clears the stale library query from the header search input.
+  await click(document.querySelector(".library-tab-trash"));
+  await settle();
+  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.equal(document.querySelector('header input[type="search"]').value, "");
 });
 
 test("Move to… opens nothing if the account changed while read_page was asked", async (t) => {
@@ -2664,4 +3014,117 @@ test("Move to… opens nothing if the account changed while read_page was asked"
   assert.equal(dialog, null, "no dialog for Bob");
   assert.match(document.body.textContent, /Sign in with this Page's original account to move it\./);
   assert.equal(markup(".breadcrumbs"), null, "nor the answer's location");
+});
+
+test("creating a Project reuses the create_project receipt without an extra get_project round trip", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    return fakeSession(id, "one", "Brand new Project");
+  };
+  history.replaceState(null, "", "/projects");
+  const app = await boot(signedIn, {
+    ...catalog,
+    create_project: ({ title }) => ({
+      project_id: PROJECT,
+      document_id: ROADMAP,
+      title,
+      description: "",
+      role: "owner",
+      revision: 1,
+    }),
+    read_page: ({ page_id }) => ({
+      page_id,
+      project_id: PROJECT,
+      kind: "project",
+      breadcrumbs: [],
+    }),
+    get_project: () => {
+      throw new Error(
+        "should not call get_project when create_project receipt carries document_id",
+      );
+    },
+  });
+  await settle();
+  const createBtn = [...document.querySelectorAll(".library-heading button")].find(
+    (b) => b.textContent?.trim() === "New Project",
+  );
+  assert.ok(createBtn, "New Project button renders on /projects");
+  await click(createBtn);
+  const titleInput = await until(() => document.querySelector(".container-dialog input"));
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(titleInput, "Fast Project");
+    titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  const submit = [...document.querySelectorAll(".container-dialog button")].find(
+    (b) => b.textContent?.trim() === "Create Project",
+  );
+  await click(submit);
+  await until(() => document.querySelector(".document-print-title"));
+  assert.deepEqual(opened, [ROADMAP]);
+  assert.equal(toolCalls(app, "create_project"), 1);
+  assert.equal(toolCalls(app, "get_project"), 0, "skips redundant get_project round trip");
+  assert.equal(shownPagePath(), `/project/${PROJECT}`);
+  assert.ok(
+    await until(() => pageAction("Delete Project…")),
+    "receipt-derived owner role enables Delete Project… without calling get_project",
+  );
+});
+
+test("creating a Project falls back to get_project when the receipt omits document_id", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    return fakeSession(id, "one", "Fallback Project");
+  };
+  history.replaceState(null, "", "/projects");
+  const app = await boot(signedIn, {
+    ...catalog,
+    create_project: ({ title }) => ({
+      project_id: PROJECT,
+      title,
+    }),
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: ROADMAP,
+      title: "Fallback Project",
+      role: "owner",
+      revision: 1,
+    }),
+    read_page: ({ page_id }) => ({
+      page_id,
+      project_id: PROJECT,
+      kind: "project",
+      breadcrumbs: [],
+    }),
+  });
+  await settle();
+  const createBtn = [...document.querySelectorAll(".library-heading button")].find(
+    (b) => b.textContent?.trim() === "New Project",
+  );
+  await click(createBtn);
+  const titleInput = await until(() => document.querySelector(".container-dialog input"));
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(titleInput, "Fallback Project");
+    titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  const submit = [...document.querySelectorAll(".container-dialog button")].find(
+    (b) => b.textContent?.trim() === "Create Project",
+  );
+  await click(submit);
+  await until(() => document.querySelector(".document-print-title"));
+  assert.deepEqual(opened, [ROADMAP]);
+  assert.equal(toolCalls(app, "create_project"), 1);
+  assert.equal(
+    toolCalls(app, "get_project"),
+    1,
+    "falls back to get_project when document_id is absent",
+  );
+  assert.equal(shownPagePath(), `/project/${PROJECT}`);
 });

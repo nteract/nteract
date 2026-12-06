@@ -10,9 +10,9 @@ import {
   restartCelld,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
-import { MIN_VIEWER_PROTOCOL } from "../shared/build-identity.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+} from "./smoke-harness.ts";
+import { MIN_VIEWER_PROTOCOL } from "../shared/build-identity.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-build-update-browser" });
 assert.equal(typeof process.send, "function", "run through local-sharing-e2e.mjs --build-update");
@@ -48,7 +48,9 @@ const recordBanners = () => {
   window.__pagesBanners = [];
   const seen = new WeakSet();
   new MutationObserver(() => {
-    for (const alert of document.querySelectorAll(".error[role=alert]")) {
+    for (const alert of document.querySelectorAll(
+      '.error[role=alert], .app-error[role=alert], [data-slot="notice"][data-tone="error"][role="alert"]',
+    )) {
       if (seen.has(alert)) continue;
       seen.add(alert);
       window.__pagesBanners.push(alert.textContent);
@@ -62,12 +64,17 @@ const signIn = (email) =>
     initScripts: [recordBanners],
     onError: (error) => report.errors.push(error.message),
   });
-/** Click Reload and wait for the document itself to be replaced. */
+/** Click Reload (header action for optional update, or strip button when blocking) and wait for the document itself to be replaced. */
 async function reloadFromBanner(page) {
   await page.evaluate(() => {
     window.__pagesBeforeReload = true;
   });
-  await page.locator(".build-update").getByRole("button", { name: "Reload" }).click();
+  const headerAction = page.locator(".build-update-action");
+  if (await headerAction.isVisible()) {
+    await headerAction.click();
+  } else {
+    await page.locator(".build-update").getByRole("button", { name: "Reload" }).click();
+  }
   await expect
     .poll(() => page.evaluate(() => window.__pagesBeforeReload ?? false).catch(() => true), {
       timeout: 30000,
@@ -80,7 +87,7 @@ async function reloadFromBanner(page) {
  * hashed file is served immutable; index.html revalidates on each visit. */
 async function viewerEntry() {
   const index = await fetch(`${origin}/`);
-  assert.match(index.headers.get("cache-control") ?? "", /must-revalidate/);
+  assert.equal(index.headers.get("cache-control"), "no-cache");
   const src = /<script type="module" src="(\/app-[A-Z2-7]{8}\.js)">/.exec(await index.text())?.[1];
   assert.ok(src, "index.html loads a content-hashed app.js");
   const response = await fetch(origin + src);
@@ -190,10 +197,10 @@ try {
   await owner.keyboard.insertText(" During deploy.");
   await paragraph(owner, "Deploy garden. Before deploy. During deploy.");
   await deployed;
-  await expect(banner(owner)).toContainText("App updated. Reload to use the latest version.", {
+  await expect(owner.locator(".build-update-action")).toContainText("Reload to update", {
     timeout: 60000,
   });
-  await expect(banner(owner)).toHaveAttribute("role", "status");
+  await expect(banner(owner)).toHaveCount(0);
   await owner.screenshot({ path: `${output}/update-banner.png` });
   // An optional update never pauses editing.
   await expect(content(owner)).toHaveAttribute("contenteditable", "true");
@@ -213,9 +220,9 @@ try {
   await owner.evaluate(() => {
     window.__pagesBeforeReload = true;
   });
-  await banner(owner).getByRole("button", { name: "Reload" }).click();
+  await owner.locator(".build-update-action").click();
   await expect(banner(owner)).toContainText(
-    `Edits on ${title} haven't reached the server yet. They're saved in this browser and sync when you open that Page again.`,
+    `Your edits to ${title} are saved in this browser. Open that Page here again and Pages will try to sync them.`,
     { timeout: 30000 },
   );
   await expect(banner(owner).getByRole("button", { name: "Reload anyway" })).toBeVisible();
@@ -229,7 +236,7 @@ try {
     timeout: 30000,
   });
   await expect(saved(owner)).toBeVisible({ timeout: 30000 });
-  await expect(banner(owner).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
+  await expect(owner.locator(".build-update-action")).toContainText("Reload to update");
   report.completed.push(
     "Left a Page without its receipt: Reload named it and asked first; Open restored the checkpoint and saved it",
   );
@@ -262,7 +269,7 @@ try {
     loadedAt = Date.now();
   });
   const leftReload = reloadFromBanner(owner);
-  await expect(banner(owner).getByRole("button", { name: "Saving edits…" })).toBeVisible();
+  await expect(owner.locator(".build-update-action")).toContainText("Saving edits…");
   await leftReload;
   assert.ok(
     receipts.fulfilledAt > 0 && loadedAt >= receipts.fulfilledAt,
@@ -293,7 +300,7 @@ try {
   const comment = await tool(owner, "manage_page_comment", {
     page_id: pageId,
     action: "add",
-    node_id: authority.blocks[0].node_id,
+    node_id: authority.outline.entries[0].node_id,
     body: "Deploy thread",
     body_format: "plain",
     revision: authority.revision,
@@ -301,7 +308,8 @@ try {
   });
   assert.equal(comment.status, 200, JSON.stringify(comment.body));
   await owner.getByRole("button", { name: /^Comments/ }).click();
-  const thread = owner.locator(".thread", { hasText: "Deploy thread" });
+  await owner.locator(".thread-row", { hasText: "Deploy thread" }).click();
+  const thread = owner.locator(".thread-view", { hasText: "Deploy thread" });
   await thread.getByRole("button", { name: "Reply", exact: true }).click();
   const reply = thread.getByRole("textbox", { name: "Reply", exact: true });
   await expect(reply).toBeFocused();
@@ -367,8 +375,17 @@ try {
   // asks for a reload, and the reload opens the Page. The deploy above moved
   // every hashed name, so read the current entry.
   const current = await viewerEntry();
-  const editorChunk = /import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/.exec(current.source)?.[1];
-  assert.ok(editorChunk, "app.js imports the editor chunk");
+  // Several panels load lazily. Identify the editor by its public export.
+  const imports = [...current.source.matchAll(/import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/g)];
+  let editorChunk;
+  for (const [, chunk] of imports) {
+    const response = await fetch(new URL(chunk, origin));
+    if (/export\s*\{[^}]*\bPageSession\b/.test(await response.text())) {
+      editorChunk = chunk;
+      break;
+    }
+  }
+  assert.ok(editorChunk, "app.js imports the PageSession editor chunk");
   const retired = (route) =>
     route.fulfill({
       status: 200,
@@ -457,7 +474,7 @@ try {
     await owner.goto(`${origin}/p/${pageId}`);
     await expect(banner(owner)).toContainText(expected, { timeout: 30000 });
     await expect(banner(owner)).toHaveAttribute("role", "alert");
-    await expect(owner.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(owner.locator(".account-actions")).toBeVisible();
     await expect(content(owner)).toHaveCount(0);
     await owner.screenshot({
       path: `${output}/editor-unavailable-${stale ? "stale" : "same"}.png`,

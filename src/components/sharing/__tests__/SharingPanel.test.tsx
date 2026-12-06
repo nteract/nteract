@@ -246,9 +246,178 @@ describe("concealEmail", () => {
     render(<SharingPanel {...props()} concealEmails />);
     const row = screen.getByText("k•••@example.com").closest("li")!;
     expect(row.getAttribute("title")).toBeNull();
-    fireEvent.pointerEnter(row);
+    fireEvent.pointerEnter(row, { pointerType: "mouse" });
     expect(within(row).getByText("kyle@example.com")).toBeTruthy();
-    fireEvent.pointerLeave(row);
+    fireEvent.pointerLeave(row, { pointerType: "mouse" });
     expect(within(row).getByText("k•••@example.com")).toBeTruthy();
+  });
+
+  it("keeps a row unmasked after a touch tap until tapped again or dismissed outside, without toggling on scroll", () => {
+    const dispatchPointer = (
+      target: Element,
+      type: string,
+      pointerType: string,
+      isPrimary = true,
+    ) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      Object.defineProperty(event, "isPrimary", { value: isPrimary });
+      fireEvent(target, event);
+    };
+    const touchTap = (target: Element) => {
+      dispatchPointer(target, "pointerenter", "touch");
+      dispatchPointer(target, "pointerdown", "touch");
+      fireEvent.click(target);
+      dispatchPointer(target, "pointerleave", "touch");
+    };
+    const base = props();
+    render(
+      <SharingPanel
+        {...base}
+        concealEmails
+        accessProjection={{
+          ...base.accessProjection,
+          accessRows: [
+            {
+              id: "inv-1",
+              kind: "invite",
+              label: "alice@example.com",
+              detail: "Pending invite",
+              badge: "Editor",
+              removable: true,
+              title: "alice@example.com",
+            },
+            {
+              id: "inv-2",
+              kind: "invite",
+              label: "amy@example.com",
+              detail: "Pending invite",
+              badge: "Viewer",
+              removable: true,
+              title: "amy@example.com",
+            },
+          ],
+        }}
+      />,
+    );
+    const maskedLabels = screen.getAllByText("a•••@example.com");
+    expect(maskedLabels).toHaveLength(2);
+    const firstRow = maskedLabels[0].closest("li")!;
+    const secondRow = maskedLabels[1].closest("li")!;
+
+    // A scroll gesture starting on a row cancels before click and must not reveal.
+    dispatchPointer(maskedLabels[0], "pointerdown", "touch");
+    dispatchPointer(maskedLabels[0], "pointercancel", "touch");
+    expect(within(firstRow).getByText("a•••@example.com")).toBeTruthy();
+
+    // A touch tap stays unmasked after finger lifts.
+    touchTap(maskedLabels[0]);
+    expect(within(firstRow).getByText("alice@example.com")).toBeTruthy();
+    expect(firstRow.getAttribute("data-concealed")).toBe("false");
+    expect(within(secondRow).getByText("a•••@example.com")).toBeTruthy();
+
+    // Tapping a button inside the revealed row does not toggle it back to masked.
+    touchTap(within(firstRow).getByRole("button", { name: "Remove alice@example.com" }));
+    expect(within(firstRow).getByText("alice@example.com")).toBeTruthy();
+
+    // Tapping an outside element dismisses the reveal.
+    dispatchPointer(document.body, "pointerdown", "touch");
+    expect(within(firstRow).getByText("a•••@example.com")).toBeTruthy();
+
+    // Tapping row 1 then row 2 switches reveal; re-tapping row 2 toggles masked.
+    touchTap(within(firstRow).getByText("a•••@example.com"));
+    expect(within(firstRow).getByText("alice@example.com")).toBeTruthy();
+    touchTap(maskedLabels[1]);
+    expect(within(firstRow).getByText("a•••@example.com")).toBeTruthy();
+    expect(within(secondRow).getByText("amy@example.com")).toBeTruthy();
+    touchTap(within(secondRow).getByText("amy@example.com"));
+    expect(within(secondRow).getByText("a•••@example.com")).toBeTruthy();
+  });
+});
+
+describe("SharingPanel avatars", () => {
+  it("renders a circular avatar image for person ACL rows and falls back to the person icon on error or invalid URL", () => {
+    const baseProps = props();
+    const withAvatars = (imageUrl: string | null) => ({
+      ...baseProps,
+      accessProjection: {
+        ...baseProps.accessProjection,
+        accessRows: [
+          {
+            id: "acl:jesse",
+            kind: "acl" as const,
+            imageUrl,
+            label: "Jesse Doe",
+            detail: "",
+            title: "Jesse Doe",
+            badge: "Can edit",
+            stateLabel: null,
+            stateTone: null,
+            removable: false,
+          },
+          {
+            id: "acl:public",
+            kind: "acl" as const,
+            icon: "public" as const,
+            imageUrl: "https://avatars.example/ignored.png",
+            label: "Anyone with the link",
+            detail: "",
+            title: "Public",
+            badge: "Can view",
+            stateLabel: null,
+            stateTone: null,
+            removable: false,
+          },
+          {
+            id: "invite:1",
+            kind: "invite" as const,
+            imageUrl: "https://avatars.example/ignored.png",
+            label: "pending@example.com",
+            detail: "",
+            title: "pending@example.com",
+            badge: "Can view",
+            stateLabel: "Pending",
+            stateTone: "pending" as const,
+            removable: false,
+          },
+        ],
+      },
+    });
+
+    const { container, rerender } = render(
+      <SharingPanel {...withAvatars("https://avatars.example/jesse-1.png")} />,
+    );
+    const images = container.querySelectorAll("img[data-sharing-avatar]");
+    expect(images).toHaveLength(1);
+    const img = images[0] as HTMLImageElement;
+    expect(img.src).toBe("https://avatars.example/jesse-1.png");
+    expect(img.getAttribute("alt")).toBe("");
+    expect(img.getAttribute("aria-hidden")).toBe("true");
+    expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+
+    // On image error, falls back to the person icon SVG.
+    fireEvent.error(img);
+    expect(container.querySelectorAll("img[data-sharing-avatar]")).toHaveLength(0);
+    const jesseRow = screen.getByText("Jesse Doe").closest("li")!;
+    expect(jesseRow.querySelector("svg")).toBeTruthy();
+
+    // Changing imageUrl resets the error state and tries the new URL.
+    rerender(<SharingPanel {...withAvatars("https://avatars.example/jesse-2.png")} />);
+    const retried = container.querySelector("img[data-sharing-avatar]") as HTMLImageElement | null;
+    expect(retried?.src).toBe("https://avatars.example/jesse-2.png");
+
+    // Non-HTTPS, loopback, and private-network URLs are rejected and render the fallback icon instead.
+    for (const rejected of [
+      "http://avatars.example/insecure.png",
+      "https://localhost/a.png",
+      "https://127.0.0.1/a.png",
+      "https://10.0.0.1/a.png",
+      "https://169.254.169.254/a.png",
+      "https://[::1]/a.png",
+      "https://foo.internal/a.png",
+    ]) {
+      rerender(<SharingPanel {...withAvatars(rejected)} />);
+      expect(container.querySelectorAll("img[data-sharing-avatar]"), rejected).toHaveLength(0);
+    }
   });
 });

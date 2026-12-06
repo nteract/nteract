@@ -10,12 +10,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
+import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { selectSuite } from "./local-sharing-suites.mjs";
 import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
-import { WORKER_MODULES, workerWasmPlugin } from "./worker-modules.mjs";
+import { WORKER_MODULES, checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = path.resolve(
@@ -140,10 +140,11 @@ try {
     platform: "browser",
     target: "es2022",
     conditions: ["workerd"],
-    tsconfig: path.join(app, "tsconfig.json"),
+    tsconfig: path.join(app, "tsconfig.runtime.json"),
     external: ["node:*"],
     outfile: path.join(runtime, "index.js"),
     define: {
+      ...checkerDefines(),
       PAGES_E2E_ORIGIN: JSON.stringify(origin),
       PAGES_E2E_RESPONSES: JSON.stringify(responses),
       ...(imageSource && {
@@ -272,7 +273,7 @@ try {
         await rename(from, to);
         continue;
       }
-      // The build id sits in whichever viewer script holds build-identity.mjs.
+      // The build id sits in whichever viewer script holds shared/build-identity.ts.
       const source = await readFile(from, "utf8");
       if (source.includes(JSON.stringify(buildId))) embedded = true;
       await writeFile(

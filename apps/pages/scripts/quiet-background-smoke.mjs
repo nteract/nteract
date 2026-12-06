@@ -10,23 +10,22 @@
 //   check still says so.
 // It also records which code asked for each /api/auth/session request on a
 // reload of an open Page (report.reloadSessionRequests).
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-quiet-background";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-quiet-background");
 
-// viewer/session-refresh-machine.mjs RENEW_MS and viewer/request.mjs
+// viewer/session-refresh-machine.ts RENEW_MS and viewer/request.ts
 // REQUEST_TIMEOUT_MS, which the fake clock steps through.
 const RENEW_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const TIMED_OUT = "The request timed out. Please try again.";
 const SESSION = "**/api/auth/session";
 
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const report = { origin, completed: [], errors: [] };
 const contexts = [];
 let pageId;
@@ -50,7 +49,7 @@ async function signedIn(label) {
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(`${label}: ${error.message.slice(0, 500)}`));
   await page.goto(origin + "/api/auth/login", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   return { context, page };
@@ -210,7 +209,13 @@ try {
     await page.goto(origin + "/");
     await expect.poll(session.held, { timeout: 10000 }).toBeGreaterThan(0);
     await context.clock.fastForward(REQUEST_TIMEOUT_MS);
-    await expect(alerts(page).filter({ hasText: TIMED_OUT })).toBeVisible({ timeout: 10000 });
+    await expect(
+      alerts(page).getByRole("heading", { name: "Couldn't check your session" }),
+    ).toBeVisible({
+      timeout: 10000,
+    });
+    await page.getByText("What happened?", { exact: true }).click();
+    await expect(page.getByText(TIMED_OUT, { exact: true })).toBeVisible();
     await page.screenshot({ path: `${output}/first-check-timed-out.png` });
     complete("a first session check that times out still says so");
     await session.release();

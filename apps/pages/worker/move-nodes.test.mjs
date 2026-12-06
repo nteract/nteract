@@ -2,7 +2,7 @@
 // comment threads on the moved text re-anchored in the comments document.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 const origin = "https://pages.invalid";
@@ -42,7 +42,6 @@ test("a section move keeps its comments attached; a retry replays the receipt", 
   const { call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const [entry] = read.outline.entries;
-  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
@@ -54,6 +53,7 @@ test("a section move keeps its comments attached; a retry replays the receipt", 
       },
     ],
   });
+  const block = { node_id: written.result.edits[0].block };
   const [one, firstBody, two, secondBody] = written.result.edits[0].nodes;
   const commented = await call("manage_page_comment", {
     nonce: nonce(),
@@ -109,7 +109,6 @@ test("a move and a comment call may carry the same nonce", async (t) => {
   const { call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const [entry] = read.outline.entries;
-  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
@@ -121,6 +120,7 @@ test("a move and a comment call may carry the same nonce", async (t) => {
       },
     ],
   });
+  const block = { node_id: written.result.edits[0].block };
   const [, beta, gamma] = written.result.edits[0].nodes;
   const shared = nonce();
   const commented = await call("manage_page_comment", {
@@ -214,7 +214,6 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
   const { f, call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const [entry] = read.outline.entries;
-  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
@@ -226,6 +225,7 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
       },
     ],
   });
+  const block = { node_id: written.result.edits[0].block };
   const [, beta, gamma] = written.result.edits[0].nodes;
   const commented = await call("manage_page_comment", {
     nonce: nonce(),

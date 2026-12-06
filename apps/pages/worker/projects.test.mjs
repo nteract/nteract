@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker, { lifecycleBounds, sharedChildBounds } from "./index.mjs";
-import { pageState, proposeAccessUpdate } from "./access.mjs";
+import worker, { lifecycleBounds, sharedChildBounds } from "./index.ts";
+import { pageState, proposeAccessUpdate } from "./access.ts";
 import {
   CATALOG_MIGRATIONS,
   SHORT_CURSOR_MAX_LENGTH,
@@ -9,13 +9,13 @@ import {
   openCursor,
   reportPageIndex,
   sealCursor,
-} from "./catalog-index.mjs";
-import { validSpaceId } from "./spaces.mjs";
-import { MAX_DEPTH, deriveLocation } from "../model/location.mjs";
-import { locationEntries } from "./catalog-location.mjs";
-import { tools } from "../mcp.mjs";
-import { invokeProjectApi, withBrowserLinks } from "./project-api.mjs";
-import { readPageRoute } from "../shared/routes.mjs";
+} from "./catalog-index.ts";
+import { validSpaceId } from "./spaces.ts";
+import { MAX_DEPTH, deriveLocation } from "../model/location.ts";
+import { locationEntries } from "./catalog-location.ts";
+import { tools } from "../mcp.ts";
+import { invokeProjectApi, withBrowserLinks } from "./project-api.ts";
+import { readPageRoute } from "../shared/routes.ts";
 import { ids, locationOf, world } from "./projects-fixture.mjs";
 
 /** Object state for direct index calls; the test awaits each one. */
@@ -261,11 +261,11 @@ test("a nonce outside the pattern is refused before any write", async (t) => {
     ["create_page", { title: "Keyed" }],
     ["create_project", { title: "Keyed" }],
   ])
-    for (const nonce of [`v1_${"a".repeat(64)}_${crypto.randomUUID()}`, "short", "with space"]) {
+    for (const nonce of ["a".repeat(129), "", "   ", "with\nnewline"]) {
       const refused = await w.call("owner", operation, { ...args, nonce });
       assert.equal(refused.status, 400, operation);
       assert.equal(refused.body.code, "invalid_nonce", operation);
-      assert.match(refused.body.error, /nonce must be 6–64 letters/, operation);
+      assert.match(refused.body.error, /nonce must be a non-empty string of 1–128/, operation);
     }
   assert.equal((await w.call("owner", "list_pages")).body.pages.length, 0);
 });
@@ -332,7 +332,7 @@ test("tools name the right argument when a Project ID and a Page ID are swapped"
       "read_page",
       { page_id: pageId, project_id: project.project_id },
       "invalid_arguments",
-      /exactly one/,
+      /never both/,
     ],
     ["get_project", { project_id: pageId }, "page_id_as_project_id", /read_page/],
     [
@@ -836,20 +836,16 @@ async function turns(count = 20) {
 }
 
 /** Await `promise` while advancing mocked time 5 ms per step, with real I/O
- * turns between steps. `drain` keeps advancing that many ms after it settles. */
-async function advance(t, promise, { drain = 0, limit = 10_000 } = {}) {
+ * turns between steps. */
+async function advance(t, promise) {
   let settled = false;
   promise.then(
     () => (settled = true),
     () => (settled = true),
   );
-  for (let elapsed = 0; !settled && elapsed <= limit; elapsed += 5) {
+  for (let elapsed = 0; !settled && elapsed <= 10_000; elapsed += 5) {
     await turns();
     if (!settled) t.mock.timers.tick(5);
-  }
-  for (let elapsed = 0; elapsed < drain; elapsed += 5) {
-    await turns();
-    t.mock.timers.tick(5);
   }
   await turns();
   return promise;
@@ -905,33 +901,42 @@ test("many slow children share one pass budget and at most four reads at a time"
   const { parent, trash } = await unsettledChildren(w, 12);
   const saved = { ...lifecycleBounds };
   t.after(() => Object.assign(lifecycleBounds, saved));
+  const firstWave = Promise.withResolvers();
+  const secondWave = Promise.withResolvers();
+  let started = 0;
   let active = 0;
   let peak = 0;
   w.hooks.lifecycle = async () => {
     peak = Math.max(peak, ++active);
+    started++;
+    if (started === 4) firstWave.resolve();
+    if (started === 8) secondWave.resolve();
     await new Promise((resolve) => setTimeout(resolve, 40));
     active--;
   };
-  // 12 reads of 40 ms at four at a time need about 120 ms.
   Object.assign(lifecycleBounds, { readMs: 200, passMs: 60 });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const started = Date.now();
-  const exhausted = await advance(t, trash(parent));
-  const elapsed = Date.now() - started;
+  const request = trash(parent);
+  // Let request setup and each wave's real I/O finish on a stationary clock.
+  await firstWave.promise;
+  t.mock.timers.tick(40);
+  await secondWave.promise;
+  t.mock.timers.tick(20);
+  const exhausted = await request;
   assert.equal(exhausted.status, 409);
   assert.equal(exhausted.body.code, "lifecycle_unsettled");
-  assert.ok(elapsed < 300, `the pass stopped near its budget (${elapsed} ms)`);
-  assert.equal(pageState(w.page(parent).metadata), "active");
-  assert.ok(peak <= 4, `at most four reads at once (${peak})`);
-
-  // Reads cut off at the deadline finish in the background; let them drain.
-  await advance(t, Promise.resolve(), { drain: 100 });
-  assert.equal(active, 0);
-  peak = 0;
-  Object.assign(lifecycleBounds, { passMs: 2000 });
-  const settled = await advance(t, trash(parent));
-  assert.equal(settled.status, 200, JSON.stringify(settled.body));
+  assert.equal(started, 8, "no third wave starts after the shared deadline");
   assert.equal(peak, 4);
+  assert.equal(pageState(w.page(parent).metadata), "active");
+
+  // The second wave still owns its read slots until its 40 ms delay ends.
+  const pendingReads = [...w.catalog().lifecycleReads.values()];
+  t.mock.timers.tick(20);
+  await Promise.all(pendingReads);
+  assert.equal(active, 0);
+  w.hooks.lifecycle = null;
+  const settled = await trash(parent);
+  assert.equal(settled.status, 200, JSON.stringify(settled.body));
 });
 
 test("back-to-back passes against stalled reads never run more than four reads", async (t) => {
@@ -1310,11 +1315,12 @@ test("cached clients: old tool names and space_id are refused before anything ru
   const w = await world(t);
   const project = await w.createProject("Cached");
   const renamed = {
-    create_space: ["create_project", { title: "Old", nonce: w.key() }],
-    list_spaces: ["list_projects", {}],
-    get_space: ["get_project", { space_id: project.project_id }],
+    create_space: ["create_project", "manage_project", { title: "Old", nonce: w.key() }],
+    list_spaces: ["list_projects", "list_projects", {}],
+    get_space: ["get_project", "list_projects", { space_id: project.project_id }],
     update_space: [
       "update_project",
+      "manage_project",
       {
         space_id: project.project_id,
         title: "Old",
@@ -1323,16 +1329,19 @@ test("cached clients: old tool names and space_id are refused before anything ru
       },
     ],
   };
-  for (const [old, [replacement, args]] of Object.entries(renamed)) {
+  for (const [old, [apiReplacement, mcpReplacement, args]] of Object.entries(renamed)) {
     const viaApi = await w.call("owner", old, args);
     assert.equal(viaApi.status, 400, old);
     assert.deepEqual(viaApi.body, {
-      error: `\`${old}\` was renamed \`${replacement}\``,
+      error: `\`${old}\` was renamed \`${apiReplacement}\``,
       code: "tool_renamed",
     });
     const viaMcp = await w.mcp("owner", old, args);
     assert.equal(viaMcp.isError, true, old);
-    assert.deepEqual(viaMcp.body, viaApi.body);
+    assert.deepEqual(viaMcp.body, {
+      error: `\`${old}\` was renamed \`${mcpReplacement}\``,
+      code: "tool_renamed",
+    });
   }
   assert.equal((await w.call("owner", "list_projects")).body.projects.length, 1);
   assert.equal(
@@ -1371,15 +1380,19 @@ test("cached clients: old tool names and space_id are refused before anything ru
 
 test("Project tools are concise", () => {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  for (const name of ["create_project", "list_projects", "get_project", "update_project"]) {
+  for (const name of ["list_projects", "manage_project", "delete_project"]) {
     const tool = byName.get(name);
     assert.ok(tool, name);
     assert.ok(tool.description.length < 400, `${name} description stays short`);
   }
-  assert.match(byName.get("get_project").description, /document_id/);
-  assert.doesNotMatch(byName.get("get_project").description, /home/);
-  assert.deepEqual(byName.get("get_project").inputSchema.required, ["project_id"]);
+  assert.match(byName.get("list_projects").description, /document_id/);
+  assert.doesNotMatch(byName.get("list_projects").description, /home/);
+  assert.ok(byName.get("list_projects").inputSchema.properties.project_id);
   assert.equal(byName.get("list_projects").annotations.readOnlyHint, true);
+  assert.deepEqual(byName.get("manage_project").inputSchema.properties.action.enum, [
+    "create",
+    "update",
+  ]);
   for (const name of ["project_id", "parent_id"])
     assert.ok(byName.get("create_page").inputSchema.properties[name], name);
   for (const name of ["project_id", "parent_id", "kind", "access", "sort"])

@@ -2,16 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { SEARCH_PUSH_KEY } from "./search-push.mjs";
-import { Page } from "./index.mjs";
+import { SEARCH_PUSH_KEY } from "./search-push.ts";
+import { Page } from "./index.ts";
 import { Storage } from "./trash-fixture.mjs";
-import { pageState } from "./authz.mjs";
+import { pageState } from "./authz.ts";
 import {
   applyPagePush,
   clearSearchText,
   migrateSearchIndex,
   removePage,
-} from "./user-search-index.mjs";
+} from "./user-search-index.ts";
 
 // Search push on a real Page host: real tool, sharing and lifecycle paths,
 // in-memory host storage, and a Catalog namespace whose search routes apply
@@ -140,7 +140,7 @@ async function host(t, { gate }) {
       operations: [
         {
           op: "replace_match",
-          node_id: read.body.blocks[0].node_id,
+          node_id: read.body.outline.entries[0].node_id,
           match_text: "Friday",
           replacement: "Monday",
         },

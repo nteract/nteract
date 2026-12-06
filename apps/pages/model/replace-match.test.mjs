@@ -7,12 +7,12 @@ import {
   applyPageOperation,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { projectComments } from "./comments.mjs";
+} from "./page.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { richDoc, textPath } from "./richtext.mjs";
-import { MAX_PASSAGE_BLOCK_LENGTH, textSplices } from "./replace-match.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { richDoc, textPath } from "./richtext.ts";
+import { MAX_PASSAGE_BLOCK_LENGTH, textSplices } from "./replace-match.ts";
+import { blockAddress } from "./addresses.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Original" }));
@@ -126,6 +126,33 @@ test("an anchor on a changed word detaches; one that starts in it shrinks to the
   assert.equal(shrunk.context.text, " legs");
 });
 
+test("removing the tail of a commented passage shrinks it to surviving text", () => {
+  const { context } = anchorAfter(
+    "So it looks like the Page is broken.",
+    "So it looks like the Page is broken",
+    {
+      match_text: "So it looks like the Page is broken.",
+      replacement: "So it looks like the Page lost your edit.",
+    },
+  );
+  assert.equal(context.status, "attached");
+  // replace_match keeps the space between “is” and “broken”. Text inserted
+  // inside the surviving range stays in the contiguous quote.
+  assert.equal(context.text, "So it looks like the Page lost ");
+
+  const emoji = anchorAfter("🌈 broken 🌈", "🌈 broken", {
+    match_text: " broken",
+    replacement: " repaired",
+  });
+  assert.equal(emoji.context.text, "🌈 ");
+
+  const blockEnd = anchorAfter("Start 🌈broken", "🌈broken", {
+    match_text: "broken",
+    replacement: "new",
+  });
+  assert.equal(blockEnd.context.text, "🌈");
+});
+
 test("a typo fix inside a commented word keeps the anchor on the characters it had", () => {
   const plural = anchorAfter("The room has oak table legs in it.", "table", {
     match_text: "oak table legs",
@@ -193,7 +220,7 @@ test("textSplices keeps shared words, never splits a grapheme, and spans the cha
 });
 
 test("a comment on an accented letter detaches when the letter changes, instead of clinging to the accent", () => {
-  const { context } = anchorAfter("Order a caf\u0065\u0301 au lait.", "caf\u0065\u0301", {
+  const { context } = anchorAfter("Order a caf\u0065\u0301 au lait.", "\u0065\u0301", {
     match_text: "caf\u0065\u0301 au lait",
     replacement: "caf\u006f\u0301 au lait",
   });
@@ -372,7 +399,7 @@ test("zero, ambiguous, overlapping and contextual misses reject the whole batch"
             },
           }),
         ),
-      /exactly one is required/,
+      /found 0 matches|exactly one is required/,
     );
     assert.deepEqual(A.getHeads(doc), before);
     assert.equal(doc.title, "Original");

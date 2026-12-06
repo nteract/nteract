@@ -6,16 +6,16 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
 import { BehaviorSubject, of } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { readView, setView, viewGenesis } from "../model/view-doc.mjs";
-import { imageAssetUrl } from "../shared/image-assets.mjs";
-import { anywidgetPlan, mount, planChange } from "./anywidget-view.mjs";
-import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.mjs";
-import { PageSourceStore } from "./page-source-store.mjs";
-import { projectSourcesPanel } from "./sources-panel-store.mjs";
-import { sourceLine } from "./source-line.mjs";
-import { parquetColumns } from "./parquet-columns.mjs";
-import { csvArrow as convertCsv } from "./csv-arrow.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { readView, setView, viewGenesis } from "../model/view-doc.ts";
+import { imageAssetUrl } from "../shared/image-assets.ts";
+import { anywidgetPlan, mount, planChange } from "./anywidget-view.ts";
+import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.ts";
+import { PageSourceStore } from "./page-source-store.ts";
+import { projectSourcesPanel } from "./sources-panel-store.ts";
+import { sourceLine } from "./source-line.ts";
+import { parquetColumns } from "./parquet-columns.ts";
+import { csvArrow as convertCsv } from "./csv-arrow.ts";
 import { parquetFixture } from "../test/parquet-fixture.mjs";
 
 // The CSV converter, as a source store loads it.
@@ -281,7 +281,7 @@ function moduleViewWriter() {
 const plan = (key, data, title = "T") => ({ key, data, view: { title } });
 
 // A deployment on a private address names a public library origin
-// (worker/output-frame-config.mjs); the frame host checks the library map
+// (worker/output-frame-config.ts); the frame host checks the library map
 // against it.
 test("a view's libraries come from the shell's library origin, else the page's", async () => {
   const libraryMap = () => of({ kind: "none" });
@@ -645,7 +645,7 @@ test("an input failure shows only on a ready frame and never touches a failed on
   assert.equal(root.dataset.inputError, "data/label");
   assert.match(root.querySelector("p").textContent, /earlier data/);
   onState("failed", "The output failed.");
-  const button = root.querySelector("button");
+  const button = root.querySelector(":scope > button");
   assert.equal(button.hidden, false);
   assert.equal(root.dataset.inputError, undefined);
   doc$.next(moveSources(broken, [setSource("label", ids.label2, "2")]));
@@ -741,7 +741,7 @@ test("an input that fails while a view mounts ends the other loads and shows Ret
   });
   await until(() => root.dataset.outputState === "failed", "the failure was not shown");
   assert.match(root.querySelector("p").textContent, /500/);
-  assert.equal(root.querySelector("button").hidden, false);
+  assert.equal(root.querySelector(":scope > button").hidden, false);
   assert.deepEqual(aborted.toSorted(), [entryId, ids["lib-b"]].toSorted());
   assert.equal(calls.mounts.length, 0);
 });
@@ -1000,7 +1000,7 @@ for (const [name, answers] of [
       current: currentRevision,
       answers: queue,
     });
-    const button = root.querySelector("button");
+    const button = root.querySelector(":scope > button");
     await until(() => root.dataset.outputState === "failed", "the view never failed");
     assert.equal(
       root.querySelector("p").textContent,
@@ -1068,7 +1068,7 @@ test("interactive views mount View comments gated on comment access", (t) => {
 });
 
 test("user module views exclude the internal @nteract/vega-chart catalog entry", async (t) => {
-  const { VEGA_CHART_LIBRARY } = await import("../shared/widget-imports.mjs");
+  const { VEGA_CHART_LIBRARY } = await import("../shared/widget-imports.ts");
   const bothManifest = JSON.stringify({
     imports: { d3: "d3.js", [VEGA_CHART_LIBRARY]: "nteract-vega-chart.js" },
     files: { "d3.js": "1".repeat(64), "nteract-vega-chart.js": "2".repeat(64) },

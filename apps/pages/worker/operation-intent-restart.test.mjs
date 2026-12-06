@@ -6,17 +6,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { proposeAccessUpdate, pageState } from "./access.mjs";
-import { countCapacity, lifecycleSlot, projectLifecycle } from "./catalog.mjs";
-import { Catalog, Page, lifecycleBounds } from "./index.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { proposeAccessUpdate, pageState } from "./access.ts";
+import { countCapacity, lifecycleSlot, projectLifecycle } from "./catalog.ts";
+import { Catalog, Page, lifecycleBounds } from "./index.ts";
 import { CrashStorage, describe, normalize, scrubbed } from "./operation-intent-fixture.mjs";
-import { LOCATION_SHAPE_KEY, shapeRecord } from "./location-shape.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { LOCATION_SHAPE_KEY, shapeRecord } from "./location-shape.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { operationKey } from "./mutations.mjs";
+import { operationKey } from "./mutations.ts";
 
 const auth = await createAuthFixture();
 const owner = `user:anaconda-fixture:${auth.subject}`;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Subject, VirtualTimeScheduler } from "rxjs";
-import { BrowserWrites, READER_MS, UsageSession, usageSessionStep } from "./usage-session.mjs";
+import { BrowserWrites, READER_MS, UsageSession, usageSessionStep } from "./usage-session.ts";
 
 const start = Date.parse("2026-11-04T12:00:00Z");
 const identity = { principal: "user:one", driver: "Browser" };

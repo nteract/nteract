@@ -18,16 +18,15 @@
 //
 // Screenshots of each face, light and dark, desktop and phone width, land in
 // PAGES_SCREENSHOTS. Each check waits on what the reader sees.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { pageAddress } from "./page-address.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost", "Generated fixture requires local OIDC");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-page-links";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-page-links");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const completed = [];
 const DESKTOP = { width: 1280, height: 800 };
@@ -49,7 +48,7 @@ async function signIn(email, options = {}) {
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", email);
   await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 30000,
   });
   return { context, page };
@@ -171,7 +170,7 @@ try {
   const { result: comment } = await tool(owner.page, "manage_page_comment", {
     page_id: source.page_id,
     action: "add",
-    node_id: sourceRead.blocks[0].node_id,
+    node_id: sourceRead.outline.entries[0].node_id,
     body: `See [the evening focus](/p/${target.page_id}) before standup.`,
     body_format: "markdown",
     nonce: key(),
@@ -589,7 +588,7 @@ try {
     const { result: chitComment } = await tool(owner.page, "manage_page_comment", {
       page_id: chits.page_id,
       action: "add",
-      node_id: chitsRead.blocks[0].node_id,
+      node_id: chitsRead.outline.entries[0].node_id,
       body: `Start from <${targetUrl}>.`,
       body_format: "markdown",
       nonce: key(),
@@ -604,6 +603,12 @@ try {
     await expect(chit(page, target.page_id)).toHaveText(TARGET_TITLE, { timeout: 30000 });
     await expect(chit(page, secret.page_id)).toHaveText("Page unavailable");
     await expect(chit(page, project.project_id)).toHaveText(PROJECT_TITLE);
+    for (const id of [target.page_id, secret.page_id, project.project_id]) {
+      const trailing = await chit(page, id)
+        .first()
+        .evaluate((link) => getComputedStyle(link, "::after").content);
+      assert.equal(trailing, "none", "a chit draws only its leading glyph");
+    }
     // The external autolink stays a plain link showing its URL.
     await expect(paragraph(page, 1).locator('a[href="https://nteract.io/"]')).toHaveText(
       "https://nteract.io",

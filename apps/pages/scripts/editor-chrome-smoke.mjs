@@ -1,17 +1,17 @@
 // Editor chrome against the local Wordgard fixture: the reload banner stays in
 // view while a Page scrolls, a person in the browser is labeled by name, a
-// final code block can be left from the keyboard, and task-list checkboxes sit
-// in the list indent. Real local OIDC; no public Pages mutations.
+// final code block can be left from the keyboard, blank space below the text
+// accepts a caret, and task-list checkboxes sit in the list indent.
+// Real local OIDC; no public Pages mutations.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-editor-chrome-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-editor-chrome-browser");
+const browser = await launchSmokeBrowser();
 const report = { origin, completed: [], errors: [], screenshots: [] };
 const fixtures = [];
 let stage = "local OIDC sign-in",
@@ -61,7 +61,7 @@ async function signIn(viewport = { width: 1280, height: 900 }) {
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.message.slice(0, 1000)));
   await page.goto(origin + "/api/auth/login", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   return page;
@@ -110,6 +110,59 @@ const blockTypes = (page) =>
 try {
   a = await signIn();
 
+  stage = "blank space below the text continues writing";
+  const continuationId = await create(
+    a,
+    "Click below the text",
+    "## Board leadership\n\nTools to navigate",
+  );
+  await openPage(a, continuationId, "Tools to navigate");
+  const continuation = a.getByRole("button", { name: "Continue writing", exact: true });
+  for (const viewport of [
+    { width: 1600, height: 1200 },
+    { width: 390, height: 844 },
+  ]) {
+    await a.setViewportSize(viewport);
+    await a.evaluate(() => window.scrollTo(0, 0));
+    // Real coordinate clicks catch the old dead zone: clicking the button by
+    // locator would pass even when it covered only the first seven rem.
+    for (const distanceFromBottom of [180, 8]) {
+      const point = await content(a)
+        .first()
+        .evaluate((element, y) => {
+          const box = element.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y };
+        }, viewport.height - distanceFromBottom);
+      assert.equal(
+        await a.evaluate(
+          ({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".writing-continuation"),
+          point,
+        ),
+        true,
+        `blank space is clickable at ${viewport.width}px wide, ${distanceFromBottom}px from bottom`,
+      );
+      await a.mouse.click(point.x, point.y);
+      await expect(content(a).first()).toBeFocused();
+      assert.deepEqual(await blockTypes(a), ["Heading", "Paragraph", "Paragraph"]);
+      await expect(content(a).first().locator("p").last()).toBeEmpty();
+    }
+    await expect(continuation.locator(".writing-continuation-label")).toHaveCSS("opacity", "0");
+    await shot(a, `click-below-text-${viewport.width}`);
+  }
+  await a.keyboard.type("Writing from below the text.");
+  await expect(content(a).first().locator("p").last()).toHaveText("Writing from below the text.");
+  await expect
+    .poll(async () => markdownOf(await read(a, continuationId)))
+    .toBe("## Board leadership\n\nTools to navigate\n\nWriting from below the text.");
+  // Keyboard access still reaches the same continuation action.
+  await continuation.focus();
+  await expect(continuation.locator(".writing-continuation-label")).toHaveCSS("opacity", "1");
+  await continuation.press("Enter");
+  await expect(content(a).first()).toBeFocused();
+  await expect(content(a).first().locator("p").last()).toBeEmpty();
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("Blank space to the viewport bottom accepts a caret at desktop and phone widths");
+
   stage = "reload banner stays visible when scrolled";
   const longId = await create(
     a,
@@ -120,10 +173,17 @@ try {
     ).join("\n\n"),
   );
   await openPage(a, longId, "Paragraph 60");
-  // A deploy under an open tab: the next receipt advertises another build.
+  // A deploy under an open tab: an optional update shows a compact header action
+  // with no layout shift; when reload blocks on unsaved edits it escalates to a
+  // sticky full-bleed strip while the Page stays editable.
   const current = await a.evaluate(async () => (await fetch("/health")).json());
   const nextBuild = current.build === "b".repeat(12) ? "c".repeat(12) : "b".repeat(12);
+  let blockSaves = false;
   await a.route("**/api/**", async (route) => {
+    if (blockSaves && route.request().url().includes("/api/saved")) {
+      await route.abort();
+      return;
+    }
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -132,12 +192,30 @@ try {
   });
   await caretAt(a, { type: "Paragraph", offset: 3 });
   await a.keyboard.insertText("!");
+  await expect(a.locator(".build-update-action")).toContainText("Reload to update", {
+    timeout: 30000,
+  });
+  await expect(banner(a)).toHaveCount(0);
+
+  // Block saves and click Reload to escalate to the full-bleed strip while editable.
+  blockSaves = true;
+  await caretAt(a, { type: "Paragraph", offset: 4 });
+  await a.keyboard.insertText("!");
+  await a.locator(".build-update-action").click();
   await expect(banner(a).locator(".build-update-message")).toHaveText(
     "App updated. Reload to use the latest version.",
     { timeout: 30000 },
   );
-  await expect(banner(a).getByRole("button", { name: "Reload", exact: true })).toBeVisible();
   await expect(banner(a)).toHaveAttribute("role", "status");
+  const surface = (locator) =>
+    locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const noticeSurface = await surface(banner(a));
+  assert.notEqual(await surface(a.locator(".app-header")), noticeSurface);
+  assert.notEqual(await surface(a.locator(".document article")), noticeSurface);
+  const headerBorderBottom = await a
+    .locator(".app-header")
+    .evaluate((element) => getComputedStyle(element).borderBottomWidth);
+  assert.equal(headerBorderBottom, "1px", "header keeps a 1px hairline above the strip");
   await a.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => a.evaluate(() => scrollY)).toBeGreaterThan(400);
   const stuck = async () =>
@@ -174,7 +252,15 @@ try {
     .toBe(true);
   assert.ok(geometry.toolbarBottom > geometry.headerBottom, JSON.stringify(geometry));
   assert.ok(geometry.onTop, "the banner is not covered by the document");
+  assert.notEqual(await surface(a.locator("#page-formatting")), noticeSurface);
   await shot(a, "banner-under-toolbar");
+  await a.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(a.locator("#page-comments")).toBeVisible();
+  await a
+    .locator("#page-formatting")
+    .getByRole("button", { name: "Insert image" })
+    .click({ trial: true });
+  await a.getByRole("button", { name: "Close comments", exact: true }).click();
   // A phone-sized window keeps it under the header too.
   await a.keyboard.press("Alt+F10");
   await a.setViewportSize({ width: 390, height: 760 });
@@ -462,7 +548,7 @@ try {
             return null;
           })
           .find(Boolean);
-      const from = text("marked cell");
+      const from = text("Name");
       const to = text("lower right");
       getSelection().setBaseAndExtent(from, 0, to, to.data.length);
     });
@@ -472,15 +558,23 @@ try {
     .evaluate((root) => {
       const mark = root.querySelector(".wg-selected-cell mark");
       const selection = getComputedStyle(mark, "::selection");
+      // The default theme gives accent and muted the same color. A custom
+      // accent distinguishes the selection fill from the header's muted fill.
+      const header = root.querySelector('.wg-selected-cell[data-table-header="true"]');
+      root.style.setProperty("--accent", "rgb(1, 2, 3)");
+      const selectedHeader = getComputedStyle(header).backgroundColor;
+      root.style.removeProperty("--accent");
       return {
         dark: document.documentElement.classList.contains("dark"),
         text: getComputedStyle(mark).color,
+        selectedHeader,
         selectionText: selection.color,
         selectionBackground: selection.backgroundColor,
       };
     });
   // Wordgard clears the selection fill in a selected cell; the highlight's
   // dark text must not take the dark theme's near-white selection color.
+  assert.equal(cellSelection.selectedHeader, "rgb(1, 2, 3)");
   assert.equal(cellSelection.dark, true, JSON.stringify(cellSelection));
   assert.equal(
     cellSelection.selectionBackground,

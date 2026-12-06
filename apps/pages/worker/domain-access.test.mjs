@@ -4,17 +4,17 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createServerAppSession } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { WRITTEN_FORMATS } from "../model/document-types.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { companyViewDomains, domainAccessForIdentity } from "./domain-access.mjs";
+import { WRITTEN_FORMATS } from "../model/document-types.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { companyViewDomains, domainAccessForIdentity } from "./domain-access.ts";
 import {
   audienceEditUntil,
   pageAccess,
   proposeAccessUpdate,
   restrictAccessDuringCommit,
-} from "./access.mjs";
-import { NO_ACTOR_CHAIN, decide, principalOf, projectObject } from "./authz.mjs";
-import { PROJECT_ACCESS_LEASE_MS } from "./project-access.mjs";
+} from "./access.ts";
+import { NO_ACTOR_CHAIN, decide, principalOf, projectObject } from "./authz.ts";
+import { PROJECT_ACCESS_LEASE_MS } from "./project-access.ts";
 import {
   ASSET_UPLOAD_TTL_MS,
   issueAssetUpload,
@@ -22,15 +22,15 @@ import {
   uploadIdentity,
   uploadVerdict,
   verifyAssetUpload,
-} from "./asset-uploads.mjs";
-import { proposeSharingMutation, sharingProjection } from "./sharing.mjs";
-import { DocumentPolicy, leaseExpiryError } from "./policy.mjs";
-import worker, { Page } from "./index.mjs";
-import { authenticate, errorResponse, HttpError, withDomainAccess } from "./auth.mjs";
-import { accessRows, listingRestricted } from "./catalog-index.mjs";
+} from "./asset-uploads.ts";
+import { proposeSharingMutation, sharingProjection } from "./sharing.ts";
+import { DocumentPolicy, leaseExpiryError } from "./policy.ts";
+import worker, { Page } from "./index.ts";
+import { authenticate, errorResponse, HttpError, withDomainAccess } from "./auth.ts";
+import { accessRows, listingRestricted } from "./catalog-index.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { Storage } from "./projects-fixture.mjs";
-import { purgeImpact } from "./trash.mjs";
+import { purgeImpact } from "./trash.ts";
 
 const now = 1_800_000_000_000;
 const namespace = "user:anaconda";
@@ -1423,4 +1423,80 @@ test("a company domain grant is Page-only: a Project never carries one to its Pa
     members: { [employee.principal]: { role: "none", generation: 2 } },
   });
   assert.equal(pageAccess(removed, domainReader, { now }).canRead, false);
+});
+
+test("signed downloads preserve company reader leases and lose access when withdrawn", async (t) => {
+  const { issueAssetDownload, verifyAssetDownload, downloadIdentity } =
+    await import("./asset-downloads.ts");
+  let clock = now;
+  t.mock.method(Date, "now", () => clock);
+  const storage = new Storage();
+  const asset = "a".repeat(64);
+  const pageId = "company-download";
+  const page = { ...sharedAt("viewer"), pageId };
+  const issuer = await withDomainAccess(
+    {
+      ...employee,
+      credentialKind: "api-key",
+      verifiedEmail: "person@anaconda.com",
+      verifiedEmailUntil: now + 60_000,
+      expiresAt: now + 60_000,
+    },
+    env,
+  );
+  const issued = await issueAssetDownload(
+    storage,
+    pageId,
+    asset,
+    issuer,
+    "https://pages.invalid",
+    now,
+  );
+  const token = new URL(issued.download_url).searchParams.get("download");
+  const claims = await verifyAssetDownload(storage, token, pageId, asset, async () => false, now);
+  const identity = await withDomainAccess(downloadIdentity(claims), env);
+  assert.equal(identity.domainAccess.domain, "anaconda.com");
+  new DocumentPolicy({ metadata: () => page, now: () => clock }).account(identity, false);
+  assert.throws(
+    () =>
+      new DocumentPolicy({
+        metadata: () => ({ ...sharedAt(null), pageId }),
+        now: () => clock,
+      }).account(identity, false),
+    /denied/i,
+  );
+  const removed = await withDomainAccess(downloadIdentity(claims), {
+    ...env,
+    PAGES_COMPANY_VIEW_DOMAINS: "",
+  });
+  assert.equal(removed.domainAccess, undefined);
+  assert.throws(
+    () => new DocumentPolicy({ metadata: () => page, now: () => clock }).account(removed, false),
+    /denied/i,
+  );
+  clock = now + 60_000;
+  assert.equal((await withDomainAccess(downloadIdentity(claims), env)).domainAccess, undefined);
+  for (const bad of [
+    { namespace: undefined, domainAccess: { domain: "anaconda.com", expiresAt: now + 30_000 } },
+    { domainAccess: { namespace: issuer.namespace, domain: "anaconda.com", expiresAt: now + 0.5 } },
+    { domainAccess: { namespace: issuer.namespace, domain: 42, expiresAt: now + 30_000 } },
+  ]) {
+    const result = await issueAssetDownload(
+      storage,
+      pageId,
+      asset,
+      { ...issuer, ...bad },
+      "https://pages.invalid",
+      now,
+    );
+    const verified = await verifyAssetDownload(
+      storage,
+      new URL(result.download_url).searchParams.get("download"),
+      pageId,
+      asset,
+      async () => false,
+      now,
+    );
+    assert.equal(verified.domain, undefined);
+  }
 });

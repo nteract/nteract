@@ -1,14 +1,13 @@
 // Real local OIDC and two browser contexts; all documents are disposable local fixtures.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9895";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-editable-tables-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9895");
+const output = await smokeOutput("/tmp/pages-editable-tables-browser");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const report = { origin, completed: [], errors, fixtures: [] };
 let stage = "boot",
@@ -109,7 +108,7 @@ try {
   for (const page of [a, b]) {
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
     await page.goto(origin + "/api/auth/login");
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(page.locator(".account-actions")).toBeVisible();
     assert.equal(
       await page.evaluate(async () => (await (await fetch("/api/auth/session")).json()).canWrite),
       true,
@@ -243,7 +242,9 @@ try {
   await saved(a);
   let current = await call(a, "read_page", { page_id: fixture.page_id });
   const tableBlock = current.blocks.find((block) => block.markdown.includes("Pages A"));
+  const tableEntry = current.outline.entries.find((entry) => entry.type === "table");
   assert.ok(tableBlock, "read_page exports the table Markdown");
+  assert.ok(tableEntry, "read_page outline includes the table");
   assert.match(tableBlock.markdown, /\*\*Pages A\*\*/);
   assert.match(tableBlock.markdown, /Reviewed B/);
   await call(a, "edit_page", {
@@ -253,7 +254,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: tableBlock.node_id,
+        node_id: tableEntry.node_id,
         match_text: "Reviewed B",
         replacement: "Agent reviewed",
       },
@@ -286,7 +287,7 @@ try {
   await saved(a);
   current = await call(a, "read_page", { page_id: fixture.page_id });
   assert.match(
-    current.blocks.find((block) => block.node_id === tableBlock.node_id).markdown,
+    current.blocks.find((block) => block.markdown.includes("Pages A")).markdown,
     /together\.<br>A second line/,
   );
   checkpoint();

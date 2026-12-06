@@ -2,7 +2,7 @@
 // real Catalog, Project and Page hosts (projects-fixture.mjs).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   MAX_DEPTH,
   REBALANCE_KEY_LENGTH,
@@ -10,18 +10,18 @@ import {
   deriveLocation,
   planMove,
   siblingsOf,
-} from "../model/location.mjs";
-import { Catalog } from "./index.mjs";
-import { locationEntries } from "./catalog-location.mjs";
-import { projectLifecycle } from "./catalog.mjs";
-import { operationKey } from "./mutations.mjs";
-import { STORAGE_KEYS_PER_CALL } from "./storage-guard.mjs";
-import { LOCATION_REVISION_KEY, MOVE_STATUS, movePage, movePageSpec } from "./move-page.mjs";
+} from "../model/location.ts";
+import { Catalog } from "./index.ts";
+import { locationEntries } from "./catalog-location.ts";
+import { projectLifecycle } from "./catalog.ts";
+import { operationKey } from "./mutations.ts";
+import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
+import { LOCATION_REVISION_KEY, MOVE_STATUS, movePage, movePageSpec } from "./move-page.ts";
 import { CrashStorage } from "./operation-intent-fixture.mjs";
 import { Storage, ids, world } from "./projects-fixture.mjs";
-import { tools } from "../mcp.mjs";
-import { agentGuide } from "../agent-guide.mjs";
-import { runPageCreation } from "../viewer/page-create-machine.mjs";
+import { tools } from "../mcp.ts";
+import { agentGuide } from "../agent-guide.ts";
+import { runPageCreation } from "../viewer/page-create-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/move-page.json", import.meta.url);
 
@@ -549,7 +549,7 @@ test("each refusal carries its code and status, over HTTP and as MCP structured 
     ["invalid_position", 400, s.moveArgs(a, TOP, { before: a })],
     ["position_sibling_unknown", 400, s.moveArgs(a, TOP, { after: c })],
     ["position_sibling_unknown", 400, s.moveArgs(a, TOP, { before: trashed })],
-    ["invalid_nonce", 400, { ...s.moveArgs(a, TOP), nonce: "bad" }],
+    ["invalid_nonce", 400, { ...s.moveArgs(a, TOP), nonce: "" }],
   ];
   for (const [code, status, args] of cases) {
     const label = `${code}: ${JSON.stringify(args)}`;

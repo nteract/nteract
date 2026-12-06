@@ -1,6 +1,6 @@
 import * as A from "@automerge/automerge";
-import { applyComment } from "./comments.mjs";
-import { commentsGenesis } from "./comments-doc.mjs";
+import { applyComment } from "./comments.ts";
+import { commentsGenesis } from "./comments-doc.ts";
 
 /** Tests only. A Page's comments document, as the host creates it. */
 export function newCommentsDoc(uuid = crypto.randomUUID()) {

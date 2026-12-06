@@ -11,7 +11,7 @@ import {
   memberSearchTransition,
   searchMembers,
   shownMembers,
-} from "./member-search.mjs";
+} from "./member-search.ts";
 
 const org = "org-acme";
 const jesse = { id: "jesse-person", name: "Jesse Doe", image_url: null };

@@ -6,12 +6,12 @@ import {
   initializePage,
   applyPageOperation,
   orderedBlockIds,
-} from "../model/page.mjs";
-import { positionForInsertion } from "../model/order.mjs";
-import { projectComments } from "../model/comments.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+} from "../model/page.ts";
+import { positionForInsertion } from "../model/order.ts";
+import { projectComments } from "../model/comments.ts";
+import { blockAddress } from "../model/addresses.ts";
 import { comment as addComment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { captureCommentDraft, resolveCommentDraft, sendCommentDraft } from "./comment-draft.mjs";
+import { captureCommentDraft, resolveCommentDraft, sendCommentDraft } from "./comment-draft.ts";
 
 function page(markdown = "echo first / echo last") {
   const doc = A.from(createPageData({ pageId: "draft_fixture", title: "Draft fixture" }));

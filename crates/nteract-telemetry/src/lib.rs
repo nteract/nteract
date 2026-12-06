@@ -198,6 +198,16 @@ fn now_secs() -> u64 {
         .as_secs()
 }
 
+fn telemetry_http_client() -> Result<reqwest::Client, String> {
+    let tls = notebook_cloud_transport::cloud_rustls_client_config()
+        .map_err(|e| format!("configure cloud TLS: {e}"))?;
+    reqwest::Client::builder()
+        .timeout(SEND_TIMEOUT)
+        .use_preconfigured_tls(tls)
+        .build()
+        .map_err(|e| format!("build HTTP client: {e}"))
+}
+
 /// Long-running telemetry loop for the daemon and MCP processes.
 ///
 /// Checks every hour, sends if >20h since last ping. Reads and writes
@@ -209,10 +219,10 @@ pub async fn telemetry_loop(source: &str, timestamp_key: &str) {
         return;
     }
 
-    let client = match reqwest::Client::builder().timeout(SEND_TIMEOUT).build() {
+    let client = match telemetry_http_client() {
         Ok(c) => c,
         Err(e) => {
-            log::warn!("[telemetry] failed to build HTTP client: {e}");
+            log::warn!("[telemetry] failed to {e}");
             return;
         }
     };
@@ -230,10 +240,10 @@ pub async fn telemetry_once(source: &str, timestamp_key: &str) {
         return;
     }
 
-    let client = match reqwest::Client::builder().timeout(SEND_TIMEOUT).build() {
+    let client = match telemetry_http_client() {
         Ok(c) => c,
         Err(e) => {
-            log::warn!("[telemetry] failed to build HTTP client: {e}");
+            log::warn!("[telemetry] failed to {e}");
             return;
         }
     };

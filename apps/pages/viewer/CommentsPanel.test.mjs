@@ -61,7 +61,7 @@ const bundle = (file) =>
         setup(build) {
           // These tests exercise thread/draft lifetime, not editor layout. The
           // native Wordgard surface is exercised by rich-comments-smoke.mjs.
-          build.onResolve({ filter: /CommentRichText\.jsx$/ }, () => ({
+          build.onResolve({ filter: /CommentRichText\.tsx$/ }, () => ({
             path: "comment-editor",
             namespace: "test-comment-editor",
           }));
@@ -75,8 +75,8 @@ const bundle = (file) =>
             loader: "js",
           }));
           // Share the app's reload gate with this test instead of bundling a copy.
-          build.onResolve({ filter: /build-freshness\.mjs$/ }, () => ({
-            path: new URL("./build-freshness.mjs", import.meta.url).href,
+          build.onResolve({ filter: /build-freshness\.ts$/ }, () => ({
+            path: new URL("./build-freshness.ts", import.meta.url).href,
             external: true,
           }));
           build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
@@ -88,10 +88,10 @@ const bundle = (file) =>
       },
     ],
   });
-const { CommentsPanel } = await load("./CommentsPanel.jsx");
-const { default: NextWaiting } = await load("./NextWaiting.jsx");
-const { reloadGate } = await import("./build-freshness.mjs");
-const { Store } = await import("./store.mjs");
+const { CommentsPanel } = await load("./CommentsPanel.tsx");
+const { default: NextWaiting } = await load("./NextWaiting.tsx");
+const { reloadGate } = await import("./build-freshness.ts");
+const { Store } = await import("./store.ts");
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const tick = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -334,6 +334,52 @@ test("native dialog close clears editing and lets a second Edit click open clean
   assert.equal(reloadGate.hasDrafts(), true);
   f.props.open = false;
   await f.render();
+  assert.equal(f.container.querySelector(".message-edit-dialog"), null);
+  assert.equal(reloadGate.hasDrafts(), false);
+});
+
+test("cancelling a dirty comment edit shows an inline discard confirmation instead of window.confirm", async (t) => {
+  const f = await fixture(t, { principal: "me" });
+  const source = A.from({ richText: "Original message" });
+  f.props.threads[0].messages[0].author.principal = "me";
+  f.props.session.access = { role: "editor" };
+  f.props.session.commentMessage = () => source;
+  let confirmCalls = 0;
+  const origConfirm = dom.window.confirm;
+  dom.window.confirm = () => {
+    confirmCalls++;
+    return true;
+  };
+  t.after(() => {
+    dom.window.confirm = origConfirm;
+  });
+
+  await f.render();
+  await f.open("first");
+  await f.click(f.view().querySelector(".message-edit"));
+  const dialog = f.container.querySelector(".message-edit-dialog");
+  const editor = dialog.querySelector("textarea");
+  await f.type(editor, "Edited text");
+
+  const cancelBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Cancel");
+  await f.click(cancelBtn);
+  assert.equal(confirmCalls, 0, "never invokes browser window.confirm");
+  const notice = dialog.querySelector('[data-slot="notice"][role="alert"]');
+  assert.ok(notice, "renders inline discard notice");
+  assert.match(notice.textContent, /Discard your edits to this comment\?/);
+
+  const keepBtn = [...notice.querySelectorAll("button")].find(
+    (b) => b.textContent === "Keep editing",
+  );
+  await f.click(keepBtn);
+  assert.equal(dialog.querySelector('[data-slot="notice"][role="alert"]'), null);
+  assert.equal(editor.value, "Edited text");
+
+  await f.click(cancelBtn);
+  const discardBtn = [...dialog.querySelectorAll("button")].find(
+    (b) => b.textContent === "Discard edits",
+  );
+  await f.click(discardBtn);
   assert.equal(f.container.querySelector(".message-edit-dialog"), null);
   assert.equal(reloadGate.hasDrafts(), false);
 });
@@ -695,7 +741,7 @@ test("Resolve and next button and Open in Page", async (t) => {
 });
 
 test("a kept inline-composer draft shows as Unsent comment with Continue and Discard", async (t) => {
-  const { Store } = await import("./store.mjs");
+  const { Store } = await import("./store.ts");
   let reopened = 0,
     cancelled = 0;
   const store = new Store({
@@ -1066,13 +1112,40 @@ test("Next waiting thread asks before leaving an unsent comment for another Page
   });
   draft.set(true);
   const f = await nextFixture(t, "user:next-draft");
-  await f.answer([f.row("page-b", "t9")]);
+  const elsewhere = [f.row("page-b", "t9")];
+  await f.answer(elsewhere);
+  // The press reads for a thread on this Page before it asks.
   await act(async () => f.button().click());
+  assert.equal(nextCalls.length, 2, "the press reads the list");
+  assert.equal(answers.length, 0, "nothing is asked before the read answers");
+  await f.answer(elsewhere);
   assert.equal(answers.length, 1, "it asks");
-  assert.equal(nextCalls.length, 1, "a no leaves the draft where it is");
-  assert.deepEqual(f.opened, []);
+  assert.deepEqual(f.opened, [], "a no leaves the draft where it is");
+  assert.ok(f.button(), "the row stays offered");
+  // A yes presses again without the draft, and that press follows the row.
   await act(async () => f.button().click());
+  await f.answer(elsewhere);
   assert.equal(answers.length, 2);
-  await f.answer([f.row("page-b", "t9")]);
+  await f.answer(elsewhere);
   assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
+});
+
+test("Next waiting thread opens a thread on this Page over an unsent comment without asking", async (t) => {
+  const answers = [];
+  const confirm = globalThis.confirm;
+  globalThis.confirm = (message) => (answers.push(message), true);
+  const draft = reloadGate.watchDrafts();
+  t.after(() => {
+    globalThis.confirm = confirm;
+    draft.stop();
+  });
+  draft.set(true);
+  const f = await nextFixture(t, "user:next-draft-here");
+  // The newest waiting thread is on another Page; this Page's own is below it.
+  const rows = [f.row("page-b", "t9"), f.row("page-a", "t2")];
+  await f.answer(rows);
+  await act(async () => f.button().click());
+  await f.answer(rows);
+  assert.deepEqual(f.opened, [{ id: "page-a", thread: "t2", slug: "Plan-page-a" }]);
+  assert.deepEqual(answers, [], "the draft stays, so nothing is asked");
 });

@@ -5,17 +5,16 @@
 // agent's write grows it past the window the viewport and the article's x
 // stay where they were. Playwright's headless Chromium draws classic 15px
 // scrollbars once they're shown, on macOS and on the Linux CI runner.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-page-scrollbar";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-page-scrollbar");
 /** A classic scrollbar track's width in headless Chromium. */
 const TRACK = 15;
-const browser = await chromium.launch({
+const browser = await launchSmokeBrowser({
   headless: true,
   ignoreDefaultArgs: ["--hide-scrollbars"],
 });
@@ -86,7 +85,7 @@ const measure = () =>
 
 try {
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const created = await mutate("create_page", {
     title: "Page scrollbar QA",
     markdown: "One short paragraph.",

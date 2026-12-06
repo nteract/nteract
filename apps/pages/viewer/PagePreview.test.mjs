@@ -8,7 +8,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./PagePreview.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./PagePreview.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -126,7 +126,7 @@ test("a link the host split into fragments draws once, with its formatting insid
   const here = "1a160b47-6df1-4983-81eb-489ca5a26812";
   const other = "2b160b47-6df1-4983-81eb-489ca5a26812";
   const a = (text) => ["a", { href: `/p/${other}`, title: null }, text];
-  // As model/page-preview.mjs renders one text node at a time.
+  // As model/page-preview.ts renders one text node at a time.
   const content = [
     [
       "p",

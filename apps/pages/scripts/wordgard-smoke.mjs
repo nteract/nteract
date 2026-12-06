@@ -1,14 +1,13 @@
 // Real local OIDC and two independent browser contexts; no public Pages mutations.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-wordgard-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-wordgard-browser");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const report = { origin, completed: [], errors, fixtures: [] };
 let stage = "boot",
@@ -554,12 +553,77 @@ try {
   for (const page of [a, b]) {
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
     await page.goto(origin + "/api/auth/login");
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(page.locator(".account-actions")).toBeVisible();
     assert.equal(
       await page.evaluate(async () => (await (await fetch("/api/auth/session")).json()).canWrite),
       true,
     );
   }
+  stage = "equations render, edit and sync beside literal prices";
+  await create(
+    'It costs $5 and $10. Try $x^2$.\n\n$$\n\\frac{a}{b}\n$$\n\n```mermaid\nflowchart LR\n A["$$x^2$$"] --> B\n```',
+    "Wordgard math fixture " + Date.now(),
+  );
+  const math = content(a).locator(".pages-equation math");
+  await expect(math).toHaveCount(2);
+  await expect(content(a)).toContainText("It costs $5 and $10.");
+  await expect(content(a).locator(".pages-equation mfrac")).toHaveCount(1);
+  // Inline equation reveals `$<input>$` in prose flow with a floating MathML preview pill.
+  await a.getByRole("button", { name: "Edit equation: x^2", exact: true }).click();
+  await expect(a.locator("dialog[open]")).toHaveCount(0);
+  const inlineReveal = content(a).locator(".pages-equation-reveal");
+  const previewPill = a.locator(".math-preview-pill");
+  await expect(inlineReveal).toBeVisible();
+  await expect(previewPill).toBeVisible();
+  await inlineReveal.getByLabel("LaTeX equation").fill("x^3");
+  await expect(previewPill.locator("annotation").first()).toHaveText("x^3");
+  await inlineReveal.getByLabel("LaTeX equation").press("Enter");
+  await expect(inlineReveal).toHaveCount(0);
+  await expect(previewPill).toHaveCount(0);
+  await expect(content(b).locator(".pages-equation annotation").first()).toHaveText("x^3");
+  // ArrowLeft from immediately after an inline equation steps right back into `$x^3$`.
+  await a.keyboard.press("ArrowLeft");
+  await expect(inlineReveal).toBeVisible();
+  await expect(inlineReveal.getByLabel("LaTeX equation")).toHaveValue("x^3");
+  await inlineReveal.getByLabel("LaTeX equation").press("ArrowRight");
+  await expect(inlineReveal).toHaveCount(0);
+  // Display equation opens as a realtime Wordgard textblock with live multiline preview.
+  await a.getByRole("button", { name: "Edit equation: \\frac{a}{b}", exact: true }).click();
+  const displayPreview = content(a).locator(".pages-equation-live-preview");
+  const displaySource = content(a).locator("pre.pages-equation-source");
+  await expect(displayPreview).toBeVisible();
+  await expect(displaySource).toBeVisible();
+  await a.keyboard.press("End");
+  await a.keyboard.type(" \\\\");
+  await a.keyboard.press("Enter");
+  await a.keyboard.type("d = 32");
+  await expect(displayPreview.locator("mtr")).toHaveCount(2);
+  // Real-time CRDT sync reaches peer B immediately while peer A is still editing.
+  await expect(content(b).locator(".pages-equation-display mtr")).toHaveCount(2);
+  // Clicking Done collapses back to the quiet rendered equation.
+  await content(a)
+    .locator(".pages-equation-live-bar")
+    .getByRole("button", { name: "Done", exact: true })
+    .click();
+  await expect(displayPreview).toHaveCount(0);
+  await expect(content(a).locator(".pages-equation-display mtr")).toHaveCount(2);
+  // Typing $$$ opens a fresh realtime DisplayMath textblock; Mod+Enter collapses it.
+  await content(a).locator("p").first().click();
+  await a.keyboard.press("End");
+  await a.keyboard.press("Enter");
+  await a.keyboard.type("$$$");
+  await expect(content(a).locator("pre.pages-equation-source")).toBeVisible();
+  await a.keyboard.type("y = 7");
+  await a.keyboard.press("ControlOrMeta+Enter");
+  await expect(content(a).locator(".pages-equation-live-preview")).toHaveCount(0);
+  await expect(content(b).locator(".pages-equation-display annotation").first()).toHaveText(
+    "y = 7",
+  );
+  await expect(
+    content(a).locator(".wordgard-diagram-canvas foreignObject math msup").first(),
+  ).toBeVisible();
+  await expect(content(a).locator(".wordgard-diagram-canvas iframe")).toHaveCount(0);
+  checkpoint(stage);
   const proseFixture = await create(
     "The **fox** crossed the garden.\n\nSecond writer starts here.\n\nOpen [Pages implementation notes](/llms.txt).",
     "Wordgard prose fixture " + Date.now(),
@@ -1219,21 +1283,28 @@ try {
 
   stage = "empty-code clipboard paste, inactive Mermaid, and native table with strikethrough";
   let current = await call(a, "read_page", { page_id: code.page_id });
-  await call(a, "edit_page", {
+  const probe = await call(a, "edit_page", {
     page_id: code.page_id,
     revision: current.revision,
     nonce: crypto.randomUUID(),
     operations: [
       {
         op: "insert_markdown",
-        after_node_id: current.blocks[0].node_id,
-        markdown: "",
+        after_node_id: current.outline.entries[0].node_id,
+        markdown: "probe",
       },
-      {
-        op: "insert_markdown",
-        after_node_id: current.blocks[0].node_id,
-        markdown: table,
-      },
+    ],
+  });
+  const block0 = probe.result.edits[0].block;
+  const probeNode = probe.result.edits[0].nodes[0];
+  await call(a, "edit_page", {
+    page_id: code.page_id,
+    revision: probe.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      { op: "delete_node", node_id: probeNode },
+      { op: "insert_markdown", after_node_id: block0, markdown: "" },
+      { op: "insert_markdown", after_node_id: block0, markdown: table },
     ],
   });
   for (const page of [a, b]) await expect(content(page)).toHaveCount(3);

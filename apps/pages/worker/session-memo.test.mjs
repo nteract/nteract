@@ -11,7 +11,7 @@ import {
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { gatewayFixture } from "./gateway-fixture.mjs";
 import {
   forgetPrincipalSessions,
@@ -19,7 +19,7 @@ import {
   MAX_REMEMBERED,
   rememberedServerAppSession,
   SESSION_MEMO_MS,
-} from "./session-memo.mjs";
+} from "./session-memo.ts";
 
 const origin = "https://pages-session-memo.example";
 const person = "user:anaconda:person";

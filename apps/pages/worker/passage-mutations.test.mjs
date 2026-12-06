@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.mjs";
-import { textPath } from "../model/richtext.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
-import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.mjs";
-import { headsFor } from "./revisions.mjs";
+import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
+import { textPath } from "../model/richtext.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
+import { headsFor } from "./revisions.ts";
 
 class Storage {
   values = new Map();

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { assertDocumentLimits } from "../model/limits.mjs";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
-import { SyncClient } from "./client.mjs";
-import { DocStore, MemoryByteStore, OBJECT_PART_BYTES } from "./doc-store.mjs";
-import { Refusal } from "./host.mjs";
-import { framePipe } from "./wire.mjs";
+import { assertDocumentLimits } from "../model/limits.ts";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
+import { SyncClient } from "./client.ts";
+import { DocStore, MemoryByteStore, OBJECT_PART_BYTES } from "./doc-store.ts";
+import { Refusal } from "./host.ts";
+import { framePipe } from "./wire.ts";
 import { browser, host, idle, newId, raw, reconnect, until } from "./test-helpers.mjs";
 
 const hexOf = (handle) => Buffer.from(documentIdToBinary(handle.documentId)).toString("hex");

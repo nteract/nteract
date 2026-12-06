@@ -28,7 +28,7 @@ Two things follow from it. They are a reading of the need, not a decision:
 
 `list_pages` takes `query`, a case-insensitive title substring. It runs as
 `title_search LIKE` over the caller's `pages_catalog_access` rows in D1
-([catalog-index.mjs](../../apps/pages/worker/catalog-index.mjs)). D1 proposes
+([catalog-index.ts](../../apps/pages/worker/catalog-index.ts)). D1 proposes
 candidates; each Page's host confirms access before a title is returned. D1
 refuses a `LIKE` pattern over 50 bytes.
 
@@ -74,9 +74,8 @@ are deleted. What it shared with the per-user index stays:
 
 | File | What it does |
 | --- | --- |
-| [celld-fts5-probe.mjs](../../apps/pages/scripts/celld-fts5-probe.mjs) | Runs FTS5 through a D1 binding and through Durable Object SQL on celld. |
-| [search-sections.mjs](../../apps/pages/model/search-sections.mjs) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
-| [search-text.mjs](../../apps/pages/worker/search-text.mjs) | The query parser, the text cleaner, the limits, weights and snippet marks. |
+| [search-sections.ts](../../apps/pages/model/search-sections.ts) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
+| [search-text.ts](../../apps/pages/worker/search-text.ts) | The query parser, the text cleaner, the limits, weights and snippet marks. |
 
 User text never reaches `MATCH` raw: the parser turns it into quoted FTS5
 terms.
@@ -88,20 +87,14 @@ object. It is the first Durable Object SQL in Pages.
 
 | File | What it does |
 | --- | --- |
-| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | `PAGES_SEARCH_INDEX`: unset is on under the label `1`; `false`, `0`, `off` and `no` are off; any other valid label is on under that label; anything else is off. |
-| [user-search-index.mjs](../../apps/pages/worker/user-search-index.mjs) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
-| [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, what one push carries, and the plan for one sync pass. |
-| [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs) | The Page host's sync passes as a state machine: when one runs, what it stores before it sends, how it retries. |
-| [search-catalog.mjs](../../apps/pages/worker/search-catalog.mjs) | The Catalog's search routes: applying a push or removal, and `search_pages` with its access checks. |
-| [search-backfill.mjs](../../apps/pages/worker/search-backfill.mjs) | The Catalog's alarm-driven backfill as a state machine. |
-| [object-sql-schema.mjs](../../apps/pages/worker/object-sql-schema.mjs) | Versioned migrations for Durable Object SQL, the twin of `d1-schema.mjs`. |
+| [search-gate.ts](../../apps/pages/worker/search-gate.ts) | `PAGES_SEARCH_INDEX`: unset is on under the label `1`; `false`, `0`, `off` and `no` are off; any other valid label is on under that label; anything else is off. |
+| [user-search-index.ts](../../apps/pages/worker/user-search-index.ts) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
+| [search-push.ts](../../apps/pages/worker/search-push.ts) | The Page host's side, with no I/O: who receives a Page's rows, what one push carries, and the plan for one sync pass. |
+| [search-push-writer.ts](../../apps/pages/worker/search-push-writer.ts) | The Page host's sync passes as a state machine: when one runs, what it stores before it sends, how it retries. |
+| [search-catalog.ts](../../apps/pages/worker/search-catalog.ts) | The Catalog's search routes: applying a push or removal, and `search_pages` with its access checks. |
+| [search-backfill.ts](../../apps/pages/worker/search-backfill.ts) | The Catalog's alarm-driven backfill as a state machine. |
+| [object-sql-schema.ts](../../apps/pages/worker/object-sql-schema.ts) | Versioned migrations for Durable Object SQL, the twin of `d1-schema.ts`. |
 | [sqlite-object.mjs](../../apps/pages/test/sqlite-object.mjs) | A test double for `ctx.storage.sql` and `transactionSync` on `node:sqlite`. |
-| [user-search-prototype.mjs](../../apps/pages/scripts/user-search-prototype.mjs) | Runs the index alone in a Durable Object under celld with two accounts and a Project, and times it. |
-
-```bash
-node scripts/user-search-prototype.mjs
-node scripts/user-search-prototype.mjs --scale 2000
-```
 
 [REFERENCE.md](../../apps/pages/REFERENCE.md#body-text-search) states the
 behavior with search on.
@@ -402,7 +395,7 @@ for a reader of all of them. A partitioned index removes this.
 ### Pages reached through a Project are missing
 
 No code writes a `pages_catalog_access` row for a principal who reaches a Page
-only through Project membership. `accessRows` in `catalog-index.mjs` reads the
+only through Project membership. `accessRows` in `catalog-index.ts` reads the
 owner, the direct access list and observed link-audience readers. It never
 reads Project access. `list_pages` with `project_id` covers members by a
 different path, through the Project object and the owner's Catalog. A search
@@ -516,7 +509,7 @@ Made 2026-11-30.
    definitions. The tool is listed only where search is on. Its
    description is short, like the other tools'; the detail an agent needs is
    in a guide at `/llms/search.txt`
-   ([agent-search-guide.mjs](../../apps/pages/agent-search-guide.mjs)),
+   ([agent-search-guide.ts](../../apps/pages/agent-search-guide.ts)),
    which `/llms.txt` links only where search is on.
 8. **Body-text search is on by default.** A deployment that does not set
    `PAGES_SEARCH_INDEX` runs search under the label `1`. An explicit

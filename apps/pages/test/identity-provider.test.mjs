@@ -4,18 +4,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { agentGuide } from "../agent-guide.mjs";
-import { agentConnectionSetup, connectAgentResponse } from "../connect-agent.mjs";
+import { agentGuide } from "../agent-guide.ts";
+import { agentConnectionSetup, connectAgentResponse } from "../connect-agent.ts";
 import {
   claudeCodeOAuthCommand,
   keyFile,
   saveKeyCommand,
   setupPrompt,
-} from "../agent-client-setup.mjs";
-import { companyDomainValid, identityProvider } from "../identity-provider.mjs";
-import { credentialRequired } from "../worker/auth.mjs";
-import { authsuSignIn } from "../worker/authsu-config.mjs";
-import { companyViewDomains } from "../worker/domain-access.mjs";
+} from "../agent-client-setup.ts";
+import { companyDomainValid, identityProvider } from "../identity-provider.ts";
+import { credentialRequired } from "../worker/auth.ts";
+import { authsuSignIn } from "../worker/authsu-config.ts";
+import { companyViewDomains } from "../worker/domain-access.ts";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const origin = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
@@ -30,18 +30,27 @@ const staging = {
     "https://auth.stage.anaconda.com/api/auth/sessions/whoami",
 };
 
-test("the authsu resource is an absolute identifier and keeps its registered spelling", () => {
+test("the authsu resource is the Pages origin, and no other value is accepted", () => {
   const config = (resource) =>
     authsuSignIn(
       { ...origin, PAGES_AUTHSU_URL: "https://auth.example", PAGES_AUTHSU_RESOURCE: resource },
       new Request(origin.NOTEBOOK_CLOUD_PUBLIC_ORIGIN),
     );
-  for (const value of ["pages", "/pages", "https://pages.example/#section"])
-    assert.throws(() => config(value), /PAGES_AUTHSU_RESOURCE/);
-  assert.equal(
-    config("https://pages.example/workspace/").resource,
-    "https://pages.example/workspace/",
-  );
+  const pages = new URL(origin.NOTEBOOK_CLOUD_PUBLIC_ORIGIN).origin;
+  // authsu compares the identifier whole, so a path, a trailing slash, another
+  // host or a malformed value would only fail there as invalid_target.
+  for (const value of [
+    "pages",
+    "/pages",
+    `${pages}/`,
+    `${pages}/workspace`,
+    `${pages}/#section`,
+    "https://other.example",
+  ])
+    assert.throws(() => config(value), /PAGES_AUTHSU_RESOURCE/, value);
+  assert.equal(config(pages).resource, pages);
+  assert.equal(config(undefined).resource, pages);
+  assert.equal(config("  ").resource, pages);
 });
 
 test("the provider's fixed names don't depend on the deployment", () => {
@@ -138,7 +147,7 @@ test("authsu sign-in uses the Pages account label and cannot claim email invitat
 test("OAuth-only access endpoint instructions gate email invites and company domains on the provider", () => {
   const accessParagraph = (env) => {
     const guide = agentGuide(env);
-    const start = guide.indexOf("\nget_page_access returns your effective access;");
+    const start = guide.indexOf("\nget_access with page_id returns your effective access;");
     assert.notEqual(start, -1);
     const end = guide.indexOf("\n\n", start + 1);
     return guide.slice(start + 1, end === -1 ? undefined : end).replace(/\s+/g, " ");
@@ -410,7 +419,7 @@ test("a company domain value is a lower-case hostname of two or more labels", ()
   ])
     assert.equal(companyDomainValid(invalid), false, form);
   // Each provider's reviewed list passes the same check; a bad entry would
-  // have thrown when identity-provider.mjs loaded.
+  // have thrown when identity-provider.ts loaded.
   for (const env of [production, kilo])
     for (const domain of identityProvider(env).companyDomains)
       assert.equal(companyDomainValid(domain), true, domain);
@@ -434,13 +443,13 @@ function shippedFiles(root = app) {
 }
 // Each entry says why the file names the provider and what would remove it.
 const NAMES_THE_PROVIDER = new Map([
-  ["identity-provider.mjs", "the description itself"],
+  ["identity-provider.ts", "the description itself"],
   [
     "auth-fixtures.mjs",
     "the tests' fake provider endpoints; not shipped, leaves if it moves under test/",
   ],
-  ["worker/api-key-verifier.mjs", "calls the provider's verifier"],
-  ["worker/usage.mjs", "a comment on why this operator may record principals"],
+  ["worker/api-key-verifier.ts", "calls the provider's verifier"],
+  ["worker/usage.ts", "a comment on why this operator may record principals"],
   ["worker/catalog-fixture.mjs", "a test namespace"],
   ["worker/gateway-fixture.mjs", "a test namespace"],
   ["worker/projects-fixture.mjs", "a test namespace"],
@@ -450,7 +459,7 @@ const NAMES_THE_PROVIDER = new Map([
 test("shipped code names the provider only where the list above says", () => {
   const files = shippedFiles();
   // The scan sees both levels; an empty or shallow listing would pass vacuously.
-  assert.ok(files.includes("agent-guide.mjs") && files.includes("worker/auth.mjs"));
+  assert.ok(files.includes("agent-guide.ts") && files.includes("worker/auth.ts"));
   const named = files.filter((file) =>
     /anaconda/i.test(readFileSync(path.join(app, file), "utf8")),
   );

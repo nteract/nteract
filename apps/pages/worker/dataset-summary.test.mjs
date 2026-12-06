@@ -16,8 +16,8 @@ import {
   agentSummary,
   datasetSummaryKey,
   readParquetTail,
-} from "./dataset-summary.mjs";
-import { imageAssetKey } from "./image-assets.mjs";
+} from "./dataset-summary.ts";
+import { imageAssetKey } from "./image-assets.ts";
 
 const pageId = "11111111-1111-4111-8111-111111111111";
 const assetId = "a".repeat(64);
@@ -40,6 +40,7 @@ function bucket() {
       const body = range ? bytes.subarray(range.offset, range.offset + range.length) : bytes;
       return {
         size: bytes.byteLength,
+        body: new Response(body).body,
         arrayBuffer: async () => body.slice().buffer,
         text: async () => new TextDecoder().decode(body),
       };
@@ -309,4 +310,32 @@ test("after close nothing is stored, and a write in flight takes back what it wr
   closed.store.beforePut = store.beforePut;
   assert.equal((await shut.summary(assetId)).rows, 4);
   assert.equal(closed.store.objects.has(datasetSummaryKey(pageId, assetId)), false);
+});
+
+test("a trap in another reader during footer IO never poisons this asset's stored summary", async () => {
+  const { markSiftTrapped } = await import("./sift-health.ts");
+  const store = bucket();
+  store.objects.set(imageAssetKey(pageId, assetId), salesParquet());
+  let footerCalls = 0;
+  const sift = {
+    parquet_footer_length() {
+      footerCalls++;
+      throw new WebAssembly.RuntimeError("poisoned");
+    },
+    parquet_footer_summary() {
+      assert.fail("must not invoke poisoned WASM");
+    },
+  };
+  const get = store.get.bind(store);
+  store.get = async (...args) => {
+    const result = await get(...args);
+    if (args[0] === imageAssetKey(pageId, assetId)) markSiftTrapped(sift);
+    return result;
+  };
+  await assert.rejects(
+    new DatasetSummaries({ bucket: store, pageId, sift: async () => sift }).summary(assetId),
+    /trapped earlier/,
+  );
+  assert.equal(footerCalls, 0);
+  assert.equal(store.objects.has(datasetSummaryKey(pageId, assetId)), false);
 });

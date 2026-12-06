@@ -56,9 +56,9 @@ Every output host serves the same bytes.
 A view's libraries arrive in its mount payload, never in the frame document.
 
 - **`payload.libraries`**: maps bare names (such as `d3` or `@observablehq/plot`) to absolute ES module URLs on the library origin: the embedder's own origin, or the one it passes as `libraryOrigin`.
-- **Host validation (`checkLibraries` in `src/payload.mjs`)**: allows at most 64 entries. Each URL must match `<origin>/catalog/<revision>/<file>.js` on the library origin, sharing one revision across the map. URLs must use HTTPS, or HTTP only on a loopback host.
+- **Host validation (`checkLibraries` in `src/payload.ts`)**: allows at most 64 entries. Each URL must match `<origin>/catalog/<revision>/<file>.js` on the library origin, sharing one revision across the map. URLs must use HTTPS, or HTTP only on a loopback host.
 - **`payload.libraryIntegrity`**: maps up to 256 module URLs in the same catalog revision (libraries and imported chunks) to `sha256-<base64>` hashes.
-- **Import map (`src/import-map.mjs`)**: the runtime builds one import map from `payload.libraries`, then adds bound imports and `data/` files as blob URLs, attaching the integrity map as `integrity`. Chromium, Firefox, and WebKit all refuse library modules whose bytes differ. A bound name that duplicates a library fails the mount.
+- **Import map (`src/import-map.ts`)**: the runtime builds one import map from `payload.libraries`, then adds bound imports and `data/` files as blob URLs, attaching the integrity map as `integrity`. Chromium, Firefox, and WebKit all refuse library modules whose bytes differ. A bound name that duplicates a library fails the mount.
 
 Because the frame has an opaque origin, it loads library modules in CORS mode:
 
@@ -76,12 +76,12 @@ Running the parent's runtime grants that code nothing new.
 Mount handshake and transport:
 
 - After the iframe's `load` event, the host posts `{type, runtime, connect, nonce}` to that exact WindowProxy with a transferred `MessagePort`.
-- `connect` names the port protocol: `nteract-output-connect-v3` (`PROTOCOL_VERSION` in `src/lifecycle.mjs`). A mismatched version returns an error asking for a reload and does not mount.
+- `connect` names the port protocol: `nteract-output-connect-v3` (`PROTOCOL_VERSION` in `src/lifecycle.ts`). A mismatched version returns an error asking for a reload and does not mount.
 - `nonce` matches the frame URL's fragment. The runtime accepts the port only from its immediate parent. This is channel binding, not parent authentication; anyone can embed the bootstrap.
 - Subsequent messages travel over the port. Inputs are copied into dedicated `ArrayBuffer` instances before transfer, including caller subarrays.
 - The runtime never receives bearer tokens, storage handles, or a general fetch proxy. Its only parent messages report lifecycle, failure, and bounded height.
 
-Startup timeouts (`outputTransition` in `src/lifecycle.mjs`):
+Startup timeouts (`outputTransition` in `src/lifecycle.ts`):
 
 - **`booting` state**: spans from sending the boot message to the runtime's first port reply. Sending waits for both iframe `load` and resolved `runtime` text (a slow resolver counts only against the startup limit).
 - **`bootTimeoutMs` (default 10s)**: bounds `booting`. On expiry, reports `"The output frame did not start. The output host may need an update."`
@@ -120,7 +120,7 @@ Local model behavior:
 - **Pages authoring format**: Pages authors use `application/vnd.nteract.anywidget.v2+json` with `module: {source_id, revision?}`, optional `stylesheet`, and paired `buffers: [{source: {source_id, revision?}, path: [...]}]` (child models use the same shape). This is a Pages format, not an upstream MIME type. See [the Pages spec](../../apps/pages/REFERENCE.md#anywidget-outputs).
 - **Adapter boundary**: the Pages adapter validates and resolves references into the named-byte envelope above. This library has no source IDs, revision lookup, or authorization logic; AFM code sees the same model values. The authoring format version is independent of the frame path and port protocol.
 - **Payload bounds**: `preparePayload` requires exact asset references, validates module/CSS media types, and limits assets to 5 MiB each and 32 MiB total. Pages also enforces spec-size and source authorization limits.
-- **Separate deploys**: because the runtime travels with the page, only bootstrap changes require coordination. Add a new versioned frame path, keep serving the previous path for at least one release, and deploy the output host before the embedding app mounts the new path. Pages lists served paths in `apps/pages/shared/output-frame-paths.mjs`.
+- **Separate deploys**: because the runtime travels with the page, only bootstrap changes require coordination. Add a new versioned frame path, keep serving the previous path for at least one release, and deploy the output host before the embedding app mounts the new path. Pages lists served paths in `apps/pages/shared/output-frame-paths.ts`.
 - **Security boundary**: the frame CSP permits external HTTPS modules, WASM, and broad network access, so output code can disclose every byte given to it. Isolation protects the host DOM and storage; it does not keep untrusted inputs confidential or prevent browser-wide denial of service. Keep credentials off the output domain and enforce CSRF protection on authenticated host endpoints.
 - **Pages lifecycle**: the embedding product decides when a mount runs and authorizes every input. Pages renders automatically in its viewport lifecycle, remounts on code changes, delivers data changes via `setData` (remounting if unhandled), and shows a Retry button on failure.
 
@@ -151,7 +151,7 @@ Both receive a local model with `model.get/set/on/off`, a no-op `save_changes()`
 - The library calls `bytes` (and `columns` per format) one request at a time per file and delivers each at most once per file.
 
 At mount, the frame receives only `{mimeType, size, port}` per name until the view reads.
-The model value for each alias and `import f from "data/<alias>"` expose the same file object (`src/file-object.mjs`), bound to the file mounted with the view:
+The model value for each alias and `import f from "data/<alias>"` expose the same file object (`src/file-object.ts`), bound to the file mounted with the view:
 
 - `name`, `mimeType`, `size`: known at mount.
 - `arrayBuffer()`, `text()`, `json()`: read the whole file once per file object and share the result; `arrayBuffer()` returns a fresh copy each call.
@@ -166,13 +166,13 @@ Opening bound files before mount belongs to the embedder and can fail the mount 
 
 ### Byte-source protocol and whole-file caps
 
-Each file has its own port (`src/byte-source.mjs`).
+Each file has its own port (`src/byte-source.ts`).
 Requests carry `{kind: "range", offset, length}`, `{kind: "bytes"}`, or `{kind: "columns", format}` (`"parquet"` or `"csv"`), each with its own reply port.
 Any message on that reply port cancels the request.
 Replies carry `{bytes}`, `{columns}` (transferring typed arrays), or `{error}`.
 Both ends validate every request, the frame validates every reply (including `ColumnSet`s), and every kind spends one read from the read budget.
 
-Whole-file reads (`bytes` and `columns`) use per-share state (`wholeFileTransition` in `src/whole-file-total.mjs`):
+Whole-file reads (`bytes` and `columns`) use per-share state (`wholeFileTransition` in `src/whole-file-total.ts`):
 
 - Each exposed file has one share for `bytes` and one per table format (`none`, `reading`, or `delivered`).
 - A request starts only from `none`; concurrent or repeat requests fail with `{error}`, guaranteeing one in-flight read and at-most-once delivery.
@@ -182,7 +182,7 @@ Whole-file reads (`bytes` and `columns`) use per-share state (`wholeFileTransiti
 
 ### `ColumnSet` and table interface
 
-A `ColumnSet` (`src/column-set.mjs`) is `{numRows, columns: [{name, type, values, nulls?}]}` (structured-cloneable, no class instances):
+A `ColumnSet` (`src/column-set.ts`) is `{numRows, columns: [{name, type, values, nulls?}]}` (structured-cloneable, no class instances):
 
 | `type` | `values` representation |
 | --- | --- |
@@ -195,7 +195,7 @@ A `ColumnSet` (`src/column-set.mjs`) is `{numRows, columns: [{name, type, values
 - `checkColumnSet` verifies lengths, types, value kinds, and at most 256 columns with unique names of 1 to 256 characters.
 - The embedder validates a `ColumnSet` once at decode (Pages does this in `parquetColumns` and `csvColumns` before caching). The host copies it to each frame without re-checking, and each frame validates its copy.
 
-The table wrapper (`src/table.mjs`) matches Apache Arrow JS naming:
+The table wrapper (`src/table.ts`) matches Apache Arrow JS naming:
 
 - **Table**: `numRows`, `numCols`, `schema.fields`, `getChild(name)`, `getChildAt(index)`, `get(index)`, `toArray()`, `select(names)`, and row iteration.
 - **Column**: `length`, `nullCount`, `type`, `get(index)`, `toArray()`, `toJSON()`, and iteration.
@@ -210,18 +210,18 @@ Module views take a file input; anywidget buffers take a `Uint8Array`.
 The parent sends `{type: 'data', name, input}` on the mount port, where `input` is `{bytes}` (a transferred dedicated copy) for an anywidget buffer or `{mimeType, size, port}` (a new port) for a module file.
 The message carries only names, data, and ports; the frame ignores undeclared names.
 
-- **Ordering**: the host sends data only after `ready`. Earlier changes coalesce (latest per name) and flush in order at `ready`. Failed or disposed mounts drop them (`dataTransition` in `src/lifecycle.mjs`).
+- **Ordering**: the host sends data only after `ready`. Earlier changes coalesce (latest per name) and flush in order at `ready`. Failed or disposed mounts drop them (`dataTransition` in `src/lifecycle.ts`).
 - **Port replacement**: replacing a file closes its old port, dropping queued reads and aborting in-flight ones. Pending and future calls on the old file object reject as aborted. The new port shares the same read budget.
 - **Frame updates**: for a module view, the model key gets a new file object and emits `change:<alias>`. For an anywidget buffer, each model key holding a bound path gets a copy with a new `DataView` at that path and emits `change:<key>` once (other local values under that key remain).
-- **Listener gating**: the frame applies a change only if at least one affected key has a `change:<key>` listener (listen with `model.on("change:<alias>", …)` to update in place). If none listens, it skips the update and replies `{type: 'unhandled-data', name}`. If any affected key listens, all affected keys update (`dataDecision` and `receiveDataChange` in `src/data.mjs`).
-- **Host callback**: the host invokes `onUnhandledData(name)` only in `ready`, only for a declared name, and at most once per sent data message (`answerTransition` in `src/lifecycle.mjs`). Unsolicited or duplicate replies are ignored; applied changes send no ack.
+- **Listener gating**: the frame applies a change only if at least one affected key has a `change:<key>` listener (listen with `model.on("change:<alias>", …)` to update in place). If none listens, it skips the update and replies `{type: 'unhandled-data', name}`. If any affected key listens, all affected keys update (`dataDecision` and `receiveDataChange` in `src/data.ts`).
+- **Host callback**: the host invokes `onUnhandledData(name)` only in `ready`, only for a declared name, and at most once per sent data message (`answerTransition` in `src/lifecycle.ts`). Unsolicited or duplicate replies are ignored; applied changes send no ack.
 - **Remount requirement**: after `onUnhandledData`, the embedder must remount the view because the old file port is already closed. Pages remounts from its newest inputs whenever a view does not listen.
 - **Local writes**: `model.set` on a data key stays local, like any other key.
 
 ## Read budget
 
 A module view can bind up to 32 files, and each `read(offset, length)` triggers an embedder request (often an authorized range request).
-One shared read budget per mount bounds that load (`src/read-budget.mjs`):
+One shared read budget per mount bounds that load (`src/read-budget.ts`):
 
 - At most 8 reads are in flight at once across the view.
 - Each read spends 1 token. The view starts with 256 tokens and refills at 32 per second, up to 256.

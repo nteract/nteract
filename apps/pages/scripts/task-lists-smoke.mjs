@@ -1,14 +1,13 @@
 // Real local OIDC, two independent browser contexts, and disposable Page fixtures.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9895";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-task-lists-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9895");
+const output = await smokeOutput("/tmp/pages-task-lists-browser");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const report = { origin, completed: [], errors, fixtures: [] };
 let stage = "boot",
@@ -140,7 +139,7 @@ try {
   for (const page of [a, b]) {
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
     await page.goto(origin + "/api/auth/login");
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(page.locator(".account-actions")).toBeVisible();
   }
 
   stage = "Markdown import renders native checked and unchecked tasks in two peers";
@@ -480,7 +479,7 @@ try {
   const source = await readCommented();
   const { result: thread } = await call(a, "manage_page_comment", {
     page_id: commented.page_id,
-    node_id: source.blocks[0].node_id,
+    node_id: source.outline.entries[0].node_id,
     action: "add",
     selected_text: "Child label",
     body: "Discuss the child",

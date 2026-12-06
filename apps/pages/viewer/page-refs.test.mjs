@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   PAGE_REF_BACKOFF_MAX_MS,
   PAGE_REF_BACKOFF_MS,
@@ -21,7 +21,7 @@ import {
   readCard,
   readMeta,
   settledOf,
-} from "./page-refs.mjs";
+} from "./page-refs.ts";
 
 const ok = (state, effects = []) => ({ state, effects });
 const no = (state, rejected) => ({ state, effects: [], rejected });
@@ -690,7 +690,7 @@ test("sign-out and another account clear through account(), hold or no hold", as
   assert.deepEqual(l.refs.store.snapshot().access, { name: "open", strikes: 0 });
   l.refs.want(page(A), ["meta"]);
   assert.equal(l.calls.length, 2);
-  // A cooling hold, then signed out (main.jsx forgetAccountData): the cool
+  // A cooling hold, then signed out (main.tsx forgetAccountData): the cool
   // timer goes with it.
   await refuseOne(l);
   l.refs.session("user:b");

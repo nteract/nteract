@@ -9,12 +9,12 @@ import {
   headingSlug,
   headingsInSpans,
   pageHeadingAnchors,
-} from "./heading-anchors.mjs";
-import { safeUrl } from "./marks.mjs";
-import { exportMarkdown, parseMarkdown, setRichMarkdown } from "./richtext.mjs";
-import { PagesLink } from "./wordgard-doc.mjs";
+} from "./heading-anchors.ts";
+import { safeUrl } from "./marks.ts";
+import { exportMarkdown, parseMarkdown, setRichMarkdown } from "./richtext.ts";
+import { PagesLink } from "./wordgard-doc.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { linkDestination } from "../viewer/link-destination.mjs";
+import { linkDestination } from "../viewer/link-destination.ts";
 
 test("slugs are lowercase words joined by hyphens, punctuation dropped", () => {
   const cases = [

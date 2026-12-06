@@ -1,18 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { ATTRIBUTION_MAX_CHANGES, changeHistory, projectReadChanges } from "./read-changes.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { setRichMarkdown, textPath } from "./richtext.mjs";
+import { ATTRIBUTION_MAX_CHANGES, changeHistory, projectReadChanges } from "./read-changes.ts";
+import { projectReadContent } from "./read-content.ts";
+import { setRichMarkdown, textPath } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { stampFeatures } from "./schema-features.mjs";
-import { replaceMatch } from "./replace-match.mjs";
-import { applyComment as applyCommentTo } from "./comments.mjs";
+import { stampFeatures } from "./schema-features.ts";
+import { replaceMatch } from "./replace-match.ts";
+import { applyComment as applyCommentTo } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { nodeIds } from "./node-ids.mjs";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { positionForInsertion } from "./order.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeIds } from "./node-ids.ts";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { positionForInsertion } from "./order.ts";
 import { pageWithSpans, SHAPES } from "../test/address-inputs.mjs";
 
 const author = { principal: "user", displayName: "Collaborator", driver: "Browser" };
@@ -50,6 +50,57 @@ function markerCursor(doc, n) {
   throw Error(`No marker ${n}`);
 }
 const errorCode = (status, code) => (error) => error.status === status && error.code === code;
+
+test("a block key containing a slash still yields a whole-block change", () => {
+  const key = "legacy/block";
+  const empty = A.from(createPageData({ pageId: "changes-fixture" }));
+  const before = A.change(empty, (doc) => {
+    doc.blocks[key] = { position: new A.RawString("a0"), richText: "First" };
+  });
+  assert.deepEqual(read(before, A.getHeads(empty), { comments: "none" }).changes, [
+    {
+      node_id: blockAddress(before, key),
+      scope: "block",
+      change: "inserted",
+      before_node_id: null,
+      markdown: "First",
+    },
+  ]);
+  const after = A.change(A.clone(before), (doc) =>
+    A.splice(doc.blocks[key], ["richText"], 5, 0, " edit"),
+  );
+  assert.deepEqual(read(after, A.getHeads(before), { comments: "none" }).changes, [
+    {
+      node_id: blockAddress(after, key),
+      scope: "block",
+      change: "updated",
+      markdown: "First edit",
+    },
+  ]);
+});
+
+test("a past view still reports a markerless block deleted from the live document", () => {
+  const before = A.from({
+    ...createPageData({ pageId: "changes-fixture" }),
+    blocks: { one: { position: new A.RawString("a0"), richText: "First" } },
+  });
+  const after = A.change(before, (doc) => A.splice(doc.blocks.one, ["richText"], 5, 0, " edit"));
+  const live = A.change(after, (doc) => {
+    delete doc.blocks.one;
+  });
+  const view = A.view(live, A.getHeads(after));
+  assert.deepEqual(
+    projectReadChanges(view, { since_heads: A.getHeads(before), comments: "none" }).changes,
+    [
+      {
+        node_id: blockAddress(after, "one"),
+        scope: "block",
+        change: "updated",
+        markdown: "First edit",
+      },
+    ],
+  );
+});
 
 test("read and change feed agree on bounded nested image occurrences", () => {
   const before = page("Before");

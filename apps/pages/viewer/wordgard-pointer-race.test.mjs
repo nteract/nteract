@@ -35,9 +35,9 @@ dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { Wordgard } = await import("wordgard/editor");
 const { GardState } = await import("wordgard/state");
-const { decode, schema } = await import("./wordgard-model.mjs");
-const { projectChanges } = await import("./wordgard-projection.mjs");
-const { codeHighlighting } = await import("./code-highlight.mjs");
+const { decode, schema } = await import("./wordgard-model.ts");
+const { projectChanges } = await import("./wordgard-projection.ts");
+const { codeHighlighting } = await import("./code-highlight.ts");
 
 const block = (type, params) => ({
   type: "block",

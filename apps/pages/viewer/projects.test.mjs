@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readPageRoute, projectPath, writePageRoute } from "../shared/routes.mjs";
+import { readPageRoute, projectPath, writePageRoute } from "../shared/routes.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   LOCATION_REJECT,
   LOCATION_RETRIES,
@@ -15,10 +15,10 @@ import {
   pageLocation,
   projectTree,
   watchPageLocation,
-} from "./projects.mjs";
-import { runPageCreation } from "./page-create-machine.mjs";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.jsx";
-import { PagePicker } from "./PagePicker.jsx";
+} from "./projects.ts";
+import { runPageCreation } from "./page-create-machine.ts";
+import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.tsx";
+import { PagePicker } from "./PagePicker.tsx";
 
 const projectId = "prj_1a160b47-6df1-4983-81eb-489ca5a26812";
 const page = (n) => `0000000${n}-0000-4000-8000-000000000000`;
@@ -157,7 +157,7 @@ test("Project content lists its Pages from top-level roots, then a New Page row"
   assert.equal(
     renderToStaticMarkup(
       createElement(ProjectPages, { pages: [], onOpen() {}, onCreate() {} }),
-    ).match(/<li/g).length,
+    ).match(/<li\b/g).length,
     1,
     "an empty Project shows only the New Page row",
   );

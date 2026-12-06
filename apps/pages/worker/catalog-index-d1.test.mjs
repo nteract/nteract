@@ -17,7 +17,7 @@ import {
   queryCatalogIndex,
   reportPageIndex,
   withTimeout,
-} from "./catalog-index.mjs";
+} from "./catalog-index.ts";
 import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
 
 const bytes = (text) => new TextEncoder().encode(text).length;

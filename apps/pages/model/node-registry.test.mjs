@@ -16,10 +16,10 @@ import {
   nodeLabel,
   nodeType,
   validHeadingLevel,
-} from "./node-registry.mjs";
-import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode } from "./wordgard-doc.mjs";
-import { insertedAssets, insertedViews } from "./page.mjs";
-import { validateRichSpans } from "./richtext-spans.mjs";
+} from "./node-registry.ts";
+import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode } from "./wordgard-doc.ts";
+import { insertedAssets, insertedViews } from "./page.ts";
+import { validateRichSpans } from "./richtext-spans.ts";
 
 test("every stored block type has exactly one registry entry", () => {
   const declared = NODE_TYPES.map((type) => type.block).sort();
@@ -42,6 +42,31 @@ test("the Wordgard model draws every block type as a known node", () => {
   const text = { type: "text", value: "x" };
   // A minimal stored form of each type, as the editor encodes it.
   const forms = {
+    "display-math": [marker("display-math"), text],
+    "footnote-ref": [
+      marker("paragraph"),
+      {
+        type: "block",
+        value: {
+          type: S("footnote-ref"),
+          parents: [S("paragraph")],
+          attrs: { note_id: S(crypto.randomUUID()) },
+          isEmbed: true,
+        },
+      },
+    ],
+    "inline-math": [
+      marker("paragraph"),
+      {
+        type: "block",
+        value: {
+          type: S("inline-math"),
+          parents: [S("paragraph")],
+          attrs: { tex: S("x") },
+          isEmbed: true,
+        },
+      },
+    ],
     paragraph: [marker("paragraph"), text],
     heading: [marker("heading", [], { level: 2 }), text],
     "code-block": [marker("code-block", [], { params: S("py") }), text],
@@ -133,7 +158,12 @@ test("the Wordgard model draws every block type as a known node", () => {
 });
 
 test("helpers read the registry", () => {
-  assert.deepEqual([...TEXT_CONTAINERS].sort(), ["code-block", "table-cell", "table-header"]);
+  assert.deepEqual([...TEXT_CONTAINERS].sort(), [
+    "code-block",
+    "display-math",
+    "table-cell",
+    "table-header",
+  ]);
   assert.deepEqual(ALIGNMENTS, ["left", "center", "right"]);
   assert.equal(isKnownBlock("dataframe"), true);
   assert.equal(isKnownBlock("callout"), false);
@@ -161,15 +191,15 @@ test("insertedViews lists each view a batch's view nodes name, validated", () =>
   const b = "b".repeat(64);
   assert.deepEqual(
     insertedViews([
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "revenue" } } },
-      { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: b } } },
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "revenue" } } },
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "costs" } } },
+      { op: "insert_node", type: "view", attrs: { view_id: "revenue" } },
+      { op: "insert_node", type: "dataframe", attrs: { asset_id: b } },
+      { op: "insert_node", type: "view", attrs: { view_id: "revenue" } },
+      { op: "insert_node", type: "view", attrs: { view_id: "costs" } },
     ]),
     ["revenue", "costs"],
   );
   for (const attrs of [{}, { view_id: "Bad" }, { view_id: "__proto__" }, { view_id: "a", x: 1 }])
-    assert.throws(() => insertedViews([{ op: "insert_node", node: { type: "view", attrs } }]));
+    assert.throws(() => insertedViews([{ op: "insert_node", type: "view", attrs }]));
 });
 
 test("insertedAssets lists each stored asset a batch names, validated", () => {
@@ -182,7 +212,7 @@ test("insertedAssets lists each stored asset a batch names, validated", () => {
         { op: "insert_image", asset_id: a, alt: "one" },
         { op: "insert_image", asset_id: a, alt: "again" },
         { op: "replace_match", block_id: "x", match_text: "y", replacement: "z" },
-        { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: b } } },
+        { op: "insert_node", type: "dataframe", attrs: { asset_id: b } },
       ],
       pageId,
     ),
@@ -193,15 +223,12 @@ test("insertedAssets lists each stored asset a batch names, validated", () => {
   );
   assert.throws(() => insertedAssets([{ op: "insert_image", asset_id: "nope", alt: "" }], pageId));
   assert.throws(() =>
-    insertedAssets(
-      [{ op: "insert_node", node: { type: "video", attrs: { asset_id: b } } }],
-      pageId,
-    ),
+    insertedAssets([{ op: "insert_node", type: "video", attrs: { asset_id: b } }], pageId),
   );
 });
 
 test("set_node's attrs are the registry attrs marked settable", async () => {
-  const { NODE_ATTRS, REFUSED_FIELDS } = await import("./set-node.mjs");
+  const { NODE_ATTRS, REFUSED_FIELDS } = await import("./set-node.ts");
   const settable = new Set();
   for (const type of NODE_TYPES)
     for (const [name, attr] of Object.entries(type.attrs))

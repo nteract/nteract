@@ -13,4 +13,5 @@ export interface SessionDatabaseStatement {
 
 export interface SessionDatabase {
   prepare(query: string): SessionDatabaseStatement;
+  batch?(statements: SessionDatabaseStatement[]): Promise<unknown>;
 }

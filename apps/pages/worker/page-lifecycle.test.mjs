@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { pageState } from "./access.mjs";
-import { operationKey } from "./mutations.mjs";
-import { runTable } from "../shared/machine-test.mjs";
-import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.mjs";
+import { pageState } from "./access.ts";
+import { operationKey } from "./mutations.ts";
+import { runTable } from "../shared/machine-test.ts";
+import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.ts";
 import { pageId } from "./trash-fixture.mjs";
-import { SEARCH_PUSH_KEY } from "./search-push.mjs";
+import { SEARCH_PUSH_KEY } from "./search-push.ts";
 import {
   boot,
   call,
@@ -124,70 +124,18 @@ function differences(actual, expected) {
   return found;
 }
 
-/** Effects that follow a lifecycle commit, and the durable keys each one
- * writes. A process that dies after the commit skips them; the memory-only
- * phase forgets them, and an exact retry replays the receipt without running
- * them (https://github.com/nteract/nteract/issues/4553). */
-const POST_COMMIT = {
-  retireIndex: {
-    name: "indexRetirement",
-    writes: (key) => key.startsWith("index "),
-  },
-  projectTitle: {
-    name: "titleProjection",
-    writes: (key) =>
-      key.startsWith("index ") ||
-      key.startsWith("owner page/") ||
-      key.startsWith("member shared/") ||
-      key === "page host/title-projection",
-  },
-};
-
 /** Where a replayed run may differ from its uncut reference, and why:
- * - indexRetirement, titleProjection: the process died after the record
- *   committed and before that post-commit effect ran. Only the keys that
- *   effect writes may differ.
- * - index: a D1 write rejected. Index writes are best-effort; a failed report
- *   stores the repair marker, and listings verify rows with the Page.
  * - prune: a receipt landed but its prune did not. The store holds one
  *   receipt over the limit until the next receipt write prunes it, and the
  *   receipt horizon the prune raises first stays where it was.
- * - titleRecord: the stored title projection's write rejected, or its
- *   projection mark's did, which leaves the title unstored. It is
- *   best-effort: without it, the next projection observes the title anew and
- *   carries keep_time, so no listing's updated_at moves.
- * - projectionMark: a projection, or the title it sent, didn't land, so the
- *   mark stays and the next check boots to send it again. Only a mark the
- *   reference cleared may remain; a missing mark is never allowed.
  * - revisionTable: a stale-revision refusal names the live revisions. Their
  *   heads come from an edit with its own actor in each run, and a restart
  *   can lose that edit, so the handle records differ; the lifecycle never
  *   reads them. */
-function allowance(key, run, row, committed, reference) {
-  const cutD1 = run.cut && run.mutations[run.cut.index]?.startsWith("d1 ");
-  if (key.startsWith("index ") && cutD1) return "index";
-  if (key === "page host/index/report-pending") return cutD1 ? "index" : undefined;
+function allowance(key) {
   if (key.startsWith("page host/lifecycle/seed-") || key === "page host/receipt-horizon")
     return "prune";
   if (key.startsWith("page host/revision/")) return "revisionTable";
-  if (key === "page host/title-projection/pending")
-    return new Map(run.final.page).get("host/title-projection/pending") === true &&
-      !new Map(reference.final.page).has("host/title-projection/pending")
-      ? "projectionMark"
-      : undefined;
-  if (
-    key === "page host/title-projection" &&
-    run.cut &&
-    ["put host/title-projection", "put host/title-projection/pending"].includes(
-      run.mutations[run.cut.index],
-    )
-  )
-    return "titleRecord";
-  if (run.mode !== "crash" || !committed) return undefined;
-  for (const [type, effect] of Object.entries(POST_COMMIT)) {
-    const owed = row.expect.effects.some((entry) => entry.type === type);
-    if (owed && !run.effects.includes(type) && effect.writes(key)) return effect.name;
-  }
   return undefined;
 }
 
@@ -208,10 +156,9 @@ function judge(run, reference, row, tally) {
   if (!absent && ["active", "trashed"].includes(run.booted.name) && !run.document)
     problems.push(`a ${run.booted.name} record without its document`);
   if (run.view !== "written") return problems;
-  const committed = isDeepStrictEqual(run.booted, reference.booted);
   const reasons = new Set();
   for (const key of differences(run.final, reference.final)) {
-    const reason = allowance(key, run, row, committed, reference);
+    const reason = allowance(key);
     if (reason) reasons.add(reason);
     else problems.push(`replay differs at ${key}`);
   }
@@ -267,30 +214,12 @@ test("every mutation the lifecycle makes can reject before or after it applies, 
   assert.deepEqual(
     { cuts, runs, ...tally },
     {
-      // The comments document's import and delete are cut points too, and so
-      // are a purge's and a tombstone's deletes of the stored content time
-      // and title projection, and a restore's write of that projection. The
-      // projection mark's write and delete around a restore's projection,
-      // and a purge's or tombstone's delete of it, are cut points too. The
-      // active/trash heads-absent row runs the full trash commit again. A
-      // rejected mark write leaves the title unstored (titleRecord), and one
-      // that landed before it rejected stays, since the projection failed
-      // (projectionMark). A stale-revision trash names the live revisions in
-      // its refusal, as an unknown-revision trash does: their put and barrier are
-      // cut points (revisionTable). A receipt write that prunes raises the
-      // receipt horizon first, so its put and barrier are cut points too. A
-      // purge's and a tombstone's delete of the Page's tag rows in D1 is a
-      // cut point as well: a cut before it leaves the rows for the retry. The
-      // delete first brings the tag table's own schema current, so that
-      // migration's statements are cut points too.
-      cuts: 280,
-      runs: 1080,
-      indexRetirement: 27,
-      titleProjection: 18,
-      titleRecord: 12,
+      // A restore commits the title and its delivery mark in the record
+      // and receipt write. Every cut converges on the same title and listings.
+      // Trash also converges when D1 or its acknowledgment fails.
+      cuts: 286,
+      runs: 1088,
       prune: 66,
-      index: 14,
-      projectionMark: 16,
       revisionTable: 9,
     },
   );
@@ -353,6 +282,51 @@ test("a tombstone whose write or sync rejected repeats its barrier on retry, so 
   }
 });
 
+test("a trashed Page retries D1 retirement on boot and remembers the acknowledged index epoch", async (t) => {
+  const s = await suite(t);
+  const h = await host(s);
+  await walk(h, 0);
+  // Leave the host with an old build's durable Trash record and no D1
+  // acknowledgment. A lifecycle cut after the combined put has exactly this shape.
+  const ackKey = "host/index/trashed-revision";
+  h.trace.start({ crash: (effect) => effect.type === "refreshAccess" });
+  const moved = await h.f.catalogCall("owner", "delete_page", {
+    page_id: pageId,
+    nonce: "trash-index",
+  });
+  h.trace.stop();
+  assert.ok(moved.status >= 500);
+  const row = () =>
+    h.db.rows(
+      "SELECT state, lifecycle_revision FROM pages_catalog_pages WHERE page_id = ?",
+      pageId,
+    )[0];
+  assert.deepEqual(row(), { state: "active", lifecycle_revision: 0 });
+
+  // A failed projection leaves the Page bootable and the retry still owed.
+  const batch = t.mock.method(h.db, "batch", () =>
+    Promise.reject(Error("D1 unavailable during retirement")),
+  );
+  await boot(h, { type: "boot" }, { check: false });
+  assert.equal(await h.f.storage.get(ackKey), undefined);
+  batch.mock.restore();
+  // The D1 projection can recover even if the document repository cannot.
+  const restarting = h.f.build(await h.f.storage.get("host/document"));
+  restarting.initializeRepo = async () => {
+    throw Error("repository unavailable");
+  };
+  await assert.rejects(restarting.bootHost(), /repository unavailable/);
+  assert.deepEqual(row(), { state: "trashed", lifecycle_revision: 1 });
+  assert.deepEqual(await h.f.storage.get(ackKey), { epoch: "lifecycle-drive", revision: 1 });
+  const writes = t.mock.method(h.db, "batch");
+  await boot(h, { type: "boot" }, { check: false });
+  assert.equal(writes.mock.callCount(), 0, "the acknowledged revision needs no D1 rewrite");
+  h.f.env.PAGES_CATALOG_INDEX = "rebuilt";
+  await boot(h, { type: "boot" }, { check: false });
+  assert.equal(writes.mock.callCount(), 1);
+  assert.deepEqual(await h.f.storage.get(ackKey), { epoch: "rebuilt", revision: 1 });
+});
+
 /** Owner Trash, a member listing while it is trashed, then a restore through
  * the owner's Catalog. `interrupt` makes the restore's process die after its
  * record and receipt are durable and before it projects its title; the Page
@@ -389,7 +363,19 @@ async function restoreDiscovery(t, { interrupt }) {
       f.storage.values.has(`host/lifecycle/${receipt.slice("host/operation/".length)}`),
       "its receipt is durable",
     );
+    assert.equal(await f.storage.get("host/title-projection/pending"), true);
+    const contentTime = new Date(Date.now() - 60_000).toISOString();
+    await f.storage.put("host/content-activity", { content_updated_at: contentTime });
     await boot(h, { type: "boot" }, { check: false });
+    await settle(h);
+    const listing = await f.catalogOf(f.member).storage.get(`shared/${pageId}`);
+    assert.equal(
+      listing.content_updated_at,
+      contentTime,
+      "recovery carries the Page's last content edit",
+    );
+    assert.equal(await listed(), true, "boot delivers the title before the owner retries");
+    assert.equal(await f.storage.get("host/title-projection/pending"), undefined);
   }
   const restored = await f.catalogCall("owner", "restore_page", restore);
   assert.equal(restored.status, 200, JSON.stringify(restored.body));
@@ -401,18 +387,82 @@ test("a member finds a restored Page", async (t) => {
   assert.equal(await restoreDiscovery(t, { interrupt: false }), true);
 });
 
-// A pending phase lives only in memory, so a restart forgets the projection a
-// committed restore still owes, and an exact retry replays the receipt.
-test(
-  "a member finds a restored Page after a restart interrupted its title projection",
-  { todo: "https://github.com/nteract/nteract/issues/4553" },
-  async (t) => {
-    assert.equal(await restoreDiscovery(t, { interrupt: true }), true);
-  },
-);
+test("a member finds a restored Page after a restart interrupted its title projection", async (t) => {
+  assert.equal(await restoreDiscovery(t, { interrupt: true }), true);
+});
+
+for (const recovery of [
+  "exact retry",
+  "fresh nonce",
+  "Catalog reconciliation",
+  "member Catalog check",
+]) {
+  test(`a failed member title delivery resumes on ${recovery}`, async (t) => {
+    const h = await host(await suite(t));
+    await walk(h, 0);
+    const { f } = h;
+    const trash = await f.catalogCall("owner", "delete_page", {
+      page_id: pageId,
+      nonce: "retry-delivery-trash",
+    });
+    assert.equal(trash.status, 200);
+    await settle(h);
+    const listed = await f.catalogCall("member", "list_pages");
+    assert.equal(
+      listed.body.pages.some((row) => row.page_id === pageId),
+      false,
+    );
+    const contentTime = new Date(Date.now() - 60_000).toISOString();
+    await f.storage.put("host/content-activity", { content_updated_at: contentTime });
+    const member = f.catalogOf(f.member).catalog;
+    const send = member.fetch.bind(member);
+    const refused = t.mock.method(member, "fetch", (request) =>
+      new URL(request.url).pathname === "/internal/projection"
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : send(request),
+    );
+    const restore = { page_id: pageId, nonce: "retry-delivery-restore" };
+    f.network.lost = 1;
+    const lost = await f.catalogCall("owner", "restore_page", restore);
+    assert.equal(lost.status, 500);
+    await settle(h);
+    assert.equal(pageState(f.page.metadata), "active");
+    assert.equal(await f.storage.get("host/title-projection/pending"), true);
+    const original = await f.storage.get("host/title-projection");
+    refused.mock.restore();
+    let retry;
+    if (recovery === "Catalog reconciliation")
+      retry = await f.page.fetch(new Request("https://pages.internal/internal/lifecycle-state"));
+    else if (recovery === "member Catalog check")
+      retry = await f.pageCall("member", "/internal/catalog");
+    else
+      retry = await f.catalogCall(
+        "owner",
+        "restore_page",
+        recovery === "fresh nonce" ? { ...restore, nonce: "retry-delivery-fresh" } : restore,
+      );
+    assert.equal(retry.status, 200);
+    if (recovery === "member Catalog check")
+      assert.equal(
+        retry.body.content_updated_at,
+        contentTime,
+        "the check agrees with the relisted row",
+      );
+    await settle(h);
+    assert.deepEqual(await f.storage.get("host/title-projection"), original);
+    assert.equal(await f.storage.get("host/title-projection/pending"), undefined);
+    const listing = await f.catalogOf(f.member).storage.get(`shared/${pageId}`);
+    assert.equal(listing.content_updated_at, contentTime);
+    const healed = await f.catalogCall("member", "list_pages");
+    assert.equal(
+      healed.body.pages.some((row) => row.page_id === pageId),
+      true,
+    );
+  });
+}
 
 // The browser counts this answer as the Page being in Trash
-// (viewer/trash.mjs inTrash), so a second Move to Trash clears its copy.
+// (viewer/trash.ts inTrash), so a second Move to Trash clears its copy.
 test("the owner moving a Page already in Trash gets the receipt the first move did", async (t) => {
   const s = await suite(t);
   const h = await host(s);

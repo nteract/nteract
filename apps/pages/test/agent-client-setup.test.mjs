@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import {
   checkAccountCommand,
@@ -10,10 +9,11 @@ import {
   kiloApiKeyConfig,
   saveKeyCommand,
   setupPrompt,
-} from "../agent-client-setup.mjs";
-import { connectAgentResponse } from "../connect-agent.mjs";
-import { identityProvider } from "../identity-provider.mjs";
-import { FAVICON_LINK } from "../shared/favicon.mjs";
+} from "../agent-client-setup.ts";
+import { connectAgentResponse } from "../connect-agent.ts";
+import { wireConnectCopyButtons } from "../viewer/connect-agent.ts";
+import { identityProvider } from "../identity-provider.ts";
+import { FAVICON_LINK } from "../shared/brand-mark.ts";
 
 test("private key recipe keeps secrets out of output and rejects empty input without overwriting", () => {
   const code = saveKeyCommand.slice("python3 -c '\n".length, -2);
@@ -258,7 +258,7 @@ test("copy actions copy only public recipes and report the matching next step", 
   Object.defineProperty(dom.window.navigator, "clipboard", {
     value: { writeText: async (text) => copied.push(text) },
   });
-  dom.window.eval(await readFile(new URL("../viewer/connect-agent.js", import.meta.url), "utf8"));
+  wireConnectCopyButtons(dom.window.document, dom.window.navigator);
   for (const button of dom.window.document.querySelectorAll("[data-copy]")) {
     assert.equal(button.hidden, false);
     button.click();
@@ -276,6 +276,25 @@ test("copy actions copy only public recipes and report the matching next step", 
   dom.window.document.querySelector("[data-copy]").click();
   await new Promise(setImmediate);
   assert.match(dom.window.document.querySelector("[role=status]").textContent, /Couldn't copy/);
+  dom.window.close();
+});
+
+test("copy works when the setup page has no status element", async () => {
+  const dom = new JSDOM(
+    '<button data-copy="endpoint" hidden>Copy</button><code id="endpoint">https://pages.example/mcp</code>',
+    { runScripts: "outside-only" },
+  );
+  const copied = [];
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    value: { writeText: async (text) => copied.push(text) },
+  });
+  wireConnectCopyButtons(dom.window.document, dom.window.navigator);
+  const button = dom.window.document.querySelector("button");
+  assert.equal(button.hidden, false);
+  button.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(copied, ["https://pages.example/mcp"]);
+  assert.equal(button.disabled, false);
   dom.window.close();
 });
 

@@ -3,18 +3,18 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { build } from "esbuild";
 import fc from "fast-check";
-import * as candidate from "./comment-content.mjs";
-import * as reader from "./comment-read.mjs";
+import * as candidate from "./comment-content.ts";
+import * as reader from "./comment-read.ts";
 import { allInputs } from "../test/address-inputs.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { captureSelectionTarget } from "./comments.mjs";
-import { projectPage } from "./page.mjs";
-import { projectReadComments } from "./read-comments.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { readTool } from "../worker/tool-reads.mjs";
+import { updateSpansConfig } from "./marks.ts";
+import { captureSelectionTarget } from "./comments.ts";
+import { projectPage } from "./page.ts";
+import { projectReadComments } from "./read-comments.ts";
+import { projectReadChanges } from "./read-changes.ts";
+import { readTool } from "../worker/tool-reads.ts";
 import { revisionTable } from "../worker/revisions-fixture.mjs";
-import { readChangesTool } from "../worker/tool-changes.mjs";
-import { nativeRead, nativeReadSpans, readFingerprint, readMarkdown } from "./native-read.mjs";
+import { readChangesTool } from "../worker/tool-changes.ts";
+import { nativeRead, nativeReadSpans, readFingerprint, readMarkdown } from "./native-read.ts";
 
 const S = (value) => new A.ImmutableString(value);
 const block = (type, parents = [], attrs = {}, isEmbed = false) => ({
@@ -403,7 +403,7 @@ test("direct reader is the exported implementation and its full import graph exc
   ])
     assert.equal(candidate[name], reader[name], `${name} is not a separate facade`);
   const result = await build({
-    entryPoints: [new URL("./comment-read.mjs", import.meta.url).pathname],
+    entryPoints: [new URL("./comment-read.ts", import.meta.url).pathname],
     bundle: true,
     write: false,
     metafile: true,

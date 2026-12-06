@@ -14,7 +14,7 @@ workspace = true
 mcp-transport = { path = "../mcp-transport" }
 base64 = { workspace = true }
 rmcp = { workspace = true, features = ["server", "transport-io"] }
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls-manual-roots-no-provider"] }
 repr-llm = { path = "../repr-llm" }
 runtimed-client = { path = "../runtimed-client" }
 runtimed-outputs = { path = "../runtimed-outputs" }

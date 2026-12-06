@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageAccess, pageGrant } from "./access.mjs";
-import { projectObject } from "./authz.mjs";
-import { DocumentPolicy, leaseExpiryError } from "./policy.mjs";
+import { pageAccess, pageGrant } from "./access.ts";
+import { projectObject } from "./authz.ts";
+import { DocumentPolicy, leaseExpiryError } from "./policy.ts";
 import {
   PROJECT_ACCESS_EMPTY,
   PROJECT_ACCESS_LEASE_MS,
   projectAccessStep,
   resolveProjectAccess,
-} from "./project-access.mjs";
+} from "./project-access.ts";
 
 const now = 1000;
 const identity = { principal: "user:member", expiresAt: 100000, canWrite: true };

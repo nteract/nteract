@@ -79,8 +79,7 @@
     "typescript": "~5.9.3",
     "vite": "catalog:",
     "vitest": "catalog:",
-    "vite-plus": "catalog:",
-    "@nteract/odometer": "workspace:*"
+    "vite-plus": "catalog:"
   },
   "dependencies": {
     "@chenglou/pretext": "^1.0.0",

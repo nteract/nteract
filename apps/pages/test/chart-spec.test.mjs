@@ -4,7 +4,7 @@
 // named Page-source datasets) and admits full interactive Vega-Lite specs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CHART_SPEC_LIMITS, checkChartSpec } from "../shared/chart-spec.mjs";
+import { CHART_SPEC_LIMITS, checkChartSpec } from "../shared/chart-spec.ts";
 
 const BAR = {
   data: { name: "sales" },
@@ -89,18 +89,29 @@ test("extracts named datasets from layers, concat, repeat, facet, and lookup tra
   });
 });
 
-test("refuses URL data, inline values, inline datasets, missing names, and binding mismatches", () => {
+test("accepts inline data.values without requiring named datasets", () => {
+  assert.deepEqual(checkChartSpec({ ...BAR, data: { values: [{ a: 1 }] } }), {
+    ok: true,
+    names: [],
+  });
+  assert.deepEqual(checkChartSpec({ ...BAR, data: { values: [{ a: 1 }] } }, { datasets: [] }), {
+    ok: true,
+    names: [],
+  });
+});
+
+test("refuses URL data, null inline values, inline datasets, missing names, and binding mismatches", () => {
   assert.equal(
     checkChartSpec({ ...BAR, data: { url: "https://example.com/a.json" } }).error,
     "A chart can't load data from a URL (at data).",
   );
   assert.equal(
-    checkChartSpec({ ...BAR, data: { values: [{ a: 1 }] } }).error,
-    "A chart reads named data, not inline values (at data).",
+    checkChartSpec({ ...BAR, data: { values: null } }).error,
+    "A chart's inline data.values must not be null (at data.values).",
   );
   assert.equal(
     checkChartSpec({ ...BAR, datasets: { sales: [{ a: 1 }] } }).error,
-    "A chart reads named data, not inline datasets (at datasets).",
+    "A chart reads named data or inline data.values, not datasets (at datasets).",
   );
   assert.equal(
     checkChartSpec({
@@ -111,7 +122,11 @@ test("refuses URL data, inline values, inline datasets, missing names, and bindi
   );
   assert.equal(
     checkChartSpec({ mark: "bar" }).error,
-    "A chart spec must name at least one dataset.",
+    "A chart spec must name a dataset or provide inline data.values.",
+  );
+  assert.equal(
+    checkChartSpec({ data: { sequence: { start: 0, stop: 1e9, step: 1 } }, mark: "line" }).error,
+    "A chart spec must name a dataset or provide inline data.values.",
   );
   assert.equal(
     checkChartSpec(BAR, { datasets: [] }).error,

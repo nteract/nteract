@@ -12,7 +12,7 @@ import {
   titleSnapshot,
   titleSplice,
   writeTitle,
-} from "./title-selection.mjs";
+} from "./title-selection.ts";
 
 const type = (doc, at, text) => A.change(doc, (d) => A.splice(d, ["title"], at, 0, text));
 const remove = (doc, at, count) => A.change(doc, (d) => A.splice(d, ["title"], at, count));
@@ -32,7 +32,7 @@ const peerType = (doc, actor, at, text) =>
 const peerRemove = (doc, actor, at, count) =>
   peerEdit(doc, actor, (d) => A.splice(d, ["title"], at, count));
 
-// What main.jsx's commitTitle does: the edit read at the input's revision
+// What main.tsx's commitTitle does: the edit read at the input's revision
 // and written to the current document. The result must read the same after
 // a save and load.
 function commit(doc, base, value, caret) {
@@ -467,14 +467,15 @@ test("two long unrelated titles skip the quadratic diff", () => {
     const shown = writer(fromText);
     // A peer prepends while the input still shows the old title.
     const doc = peerType(shown, peer, 0, "P");
-    const started = performance.now();
+    const cpuBefore = process.cpuUsage();
     const plan = titleChange(doc, snapshot(shown, 0), valueText, 3);
-    const elapsed = performance.now() - started;
+    const cpuDelta = process.cpuUsage(cpuBefore);
+    const elapsedCpuMs = (cpuDelta.user + cpuDelta.system) / 1000;
     assert.equal(plan.work, 0, "no diff table");
     const after = commit(doc, snapshot(shown, 0), valueText, 3);
     assert.equal(after.doc.title, "P" + valueText);
     assert.equal(after.caret, 4);
-    assert.ok(elapsed < 2000, `${elapsed} ms`);
+    assert.ok(elapsedCpuMs < 2000, `${elapsedCpuMs.toFixed(1)} ms CPU`);
   }
   // At the title limit, unrelated titles still get the full diff.
   const near = writer("ab".repeat(TITLE_MAX_LENGTH / 2));

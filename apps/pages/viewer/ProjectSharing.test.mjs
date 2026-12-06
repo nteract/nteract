@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 // as the Pages build does.
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./ProjectSharing.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./ProjectSharing.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -523,4 +523,99 @@ test("a Project owner sees the sign-in service's email invitation limitation", a
   assert.match(document.body.textContent, /Email invitations cannot be claimed here/);
   assert.doesNotMatch(document.body.textContent, /choose a role under Link access/);
   assert.ok(document.querySelector('input[type="email"]'));
+});
+
+test("Project sharing hides account IDs for unique named members and keeps them for duplicates and bare grants", async (t) => {
+  const jeanId = "06006509-12e6-4071-8387-e5721df0beaa";
+  const alexOne = "0a500000-0000-4000-8000-000000000001";
+  const alexTwo = "0a500000-0000-4000-8000-000000000002";
+  const bareId = "4dfe774d-a9a5-4bb0-a280-f2a64964f6c5";
+  const ownerCollisionId = "0b500000-0000-4000-8000-000000000003";
+  await ownerPanel(t, async () => ({
+    ...projectLedger(null, { proof: "missing" }),
+    members: {
+      [`user:authsu:${jeanId}`]: { role: "editor", displayName: "Jean Du Plessis" },
+      // Invalid/removed role must not trigger duplicate-name disambiguation.
+      "user:authsu:removed": { role: "none", displayName: "Jean Du Plessis" },
+      [`user:authsu:${alexOne}`]: { role: "viewer", displayName: "Alex" },
+      [`user:authsu:${alexTwo}`]: { role: "commenter", displayName: "alex" },
+      [`user:authsu:${ownerCollisionId}`]: { role: "viewer", displayName: "owner" },
+      [`user:authsu:${bareId}`]: { role: "viewer" },
+    },
+  }));
+  const rows = [...document.querySelectorAll("[data-sharing-row]")].slice(1);
+  assert.deepEqual(
+    rows.map((row) => [
+      row.querySelector("[data-sharing-person] strong").textContent,
+      row.querySelector("[data-sharing-person] span").textContent,
+    ]),
+    [
+      ["Jean Du Plessis", ""],
+      ["Alex", `Account ${alexOne}`],
+      ["alex", `Account ${alexTwo}`],
+      ["owner", `Account ${ownerCollisionId}`],
+      [`Account ${bareId}`, ""],
+    ],
+  );
+  const rowProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))];
+  await act(async () => rowProps(rows[0]).onPointerEnter());
+  assert.equal(rows[0].getAttribute("title"), "Jean Du Plessis");
+  assert.equal(
+    rows[0].querySelector("select").getAttribute("aria-label"),
+    "Role for Jean Du Plessis",
+  );
+  assert.equal(
+    rows[0].querySelector("button").getAttribute("aria-label"),
+    "Remove Jean Du Plessis",
+  );
+  assert.doesNotMatch(rows[0].innerHTML, /Account /);
+
+  assert.equal(
+    rows[1].querySelector("select").getAttribute("aria-label"),
+    `Role for Alex, Account ${alexOne}`,
+  );
+  assert.equal(
+    rows[1].querySelector("button").getAttribute("aria-label"),
+    `Remove Alex, Account ${alexOne}`,
+  );
+  assert.equal(
+    rows[2].querySelector("button").getAttribute("aria-label"),
+    `Remove alex, Account ${alexTwo}`,
+  );
+  assert.equal(
+    rows[3].querySelector("button").getAttribute("aria-label"),
+    `Remove owner, Account ${ownerCollisionId}`,
+  );
+  assert.equal(
+    rows[4].querySelector("button").getAttribute("aria-label"),
+    `Remove Account ${bareId}`,
+  );
+});
+
+test("Project sharing rows render profile pictures and fall back to the person icon on error or when absent", async (t) => {
+  const ownerUrl = "https://avatars.example/owner.png";
+  const memberUrl = "https://avatars.example/jesse.png";
+  await ownerPanel(t, async () => ({
+    revision: 2,
+    owner: { principal: "user:kilo:owner", imageUrl: ownerUrl },
+    members: {
+      "user:kilo:jesse": { role: "editor", displayName: "Jesse Doe", imageUrl: memberUrl },
+      "user:kilo:nophoto": { role: "viewer", displayName: "No Photo" },
+    },
+    invites: [],
+  }));
+  const rows = [...document.querySelectorAll("[data-sharing-row]")];
+  assert.equal(rows.length, 3);
+  const ownerImg = rows[0].querySelector("img[data-sharing-avatar]");
+  const memberImg = rows[1].querySelector("img[data-sharing-avatar]");
+  assert.equal(ownerImg?.getAttribute("src"), ownerUrl);
+  assert.equal(ownerImg?.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(memberImg?.getAttribute("src"), memberUrl);
+  assert.equal(rows[2].querySelector("img[data-sharing-avatar]"), null);
+  assert.ok(rows[2].querySelector("svg"), "absent imageUrl renders the fallback icon");
+
+  const reactProps = Object.entries(memberImg).find(([key]) => key.startsWith("__reactProps$"))[1];
+  await act(async () => reactProps.onError());
+  assert.equal(rows[1].querySelector("img[data-sharing-avatar]"), null);
+  assert.ok(rows[1].querySelector("svg"), "errored avatar falls back to the person icon");
 });

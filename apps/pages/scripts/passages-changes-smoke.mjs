@@ -1,29 +1,19 @@
 // Local OIDC, real browser typing, and real MCP. No live origins or API keys.
 // Run against the built local Pages fixture; this script never starts a server.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9896";
-const url = new URL(origin);
-assert.equal(url.origin, origin);
-assert.equal(url.hostname, "localhost");
-assert.equal(url.protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-passages-changes-browser";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");
+const output = await smokeOutput("/tmp/pages-passages-changes-browser");
 const started = Date.now();
 const budget = { requests: 0, mainLimit: 60, totalLimit: 70, mainMs: 210000, totalMs: 240000 };
 const report = { origin, completed: [], errors: [], screenshots: [] };
 const secrets = new Set();
 const driver = "Passage changes QA agent";
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 let page,
   pageId,
   cleaning = false,
@@ -211,7 +201,7 @@ try {
   page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(redact(error.message).slice(0, 1000)));
   await page.goto(origin + "/api/auth/login", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   checkBudget(true);
@@ -238,7 +228,6 @@ try {
   const baseline = await read();
   assert.equal(baseline.blocks.length, 1);
   assert.equal(baseline.outline.entries.length, 5);
-  const blockId = baseline.blocks[0].node_id;
   nodeIds = baseline.outline.entries.map((entry) => entry.node_id);
   assert.ok(nodeIds.every((id) => typeof id === "string"));
   complete(stage);
@@ -352,7 +341,7 @@ try {
     "manage_page_comment",
     commentArgs(afterRetry, {
       action: "add",
-      node_id: blockId,
+      node_id: afterRetry.outline.entries.at(-2).node_id,
       selected_text: "selected orange",
       body: originalComment,
     }),

@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { deflateRawSync } from "node:zlib";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { SyncClient } from "../sync/client.mjs";
-import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
-import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
-import { WRITER_PREFIX } from "./host-writers.mjs";
-import { Page } from "./index.mjs";
-import { documentMutation, fingerprint, operationKey } from "./mutations.mjs";
-import { readRevision } from "./operation-journal.mjs";
-import { HOST_SENDER_ID, treeOf } from "./plain-sync.mjs";
+import { blockAddress } from "../model/addresses.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { SyncClient } from "../sync/client.ts";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
+import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
+import { proposeAccessUpdate } from "./access.ts";
+import { WRITER_PREFIX } from "./host-writers.ts";
+import { Page } from "./index.ts";
+import { documentMutation, fingerprint, operationKey } from "./mutations.ts";
+import { readRevision } from "./operation-journal.ts";
+import { HOST_SENDER_ID, treeOf } from "./plain-sync.ts";
 
 // Who wrote each change read_page_changes reports, on a Page host with real
 // plain sync: agent edits through their writer records, browser edits

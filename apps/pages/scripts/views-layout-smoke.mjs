@@ -13,7 +13,7 @@ import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { createStepLogger, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.mjs";
+import { createStepLogger, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 
@@ -47,7 +47,7 @@ async function signIn(context, email) {
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", email);
   await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 30000,
   });
   return page;
@@ -209,9 +209,7 @@ try {
         view_revision: null,
       },
     ]);
-    await editOk(pageId, [
-      { op: "insert_node", node: { type: "view", attrs: { view_id: viewId } } },
-    ]);
+    await editOk(pageId, [{ op: "insert_node", type: "view", attrs: { view_id: viewId } }]);
   }
   const paragraphs = Array.from(
     { length: 12 },
@@ -255,7 +253,7 @@ try {
   const firstEmbed = embeds(reader).first();
   await firstEmbed.hover();
   await firstEmbed.locator(".wordgard-diagram-maximize").click();
-  const dialog = reader.locator("dialog.diagram-viewer");
+  const dialog = firstEmbed.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await reader.waitForTimeout(500);
   assert.deepEqual(await storedHeights(reader), before, "a maximized chart records nothing");

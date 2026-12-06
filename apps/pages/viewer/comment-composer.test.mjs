@@ -4,9 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import { fuzzParameters } from "../test/fuzz-parameters.mjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { commentComposerMachine } from "./comment-composer-machine.mjs";
-import { CommentComposer, draftText, hasDraftText } from "./comment-composer.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
+import { commentComposerMachine } from "./comment-composer-machine.ts";
+import { CommentComposer, draftText, hasDraftText } from "./comment-composer.ts";
 
 const TABLE = new URL("../test/fixtures/machines/comment-composer.json", import.meta.url);
 

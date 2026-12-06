@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageAccess, pageGrant, proposeAccessUpdate } from "./access.mjs";
+import { pageAccess, pageGrant, proposeAccessUpdate } from "./access.ts";
 
 const owner = { principal: "user:owner", canWrite: true, expiresAt: 10000 };
 const editor = { ...owner, principal: "user:editor" };

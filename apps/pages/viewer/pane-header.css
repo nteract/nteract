@@ -5,7 +5,7 @@
   gap: 2px;
   min-height: 50px;
   padding: 0 8px 0 15px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   flex: none;
 }
 .pane-header h2,

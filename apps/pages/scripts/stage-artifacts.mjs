@@ -1,3 +1,5 @@
+// @ts-check
+import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -22,35 +24,51 @@ export const releaseArtifacts = Object.freeze([
   "build-receipt.json",
   "public/index.html",
   "public/connect.js",
+  ...EMPTY_STATE_ART.map((state) => "public" + emptyArtPath(state)),
   "public/_headers",
 ]);
 
 const SHA256 = /^[0-9a-f]{64}$/;
+/** @param {string | Uint8Array} bytes */
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-function receiptOf(dist) {
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>} */
+export const isRecord = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** @param {string} dist */
+export function readBuildReceipt(dist) {
   try {
-    return JSON.parse(readFileSync(path.join(dist, "build-receipt.json"), "utf8"));
+    /** @type {unknown} */
+    const value = JSON.parse(readFileSync(path.join(dist, "build-receipt.json"), "utf8"));
+    if (isRecord(value)) return value;
   } catch {
-    throw new Error("Stage a complete build: build-receipt.json is unreadable");
+    // Missing or malformed receipts cannot certify a build.
   }
+  throw new Error("Stage a complete build: build-receipt.json is unreadable");
 }
+/** @param {unknown} value
+ * @param {(file: string, digest: string) => boolean} valid
+ * @returns {value is Record<string, string>} */
 const certifiedMap = (value, valid) =>
-  value &&
-  typeof value === "object" &&
-  !Array.isArray(value) &&
+  isRecord(value) &&
   Object.keys(value).length > 0 &&
   Object.entries(value).every(
     ([file, digest]) => typeof digest === "string" && SHA256.test(digest) && valid(file, digest),
   );
+/** @param {string[]} present
+ * @param {Record<string, string>} certified */
 const sameFiles = (present, certified) =>
   JSON.stringify(present.sort()) === JSON.stringify(Object.keys(certified).sort());
 
 /** The viewer chunks this build's receipt certifies: chunk path → sha256 of
  * its bytes at build time. public/chunks must hold exactly those chunks: a
- * missing one would break the editor, and an extra one was not certified. */
+ * missing one would break the editor, and an extra one was not certified.
+ * @param {string} dist
+ */
 export function viewerChunksFor(dist) {
-  const chunks = receiptOf(dist).viewer_chunks;
+  const chunks = readBuildReceipt(dist).viewer_chunks;
   if (!certifiedMap(chunks, (file) => VIEWER_CHUNK.test(file)))
     throw new Error("The build receipt must list the viewer chunks with their sha256");
   const directory = path.join(dist, "public/chunks");
@@ -67,14 +85,16 @@ export function viewerChunksFor(dist) {
 /** The hashed shell assets this build's receipt certifies: path → sha256 of
  * its bytes at build time. The receipt names each of VIEWER_ASSETS once, and
  * each name's hash must come from its digest, so a name can't be paired with
- * other bytes. public/ must hold no other file of that shape. */
+ * other bytes. public/ must hold no other file of that shape.
+ * @param {string} dist
+ */
 export function viewerAssetsFor(dist) {
-  const assets = receiptOf(dist).viewer_assets;
+  const assets = readBuildReceipt(dist).viewer_assets;
   if (
     !certifiedMap(assets, (file, digest) => viewerAsset(file)?.hash === digestHash(digest)) ||
     JSON.stringify(
       Object.keys(assets)
-        .map((file) => viewerAsset(file).name)
+        .map((file) => viewerAsset(file)?.name)
         .sort(),
     ) !== JSON.stringify([...VIEWER_ASSETS].sort())
   )
@@ -90,7 +110,11 @@ export function viewerAssetsFor(dist) {
 /** Every file a release carries except build-receipt.json: the allowlisted
  * artifacts plus the viewer's hashed chunks and shell assets and the library
  * catalog's files (dist paths). The receipt's `files` certifies exactly this
- * set. */
+ * set.
+ * @param {string[]} viewerChunks
+ * @param {string[]} viewerAssets
+ * @param {string[]} [libraryFiles]
+ */
 export function releaseFilesOf(viewerChunks, viewerAssets, libraryFiles = []) {
   return [
     ...releaseArtifacts.filter((file) => file !== "build-receipt.json"),
@@ -101,18 +125,19 @@ export function releaseFilesOf(viewerChunks, viewerAssets, libraryFiles = []) {
 }
 
 const LIBRARY_ROOT = "public/catalog";
-const LIBRARY_FILE = /^public\/catalog\/([a-f0-9]{64})\/([\w-]+\.(?:js|css|wasm|json))$/;
+const LIBRARY_FILE = /^public\/catalog\/([a-f0-9]{64})\/([\w-]+\.(?:js|css|wasm|json|woff2?|ttf))$/;
 
 /** The view library catalog this build's receipt certifies: catalog path →
  * sha256 of its bytes at build time (scripts/library-catalog.mjs). Every file
  * sits under public/catalog/<revision>/ for the receipt's one revision, its
  * manifest.json's sha256 is that revision, and the manifest names exactly the
  * other files with the same digests. public/catalog must hold exactly those
- * files. */
+ * files.
+ * @param {string} dist
+ */
 export function libraryCatalogFor(dist) {
-  const catalog = receiptOf(dist).library_catalog;
-  const revision = catalog?.revision;
-  const files = catalog?.files;
+  const catalog = readBuildReceipt(dist).library_catalog;
+  const { revision, files } = isRecord(catalog) ? catalog : {};
   const manifest = `${LIBRARY_ROOT}/${revision}/manifest.json`;
   if (
     typeof revision !== "string" ||
@@ -134,17 +159,20 @@ export function libraryCatalogFor(dist) {
   const present = readdirSync(directory).map((name) => `${LIBRARY_ROOT}/${revision}/${name}`);
   if (!sameFiles(present, files))
     throw new Error("public/catalog differs from the library catalog in the build receipt");
+  /** @type {unknown} */
   let named;
   try {
-    named = JSON.parse(readFileSync(path.join(dist, manifest), "utf8")).files;
+    /** @type {unknown} */
+    const data = JSON.parse(readFileSync(path.join(dist, manifest), "utf8"));
+    named = isRecord(data) ? data.files : undefined;
   } catch {
     throw new Error("The library catalog's manifest is unreadable");
   }
   const listed = Object.entries(files).filter(([file]) => file !== manifest);
   if (
-    !named ||
+    !isRecord(named) ||
     Object.keys(named).length !== listed.length ||
-    listed.some(([file, digest]) => named[file.split("/").at(-1)] !== digest)
+    listed.some(([file, digest]) => named[path.posix.basename(file)] !== digest)
   )
     throw new Error("The library catalog's manifest differs from the build receipt");
   return files;
@@ -154,14 +182,16 @@ export function libraryCatalogFor(dist) {
  * at build time. The set must be exactly releaseFilesOf the receipt's viewer
  * chunks and assets and library files, and a viewer or library file's digest
  * must agree with its own entry, so the receipt can't certify a file the
- * release doesn't carry or leave one it does carry unchecked. */
+ * release doesn't carry or leave one it does carry unchecked.
+ * @param {string} dist
+ */
 export function releaseFilesFor(
   dist,
   chunks = viewerChunksFor(dist),
   assets = viewerAssetsFor(dist),
   libraries = libraryCatalogFor(dist),
 ) {
-  const files = receiptOf(dist).files;
+  const files = readBuildReceipt(dist).files;
   const expected = releaseFilesOf(Object.keys(chunks), Object.keys(assets), Object.keys(libraries));
   if (!certifiedMap(files, () => true))
     throw new Error("The build receipt must list the release files with their sha256");
@@ -181,9 +211,11 @@ const FRAME_PATH = /^(?:\/[a-z0-9][a-z0-9-]*)+\/$/;
 
 /** The output Worker this build's receipt certifies, as its bytes, and the
  * frame paths it serves. The receipt must certify exactly OUTPUT_WORKER, and
- * the file must still hold the certified bytes. */
+ * the file must still hold the certified bytes.
+ * @param {string} dist
+ */
 export function outputWorkerFor(dist) {
-  const receipt = receiptOf(dist);
+  const receipt = readBuildReceipt(dist);
   const files = receipt.output_files;
   if (!certifiedMap(files, (file) => file === OUTPUT_WORKER) || Object.keys(files).length !== 1)
     throw new Error(`The build receipt must certify ${OUTPUT_WORKER} in output_files`);
@@ -196,6 +228,7 @@ export function outputWorkerFor(dist) {
   )
     throw new Error("The build receipt must list the output Worker's frame paths");
   const file = path.join(dist, OUTPUT_WORKER);
+  /** @param {string} name */
   const statOf = (name) => (existsSync(name) ? lstatSync(name) : undefined);
   if (!statOf(path.join(dist, "output"))?.isDirectory() || !statOf(file)?.isFile())
     throw new Error("Artifact must be a regular file: " + OUTPUT_WORKER);
@@ -205,6 +238,8 @@ export function outputWorkerFor(dist) {
   return { bytes, framePaths: [...paths] };
 }
 
+/** @param {string} dist
+ * @param {string} destination */
 export function stageArtifacts(dist, destination) {
   if (existsSync(destination)) throw new Error("Release destination must be new");
   if (!lstatSync(dist).isDirectory() || !lstatSync(path.join(dist, "public")).isDirectory())
@@ -219,6 +254,7 @@ export function stageArtifacts(dist, destination) {
   const files = releaseFilesFor(dist, chunks, assets, libraries);
   // Read each file once, check those bytes against the receipt, and stage the
   // same bytes, so a file changed after the build is refused, not shipped.
+  /** @param {string} file */
   const kind = (file) =>
     file in chunks
       ? "Viewer chunk"
@@ -227,6 +263,7 @@ export function stageArtifacts(dist, destination) {
         : file in libraries
           ? "Library file"
           : "Release file";
+  /** @type {[string, Buffer][]} */
   const staged = Object.entries(files).map(([file, digest]) => {
     if (!lstatSync(path.join(dist, file)).isFile())
       throw new Error("Artifact must be a regular file: " + file);

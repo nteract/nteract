@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { SyncClient } from "./client.mjs";
-import { DocStore, MemoryByteStore, concat } from "./doc-store.mjs";
-import { SyncHost, Refusal } from "./host.mjs";
-import { encodeFrame, decodeFrame } from "./wire.mjs";
+import { SyncClient } from "./client.ts";
+import { DocStore, MemoryByteStore, concat } from "./doc-store.ts";
+import { SyncHost, Refusal } from "./host.ts";
+import { encodeFrame, decodeFrame } from "./wire.ts";
 
 for (const reject of [false, true])
   test(`queued-orphan recovery respects actual peer reset: reject=${reject}`, async (t) => {

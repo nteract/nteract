@@ -11,17 +11,17 @@ import {
   serverSessionId,
 } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
-import worker, { Page } from "../worker/index.mjs";
-import { DocumentPolicy } from "../worker/policy.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
+import worker, { Page } from "../worker/index.ts";
+import { DocumentPolicy } from "../worker/policy.ts";
 import {
   inspectImage,
   inspectParquet,
   imageAssetKey,
   requireStoredImageAsset,
-} from "../worker/image-assets.mjs";
-import { IMAGE_MAX_BYTES } from "../shared/image-assets.mjs";
-import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+} from "../worker/image-assets.ts";
+import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { plainStub } from "../worker/plain-stub.mjs";
 
 // Actual 3x2 raster images encoded by Pillow, not hand-built header-only fixtures.
@@ -629,7 +629,8 @@ test("a Parquet upload is stored once, Page-scoped, and served as a download", a
         size: parquetBytes().length,
         insert: {
           op: "insert_node",
-          node: { type: "dataframe", attrs: { asset_id: dataset.asset_id } },
+          type: "dataframe",
+          attrs: { asset_id: dataset.asset_id },
         },
       },
     );
@@ -753,7 +754,8 @@ test("a dataset copies to another Page under the same id, once", async (t) => {
     size: parquetBytes().length,
     insert: {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: dataset.asset_id } },
+      type: "dataframe",
+      attrs: { asset_id: dataset.asset_id },
     },
   });
   const stored = f.env.PAGES_ASSETS.objects.get(imageAssetKey(pageId, dataset.asset_id));
@@ -965,8 +967,7 @@ test("a copy meets the destination's limits as an upload does", async (t) => {
   assert.equal((await copyRequest(f, dataset.asset_id)).status, 403);
 });
 
-// Every target reaches this refusal: the live tunnels hand these paths to the
-// Worker (scripts/deployment/routes.mjs refuses only refusedPaths).
+// A malformed asset path reaches the Worker, which answers with this refusal.
 test("an asset path that names no asset is refused as JSON with a code, for every method", async (t) => {
   const f = await fixture(t);
   const message = "An asset id is the 64 lowercase hex characters an upload returned as asset_id";

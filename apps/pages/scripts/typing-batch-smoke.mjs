@@ -10,19 +10,16 @@
 // skips the batching assertions so the same run can measure a build without
 // batching. PAGES_TYPING_CPU_THROTTLE=<rate> slows both browsers' CPUs through
 // CDP, to reproduce a slow runner where saves trail the keys.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, expect } from "@playwright/test";
-import { OUTBOUND_DEBOUNCE_MS, OUTBOUND_MAX_WAIT_MS } from "../viewer/outbound-sync-machine.mjs";
-import { decodeFrame } from "../sync/wire.mjs";
+import { expect } from "@playwright/test";
+import { OUTBOUND_DEBOUNCE_MS, OUTBOUND_MAX_WAIT_MS } from "../viewer/outbound-sync-machine.ts";
+import { decodeFrame } from "../sync/wire.ts";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9896";
-const url = new URL(origin);
-assert.equal(url.origin, origin);
-assert.equal(url.hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-typing-batch";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");
+const output = await smokeOutput("/tmp/pages-typing-batch");
 const measureOnly = process.env.PAGES_TYPING_MEASURE_ONLY === "1";
 const cpuThrottle = Number(process.env.PAGES_TYPING_CPU_THROTTLE || 1);
 assert.ok(cpuThrottle >= 1, "PAGES_TYPING_CPU_THROTTLE must be 1 or more");
@@ -31,16 +28,10 @@ const BASE = "Typing fixture.";
 const epoch = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { origin, measureOnly, cpuThrottle, phases: [], errors: [] };
 const frames = [];
-// Frames are CBOR (sync/wire.mjs): a browser's sync frame carrying a message
+// Frames are CBOR (sync/wire.ts): a browser's sync frame carrying a message
 // opens or continues a round and carries its changes, so it counts as a
 // round; "eph" is presence. An unrecognized frame fails the run, so a framing
 // change can't skew the counts.
@@ -87,7 +78,7 @@ async function signIn(label) {
   await page.goto(origin + "/api/auth/login", {
     waitUntil: "domcontentloaded",
   });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   const cdp = await context.newCDPSession(page);

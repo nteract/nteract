@@ -8,18 +8,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { MEMBER_FORMATS, readableFormats } from "../model/document-types.mjs";
-import { documentFeatures } from "../model/schema-features.mjs";
-import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { commentsDocUuid, commentsDocumentId } from "./comments-store.mjs";
-import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.mjs";
+import { MEMBER_FORMATS, readableFormats } from "../model/document-types.ts";
+import { documentFeatures } from "../model/schema-features.ts";
+import { checkChartSpec } from "../shared/chart-spec.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { commentsDocUuid, commentsDocumentId } from "./comments-store.ts";
+import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
 import { until } from "../sync/test-helpers.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
-import { Page } from "./index.mjs";
-import { treeOf } from "./plain-sync.mjs";
+import { Page } from "./index.ts";
+import { treeOf } from "./plain-sync.ts";
 
 const PARQUET = "application/vnd.apache.parquet";
 const VEGA_LITE = "application/vnd.vegalite.v6+json";
@@ -459,7 +459,8 @@ test("set_view, then insert_node after a paragraph's id, puts the view inside it
   const placed = await h.edit(h.host, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "daily" } },
+      type: "view",
+      attrs: { view_id: "daily" },
       after_node_id: before,
     },
   ]);
@@ -468,7 +469,8 @@ test("set_view, then insert_node after a paragraph's id, puts the view inside it
   assert.deepEqual(Object.keys(edit).sort(), ["attrs", "block", "nodes", "op", "type"]);
   const read = await h.tool(h.host, "read_page", { comments: "none" });
   assert.equal(read.body.blocks.length, 1);
-  assert.equal(edit.block, read.body.blocks[0].node_id);
+  assert.equal(read.body.blocks[0].node_id, undefined);
+  assert.match(edit.block, /^[0-9]+@[0-9a-f]+$/);
   assert.equal(
     read.body.blocks[0].markdown,
     String.raw`Before the chart.
@@ -489,7 +491,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   const h = await viewsHost(t);
   const before = await h.tool(h.host, "read_page", { include_content: false });
   const unknown = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "daily" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "daily" } },
   ]);
   assert.equal(unknown.status, 400, JSON.stringify(unknown.body));
   assert.equal(unknown.body.code, "unknown_view");
@@ -501,7 +503,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   const after = await h.tool(h.host, "read_page", { include_content: false });
   assert.equal(after.body.revision, before.body.revision, "the Page is unchanged");
   const malformed = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "Not An Id" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "Not An Id" } },
   ]);
   assert.equal(malformed.status, 400, JSON.stringify(malformed.body));
   assert.equal(malformed.body.code, "invalid_edit_selector");
@@ -509,7 +511,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
 
   assert.equal((await h.setView(h.host)).status, 200);
   const other = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "weekly" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "weekly" } },
   ]);
   assert.equal(other.body.code, "unknown_view");
   assert.equal(
@@ -518,7 +520,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   );
   assert.deepEqual(other.body.view_ids, ["daily"]);
   const inserted = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "daily" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "daily" } },
   ]);
   assert.equal(inserted.status, 200, JSON.stringify(inserted.body));
   const edit = inserted.body.result.edits[0];
@@ -529,8 +531,8 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   const line = String.raw`\[View: daily\]`;
   // The view goes after the text of the Page's one block.
   assert.deepEqual(
-    read.body.blocks.map((block) => [block.node_id, block.markdown]),
-    [[edit.block, `Some text\n\n${line}`]],
+    read.body.blocks.map((block) => block.markdown),
+    [`Some text\n\n${line}`],
   );
   const entry = read.body.outline.entries.find((item) => item.type === "view");
   assert.deepEqual(entry.attrs, { view_id: "daily" });

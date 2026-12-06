@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { generateNKeysBetween } from "fractional-indexing";
-import { INVALID_BLOCK, blockChangeRefusal } from "./block-shape.mjs";
+import { INVALID_BLOCK, blockChangeRefusal } from "./block-shape.ts";
 
 const actor = (n) => n.toString(16).padStart(32, "0");
 const id = (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
@@ -361,5 +361,28 @@ test("the check's cost per keystroke follows the change, not the number of block
   assert.ok(
     large < small * 4 + 20,
     `3 blocks: ${small.toFixed(1)} µs, 300: ${large.toFixed(1)} µs`,
+  );
+});
+
+test("admission checks keyed note bodies on existing Pages", () => {
+  const base = page(1),
+    key = "footnote:" + crypto.randomUUID();
+  assert.equal(
+    judge(base, (d) => {
+      d[key] = { richText: "Note." };
+    }),
+    null,
+  );
+  assert.equal(
+    judge(base, (d) => {
+      d[key] = { richText: new A.RawString("Note.") };
+    }).code,
+    INVALID_BLOCK,
+  );
+  assert.equal(
+    judge(base, (d) => {
+      d["footnote:invalid"] = { richText: "Note." };
+    }).code,
+    INVALID_BLOCK,
   );
 });

@@ -4,15 +4,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { listedTools } from "../mcp.mjs";
+import { listedTools } from "../mcp.ts";
+import { PAGES_BUILD } from "../shared/build-identity.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import {
   MODERN_MCP_CLIENT_UUID,
   USAGE_EVENT,
   mcpSessionClient,
   modernMcpClientId,
-} from "./usage.mjs";
+} from "./usage.ts";
 
 const MODERN = "2026-07-28";
 const origin = "https://pages.example";
@@ -280,7 +281,7 @@ test("the official SDK client speaks 2026-07-28 to the Worker without a handshak
   try {
     assert.equal(client.getProtocolEra(), "modern");
     assert.equal(client.getNegotiatedProtocolVersion(), MODERN);
-    assert.deepEqual(client.getServerVersion(), { name: "Pages", version: "0.1.0" });
+    assert.deepEqual(client.getServerVersion(), { name: "Pages", version: PAGES_BUILD });
     const listed = await client.listTools();
     assert.deepEqual(
       listed.tools.map((tool) => tool.name),
@@ -309,6 +310,7 @@ test("the official SDK client in legacy mode still initializes", async (t) => {
   try {
     assert.equal(client.getProtocolEra(), "legacy");
     assert.equal(client.getNegotiatedProtocolVersion(), "2025-11-25");
+    assert.deepEqual(client.getServerVersion(), { name: "Pages", version: PAGES_BUILD });
     assert.match(transport.sessionId, /^[0-9a-f-]{36}\.[A-Za-z0-9_-]+$/);
     const listed = await client.listTools();
     assert.equal(listed.tools.length, listedTools(env).length);

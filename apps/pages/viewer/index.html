@@ -4,16 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>nteract Pages</title>
-    <!-- scripts/build.mjs sets the title and brand to PRODUCT_NAME (shared/product.mjs). -->
-    <!-- scripts/build.mjs inlines the app icon (shared/favicon.mjs) here. -->
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+    <!-- scripts/build.mjs sets the title to PRODUCT_NAME (shared/product.ts) and the brand to the Pages mark and PRODUCT_NAME. -->
+    <!-- scripts/build.mjs inlines the Pages mark (shared/brand-mark.ts) here. -->
+    <link rel="icon" href="/favicon.png" />
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/app.css" />
     <!-- scripts/build.mjs adds a modulepreload after app.css for each chunk
          app.js imports, and replaces each source name on this page (theme.js,
          app.css, app.js) with its content-hashed file. This one shell serves
          every route, so it names no WASM: theme.js preloads Automerge's where
-         the editor starts at boot (viewer/wasm-preload.mjs). -->
+         the editor starts at boot (viewer/wasm-preload.ts). -->
     <link rel="describedby" type="text/plain" href="/llms.txt" />
   </head>
   <body>
@@ -23,7 +23,8 @@
           <div class="header-navigation"><a href="/" class="brand">nteract Pages</a></div>
         </header>
         <main class="welcome">
-          <p role="status">Connecting…</p>
+          <p role="status">Loading Pages…</p>
+          <p>Taking a while? <a href="" data-startup-reload>Reload this page</a>.</p>
           <noscript>
             <p>Realtime documents for people and agents. Enable JavaScript to use the editor.</p>
             <!-- One build serves every deployment, and deployments differ in how

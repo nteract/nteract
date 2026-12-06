@@ -17,8 +17,8 @@ import {
   createStepLogger,
   launchSmokeBrowser,
   smokeEnv,
-} from "./smoke-harness.mjs";
-import { pageUrl } from "../shared/routes.mjs";
+} from "./smoke-harness.ts";
+import { pageUrl } from "../shared/routes.ts";
 
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-projects-browser",
@@ -121,7 +121,8 @@ let owner;
 const phones = new Map();
 try {
   const title = "Projects fixture " + Date.now();
-  const project = await ok("owner", "create_project", {
+  const project = await ok("owner", "manage_project", {
+    action: "create",
     title,
     description: "Where the launch lives.",
     nonce: crypto.randomUUID(),
@@ -235,7 +236,7 @@ try {
     [[roadmap.page_id, null]],
     "the Project's top level holds its immediate Pages, parent_id null",
   );
-  const fetched = await ok("owner", "get_project", { project_id: project.project_id });
+  const fetched = await ok("owner", "list_projects", { project_id: project.project_id });
   assert.equal(fetched.document_id, project.document_id);
   assert.equal(fetched.revision, 0);
   // The content document is not in the tree: it can't move or go to Trash.
@@ -259,7 +260,7 @@ try {
   const mixup = await mcp("owner", "read_page", { page_id: project.project_id });
   assert.equal(mixup.isError, true);
   assert.equal(mixup.body.code, "project_id_as_page_id");
-  const other = await mcp("editor", "get_project", { project_id: project.project_id });
+  const other = await mcp("editor", "list_projects", { project_id: project.project_id });
   assert.equal(other.isError, true);
   assert.equal(other.body.code, "project_not_found");
   const otherContent = await mcp("editor", "read_page", { project_id: project.project_id });
@@ -279,7 +280,7 @@ try {
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", "dev@localhost");
   await owner.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(owner.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(owner.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
   // A link from before the Project name opens the Project at its own path.
@@ -551,7 +552,7 @@ try {
         const body = document.querySelector(".library-body");
         const first = [...body.children].find((child) => !child.classList.contains("sr-only"));
         return JSON.stringify({
-          header: box(document.querySelector(".library-header")),
+          header: box(document.querySelector(".library-workspace-bar")),
           controls: box(document.querySelector(".library-controls")),
           tabs: [...document.querySelectorAll(".library-tab")].map(box),
           menus: [...document.querySelectorAll(".library-menu-button")].map(box),
@@ -572,7 +573,7 @@ try {
           const first = [...body.children].find((child) => !child.classList.contains("sr-only"));
           window.__frames.push(
             JSON.stringify({
-              header: box(document.querySelector(".library-header")),
+              header: box(document.querySelector(".library-workspace-bar")),
               controls: box(document.querySelector(".library-controls")),
               tabs: [...document.querySelectorAll(".library-tab")].map(box),
               menus: [...document.querySelectorAll(".library-menu-button")].map(box),
@@ -651,7 +652,12 @@ try {
       revision: read.revision,
       nonce: crypto.randomUUID(),
       operations: [
-        { op: "replace_match", node_id: block.node_id, match_text: matchText, replacement },
+        {
+          op: "replace_match",
+          node_id: read.outline.entries[0].node_id,
+          match_text: matchText,
+          replacement,
+        },
       ],
     });
     await expect(tab.locator("wg-content").first()).toContainText(replacement, {
@@ -719,10 +725,7 @@ try {
     "Search narrowed /pages, a row opened its Page with an agent's caret, and Back returned to the search",
   );
 
-  await phone
-    .getByRole("navigation", { name: "Browse" })
-    .getByRole("link", { name: "Projects" })
-    .tap();
+  await phone.goto(`${origin}/projects`);
   await expect(phone).toHaveURL(`${origin}/projects`);
   const projectList = phone.getByRole("list", { name: "Projects" });
   const projectRow = projectList
@@ -862,7 +865,7 @@ try {
   const aliceAuthorize = new URL(aliceLogin.headers().location);
   aliceAuthorize.searchParams.set("login_hint", "alice@localhost");
   await alice.goto(aliceAuthorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(alice.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(alice.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
   const documentActions = (tab) =>
@@ -905,7 +908,8 @@ try {
   // The Pages library as alice, who owns Pages in and out of a Project and has
   // two of the owner's Pages shared with her: tabs, the Project filter, sort,
   // groups, the address through reload and Back, and the list on a phone.
-  const aliceProject = await ok("editor", "create_project", {
+  const aliceProject = await ok("editor", "manage_project", {
+    action: "create",
     title: "Field notes " + Date.now(),
     nonce: crypto.randomUUID(),
   });
@@ -935,7 +939,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: block.node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "Outside any Project.",
           replacement: "Outside any Project. Revisited.",
         },
@@ -1043,14 +1047,22 @@ try {
       .filter({ has: alice.getByRole("link", { name: "Roadmap", exact: true }) })
       .locator(".index-row-shared"),
   ).toHaveText("Shared");
-  await expect(menu("Project")).toHaveAttribute("aria-disabled", "true");
+  const projectChit = (label) =>
+    alice
+      .getByRole("region", { name: "Projects" })
+      .getByRole("button", { name: label, exact: true });
+  const groupControl = (label) =>
+    alice
+      .getByRole("group", { name: "Group by" })
+      .getByRole("button", { name: label, exact: true });
+  await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-disabled", "true");
   await tabButton("Your items").click();
   await expect(alice).toHaveURL(at("?show=owned"));
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await expect(rowLink("Roadmap")).toHaveCount(0);
   complete("The library's tabs list everything, Your items and Pages shared with you");
 
-  await choose("Project", aliceProject.title);
+  await projectChit(aliceProject.title).click();
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
@@ -1061,8 +1073,8 @@ try {
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
   await expect(tabButton("Your items")).toHaveAttribute("aria-pressed", "true");
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await expect(menu("Project")).toHaveAttribute("aria-label", `Project: ${aliceProject.title}`);
-  await choose("Project", "Any project");
+  await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-pressed", "true");
+  await projectChit(aliceProject.title).click();
   await tabButton("All").click();
   await expect(alice).toHaveURL(at(""));
   complete("A Project filter lists Your items in it, and Back restores it");
@@ -1077,17 +1089,11 @@ try {
     titles.indexOf("Alpha survey") < titles.indexOf("Zeta loose note"),
     `title order: ${titles}`,
   );
-  await menu("Group").click();
-  await expect(alice.getByRole("menuitemradio", { name: /^Date/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await alice.keyboard.press("Escape");
-  await expect(menu("Group")).toBeFocused();
+  await expect(groupControl("By date")).toHaveAttribute("aria-disabled", "true");
   await choose("Sort", "Last activity");
   await expect(alice).toHaveURL(at(""));
-  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Date");
-  await choose("Group", "Project");
+  await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
+  await groupControl("By Project").click();
   await expect(alice).toHaveURL(at("?group=project"));
   const heading = (name) => alice.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) });
   await expect(heading(aliceProject.title).getByRole("link")).toHaveAttribute(
@@ -1171,54 +1177,41 @@ try {
   await expect(groupToggle("Your items")).toHaveAttribute("aria-expanded", "true", {
     timeout: 60000,
   });
-  // Fold all and Unfold all, from the Group menu.
-  await menu("Group").click();
-  await alice.getByRole("menuitem", { name: "Fold all", exact: true }).click();
-  await expect(menu("Group")).toBeFocused();
-  for (const name of [aliceProject.title, "Shared with you", "Your items"])
-    await expect(groupToggle(name)).toHaveAttribute("aria-expanded", "false");
-  await expect(alice.locator(".library-results .index-row")).toHaveCount(0);
-  await menu("Group").click();
-  await expect(alice.getByRole("menuitem", { name: "Fold all", exact: true })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await alice.getByRole("menuitem", { name: "Unfold all", exact: true }).click();
-  for (const name of [aliceProject.title, "Shared with you", "Your items"])
-    await expect(groupToggle(name)).toHaveAttribute("aria-expanded", "true");
+  await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
+  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
+  await groupToggle(aliceProject.title).click();
+  await groupToggle("Shared with you").click();
   await expect(rowLink("Alpha survey")).toBeVisible();
-  complete(
-    "Group headings fold by click and keyboard, survive a reload, and Fold all and Unfold all",
-  );
+  complete("Group headings fold by click and keyboard and survive a reload");
   await alice.reload();
   await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
-  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Project");
+  await expect(groupControl("By Project")).toHaveAttribute("aria-pressed", "true");
   await alice.goBack();
   await expect(alice).toHaveURL(at(""));
-  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Date");
+  await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
   await expect(heading("Today")).toBeVisible();
   await alice.goForward();
   await expect(alice).toHaveURL(at("?group=project"));
   await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
   complete("Sort by title, then group by Project; the address survives reload, Back and Forward");
 
-  await choose("Group", "None");
+  await groupControl("By Project").click();
   await expect(alice).toHaveURL(at("?group=none"));
   await expect(alice.locator(".library-group")).toHaveCount(0);
-  await choose("Group", "Date");
+  await groupControl("By date").click();
   await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible();
   // Back and Forward over a grouping: the mounted library regroups the rows
-  // it has, with nothing on the wire, and focus stays on the menu.
+  // it has, with nothing on the wire, and focus stays on the control.
   const groupMark = toolCalls.length;
-  await menu("Group").focus();
+  await groupControl("By date").focus();
   await alice.goBack();
   await expect(alice).toHaveURL(at("?group=none"));
   await expect(alice.locator(".library-group")).toHaveCount(0);
   await alice.goForward();
   await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible();
-  await expect(menu("Group")).toBeFocused();
+  await expect(groupControl("By date")).toBeFocused();
   assert.deepEqual(
     await listingsSince(groupMark),
     { list_pages: 0, list_projects: 0 },
@@ -1247,7 +1240,7 @@ try {
   await alice.reload();
   await expect(alice.locator("html")).toHaveClass(/dark/);
   await expect(heading("Today")).toBeVisible({ timeout: 60000 });
-  await choose("Group", "Project");
+  await groupControl("By Project").click();
   await expect(heading("Shared with you")).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
@@ -1318,6 +1311,27 @@ try {
   await expect(narrow.getByRole("heading", { level: 2, name: /^Shared with you/ })).toBeVisible({
     timeout: 30000,
   });
+  await narrow.setViewportSize({ width: 320, height: 844 });
+  const createButton = narrow.getByRole("button", { name: "New Page", exact: true });
+  const createBox = await createButton.boundingBox();
+  assert.ok(createBox && createBox.x >= 0 && createBox.x + createBox.width <= 320, "New Page fits");
+  assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= 320));
+  const trashTab = narrow.getByRole("button", { name: "Trash", exact: true });
+  await trashTab.scrollIntoViewIfNeeded();
+  const trashBox = await trashTab.boundingBox();
+  assert.ok(
+    trashBox && trashBox.x >= 0 && trashBox.x + trashBox.width <= 320,
+    "Trash scrolls into view",
+  );
+  await narrow.setViewportSize({ width: 641, height: 844 });
+  const searchBox = await narrow.getByRole("search").boundingBox();
+  const inboxBox = await narrow.getByRole("link", { name: /^Inbox/ }).boundingBox();
+  assert.ok(searchBox && searchBox.width >= 120, "Search remains wide enough to type");
+  assert.ok(
+    inboxBox && searchBox.x + searchBox.width <= inboxBox.x,
+    "Inbox clears the search field",
+  );
+  await narrow.setViewportSize({ width: 390, height: 844 });
   const width = await narrow.evaluate(() => [
     document.documentElement.scrollWidth,
     window.innerWidth,
@@ -1346,6 +1360,16 @@ try {
   await narrow.screenshot({ path: `${shots}/library-phone-sort-menu.png` });
   await narrow.getByRole("menuitemradio", { name: "Title", exact: true }).tap();
   await expect(narrow).toHaveURL(`${origin}/?sort=title&group=project`);
+  const dashboardSearch = narrow.getByRole("searchbox", { name: "Search Pages" });
+  await dashboardSearch.fill("Alpha survey");
+  await expect(narrow.getByRole("link", { name: "Alpha survey", exact: true })).toBeVisible();
+  await expect(narrow.getByRole("link", { name: "Zeta loose note", exact: true })).toBeHidden();
+  await narrow.getByRole("link", { name: /^Inbox/ }).tap();
+  await expect(narrow).toHaveURL(`${origin}/inbox`);
+  await expect(dashboardSearch).toHaveValue("");
+  await narrow.locator("main").getByRole("link", { name: "Pages", exact: true }).tap();
+  await expect(narrow.getByRole("link", { name: "Zeta loose note", exact: true })).toBeVisible();
+  complete("Opening Inbox clears library search and the Pages link returns to the full list");
   await alicePhone.close();
   phones.delete("alice-phone");
   complete("The library on a phone: no sideways scroll, 44px controls, and a menu sheet");
@@ -1372,7 +1396,8 @@ try {
   // Project members: alice is the Project's editor and bob its viewer. Alice
   // adds Pages, which the owner owns; bob is refused and sees no New Page.
   const teamTitle = "Team notes " + Date.now();
-  const team = await ok("owner", "create_project", {
+  const team = await ok("owner", "manage_project", {
+    action: "create",
     title: teamTitle,
     description: "Where the team writes.",
     nonce: crypto.randomUUID(),
@@ -1382,7 +1407,7 @@ try {
     ["alice@localhost", "editor"],
     ["bob@localhost", "viewer"],
   ]) {
-    const invited = await ok("owner", "manage_project_access", {
+    const invited = await ok("owner", "manage_access", {
       project_id: team.project_id,
       action: "invite",
       email,
@@ -1392,8 +1417,14 @@ try {
     });
     teamRevision = invited.revision;
   }
-  assert.equal((await ok("editor", "get_project", { project_id: team.project_id })).role, "editor");
-  assert.equal((await ok("viewer", "get_project", { project_id: team.project_id })).role, "viewer");
+  assert.equal(
+    (await ok("editor", "list_projects", { project_id: team.project_id })).role,
+    "editor",
+  );
+  assert.equal(
+    (await ok("viewer", "list_projects", { project_id: team.project_id })).role,
+    "viewer",
+  );
   const aliceTop = await ok("editor", "create_page", {
     title: "Alice's agenda",
     markdown: "Added by a Project editor.",
@@ -1431,7 +1462,7 @@ try {
     const authorizeMember = new URL(login.headers().location);
     authorizeMember.searchParams.set("login_hint", email);
     await tab.goto(authorizeMember.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-    await expect(tab.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    await expect(tab.locator(".account-actions")).toBeVisible({
       timeout: 60000,
     });
     await tab.goto(`${origin}/project/${team.project_id}`);
@@ -1445,8 +1476,17 @@ try {
     return { memberContext, tab, teamList };
   };
   {
-    const { memberContext, teamList } = await memberTab("bob@localhost");
+    const { memberContext, tab, teamList } = await memberTab("bob@localhost");
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
+    await tab.goto(`${origin}/?show=owned&project=${team.project_id}`);
+    await expect(tab.getByRole("link", { name: "Open Project", exact: true })).toBeVisible();
+    await tab.getByRole("button", { name: "New Page", exact: true }).click();
+    await expect(tab.getByLabel("Page title")).toBeFocused({ timeout: 30000 });
+    const created = pageIdOf(tab.url());
+    const personal = await ok("viewer", "list_pages", { access: "owned" });
+    const entry = personal.pages.find((page) => page.page_id === created);
+    assert.ok(entry, "the viewer owns the Page created from the filtered library");
+    assert.ok(!entry.project_id, "the Page is outside the shared Project");
     await memberContext.close();
   }
   {
@@ -1511,19 +1551,9 @@ try {
   await fresh.goBack();
   await expect(fresh).toHaveURL(`${origin}/projects`);
   await fresh.goto(`${origin}/`);
-  const browseNav = fresh.getByRole("navigation", { name: "Browse" });
-  await expect(browseNav.getByRole("link", { name: "Pages", exact: true })).toHaveAttribute(
-    "href",
-    "/",
-  );
-  await expect(browseNav.getByRole("link", { name: "Pages", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await expect(browseNav.getByRole("link", { name: "Projects" })).toHaveAttribute(
-    "href",
-    "/projects",
-  );
+  await expect(fresh.locator(".index-nav")).toHaveCount(0);
+  await expect(fresh.locator(".pages-trigger")).toHaveCount(0);
+  await expect(fresh.getByRole("searchbox", { name: "Search Pages" })).toBeVisible();
   await oneLineButton(fresh, "New Page", "Pages library");
   await oneLineButton(fresh, "Trash", "Pages library");
   await fresh.screenshot({ path: `${output}/pages-library-mobile.png` });
@@ -1532,7 +1562,7 @@ try {
     "A fresh /projects load lists without the editor, a Page in its Project shows an agent's caret, and / opens the Pages library",
   );
 
-  // Agent caret glide (viewer/caret-glide.mjs), an experiment behind ?glide=1.
+  // Agent caret glide (viewer/caret-glide.ts), an experiment behind ?glide=1.
   // The owner tab keeps the default and must not change; a second tab opts in.
   const glidePage = await ok("owner", "create_page", {
     title: "Glide",
@@ -1553,7 +1583,11 @@ try {
     await watchGlide(tab);
   }
   const glideWrite = async (matchText, replacement) => {
-    const read = await ok("owner", "read_page", { page_id: glidePage.page_id });
+    const read = await ok("owner", "read_page", {
+      page_id: glidePage.page_id,
+      search: [matchText],
+      context_nodes: 0,
+    });
     await ok("owner", "edit_page", {
       page_id: glidePage.page_id,
       revision: read.revision,
@@ -1561,7 +1595,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.blocks[0].nodes[0],
           match_text: matchText,
           replacement,
         },
@@ -1828,7 +1862,8 @@ try {
   // A real browser claims an email invitation, stays connected across one full
   // 60-second Project lease via alarm renewal, then closes immediately on
   // event-driven Project revocation push. Capture protocol facts only.
-  const leaseProject = await ok("owner", "create_project", {
+  const leaseProject = await ok("owner", "manage_project", {
+    action: "create",
     title: "Inherited lease fixture",
     nonce: crypto.randomUUID(),
   });
@@ -1838,8 +1873,8 @@ try {
     project_id: leaseProject.project_id,
     nonce: crypto.randomUUID(),
   });
-  const grant = await ok("owner", "get_project_access", { project_id: leaseProject.project_id });
-  await ok("owner", "manage_project_access", {
+  const grant = await ok("owner", "get_access", { project_id: leaseProject.project_id });
+  await ok("owner", "manage_access", {
     project_id: leaseProject.project_id,
     action: "invite",
     email: "alice@localhost",
@@ -1882,14 +1917,14 @@ try {
   const memberAuthorize = new URL(memberLogin.headers().location);
   memberAuthorize.searchParams.set("login_hint", "alice@localhost");
   await member.goto(memberAuthorize.href, { waitUntil: "domcontentloaded" });
-  await expect(member.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(member.locator(".account-actions")).toBeVisible();
   // The app shell can paint before the signed-in browser has listed its Projects.
   // Opening the invitation's Project waits for the normal claim on Project access.
   await member.goto(`${origin}/project/${leaseProject.project_id}`);
   await expect(
     member.getByRole("link", { name: "Inherited lease Page", exact: true }),
   ).toBeVisible();
-  const claimed = await ok("owner", "get_project_access", { project_id: leaseProject.project_id });
+  const claimed = await ok("owner", "get_access", { project_id: leaseProject.project_id });
   const memberPrincipal = (await browserApi(member, "/api/auth/session")).body.identity.principal;
   assert.equal(claimed.members[memberPrincipal]?.role, "editor");
   assert.equal(claimed.invites.length, 0, "verified login claims the Project email invitation");
@@ -1924,11 +1959,11 @@ try {
   await member.keyboard.press("End");
   await member.keyboard.insertText(" Unsynced lease recovery.");
   await expect(leaseContent).toContainText("Unsynced lease recovery.");
-  const latestAccess = await ok("owner", "get_project_access", {
+  const latestAccess = await ok("owner", "get_access", {
     project_id: leaseProject.project_id,
   });
   const revokedAt = Date.now();
-  await ok("owner", "manage_project_access", {
+  await ok("owner", "manage_access", {
     project_id: leaseProject.project_id,
     action: "set_role",
     principal: memberPrincipal,

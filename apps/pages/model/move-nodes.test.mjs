@@ -1,15 +1,15 @@
 // move_nodes: a run of top-level nodes moved after another node, with the
-// comment threads on the moved text re-anchored (model/move-nodes.mjs).
+// comment threads on the moved text re-anchored (model/move-nodes.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown } from "./richtext.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { projectComments } from "./comments.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockMarkdown } from "./richtext.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { applyCommentRewrites, moveComments } from "./move-nodes.mjs";
-import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
+import { applyCommentRewrites, moveComments } from "./move-nodes.ts";
+import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.ts";
 
 const PAGE = "55555555-5555-4555-8555-555555555555";
 const KEY = "main";

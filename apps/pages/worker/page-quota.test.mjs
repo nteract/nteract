@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { createServerAppSession } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker, { Catalog } from "./index.mjs";
-import { migrateSchema } from "./d1-schema.mjs";
-import { listAll } from "./catalog.mjs";
+import worker, { Catalog } from "./index.ts";
+import { migrateSchema } from "./d1-schema.ts";
+import { listAll } from "./catalog.ts";
 import {
   QUOTA_MIGRATIONS,
   DEFAULT_PAGE_QUOTA,
@@ -17,7 +17,7 @@ import {
   quotaRefusal,
   resetPageQuotaCache,
   resolvePageQuota,
-} from "./page-quota.mjs";
+} from "./page-quota.ts";
 
 const now = 1_800_000_000_000;
 const namespace = "user:anaconda";

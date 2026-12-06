@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   SPACE_CREATION_EVENTS,
   SPACE_CREATION_STATES,
   spaceCreationEffect,
   spaceCreationTransition,
   spaceDeletion,
-} from "./space-lifecycle.mjs";
+} from "./space-lifecycle.ts";
 
 const DELETION_TABLE = new URL("../test/fixtures/machines/space-deletion.json", import.meta.url);
 

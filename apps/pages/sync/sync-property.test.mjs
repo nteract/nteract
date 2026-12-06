@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { createHash, randomInt } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
-import { MemoryByteStore } from "./doc-store.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
+import { MemoryByteStore } from "./doc-store.ts";
 import { browser, host, reconnect } from "./test-helpers.mjs";
 
 // Seeded property test of the browser sync client against one in-process host.
@@ -301,7 +301,11 @@ async function run(seed, { limit }, plan, log, faults) {
     });
   }
 
-  const hostDoc = () => syncHost.document(treeId);
+  const hostDoc = async () => {
+    const doc = await syncHost.document(treeId);
+    check(doc !== null, "host document disappeared");
+    return /** @type {A.Doc<{ e?: Record<string, unknown> }>} */ (doc);
+  };
 
   /** @param {string} label */
   async function converge(label) {
@@ -333,7 +337,7 @@ async function run(seed, { limit }, plan, log, faults) {
       check(!refused.has(key), `${label}: refused edit ${key} reached the host`);
       check(accepted.has(key), `${label}: the host holds ${key}, which no caller saw accepted`);
       check(
-        content(doc.e[key]) === content(accepted.get(key).value),
+        content(doc.e?.[key]) === content(accepted.get(key).value),
         `${label}: the host's ${key} differs from the edit that wrote it`,
       );
     }

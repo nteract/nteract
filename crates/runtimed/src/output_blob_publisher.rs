@@ -34,10 +34,13 @@ impl OutputBlobPublisher {
 
     /// `refresher`, when set, supplies the token for each upload; `None`
     /// keeps the static token from `config.auth`.
-    pub(crate) fn cloud(config: &CloudWsConfig, refresher: Option<TokenRefresher>) -> Self {
-        Self {
-            cloud: Some(Arc::new(CloudBlobPublisher::new(config, refresher))),
-        }
+    pub(crate) fn cloud(
+        config: &CloudWsConfig,
+        refresher: Option<TokenRefresher>,
+    ) -> std::io::Result<Self> {
+        Ok(Self {
+            cloud: Some(Arc::new(CloudBlobPublisher::new(config, refresher)?)),
+        })
     }
 
     pub(crate) async fn publish_manifest_blobs(
@@ -103,16 +106,21 @@ struct CloudBlobPublisher {
 }
 
 impl CloudBlobPublisher {
-    fn new(config: &CloudWsConfig, refresher: Option<TokenRefresher>) -> Self {
-        Self {
-            client: reqwest::Client::new(),
+    fn new(config: &CloudWsConfig, refresher: Option<TokenRefresher>) -> std::io::Result<Self> {
+        let tls = notebook_cloud_transport::cloud_rustls_client_config()?;
+        let client = reqwest::Client::builder()
+            .use_preconfigured_tls(tls)
+            .build()
+            .map_err(|e| std::io::Error::other(format!("build blob upload HTTP client: {e}")))?;
+        Ok(Self {
+            client,
             cloud_url: config.cloud_url.trim_end_matches('/').to_string(),
             notebook_id: config.notebook_id.clone(),
             scope: config.scope.clone(),
             auth: config.auth.clone(),
             refresher,
             uploaded: Mutex::new(HashSet::new()),
-        }
+        })
     }
 
     /// The credential for the next upload: the refresher's current token in
@@ -501,7 +509,8 @@ mod tests {
         let server = start_fake_blob_server().await;
         let dir = tempfile::tempdir().unwrap();
         let (store, hashes) = store_with_blobs(dir.path(), 1).await;
-        let publisher = OutputBlobPublisher::cloud(&oidc_config(&server.url, "static-token"), None);
+        let publisher =
+            OutputBlobPublisher::cloud(&oidc_config(&server.url, "static-token"), None).unwrap();
 
         publish(&publisher, &store, &hashes[0]).await.unwrap();
         assert_eq!(
@@ -524,7 +533,8 @@ mod tests {
         let publisher = OutputBlobPublisher::cloud(
             &oidc_config(&server.url, "expired-static-token"),
             Some(refresher),
-        );
+        )
+        .unwrap();
 
         publish(&publisher, &store, &hashes[0]).await.unwrap();
         publish(&publisher, &store, &hashes[1]).await.unwrap();
@@ -553,7 +563,8 @@ mod tests {
         let publisher = OutputBlobPublisher::cloud(
             &oidc_config(&server.url, "expired-static-token"),
             Some(refresher),
-        );
+        )
+        .unwrap();
 
         let err = publish(&publisher, &store, &hashes[0]).await.unwrap_err();
         assert!(matches!(err, BlobPublishError::Credential { .. }), "{err}");
@@ -579,7 +590,8 @@ mod tests {
         let publisher = OutputBlobPublisher::cloud(
             &oidc_config(&server.url, "stale-access-token"),
             Some(refresher),
-        );
+        )
+        .unwrap();
 
         publish(&publisher, &store, &hashes[0]).await.unwrap();
         let seen = server.authorizations.lock().unwrap().clone();

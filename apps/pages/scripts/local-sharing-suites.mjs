@@ -52,6 +52,7 @@ export const SUITES = Object.freeze(
     },
     { flag: "--images", script: "scripts/images-smoke.mjs", largeBody: true },
     { flag: "--datasets", script: "scripts/datasets-smoke.mjs", largeBody: true },
+    { flag: "--starter-pages", script: "scripts/starter-pages-smoke.mjs", ipc: true },
     { flag: "--views", script: "scripts/views-smoke.mjs", largeBody: true },
     { flag: "--views-layout", script: "scripts/views-layout-smoke.mjs", largeBody: true },
     { flag: "--views-stored", script: "scripts/views-stored-smoke.mjs", largeBody: true },
@@ -84,6 +85,7 @@ export const SUITES = Object.freeze(
       ipc: true,
     },
     { flag: "--projects", script: "scripts/projects-smoke.mjs" },
+    { flag: "--dashboard", script: "scripts/dashboard-smoke.ts" },
     { flag: "--revocation", script: "scripts/revocation-smoke.mjs" },
     {
       flag: "--cold-open",

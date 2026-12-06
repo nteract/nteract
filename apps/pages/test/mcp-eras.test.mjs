@@ -3,8 +3,9 @@
 // open with initialize. These tests drive handleMcp directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleMcp, listedTools } from "../mcp.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { handleMcp, listedTools } from "../mcp.ts";
+import { PAGES_BUILD } from "../shared/build-identity.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
 const MODERN = "2026-07-28";
@@ -13,7 +14,7 @@ const pageUri = `https://pages.example/p/${pageId}`;
 // A tool result's url carries the title's slug; a resource uri is the bare link.
 const pageUrl = `${pageUri}/Notes`;
 const clientInfo = { name: "era-test", version: "3.1" };
-const serverInfo = { name: PRODUCT_NAME, version: "0.1.0" };
+const serverInfo = { name: PRODUCT_NAME, version: PAGES_BUILD };
 
 const envelope = (version = MODERN, extra = {}) => ({
   "io.modelcontextprotocol/protocolVersion": version,

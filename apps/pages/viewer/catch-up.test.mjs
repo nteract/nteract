@@ -4,14 +4,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   CATCH_UP_LIMIT_MS,
   CATCH_UP_SHOW_MS,
   catchingUp,
   viewerCatchUpMachine,
-} from "./catch-up-machine.mjs";
-import { CatchUp } from "./catch-up.mjs";
+} from "./catch-up-machine.ts";
+import { CatchUp } from "./catch-up.ts";
 
 const TABLE = new URL("../test/fixtures/machines/viewer-catch-up.json", import.meta.url);
 

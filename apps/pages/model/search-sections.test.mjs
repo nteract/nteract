@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage } from "./page.mjs";
-import { pageHeadingAnchors } from "./heading-anchors.mjs";
-import { projectReadContent } from "./read-content.mjs";
+import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { pageHeadingAnchors } from "./heading-anchors.ts";
+import { projectReadContent } from "./read-content.ts";
 import {
   SEARCH_MAX_ROWS,
   SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
   splitBytes,
-} from "./search-sections.mjs";
+} from "./search-sections.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
 const asset = `/api/pages/${pageId}/assets/${"a".repeat(64)}`;
@@ -125,7 +125,8 @@ test("a dataframe adds its title; a Page with no text adds nothing", async (t) =
   const frame = edit(page("Intro"), [
     {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: "d".repeat(64), title: "Usage by day" } },
+      type: "dataframe",
+      attrs: { asset_id: "d".repeat(64), title: "Usage by day" },
     },
   ]);
   t.after(() => A.free(frame));
@@ -265,4 +266,12 @@ test("each heading_path entry keeps at most SEARCH_PATH_HEADING_MAX_BYTES", asyn
     0,
   );
   assert.ok(pathBytes < 100 * (SEARCH_PATH_HEADING_MAX_BYTES + 8), `${pathBytes}`);
+});
+
+test("search includes the source of inline and display equations", async (t) => {
+  const doc = page("Use $x^2$ here.\n\n$$\n\\frac{a}{b}\n$$");
+  t.after(() => A.free(doc));
+  const { sections } = await pageSearchSections(doc);
+  assert.match(sections[0].text, /Use x\^2 here\./);
+  assert.ok(sections[0].text.includes("\\frac{a}{b}"));
 });

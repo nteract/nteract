@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { MachineError, defineMachine, reject } from "../shared/machine.mjs";
-import { IGNORE, loadTable, runTable } from "../shared/machine-test.mjs";
+import { MachineError, defineMachine, reject } from "../shared/machine.ts";
+import { IGNORE, loadTable, runTable } from "../shared/machine-test.ts";
 import { backoffDelay, reconnect, reconnectSpec } from "./example-reconnect.mjs";
 
 const TABLE = new URL("./fixtures/machines/example-reconnect.json", import.meta.url);

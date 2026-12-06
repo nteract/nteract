@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { PageSession, classifyRefusal } from "./session.mjs";
-import { projectGrantGeneration } from "../shared/grant-generation.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { applyComment } from "../model/comments.mjs";
+import { PageSession, classifyRefusal } from "./session.ts";
+import { projectGrantGeneration } from "../shared/grant-generation.ts";
+import { SessionHost } from "./session-host.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { applyComment } from "../model/comments.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import {
   decodeSnapshot,
@@ -16,7 +16,7 @@ import {
   prepareLocalPageReload,
   retireLocalPage,
   listLocalRecoveries,
-} from "./local-pages.mjs";
+} from "./local-pages.ts";
 
 const access = (role = "editor", generation = 1, revision = 1) => ({
   role,

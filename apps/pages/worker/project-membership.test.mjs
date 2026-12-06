@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { world } from "./projects-fixture.mjs";
-import { invitedProjects } from "./project-invitations.mjs";
-import { publicProjectAccess, projectContentMarkdown } from "./spaces.mjs";
+import { invitedProjects } from "./project-invitations.ts";
+import { publicProjectAccess, projectContentMarkdown } from "./spaces.ts";
 import { captureConsole, secretLines } from "./auth-events-fixture.mjs";
 
 for (const cleared of [false, true]) {

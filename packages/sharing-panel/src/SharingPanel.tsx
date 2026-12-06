@@ -1,6 +1,8 @@
 import { Check, Globe2, Link2, Mail, ServerCog, Trash2, UserRound, X } from "lucide-react";
 import {
+  useEffect,
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type ComponentType,
@@ -18,6 +20,7 @@ export interface SharingAccessRow {
   id: string;
   kind: "acl" | "invite" | "access_request";
   icon?: "person" | "public" | "runtime";
+  imageUrl?: string | null;
   label: string;
   /** Identifies the account when several rows have the same visible name. */
   actionLabel?: string;
@@ -49,12 +52,12 @@ export interface SharingAccessProjection<Row extends SharingAccessRow> {
   runtimeAccessRows: readonly Row[];
   runtimeAccessSummary: string | null;
 }
-export interface SharingScopeSelectProps {
+export interface SharingScopeSelectProps<Scope extends string = SharingInviteScope> {
   id: string;
-  value: SharingInviteScope;
-  onValueChange: (value: SharingInviteScope) => void;
+  value: Scope;
+  onValueChange: (value: Scope) => void;
 }
-export interface SharingPrimitives {
+export interface SharingPrimitives<Scope extends string = SharingInviteScope> {
   Button: ComponentType<
     ButtonHTMLAttributes<HTMLButtonElement> & {
       variant?: "outline" | "ghost";
@@ -63,12 +66,12 @@ export interface SharingPrimitives {
   >;
   Input: ComponentType<InputHTMLAttributes<HTMLInputElement>>;
   Label: ComponentType<LabelHTMLAttributes<HTMLLabelElement>>;
-  ScopeSelect: ComponentType<SharingScopeSelectProps>;
+  ScopeSelect: ComponentType<SharingScopeSelectProps<Scope>>;
   /** Per-row role picker. Hosts without row roles can leave it out. */
   RoleSelect?: ComponentType<SharingRoleSelectProps>;
   Separator: ComponentType;
 }
-export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessRow> {
+interface PanelOptions<Row extends SharingAccessRow, Scope extends string> {
   accessProjection: SharingAccessProjection<Row>;
   busyAction: string | null;
   compactCopyLinkLabel: string;
@@ -76,12 +79,12 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
   formError: string | null;
   inviteEmail: string;
   inviteReady: boolean;
-  inviteScope: SharingInviteScope;
+  inviteScope: Scope;
   message: string | null;
   messageKind: SharingMessageKind;
   onCopyLink: () => void;
   onInviteEmailChange: (value: string) => void;
-  onInviteScopeChange: (value: SharingInviteScope) => void;
+  onInviteScopeChange: (value: Scope) => void;
   onRemoveAccessRow: (row: Row) => void;
   onResolveAccessRequest: (row: Row, action: SharingAccessRequestAction) => void;
   onSubmitInvite: (event: FormEvent<HTMLFormElement>) => void;
@@ -99,7 +102,6 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
     accessRequests?: boolean;
     runtimeAccess?: boolean;
   };
-  primitives?: SharingPrimitives;
   /**
    * Show emails as `k•••@example.com` until the row is hovered or focused, so
    * a screen recording or screenshot does not capture full addresses.
@@ -109,6 +111,13 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
   roleOptions?: readonly SharingRoleOption[];
   onChangeAccessRowRole?: (row: Row, role: string) => void;
 }
+
+export type SharingPanelProps<
+  Row extends SharingAccessRow = SharingAccessRow,
+  Scope extends string = SharingInviteScope,
+> =
+  | (PanelOptions<Row, Scope> & { primitives: SharingPrimitives<Scope> })
+  | (PanelOptions<Row, SharingInviteScope> & { primitives?: undefined });
 
 function NativeButton({ variant, size, ...props }: ComponentProps<SharingPrimitives["Button"]>) {
   return <button data-variant={variant} data-size={size} {...props} />;
@@ -163,38 +172,40 @@ export function concealEmail(text: string): string {
  * Presentational sharing body used by the cloud notebook and Elements. Hosts supply access facts
  * and actions; this component does not fetch or derive authorization.
  */
-export function SharingPanel<Row extends SharingAccessRow>({
-  accessProjection,
-  busyAction,
-  compactCopyLinkLabel,
-  copyLinkLabel,
-  formError,
-  inviteEmail,
-  inviteReady,
-  inviteScope,
-  message,
-  messageKind,
-  onCopyLink,
-  onInviteEmailChange,
-  onInviteScopeChange,
-  onRemoveAccessRow,
-  onResolveAccessRequest,
-  onSubmitInvite,
-  onTogglePublicAccess,
-  publicBusy,
-  publicEnabled,
-  showInitialAccessLoading,
-  resourceLabel = "notebook",
-  title = `Share ${resourceLabel}`,
-  description = "Invite people, review requests, and manage link access.",
-  emptyAccessMessage = `Only the owner can access this ${resourceLabel}.`,
-  sections = {},
-  primitives = nativePrimitives,
-  concealEmails = false,
-  roleOptions,
-  onChangeAccessRowRole,
-}: SharingPanelProps<Row>) {
-  const { Button, Input, Label, ScopeSelect, Separator } = primitives;
+export function SharingPanel<
+  Row extends SharingAccessRow,
+  Scope extends string = SharingInviteScope,
+>(props: SharingPanelProps<Row, Scope>) {
+  const {
+    accessProjection,
+    busyAction,
+    compactCopyLinkLabel,
+    copyLinkLabel,
+    formError,
+    inviteEmail,
+    inviteReady,
+    message,
+    messageKind,
+    onCopyLink,
+    onInviteEmailChange,
+    onRemoveAccessRow,
+    onResolveAccessRequest,
+    onSubmitInvite,
+    onTogglePublicAccess,
+    publicBusy,
+    publicEnabled,
+    showInitialAccessLoading,
+    resourceLabel = "notebook",
+    title = `Share ${resourceLabel}`,
+    description = "Invite people, review requests, and manage link access.",
+    emptyAccessMessage = `Only the owner can access this ${resourceLabel}.`,
+    sections = {},
+    primitives = nativePrimitives,
+    concealEmails = false,
+    roleOptions,
+    onChangeAccessRowRole,
+  } = props;
+  const { Button, Input, Label, Separator } = primitives;
   const RoleSelect = primitives.RoleSelect ?? nativePrimitives.RoleSelect!;
   const inputId = useId();
   return (
@@ -279,11 +290,19 @@ export function SharingPanel<Row extends SharingAccessRow>({
             <Label htmlFor={`${inputId}-scope`} className="text-xs text-muted-foreground">
               Access
             </Label>
-            <ScopeSelect
-              id={`${inputId}-scope`}
-              value={inviteScope}
-              onValueChange={onInviteScopeChange}
-            />
+            {props.primitives ? (
+              <props.primitives.ScopeSelect
+                id={`${inputId}-scope`}
+                value={props.inviteScope}
+                onValueChange={props.onInviteScopeChange}
+              />
+            ) : (
+              <nativePrimitives.ScopeSelect
+                id={`${inputId}-scope`}
+                value={props.inviteScope}
+                onValueChange={props.onInviteScopeChange}
+              />
+            )}
           </div>
           <Button
             type="submit"
@@ -398,7 +417,7 @@ export function SharingPanel<Row extends SharingAccessRow>({
                   <SharingRowAction
                     Button={Button}
                     label={`Remove ${row.actionLabel ?? row.label}`}
-                    disabled={busyAction === row.id}
+                    disabled={busyAction !== null}
                     onClick={() => onRemoveAccessRow(row)}
                   >
                     <Trash2 />
@@ -457,10 +476,14 @@ export function SharingPanel<Row extends SharingAccessRow>({
  * icon button's 6px padding so glyphs — not button boxes — land on the content
  * edge, matching where plain text ends in button-less rows.
  *
- * With `conceal`, emails stay masked until the pointer is over the row or
- * focus is inside it. The row tooltip is dropped while masked so it cannot
- * leak the address either.
+ * With `conceal`, emails stay masked until the pointer is over the row, focus
+ * is inside it, or a touch user taps the row to toggle reveal (since touch
+ * screens fire `pointerleave` on lift and don't focus controls on tap). The row
+ * tooltip is dropped while masked so it cannot leak the address either.
  */
+const INTERACTIVE_TARGET =
+  'button, select, a, input, [role="button"], [role="link"], [role="menuitem"], [role="combobox"], summary, [contenteditable]';
+
 function SharingRow({
   row,
   conceal = false,
@@ -472,17 +495,68 @@ function SharingRow({
   badge?: ReactNode;
   children?: ReactNode;
 }) {
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const lastTouchTapRef = useRef(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const masked = conceal && !hovered && !focused;
+  const [touchRevealed, setTouchRevealed] = useState(false);
+  useEffect(() => {
+    if (!conceal || !touchRevealed) return;
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (rowRef.current && !rowRef.current.contains(event.target as Node | null)) {
+        setTouchRevealed(false);
+      }
+    };
+    document.addEventListener("pointerdown", onOutsidePointerDown, true);
+    return () => document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+  }, [conceal, touchRevealed]);
+  const masked = conceal && !hovered && !focused && !touchRevealed;
   const show = (text: string) => (masked ? concealEmail(text) : text);
   return (
     <li
+      ref={rowRef}
       data-sharing-row
       data-concealed={conceal ? String(masked) : undefined}
       title={masked ? undefined : row.title}
-      onPointerEnter={conceal ? () => setHovered(true) : undefined}
-      onPointerLeave={conceal ? () => setHovered(false) : undefined}
+      onPointerEnter={
+        conceal
+          ? (event) => {
+              if (event?.pointerType !== "touch") setHovered(true);
+            }
+          : undefined
+      }
+      onPointerLeave={
+        conceal
+          ? (event) => {
+              if (event?.pointerType !== "touch") setHovered(false);
+            }
+          : undefined
+      }
+      onPointerDown={
+        conceal
+          ? (event) => {
+              lastTouchTapRef.current = event?.pointerType === "touch" && event.isPrimary !== false;
+            }
+          : undefined
+      }
+      onPointerCancel={
+        conceal
+          ? () => {
+              lastTouchTapRef.current = false;
+            }
+          : undefined
+      }
+      onClick={
+        conceal
+          ? (event) => {
+              if (!lastTouchTapRef.current) return;
+              lastTouchTapRef.current = false;
+              const target = event.target as HTMLElement | null;
+              if (target?.closest(INTERACTIVE_TARGET)) return;
+              setTouchRevealed((current) => !current);
+            }
+          : undefined
+      }
       onFocus={conceal ? () => setFocused(true) : undefined}
       onBlur={
         conceal
@@ -563,7 +637,62 @@ function SharingStateLabel({
   );
 }
 
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const v6 = host.slice(1, -1);
+    return (
+      v6 === "::1" ||
+      v6 === "::" ||
+      v6.startsWith("::ffff:") ||
+      /^fe[89ab][0-9a-f]:/.test(v6) ||
+      /^f[cd][0-9a-f]{2}:/.test(v6)
+    );
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  return false;
+}
+
+function validSharingImageUrl(value: string | null | undefined): string | null {
+  if (typeof value !== "string" || !value || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !isPrivateOrLoopbackHost(url.hostname) &&
+      url.href.length <= 2048
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function SharingRowIcon({ row }: { row: SharingAccessRow }) {
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   if (row.kind === "invite") {
     return <Mail className="text-muted-foreground" />;
   }
@@ -575,6 +704,24 @@ function SharingRowIcon({ row }: { row: SharingAccessRow }) {
   }
   if (row.icon === "public") {
     return <Globe2 className="text-emerald-700 dark:text-emerald-300" />;
+  }
+  const imageUrl = validSharingImageUrl(row.imageUrl);
+  if (imageUrl && brokenUrl !== imageUrl) {
+    return (
+      <img
+        data-sharing-avatar=""
+        src={imageUrl}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
+        width={16}
+        height={16}
+        className="size-4 shrink-0 rounded-full object-cover"
+        onError={() => setBrokenUrl(imageUrl)}
+      />
+    );
   }
   return <UserRound className="text-muted-foreground" />;
 }

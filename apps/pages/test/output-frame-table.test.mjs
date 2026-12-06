@@ -1,5 +1,5 @@
 // The table `await file.parquet()` gives a module view: the page decodes
-// the file to a ColumnSet (viewer/parquet-columns.mjs), and the frame wraps
+// the file to a ColumnSet (viewer/parquet-columns.ts), and the frame wraps
 // it (@nteract/output-frame/table). The Parquet files are real: Sift's
 // writer makes them (test/parquet-fixture.mjs) and Sift's decoder reads them.
 import assert from "node:assert/strict";
@@ -25,8 +25,8 @@ import {
 import { checkColumnSet } from "@nteract/output-frame/column-set";
 import { columnTable } from "@nteract/output-frame/table";
 import { FIRST_DAY_MS, parquetFixture } from "./parquet-fixture.mjs";
-import { arrowColumns, parquetColumns } from "../viewer/parquet-columns.mjs";
-import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.mjs";
+import { arrowColumns, parquetColumns } from "../viewer/parquet-columns.ts";
+import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.ts";
 
 const DAY_MS = 86_400_000;
 const noon = (i) => new Date(FIRST_DAY_MS + i * DAY_MS + DAY_MS / 2);

@@ -1,5 +1,5 @@
-// Grid card images on a real local host (worker/card-images.mjs,
-// viewer/card-capture.mjs). The owner opens a Page whose first screen has a
+// Grid card images on a real local host (worker/card-images.ts,
+// viewer/card-capture.ts). The owner opens a Page whose first screen has a
 // heading, a Mermaid diagram, a dataframe and code; their tab draws the card
 // shell in light and dark and uploads both. The owner's grid then shows the
 // image from the card-image route instead of the JSON card. A member sees
@@ -8,7 +8,7 @@
 // draws it from the Page's view and source before it rasterizes. Captures
 // are 640×480. A third Page's stored images are 1280×960: a viewer's library
 // uploads nothing, and the owner's library redraws them at 640×480 without
-// opening the Page, once (viewer/card-shrink.mjs).
+// opening the Page, once (viewer/card-shrink.ts).
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -20,7 +20,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-card-images" });
 const shots = process.env.PAGES_CARD_SHOTS || output;
@@ -143,10 +143,8 @@ try {
     operations: [
       {
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: { asset_id: dataset.body.asset_id, title: "Usage by day" },
-        },
+        type: "dataframe",
+        attrs: { asset_id: dataset.body.asset_id, title: "Usage by day" },
       },
       { op: "insert_markdown", markdown: CODE },
     ],
@@ -349,7 +347,7 @@ try {
       data: { usage: { source_id: "usage" } },
       view_revision: null,
     },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "by_surface" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "by_surface" } },
   ]) {
     const current = await tool(owner, "read_page", { page_id: chartId, comments: "none" });
     const result = await tool(owner, "edit_page", {
@@ -438,7 +436,7 @@ try {
 
   // A Page whose stored images are 1280×960, as a capture at two device
   // pixels per CSS pixel stored them. The owner never opens it: the library
-  // alone redraws them at 640×480 (viewer/card-shrink.mjs).
+  // alone redraws them at 640×480 (viewer/card-shrink.ts).
   const large = await tool(owner, "create_page", {
     title: "Large card",
     markdown: "# Release notes\n\nWhat shipped this week, and what is next.",

@@ -6,7 +6,7 @@ import { GardState, Transaction } from "wordgard/state";
 import { Command, enter, toggleList } from "wordgard/command";
 import { bulletList, orderedList } from "wordgard/schema";
 import { history, undo, redo } from "wordgard/history";
-import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
+import { textPath, blockMarkdown, validateRich } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import {
   schema,
@@ -15,14 +15,14 @@ import {
   ListItem,
   BulletList,
   Paragraph,
-} from "./wordgard-model.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+} from "./wordgard-model.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 import {
   indentListItem,
   outdentListItem,
   taskLists,
   toggleTaskItem,
-} from "./wordgard-task-lists.mjs";
+} from "./wordgard-task-lists.ts";
 
 const path = textPath("one");
 

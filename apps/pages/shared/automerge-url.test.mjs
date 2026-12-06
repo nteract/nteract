@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cbor } from "./cbor.mjs";
+import { cbor } from "./cbor.ts";
 import {
   binaryToDocumentId,
   canonicalTreeId,
@@ -12,7 +12,7 @@ import {
   parseAutomergeUrl,
   stringifyAutomergeUrl,
   treeIdForDocument,
-} from "./automerge-url.mjs";
+} from "./automerge-url.ts";
 
 test("automerge URL and document ID helpers round-trip UUIDs, bytes, and URLs", () => {
   const url = generateAutomergeUrl();

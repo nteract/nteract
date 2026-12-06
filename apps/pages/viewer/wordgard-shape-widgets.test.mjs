@@ -37,10 +37,10 @@ const { Wordgard, Decoration, Widget } = await import("wordgard/editor");
 const { GardState, Transaction } = await import("wordgard/state");
 const { Elt, Leaf } = await import("wordgard/doc");
 const { RangeSet } = await import("wordgard/set");
-const { schema, decode, CodeBlock } = await import("./wordgard-model.mjs");
+const { schema, decode, CodeBlock } = await import("./wordgard-model.ts");
 
 // A rendered Mermaid diagram is a widget beside the code block's hidden
-// content hole (wordgard-widgets.mjs). It mounts the renderer on connect and
+// content hole (wordgard-widgets.ts). It mounts the renderer on connect and
 // tears it down on disconnect, so a widget left drawn but disconnected stays
 // at "Rendering diagram…".
 const lifecycle = [];

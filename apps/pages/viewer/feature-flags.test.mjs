@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GLIDE_DEFAULTS, readFlag, readGlideSettings } from "./feature-flags.mjs";
+import { GLIDE_DEFAULTS, readFlag, readGlideSettings } from "./feature-flags.ts";
 
 function browser(search = "", stored = {}, extra = {}) {
   return {
@@ -59,7 +59,7 @@ test("glide knobs read from the URL or localStorage and fall back when invalid",
 });
 
 test("only the address shortcut requests grid; the old stored flag does not", async () => {
-  const { readGridRequest } = await import("./feature-flags.mjs");
+  const { readGridRequest } = await import("./feature-flags.ts");
   assert.equal(readGridRequest(browser("?grid=1")), true);
   assert.equal(readGridRequest(browser("?show=shared&grid=on")), true);
   assert.equal(readGridRequest(browser("", { "pages.grid": "1" })), false);

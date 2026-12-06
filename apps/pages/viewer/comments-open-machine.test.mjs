@@ -3,17 +3,17 @@
 // in comments-open.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { OPEN_ATTEMPTS, commentsOpenMachine, retryDelay } from "./comments-open-machine.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
+import { OPEN_ATTEMPTS, commentsOpenMachine, retryDelay } from "./comments-open-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/comments-open.json", import.meta.url);
 
 test("the comments-open table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(commentsOpenMachine, loadTable(TABLE)), {
-    rows: 43,
-    pairs: 35,
+    rows: 67,
+    pairs: 54,
     unreachable: 0,
-    cases: 10,
+    cases: 18,
   });
 });
 

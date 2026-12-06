@@ -10,7 +10,7 @@ import {
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
@@ -84,7 +84,7 @@ async function denyMcpWrite(token) {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "garden",
           replacement: "forbidden",
         },
@@ -342,7 +342,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: agentRead.blocks[0].node_id,
+        node_id: agentRead.outline.entries[0].node_id,
         match_text: "garden.",
         replacement: "garden. Company agent edit.",
       },

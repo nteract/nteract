@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import * as A from "@automerge/automerge";
-import { commentsGenesis } from "../model/comments-doc.mjs";
-import { changesContent } from "../worker/content-activity.mjs";
-import { commentsDocumentId } from "../worker/comments-store.mjs";
+import { commentsGenesis } from "../model/comments-doc.ts";
+import { changesContent } from "../worker/content-activity.ts";
+import { commentsDocumentId } from "../worker/comments-store.ts";
 
 /**
- * Page host handle contract, call sites pinned to main 55e993b8a.
+ * Page host handle contract exercised by the Page Durable Object and its storage adapters.
  *
  * makeFixture(t) returns {repo, handle, documentId, peer(id), prepare(id, kind),
  * flush(ids), stored(id), reopen(), holdWrites(), holdAdmission(),
@@ -22,7 +22,7 @@ import { commentsDocumentId } from "../worker/comments-store.mjs";
  */
 export function handleContract(name, makeFixture) {
   describe(name, { timeout: 60_000 }, () => {
-    // worker/index.mjs:3485,3491,4496,4681: load and title projection.
+    // worker/index.ts: load and title projection.
     it("find returns a ready document with stable identity and synchronous doc()", async (t) => {
       const f = await makeFixture(t);
       const handle = await f.repo.find(f.documentId);
@@ -31,7 +31,7 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(A.getHeads(handle.doc()), A.getHeads(f.handle.doc()));
     });
 
-    // worker/mutations.mjs:243-246: awaiting update must await admitted history,
+    // worker/mutations.ts: awaiting update must await admitted history,
     // not merely invoke the mutator and leave an unobserved persistence task.
     it("update does not resolve before its local admission completes", async (t) => {
       const f = await makeFixture(t);
@@ -55,7 +55,7 @@ export function handleContract(name, makeFixture) {
       assert.equal(f.handle.doc().title, "Admitted");
     });
 
-    // worker/mutations.mjs:243-246,268-271,289-308: apply recorded bytes, then flush.
+    // worker/mutations.ts: apply recorded bytes, then flush.
     it("awaited update adopts recorded changes and preserves unknown data and old views", async (t) => {
       const f = await makeFixture(t);
       const before = f.handle.doc();
@@ -74,8 +74,8 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(f.handle.doc().future, { keep: [1, 2] });
     });
 
-    // worker/index.mjs:5729-5743 retains a doc across an await. The adapter
-    // cannot free borrowed snapshots when sync/host.mjs:339 replaces its doc.
+    // The Page host retains a document across an await. Replacing the live
+    // document after a host edit or a peer sync must preserve borrowed snapshots.
     for (const origin of ["host", "peer"])
       it(`retained snapshots support Automerge reads after a ${origin} replacement`, async (t) => {
         const f = await makeFixture(t);
@@ -105,7 +105,7 @@ export function handleContract(name, makeFixture) {
         }
       });
 
-    // worker/mutations.mjs:268-271: recovery can replay an already applied entry.
+    // worker/mutations.ts: recovery can replay an already applied entry.
     it("replaying settled changes emits no content activity", async (t) => {
       const f = await makeFixture(t);
       const peer = await f.peer();
@@ -128,7 +128,7 @@ export function handleContract(name, makeFixture) {
       assert.equal(events, 0);
     });
 
-    // worker/index.mjs:3569-3580; worker/content-activity.mjs:92.
+    // worker/index.ts; worker/content-activity.ts.
     for (const origin of ["host", "peer"])
       it(`${origin} changes emit content patches; off detaches the listener`, async (t) => {
         const f = await makeFixture(t);
@@ -171,7 +171,7 @@ export function handleContract(name, makeFixture) {
         assert.equal(seen.length, count);
       });
 
-    // worker/index.mjs:6202,6219-6235: /api/saved waits even for history-only changes.
+    // worker/index.ts: /api/saved waits even for history-only changes.
     for (const kind of ["page", "comments"])
       for (const origin of ["host", "peer"])
         for (const historyOnly of [false, true])
@@ -219,7 +219,7 @@ export function handleContract(name, makeFixture) {
             assert.equal(notifications, count);
           });
 
-    // worker/index.mjs:4263-4266; worker/page-activity.mjs:374-379.
+    // worker/index.ts; worker/page-activity.ts.
     it("inbound ephemeral messages carry the host-attested senderId and can be detached", async (t) => {
       const f = await makeFixture(t);
       const peer = await f.peer();
@@ -252,7 +252,7 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(A.getHeads(f.handle.doc()), heads);
     });
 
-    // worker/index.mjs:4272,4295,4352,5438,5586: presence, profiles and receipts.
+    // worker/index.ts: presence, profiles and receipts.
     it("broadcast reaches a peer as pages-host without writing document history", async (t) => {
       const f = await makeFixture(t);
       const peer = await f.peer();
@@ -271,7 +271,7 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(A.getHeads(f.handle.doc()), heads);
     });
 
-    // worker/index.mjs:4798-4803,5299-5305; worker/plain-sync.mjs:294-302.
+    // worker/index.ts; worker/plain-sync.ts.
     it("update admits locally; the host flush barrier waits for storage before Saved", async (t) => {
       const f = await makeFixture(t);
       const gate = f.holdWrites();
@@ -304,7 +304,7 @@ export function handleContract(name, makeFixture) {
       assert.equal((await reopened.find(f.documentId)).doc().title, "Durable");
     });
 
-    // worker/mutations.mjs:243-250,264-275: a rejected write must not produce
+    // worker/mutations.ts: a rejected write must not produce
     // a successful receipt; replay keeps the recorded hashes after peer edits.
     for (const boundary of ["admission", "storage"])
       it(`${boundary} rejection surfaces, and recorded retry keeps unrelated peer history`, async (t) => {
@@ -392,7 +392,7 @@ export function handleContract(name, makeFixture) {
       await f.flush([f.documentId]);
     });
 
-    // worker/mutations.mjs:286-314: journal enumeration need not be causal.
+    // worker/mutations.ts: journal enumeration need not be causal.
     it("dependency-reversed recorded changes apply as one closure", async (t) => {
       const f = await makeFixture(t);
       const base = f.handle.doc();
@@ -415,7 +415,7 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(history((await reopened.find(f.documentId)).doc()), expected);
     });
 
-    // worker/index.mjs:5983-5987: creation imports under the recorded ID.
+    // worker/index.ts: creation imports under the recorded ID.
     it("import preserves a supplied document ID, history, and unknown fields", async (t) => {
       const f = await makeFixture(t);
       const id = commentsDocumentId("33333333-3333-4333-8333-333333333333");
@@ -436,7 +436,7 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(restored.doc(), { title: "Imported", future: { preserved: true } });
     });
 
-    // worker/comments-store.mjs:20-38; worker/index.mjs:3644-3651,4782-4803.
+    // worker/comments-store.ts; worker/index.ts.
     it("comments genesis reimport merges existing history and flushes both documents", async (t) => {
       const f = await makeFixture(t);
       const uuid = "22222222-2222-4222-8222-222222222222";
@@ -481,7 +481,7 @@ export function handleContract(name, makeFixture) {
       }
     });
 
-    // worker/index.mjs:5936-5949: repo deletion is local; forget purges host storage.
+    // worker/index.ts: repo deletion is local; forget purges host storage.
     it("delete invalidates retained handles, then forget removes durable history", async (t) => {
       const f = await makeFixture(t);
       await f.repo.delete(f.documentId);
@@ -490,7 +490,7 @@ export function handleContract(name, makeFixture) {
       assert.equal(await f.stored(f.documentId), null);
     });
 
-    // worker/index.mjs:5936-5949: restart deletes from metadata without opening
+    // worker/index.ts: restart deletes from metadata without opening
     // either document. Repeated lifecycle effects must remain idempotent.
     it("deletes unopened Page and comments by ID, repeatedly", async (t) => {
       const f = await makeFixture(t);
@@ -506,7 +506,7 @@ export function handleContract(name, makeFixture) {
       }
     });
 
-    // worker/index.mjs:5936-5949: a queued admission must not restore purged bytes.
+    // worker/index.ts: a queued admission must not restore purged bytes.
     for (const kind of ["page", "comments"])
       it(`queued ${kind} write overlapping delete cannot resurrect storage`, async (t) => {
         const f = await makeFixture(t);
@@ -540,7 +540,7 @@ export function handleContract(name, makeFixture) {
         assert.equal(await f.stored(id), null);
       });
 
-    // worker/plain-sync.mjs:433-435: teardown is awaitable, repeatable, and closes transport.
+    // worker/plain-sync.ts: teardown is awaitable, repeatable, and closes transport.
     it("shutdown is repeatable and rejects new work", async (t) => {
       const f = await makeFixture(t);
       await f.flush([f.documentId]);

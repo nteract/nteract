@@ -2,24 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { retryDelay } from "./content-activity.mjs";
-import { COMMENT_INBOX_PUSH_KEY, inboxThreads } from "./comment-inbox-push.mjs";
+import { retryDelay } from "./content-activity.ts";
+import { COMMENT_INBOX_PUSH_KEY, inboxThreads } from "./comment-inbox-push.ts";
 import {
   CommentInboxWriter,
   commentInboxBounds,
   commentInboxWriterMachine,
   removeDeletedInboxPage,
-} from "./comment-inbox-writer.mjs";
-import { SearchCallRefused } from "./search-push-writer.mjs";
+} from "./comment-inbox-writer.ts";
+import { SearchCallRefused } from "./search-push-writer.ts";
 import {
   applyInboxPush,
   applyInboxRemoval,
   listInbox,
   markInboxRead,
   migrateCommentInbox,
-} from "./user-comment-inbox.mjs";
+} from "./user-comment-inbox.ts";
 
 const NOW = Date.parse("2026-11-30T00:00:00.000Z");
 const pageId = "00000006-0000-4000-8000-000000000000";

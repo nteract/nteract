@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -7,10 +8,14 @@ import {
   ServerSessionGrantRejected,
 } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
-import { authenticate } from "./auth.mjs";
-import worker from "./index.mjs";
-import { kiloSignIn } from "./kilo-config.mjs";
-import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.mjs";
+import { authenticate } from "./auth.ts";
+import worker from "./index.ts";
+import { kiloSignIn } from "./kilo-config.ts";
+import { DEFAULT_MINT_TIMEOUT_MS } from "./kilo-exchange.ts";
+import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.ts";
+import { lookupProfilePictures, recordProfilePicture } from "./profile-pictures.ts";
+import { world } from "./projects-fixture.mjs";
+import { newCommentsDoc } from "../model/comments-test-support.mjs";
 
 const origin = "http://127.0.0.1:9477";
 const audience = "pages-test";
@@ -110,6 +115,128 @@ async function sessionOf(env, response) {
   if (!cookie) return null;
   return readServerAppSession(env, request("/", { cookie }), Math.floor(Date.now() / 1000));
 }
+
+test("scoped callbacks keep invalid attempts from consuming the browser handoff", async (t) => {
+  const serviceBearer = "local.scoped.fixture";
+  let mintCount = 0;
+  const { env, kilo } = await fixture(t, {
+    PAGES_KILO_SCOPED_EXCHANGE: "true",
+    STS: {
+      async mintTokens({ tokens }) {
+        mintCount++;
+        const [claim] = tokens;
+        if (
+          tokens.length !== 1 ||
+          claim.audience !== "web" ||
+          claim.scope !== "web:pages-auth.exchange"
+        )
+          return { status: "invalid_request" };
+        return { status: "ok", tokens: [{ ...claim, status: "issued", token: serviceBearer }] };
+      },
+    },
+  });
+  const started = await begin(env);
+  const enter = new URL(started.enter);
+  const state = enter.searchParams.get("state");
+  const challenge = enter.searchParams.get("challenge");
+  assert.match(state, /^s1_[A-Za-z0-9_-]{43}$/);
+  assert.match(challenge, /^[A-Za-z0-9_-]{43}$/);
+  const address = new URL(await throughKilo(started.enter));
+  assert.deepEqual([...address.searchParams.keys()].sort(), ["code", "state"]);
+  const wrongOrigin = new URL(address);
+  wrongOrigin.port = "9478";
+  assert.equal((await callback(env, wrongOrigin.href, started.cookie)).status, 400);
+  assert.equal((await callback(env, address.href)).status, 400);
+  assert.equal(mintCount, 0);
+  assert.equal(rows(env).length, 1);
+
+  kilo.respond((_req, res) => res.writeHead(400).end());
+  assert.equal((await callback(env, address.href, started.cookie)).status, 400);
+  assert.equal(rows(env).length, 1);
+
+  const validCode = address.searchParams.get("code");
+  kilo.respond((req, res, body) => {
+    const accepted =
+      req.headers.authorization === `Bearer ${serviceBearer}` &&
+      body.code === validCode &&
+      body.audience === audience &&
+      body.origin === origin &&
+      body.state === state &&
+      createHash("sha256").update(body.verifier).digest("base64url") === challenge;
+    res.writeHead(accepted ? 200 : 400).end(
+      JSON.stringify({
+        user: { id: user.id, name: user.name },
+        organizations: [{ id: "org-one", name: "One" }],
+      }),
+    );
+  });
+  const response = await callback(env, address.href, started.cookie);
+  assert.equal(response.status, 303);
+  assert.ok(await sessionOf(env, response));
+  assert.deepEqual(rows(env), []);
+  const replay = await callback(env, address.href, started.cookie);
+  assert.equal(replay.status, 400);
+  assert.equal(mintCount, 2);
+});
+
+test("scoped callbacks return 503 when STS minting stalls, dispose late results, and never call Kilo", async (t) => {
+  const mintStarted = Promise.withResolvers();
+  const mintResult = Promise.withResolvers();
+  let exchangeRequests = 0;
+  const { env, kilo, lines } = await fixture(t, {
+    PAGES_KILO_SCOPED_EXCHANGE: "true",
+    STS: {
+      mintTokens() {
+        mintStarted.resolve();
+        return mintResult.promise;
+      },
+    },
+  });
+  const started = await begin(env, { returnTo: "/p/abc" });
+  const address = new URL(await throughKilo(started.enter));
+  kilo.respond((_req, res) => {
+    exchangeRequests++;
+    res.writeHead(200).end(JSON.stringify({ user: { id: user.id, name: user.name } }));
+  });
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = callback(env, address.href, started.cookie);
+    await mintStarted.promise;
+    t.mock.timers.tick(DEFAULT_MINT_TIMEOUT_MS);
+
+    const response = await pending;
+    assert.equal(response.status, 503);
+    assert.equal(setCookie(response, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(reasons(lines)[0].reason, "kilo_unavailable");
+    assert.match(await response.text(), /href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"/);
+    assert.equal(rows(env).length, 1);
+    assert.equal(exchangeRequests, 0);
+    assert.equal(kilo.exchanges().length, 0);
+
+    let disposed = 0;
+    mintResult.resolve({
+      status: "ok",
+      tokens: [
+        {
+          audience: "web",
+          scope: "web:pages-auth.exchange",
+          status: "issued",
+          token: "late.scoped.fixture",
+        },
+      ],
+      [Symbol.dispose]() {
+        disposed++;
+      },
+    });
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    assert.equal(disposed, 1);
+    assert.equal(exchangeRequests, 0);
+    assert.equal(kilo.exchanges().length, 0);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
 
 test("a sign-in that starts and ends in one browser makes a session without an email", async (t) => {
   const { env, kilo, lines } = await fixture(t);
@@ -426,4 +553,124 @@ test("a Kilo session is never renewed", async (t) => {
     provider.refresh({ kind: "kilo-handoff", appUrl: env.PAGES_KILO_APP_URL, userId: user.id }),
     ServerSessionGrantRejected,
   );
+});
+
+test("Kilo sign-in threads image_url into session accountMenu.picture and D1 cache, clears on null, and leaves cache intact when omitted", async (t) => {
+  const { env, kilo } = await fixture(t);
+  const picture = "https://lh3.googleusercontent.com/a/example-person";
+  const signInWith = async (account) => {
+    kilo.signIn(account);
+    const started = await begin(env);
+    const signedIn = await callback(env, await throughKilo(started.enter), started.cookie);
+    assert.equal(signedIn.status, 303);
+    return setCookie(signedIn, SERVER_SESSION_COOKIE);
+  };
+
+  // Sign-in with image_url persists avatarUrl in session + accountMenu.picture + D1 cache.
+  const cookie = await signInWith({ ...user, imageUrl: picture });
+  const authSession = await worker.fetch(request("/api/auth/session", { cookie }), env);
+  assert.equal(authSession.status, 200);
+  const body = await authSession.json();
+  const principal = body.identity.principal;
+  assert.equal(body.accountMenu?.picture, picture);
+  assert.equal((await lookupProfilePictures(env.DB, [principal])).get(principal), picture);
+
+  // Sign-in when Kilo omits image_url is a clean no-op and keeps the cached directory picture.
+  const cookieNoField = await signInWith({ ...user });
+  const noFieldSession = await (
+    await worker.fetch(request("/api/auth/session", { cookie: cookieNoField }), env)
+  ).json();
+  assert.equal(noFieldSession.accountMenu?.picture, undefined);
+  assert.equal((await lookupProfilePictures(env.DB, [principal])).get(principal), picture);
+
+  // Sign-in with explicit image_url: null clears the cached picture.
+  await signInWith({ ...user, imageUrl: null });
+  assert.equal((await lookupProfilePictures(env.DB, [principal])).size, 0);
+});
+
+test("Kilo comment-author-pictures serves cached pictures only for visible comment authors on the Page", async (t) => {
+  const w = await world(t, { kilo: {} });
+  const pagesOrigin = w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
+  Object.assign(w.env, {
+    NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+    NOTEBOOK_CLOUD_OIDC_FLOW: "server",
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: "kilo-session-fixture-secret-".repeat(3),
+  });
+  const pageEnv = w.env;
+  w.kilo.signIn({ ...user, imageUrl: "https://avatars.example/owner.png" });
+  const start = await handleKiloSignIn(
+    new Request(new URL("/api/auth/login?return_to=%2Fpages", pagesOrigin)),
+    pageEnv,
+  );
+  const bindCookie = setCookie(start, BINDING);
+  const kiloAnswer = await fetch(start.headers.get("location"), { redirect: "manual" });
+  const signedIn = await handleKiloSignIn(
+    new Request(kiloAnswer.headers.get("location"), { headers: { cookie: bindCookie } }),
+    pageEnv,
+  );
+  assert.equal(signedIn.status, 303);
+  const cookie = setCookie(signedIn, SERVER_SESSION_COOKIE);
+  const browserHeaders = {
+    cookie,
+    origin: pagesOrigin,
+    "sec-fetch-site": "same-origin",
+    "content-type": "application/json",
+  };
+  const created = await worker.fetch(
+    new Request(new URL("/api/tools", pagesOrigin), {
+      method: "POST",
+      headers: browserHeaders,
+      body: JSON.stringify({
+        operation: "create_page",
+        arguments: { title: "Avatars", markdown: "Hello world", nonce: w.key() },
+      }),
+    }),
+    pageEnv,
+  );
+  assert.equal(created.status, 200, await created.clone().text());
+  const { page_id } = await created.json();
+
+  // Seed a visible human comment on the Page's comments doc and cache pictures for commenter + stranger.
+  const host = w.page(page_id);
+  host.commentsUuid = crypto.randomUUID();
+  const comments = newCommentsDoc(host.commentsUuid);
+  comments.threads["thr-1"] = {
+    id: "thr-1",
+    state: "open",
+    created_at: Date.now(),
+    messages: [
+      {
+        id: "msg-1",
+        author: { principal: "user:kilo:commenter", display_name: "Colleague" },
+        body: "Looks good",
+        created_at: Date.now(),
+      },
+    ],
+  };
+  host.commentsHandle = { doc: () => comments };
+  await recordProfilePicture(
+    pageEnv.DB,
+    "user:kilo:commenter",
+    "https://avatars.example/commenter.png",
+  );
+  await recordProfilePicture(
+    pageEnv.DB,
+    "user:kilo:stranger",
+    "https://avatars.example/stranger.png",
+  );
+
+  const res = await worker.fetch(
+    new Request(new URL(`/api/pages/${page_id}/comment-author-pictures`, pagesOrigin), {
+      method: "POST",
+      headers: browserHeaders,
+      body: JSON.stringify({
+        principals: ["user:kilo:commenter", "user:kilo:stranger", "user:kilo:nobody"],
+      }),
+    }),
+    pageEnv,
+  );
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.deepEqual(await res.json(), {
+    pictures: { "user:kilo:commenter": "https://avatars.example/commenter.png" },
+  });
 });

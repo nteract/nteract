@@ -1,15 +1,14 @@
 // Disposable local OIDC fixture: native comment tables from agents, pasted images,
 // drafts, modal menus and read-back.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9916";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-rich-comments-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9916");
+const output = await smokeOutput("/tmp/pages-rich-comments-browser");
+const browser = await launchSmokeBrowser();
 const page = await browser.newPage({ viewport: { width: 1320, height: 1000 } });
 const report = { origin, completed: [], errors: [] };
 page.on("pageerror", (error) => report.errors.push(error.message));
@@ -126,7 +125,7 @@ async function select(editor, text) {
 /**
  * The prose-entry hints on a writing surface: AutoFill off, correction and
  * capitalization on so the iOS keyboard keeps QuickType. See
- * viewer/prose-entry.mjs.
+ * viewer/prose-entry.ts.
  */
 async function expectProseEntry(field, name, spellcheck = "true") {
   const attributes = await field.evaluate((element) =>
@@ -146,7 +145,7 @@ async function expectProseEntry(field, name, spellcheck = "true") {
 try {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const created = await mutate("create_page", {
     title: "Rich comments QA",
     markdown: "A passage for discussion.",
@@ -157,14 +156,14 @@ try {
   const { result: legacy } = await mutate("manage_page_comment", {
     page_id: pageId,
     action: "add",
-    node_id: document.blocks[0].node_id,
+    node_id: document.outline.entries[0].node_id,
     body: "**Legacy literal** | value |",
     body_format: "plain",
   });
   const { result: added } = await mutate("manage_page_comment", {
     page_id: pageId,
     action: "add",
-    node_id: document.blocks[0].node_id,
+    node_id: document.outline.entries[0].node_id,
     selected_text: "passage",
     body: "**Native discussion**\n\n| Approach | Tradeoff |\n| --- | --- |\n| Rich text | **Editable cells** |\n| Markdown | `Agent friendly` |",
     body_format: "markdown",

@@ -10,7 +10,7 @@ import {
   blockMarkdown,
   parseMarkdown,
   exportMarkdown,
-} from "../model/richtext.mjs";
+} from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import {
   decode,
@@ -23,8 +23,8 @@ import {
   Alignment,
   Strong,
   Strikethrough,
-} from "./wordgard-model.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+} from "./wordgard-model.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 
 const path = textPath("one");
 const nativeTableSpans = (markdown) => encode(parseMarkdown(markdown));

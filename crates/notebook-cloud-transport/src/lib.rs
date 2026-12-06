@@ -54,7 +54,10 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{connect_async_tls_with_config, MaybeTlsStream, WebSocketStream};
+
+pub mod tls;
+pub use tls::{cloud_rustls_client_config, cloud_ws_connector};
 use tracing::{debug, info, warn};
 
 /// First-byte constant for the session-control channel (`cloud_room_ready`
@@ -742,18 +745,20 @@ impl CloudWsFrameTransport {
             self.ws_url, self.config.scope
         );
 
-        let (ws, resp) = match connect_async(request).await {
-            Ok(ok) => ok,
-            Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
-                let status = resp.status();
-                let body = resp
-                    .into_body()
-                    .map(|b| String::from_utf8_lossy(&b).into_owned())
-                    .unwrap_or_default();
-                return Err(upgrade_rejection_error(status, &body));
-            }
-            Err(e) => return Err(std::io::Error::other(format!("websocket connect: {e}"))),
-        };
+        let connector = cloud_ws_connector()?;
+        let (ws, resp) =
+            match connect_async_tls_with_config(request, None, false, Some(connector)).await {
+                Ok(ok) => ok,
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+                    let status = resp.status();
+                    let body = resp
+                        .into_body()
+                        .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        .unwrap_or_default();
+                    return Err(upgrade_rejection_error(status, &body));
+                }
+                Err(e) => return Err(std::io::Error::other(format!("websocket connect: {e}"))),
+            };
         debug!("[cloud-transport] connected: HTTP {}", resp.status());
 
         let (sink, stream) = ws.split();
@@ -1037,7 +1042,9 @@ mod tests {
             }
             ws
         });
-        let (client, _) = connect_async(format!("ws://{addr}")).await.unwrap();
+        let (client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
         let (_sink, stream) = client.split();
         let mut source = CloudWsSource {
             stream,

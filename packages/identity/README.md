@@ -20,6 +20,6 @@ The package has no runtime dependencies and no host APIs. `runtimed` re-exports
 the scope and color names, so notebook code that imports them from `runtimed`
 keeps working.
 
-Pages is not in the pnpm workspace. It resolves `@nteract/identity` through the
-`paths` entry in `apps/pages/tsconfig.json`, which its esbuild build and `tsx`
-test runner both read.
+Pages imports `@nteract/identity` as a workspace dependency. Its editor,
+typecheck, build, and tests resolve the same package source through the
+[Pages TypeScript configs](../../apps/pages/AGENTS.md#shared-source).

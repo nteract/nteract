@@ -1,3 +1,4 @@
+// @ts-check
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
@@ -40,9 +41,18 @@ export const WORDGARD_PATCHES = Object.freeze([
   ],
 ]);
 
+/** @param {string} root */
 export function patchWordgard(root) {
+  /** @type {unknown} */
   const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
-  if (pkg.name !== "wordgard" || pkg.version !== "0.7.0")
+  if (
+    typeof pkg !== "object" ||
+    pkg === null ||
+    !("name" in pkg) ||
+    pkg.name !== "wordgard" ||
+    !("version" in pkg) ||
+    pkg.version !== "0.7.0"
+  )
     throw new Error("Unexpected Wordgard package version");
   const path = `${root}/dist/editor.js`;
   let source = readFileSync(path, "utf8");

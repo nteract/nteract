@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { Leaf, parse, serialize } from "wordgard/doc";
-import { schema, encode, decode, Alignment, Table, TableRow, Cell } from "./wordgard-model.mjs";
+import { schema, encode, decode, Alignment, Table, TableRow, Cell } from "./wordgard-model.ts";
 
 function table(mark) {
   return schema.doc([

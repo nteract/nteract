@@ -1,9 +1,9 @@
 // TEST-ONLY entry. Never imported by build.mjs or copied into a publication.
-import worker from "../../worker/index.mjs";
+import worker from "../../worker/index.ts";
 import { createLocalOidcIssuer } from "@nteract/local-oidc";
 import { fixtureFetch } from "./local-api-keys.mjs";
-import { localOidcStore } from "../../worker/local-oidc-store.mjs";
-export { Page, Catalog, PageRecords, Space } from "../../worker/index.mjs";
+import { localOidcStore } from "../../worker/local-oidc-store.ts";
+export { Page, Catalog, PageRecords, Space } from "../../worker/index.ts";
 
 const origin = PAGES_E2E_ORIGIN;
 globalThis.fetch = fixtureFetch(origin, PAGES_E2E_RESPONSES, globalThis.fetch.bind(globalThis));

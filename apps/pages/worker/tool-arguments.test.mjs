@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { gatewayFixture, pageId, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
 import {
   API_ARGUMENTS,
   REST_ARGUMENTS,
   allowedArguments,
   hostArguments,
-} from "./tool-arguments.mjs";
-import { CLEAR, tools } from "../mcp.mjs";
+} from "./tool-arguments.ts";
+import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, tools } from "../mcp.ts";
 
 /** A gateway whose Catalog records what reaches it and answers 200. */
 async function gateway(t) {
@@ -101,6 +101,9 @@ test("an argument an operation doesn't take is refused before anything runs, ove
     await g.mcp("restore_page", { page_id: pageId, nonce, expected_principal: "x" }),
     "expected_principal",
   );
+  refused(await g.mcp("list_pages", { include_cards: true }), "include_cards");
+  assert.equal(allowedArguments("list_pages", "http-tools").has("include_cards"), true);
+  assert.equal(allowedArguments("list_pages", "http-rest").has("include_cards"), false);
   assert.equal(g.forwarded.length, 0, "no Page saw a refused call");
   assert.deepEqual(g.catalog, [], "no Catalog saw a refused call");
 });
@@ -132,7 +135,7 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
       g.env,
     );
   for (const role of [CLEAR, null]) {
-    assert.equal((await sent(() => g.mcp("manage_page_access", access(role)))).role, null);
+    assert.equal((await sent(() => g.mcp("manage_access", access(role)))).role, null);
     assert.equal(
       (await sent(() => g.tool("bearer", "manage_page_access", access(role)))).role,
       null,
@@ -140,7 +143,7 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
     assert.equal((await sent(() => rest(access(role)))).role, null);
   }
   assert.equal((await sent(() => rest(access("viewer")))).role, "viewer");
-  assert.equal((await sent(() => g.mcp("manage_page_access", access("editor")))).role, "editor");
+  assert.equal((await sent(() => g.mcp("manage_access", access("editor")))).role, "editor");
 
   const setNode = (align) => ({
     op: "set_node",
@@ -218,7 +221,7 @@ test("every /api/tools operation declares the arguments it takes", () => {
     (name) => !tools.some((tool) => tool.name === name),
   );
   assert.deepEqual(schemaless.sort(), [
-    "list_comment_inbox",
+    "manage_project_access",
     "mark_comment_inbox_read",
     "page_cards",
     "read_page_presence",
@@ -226,11 +229,52 @@ test("every /api/tools operation declares the arguments it takes", () => {
     "report_page_progress",
   ]);
   for (const name of schemaless) assert.ok(allowedArguments(name, "http-tools").size > 0, name);
-  // Over MCP an operation takes exactly its schema.
-  for (const tool of tools)
+  // Over MCP an operation takes its schema (list_projects routes project_id to
+  // get_project at the MCP edge, so the underlying host operation takes only
+  // cursor/limit; list_page_comments routes its queue arguments to the inbox
+  // read).
+  for (const tool of tools) {
+    const expected = Object.keys(tool.inputSchema.properties ?? {})
+      .filter((key) => !(tool.name === "list_projects" && key === "project_id"))
+      .filter((key) => !(tool.name === "list_page_comments" && QUEUE_ARGUMENTS.includes(key)))
+      .sort();
     assert.deepEqual(
       [...allowedArguments(tool.name, "mcp", { credentialKind: "oidc" })].sort(),
-      Object.keys(tool.inputSchema.properties ?? {}).sort(),
+      expected,
       tool.name,
     );
+  }
+
+  // Consolidated MCP schemas stay in lockstep with the union of their underlying
+  // host operation allowlists, so adding a field to one can never silently drift.
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const union = (ops, extra = []) =>
+    [
+      ...new Set([
+        ...extra,
+        ...ops.flatMap((op) => [...allowedArguments(op, "mcp", { credentialKind: "oidc" })]),
+      ]),
+    ].sort();
+  for (const [mcpName, hostOps, extra] of [
+    ["get_access", ["get_page_access", "get_project_access"], []],
+    ["manage_access", ["manage_page_access", "manage_project_access"], []],
+    ["list_projects", ["list_projects", "get_project"], []],
+    ["manage_project", ["create_project", "update_project"], ["action"]],
+  ]) {
+    assert.deepEqual(
+      Object.keys(byName.get(mcpName).inputSchema.properties ?? {}).sort(),
+      union(hostOps, extra),
+      `${mcpName} schema properties must equal union of ${hostOps.join(" + ")}`,
+    );
+  }
+  // list_page_comments without a Page is the inbox read with view "agents",
+  // which the MCP edge sets.
+  assert.deepEqual(
+    Object.keys(byName.get("list_page_comments").inputSchema.properties).sort(),
+    union([QUEUE_OPERATION, "list_page_comments"]).filter((key) => key !== "view"),
+  );
+  assert.deepEqual(
+    [...allowedArguments(QUEUE_OPERATION, "http-tools", { credentialKind: "oidc" })].sort(),
+    ["after", "before", "limit", "view"],
+  );
 });

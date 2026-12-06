@@ -4,20 +4,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.mjs";
-import { lexModuleImports } from "../shared/module-imports.mjs";
-import { validateViewOperation } from "../model/view-doc.mjs";
+import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
+import { lexModuleImports } from "../shared/module-imports.ts";
+import { validateViewOperation } from "../model/view-doc.ts";
+import { standardImports } from "../shared/widget-imports.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
-import { Page } from "./index.mjs";
-import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.mjs";
+import { Page } from "./index.ts";
+import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
 
 const ENTRY = "e".repeat(64),
   HELPER = "f".repeat(64),
   NEXT_HELPER = "c".repeat(64),
   DATA = "d".repeat(64);
 // What every host's views can import from its library catalog.
-const LIBRARIES =
-  "one of the host's libraries (react, react-dom, react-dom/client, react/jsx-runtime, d3, @observablehq/plot, @nteract/sift/parquet)";
+const LIBRARIES = `one of the host's libraries (${standardImports.join(", ")})`;
 
 /** A Page with three sources: `main` (asset ENTRY) and `helper` (HELPER),
  * both JavaScript, and `sales` (DATA), a dataset. `code` maps an asset id to
@@ -103,7 +103,21 @@ async function importsHost(t) {
   );
   assert.equal(sources.status, 200, JSON.stringify(sources.body));
   const views = async () => (await tool("read_page", { views: true })).body.views;
-  return { code, tool, edit, revision, views };
+  // This fixture swaps code under fixed synthetic asset ids rather than
+  // content-addressed hashes, so replacing an entry clears the host's cache.
+  const mutableCode = {
+    get: (id) => code.get(id),
+    set: (id, text) => {
+      code.set(id, text);
+      host.sourceBytes?.clear();
+      return mutableCode;
+    },
+    delete: (id) => {
+      host.sourceBytes?.clear();
+      return code.delete(id);
+    },
+  };
+  return { code: mutableCode, tool, edit, revision, views };
 }
 
 const moduleView = (fields = {}) => ({
@@ -169,24 +183,27 @@ test("react is accepted on a host with no catalog configuration, and the save pi
   const written = await h.edit([moduleView()]);
   assert.equal(written.status, 200, JSON.stringify(written.body));
   assert.equal(written.body.result.edits[0].catalog_revision, LIBRARY_CATALOG_REVISION);
-  // read_page lists the libraries the check accepted.
-  const read = await h.tool("read_page", { include_content: false });
-  assert.deepEqual(read.body.libraries, [
-    "react",
-    "react-dom",
-    "react-dom/client",
-    "react/jsx-runtime",
-    "d3",
-    "@observablehq/plot",
-    "@nteract/sift/parquet",
-  ]);
+  // Default read_page omits libraries to avoid per-turn bloat; views: true and view_id include them.
+  const defaultRead = await h.tool("read_page", { include_content: false });
+  assert.equal(defaultRead.body.libraries, undefined);
+  const viewsRead = await h.tool("read_page", { views: true });
+  assert.deepEqual(viewsRead.body.libraries, standardImports);
+  const viewRead = await h.tool("read_page", { view_id: "chart" });
+  assert.deepEqual(viewRead.body.libraries, standardImports);
+  const viewsFalseRead = await h.tool("read_page", { views: false, include_content: false });
+  assert.equal(viewsFalseRead.status, 200);
+  assert.equal(viewsFalseRead.body.libraries, undefined);
+  const missingViewRead = await h.tool("read_page", { view_id: "no-such-view" });
+  assert.equal(missingViewRead.status, 404);
+  assert.equal(missingViewRead.body.libraries, undefined);
   // A subpath the catalog doesn't list is still refused.
   h.code.set(ENTRY, `import { renderToString } from "react-dom/server";\n${render}`);
   const subpath = await h.edit([moduleView({ view_revision: "1" })]);
   assert.equal(subpath.status, 400);
-  assert.match(
-    subpath.body.error,
-    /"react-dom\/server" in the module\. A view can import one of the host's libraries \(react, react-dom, react-dom\/client, react\/jsx-runtime, d3, @observablehq\/plot, @nteract\/sift\/parquet\), /,
+  assert.ok(
+    subpath.body.error.includes(
+      `"react-dom/server" in the module. A view can import ${LIBRARIES},`,
+    ),
   );
 });
 

@@ -10,7 +10,7 @@
 //
 // It prints each case's outcomes ("missing" means the waiter ran in another
 // isolate and proves nothing). Exit status 2 means some waiter hung, so
-// worker/isolate-setup.mjs is still needed. Exit status 3 means no waiter hung
+// worker/isolate-setup.ts is still needed. Exit status 3 means no waiter hung
 // but some run was inconclusive. Exit status 0 means every waiter finished.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";

@@ -3,14 +3,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, orderedBlockIds, applyPageOperation } from "./page.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { documentFeatures } from "./schema-features.mjs";
-import { decode, encode } from "./wordgard-doc.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { imageIds } from "./image-ids.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { createPageData, initializePage, orderedBlockIds, applyPageOperation } from "./page.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { documentFeatures } from "./schema-features.ts";
+import { decode, encode } from "./wordgard-doc.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { imageIds } from "./image-ids.ts";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "rich_edits", title: "Rich edits" }));
@@ -89,6 +89,11 @@ test("edit_page rejects fields from another operation", () => {
     [{ op: "set_node", match_text: "Hello", level: 2 }],
     /set_node does not take level; its fields are node_id, match_text, context_before, context_after, occurrence, type, attrs$/,
   );
+  refuses(
+    doc,
+    [{ op: "set_node", match_text: "Hello", markdown: "New" }],
+    /set_node does not take markdown \(use replace_match or replace_nodes to edit text\); its fields are/,
+  );
   refuses(doc, [{ op: "set_title", title: null }], /set_title takes title as a string/);
   // Each is a valid insert apart from the top-level type.
   refuses(
@@ -105,7 +110,7 @@ test("edit_page rejects fields from another operation", () => {
         node: { type: "dataframe", attrs: { asset_id: "a".repeat(64) } },
       },
     ],
-    /insert_node does not take type; it takes node and after_node_id/,
+    /insert_node does not take node; it takes type, attrs and after_node_id/,
   );
   refuses(doc, [null], /Each operation is an object with an op/);
   refuses(doc, [[]], /Each operation is an object with an op/);
@@ -382,7 +387,7 @@ test("replacement_markdown refuses blocks, line breaks, code text and doubled re
   refuses(doc, [{ ...base, replacement_markdown: "# Heading" }], /inline Markdown on one line/);
   refuses(doc, [{ ...base, replacement_markdown: "- item" }], /inline Markdown on one line/);
   refuses(doc, [{ ...base, replacement_markdown: "a\nb" }], /inline Markdown on one line/);
-  refuses(doc, [{ ...base, replacement_markdown: "$x$" }], /math/i);
+  refuses(doc, [{ ...base, replacement_markdown: "$x$" }], /inline Markdown/i);
   refuses(
     doc,
     [{ ...base, replacement: "x", replacement_markdown: "x" }],
@@ -806,7 +811,7 @@ test("target scope keeps unsupported_markdown and lets set_node share a passage"
           op: "replace_match",
           node_id: blockAddress(doc, id),
           match_text: "beta",
-          replacement_markdown: "$x$",
+          replacement_markdown: "<section>x</section>",
         },
       ]),
     (error) => error.code === "unsupported_markdown" && !!error.details?.unsupported,

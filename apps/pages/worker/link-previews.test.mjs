@@ -10,19 +10,19 @@ import {
   serverSessionContext,
   serverSessionId,
 } from "@nteract/session";
-import worker, { Page } from "./index.mjs";
+import worker, { Page } from "./index.ts";
 import { world } from "./projects-fixture.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import { proposeAccessUpdate } from "./access.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { catalogIndexTimeouts } from "./catalog-index.mjs";
-import { CONTENT_ACTIVITY_KEY } from "./content-activity.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { CONTENT_ACTIVITY_KEY } from "./content-activity.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
-import { proposeSharingMutation } from "./sharing.mjs";
-import { trashRecord } from "./trash.mjs";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
+import { proposeSharingMutation } from "./sharing.ts";
+import { trashRecord } from "./trash.ts";
 import { commentsUuid, fixture, pageId as fixturePageId } from "./trash-fixture.mjs";
-import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.mjs";
+import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.ts";
 import {
   LINK_PREVIEW_PATH,
   PAGE_UNAVAILABLE,
@@ -31,9 +31,9 @@ import {
   checkProjectPreview,
   foreignFetch,
   readLinkRoute,
-} from "./link-previews.mjs";
-import { invitedProjects } from "./project-invitations.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
+} from "./link-previews.ts";
+import { invitedProjects } from "./project-invitations.ts";
+import { cardKey, pageCard } from "../model/page-card.ts";
 
 const origin = "https://pages.invalid";
 const namespace = "user:anaconda-fixture";
@@ -548,7 +548,7 @@ test("card.json reads the stored card and the card image info page_cards attache
   // The image route is unchanged: page_cards' decision, from the reader's
   // Catalog. The owner loads the image; a Project member with no Catalog
   // entry for the Page gets a 404, and the viewer keeps the JSON card
-  // (PageCardImage.jsx). A stranger gets neither.
+  // (PageCardImage.tsx). A stranger gets neither.
   assert.equal(await imageStatus("owner"), 200);
   assert.equal(await imageStatus("project"), 404);
   assert.equal(await imageStatus("stranger"), 404);

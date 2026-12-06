@@ -1,4 +1,5 @@
 // Browser checks of the real frame boundary and Pages' source adapter.
+import { launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -9,13 +10,15 @@ import { browserSiftPlugin, siftCsvWasmPath, siftWasmPath } from "./browser-sift
 import { chromium, firefox, webkit, expect } from "@playwright/test";
 import { prepareFrameHtml } from "./build-output.mjs";
 import { parquetFixture } from "../test/parquet-fixture.mjs";
-import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.mjs";
+import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.ts";
 await prepareFrameHtml();
-const { default: worker } = await import("../output/worker.mjs");
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
-import { OUTPUT_FRAME_PATH } from "../shared/output-frame-paths.mjs";
+const { default: worker } = await import("../output/worker.ts");
+import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { OUTPUT_FRAME_PATH } from "../shared/output-frame-paths.ts";
 import { BOOT_FAILURE } from "@nteract/output-frame/lifecycle";
-import { libraryCatalogResponse } from "../worker/library-catalog.mjs";
+import { buildLibraryCatalog } from "./library-catalog.mjs";
+import { mediaGuide } from "../agent-media-guides.ts";
+import { libraryCatalogResponse } from "../worker/library-catalog.ts";
 import { localFrameCsp } from "./local-frame-csp.mjs";
 // The page's origin, once its server listens below.
 let pageOrigin;
@@ -92,7 +95,10 @@ const baseStyle = await readFile(
   new URL(import.meta.resolve("@nteract/output-frame/styles.css")),
   "utf8",
 );
-const editorStyle = await readFile(new URL("../viewer/wordgard.css", import.meta.url), "utf8");
+const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
+  /```js\n(import Plotly [\s\S]*?)\n```/,
+);
+assert.ok(plotlyExample, "The views guide must contain its runnable Plotly example.");
 const entries = {
   counter: [
     await readFile(new URL("../test/fixtures/anywidget-counter/index.mjs", import.meta.url)),
@@ -226,6 +232,18 @@ export async function render({ el }) {
     Buffer.from('export default {initialize(){throw Error("intentional failure")},render(){}}'),
     "text/javascript",
   ],
+  "plotly-example": [Buffer.from(plotlyExample[1]), "text/javascript"],
+  "plotly-scene": [
+    Buffer.from(`import Plotly from "plotly.js";
+export async function render({el}) {
+  await Plotly.newPlot(el, [{type:"scatter3d", mode:"markers", x:[1,2,3], y:[3,1,2], z:[1,3,2]}], {height:400});
+  el.on("plotly_relayout", event => {
+    if (event["scene.camera"]) el.dataset.camera = JSON.stringify(event["scene.camera"]);
+  });
+  return () => Plotly.purge(el);
+}`),
+    "text/javascript",
+  ],
   // A module view that imports a library from this origin's catalog.
   libview: [
     Buffer.from(`import { shout } from 'catalog-shout';
@@ -249,8 +267,14 @@ const libraryManifest =
     2,
   ) + "\n";
 const libraryRevision = sha256Hex(libraryManifest);
+const plotlyCatalog = await buildLibraryCatalog(process.cwd(), { entries: ["plotly.js"] });
 const libraryAssets = {
   async fetch(request) {
+    const pathname = new URL(request.url).pathname;
+    if (pathname.startsWith(`/catalog/${plotlyCatalog.revision}/`)) {
+      const bytes = plotlyCatalog.files.get(pathname.split("/").at(-1));
+      if (bytes) return new Response(bytes);
+    }
     const file = {
       [`/catalog/${libraryRevision}/shout.js`]: [libraryModule, "text/javascript"],
       [`/catalog/${libraryRevision}/manifest.json`]: [libraryManifest, "application/json"],
@@ -351,14 +375,14 @@ const fixture = `import { BehaviorSubject } from 'rxjs';
 import { mountModuleOutput } from '@nteract/output-frame';
 import { FRAME_RUNTIME } from './.output-dist/frame-runtime.mjs';
 import { Wordgard, Decoration } from 'wordgard/editor';
-import { rangeHighlights } from './viewer/range-highlights.mjs';
+import { rangeHighlights } from './viewer/range-highlights.ts';
 import { GardState, GardSelection } from 'wordgard/state';
 import { Leaf } from 'wordgard/doc';
-import { schema, Paragraph, PagesView } from './viewer/wordgard-model.mjs';
-import { wordgardViews } from './viewer/wordgard-views.mjs';
-import { mount } from './viewer/view-output.mjs';
-import { normalizedBytes } from './viewer/normalized-bytes.mjs';
-import { themeStore } from './viewer/theme.mjs';
+import { schema, Paragraph, PagesView } from './viewer/wordgard-model.ts';
+import { wordgardViews } from './viewer/wordgard-views.ts';
+import { mount } from './viewer/view-output.ts';
+import { normalizedBytes } from './viewer/normalized-bytes.ts';
+import { themeStore } from './viewer/theme.ts';
 themeStore.setMode(${JSON.stringify(process.env.PAGES_OUTPUT_SERVE ? "system" : "light")});
 const appearance=document.querySelector('#appearance');appearance.value=themeStore.getSnapshot().mode;
 appearance.addEventListener('change',()=>themeStore.setMode(appearance.value));
@@ -419,9 +443,9 @@ window.fixture={editor(){
   const csvView$=new BehaviorSubject({status:'ready',view:{view_id:'csv',title:'Plot from a CSV',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'csvview'},imports:{plot:{source_id:'plotlib'}},files:{cities:{source_id:'cities'}}},revision:'1'}});
   const csvHandle=mount(el,{view$:csvView$,sources,sourcesAnswer$:null});
   window.fixture.endCsvView=()=>{csvHandle.destroy();el.remove()};
-},libraryView(pin){
+},libraryView(pin, sourceId="libview"){
   const el=document.createElement('div');el.id='library-view';document.body.append(el);
-  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'libview'}},catalog_revision:pin,revision:'1'}});
+  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId}},catalog_revision:pin,revision:'1'}});
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
 },example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']},{source:{source_id:'dmel'},path:['dmel']}],state:{description:${JSON.stringify(description)}}}}})},module(integrity){
@@ -472,7 +496,12 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === "/styles.css") {
     res.setHeader("Content-Type", "text/css");
-    res.end(baseStyle + "\n" + tokens + "\n" + editorStyle);
+    res.end(baseStyle + "\n" + tokens);
+    return;
+  }
+  if (["/wordgard.css", "/wordgard-prose.css", "/code-highlight.css"].includes(req.url)) {
+    res.setHeader("Content-Type", "text/css");
+    res.end(await readFile(new URL("../viewer" + req.url, import.meta.url)));
     return;
   }
   if (req.url === "/app.js") {
@@ -514,7 +543,7 @@ const server = createServer(async (req, res) => {
     `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src ${new URL(configuredFrameUrl).origin}`,
   );
   res.end(
-    `<!doctype html><meta name="pages-output-frame-url" content="${configuredFrameUrl}"><meta name="viewport" content="width=device-width"><title>Audio exploration</title><link rel="stylesheet" href="/styles.css"><label style="max-width:900px;margin:20px auto">Appearance <select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><main style="max-width:900px;margin:30px auto;font:16px system-ui"></main><script type="module" src="/app.js"></script>`,
+    `<!doctype html><meta name="pages-output-frame-url" content="${configuredFrameUrl}"><meta name="viewport" content="width=device-width"><title>Audio exploration</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wordgard.css"><link rel="stylesheet" href="/wordgard-prose.css"><label style="max-width:900px;margin:20px auto">Appearance <select id="appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><main style="max-width:900px;margin:30px auto;font:16px system-ui"></main><script type="module" src="/app.js"></script>`,
   );
 });
 await new Promise((resolve) =>
@@ -537,7 +566,7 @@ assert.ok(
   Object.hasOwn(engines, engine),
   `PAGES_OUTPUT_BROWSER must be one of chromium, firefox or webkit`,
 );
-const browser = await engines[engine].launch({ headless: true });
+const browser = await launchSmokeBrowser({ engine: engines[engine] });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, hasTouch: true });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -590,6 +619,59 @@ try {
       "",
     );
     await page.evaluate(() => window.fixture.endLibraryView());
+    await page.evaluate(
+      (pin) => window.fixture.libraryView(pin, "plotly-example"),
+      plotlyCatalog.revision,
+    );
+    const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
+    await expect(chart.locator(".barlayer .point")).toHaveCount(3);
+    await libraryView.getByRole("button", { name: "Maximize view" }).click();
+    // Plotly receives pointer events on its drag layer above the bars.
+    await chart.locator(".barlayer .point path").first().hover({ force: true });
+    await expect(chart.locator(".hoverlayer .hovertext").first()).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() => libraryView.locator("iframe").evaluate((el) => el.getBoundingClientRect().width))
+      .toBeLessThanOrEqual(390);
+    await libraryView.getByRole("button", { name: "Close expanded view" }).click();
+    await expect
+      .poll(async () => {
+        const width = await chart
+          .locator(".main-svg")
+          .first()
+          .evaluate((svg) => svg.getBoundingClientRect().width);
+        return width > 0 && width <= 390;
+      })
+      .toBe(true);
+    const ticks = chart.locator(".ytick text").first();
+    const light = await ticks.evaluate((el) => getComputedStyle(el).fill);
+    await page.selectOption("#appearance", "dark");
+    await expect.poll(() => ticks.evaluate((el) => getComputedStyle(el).fill)).not.toBe(light);
+    await page.selectOption("#appearance", "light");
+    await expect.poll(() => ticks.evaluate((el) => getComputedStyle(el).fill)).toBe(light);
+    await page.evaluate(() => window.fixture.endLibraryView());
+    await page.setViewportSize({ width: 1200, height: 850 });
+    if (engine === "chromium") {
+      await page.evaluate(
+        (pin) => window.fixture.libraryView(pin, "plotly-scene"),
+        plotlyCatalog.revision,
+      );
+      await libraryView.getByRole("button", { name: "Maximize view" }).click();
+      const scene = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
+      const canvas = await scene.locator(".gl-container canvas").first().boundingBox();
+      assert.ok(canvas);
+      const x = canvas.x + canvas.width / 2;
+      const y = canvas.y + canvas.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 70, y + 40, { steps: 12 });
+      await page.mouse.up();
+      await expect(scene).toHaveAttribute("data-camera", /eye/);
+      const camera = await scene.getAttribute("data-camera");
+      await libraryView.getByRole("button", { name: "Close expanded view" }).click();
+      await expect(scene).toHaveAttribute("data-camera", camera);
+      await page.evaluate(() => window.fixture.endLibraryView());
+    }
     // A pin this origin does not serve: the view loads the host's current
     // catalog, which its bundle carries, and still draws with its library.
     await page.evaluate(() => window.fixture.libraryView("f".repeat(64)));

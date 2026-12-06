@@ -1,20 +1,20 @@
 // Real local host, OIDC, source writes and view replicas. No live Page is used.
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { expect } from "@playwright/test";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS ?? "test-results/sources-panel";
 const keep = process.env.PAGES_PANEL_KEEP === "1";
 const keys = process.env.PAGES_E2E_KEY_FILE
   ? JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"))
   : null;
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
 const errors = [];
@@ -87,7 +87,7 @@ try {
   const login = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
   assert.equal(login.status(), 302);
   await page.goto(login.headers().location);
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 30000,
   });
   const made = await tool("create_page", {
@@ -130,24 +130,20 @@ try {
   await edit([
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Usage table",
-          binding: { source_id: "usage" },
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Usage table",
+        binding: { source_id: "usage" },
+        media_type: "application/vnd.apache.parquet",
       },
     },
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Pinned baseline",
-          binding: { source_id: "usage", revision: "1" },
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Pinned baseline",
+        binding: { source_id: "usage", revision: "1" },
+        media_type: "application/vnd.apache.parquet",
       },
     },
     {
@@ -166,7 +162,7 @@ try {
       },
       data: { rows: { source_id: "usage" } },
     },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "activity" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "activity" } },
   ]);
   await panel.getByRole("button", { name: /Workspace usage Parquet/ }).click();
   await expect(panel).toContainText("Used on this Page · 3", { timeout: 30000 });
@@ -321,7 +317,7 @@ try {
         op: "insert_markdown",
         markdown: "## Custom view\n\nThis view reads JavaScript, CSS and a binary asset.",
       },
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "widget" } } },
+      { op: "insert_node", type: "view", attrs: { view_id: "widget" } },
     ]);
     await expect(page.locator(".sources-line")).toHaveAttribute("data-source-count", "3");
     await expect(page.locator(".sources-line")).not.toContainText("Widget renderer");
@@ -507,24 +503,20 @@ try {
   await edit([
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Attached results",
-          asset_id: asset,
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Attached results",
+        asset_id: asset,
+        media_type: "application/vnd.apache.parquet",
       },
     },
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Alternate results",
-          asset_id: asset,
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Alternate results",
+        asset_id: asset,
+        media_type: "application/vnd.apache.parquet",
       },
     },
   ]);

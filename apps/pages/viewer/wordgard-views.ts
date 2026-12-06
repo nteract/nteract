@@ -1,0 +1,415 @@
+// Draws each view node (`figure[data-pages-view]`, one `view_id`) as its
+// chart. The node is an atomic leaf that stores only the view's id; the view
+// itself is a host-written document (view-replicas.ts) whose spec reads the
+// Page's sources (page-source-store.ts). Selecting the node and pressing
+// Backspace removes the embed; the view document stays.
+//
+// The embed is bare: the view's title, the chart with no card around it, and the
+// Maximize control Mermaid diagrams have. Each embed loads its renderer chunk
+// and reads its view and sources near the viewport.
+//
+// Until its chart draws, an embed reserves the height the chart last drew at
+// in this browser (view-heights.ts), or wordgard.css's default, so the Page
+// below it holds still while the chunk, the view and the data load. The
+// reserve is one inline custom property, `--pages-view-reserve`; the CSS
+// applies it and releases it once the embed shows a chart or a sentence that
+// stays.
+import { Decoration, Widget } from "wordgard/editor";
+import { Elt } from "wordgard/doc";
+import { PagesView } from "../model/wordgard-doc.ts";
+import { readViewNode } from "../shared/views.ts";
+import { matchesCurrentFocus } from "./expanded-history.ts";
+import { viewHeight } from "./view-heights.ts";
+import { dataframeLifecycle } from "./wordgard-dataframes.ts";
+import { reportRendererUnavailable } from "./wordgard-widgets.ts";
+
+export type ViewProjectionStream = import("rxjs").Observable<
+  import("./view-store.ts").ViewProjection
+>;
+export type SourcesAnswerStream = import("rxjs").Observable<
+  import("./page-source-store.ts").SourcesAnswerState
+>;
+export type SchedulerLike = import("rxjs").SchedulerLike;
+export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
+export type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
+export type ViewHeightsStore = import("./view-heights.ts").ViewHeightsStore;
+export type ViewportObserve = import("./wordgard-dataframes.ts").ViewportObserve;
+export type DataframeLifecycleHandle = import("./wordgard-dataframes.ts").DataframeLifecycleHandle;
+export type ViewOutputOptions = import("./view-output.ts").ViewOutputOptions;
+export type ViewReplicasLike = {
+  hold(viewId: string): { view$: ViewProjectionStream; release(): void };
+};
+export type ViewRendererModule = {
+  mount(container: HTMLElement, options: ViewOutputOptions): { destroy(): void };
+};
+export type ViewFrame = {
+  dom: HTMLElement;
+  canvas: HTMLDivElement;
+  status: HTMLParagraphElement;
+  announce: HTMLParagraphElement;
+};
+export type ViewEmbedValue = {
+  viewId: string;
+  views: ViewReplicasLike | null;
+  sources: PageSourceStore | null;
+  sourcesAnswer$: SourcesAnswerStream | null;
+  eager: boolean;
+  card: boolean;
+  heights: ViewHeightsStore | null;
+  comments: EmbedComments | null;
+};
+export type ViewEmbedMountState = {
+  lifecycle: DataframeLifecycleHandle;
+  recorder: { connect(): void; disconnect(): void };
+};
+
+const closestElement = (target: EventTarget | null, selector: string): Element | null => {
+  const el = target as { closest?: (s: string) => Element | null } | null;
+  return el?.closest?.(selector) ?? null;
+};
+
+/**
+ * The chart chunk, with `mount(container, { view$, sources, sourcesAnswer$
+ * })` returning `{ destroy }`.
+ */
+export const VIEW_RENDERER = (): Promise<ViewRendererModule> => import("./view-output.ts");
+
+/** What an embed says before its chart chunk is drawing, and if the chunk
+ * can't load. */
+export const VIEW_EMBED_STATUS = Object.freeze({
+  waiting: "This chart loads when you scroll to it.",
+  loading: "Loading chart…",
+});
+export const VIEW_EMBED_UNAVAILABLE = "Chart unavailable.";
+/** What an embed says on a Page that can't hold views. */
+export const VIEW_NOT_HERE = "This chart isn't on this Page.";
+/** The custom property that holds an embed's remembered height. */
+export const VIEW_RESERVE_PROPERTY = "--pages-view-reserve";
+
+/**
+ * Let the browser select and copy an output diagnostic and operate the
+ * embed’s controls. Clicking the rest of the embed selects the view node.
+ */
+export const viewEventReachesEditor = (event: Event): boolean =>
+  !closestElement(
+    event.target,
+    ".wordgard-diagram-actions, .pages-anywidget-view > p, .pages-anywidget-view > button",
+  );
+
+/**
+ * The embed's frame: the canvas the chart chunk draws into, and a status
+ * line for the time before it draws. `heights` (view-heights.ts) supplies
+ * the height to reserve when this browser has drawn the chart before.
+ */
+export function viewFrame({
+  viewId,
+  heights = null,
+}: {
+  viewId: string;
+  heights?: ViewHeightsStore | null;
+}): ViewFrame {
+  const dom = document.createElement("section");
+  dom.className = "wordgard-widget wordgard-view-embed";
+  dom.dataset.viewId = viewId;
+  const reserve = heights?.read(viewId) ?? null;
+  if (reserve !== null) dom.style.setProperty(VIEW_RESERVE_PROPERTY, `${reserve}px`);
+  dom.setAttribute("aria-roledescription", "chart");
+  const canvas = dom.appendChild(document.createElement("div"));
+  canvas.className = "wordgard-view-canvas";
+  const status = dom.appendChild(document.createElement("p"));
+  status.className = "wordgard-view-status";
+  status.textContent = VIEW_EMBED_STATUS.waiting;
+  const announce = dom.appendChild(document.createElement("p"));
+  announce.className = "sr-only";
+  announce.setAttribute("role", "status");
+  return { dom, canvas, status, announce };
+}
+
+/**
+ * One embed's lifecycle, under dataframeLifecycle's rules: nothing happens
+ * until the embed nears the viewport (or at once, `eager`). Then the chart
+ * chunk loads and the embed holds its view for as long as the chart is
+ * mounted, so an embed that never came near the viewport costs no lookup
+ * and no timer. The chart stays mounted until the embed is disconnected past
+ * its park, offscreen included; view-replicas.ts takes the slot of a held
+ * view whose document is missing when another view needs it.
+ *
+ * The section carries `data-embed-state="failed"` while the lifecycle is in
+ * its failed state (the chunk didn't load), so wordgard.css releases the
+ * reserve around "Chart unavailable."
+ */
+export function viewLifecycle({
+  viewId,
+  views,
+  sources,
+  sourcesAnswer$ = null,
+  frame,
+  load = VIEW_RENDERER,
+  onUnavailable = reportRendererUnavailable,
+  comments = null,
+  card = false,
+  ...options
+}: {
+  viewId: string;
+  views: ViewReplicasLike | null | undefined;
+  sources: PageSourceStore | null | undefined;
+  sourcesAnswer$?: SourcesAnswerStream | null;
+  frame: ViewFrame;
+  load?: () => Promise<ViewRendererModule>;
+  onUnavailable?: (() => void) | null;
+  comments?: EmbedComments | null;
+  card?: boolean;
+  delay?: number;
+  park?: number;
+  observe?: ViewportObserve;
+  scheduler?: SchedulerLike;
+}): DataframeLifecycleHandle {
+  const mirror = () => {
+    if (!frame.dom?.dataset) return;
+    if (lifecycle.state === "failed") frame.dom.dataset.embedState = "failed";
+    else delete frame.dom.dataset.embedState;
+  };
+  const lifecycle = dataframeLifecycle({
+    ...frame,
+    load: () =>
+      load().then((chunk) => ({
+        mount: (canvas: HTMLElement) => {
+          // A Page without views reads every view as not on this Page: a
+          // sentence that stays, like a blocked view (view-draw.ts).
+          if (!views || !sources) {
+            canvas.textContent = VIEW_NOT_HERE;
+            if (canvas.dataset) canvas.dataset.viewState = "blocked";
+            return {
+              destroy() {
+                canvas.textContent = "";
+                if (canvas.dataset) delete canvas.dataset.viewState;
+              },
+            };
+          }
+          // A held view asks for its document for as long as the chart is
+          // mounted (view-replicas.ts).
+          const held = views.hold(viewId);
+
+          let chart: { destroy(): void };
+          try {
+            chart = chunk.mount(canvas, {
+              view$: held.view$,
+              card,
+              sources,
+              ...(sourcesAnswer$ && { sourcesAnswer$ }),
+              ...(comments && {
+                comments: {
+                  allowed: comments.allowed,
+                  count: () => comments.count?.(frame.dom) ?? 0,
+                  show: () => comments.show?.(frame.dom),
+                  open: () => comments.open(frame.dom),
+                },
+              }),
+            });
+          } catch (error) {
+            held.release();
+            throw error;
+          }
+          return {
+            destroy() {
+              // A chart that throws while tearing down still lets go of
+              // its view, so its slot frees.
+              try {
+                chart.destroy();
+              } catch {
+              } finally {
+                held.release();
+              }
+            },
+          };
+        },
+      })),
+    attrs: {},
+    texts: VIEW_EMBED_STATUS,
+    unavailable: VIEW_EMBED_UNAVAILABLE,
+    onUnavailable: () => {
+      mirror();
+      onUnavailable?.();
+    },
+    ...options,
+  });
+  return {
+    connect() {
+      lifecycle.connect();
+      mirror();
+    },
+    disconnect() {
+      lifecycle.disconnect();
+      mirror();
+    },
+    get state() {
+      return lifecycle.state;
+    },
+  };
+}
+
+/**
+ * Whether the embed shows its view drawn (view-draw.ts "drawn") as a chart
+ * Vega has finished (vega-chart.ts "rendered").
+ */
+const chartDrawn = (dom: HTMLElement): boolean =>
+  !!dom.querySelector?.(
+    '.pages-view[data-view-state="drawn"] .pages-view-chart:not([hidden]) .pages-chart[data-chart-status="rendered"]',
+  );
+
+/**
+ * Expanded charts and diagrams change the Page layout temporarily.
+ */
+const maximized = (dom: HTMLElement): boolean =>
+  !!dom.ownerDocument?.querySelector?.(
+    ".diagram-viewer[open], .pages-chart[popover], .pages-anywidget-view[popover]",
+  );
+
+/**
+ * Remembers the height an embed's chart draws at in `heights`
+ * (view-heights.ts), so the next render reserves it. It writes only while
+ * the chart is drawn and nothing is maximized, in whole CSS px, and only a
+ * height that changed. `connect` starts watching the section's size and
+ * `disconnect` stops; without `heights` or a ResizeObserver it does nothing.
+ */
+export function heightRecorder({
+  dom,
+  viewId,
+  heights,
+  Observer = globalThis.ResizeObserver,
+}: {
+  dom: HTMLElement;
+  viewId: string;
+  heights?: ViewHeightsStore | null;
+  Observer?: typeof ResizeObserver;
+}): { connect(): void; disconnect(): void } {
+  let observer: ResizeObserver | null = null;
+  let recorded = heights?.read(viewId) ?? null;
+
+  const record = (entries: ResizeObserverEntry[]) => {
+    if (!heights || !chartDrawn(dom) || maximized(dom)) return;
+    const box = entries.at(-1)?.borderBoxSize?.[0];
+    const px = viewHeight(box ? box.blockSize : dom.getBoundingClientRect().height);
+    if (px === null || px === recorded) return;
+    recorded = heights.write(viewId, px) ?? recorded;
+  };
+  return {
+    connect() {
+      if (!heights || !Observer || observer) return;
+      observer = new Observer(record);
+      observer.observe(dom);
+    },
+    disconnect() {
+      observer?.disconnect();
+      observer = null;
+    },
+  };
+}
+
+const mounted: WeakMap<Node, ViewEmbedMountState> = new WeakMap();
+
+/**
+ * A watcher that reports every embed near the viewport at once.
+ */
+const alwaysNear: ViewportObserve = (_element, onChange) => {
+  onChange(true);
+  return () => {};
+};
+
+const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
+  eq: (a, b) =>
+    a.viewId === b.viewId &&
+    a.views === b.views &&
+    a.sources === b.sources &&
+    a.sourcesAnswer$ === b.sourcesAnswer$ &&
+    a.eager === b.eager &&
+    a.heights === b.heights &&
+    a.comments === b.comments &&
+    a.card === b.card,
+  render(attrs) {
+    const frame = viewFrame(attrs);
+    mounted.set(frame.dom, {
+      lifecycle: viewLifecycle({
+        viewId: attrs.viewId,
+        views: attrs.views,
+        sources: attrs.sources,
+        sourcesAnswer$: attrs.sourcesAnswer$,
+        comments: attrs.comments,
+        card: attrs.card,
+        frame,
+        ...((attrs.eager ||
+          (!attrs.card &&
+            matchesCurrentFocus(
+              { kind: "view", id: attrs.viewId },
+              frame.dom.ownerDocument.defaultView,
+            ))) && { observe: alwaysNear }),
+      }),
+      recorder: heightRecorder({ dom: frame.dom, viewId: attrs.viewId, heights: attrs.heights }),
+    });
+    return frame.dom;
+  },
+  connect(_value, dom) {
+    const embed = mounted.get(dom);
+    embed?.lifecycle.connect();
+    embed?.recorder.connect();
+  },
+  disconnect(_value, dom) {
+    const embed = mounted.get(dom);
+    embed?.recorder.disconnect();
+    embed?.lifecycle.disconnect();
+  },
+  propagateEvent: viewEventReachesEditor,
+});
+
+/**
+ * Editor config that draws every view node (the Page model's PagesView) as
+ * its chart. `views` is the Page's view replicas (view-replicas.ts) and
+ * `sources` its source store; without them every embed says its chart isn't
+ * on this Page. `sourcesAnswer$` says what the Page knows about its sources
+ * document (page-source-store.ts `sourcesAnswer$`), so a chart waits for a
+ * source the store hasn't read yet rather than drawing without it. `eager` draws each chart at once rather than near the
+ * viewport. `heights` (view-heights.ts) remembers each chart's drawn height
+ * for the next render's reserve; without it every embed reserves the
+ * default. An editor without this config draws
+ * the node's own inert figure, as a card does.
+ */
+export function wordgardViews({
+  views = null,
+  sources = null,
+  sourcesAnswer$ = null,
+  eager = false,
+  card = false,
+  heights = null,
+  comments = null,
+}: {
+  views?: ViewReplicasLike | null;
+  sources?: PageSourceStore | null;
+  sourcesAnswer$?: SourcesAnswerStream | null;
+  eager?: boolean;
+  card?: boolean;
+  heights?: ViewHeightsStore | null;
+  comments?: EmbedComments | null;
+} = {}) {
+  return [
+    Decoration.Tag.shape(
+      PagesView,
+      // Wordgard adds selection attributes to an Elt in place. A bare
+      // Widget gets wrapped/unwrapped instead, reparenting and reloading any
+      // iframe inside it even though the widget itself is reused.
+      (tag) =>
+        Elt.mk("div", { class: "wordgard-view-node" }, [
+          viewEmbed.of({
+            viewId: readViewNode(tag.param)?.view_id ?? "",
+            views,
+            sources,
+            sourcesAnswer$,
+            eager,
+            card,
+            heights,
+            comments,
+          }),
+        ]),
+      { atom: true },
+    ),
+  ];
+}

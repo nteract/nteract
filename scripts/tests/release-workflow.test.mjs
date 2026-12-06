@@ -621,7 +621,8 @@ test("release checksums are written before publication, signed apart from publis
   assert.ok(sign.needs.includes("prerelease") && publish.needs.includes("sign-release-checksums") && attest.needs.includes("prerelease"));
 
   // A public release is signed and attested even when a later prerelease
-  // step fails, and these jobs never fail the run downstream publishers watch.
+  // step fails, and signing/attestation failures fail the release run rather
+  // than letting downstream publishers proceed behind an unsigned release.
   assert.equal(parsedRelease.jobs.prerelease.outputs.release_published, "${{ steps.release-published.outputs.release_published }}");
   const recorded = prerelease.indexOf("      - name: Record that the GitHub release is published\n");
   assert.ok(recorded > create && recorded < prerelease.indexOf("      - name: Verify published release tag still matches built source\n"), "the publication output is set right after the release is created");
@@ -632,10 +633,16 @@ test("release checksums are written before publication, signed apart from publis
   assert.equal(sign.outputs.signed, "${{ steps.signed.outputs.signed }}");
   assert.equal(sign.steps.at(-2).id, "signed", "the signed output is the last step that can fail");
   for (const [id, job] of [["sign-release-checksums", sign], ["publish-release-checksums-signature", publish], ["attest-release-assets", attest]]) {
-    assert.equal(job["continue-on-error"], true, `${id} must not fail the release run`);
+    assert.equal(job["continue-on-error"], undefined, `${id} must fail the release run on error`);
     const report = job.steps.at(-1);
     assert.equal(report.if, "failure()", `${id} reports its failure`);
     assert.match(report.run, /::error::.*rerun /, `${id} failure names the job to rerun`);
+  }
+  for (const caller of ["release-stable", "release-nightly"]) {
+    const parsedCaller = parseYaml(workflow(caller));
+    const pypi = parsedCaller.jobs["publish-pypi"];
+    assert.ok(pypi.needs === "release" || (Array.isArray(pypi.needs) && pypi.needs.includes("release")), `${caller} publish-pypi depends on release`);
+    assert.match(String(pypi.if), /needs\.release\.result == 'success'/, `${caller} publish-pypi requires release success`);
   }
 
   // Only the sign job reads the checksum key, and it checks the signature
@@ -1461,23 +1468,32 @@ test("image launch shape preserves spaces in standalone cache paths", (t) => {
   assert.ok(result.stdout.includes(`selected parent: ${result.fixtureHome}/.cache/runt cache/launcher\n`));
 });
 
-test("Linux Rust Tests provisions the pinned Ruff before running tests", () => {
-  const job = workflowJobs(workflow("build")).get("linux-rust-tests");
-  const step = workflowStep(job, "Install Ruff for Rust tests");
-  const tools = readFileSync(new URL("../../crates/kernel-launch/src/tools.rs", import.meta.url), "utf8");
-  const version = tools.match(/pub const RUFF_TARGET_VERSION: &str = "([^"]+)";/)?.[1];
-  assert.ok(version, "must find the daemon's Ruff version");
-  assert.ok(step.includes(`version="${version}"`));
-  assert.ok(job.indexOf(workflowStep(job, "Install uv")) < job.indexOf(step));
-  assert.ok(job.indexOf(step) < job.indexOf(workflowStep(job, "Run tests")));
-});
+const buildJobs = parsedWorkflow("build").jobs;
+const linuxRustSteps = buildJobs["linux-rust-tests"].steps;
+const ruffStepName = "Install Ruff for Rust tests";
+const linuxRuff = linuxRustSteps.find(step => step.name === ruffStepName);
+
+for (const [platform, steps] of [["Linux", linuxRustSteps], ["macOS", buildJobs.build.steps]]) {
+  test(`${platform} provisions the pinned Ruff before running Rust tests`, () => {
+    const names = steps.map(step => step.name);
+    const install = steps.find(step => step.name === ruffStepName);
+    assert.ok(install, `missing ${ruffStepName}`);
+    assert.ok(names.includes("Install uv"));
+    assert.ok(names.indexOf("Install uv") < names.indexOf(ruffStepName));
+    assert.ok(names.indexOf(ruffStepName) < names.indexOf("Run tests"));
+    assert.equal(install.shell, "bash");
+    if (platform === "macOS") assert.equal(install.if, "runner.os == 'macOS'");
+    assert.equal(install.run, linuxRuff.run);
+    const tools = readFileSync(new URL("../../crates/kernel-launch/src/tools.rs", import.meta.url), "utf8");
+    const version = tools.match(/pub const RUFF_TARGET_VERSION: &str = "([^"]+)";/)?.[1];
+    assert.ok(version, "must find the daemon's Ruff version");
+    assert.ok(install.run.includes(`version="${version}"`));
+  });
+}
 
 for (const failure of ["install", "version-command", "version-mismatch", null]) {
   test(`Ruff prerequisite ${failure ? `rejects ${failure} failure` : "installs in runner-local directories and publishes PATH"}`, (t) => {
-    const job = workflowJobs(workflow("build")).get("linux-rust-tests");
-    const step = workflowStep(job, "Install Ruff for Rust tests");
-    const script = step.split("        run: |\n")[1];
-    assert.ok(script, "must exercise the actual Ruff installation step");
+    const script = linuxRuff.run;
     const fixture = mkdtempSync(join(tmpdir(), "ruff prerequisite "));
     t.after(() => rmSync(fixture, {recursive: true, force: true}));
     const bin = join(fixture, "bin");

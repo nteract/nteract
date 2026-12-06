@@ -11,12 +11,12 @@ import {
   createPageData,
   initializePage,
   orderedBlockIds,
-} from "../model/page.mjs";
-import { textPath } from "../model/richtext-format.mjs";
-import { setRichMarkdown } from "../model/richtext-page.mjs";
-import { updateSpansConfig } from "../model/marks.mjs";
-import { stampFeatures, stampSpans } from "../model/schema-features.mjs";
-import { encode } from "../model/wordgard-doc.mjs";
+} from "../model/page.ts";
+import { textPath } from "../model/richtext-format.ts";
+import { setRichMarkdown } from "../model/richtext-page.ts";
+import { updateSpansConfig } from "../model/marks.ts";
+import { stampFeatures, stampSpans } from "../model/schema-features.ts";
+import { encode } from "../model/wordgard-doc.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "./random-page-tree.mjs";
 
 export { PAGE_ID };
@@ -99,7 +99,7 @@ const P = (parents = [], attrs = {}) => block("paragraph", parents, attrs);
 
 /** Stored shapes the encoders never write but a peer or a newer build can,
  * and unmarked text: what a merge of concurrent edits can leave with no marker
- * opening it (decode in model/wordgard-doc.mjs). */
+ * opening it (decode in model/wordgard-doc.ts). */
 export const SHAPES = {
   empty: [],
   "unmarked-first": [text("Intro"), P(), text("tail")],

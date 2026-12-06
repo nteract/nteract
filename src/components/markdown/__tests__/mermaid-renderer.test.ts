@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { render as renderMermaid } from "pele";
+import { mount, render as renderMermaid } from "pele";
 import { mountMermaid, sanitizeMermaidSvg } from "@nteract/mermaid-renderer";
+
+vi.mock("pele", async (importOriginal) => {
+  const pele = await importOriginal<typeof import("pele")>();
+  return { ...pele, mount: vi.fn(pele.mount) };
+});
 
 describe("Mermaid SVG admission", () => {
   it("removes active markup, external resources, and page-level CSS", () => {
@@ -37,6 +42,38 @@ describe("Mermaid SVG admission", () => {
       expect(result.querySelector(".highlight rect")?.getAttribute("style")).toContain("#dbeafe");
     } finally {
       context.mockRestore();
+    }
+  });
+
+  it("fills only issued slots with independent copies of locally typeset math", () => {
+    const element = document.createElement("div");
+    const typeset = vi.fn((source: string) => {
+      if (source === "unknown") return null;
+      const math = document.createElementNS("http://www.w3.org/1998/Math/MathML", "math");
+      math.textContent = source;
+      return { math, width: 24, height: 16 };
+    });
+    const diagram = mountMermaid(element, "", "equations", { typeset });
+    try {
+      const options = vi.mocked(mount).mock.lastCall?.[2];
+      if (!options || typeof options.math !== "function" || !options.sanitize)
+        throw new Error("Expected Pele math and admission callbacks");
+      const first = options.math("x", 16);
+      expect(options.math("x", 16)).toEqual(first);
+      expect(typeset).toHaveBeenCalledTimes(1);
+      expect(options.math("unknown", 16)).toBeNull();
+      const fragment = options.sanitize(`<svg>${first?.svg}${first?.svg}<svg id="unknown"/>
+        <foreignObject><p>outside label</p></foreignObject></svg>`) as DocumentFragment;
+      const maths = fragment.querySelectorAll("foreignObject math");
+      expect(maths).toHaveLength(2);
+      expect(maths[0]).not.toBe(maths[1]);
+      expect(fragment.textContent?.trim()).toBe("xx");
+      expect(fragment.querySelector("#unknown")?.children.length).toBe(0);
+      for (let i = 1; i < 500; i++) expect(options.math(String(i), 16)).toBeTruthy();
+      expect(options.math("over limit", 16)).toBeNull();
+      expect(options.math("x", 16)).toEqual(first);
+    } finally {
+      diagram.destroy();
     }
   });
 

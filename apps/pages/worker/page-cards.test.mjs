@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { proposeAccessUpdate } from "./access.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
+import { proposeAccessUpdate } from "./access.ts";
+import { cardKey, pageCard } from "../model/page-card.ts";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
 import {
   PAGE_CARDS_MAX,
   allowedPageCards,
   pageCardReadBounds,
   parsePageCardIds,
   readPageCards,
-} from "./page-cards.mjs";
+} from "./page-cards.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { storeCardImage } from "./card-images.mjs";
-import worker from "./index.mjs";
-import { boundedMap } from "./bounded-map.mjs";
-import { tools } from "../mcp.mjs";
+import { storeCardImage } from "./card-images.ts";
+import worker from "./index.ts";
+import { boundedMap } from "./bounded-map.ts";
+import { tools } from "../mcp.ts";
 import { world } from "./projects-fixture.mjs";
 
 /** A 3x2 WebP (the card-images.test.mjs fixture). */
@@ -381,4 +381,83 @@ test("a Catalog refusal passes through as written, even when it isn't JSON", asy
     status: 429,
     body: { error: "Slow down", code: "rate_limited" },
   });
+});
+
+test("list_pages with include_cards returns up to PAGE_CARDS_MAX cards without a second Catalog hop", async (t) => {
+  const { w, assets, create } = await cardsWorld(t);
+  const owned = await create("Owned plan", "# Goals\n\nShip fast.");
+  const shared = await create("Shared plan", "Hello, member.");
+  const trashed = await create("Trashed plan", "Gone.");
+  assert.equal(
+    (await w.call("owner", "delete_page", { page_id: trashed, nonce: w.key() })).status,
+    200,
+  );
+  await setRole(w, shared, w.member, "viewer");
+  await discover(w, w.member, shared);
+
+  // Without include_cards, list_pages omits cards and reads nothing from R2.
+  assets.reads.length = 0;
+  const plain = await w.call("owner", "list_pages", { limit: 10 });
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal("cards" in plain.body, false);
+  assert.deepEqual(assets.reads, []);
+
+  // With include_cards: true, list_pages returns cards for listed owned Pages
+  // and records R2 timing in Server-Timing.
+  const timed = await worker.fetch(
+    new Request("https://pages.invalid/api/tools", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${w.auth.apiKey()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        operation: "list_pages",
+        arguments: { limit: 10, include_cards: true },
+      }),
+    }),
+    w.env,
+  );
+  assert.equal(timed.status, 200, await timed.clone().text());
+  const timedBody = await timed.json();
+  assert.equal(timedBody.cards[owned].title, "Owned plan");
+  assert.equal(timedBody.cards[shared].title, "Shared plan");
+  assert.equal(Object.hasOwn(timedBody.cards, trashed), false);
+  assert.match(timed.headers.get("server-timing"), /(^|, )r2;dur=[\d.]+/);
+
+  // Shared Pages listed for a member get their cards; revoked Pages do not.
+  const memberListed = await w.call("member", "list_pages", { limit: 10, include_cards: true });
+  assert.equal(memberListed.status, 200, JSON.stringify(memberListed.body));
+  assert.equal(memberListed.body.cards[shared].title, "Shared plan");
+  assert.equal(Object.hasOwn(memberListed.body.cards, owned), false);
+  await setRole(w, shared, w.member, null);
+  const memberRevoked = await w.call("member", "list_pages", { limit: 10, include_cards: true });
+  assert.equal(memberRevoked.status, 200);
+  assert.deepEqual(memberRevoked.body.cards, {});
+
+  // Trash listings never inline cards, and non-boolean include_cards is refused.
+  assets.reads.length = 0;
+  const trashListed = await w.call("owner", "list_pages", { in_trash: true, include_cards: true });
+  assert.equal(trashListed.status, 200);
+  assert.equal("cards" in trashListed.body, false);
+  assert.deepEqual(assets.reads, []);
+
+  const invalid = await w.call("owner", "list_pages", { include_cards: "yes" });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.code, "invalid_arguments");
+});
+
+test("list_pages with include_cards caps inline card reads at PAGE_CARDS_MAX", async (t) => {
+  const { w, create } = await cardsWorld(t);
+  const total = PAGE_CARDS_MAX + 3;
+  for (let i = 0; i < total; i++) await create(`Page ${i + 1}`, `Body ${i + 1}`);
+  const listed = await w.call("owner", "list_pages", { limit: 50, include_cards: true });
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.equal(listed.body.pages.length, total);
+  const cardKeys = Object.keys(listed.body.cards);
+  assert.equal(cardKeys.length, PAGE_CARDS_MAX);
+  assert.deepEqual(
+    cardKeys,
+    listed.body.pages.slice(0, PAGE_CARDS_MAX).map((page) => page.page_id),
+  );
 });

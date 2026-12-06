@@ -220,8 +220,6 @@ export function verifyManifest(manifest, plan, target) {
     }
   }
   if (manifest.dependencies?.runtimed) throw new Error("Packed manifest depends on private package runtimed");
-  // Sift bundles the private odometer; consumers can't install it.
-  if (manifest.dependencies?.["@nteract/odometer"]) throw new Error("Packed manifest depends on private package @nteract/odometer");
   for (const section of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     for (const [name, version] of Object.entries(manifest[section] ?? {})) {
       if (String(version).startsWith("workspace:")) throw new Error(`${section}.${name} uses workspace protocol`);

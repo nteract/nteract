@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   PROJECT_LEASE_RENEW_AHEAD_MS as AHEAD,
   PROJECT_LEASE_RETRY_MS as RETRY,
   ProjectLease,
   projectLeaseMachine,
   renewAt,
-} from "./project-lease.mjs";
+} from "./project-lease.ts";
 
 const T0 = 100_000;
 const idle = (token = 0) => ({ name: "idle", token });

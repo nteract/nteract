@@ -6,22 +6,22 @@
 // these values, so a change here is a tool-contract change.
 //
 // Regenerate only when an input or an intended behavior changes:
-// PAGES_UPDATE_ADDRESSES=1 npm exec -- tsx --tsconfig tsconfig.json --test model/node-addresses.test.mjs
+// PAGES_UPDATE_ADDRESSES=1 npm exec -- tsx --tsconfig tsconfig.runtime.json --test model/node-addresses.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as A from "@automerge/automerge";
-import { ancestryAt, blockAddresses, nodeIndexAt } from "./node-addresses.mjs";
-import { nodeIds, readableNodeIds } from "./node-ids.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { visibleRangeAddress } from "./replace-match.mjs";
-import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.mjs";
-import { textPath } from "./richtext-format.mjs";
-import { nativeRead } from "./native-read.mjs";
-import { blockMarkdown, repairBlockMarkers } from "./richtext-page.mjs";
-import { decode } from "./wordgard-doc.mjs";
-import { applyPageOperation } from "./page.mjs";
+import { ancestryAt, blockAddresses, nodeIndexAt } from "./node-addresses.ts";
+import { nodeIds, readableNodeIds } from "./node-ids.ts";
+import { projectReadContent } from "./read-content.ts";
+import { visibleRangeAddress } from "./replace-match.ts";
+import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.ts";
+import { textPath } from "./richtext-format.ts";
+import { nativeRead } from "./native-read.ts";
+import { blockMarkdown, repairBlockMarkers } from "./richtext-page.ts";
+import { decode } from "./wordgard-doc.ts";
+import { applyPageOperation } from "./page.ts";
 import { allInputs, PAGE_ID, pageWithSpans, spansToJSON } from "../test/address-inputs.mjs";
 
 const GOLDEN = new URL("./node-addresses.golden.json", import.meta.url);
@@ -115,11 +115,10 @@ test("node ids, outline entries and ranges match the frozen expectations", () =>
     const { name: _name, hash: _hash, ...frozen } = expected;
     assert.deepEqual(observed, frozen, name);
     if (!outline) continue;
-    // The outline has one entry per top-level node; the first names the
-    // block, and each node_id is the cursor at the frozen marker.
-    assert.deepEqual(
-      outline.map((entry) => entry.block),
-      frozen.ids.map((_at, index) => (index === 0 ? blockAddress(doc, id) : undefined)),
+    // The outline has one entry per top-level node (with no block container id),
+    // and each node_id is the cursor at the frozen marker.
+    assert.ok(
+      outline.every((entry) => entry.block === undefined),
       name,
     );
     assert.deepEqual(

@@ -7,8 +7,8 @@ import { Command } from "wordgard/command";
 import { history, undo } from "wordgard/history";
 import { codeBlock } from "wordgard/schema";
 import { tables } from "wordgard/table";
-import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
+import { textPath, blockMarkdown, validateRich } from "../model/richtext.ts";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import {
   schema,
   decode,
@@ -16,16 +16,16 @@ import {
   CodeBlockLanguage,
   PagesDataframe,
   Paragraph,
-} from "./wordgard-model.mjs";
-import { createWordgardBinding, wordgardCodeNewlines } from "./wordgard-binding.mjs";
+} from "./wordgard-model.ts";
+import { createWordgardBinding, wordgardCodeNewlines } from "./wordgard-binding.ts";
 import {
   atContinuation,
   continueAtEnd,
   exitBlock,
   finalBlock,
   leaveFinalBlock,
-} from "./wordgard-leave-block.mjs";
-import { writingContinuation } from "./writing-continuation.mjs";
+} from "./wordgard-leave-block.ts";
+import { writingContinuation } from "./writing-continuation.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Leave block" }));

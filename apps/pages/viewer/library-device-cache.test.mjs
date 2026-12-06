@@ -5,7 +5,7 @@ import "fake-indexeddb/auto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
-import { LocalStore } from "./local-store.mjs";
+import { LocalStore } from "./local-store.ts";
 import {
   DEVICE_CARD_MAX_BYTES,
   DEVICE_CLOCK_SKEW_MS,
@@ -17,10 +17,10 @@ import {
   deviceKey,
   readRecord,
   storedRows,
-} from "./library-device-cache.mjs";
-import { ListingCache, deviceView } from "./listing-cache.mjs";
-import { Listing, deviceRows, listingView, pageRow } from "./listing.mjs";
-import { PAGE_CARDS_GATHER_MS, PageCards, cardKeyOf } from "./page-cards.mjs";
+} from "./library-device-cache.ts";
+import { ListingCache, deviceView } from "./listing-cache.ts";
+import { Listing, deviceRows, listingView, pageRow } from "./listing.ts";
+import { PAGE_CARDS_GATHER_MS, PageCards, cardKeyOf } from "./page-cards.ts";
 
 let databases = 0;
 const fresh = (options) =>
@@ -398,7 +398,7 @@ test("a failed first page over device rows keeps the account's own and drops hel
   assert.equal(view().failed, true);
   assert.equal(view().kept, true);
   assert.equal(reports.length, 1);
-  // Library.jsx shows the store's rows without held slots.
+  // Library.tsx shows the store's rows without held slots.
   const shown = listing.snapshot().items.filter((page) => !page.held);
   assert.deepEqual(
     shown.map((page) => page.page_id),

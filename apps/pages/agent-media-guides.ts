@@ -1,0 +1,684 @@
+import { standardImports, viewComponents } from "./shared/widget-imports.ts";
+import { CHECK_VIEW_PATH } from "./agent-check-view.ts";
+import { ANYWIDGET_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
+import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
+import { VIEW_SPEC_MAX_BYTES } from "./shared/view-spec.ts";
+import { SOURCE_HISTORY_LIMIT } from "./model/sources-doc.ts";
+import { MAX_VIEWS } from "./shared/views.ts";
+import {
+  INLINE_SOURCE_BATCH_MAX_BYTES,
+  INLINE_SOURCE_MAX_BYTES,
+  INLINE_SOURCE_MEDIA_TYPES,
+} from "./shared/sources.ts";
+import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
+
+// Public, deployment-local documentation. Keep proposed schemas out of these
+// guides: examples must pass the validators shipped with the same deployment.
+const json = (value: unknown) => `\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
+const call = (operation: string, args: Record<string, unknown>) =>
+  json({ operation, arguments: args });
+const edit = (nonce: string, operations: readonly Record<string, unknown>[]) =>
+  call("edit_page", {
+    page_id: "<page_id>",
+    revision: "<revision from read or receipt>",
+    nonce,
+    operations,
+  });
+const source = (source_id: string, name: string) => ({
+  op: "set_source",
+  source_id,
+  name,
+  asset_id: "<asset_id from this file's upload>",
+  source_revision: null,
+});
+/** A set_source that carries its content inline. */
+const textSource = (
+  source_id: string,
+  name: string,
+  media_type: string,
+  text: string,
+  source_revision: string | null = null,
+) => ({
+  op: "set_source",
+  source_id,
+  name,
+  text,
+  media_type,
+  source_revision,
+});
+const INLINE_LIMITS = `text holds up to ${INLINE_SOURCE_MAX_BYTES / 1024} KiB of UTF-8, and one batch up to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON with its escapes (a control character takes six bytes)`;
+const place = (view_id: string, after_node_id = "<node_id of the paragraph the view follows>") => ({
+  op: "insert_node",
+  type: "view",
+  attrs: { view_id },
+  after_node_id,
+});
+const link = (origin: string, path: string, title: string) => `[${title}](${origin}${path})`;
+
+/** Which file format to upload for data, said wherever uploads and view
+ * data are described. Each CSV statement is what viewer/csv-arrow.test.mjs
+ * checks the conversion returns. */
+export const DATA_FORMAT_ADVICE =
+  "Prefer Parquet when you can write it: it stores each column's type, so dates, integers, decimals and text arrive exactly as written, and a module view can hand the file to Sift to read only the parts it needs. CSV (text/csv) is accepted for convenience, and its types are inferred when it is read, so check the result: a column of digits such as postal codes becomes numbers and loses its leading zero, the first row is always the header, only commas separate fields, the file must be UTF-8, and a timestamp with no zone is read as UTC. A value that looks like a date or timestamp but is not a real one, such as 2024-02-30, fails the whole file: fix the value, or write Parquet. JSON suits a small nested object, not a table of rows.";
+
+/** When to render a visual as a view or Mermaid versus a raster image, and how
+ * generated images blend with the Page's light and dark themes. */
+export const VISUAL_CHOICE_ADVICE =
+  "Prefer a view or Mermaid over an image for charts, tables, flow diagrams and UI mockups: views inherit the Page's live light and dark themes, fonts and width. Reserve images for photos, screenshots of external software and raster artwork. When you generate a diagram or illustration as an image, export it on a transparent background with neutral translucent surfaces rather than an opaque page color, and pair light and dark files with dark_asset_id. Do not embed a dark-themed third-party chart screenshot on a Page when you have the data: plot the numbers in a view and link the source.";
+
+export const IMAGE_TRANSFER_PATHS = `- For a workspace image you can read in Codex, Claude Code, Kilo, OpenCode or another client with HTTP access to Pages, call create_page_asset_upload with page_id and content_type. POST the raw bytes to upload_url with the returned headers.
+- For a chat attachment, call create_page_asset_upload with page_id and the client-supplied file alone. ChatGPT uses openai/fileParams for this handoff. A generated image also needs to be available to the tool as a file. A chat preview or a sandbox path alone cannot transfer it.
+- If the attachment URL is refused, use the byte upload above when the original file is readable and Pages is reachable. Otherwise give the person the Page link and ask them to use Insert image in the browser. That action uploads and inserts the image. Read the Page back to confirm placement.`;
+
+export const MEDIA_GUIDES = Object.freeze([
+  {
+    path: "/llms/assets-and-sources.txt",
+    title: "Assets and sources",
+    description: "Upload bytes, name sources, update and pin inputs.",
+    body: assetsGuide,
+  },
+  {
+    path: "/llms/views.txt",
+    title: "Rendering and views",
+    description:
+      "Choose how to display data and build theme-aware JavaScript views with hosted libraries.",
+    body: viewsGuide,
+  },
+  {
+    path: "/llms/libraries.txt",
+    title: "Hosted view libraries",
+    description: "Exact bare import specifiers served by this deployment's view catalog.",
+    body: librariesGuide,
+  },
+  {
+    path: "/llms/components.txt",
+    title: "View components and icons",
+    description: "Import shadcn controls and Lucide icons in a React view.",
+    body: componentsGuide,
+  },
+  {
+    path: "/llms/anywidget.txt",
+    title: "Anywidget",
+    description: "Executable frontend, CSS, initial state and binary input recipes.",
+    body: anywidgetGuide,
+  },
+  {
+    path: "/llms/vega-lite.txt",
+    title: "Vega-Lite",
+    description: "Chart specifications connected to named Parquet sources.",
+    body: vegaGuide,
+  },
+]);
+
+export function mediaGuideIndex(origin: string) {
+  return MEDIA_GUIDES.map(
+    ({ path, title, description }) => `- ${link(origin, path, title)}: ${description}`,
+  ).join("\n");
+}
+
+export function mediaGuide(path: string, origin: string) {
+  const guide = MEDIA_GUIDES.find((entry) => entry.path === path);
+  if (!guide) return null;
+  return `# Pages: ${guide.title}\n\nThese instructions describe the API supported by this deployment. Code examples use the HTTP tool envelope; in MCP, call the named tool with its arguments object. Replace angle-bracket placeholders with returned values. Do not send example placeholders literally.\n\n${guide.body(origin)}\n\n## Related guides\n\n${link(origin, "/llms.txt", "Pages entry point and authentication")}\n\n${mediaGuideIndex(origin)}\n`;
+}
+
+function assetsGuide(origin: string) {
+  const counter = 'export default { render({ el }) { el.textContent = "Count: 0"; } };';
+  return `An asset is immutable, content-addressed bytes stored on this Page. A source is a Page-scoped name whose revisioned record points to an asset, with the asset's media type. Neither storing nor naming an asset places anything in the document.
+
+## Write a text source
+
+For JavaScript, CSS, JSON or a small CSV you hold as text, send the content in set_source as text, with its media_type: ${INLINE_SOURCE_MEDIA_TYPES.map((type) => `\`${type}\``).join(", ")}. No upload is needed:
+${edit("create-counter-module", [textSource("counter-module", "Counter module", "text/javascript", counter)])}
+${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same UTF-8 bytes, with the same checks: JavaScript, CSS and CSV must be non-empty UTF-8 without NUL bytes, and JSON must parse. The same bytes get the same asset_id, which read_page with source_id returns along with the inline text (bounded by max_bytes, with truncated: true if larger). On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source already exists). One batch can write several sources, such as a module entry and its imports. Use an upload, below, for Parquet, images, audio, binary data and text over the limit.
+
+## Upload a file
+
+To inspect an existing image, take its asset_id from read_page's image outline and pass it with the same page_id or project_id to read_asset. The MCP result contains the image itself.
+
+For an image upload, choose the path available in this session:
+
+${IMAGE_TRANSFER_PATHS}
+
+After an agent upload returns asset_id, call read_page for the latest revision. Pass the receipt's insert operation and descriptive alt text to edit_page, then confirm the asset_id and alt text with read_page. A stale_revision on insertion only requires a fresh read and edit with a new nonce. Reuse the stored asset.
+
+For a workspace file, request an upload capability on the destination Page. For example, to upload a Parquet dataset:
+${call("create_page_asset_upload", { page_id: "<page_id>", content_type: "application/vnd.apache.parquet", source: { source_id: "daily", name: "Daily usage" } })}
+POST that file's raw bytes to the returned upload_url using the returned headers. Use the returned example command as a template. Do not send multipart or base64, and do not send your account credential to that URL. With source, the transfer also creates the named source and returns source_id and source_revision. Omit source to store bytes alone. A capability expires within ten minutes; request a new one if it expires. Identical bytes reuse the same asset ID.
+
+Supported view input types are ${OUTPUT_ASSET_TYPES.map((type) => `\`${type}\``).join(", ")}. For nested objects, lists and settings, write UTF-8 JSON as an application/json source. Readers can inspect the fields and original JSON in the browser’s Sources pane. For tabular records, upload Parquet, or write a CSV as a text/csv source, whose header and first rows the Sources pane shows. ${DATA_FORMAT_ADVICE} Use application/octet-stream for untyped bytes. The main guide covers image, Parquet and CSV insertion. For a client-attached image, Parquet file or file declared as application/json or text/csv, pass the attachment in file. For WAV, untyped bytes, or JavaScript or CSS over the text limit, request an upload_url with the matching content_type and POST the bytes.
+
+Independent files can request capabilities and upload in parallel. For Parquet or CSV, send the returned insert operation to place a table. A named upload gives you a table that follows the source on refresh. An unnamed upload gives you a table pinned to those bytes. JSON, JavaScript, CSS, WAV and binary upload receipts have insert:null: use sources and a view to display them.
+
+## Refresh an existing source
+
+To publish a new version of counter-module, send set_source again with the new text and the source's current source_revision. The write that created it returned source_revision "1" in result.edits; without that receipt, read the source:
+${call("read_page", { page_id: "<page_id>", source_id: "counter-module" })}
+If that revision is "1", the refresh looks like this. Use the revision you actually have.
+${edit("refresh-counter-001", [textSource("counter-module", "Counter module", "text/javascript", counter.replace("0", "1"), "1")])}
+An uploaded source refreshes the same way, with the replacement's asset_id in place of text and media_type. The receipt's result.edits entry gives the new source_revision, so the next refresh needs no read. A stale_source refusal means another edit won: it carries the current source_revision. Read the source again and decide whether to update it. Reuse a nonce for an exact retry and choose a new nonce for a changed request.
+
+## Name bytes you uploaded earlier
+
+If your upload receipt has only an asset_id and the Page still needs a new source, use set_source with the asset_id, a new source_id, a display name and source_revision:null. You can also resubmit the same bytes with source on the upload. Identical bytes reuse the asset. A single edit_page batch can register several sources. Send view and body edits in their own batches.
+
+## Datasets from another Page or Project
+
+To chart a Parquet dataset that is on another Page or a Project, don't download it. Read its asset_id from that Page's or Project's source, then add asset_from with that Page's or Project's id to the set_source on your Page:
+${edit("reuse-daily-001", [{ ...source("daily", "Daily usage"), asset_id: "<asset_id read from the other source>", asset_from: "<other Page's or Project's id>" }])}
+Pages copies the dataset to your Page under the same asset_id first. You need read access to the other Page or Project. Only Parquet copies.
+
+## Following and pinning
+
+A binding {"source_id":"counter-module"} follows current bytes. Adding "revision":"1" selects that retained source version. History holds the newest ${SOURCE_HISTORY_LIMIT} states: a pin is not a permanent archive. For a dataframe that must name immutable data directly, use its asset_id form.
+
+## Images and theme matching
+
+${VISUAL_CHOICE_ADVICE}
+
+Images can be inserted directly from an asset. A Parquet or CSV dataframe can use asset_id or a source binding; give a CSV one media_type text/csv. There is no generic render-any-media block or direct WAV player block. For custom combinations, follow ${link(origin, "/llms/views.txt", "Rendering and views")}.
+`;
+}
+
+function librariesGuide(origin: string) {
+  const componentSet = new Set(Object.keys(viewComponents));
+  const core = standardImports.filter((name) => !componentSet.has(name));
+  const ui = standardImports.filter((name) => componentSet.has(name));
+  const list = (names: readonly string[]) => names.map((name) => `- \`${name}\``).join("\n");
+  return `Exact bare import specifiers served by this deployment's view catalog. \`read_page\` also returns this array as \`libraries\` when called with \`views: true\` or \`view_id\`.
+
+Import names match exactly: subpaths such as \`d3/array\` and relative paths fail.
+
+## Libraries
+
+${list(core)}
+
+## Upstream documentation
+
+Use these references for APIs and examples. For Pages views, use the exact import names listed above. Upstream examples may use additional packages or newer APIs.
+
+- [Semiotic agent guide](https://semiotic.nteract.io/llms.txt) and [chart reference](https://semiotic.nteract.io/api/charts) for XY, ordinal, and network charts.
+- [Observable Plot marks and transforms](https://observablehq.com/plot/api) and [D3 API](https://d3js.org/api) for charts, scales, projections, and brushing.
+- [Plotly JavaScript figure reference](https://plotly.com/javascript/reference/) for traces, layout, and interactions.
+- [MapLibre GL JS API](https://maplibre.org/maplibre-gl-js/docs/API/) and [MapLibre style specification](https://maplibre.org/maplibre-style-spec/) for maps and layers.
+- [TopoJSON Client API](https://github.com/topojson/topojson-client/tree/v3.1.0#api-reference) for features, borders, and neighbors.
+- [React API](https://react.dev/reference/react), [Lucide React icons](https://lucide.dev/guide/packages/lucide-react), and [KaTeX supported functions](https://katex.org/docs/supported.html).
+
+## Audio excerpts
+
+Import WaveSurfer from \`wavesurfer.js\` to draw and seek through a waveform. Add the optional Regions plugin from \`wavesurfer.js/dist/plugins/regions.esm.js\` for draggable time intervals. Bind the recording as a Page source, load its bytes with \`await wave.loadBlob(new Blob([await model.get("recording").arrayBuffer()], {type:"audio/wav"}))\`, and call \`wave.destroy()\` on disposal. Match the Blob type to your source. This example reads the whole source and accepts clips up to 5 MiB. For longer recordings, bind an excerpt or use a CORS-enabled media URL that the reader can access. With a media URL, supplying precomputed peaks and duration lets WaveSurfer draw the waveform without decoding the entire recording. Start playback from a reader gesture.
+
+\`\`\`js
+import WaveSurfer from "wavesurfer.js";
+import Regions from "wavesurfer.js/dist/plugins/regions.esm.js";
+
+export async function render({ el, model, signal }) {
+  const bytes = await model.get("recording").arrayBuffer();
+  if (signal.aborted) return;
+  const container = document.createElement("div");
+  const replay = document.createElement("button");
+  replay.textContent = "Replay excerpt";
+  replay.disabled = true;
+  el.append(container, replay);
+  const wave = WaveSurfer.create({ container });
+  signal.addEventListener("abort", () => wave.destroy(), { once: true });
+  const regions = wave.registerPlugin(Regions.create());
+  try {
+    await wave.loadBlob(new Blob([bytes], { type: "audio/wav" }));
+    if (signal.aborted) return;
+    const clip = regions.addRegion({ start: 0, end: Math.min(1, wave.getDuration()), color: "rgba(30,160,140,0.25)" });
+    replay.onclick = () => clip.play(true);
+    replay.disabled = false;
+  } catch (error) {
+    if (signal.aborted) return;
+    wave.destroy();
+    throw error;
+  }
+}
+\`\`\`
+
+[WaveSurfer documentation and examples](https://wavesurfer.xyz/) · [Regions API](https://wavesurfer.xyz/docs/modules/plugins_regions.html)
+
+## Street maps
+
+Import \`maplibre-gl\` for a pannable WebGL map. Its controls stylesheet and worker load with the library. Give the map container an explicit height, pass a CORS-enabled HTTPS style URL (and retain the provider attribution), and return a cleanup function that calls \`map.remove()\`. A D3 histogram can update an existing map layer with \`map.setFilter\` on each brush event. Test rendering in a browser with WebGL.
+
+## Map boundaries
+
+Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. If the source already contains GeoJSON, pass it directly to Plot.geo or D3.
+
+\`\`\`js
+import { feature, mesh } from "topojson-client";
+import * as Plot from "@observablehq/plot";
+
+export async function render({ model, el }) {
+  const topology = await model.get("boundaries").json();
+  const districts = topology.objects.districts;
+  const areas = feature(topology, districts);
+  const borders = mesh(topology, districts, (a, b) => a !== b);
+  el.append(Plot.plot({
+    projection: { type: "mercator", domain: areas },
+    marks: [Plot.geo(areas, { fill: "lightblue" }), Plot.geo(borders, { stroke: "currentColor" })],
+  }));
+}
+\`\`\`
+
+## UI components
+
+See ${link(origin, "/llms/components.txt", "View components and icons")} for named exports and React examples.
+
+${list(ui)}
+
+See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placing and theming views, and ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} to dry-run a view locally.`;
+}
+
+function componentsGuide(origin: string) {
+  const rows = Object.entries(viewComponents).map(
+    ([path, names]) => `| \`${path}\` | ${names.map((name) => `\`${name}\``).join(", ")} |`,
+  );
+  return `Import shared shadcn controls by their usual paths and Lucide icons by name from \`lucide-react\`. Pages resolves these names through the view's catalog. See ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} for every import path available on this deployment.
+
+| Import path | Named exports |
+| --- | --- |
+${rows.join("\n")}
+
+## Filter a chart
+
+Use a single-thumb Slider for a numeric cutoff. Pass a one-element array as its value and unpack the array in onValueChange. For a category filter, give Checkbox a visible label and use onCheckedChange to update the selection. Filter the chart rows from the same React state.
+
+\`\`\`js
+// Inside a React component, with h = React.createElement:
+const [minimum, setMinimum] = useState(0);
+const [openOnly, setOpenOnly] = useState(false);
+const controls = h("div", null,
+  h(Slider, { "aria-label": "Minimum score", min: 0, max: 100,
+    value: [minimum], onValueChange: ([value]) => setMinimum(value) }),
+  h(Checkbox, { id: "open-only", checked: openOnly,
+    onCheckedChange: value => setOpenOnly(value === true) }),
+  h(Label, { htmlFor: "open-only" }, "Open weights only"));
+const visible = rows.filter(row => row.score >= minimum && (!openOnly || row.open));
+\`\`\`
+
+## A searchable multi-select picker
+
+Use PopoverTrigger with asChild around a Button that reports the selection count. Inside PopoverContent, keep an Input for search, a scrollable checkbox list, and ordinary buttons for bulk selection. Give every checkbox a visible label. Use DropdownMenu inside the popover for discrete filter commands. DropdownMenuSubTrigger and DropdownMenuSubContent open a nested list of choices. Keep query, filter and selected IDs in the view so changing the query preserves the selection.
+
+For keyboard search, compose CommandInput, CommandList, CommandEmpty and CommandItem inside a Command. Give each item a stable value and use onSelect to update the selected ID. Use Select for a fixed single-choice layer, Dialog with DialogTitle for details, and TooltipProvider around labeled toolbar buttons with TooltipTrigger asChild.
+
+Floating panels stay within the iframe. Give the chart or its container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
+
+## A bookmark button
+
+Save this browser-ready JavaScript as the entry source of a module view. Clicking the button updates its accessible pressed state, icon and label. Each reader starts with a fresh selection when the view mounts.
+
+\`\`\`js
+import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Bookmark, BookmarkCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+function BookmarkButton() {
+  const [saved, setSaved] = useState(false);
+  return h(Button, {
+    variant: "outline",
+    "aria-pressed": saved,
+    onClick: () => setSaved(value => !value),
+  }, h(saved ? BookmarkCheck : Bookmark, { "aria-hidden": true }), saved ? "Bookmarked" : "Bookmark");
+}
+
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(BookmarkButton));
+  return () => root.unmount();
+}
+\`\`\`
+
+The controls load their styles in the frame and follow the Page theme. For custom layout, use CSS and the frame's semantic variables such as \`--border\` and \`--foreground\`. The catalog compiles the Tailwind utilities used by the shipped components. Chart libraries load independently of the controls and icons.
+
+Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the module before uploading it. See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving and placing the view, theme tokens and cleanup.`;
+}
+
+function viewsGuide(origin: string) {
+  const example = {
+    op: "set_view",
+    view_id: "activity",
+    title: "Activity",
+    view_type: "module",
+    module: { source_id: "activity-module" },
+    view_revision: null,
+  };
+  return `For a Parquet or CSV table, use insert_node with type dataframe. For a custom JavaScript chart, control or React component, create a module view. A source names bytes. A view connects an entry module to its inputs. A view node places it on the Page.
+
+${VISUAL_CHOICE_ADVICE}
+
+## Create a JavaScript view
+
+Write the entry as a browser-ready text/javascript source: send its code in set_source as text, as below, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Give the entry a named render export, or a default AFM export. render receives { model, el, signal, host }: the model, the element to draw in, an AbortSignal that aborts when the view is removed or mounted again, and host, described in Match the Page appearance below. Return a cleanup function if needed. React state and DOM events work inside the frame. Choose view_type anywidget for an existing widget with its own model state, or vega-lite for a declarative chart.
+
+Send JSON objects or lists as application/json text and a small table as text/csv text; upload larger tables, and Parquet, as files. ${DATA_FORMAT_ADVICE} Each name in data is a key on the model, and model.get(name) is a file: ask it with await for .parquet(), .csv(), .json(), .text() or .arrayBuffer(). .csv() gives an array of row objects with a columns list of the names, as Observable's FileAttachment.csv does, typed as a table's values are. A table has numRows, schema.fields, getChild(name).toArray() and toArray(), and Plot takes it directly. Listen for change:<name> to redraw in place; otherwise the view starts again with the new data. Forgetting await passes a promise to Plot, which then draws nothing.
+
+A file also has name, mimeType and size, and nothing is read until the view asks. .parquet() rejects for a file that is not Parquet; .csv() reads a file of any type as CSV and rejects one that does not parse, saying why. A table holds up to 250,000 rows and 256 columns; its values are plain JavaScript: dates and timestamps are Date objects, a missing value is null, decimals are numbers, and a 64-bit integer column is numbers when every value is a safe integer (within ±(2^53 − 1)), otherwise BigInt. .arrayBuffer(), .text() and .json() read the whole file: at most 5 MiB, read once per file, and at most 32 MiB across one view's files. A source that moves to a new version, or to another file type, gives the model a new file and fires change:<name>.
+
+\`\`\`js
+import * as Plot from "@observablehq/plot";
+export async function render({ model, el }) {
+  const table = await model.get("activity").parquet();
+  el.append(Plot.barY(table, { x: "day", y: "people" }).plot());
+}
+\`\`\`
+
+To redraw in place when the data changes, listen for it:
+
+\`\`\`js
+import * as Plot from "@observablehq/plot";
+export async function render({ model, el }) {
+  const draw = async () => {
+    const table = await model.get("activity").parquet();
+    el.replaceChildren(Plot.barY(table, { x: "day", y: "people" }).plot());
+  };
+  model.on("change:activity", draw);
+  await draw();
+}
+\`\`\`
+
+For plain rows, read (await model.get("activity").parquet()).toArray(), or await model.get("activity").csv() for a CSV: one object per row, such as { day, people }.
+
+Every save of a view pins the host's current libraries. ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} (and \`read_page\` with \`views: true\`) lists the exact names available here. Import them directly, as this entry imports @observablehq/plot. The receipt and read_page.view.catalog_revision identify that library build. A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names listed there.
+
+Write the entry, and any data you hold as text, in one batch. ${INLINE_LIMITS}. On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source exists). On set_view, title defaults to view_id (or keeps the existing title on update) and omitting view_revision creates like null (refused with stale_view if the view exists). Keep the Page revision (r…) for every edit_page call — never pass a receipt's sources_revision (s…).
+${edit("write-activity-sources", [textSource("activity-module", "Activity chart", "text/javascript", 'import * as Plot from "@observablehq/plot";\nexport async function render({ model, el }) {\n  const rows = await model.get("activity").csv();\n  el.append(Plot.barY(rows, { x: "day", y: "people" }).plot());\n}\n'), textSource("project-activity", "Activity by day", "text/csv", "day,people\n2026-11-01,3\n2026-11-02,5\n")])}
+The receipt's result.edits gives each source's source_revision. Then save the view in its own request:
+${edit("save-activity", [{ ...example, data: { activity: { source_id: "project-activity" } } }])}
+Then place it in a third request:
+${edit("place-activity", [place("activity")])}
+
+To share a component, write its JavaScript once as a source. Each view chooses an import name for that source. With the following definition the entry can write \`import { ChoiceGroup } from "activity-controls"\`. Omit revision to follow the source, or give a retained revision to pin it.
+
+${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "activity-controls": { source_id: "controls" } }, data: { activity: { source_id: "project-activity" } } }])}
+
+A view's modules can import the names in ${link(origin, "/llms/libraries.txt", "Hosted view libraries")}, a name bound in imports, data/<alias> for a file bound in data, or an https: URL. Names match exactly, so a subpath such as d3/array and any relative path fail. set_view reads the entry and each import and refuses the view with invalid_view when a static import can't load, naming each one. An import("…") that can't load, a module it can't parse, or a module it couldn't read is saved with a warning in the receipt. A set_source that gives a followed module new code warns for each view it breaks among the views the host has open; save a view again with set_view to check it.
+
+Import \`katex\` to render math, for example \`import {render} from "katex"\` followed by \`render("x^2", el)\`. The module installs its matching stylesheet in the frame. Import \`pele\` for Mermaid diagrams.
+
+## Semiotic charts
+
+Import the family you use: \`semiotic/network\` for flows and hierarchies, \`semiotic/xy\` for lines and scatterplots, or \`semiotic/ordinal\` for categorical charts. These are separate catalog entries. For an optional chart shown by a control, load its family inside the event handler with, for example, \`await import("semiotic/xy")\`.
+
+For a Sankey diagram, bind a JSON source under the data alias \`flows\` with content such as \`{"nodes":[{"id":"Draft"},{"id":"Published"}],"edges":[{"source":"Draft","target":"Published","value":8}]}\`. Use this module entry:
+
+\`\`\`js
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { SankeyDiagram } from "semiotic/network";
+
+export function render({ el, model, signal }) {
+  const root = createRoot(el);
+  let latest;
+  async function draw() {
+    const reading = model.get("flows").json();
+    latest = reading;
+    try {
+      const { nodes, edges } = await reading;
+      if (signal.aborted || reading !== latest) return;
+      root.render(createElement(SankeyDiagram, { nodes, edges, responsiveWidth: true, height: 260 }));
+    } catch (error) {
+      if (!signal.aborted && reading === latest) root.render(String(error));
+    }
+  }
+  model.on("change:flows", draw);
+  draw();
+  return () => {
+    latest = null;
+    model.off("change:flows", draw);
+    root.unmount();
+  };
+}
+\`\`\`
+
+For shadcn controls and Lucide icons, see ${link(origin, "/llms/components.txt", "View components and icons")} for the supported imports and a complete React example.
+
+For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
+
+## Match the Page appearance
+
+Pages sends its selected light or dark theme into the frame and updates the CSS variables when the reader switches. Let labels and axes inherit currentColor. Pair surfaces with their text color, including hover details. A custom tooltip can use these frame tokens.
+
+\`\`\`css
+.chart-tip {
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+}
+\`\`\`
+
+Observable Plot uses --plot-background behind its tips and currentColor for their text. If you give a plot a custom background, pass a CSS string in the plot options, such as \`style: "--plot-background: var(--card); color: var(--card-foreground)"\`.
+
+\`\`\`js
+el.append(
+  Plot.plot({
+    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],
+    style: "--plot-background: var(--card); color: var(--card-foreground)",
+  }),
+);
+\`\`\`
+
+Use the Page's appearance control to try Light and Dark while the chart is open. Hover a point in each mode and read its values. Check axis labels, legend entries and the selected control too.
+
+Before the view first runs, and again on every switch, the frame sets data-theme, a dark or light class and color-scheme on <html>, and sets each token there as a CSS variable. CSS that uses the variables follows the theme with no code. The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}. --radius is a length and the three --output-*-font tokens are font stacks; the rest are colors, and arrive as oklch() strings. There are no chart, success, warning or info colors: a view that needs categorical colors brings its own for both themes.
+
+host.getContext() returns { theme: "light" or "dark", styles: { variables } } with the current token values. host.onContextChange(listener) calls the listener after each switch, once the CSS has changed, and returns an unsubscribe function. A view that draws to canvas or WebGL redraws there. A library that can't parse oklch() needs each color converted first; a one-pixel canvas does it, and gives the comma form every color parser reads. Pass it a color token only: a value a canvas can't read as a color comes back black.
+
+\`\`\`js
+import Plotly from "plotly.js";
+
+function rgb(color) {
+  const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
+    .getContext("2d", { willReadFrequently: true });
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+  return \`rgba(\${r}, \${g}, \${b}, \${a / 255})\`;
+}
+export async function render({ el, host }) {
+  const trace = { type: "bar", x: ["Mon", "Tue", "Wed"], y: [4, 7, 5] };
+  function layout({ styles }) {
+    const color = (token) => rgb(styles.variables[token]);
+    return {
+      height: 300,
+      paper_bgcolor: "transparent",
+      plot_bgcolor: "transparent",
+      font: { color: color("--foreground") },
+      colorway: [color("--primary")],
+      xaxis: { gridcolor: color("--border") },
+      yaxis: { gridcolor: color("--border"), zerolinecolor: color("--border") },
+      hoverlabel: { bgcolor: color("--card"), font: { color: color("--card-foreground") } }
+    };
+  }
+  await Plotly.newPlot(el, [trace], layout(host.getContext()), { responsive: true });
+  const unsubscribe = host.onContextChange(context => Plotly.relayout(el, layout(context)));
+  return () => { unsubscribe(); Plotly.purge(el); };
+}
+\`\`\`
+
+## Requests and placement
+
+Each view is its own document, and one edit_page request writes one document, so a batch with set_view holds nothing else: plan one request for each view you create or change. The Page's sources are another document, so set_source and delete_source share a batch only with each other. Body edits such as insert_node, insert_markdown and replace_nodes share a third kind of batch.
+
+To put a view between two passages, give insert_node the node_id of the paragraph, heading, list or other top-level node it follows, from read_page's outline or a receipt's nodes. The view goes into that node's block, directly after it, and nothing else in the block changes, so comment threads stay where they are. A list or quote is one node: the view goes after its last item. An image's id is refused with wrong_address_kind; name the paragraph that holds it. A block's id puts the view in a block of its own after that block. Omit after_node_id to append after the Page's last node, or pass null to put the view before its first; both go inside the Page's last or first block.
+${edit("place-between", [place("activity", "<node_id of the paragraph the view follows>")])}
+Each insert lands directly after the node it names, so several in one batch after the same node read in the reverse of their order in the batch, and two lists of one kind sent that way would sit side by side, so the second is refused with nodes_would_join: send them as one insert_markdown. A batch's inserts inside blocks are also bounded by the size of the blocks they write into; a batch past the bound is refused whole, and fewer inserts per request pass. The receipt's nodes are the new nodes' ids: name one as after_node_id in the next request to continue after it.
+
+To build a new Page, create it with only the prose before the first view, and save each view with set_view. Then send one batch that alternates insert_node and insert_markdown with after_node_id omitted. Operations apply in order, and each lands after the one before it at the end of the Page. For two views: insert_node activity, insert_markdown the text between, insert_node retention.
+
+## Frame environment
+
+A view runs in a sandboxed frame with an opaque origin.
+
+- Scripts: import libraries by name from ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} and imports first. Beyond those, a script may come from any https: host, inline or a blob, so a library that ships only as a classic (UMD) bundle can load with a script element. There is no eval: eval and new Function throw. WebAssembly compiles.
+- Network: fetch and WebSocket may reach any host, but not a data: or blob: URL. A server sees Origin: null, so a cross-origin read needs a CORS answer that allows any origin. Images and media load from any host; fonts from https: or data:; stylesheets from https: or inline; workers only from a blob. Nested frames are refused.
+- Layout: the frame's base styles set a 14px system font and the Page's background. Buttons and range inputs have min-height: 44px, so a compact control sets its own min-height. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
+- Height: the frame grows to the body's height by itself, up to 100000 px. Don't set a height on the view or give the whole view an inner scroller.
+- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.
+
+## Dry-run locally
+
+With a shell and Node 20.6+, download ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} (zero npm dependencies) to dry-run a view without a browser before publishing it:
+
+\`\`\`sh
+curl -sS ${origin}${CHECK_VIEW_PATH} -o check-view.mjs
+node check-view.mjs entry.js --data activity=activity.parquet --import activity-controls=controls.js
+\`\`\`
+
+The runner enforces the frame's import-map and CSP rules, mounts \`render({ model, el, signal, host })\` against local \`--data\` files (supporting \`.arrayBuffer()\`, \`.text()\`, \`.json()\`, \`.csv()\`, \`.parquet()\`, and \`.slice()\`), steps \`requestAnimationFrame\`, fires a light/dark theme switch through \`host.onContextChange\`, and aborts \`signal\` to verify cleanup and flag leaked timers or listeners. Pass \`--anywidget\` and \`--state '{...}'\` to check an anywidget AFM export, or \`--json\` for machine-readable output. Upload the exact file you tested via \`create_page_asset_upload\` (rather than re-transcribing it inline) so stored bytes match what passed.
+
+The runner is not a sandbox. The view runs in your Node process with your user's file and network access; the import and \`fetch\` rules only mimic the frame. Dry-run views you wrote, not a module copied from someone else's Page.
+
+## Read part of a file
+
+For a large file, read only the bytes you need: \`await model.get("activity").slice(0, 4).arrayBuffer()\` reads those four bytes, and slice(start, end) counts as Blob.slice does. \`import activity from "data/activity"\` gives the same file, bound to the one the view mounted with; after a change its calls fail as aborted, so use model.get("activity") for the current file. Each range uses the Page's existing access checks. Read the Parquet source with read_page and source_id to discover its columns. To show part of a table, filter it in the view, for example table.toArray().slice(0, 28).
+
+## Inspect and edit
+
+Read a view to get its current revision and bindings. Use that revision as view_revision when updating it. Use views:true for a list and the Page outline for placements. A Page supports up to ${MAX_VIEWS} views. Removing a node removes that placement. The view and sources can still be used elsewhere on the Page.
+
+${call("read_page", { page_id: "<page_id>", view_id: "activity" })}
+
+## Updates and recovery
+
+Advancing a followed source updates dependent views without editing their blocks. A data source or anywidget buffer moving to a new version reaches the mounted view as a change event and keeps its local state when the view listens for that change; a view that does not listen is mounted again. A code change remounts the frame and resets temporary model state: the module, an import, a stylesheet, anywidget state or models, or the spec itself. A title change relabels the view in place. Pin individual input revisions when appropriate, subject to retained source history.
+
+Retries of the same edit must preserve both nonce and payload. If creating the view succeeded but placement was interrupted, retry the placement with its original nonce; do not create another view. For an unknown outcome, use the receipt/retry contract rather than guessing success. If a revision is stale, reread and reconcile before issuing a new request.
+
+unknown_source means a binding names a source not registered on this Page. unknown_source_revision means its pin is not retained. invalid_view means the envelope, spec or bindings failed validation, or a module view's static import can't load. stale_view requires a fresh view read. unknown_view on insertion means the referenced view has not been created successfully. Do not solve a refusal by removing revision guards.
+`;
+}
+
+function anywidgetGuide(origin: string) {
+  const counter = {
+    op: "set_view",
+    view_id: "counter",
+    title: "Local counter",
+    view_type: "anywidget",
+    spec: { module: { source_id: "counter-module" }, state: { count: 0 } },
+    view_revision: null,
+  };
+  const binary = {
+    op: "set_view",
+    view_id: "audio",
+    title: "Recording",
+    view_type: "anywidget",
+    spec: {
+      module: { source_id: "audio-module" },
+      stylesheet: { source_id: "audio-style" },
+      state: { audio: {} },
+      buffers: [{ source: { source_id: "recording" }, path: ["audio", "bytes"] }],
+    },
+    view_revision: null,
+  };
+  return `For new JavaScript views and shared components, start with ${link(origin, "/llms/views.txt", "module views")}. For an existing widget that needs a model, use an [Anywidget Front-End Module](https://anywidget.dev/en/afm/). Pages supplies local model state in an isolated iframe. The Pages envelope is \`${ANYWIDGET_MEDIA_TYPE}\`; it is not a Jupyter widget-view model_id reference.
+
+## A complete counter
+
+Send this as the text of a text/javascript source. Its frontend needs no Pages-specific API:
+
+\`\`\`js
+export default {
+  render({ model, el, signal }) {
+    const button = document.createElement("button");
+    const update = () => { button.textContent = "Count: " + model.get("count"); };
+    model.on("change:count", update);
+    button.addEventListener("click", () => {
+      model.set("count", model.get("count") + 1);
+      model.save_changes();
+    }, { signal });
+    update();
+    el.append(button);
+    return () => { model.off("change:count", update); button.remove(); };
+  }
+};
+\`\`\`
+
+Create or read your Page and write the module as source counter-module, with set_source text and media_type text/javascript (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Then create the view:
+${edit("create-counter-001", [counter])}
+Place it in a new request, using the latest Page revision:
+${edit("place-counter-001", [place("counter")])}
+Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.
+
+## CSS and binary input
+
+Write audio.mjs as text/javascript and audio.css as text/css text sources, upload a recording as audio/wav, and register audio-module, audio-style and recording (three set_source operations in one batch, the recording by its asset_id). This view wires them together:
+${edit("create-audio-001", [binary])}
+Then place view_id:audio with a separate insert_node, as above. For this example, audio.mjs can be:
+
+\`\`\`js
+export default {
+  render({ model, el }) {
+    const bytes = model.get("audio").bytes; // DataView
+    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+    const player = document.createElement("audio");
+    player.controls = true;
+    player.src = url;
+    el.append(player);
+    return () => {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      player.remove();
+      URL.revokeObjectURL(url);
+    };
+  }
+};
+\`\`\`
+
+An audio.css file containing \`audio { display: block; width: 100%; }\` is sufficient. module and stylesheet directly reference JavaScript/CSS sources. The host checks source existence, retained revisions and the required media types when saving the view; the renderer checks again when a followed source changes. Each buffers entry pairs a source reference with its destination path, avoiding aliases and parallel arrays. The runtime restores a DataView at that path; intermediate objects and array slots must already exist. Object leaves may be absent. Paths cannot overlap. The outer data field is not accepted for anywidget views.
+
+For a JSON input, write it as an application/json source, and add {source:{source_id:"dataset"},path:["dataset"]} to buffers. An anywidget reads the buffer with JSON.parse(new TextDecoder().decode(model.get("dataset"))). A module view reads a JSON source with await model.get("dataset").json(). Add revision:"1" to any source reference to select a retained version; omit it to follow updates. Child definitions use the same references and may share modules/styles/data. Identical references share one byte transfer; different pins remain independent.
+
+## State, composition and lifecycle
+
+The default ESM export is an AFM object or async factory. initialize runs before render; returned cleanup functions run on disposal. Both hooks receive lifetime signals. Optional models maps child IDs to the same definition shape; state may reference them as "anywidget:<id>", resolved through host.getWidget or host.getModel. There is no cross-frame model registry.
+
+model.get/set/on/off operate locally. save_changes() is a no-op. send() throws a no-backend error. There are no Python callbacks, kernel comms, shared live widget state, or Page writeback. Code changes and remounts reset to the stored initial state. A followed buffer source moving to a new version sets the model key that holds its path, and change:<key> fires. Listen with model.on("change:<key>", …) to update in place and keep local state; a widget that does not listen for any key the buffer fills is mounted again. The host supplies the resolved light/dark theme, base controls and height reporting. Use the paired CSS colors and hover check in ${link(origin, "/llms/views.txt", "Match the Page appearance")}.
+
+Bundle relative imports, or use absolute HTTPS imports; Blob modules cannot resolve relative file imports. set_view saves a widget whose import can't load, with a warning in the receipt. The iframe receives supplied bytes, not account credentials. Modules can access the network and transmit those bytes; isolation protects the surrounding application, not confidentiality from the module itself. Microphone capture is not currently exposed.
+
+For pinning, updating and retrying, see ${link(origin, "/llms/views.txt", "Rendering and views")}.
+`;
+}
+
+function vegaGuide(origin: string) {
+  const view = {
+    op: "set_view",
+    view_id: "daily-chart",
+    title: "Daily usage",
+    view_type: "vega-lite",
+    spec: {
+      data: { name: "usage" },
+      mark: "bar",
+      encoding: {
+        x: { field: "day", type: "temporal" },
+        y: { field: "count", type: "quantitative" },
+      },
+    },
+    data: { usage: { source_id: "daily" } },
+    view_revision: null,
+  };
+  return `Pages renders interactive Vega-Lite v6 charts in an isolated output frame. Upload a Parquet file with day and count columns and register it as source daily using ${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}. A chart's dataset may be a Parquet or a CSV source. The chart specification stays in the view; the dataset stays in its source.
+
+## Create and place a chart
+${edit("create-daily-chart-001", [view])}
+After creation succeeds, use the latest Page revision in a separate request:
+${edit("place-daily-chart-001", [place("daily-chart")])}
+The spec's data.name is a chart-local name; the outer data map binds it to a Page source. Here usage and daily are deliberately different. Match every name read by spec exactly, with no missing or extra bindings. A source can feed multiple charts or a dataframe with different presentations.
+
+## Supported behavior
+
+Data references may be named datasets ({"name":"usage"}, bound to a Page source in data) or small inline data.values (spec <= 64 KiB, data omitted or {}). Inline datasets maps and URL data loading are not supported. Charts support interactive params (point and interval selections, bind: "scales" pan/zoom, and bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms, and multi-view compositions.
+
+A spec is limited to ${VIEW_SPEC_MAX_BYTES / 1024} KiB and each dataset to ${CHART_MAX_ROWS.toLocaleString("en-US")} input rows. Data-dependent or Vega-Lite compile errors appear when drawing, so verify in a browser after reading back the saved view.
+
+To refresh data, upload a replacement Parquet file and update source daily with its observed source_revision. The chart follows without a view edit. To change the chart configuration, read view_id:daily-chart and send the complete set_view using its revision as view_revision. Bind {source_id, revision} to pin a retained source version; history retention still applies.
+
+See ${link(origin, "/llms/views.txt", "Rendering and views")} for identity, placement, batching and error recovery.
+`;
+}

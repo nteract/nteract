@@ -1,5 +1,15 @@
 # Pages
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/pages-logo-dark.svg">
+  <img src="brand/pages-logo.svg" alt="The nteract notebook with a sparkle on its corner" width="96" height="96">
+</picture>
+
+The Pages mark lives in [`brand/`](brand/): `pages-logo.svg` for light
+surfaces and `pages-logo-dark.svg` for dark ones. `shared/brand-mark.ts`
+inlines copies for the tab icon and the header brand; edit the files, then
+paste them there.
+
 Pages is a rich collaborative document product for people and agents: prose,
 images, diagrams, tables, task lists, interactive dataframes, and comments
 anchored to passages. People write in the Wordgard editor. Agents read and edit
@@ -66,12 +76,12 @@ fails on a release without them.
 
 ### Charts
 
-`viewer/vega-chart.mjs` renders Vega-Lite specs over caller-supplied datasets
+`viewer/vega-chart.ts` renders Vega-Lite specs over caller-supplied datasets
 (decoded `ColumnSet` tables or plain row arrays) inside `@nteract/output-frame`.
 Each `view` node references a `pages.view` entry containing the spec and source
-bindings ([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). The chart
-chunk (`viewer/view-chart.mjs`) lazy-loads near the viewport, and Vega /
-Vega-Lite (`viewer/vega-frame.mjs`) load lazily from the library catalog
+bindings ([viewer/wordgard-views.ts](viewer/wordgard-views.ts)). The chart
+chunk (`viewer/view-chart.ts`) lazy-loads near the viewport, and Vega /
+Vega-Lite (`viewer/vega-frame.ts`) load lazily from the library catalog
 (`/catalog/<revision>/`) inside the cross-origin frame so no Vega code ships in
 the main viewer or Worker bundles.
 
@@ -88,7 +98,7 @@ the main viewer or Worker bundles.
   count or start a new thread. Maximize, grid card captures, and Published Link
   Previews request a bounded PNG raster snapshot over the output frame's
   MessagePort rather than injecting SVG into the authenticated main DOM.
-- **Admission and budgets:** `shared/chart-spec.mjs` enforces structural
+- **Admission and budgets:** `shared/chart-spec.ts` enforces structural
   admission (plain JSON, depth <= 32, <= 64 KiB, Vega-Lite `$schema`, and named
   Page-source datasets with no `url`, inline `values`, or inline `datasets`).
   Datasets cap at 100,000 rows and 2,000,000 cells.
@@ -106,7 +116,7 @@ and Revisions, and search appears when a Page has multiple sources. Run
 
 ## Run locally
 
-Use Node 22.13 or newer, Git, pnpm, and `celld` 0.6.3 on `PATH`. Pages is a
+Use Node 22.18 or newer, Git, pnpm, and `celld` 0.6.3 on `PATH`. Pages is a
 package in the root pnpm workspace, so install from the repository root, then
 work from `apps/pages`:
 
@@ -167,8 +177,10 @@ a fresh fixture and reports a pass on retry as flaky; more flaky suites than
 appended to `results.jsonl` and `summary.json` as it finishes.
 
 The Pages experiment workflow runs pnpm install, setup, typecheck, the unit
-suite in shards, and the Pages build. The separate Pages browser E2E workflow
-runs on the same changes without holding that gate. It downloads the official
+suite in shards, and the Pages build. One of its jobs builds and checks the
+release package without publishing it. The separate Pages browser E2E workflow
+runs on relevant pushes to `main`. Add the `ci:pages-e2e` label to run it on
+a PR and on subsequent pushes while labeled. It downloads the official
 celld 0.6.3 Linux x86_64 release, checks the archive hash and the executable
 hash in `CELLD_RELEASE`, installs Playwright's Chromium and Firefox with system
 dependencies (Firefox runs only the `output-frame-firefox` suite), runs
@@ -206,6 +218,7 @@ build-update check.
 | Removed access hides the local copy across a reload, with its download | `node scripts/local-sharing-e2e.mjs --revocation` | Starts an isolated fixture |
 | A commenter comments but can't edit; a forged sync edit of another author's message is refused | `node scripts/local-sharing-e2e.mjs --commenter` | Starts an isolated fixture |
 | Projects over MCP and browser, `/projects` and `/pages` mobile layouts, library tabs/filters/sort/groups, breadcrumbs, Project Trash/restore | `node scripts/local-sharing-e2e.mjs --projects` | Starts an isolated fixture |
+| Dashboard shell, >5 Project overflow popover + slot promotion, Project banner sizing & `Add Page`, header search dedup, Trash zero-shift, active pill hover, and dark-mode Inbox (1280/860/390px) | `node scripts/local-sharing-e2e.mjs --dashboard` | Starts an isolated fixture |
 | `list_pages` `content_updated_at` after MCP and browser edits | `node scripts/local-sharing-e2e.mjs --content-activity` | Starts an isolated fixture |
 | Library grid cards in light/dark/phone layouts, shared visibility, and null removal | `node scripts/local-sharing-e2e.mjs --cards` | Starts an isolated fixture |
 | Boot preload timing for `/`, `/pages`, and direct Page loads (WASM and editor chunks) | `node scripts/local-sharing-e2e.mjs --home-boot` | Starts an isolated fixture |

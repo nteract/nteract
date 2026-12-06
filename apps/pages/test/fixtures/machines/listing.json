@@ -1,6 +1,6 @@
 {
   "machine": "listing",
-  "description": "One paged list_pages or list_projects listing behind the Pages library (/ and /pages) and /projects. `params` is the normalized request ({ query, access, sort, projectId }); the machine never looks inside it. The rows live beside it in viewer/listing.mjs; `restore` lists params whose first page this tab showed before (viewer/listing-cache.mjs), painting those rows while the first page loads again; `recall` lists the default view while the device cache (viewer/library-device-cache.mjs) is read, and `device` paints what it found if the first page hasn't landed. viewer/listing.test.mjs runs each row through the pure machine.",
+  "description": "One paged list_pages or list_projects listing behind the Pages library (/ and /pages) and /projects. `params` is the normalized request ({ query, access, sort, projectId }); the machine never looks inside it. The rows live beside it in viewer/listing.ts; `restore` lists params whose first page this tab showed before (viewer/listing-cache.ts), painting those rows while the first page loads again; `recall` lists the default view while the device cache (viewer/library-device-cache.ts) is read, and `device` paints what it found if the first page hasn't landed. viewer/listing.test.mjs runs each row through the pure machine.",
   "states": [
     "idle",
     "loading",

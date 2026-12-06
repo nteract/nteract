@@ -3,17 +3,12 @@
 //! These types represent the notebook-level metadata that is synced between
 //! the daemon and all connected notebook windows via the Automerge document.
 //!
-//! The `NotebookMetadataSnapshot` is serialized as a JSON string and stored
-//! under the `metadata.notebook_metadata` key in the Automerge doc. When
-//! writing to disk, it is merged back into the full `.ipynb` metadata,
-//! preserving any fields we don't track (arbitrary Jupyter extensions, etc.).
-//!
-//! ## Merge semantics
-//!
-//! When saving to disk, the snapshot is merged into existing file metadata
-//! like `Object.assign({}, existingMetadata, { kernelspec, language_info, runt })`.
-//! This replaces `kernelspec`, `language_info`, and the `runt` key in
-//! `metadata.additional` while leaving everything else untouched.
+//! `NotebookDoc::set_metadata_snapshot` writes each top-level key of a
+//! `NotebookMetadataSnapshot` as a native Automerge value under `metadata`.
+//! Saving serializes the snapshot read back from the document as the
+//! `.ipynb` metadata object, so every key the file should keep must survive
+//! the snapshot: unknown top-level keys ride in `extras`, and unknown or
+//! untyped `runt` keys ride in `RuntMetadata::extra`.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,54 +18,122 @@ use serde::{Deserialize, Serialize};
 ///
 /// Contains environment configuration (uv, conda, deno), schema versioning,
 /// a per-notebook environment ID, and trust signatures.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+///
+/// Deserializing a JSON object keeps every top-level `runt` key. A known
+/// field whose value does not have the typed shape (from a newer schema, or
+/// hand-edited) stays raw in `extra` and is written back unchanged. Only the
+/// typed fields drive environments and trust, so a raw field is inert.
+/// A missing `schema_version` reads as `"1"`; a non-string one stays raw in
+/// `extra` and is written back in place of the typed default. On serialize,
+/// a set typed section wins over a raw `extra` entry of the same name, so
+/// code that assigns `uv`, `conda`, and the rest replaces the raw value.
+/// Section structs have no catch-all, so unknown keys inside `uv`, `conda`,
+/// `pixi` or `deno` are not kept.
+#[derive(Debug, Clone, PartialEq)]
 pub struct RuntMetadata {
     /// Schema version for migration support. Currently "1".
     pub schema_version: String,
 
     /// Unique environment ID for this notebook (UUID).
     /// Used for per-notebook environment isolation when no dependencies are declared.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub env_id: Option<String>,
 
     /// UV (pip-compatible) inline dependency configuration.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub uv: Option<UvInlineMetadata>,
 
     /// Conda inline dependency configuration.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub conda: Option<CondaInlineMetadata>,
 
     /// Pixi inline dependency configuration.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub pixi: Option<PixiInlineMetadata>,
 
     /// Deno runtime configuration.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub deno: Option<DenoMetadata>,
 
     /// Catch-all for unknown/third-party runt keys.
     /// Preserves fields we don't model (e.g. from newer schema versions or extensions)
     /// through deserialization → serialization round-trips.
     ///
-    /// Legacy `trust_signature` / `trust_timestamp` keys (from the now-removed
-    /// HMAC trust system) are stripped here so they don't get re-serialized
-    /// back onto disk. See `RuntMetadata::strip_legacy_trust_fields`.
-    #[serde(flatten, deserialize_with = "deserialize_runt_extra")]
+    /// Legacy `trust_signature` / `trust_timestamp` keys (from the removed
+    /// HMAC trust system) are stripped on deserialize so they don't get
+    /// re-serialized back onto disk.
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
-fn deserialize_runt_extra<'de, D>(
-    deserializer: D,
-) -> Result<std::collections::BTreeMap<String, serde_json::Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let mut map: std::collections::BTreeMap<String, serde_json::Value> =
-        std::collections::BTreeMap::deserialize(deserializer)?;
-    map.remove("trust_signature");
-    map.remove("trust_timestamp");
-    Ok(map)
+impl Serialize for RuntMetadata {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+
+        let mut map = serializer.serialize_map(None)?;
+        let mut typed = Vec::new();
+        if !self.extra.contains_key("schema_version") {
+            map.serialize_entry("schema_version", &self.schema_version)?;
+            typed.push("schema_version");
+        }
+        if let Some(env_id) = &self.env_id {
+            map.serialize_entry("env_id", env_id)?;
+            typed.push("env_id");
+        }
+        if let Some(uv) = &self.uv {
+            map.serialize_entry("uv", uv)?;
+            typed.push("uv");
+        }
+        if let Some(conda) = &self.conda {
+            map.serialize_entry("conda", conda)?;
+            typed.push("conda");
+        }
+        if let Some(pixi) = &self.pixi {
+            map.serialize_entry("pixi", pixi)?;
+            typed.push("pixi");
+        }
+        if let Some(deno) = &self.deno {
+            map.serialize_entry("deno", deno)?;
+            typed.push("deno");
+        }
+        for (key, value) in &self.extra {
+            if !typed.contains(&key.as_str()) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for RuntMetadata {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut fields = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+        fields.remove("trust_signature");
+        fields.remove("trust_timestamp");
+
+        Ok(RuntMetadata {
+            schema_version: take_typed(&mut fields, "schema_version")
+                .unwrap_or_else(|| "1".to_string()),
+            env_id: take_typed(&mut fields, "env_id"),
+            uv: take_typed(&mut fields, "uv"),
+            conda: take_typed(&mut fields, "conda"),
+            pixi: take_typed(&mut fields, "pixi"),
+            deno: take_typed(&mut fields, "deno"),
+            extra: fields.into_iter().collect(),
+        })
+    }
+}
+
+/// Remove `key` from `fields` and return it typed when its value has the
+/// shape of `T`. `null` reads as absent. A value of any other shape stays in
+/// `fields`.
+fn take_typed<T: serde::de::DeserializeOwned>(
+    fields: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Option<T> {
+    let typed = Option::<T>::deserialize(fields.get(key)?).ok()?;
+    fields.remove(key);
+    typed
 }
 
 /// UV inline dependency metadata (`metadata.runt.uv`).
@@ -232,31 +295,40 @@ pub struct LanguageInfoSnapshot {
 // ── Conversions to/from serde_json::Value ────────────────────────────
 
 impl NotebookMetadataSnapshot {
-    /// Build a snapshot from a raw `serde_json::Value` representing the full
-    /// notebook-level metadata object (as read from an `.ipynb` file).
-    ///
-    /// Extracts `kernelspec`, `language_info`, and `runt` (with fallback to
-    /// legacy `uv`/`conda` top-level keys).
     /// Build a snapshot from raw notebook metadata JSON (from an `.ipynb`).
     ///
-    /// Uses `serde_json::from_value::<Self>` so all three snapshot levels
-    /// (top, kernelspec, language_info) populate their `extras` bags in
-    /// one pass. `#[serde(default)]` on `runt` means vanilla Jupyter
-    /// notebooks (no `metadata.runt` key) deserialize cleanly.
+    /// `kernelspec`, `language_info`, and `runt` are parsed one at a time,
+    /// the same way `NotebookDoc::get_metadata_snapshot` reads them, so a
+    /// `kernelspec` or `language_info` that cannot be typed, or a `runt` that
+    /// is not an object, drops only its own key. Every other key lands in
+    /// `extras`, and `runt` keeps fields it cannot type in
+    /// `RuntMetadata::extra`.
     ///
-    /// After the serde pass, runs one legacy fallback: if `runt.uv` or
+    /// After parsing, runs one legacy fallback: if `runt.uv` or
     /// `runt.conda` is unset but a top-level `uv` or `conda` exists (old
     /// pre-`runt.*` notebooks), fold them into `runt` and remove from
     /// extras so save doesn't emit them at both depths.
-    ///
-    /// Malformed input (serde_json::from_value fails for any reason)
-    /// produces a default snapshot. Today's per-field tolerance is
-    /// sacrificed for a cleaner single-call shape; malformed notebooks
-    /// are rare enough that silent partial success hides more bugs than
-    /// it saves data.
     pub fn from_metadata_value(metadata: &serde_json::Value) -> Self {
-        let mut snapshot: NotebookMetadataSnapshot =
-            serde_json::from_value(metadata.clone()).unwrap_or_default();
+        let Some(fields) = metadata.as_object() else {
+            return Self::default();
+        };
+        let mut snapshot = NotebookMetadataSnapshot {
+            kernelspec: fields
+                .get("kernelspec")
+                .and_then(|value| KernelspecSnapshot::deserialize(value).ok()),
+            language_info: fields
+                .get("language_info")
+                .and_then(|value| LanguageInfoSnapshot::deserialize(value).ok()),
+            runt: fields
+                .get("runt")
+                .and_then(|value| RuntMetadata::deserialize(value).ok())
+                .unwrap_or_default(),
+            extras: fields
+                .iter()
+                .filter(|(key, _)| !matches!(key.as_str(), "kernelspec" | "language_info" | "runt"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        };
 
         // Legacy fallback: older notebooks stored uv/conda at the top
         // level (not inside runt). Fold them into runt.* if typed runt
@@ -346,9 +418,9 @@ impl NotebookMetadataSnapshot {
         }
 
         // Deep-merge runt namespace to preserve unknown forward-compatible fields.
-        // Legacy `trust_signature` / `trust_timestamp` keys (from the now-removed
+        // Legacy `trust_signature` / `trust_timestamp` keys (from the removed
         // HMAC trust system) are dropped here so they get cleared from disk on
-        // the next save - read paths already strip them via `deserialize_runt_extra`.
+        // the next save. `RuntMetadata`'s `Deserialize` impl strips them on read.
         let mut new_runt = serde_json::to_value(&self.runt)?;
         if let Some(existing_runt) = obj.get("runt") {
             if let (Some(existing_obj), Some(new_obj)) =
@@ -456,6 +528,7 @@ impl NotebookMetadataSnapshot {
     /// Clear the UV section entirely (deps + requires-python).
     pub fn clear_uv_section(&mut self) {
         self.runt.uv = None;
+        self.runt.extra.remove("uv");
     }
 
     /// Set UV requires-python constraint, preserving deps.
@@ -524,6 +597,7 @@ impl NotebookMetadataSnapshot {
     /// Clear the Conda section entirely.
     pub fn clear_conda_section(&mut self) {
         self.runt.conda = None;
+        self.runt.extra.remove("conda");
     }
 
     /// Set Conda channels, preserving deps and python.
@@ -592,6 +666,7 @@ impl NotebookMetadataSnapshot {
     /// Clear the Pixi section entirely.
     pub fn clear_pixi_section(&mut self) {
         self.runt.pixi = None;
+        self.runt.extra.remove("pixi");
     }
 
     /// Set Pixi channels, preserving deps.
@@ -2140,5 +2215,129 @@ mod from_metadata_value_tests {
         assert_eq!(out["runt"]["uv"], v["runt"]["uv"]);
         assert_eq!(out["jupytext"], v["jupytext"]);
         assert_eq!(out["vscode"], v["vscode"]);
+    }
+}
+
+#[cfg(test)]
+mod untyped_metadata_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn kernelspec() -> serde_json::Value {
+        json!({"name": "python3", "display_name": "Python 3", "language": "python"})
+    }
+
+    #[test]
+    fn runt_without_schema_version_keeps_every_key() {
+        let v = json!({
+            "kernelspec": kernelspec(),
+            "jupytext": {"paired_paths": [["x.py", "py:percent"]]},
+            "runt": {"uv": {"dependencies": ["pandas"]}},
+        });
+        let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+
+        assert_eq!(snap.uv_dependencies(), ["pandas"]);
+        let out = serde_json::to_value(&snap).unwrap();
+        assert_eq!(out["kernelspec"], v["kernelspec"]);
+        assert_eq!(out["jupytext"], v["jupytext"]);
+        assert_eq!(out["runt"]["uv"], v["runt"]["uv"]);
+    }
+
+    #[test]
+    fn runt_field_with_unknown_shape_round_trips_raw() {
+        let v = json!({
+            "kernelspec": kernelspec(),
+            "runt": {
+                "schema_version": "1",
+                "uv": {"dependencies": ["pandas"]},
+                "deno": "a newer schema's shape",
+            },
+        });
+        let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+
+        assert_eq!(snap.uv_dependencies(), ["pandas"]);
+        assert!(snap.runt.deno.is_none());
+        let out = serde_json::to_value(&snap).unwrap();
+        assert_eq!(out["kernelspec"], v["kernelspec"]);
+        assert_eq!(out["runt"], v["runt"]);
+    }
+
+    #[test]
+    fn malformed_kernelspec_drops_only_kernelspec() {
+        let v = json!({
+            "kernelspec": {"name": "python3"},
+            "jupytext": {"formats": "ipynb,py"},
+            "runt": {"schema_version": "1", "uv": {"dependencies": ["pandas"]}},
+        });
+        let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+
+        assert!(snap.kernelspec.is_none());
+        assert_eq!(snap.uv_dependencies(), ["pandas"]);
+        assert_eq!(snap.extras["jupytext"], v["jupytext"]);
+    }
+
+    #[test]
+    fn non_object_runt_drops_only_runt() {
+        let v = json!({"kernelspec": kernelspec(), "runt": "anything"});
+        let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        assert!(snap.runt.is_empty());
+        assert_eq!(
+            serde_json::to_value(&snap).unwrap()["kernelspec"],
+            v["kernelspec"]
+        );
+    }
+
+    #[test]
+    fn clearing_a_section_removes_its_raw_value() {
+        let v = json!({"runt": {
+            "uv": {"dependencies": "pandas"},
+            "conda": {"channels": "conda-forge"},
+            "pixi": {"dependencies": 3},
+        }});
+        let mut snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        snap.clear_uv_section();
+        snap.clear_conda_section();
+        snap.clear_pixi_section();
+
+        assert!(serde_json::to_value(&snap).unwrap().get("runt").is_none());
+    }
+
+    #[test]
+    fn typed_assignment_replaces_raw_runt_field() {
+        let v = json!({"runt": {"uv": {"dependencies": "pandas"}}});
+        let mut snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        assert!(snap.runt.uv.is_none());
+
+        snap.add_uv_dependency("numpy");
+        let out = serde_json::to_value(&snap).unwrap();
+        assert_eq!(out["runt"]["uv"]["dependencies"], json!(["numpy"]));
+    }
+
+    #[test]
+    fn non_string_schema_version_round_trips_raw() {
+        for version in [json!(2), json!(true), json!({"major": 2})] {
+            let v =
+                json!({"runt": {"schema_version": version, "uv": {"dependencies": ["pandas"]}}});
+            let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+            assert_eq!(snap.uv_dependencies(), ["pandas"]);
+            assert_eq!(serde_json::to_value(&snap).unwrap()["runt"], v["runt"]);
+        }
+    }
+
+    #[test]
+    fn untyped_runt_field_survives_the_document() {
+        let v = json!({
+            "kernelspec": kernelspec(),
+            "runt": {"uv": {"dependencies": ["pandas"]}, "deno": ["future"]},
+        });
+        let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        let mut doc = crate::NotebookDoc::new("untyped-runt");
+        doc.set_metadata_snapshot(&snap).unwrap();
+
+        let read = doc.get_metadata_snapshot().expect("metadata present");
+        assert_eq!(read, snap);
+        let out = serde_json::to_value(&read).unwrap();
+        assert_eq!(out["runt"]["deno"], v["runt"]["deno"]);
+        assert_eq!(out["runt"]["uv"], v["runt"]["uv"]);
     }
 }

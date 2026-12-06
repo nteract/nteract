@@ -1,27 +1,34 @@
+// @ts-check
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-// viewer/sift-table.jsx imports `pages-sift-assets` for two build-time values:
+// viewer/sift-table.tsx imports `pages-sift-assets` for two build-time values:
 // Sift's compiled stylesheet as text, and the URL of its WASM. The table chunk
 // loads only when a Page shows a Parquet dataframe, and adds the stylesheet then as
 // a <style> element. app.css never carries Sift's rules, and the build's
 // chunk-CSS check never sees them. Every Sift rule is keyed on .sift-root.
-// viewer/module-csv.mjs imports `pages-sift-csv-assets` for the URL of
+// viewer/module-csv.ts imports `pages-sift-csv-assets` for the URL of
 // @nteract/sift-csv's WASM alone, so the CSV chunk carries no stylesheet.
 export const SIFT_ASSETS_MODULE = "pages-sift-assets";
 export const SIFT_CSV_ASSETS_MODULE = "pages-sift-csv-assets";
 export const SIFT_WASM_URL = "/sift.wasm";
 export const SIFT_CSV_WASM_URL = "/sift-csv.wasm";
 
-/** The published Sift WASM, copied by scripts/build.mjs as a hashed asset. */
+/** The published Sift WASM, copied by scripts/build.mjs as a hashed asset.
+ * @param {string} app
+ */
 export const siftWasmPath = (app) =>
   createRequire(path.join(app, "package.json")).resolve("@nteract/sift/sift.wasm");
 
-/** The published Sift CSV WASM, copied the same way. */
+/** The published Sift CSV WASM, copied the same way.
+ * @param {string} app
+ */
 export const siftCsvWasmPath = (app) =>
   createRequire(path.join(app, "package.json")).resolve("@nteract/sift-csv/wasm");
 
+/** @param {string} app
+ * @returns {import("esbuild").Plugin} */
 export function browserSiftPlugin(app, wasmUrl = SIFT_WASM_URL, csvWasmUrl = SIFT_CSV_WASM_URL) {
   const require = createRequire(path.join(app, "package.json"));
   return {

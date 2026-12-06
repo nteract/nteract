@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { secretHash } from "@nteract/session";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { Storage, world } from "./projects-fixture.mjs";
 import {
   ASSET_AUTHORIZE_PATH,
@@ -15,16 +15,17 @@ import {
   uploadIdentity,
   uploadVerdict,
   verifyAssetUpload,
-} from "./asset-uploads.mjs";
-import { openCapability, signCapability } from "./operation-journal.mjs";
+} from "./asset-uploads.ts";
+import { openCapability, signCapability } from "./operation-journal.ts";
 import {
   exchangeAuthorizationCode,
   issueAuthorizationCode,
   revokeOAuthToken,
-} from "./oauth-store.mjs";
-import { imageAssetKey, requireStoredImageAsset, uploadReceipt } from "./image-assets.mjs";
-import { IMAGE_MAX_BYTES } from "../shared/image-assets.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+} from "./oauth-store.ts";
+import { imageAssetKey, requireStoredImageAsset, uploadReceipt } from "./image-assets.ts";
+import { SOCIAL_CARD_BASE64 } from "../shared/social-card.ts";
+import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 
 const origin = "https://pages.invalid";
@@ -72,10 +73,15 @@ class Bucket {
     this.objects.set(key, object);
     return object;
   }
-  async get(key) {
+  async get(key, options) {
     this.calls.push(["get", key]);
     const object = this.objects.get(key);
-    return object ? { ...object, body: new Blob([object.bytes]).stream() } : null;
+    const range = options?.range;
+    const bytes =
+      object && range
+        ? object.bytes.slice(range.offset, range.offset + range.length)
+        : object?.bytes;
+    return object ? { ...object, ...(range && { range }), body: new Blob([bytes]).stream() } : null;
   }
 }
 
@@ -200,6 +206,85 @@ function curlRequest(command, files) {
     headers.set("content-type", "application/x-www-form-urlencoded");
   return new Request(url, { method: body === undefined ? "GET" : "POST", headers, body });
 }
+
+test("MCP reads the original raster only after Page access is granted", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  const args = { page_id: pageId, asset_id: stored.body.asset_id };
+  const result = await w.mcp("reader", "read_asset", args);
+  assert.deepEqual(
+    result.content.filter((item) => item.type === "image"),
+    [{ type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") }],
+  );
+  bucket.calls.length = 0;
+  assert.equal((await w.mcp("member", "read_asset", args)).isError, true);
+  assert.deepEqual(bucket.calls, []);
+  assert.equal(
+    (await w.mcp("owner", "read_asset", { ...args, asset_id: "a".repeat(64) })).body.code,
+    "asset_not_found",
+  );
+  const grant = await issued(w, { page_id: pageId, content_type: PARQUET_MEDIA_TYPE });
+  const dataset = await upload(w, grant, { body: parquet });
+  assert.equal(
+    (
+      await w.mcp("reader", "read_asset", {
+        ...args,
+        asset_id: dataset.body.asset_id,
+        representation: "inspect",
+      })
+    ).body.mime_type,
+    PARQUET_MEDIA_TYPE,
+  );
+});
+
+test("mixed reads budget the text and original image bytes separately", async (t) => {
+  const { w, pageId } = await setup(t);
+  editable(w, pageId);
+  const grant = await issued(w, { page_id: pageId });
+  const stored = await upload(w, grant, { body: Buffer.from(SOCIAL_CARD_BASE64, "base64") });
+  assert.equal(stored.status, 201, JSON.stringify(stored.body));
+  const read = (await w.call("owner", "read_page", { page_id: pageId })).body;
+  const edit = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: read.revision,
+    nonce: crypto.randomUUID(),
+    operations: [{ op: "insert_image", asset_id: stored.body.asset_id, alt: "Social card" }],
+  });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  const mixed = await w.mcp("reader", "read_page", {
+    page_id: pageId,
+    include_images: true,
+    comments: "none",
+    max_bytes: 4096,
+  });
+  assert.equal(mixed.isError, false, JSON.stringify(mixed.body));
+  assert.ok(Buffer.byteLength(mixed.content[0].text) <= 4096);
+  assert.ok(Buffer.byteLength(SOCIAL_CARD_BASE64, "base64") > 4096);
+  assert.equal(mixed.content[1].data, SOCIAL_CARD_BASE64);
+  assert.equal(mixed.body.image_manifest.assets[0].content_index, 1);
+  assert.equal(mixed.body.image_manifest.assets[0].status, "included");
+  assert.equal(mixed.body.image_content, undefined);
+  assert.equal(mixed.content[0].text.includes(SOCIAL_CARD_BASE64), false);
+  for (const budget of [{ max_images: 0 }, { max_image_bytes: 4096 }]) {
+    const partial = await w.mcp("reader", "read_page", {
+      page_id: pageId,
+      include_images: true,
+      comments: "none",
+      max_bytes: 4096,
+      ...budget,
+    });
+    assert.equal(partial.isError, false, JSON.stringify(partial.body));
+    assert.equal(partial.content.length, 1);
+    assert.equal(partial.body.image_manifest.assets[0].status, "omitted");
+    assert.equal(
+      partial.body.image_manifest.assets[0].followup.arguments.asset_id,
+      stored.body.asset_id,
+    );
+  }
+  const discovery = await w.mcp("reader", "read_page", { page_id: pageId });
+  assert.equal(discovery.content.length, 1);
+  assert.equal(discovery.body.image_manifest.assets[0].status, "available");
+});
 
 const withToken = (grant, token) => ({
   ...grant,
@@ -850,7 +935,8 @@ test("an upload's insert operation places each file as the block its type calls 
   assert.deepEqual(image.insert, { op: "insert_image", asset_id: image.asset_id });
   assert.deepEqual(table.insert, {
     op: "insert_node",
-    node: { type: "dataframe", attrs: { asset_id: table.asset_id } },
+    type: "dataframe",
+    attrs: { asset_id: table.asset_id },
   });
   const edit = async (operations) => {
     const read = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
@@ -881,7 +967,6 @@ test("the llms.txt image workflow: upload light and dark, interleave with text, 
   const light = (await upload(w, grant)).body.asset_id;
   const dark = (await upload(w, grant, { body: webp })).body.asset_id;
   const read = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
-  const [first] = read.blocks;
   // The guide's batch: rewrite the first node, then append in order. Each
   // append writes after the last node of the Page's one block.
   const edit = await w.call("owner", "edit_page", {
@@ -902,11 +987,16 @@ test("the llms.txt image workflow: upload light and dark, interleave with text, 
   });
   assert.equal(edit.status, 200, JSON.stringify(edit.body));
   const after = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
+  const mixed = await w.mcp("reader", "read_page", { page_id: pageId, include_images: true });
+  assert.deepEqual(mixed.body.image_asset_ids, [light, dark]);
+  assert.deepEqual(mixed.content.slice(1), [
+    { type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") },
+    { type: "image", mimeType: "image/webp", data: Buffer.from(webp).toString("base64") },
+  ]);
+  assert.equal(mixed.structured.image_content, undefined);
   assert.ok(after.schema_features.includes("image-theme-variants"));
-  assert.deepEqual(
-    after.blocks.map((block) => block.node_id),
-    [first.node_id],
-  );
+  assert.equal(after.blocks.length, 1);
+  assert.equal(after.blocks[0].node_id, undefined);
   const image = (alt, asset) => `!\\[${alt}\\]\\(/api/pages/${pageId}/assets/${asset}\\)`;
   assert.match(
     after.blocks[0].markdown,
@@ -1014,7 +1104,37 @@ test("an OAuth MCP client uploads with a capability; revoking the grant ends it"
   assert.equal(stored.status, 201, JSON.stringify(stored.body));
   // Pages OAuth never calls the API-key provider.
   assert.equal(globalThis.fetch.mock.callCount(), fetches);
+  const downloadResponse = await worker.fetch(
+    new Request(origin + "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokens.access_token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "read_asset",
+          arguments: {
+            page_id: pageId,
+            asset_id: stored.body.asset_id,
+            representation: "download",
+          },
+        },
+      }),
+    }),
+    w.env,
+  );
+  const downloadResult = (await downloadResponse.json()).result;
+  const downloadUrl = downloadResult.structuredContent.download_url;
+  assert.equal((await worker.fetch(new Request(downloadUrl), w.env)).status, 200);
   await revokeOAuthToken(w.env, { token: tokens.access_token, clientId });
+  const revokedDownload = await worker.fetch(new Request(downloadUrl), w.env);
+  assert.equal(revokedDownload.status, 401);
+  assert.equal((await revokedDownload.json()).code, "download_capability_invalid");
   const revoked = await upload(w, grant, { body: webp });
   assert.equal(revoked.status, 401, JSON.stringify(revoked.body));
   assert.equal(revoked.body.code, "upload_capability_invalid");
@@ -1193,6 +1313,13 @@ test("an editor through Project membership issues and uploads with a capability"
   const stored = await upload(w, grant);
   assert.equal(stored.status, 201, JSON.stringify(stored.body));
   assert.ok(bucket.objects.has(imageAssetKey(child.page_id, stored.body.asset_id)));
+  const download = await w.mcp("member", "read_asset", {
+    page_id: child.page_id,
+    asset_id: stored.body.asset_id,
+    representation: "download",
+  });
+  assert.equal(download.isError, false, JSON.stringify(download));
+  assert.equal((await worker.fetch(new Request(download.body.download_url), w.env)).status, 200);
   // Removing the membership ends the capability.
   const revoked = await w.call("owner", "manage_project_access", {
     project_id: project.project_id,
@@ -1205,6 +1332,9 @@ test("an editor through Project membership issues and uploads with a capability"
   assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
   const refused = await upload(w, grant, { body: webp });
   assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  const deniedDownload = await worker.fetch(new Request(download.body.download_url), w.env);
+  assert.equal(deniedDownload.status, 403);
+  assert.equal((await deniedDownload.json()).code, "access_denied");
 });
 
 test("a Page whose recovery is blocked refuses issue and upload", async (t) => {
@@ -1282,7 +1412,8 @@ for (const [mediaType, source] of [
       mediaType === "text/csv"
         ? {
             op: "insert_node",
-            node: { type: "dataframe", attrs: { asset_id: assetId, media_type: "text/csv" } },
+            type: "dataframe",
+            attrs: { asset_id: assetId, media_type: "text/csv" },
           }
         : null,
     );
@@ -1401,7 +1532,8 @@ for (const [mediaType, bytes, tableAttrs] of [
       assert.equal(receipt.source_id, source_id);
       assert.deepEqual(receipt.insert, {
         op: "insert_node",
-        node: { type: "dataframe", attrs: { binding: { source_id }, ...tableAttrs } },
+        type: "dataframe",
+        attrs: { binding: { source_id }, ...tableAttrs },
       });
     }
     const unnamedGrant = await issued(w, { page_id: pageId, content_type: mediaType });
@@ -1409,7 +1541,8 @@ for (const [mediaType, bytes, tableAttrs] of [
     assert.equal(unnamed.status, 200);
     assert.deepEqual(unnamed.body.insert, {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: uploaded.body.asset_id, ...tableAttrs } },
+      type: "dataframe",
+      attrs: { asset_id: uploaded.body.asset_id, ...tableAttrs },
     });
     const { revision } = (await w.call("owner", "read_page", { page_id: pageId })).body;
     const placed = await w.call("owner", "edit_page", {
@@ -1728,4 +1861,223 @@ test("the gateway refuses inline text past its JSON cap, naming the upload, befo
   });
   assert.equal(forged.status, 400);
   assert.equal(forged.body.code, "invalid_arguments");
+});
+
+test("read_asset retires the image tool and validates exclusive selectors", async (t) => {
+  const { w, pageId } = await setup(t);
+  const old = await w.mcp("owner", "read_page_image", {
+    page_id: pageId,
+    asset_id: "a".repeat(64),
+  });
+  assert.equal(old.isError, true);
+  assert.equal(old.body.code, "tool_renamed");
+  assert.match(old.body.error, /read_asset/);
+  for (const args of [
+    {},
+    { asset_id: "bad" },
+    { asset_id: "a".repeat(64), source_id: "data" },
+    { source_id: "data", representation: "raw" },
+  ]) {
+    const reply = await w.mcp("owner", "read_asset", { page_id: pageId, ...args });
+    assert.equal(reply.body.code, "invalid_arguments", JSON.stringify(reply));
+  }
+});
+
+test("signed downloads preserve original bytes, range validators and live Page access", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  const args = { page_id: pageId, asset_id: stored.body.asset_id, representation: "download" };
+  const result = await w.mcp("reader", "read_asset", args);
+  assert.equal(result.isError, false, JSON.stringify(result));
+  const url = result.body.download_url;
+  assert.equal(new URL(url).origin, origin);
+  assert.ok(Date.parse(result.body.expires_at) <= Date.now() + 5 * 60_000);
+  const get = (url_, init) => worker.fetch(new Request(url_, init), w.env);
+  const response = await get(url);
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), png);
+  const head = await get(url, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  const ranged = await get(url, {
+    headers: { Range: "bytes=2-5", "If-Range": head.headers.get("etag") },
+  });
+  assert.equal(ranged.status, 206);
+  assert.deepEqual(new Uint8Array(await ranged.arrayBuffer()), png.slice(2, 6));
+  const stale = await get(url, { headers: { Range: "bytes=2-5", "If-Range": '"old"' } });
+  assert.equal(stale.status, 200);
+  const mismatch = new URL(url);
+  mismatch.pathname = mismatch.pathname.replace(stored.body.asset_id, "a".repeat(64));
+  bucket.calls.length = 0;
+  assert.equal((await get(mismatch)).status, 401);
+  assert.equal((await get(url, { method: "POST" })).status, 401);
+  assert.deepEqual(bucket.calls, []);
+  const trashed = await w.call("owner", "delete_page", {
+    page_id: pageId,
+    nonce: "download-trash",
+  });
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  assert.notEqual((await get(url)).status, 200);
+  assert.deepEqual(bucket.calls, []);
+});
+
+test("image preview budgets hand off a pinned download without reading image bytes", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  bucket.calls.length = 0;
+  const result = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    asset_id: stored.body.asset_id,
+    max_bytes: 1,
+  });
+  assert.equal(result.body.delivery, "download", JSON.stringify(result));
+  assert.ok(result.body.download_url);
+  assert.equal(result.content.filter((c) => c.type === "image").length, 0);
+  assert.deepEqual(
+    bucket.calls.map((call) => call[0]),
+    ["head"],
+  );
+});
+
+test("named source previews are bounded text and downloads pin the resolved bytes", async (t) => {
+  const { w, pageId } = await setup(t);
+  editable(w, pageId);
+  const first = await setSources(w, pageId, [
+    { source_id: "data", name: "Data", text: "name,value\né,1\n", media_type: "text/csv" },
+  ]);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const preview = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    source_id: "data",
+    max_bytes: 13,
+  });
+  assert.equal(preview.isError, false, JSON.stringify(preview));
+  assert.equal(preview.body.source_revision, "1");
+  assert.equal(preview.body.preview_kind, "utf8_text");
+  assert.equal(preview.body.truncated, true);
+  assert.ok(!preview.body.text.includes("\uFFFD"));
+  const download = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    source_id: "data",
+    representation: "download",
+  });
+  const updated = await setSources(w, pageId, [
+    { source_id: "data", source_revision: "1", text: "changed", media_type: "text/csv" },
+  ]);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const response = await worker.fetch(new Request(download.body.download_url), w.env);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "name,value\né,1\n");
+  const current = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    source_id: "data",
+    representation: "inspect",
+  });
+  assert.equal(current.body.source_revision, "2");
+  assert.notEqual(current.body.asset_id, download.body.asset_id);
+});
+
+test("image opt-in succeeds for an image-free Page and an image-free section", async (t) => {
+  const { w, pageId } = await setup(t);
+  editable(w, pageId);
+  const empty = await w.mcp("reader", "read_page", { page_id: pageId, include_images: true });
+  assert.equal(empty.isError, false, JSON.stringify(empty.body));
+  assert.equal(empty.content.length, 1);
+  const grant = await issued(w, { page_id: pageId });
+  const stored = await upload(w, grant, { body: png });
+  const read = (await w.call("owner", "read_page", { page_id: pageId })).body;
+  const edit = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: read.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      { op: "insert_markdown", markdown: "# Text\n\nOnly text here.\n\n# Media" },
+      { op: "insert_image", asset_id: stored.body.asset_id, alt: "Picture" },
+    ],
+  });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  const section = await w.mcp("reader", "read_page", {
+    page_id: pageId,
+    include_images: true,
+    section: "Text",
+  });
+  assert.equal(section.isError, false, JSON.stringify(section.body));
+  assert.equal(section.content.length, 1);
+  assert.equal(section.body.image_manifest, undefined);
+});
+
+test("download capabilities never reach the external bearer verifier or queue when invalid", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  const granted = await w.mcp("reader", "read_asset", {
+    page_id: pageId,
+    asset_id: stored.body.asset_id,
+    representation: "download",
+  });
+  const url = new URL(granted.body.download_url);
+  const token = url.searchParams.get("download");
+  const providerCalls = globalThis.fetch.mock.callCount();
+  const misplaced = await worker.fetch(
+    new Request(origin + "/api/tools", {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ operation: "list_pages", arguments: {} }),
+    }),
+    w.env,
+  );
+  assert.equal(misplaced.status, 401);
+  assert.equal((await misplaced.json()).code, "download_capability_invalid");
+  assert.equal(globalThis.fetch.mock.callCount(), providerCalls);
+  const page = w.page(pageId);
+  const run = t.mock.method(page, "run");
+  const ready = t.mock.method(page, "documentReady");
+  bucket.calls.length = 0;
+  for (const kind of ["forged", "expired", "wrong-asset"]) {
+    const target = new URL(url);
+    if (kind === "forged") target.searchParams.set("download", token.slice(0, -10) + "AAAAAAAAAA");
+    if (kind === "wrong-asset")
+      target.pathname = target.pathname.replace(stored.body.asset_id, "b".repeat(64));
+    const clock =
+      kind === "expired" &&
+      t.mock.method(Date, "now", () => Date.parse(granted.body.expires_at) + 1);
+    const response = await worker.fetch(new Request(target), w.env);
+    clock && clock.mock.restore();
+    assert.equal(response.status, 401, kind);
+    assert.equal((await response.json()).code, "download_capability_invalid", kind);
+    assert.equal(run.mock.callCount(), 0, kind);
+    assert.equal(ready.mock.callCount(), 0, kind);
+  }
+  const missing = new URL(url);
+  missing.pathname = missing.pathname.replace(pageId, crypto.randomUUID());
+  assert.equal((await worker.fetch(new Request(missing), w.env)).status, 401);
+  assert.deepEqual(bucket.calls, []);
+  assert.equal((await worker.fetch(new Request(url), w.env)).status, 200);
+  assert.equal(run.mock.callCount(), 1);
+  bucket.objects.delete(imageAssetKey(pageId, stored.body.asset_id));
+  const missingAsset = await worker.fetch(new Request(url), w.env);
+  assert.equal(missingAsset.status, 404);
+  assert.equal((await missingAsset.json()).code, "not_found");
+});
+
+test("read_asset decorates Project content and preserves missing-source refusals", async (t) => {
+  const { w } = await setup(t);
+  const project = await w.createProject("Assets");
+  const stored = await upload(w, await issued(w, { project_id: project.project_id }));
+  const read = await w.mcp("reader", "read_asset", {
+    project_id: project.project_id,
+    asset_id: stored.body.asset_id,
+    representation: "inspect",
+  });
+  assert.equal(read.isError, false, JSON.stringify(read));
+  assert.equal(read.body.kind, "project");
+  assert.equal(read.body.project_id, project.project_id);
+  assert.equal(read.body.url, origin + "/project/" + project.project_id);
+  const missing = await w.mcp("reader", "read_asset", {
+    project_id: project.project_id,
+    source_id: "missing",
+  });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.body.code, "source_not_found");
 });

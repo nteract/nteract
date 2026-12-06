@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectionToolbarPosition } from "./selection-toolbar.mjs";
+import { selectionToolbarPosition } from "./selection-toolbar.ts";
 
 const fixture = {
   start: { left: 400, right: 400, top: 300, bottom: 324 },

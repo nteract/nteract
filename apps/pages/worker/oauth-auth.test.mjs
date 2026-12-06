@@ -3,22 +3,22 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { secretHash, createServerAppSession } from "@nteract/session";
-import worker, { Page, Catalog } from "./index.mjs";
-import { authenticate } from "./auth.mjs";
-import { DocumentPolicy } from "./policy.mjs";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
+import worker, { Page, Catalog } from "./index.ts";
+import { authenticate } from "./auth.ts";
+import { DocumentPolicy } from "./policy.ts";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { blockAddress } from "../model/addresses.ts";
 import {
   exchangeAuthorizationCode,
   issueAuthorizationCode,
   readAccessToken,
   revokeOAuthToken,
   rotateRefreshToken,
-} from "./oauth-store.mjs";
+} from "./oauth-store.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { headsFor } from "./revisions.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { headsFor } from "./revisions.ts";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const origin = "https://page10.example";
 const resource = `${origin}/mcp`;
@@ -603,10 +603,8 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
           "read_page",
           { node_ids: [block], comments: "none" },
           (body) => {
-            assert.deepEqual(
-              body.blocks.map((entry) => entry.node_id),
-              [block],
-            );
+            assert.equal(body.blocks.length, 1);
+            assert.equal(body.blocks[0].node_id, undefined);
             assert.match(body.blocks[0].markdown, /Visible selected passage/);
             assert.doesNotMatch(
               JSON.stringify(body),

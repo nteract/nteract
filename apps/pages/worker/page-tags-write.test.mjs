@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { catalogIndexTimeouts, migrateCatalogIndex, reportPageIndex } from "./catalog-index.mjs";
-import worker from "./index.mjs";
-import { migratePageTags } from "./page-tags-store.mjs";
+import { catalogIndexTimeouts, migrateCatalogIndex, reportPageIndex } from "./catalog-index.ts";
+import worker from "./index.ts";
+import { migratePageTags } from "./page-tags-store.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
-import { pageState } from "./access.mjs";
-import { projectObject } from "./authz.mjs";
-import { DocumentPolicy } from "./policy.mjs";
-import { tools } from "../mcp.mjs";
+import { pageState } from "./access.ts";
+import { projectObject } from "./authz.ts";
+import { DocumentPolicy } from "./policy.ts";
+import { tools } from "../mcp.ts";
 
 async function tagged(t, options = {}) {
   const db = sqliteD1(t).open();

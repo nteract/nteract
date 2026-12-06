@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { reportContentActivity, reportPageIndex } from "./catalog-index.mjs";
-import { CONTENT_ACTIVITY_KEY, CONTENT_ACTIVITY_MAX_SKEW_MS } from "./content-activity.mjs";
+import { reportContentActivity, reportPageIndex } from "./catalog-index.ts";
+import { CONTENT_ACTIVITY_KEY, CONTENT_ACTIVITY_MAX_SKEW_MS } from "./content-activity.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 // The Page host's side of content activity: which document changes count,
-// what it stores and what it reports (worker/content-activity.mjs).
+// what it stores and what it reports (worker/content-activity.ts).
 
 /** Give `page` a handle that emits `change` with patches, as the repo's
  * DocHandle does, over the fixture's document. */
@@ -224,4 +224,31 @@ test("a D1 content report rewrites owner and member rows, never domain readers',
       .content_updated_at,
     now,
   );
+});
+
+test("a reconstructed host initializes its read projection and drops it on heads changes and detachment", async (t) => {
+  const f = await fixture(t);
+  const page = emitting(f.page);
+  const on = page.handle.on.bind(page.handle);
+  const off = page.handle.off.bind(page.handle);
+  let headsListener;
+  page.handle.on = (type, listener) => {
+    if (type === "heads-changed") headsListener = listener;
+    on(type, listener);
+  };
+  page.handle.off = (type, listener) => {
+    if (type === "heads-changed" && listener === headsListener) headsListener = undefined;
+    off(type, listener);
+  };
+  await page.watchContent();
+  const doc = page.handle.doc();
+  const first = page.readProjection.read(doc);
+  assert.equal(page.readProjection.read(doc), first);
+  assert.equal(typeof headsListener, "function");
+  headsListener({ heads: A.getHeads(doc) });
+  const rebuilt = page.readProjection.read(doc);
+  assert.notEqual(rebuilt, first);
+  page.unwatchContent();
+  assert.equal(headsListener, undefined);
+  assert.notEqual(page.readProjection.read(doc), rebuilt);
 });

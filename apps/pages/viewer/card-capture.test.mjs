@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BehaviorSubject, Subject, VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   CARD_CAPTURE_IDLE_MS,
   CARD_CAPTURE_REST_MS,
@@ -9,8 +9,8 @@ import {
   CardCapture,
   captureCards,
   cardCaptureMachine,
-} from "./card-capture.mjs";
-import { captureAllowed } from "./card-raster.mjs";
+} from "./card-capture.ts";
+import { captureAllowed } from "./card-raster.ts";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);

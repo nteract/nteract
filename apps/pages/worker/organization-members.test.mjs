@@ -3,24 +3,30 @@ import { test } from "node:test";
 import { SERVER_SESSION_COOKIE } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker from "./index.mjs";
-import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.mjs";
-import { KILO_MEMBER_SEARCH_PATH, kiloDirectory, kiloMembers } from "./kilo-directory.mjs";
-import { MAX_PROOF_LENGTH, exchangeKiloCode, kiloCapabilities } from "./kilo-exchange.mjs";
-import { handleKiloSignIn } from "./kilo-handoff.mjs";
+import worker from "./index.ts";
+import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.ts";
+import { KILO_MEMBER_SEARCH_PATH, kiloDirectory, kiloMembers } from "./kilo-directory.ts";
+import {
+  DEFAULT_MINT_TIMEOUT_MS,
+  MAX_PROOF_LENGTH,
+  exchangeKiloCode,
+  kiloCapabilities,
+} from "./kilo-exchange.ts";
+import { handleKiloSignIn } from "./kilo-handoff.ts";
 import {
   DirectoryProtocolError,
   DirectoryRateLimited,
   DirectoryUnavailable,
-} from "./organization-directory.mjs";
+} from "./organization-directory.ts";
 import {
   directoryAccess,
   directoryCredential,
   membershipRecord,
   recordOrganizationMemberships,
   resetMembershipCache,
-} from "./organization-memberships.mjs";
+} from "./organization-memberships.ts";
 import { world } from "./projects-fixture.mjs";
+import { lookupProfilePictures, recordProfilePicture } from "./profile-pictures.ts";
 
 const acme = Object.freeze({ id: "org-acme-5d1e", name: "Acme Research" });
 const other = Object.freeze({ id: "org-other-8b20", name: "Other Guild" });
@@ -80,6 +86,80 @@ test("a search posts the searcher's proof and query to Kilo on the deployment se
     proof: PROOF,
     query: "jes",
   });
+});
+
+test("a scoped directory sends an STS token for member search, never the secret", async () => {
+  const calls = [];
+  const fetcher = async (url, init) => {
+    calls.push({ url: String(url), init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ members: [] }), { status: 200 });
+  };
+  const mints = [];
+  const env = {
+    ...directoryEnv,
+    PAGES_KILO_SCOPED_DIRECTORY: "true",
+    STS: {
+      async mintTokens({ tokens }) {
+        mints.push(tokens);
+        return {
+          status: "ok",
+          tokens: [{ ...tokens[0], status: "issued", token: "scoped.member.token" }],
+        };
+      },
+    },
+  };
+  const directory = kiloDirectory(env, { fetcher });
+  assert.deepEqual(await directory.search({ ...searcher, query: "jes" }), { members: [] });
+  assert.deepEqual(mints, [
+    [{ audience: "web", scope: "web:pages-auth.organization-members.read" }],
+  ]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, `https://kilo.example${KILO_MEMBER_SEARCH_PATH}`);
+  assert.equal(calls[0].init.headers.authorization, "Bearer scoped.member.token");
+  assert.equal(calls[0].init.headers.authorization.includes(client.secret), false);
+});
+
+test("scoped search and resolve without STS refuse instead of sending the shared secret", async () => {
+  let calls = 0;
+  const directory = kiloDirectory(
+    { ...directoryEnv, PAGES_KILO_SCOPED_DIRECTORY: "true" },
+    {
+      fetcher: async () => {
+        calls++;
+        return new Response(JSON.stringify({ members: [] }));
+      },
+    },
+  );
+  await assert.rejects(directory.search({ ...searcher, query: "jes" }), DirectoryUnavailable);
+  await assert.rejects(
+    directory.resolve({ ...searcher, memberId: "test-member" }),
+    DirectoryUnavailable,
+  );
+  assert.equal(calls, 0);
+});
+
+test("a stalled member-search mint is DirectoryUnavailable and never calls Kilo", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  const env = {
+    ...directoryEnv,
+    PAGES_KILO_SCOPED_DIRECTORY: "true",
+    STS: {
+      mintTokens() {
+        return new Promise(() => {});
+      },
+    },
+  };
+  const directory = kiloDirectory(env, {
+    fetcher: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ members: [] }), { status: 200 });
+    },
+  });
+  const pending = directory.search({ ...searcher, query: "jes" });
+  t.mock.timers.tick(DEFAULT_MINT_TIMEOUT_MS);
+  await assert.rejects(pending, DirectoryUnavailable);
+  assert.equal(calls, 0);
 });
 
 test("the directory reads what an exchange reported, credential included", () => {
@@ -248,6 +328,9 @@ test("the exchange keeps a usable proof and signs in without one it can't use", 
       { ...client, code: "code", state: "state" },
     );
   assert.equal((await exchanged(PROOF)).memberSearchProof, PROOF);
+  // A ~7 KB ML-DSA-sized proof fits within MAX_PROOF_LENGTH and MAX_BODY_BYTES.
+  const pqProof = "p".repeat(7000);
+  assert.equal((await exchanged(pqProof)).memberSearchProof, pqProof);
   for (const unusable of [
     undefined,
     null,
@@ -908,4 +991,77 @@ test("a pick Kilo is slow to confirm holds no other request on the Project", asy
   const granted = await grant;
   assert.equal(granted.status, 200, JSON.stringify(granted.body));
   assert.equal(granted.body.members["user:kilo:jesse-person"].displayName, "Jesse Doe");
+});
+
+test("granting a Kilo colleague captures their image_url and enriches Page and Project access reads", async (t) => {
+  const w = await pickWorld(t);
+  const jessePhoto = "https://avatars.example/jesse.png";
+  const ownerPhoto = "https://avatars.example/owner.png";
+  w.kilo.members(acme.id, [{ id: "jesse-person", name: "Jesse Doe", image_url: jessePhoto }]);
+  await recordProfilePicture(w.env.DB, "user:kilo:owner-person", ownerPhoto);
+
+  // Page grant captures Jesse's picture into D1, and gateway access read enriches owner + member.
+  const { page_id } = (await w.createPage({ title: "Team Plan" })).body;
+  const pageGranted = await hostAccess(w, "owner", pageAccess(w, page_id), {
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "commenter",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(pageGranted.status, 200, JSON.stringify(pageGranted.body));
+  assert.equal(
+    (await lookupProfilePictures(w.env.DB, ["user:kilo:jesse-person"])).get(
+      "user:kilo:jesse-person",
+    ),
+    jessePhoto,
+  );
+
+  const pageRead = await w.call("owner", "get_page_access", { page_id });
+  assert.equal(pageRead.status, 200, JSON.stringify(pageRead.body));
+  assert.equal(pageRead.body.owner.imageUrl, ownerPhoto);
+  assert.equal(pageRead.body.members[0].imageUrl, jessePhoto);
+
+  // Project grant captures Jesse's picture into D1, and gateway access read enriches confirmed members without synthesizing owner.
+  const { project_id } = await w.createProject("Avatar Project");
+  const projectGranted = await hostAccess(w, "owner", projectAccess(w, project_id), {
+    space_id: project_id,
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "editor",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(projectGranted.status, 200, JSON.stringify(projectGranted.body));
+
+  const projectRead = await w.call("owner", "get_project_access", { project_id });
+  assert.equal(projectRead.status, 200, JSON.stringify(projectRead.body));
+  assert.equal("owner" in projectRead.body, false);
+  assert.equal(projectRead.body.members["user:kilo:jesse-person"].imageUrl, jessePhoto);
+});
+
+test("granting a Kilo colleague whose directory record has image_url: null leaves their cached sign-in picture intact", async (t) => {
+  const w = await pickWorld(t);
+  const existingSignInPhoto = "https://avatars.example/jesse-signin.png";
+  await recordProfilePicture(w.env.DB, "user:kilo:jesse-person", existingSignInPhoto);
+  w.kilo.members(acme.id, [{ id: "jesse-person", name: "Jesse Doe", image_url: null }]);
+
+  const { page_id } = (await w.createPage({ title: "Team Plan" })).body;
+  const pageGranted = await hostAccess(w, "owner", pageAccess(w, page_id), {
+    action: "grant_organization_member",
+    organization_id: acme.id,
+    member_id: "jesse-person",
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(pageGranted.status, 200, JSON.stringify(pageGranted.body));
+  assert.equal(
+    (await lookupProfilePictures(w.env.DB, ["user:kilo:jesse-person"])).get(
+      "user:kilo:jesse-person",
+    ),
+    existingSignInPhoto,
+  );
 });

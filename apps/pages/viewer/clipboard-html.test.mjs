@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { normalizePastedHTML } from "./clipboard-html.mjs";
+import { normalizePastedHTML } from "./clipboard-html.ts";
 
 const { DOMParser } = new JSDOM("").window;
 const normalize = (html) => normalizePastedHTML(html, new DOMParser());

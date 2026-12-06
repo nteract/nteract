@@ -3,22 +3,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import markdownCorpus from "./markdown-corpus.json" with { type: "json" };
-import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.mjs";
+import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.ts";
 import fc from "fast-check";
 import { Leaf, Mark, Node, Plot } from "wordgard/doc";
-import { exportMarkdown, noticeNode } from "./markdown-serializer.mjs";
+import { exportMarkdown, noticeNode } from "./markdown-serializer.ts";
 import { pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { textPath } from "./richtext-format.mjs";
-import { blockMarkdown } from "./richtext-page.mjs";
-import { readTree, validateRich } from "./richtext-spans.mjs";
-import { PagesUnknownBlock } from "./wordgard-doc.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { nativeRead, readMarkdown } from "./native-read.mjs";
+import { projectReadChanges } from "./read-changes.ts";
+import { projectReadContent } from "./read-content.ts";
+import { textPath } from "./richtext-format.ts";
+import { blockMarkdown } from "./richtext-page.ts";
+import { readTree, validateRich } from "./richtext-spans.ts";
+import { PagesUnknownBlock } from "./wordgard-doc.ts";
+import { updateSpansConfig } from "./marks.ts";
+import { nativeRead, readMarkdown } from "./native-read.ts";
 import {
   decode,
   encode,
+  Cell,
   CodeBlock,
   CodeBlockLanguage,
   PagesLink,
@@ -28,9 +29,12 @@ import {
   Blockquote,
   BulletList,
   HorizontalRule,
+  LineBreak,
   ListItem,
   Paragraph,
-} from "./wordgard-doc.mjs";
+  Table,
+  TableRow,
+} from "./wordgard-doc.ts";
 import { PAGE_ID, pageWithSpans, randomInputs, shapeInputs } from "../test/address-inputs.mjs";
 const S = (value) => new A.ImmutableString(value);
 const block = (type, parents = [], attrs = {}, isEmbed = false) => ({
@@ -216,6 +220,18 @@ const Chip = Leaf.Type.define("TestChip", { inline: true, shape: { element: "spa
 const Glow = Mark.Type.define("TestGlow", { shape: { element: "b" } });
 const para = (...content) => Paragraph.create(content);
 const NOTICE = "\\[Unsupported node\\]";
+
+test("prose keeps breaks before content; table cells also keep trailing breaks", () => {
+  const first = Leaf.text("first"),
+    next = Leaf.text("next");
+  const prose = para(LineBreak, first, LineBreak, LineBreak, next, LineBreak, LineBreak);
+  assert.equal(exportMarkdown({ content: [prose] }), "\\\nfirst\\\n\\\nnext");
+  assert.equal(exportMarkdown({ content: [para(LineBreak, LineBreak)] }), "");
+
+  const cell = Cell.create([first, LineBreak, LineBreak]);
+  const table = Table.create([TableRow.create([cell])]);
+  assert.equal(exportMarkdown({ content: [table] }), "| first<br><br> |\n| --- |");
+});
 
 test("a block node with no renderer reads as the notice, then its content", () => {
   const content = [Box.create([para(Leaf.text("inside"))]), para(Leaf.text("after"))];

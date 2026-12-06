@@ -1,8 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import MarkdownIt from "markdown-it";
+
+const cpuMs = () => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+const bestCpuMs = (run) => {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const start = cpuMs();
+    run();
+    best = Math.min(best, cpuMs() - start);
+  }
+  return best;
+};
+const calibrationMd = new MarkdownIt("commonmark", { html: false, linkify: false }).enable([
+  "table",
+  "strikethrough",
+]);
+const calibrationSource =
+  "- An item with *emphasis*, **strong**, `code` and [a link](https://example.org).\n".repeat(2500);
+let calibrationCpuMs;
+const linearUnitMs = () =>
+  (calibrationCpuMs ??= Math.max(
+    bestCpuMs(() => calibrationMd.parse(calibrationSource, {})),
+    5,
+  ));
 import * as A from "@automerge/automerge";
-import { decode, Code } from "./wordgard-doc.mjs";
-import { readKind, readDescendants, readText } from "./native-read.mjs";
+import { decode, Code } from "./wordgard-doc.ts";
+import { readKind, readDescendants, readText, readVisibleText } from "./native-read.ts";
 import {
   MATH_SYNTAX,
   exportMarkdown,
@@ -12,17 +39,17 @@ import {
   richDoc,
   setRichMarkdown,
   unsupportedMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import { comment } from "./comments-test-support.mjs";
-import { commentMarkdown, markdownCommentSpans } from "./comment-content.mjs";
+import { commentMarkdown, markdownCommentSpans } from "./comment-content.ts";
 import {
   applyPageOperation,
   createPageData,
   initializePage,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { nodeAddresses } from "./addresses.mjs";
+} from "./page.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { currentForm } from "./richtext-test-support.mjs";
 
 // An agent comment that rendered as one opaque monospace block. Its prose
@@ -125,9 +152,10 @@ test("create_page and replace_nodes store the diagnosis as native rich text", ()
 
 // Dollar signs in prose are currency unless they delimit math: an opening `$`
 // is followed by a non-space, and a closing `$` follows a non-space and is not
-// followed by a digit. Spaces are ASCII whitespace only; see parseMarkdown.
+// followed by a digit.
 for (const [label, source] of [
   ["two prices in one line", "No auto-math, so $30 and $25 stay as text."],
+  ["a million-dollar idea", "That's a $1,000,000 idea."],
   ["a price range", "Budget $5-$10 per seat."],
   ["prices separated by spaces", "Between $5 and $10."],
   ["a trailing dollar sign", "It costs 30 $ or 25 $."],
@@ -140,90 +168,129 @@ for (const [label, source] of [
   });
 }
 
-// Math is found: an agent write naming it is refused, and a literal import
-// keeps it as text whose export an agent may write back unchanged.
-function assertLiteralMath(source) {
-  assert.equal(unsupportedMarkdown(source)?.construct, "math");
-  assert.throws(() => parseAgentMarkdown(source), { code: "unsupported_markdown" });
-  const doc = parseMarkdown(source);
-  readDescendants(doc, (node) => assert.notEqual(readKind(node), "raw"));
-  for (const part of source.split(/\r\n?|\n/)) assert.ok(readText(doc).includes(part.trim()));
-  const exported = exportMarkdown(doc);
-  assert.equal(unsupportedMarkdown(exported), null, exported);
-  assert.ok(parseAgentMarkdown(exported).eq(doc), exported);
-}
-
-for (const source of [
-  "The value is $x + 1$.",
-  "$x$",
-  "Inline $a=b$ math",
-  "$$\nx\n$$",
-  // A `$$` pair anywhere on a line is display math, with or without spaces.
-  "Before $$ \\{x\\} $$ after.",
-  "Inline $$x$$ math.",
-  "Escapes $$\\frac{a}{b} \\_ \\{x\\}$$ stay.",
-  "$$ \\{x\\} $$",
-  "$5 and $$x$$",
-  "Costs $5 and $$ x $$ later.",
-  // A `$$` at a line start opens display math. A line starts at the start of
-  // input or after LF, CR, CRLF, U+2028 or U+2029.
-  "Before\n$$\n\\{x\\}",
-  "Before\r$$\n\\{x\\}",
-  "Before\r\n$$\r\n\\{x\\}",
-  "Before\r \t$$\n\\{x\\}",
-  "Before\r\r\v\f$$\r\\{x\\}",
-  "Before\u2028$$\n\\{x\\}",
-  "Before\u2029$$\n\\{x\\}",
-  "Before\u2028 \u00a0$$\n\\{x\\}",
-  // Only ASCII whitespace disqualifies a delimiter. Other spaces are content.
-  "$\u0085x$",
-  "$\ufeffx$",
-  "$\u00a0x$",
-  "$\u2028x$",
-  "$x\u00a0$",
+for (const [source, expected] of [
+  ["The value is $x + 1$.", "inline-math"],
+  ["$$\n\\frac{a}{b}\n$$", "display-math"],
+  ["$$\na = 1\n\nb = 2\n$$", "display-math"],
+  ["$$x^2$$", "display-math"],
+  ["```math\n\\frac{a}{b}\n\ny\n```", "display-math"],
+  ["\\begin{aligned}\nx &= 2 \\\\\nd &= 32\n\\end{aligned}", "display-math"],
+  ["\\begin{aligned}\nx &= 2 \\\\\n\nd &= 32\n\\end{aligned}", "display-math"],
+  [
+    "\\begin{aligned}\n\\begin{aligned}\nx &= 1\n\\end{aligned} \\\\\ny &= 2\n\\end{aligned}",
+    "display-math",
+  ],
+  ["\\[\n\\frac{a}{b}\n\\]", "display-math"],
+  ["\\[\na = 1\n\nb = 2\n\\]", "display-math"],
+  ["$`x^2`$2", "inline-math"],
+  ["$a$$b$", "inline-math"],
+  ["It costs $5 ($x$ per unit).", "inline-math"],
+  ["Price \\$5, $x$", "inline-math"],
+  ["I spent $5 and $10 to test $x^2$.", "inline-math"],
 ]) {
-  test(`math is found and stays literal text: ${JSON.stringify(source)}`, () => {
-    assertLiteralMath(source);
+  test("equation round trip: " + source, () => {
+    const doc = parseAgentMarkdown(source);
+    assert.ok(kinds(doc).includes(expected));
+    assert.ok(parseAgentMarkdown(exportMarkdown(doc)).eq(doc));
   });
 }
 
-// Before a line-start `$$`, any character either codec's `\s` matches is a
-// space, except CR and LF. Each of these lines opens display math.
-for (const space of [
-  "\u00a0",
-  "\u0085",
-  "\u1680",
-  "\u2000",
-  "\u200a",
-  "\u2028",
-  "\u2029",
-  "\u202f",
-  "\u205f",
-  "\u3000",
-  "\ufeff",
-  " \t\v\f\u00a0\ufeff",
-]) {
-  // A space and a tab at the start of a block indent four columns, which
-  // makes an indented code block; only the continuation line is prose there.
-  const sources = space.startsWith(" \t")
-    ? [`Before\r${space}$$\n\\{x\\}`]
-    : [`${space}$$\n\\{x\\}`, `Before\r${space}$$\n\\{x\\}`];
-  for (const source of sources) {
-    test(`a Unicode space before $$ opens display math: ${JSON.stringify(source)}`, () => {
-      assertLiteralMath(source);
-    });
-  }
-}
-
-test("other characters before $$ do not open display math", () => {
-  for (const source of ["\u200b$$\n\\{x\\}", "x$$\n\\{x\\}", "\u00ad$$\n\\{x\\}"])
-    assert.equal(readKind(parseMarkdown(source).firstChild), "paragraph", JSON.stringify(source));
+test("equations preserve neighbouring currency and refuse unsupported formatting", () => {
+  const mixed = parseAgentMarkdown("It costs $5 ($x$ per unit).");
+  assert.equal(mixed.firstChild.firstChild.param, "It costs $5 (");
+  assert.equal(mixed.firstChild.content[1].param, "x");
+  assert.equal(unsupportedMarkdown("**$x$**")?.construct, "wrapped-math");
+  assert.doesNotThrow(() => parseMarkdown("$a`b$<b>`"));
 });
 
-// The pattern has no flags: it writes its own line starts, so a multiline `^`
-// would overlap them, and its BMP `\uXXXX` escapes need no `u` flag.
-test("the math pattern has no JS flags", () => {
-  assert.equal(MATH_SYNTAX.flags, "");
+test("GFM/Jupyter display math rules handle blank lines, unclosed fences, and mixed prose safely", () => {
+  // Blank lines inside $$...$$ export cleanly as $$...$$ and round-trip.
+  const blankInside = parseAgentMarkdown("$$\na = 1\n\nb = 2\n$$");
+  assert.equal(exportMarkdown(blankInside), "$$\na = 1\n\nb = 2\n$$");
+
+  // Unclosed $$ never swallows subsequent paragraphs.
+  const unclosed = parseMarkdown("$$\na = 1\n\nb = 2");
+  assert.ok(!kinds(unclosed).includes("display-math"));
+
+  // Blank-only $$ stays literal.
+  const blankOnly = parseMarkdown("$$\n\n$$");
+  assert.ok(!kinds(blankOnly).includes("display-math"));
+
+  // Mixed prose around bare TeX or \[...\] stays a paragraph.
+  for (const prose of [
+    "Before \\begin{align}x &= y\\end{align} after",
+    "Before \\[ x \\] after",
+    "\\[ x \\] trailing",
+    "\\[view: daily\\]",
+  ]) {
+    const parsed = parseMarkdown(prose);
+    assert.ok(!kinds(parsed).includes("display-math"), prose);
+  }
+
+  // A `$$` line inside a fenced code block never terminates an earlier unclosed `$$`.
+  const codeFenceNotCloser = parseAgentMarkdown("$$\na\n```\n$$\n```\nc");
+  assert.ok(!kinds(codeFenceNotCloser).includes("display-math"));
+  assert.ok(kinds(codeFenceNotCloser).includes("code-block"));
+
+  // Display math containing a `$$` line round-trips via a ```math fence.
+  const dollarLine = parseAgentMarkdown("```math\nx\n$$\ny\n```");
+  assert.ok(kinds(dollarLine).includes("display-math"));
+  const exportedDollarLine = exportMarkdown(dollarLine);
+  assert.match(exportedDollarLine, /^```math\n/);
+  assert.equal(exportMarkdown(parseAgentMarkdown(exportedDollarLine)), exportedDollarLine);
+
+  // Empty ```math fence imports as an empty display-math block and round-trips.
+  const emptyMath = parseAgentMarkdown("```math\n```");
+  assert.ok(kinds(emptyMath).includes("display-math"));
+  assert.equal(exportMarkdown(emptyMath), "```math\n```");
+
+  // Unclosed Jupyter `\[` or `\begin{aligned}` with blank lines never swallows following prose,
+  // and a closer inside a fenced code block cannot close an earlier opener.
+  for (const unclosedJupyter of [
+    "\\[\na = 1\n\nb = 2",
+    "\\begin{aligned}\nx &= 1\n\nFollowing prose",
+    "\\[\na\n```\n\\]\n```\nc",
+    "\\begin{aligned}\nx &= 1\n```\n\\end{aligned}\n```\nc",
+    "\\[\n\n\\]",
+    "\\[\nx\n\\]\ntrailing prose",
+    "\\begin{aligned}\nx &= 1\n\\end{aligned}\ntrailing prose",
+  ]) {
+    const parsed = parseMarkdown(unclosedJupyter);
+    assert.ok(!kinds(parsed).includes("display-math"), unclosedJupyter);
+  }
+
+  // Adversarial unclosed `\[` / `\begin{aligned}` runs (with and without trailing code fence) stay linear.
+  const jupyterCpu = bestCpuMs(() => {
+    parseMarkdown("\\[\n".repeat(2000));
+    parseMarkdown("\\begin{aligned}\n".repeat(2000));
+    parseMarkdown("\\[\nx\n\n".repeat(1000) + "```\n\\]\n```");
+  });
+  const jupyterBudget = 12 * linearUnitMs();
+  assert.ok(
+    jupyterCpu < jupyterBudget,
+    `unclosed Jupyter openers: ${jupyterCpu.toFixed(1)} ms CPU, budget ${jupyterBudget.toFixed(1)} ms (calibration ${linearUnitMs().toFixed(1)} ms)`,
+  );
+});
+
+test("display math finds its closing delimiter in the current Markdown block", () => {
+  const quoted = parseAgentMarkdown("$$\nx\n$$\n\n> $$\n> y\n> $$");
+  assert.deepEqual(quoted.content.map(readKind), ["display-math", "blockquote"]);
+  assert.deepEqual(quoted.content[1].content.map(readKind), ["display-math"]);
+  assert.equal(readText(quoted.content[1].content[0]), "y");
+
+  const afterCode = parseMarkdown("    ~~~\n\n$$\nx\n$$");
+  assert.deepEqual(afterCode.content.map(readKind), ["code-block", "display-math"]);
+  assert.equal(readText(afterCode.content[1]), "x");
+});
+
+test("TeX lines that resemble Markdown fences survive export and import", () => {
+  for (const line of ["~~~", "```"]) {
+    const tex = "x\n" + line + "\ny";
+    const exported = exportMarkdown(parseAgentMarkdown("````math\n" + tex + "\n````"));
+    const imported = parseAgentMarkdown(exported);
+    assert.deepEqual(imported.content.map(readKind), ["display-math"]);
+    assert.equal(readVisibleText(imported.content[0]), tex);
+  }
 });
 
 // The math gate runs on every agent write. Unclosed delimiters followed by
@@ -235,9 +302,14 @@ test("the math gate stays linear on unclosed delimiters", () => {
     "$ ".repeat(100000),
     `$a${" ".repeat(200000)}$`,
   ];
-  const started = performance.now();
-  for (const source of sources) parseMarkdown(source);
-  assert.ok(performance.now() - started < 5000, "200 KB of delimiters parses within 5 s");
+  const cpu = bestCpuMs(() => {
+    for (const source of sources) parseMarkdown(source);
+  });
+  const budget = 30 * linearUnitMs();
+  assert.ok(
+    cpu < budget,
+    `unclosed delimiters: ${cpu.toFixed(1)} ms CPU, budget ${budget.toFixed(1)} ms (calibration ${linearUnitMs().toFixed(1)} ms)`,
+  );
 });
 
 test("the math pattern stays linear on runs of line breaks and spaces", () => {
@@ -251,9 +323,14 @@ test("the math pattern stays linear on runs of line breaks and spaces", () => {
     `${"\n\u2028".repeat(100000)}x`,
     `${"\u2029 \u3000".repeat(70000)}x`,
   ];
-  const started = performance.now();
-  for (const source of sources) MATH_SYNTAX.test(source);
-  assert.ok(performance.now() - started < 1000, "200 KB of line breaks scans within 1 s");
+  const cpu = bestCpuMs(() => {
+    for (const source of sources) MATH_SYNTAX.test(source);
+  });
+  const budget = 15 * linearUnitMs();
+  assert.ok(
+    cpu < budget,
+    `line breaks and spaces: ${cpu.toFixed(1)} ms CPU, budget ${budget.toFixed(1)} ms (calibration ${linearUnitMs().toFixed(1)} ms)`,
+  );
 });
 
 // CommonMark code spans: backslashes are literal, a run of N backticks closes

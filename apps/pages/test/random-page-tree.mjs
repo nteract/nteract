@@ -31,7 +31,7 @@ import {
   TaskChecked,
   TaskList,
   schema,
-} from "../viewer/wordgard-model.mjs";
+} from "../viewer/wordgard-model.ts";
 
 export const PAGE_ID = "55555555-5555-4555-8555-555555555555";
 

@@ -1,8 +1,8 @@
-import { interpretAsDocumentId, stringifyAutomergeUrl } from "../shared/automerge-url.mjs";
-import { SyncClient } from "./client.mjs";
-import { DocStore, MemoryByteStore } from "./doc-store.mjs";
-import { SyncHost } from "./host.mjs";
-import { framePipe } from "./wire.mjs";
+import { interpretAsDocumentId, stringifyAutomergeUrl } from "../shared/automerge-url.ts";
+import { SyncClient } from "./client.ts";
+import { DocStore, MemoryByteStore } from "./doc-store.ts";
+import { SyncHost } from "./host.ts";
+import { framePipe } from "./wire.ts";
 
 export const newId = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 export const urlOf = (hex) =>
