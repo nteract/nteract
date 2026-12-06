@@ -1863,6 +1863,21 @@ deployment's own Wrangler file, and deploy. The variable
 belongs to the deployment: it is not one of the package's `structural_vars`,
 so a release package needs no change to carry it.
 
+Two optional Worker variables customize the text in HTML share previews.
+They work with either the built-in card or a deployment image.
+
+```json
+{
+  "PAGES_SHARE_DESCRIPTION": "Field guides and maps from the coastal survey team.",
+  "PAGES_SOCIAL_CARD_ALT": "A contour map of the coast beside the survey team’s wordmark."
+}
+```
+
+The description applies to generic site and unpublished Page links. The
+`/connect` route has its own description and uses the default image alt text
+you configure. Published Pages use their approved preview metadata. Missing
+or blank values use the existing defaults for each route.
+
 The tags then name `/social-card.png?v=<v>`, and that URL streams the object
 with the same headers as the built-in card, immutable for a year. A new card
 needs a new upload under its own key and a new value: never overwrite an

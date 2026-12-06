@@ -27,7 +27,12 @@ import {
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesR2Bucket = import("../types/pages.d.ts").PagesR2Bucket;
 export type PagesR2Object = import("../types/pages.d.ts").PagesR2Object;
-export type SocialCardDescriptor = Readonly<{ version: string; key: string | null }>;
+export type SocialCardDescriptor = Readonly<{
+  version: string;
+  key: string | null;
+  description?: string;
+  alt?: string;
+}>;
 export type AssetsFetcher = { fetch: (request: Request) => Promise<Response> };
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -106,7 +111,17 @@ function warnOnce(event: string, fields: Record<string, unknown>) {
  * renderers, so every route names the same card.
  */
 export function socialCard(env: PagesEnv | null | undefined): SocialCardDescriptor {
-  const value = env?.PAGES_SOCIAL_CARD;
+  const image = selectCardImage(env?.PAGES_SOCIAL_CARD);
+  const description = shareText(env?.PAGES_SHARE_DESCRIPTION);
+  const alt = shareText(env?.PAGES_SOCIAL_CARD_ALT);
+  return description || alt ? { ...image, description, alt } : image;
+}
+
+function shareText(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+function selectCardImage(value: unknown): SocialCardDescriptor {
   if (value === undefined || value === "") return COMMITTED_CARD;
   const match = typeof value === "string" ? BRAND_CARD_KEY.exec(value) : null;
   if (!match || typeof value !== "string") {
@@ -132,7 +147,7 @@ export const socialCardUrl = (origin: string, card: SocialCardDescriptor): strin
 export function socialCardTags(
   origin: string,
   card: SocialCardDescriptor,
-  alt: string = PRODUCT_NAME,
+  alt: string = card.alt ?? PRODUCT_NAME,
 ) {
   const url = socialCardUrl(origin, card);
   return {
@@ -158,7 +173,7 @@ export function siteTags(
   card: SocialCardDescriptor,
   {
     title = PRODUCT_NAME,
-    description = PRODUCT_DESCRIPTION,
+    description = card.description ?? PRODUCT_DESCRIPTION,
     url,
     type = "website",
   }: { title?: string; description?: string; url?: string; type?: string } = {},
@@ -224,7 +239,7 @@ async function readBrandCard(
 export async function socialCardResponse(request: Request, env: PagesEnv): Promise<Response> {
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
-  const card = socialCard(env);
+  const card = selectCardImage(env.PAGES_SOCIAL_CARD);
   const current = new URL(request.url).searchParams.get("v") === card.version;
   if (current && card.key) {
     const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
