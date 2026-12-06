@@ -1,9 +1,13 @@
-// Marks for the agents that write comments, so an agent's messages show
-// who it is at a glance. SVG paths are from @lobehub/icons-static-svg 1.102.0
-// (https://github.com/lobehub/lobe-icons, MIT License, Copyright (c) 2023
-// LobeHub). The marks belong to their owners and are used only to identify
-// the agent that wrote a message.
+// LobeHub Icons 1.102.0 supplies the agent marks (MIT, © 2023 LobeHub,
+// https://github.com/lobehub/lobe-icons), except for the Kilo tile from
+// https://kilo.ai/favicon/favicon.svg and Pi from https://pi.dev/logo-auto.svg.
+// Pi's viewBox is cropped to the artwork for use at avatar size.
 import { useId } from "react";
+import antigravitySvg from "./agent-marks/antigravity.svg" with { type: "text" };
+import openclawSvg from "./agent-marks/openclaw.svg" with { type: "text" };
+import copilotSvg from "./agent-marks/copilot.svg" with { type: "text" };
+import kiloSvg from "./agent-marks/kilo.svg" with { type: "text" };
+import piSvg from "./agent-marks/pi.svg" with { type: "text" };
 
 export type AgentMarkName =
   | "claude"
@@ -12,7 +16,14 @@ export type AgentMarkName =
   | "openai"
   | "cursor"
   | "copilot"
-  | "gemini";
+  | "gemini"
+  | "antigravity"
+  | "opencode"
+  | "pi"
+  | "cline"
+  | "openclaw"
+  | "goose"
+  | "githubcopilot";
 export type MarkPath = { d: string; fill?: string; fillRule?: "nonzero" | "evenodd" | "inherit" };
 export type MarkStop = { offset?: string; "stop-color": string; "stop-opacity"?: string };
 export type MarkGradient = {
@@ -30,7 +41,13 @@ export type MarkDef = {
   gradients: MarkGradient[];
 };
 
-const MARKS: Record<string, MarkDef> = {
+type ImageMark = { label: string; tile: boolean; src: string };
+
+function svgImage(source: string): string {
+  return `data:image/svg+xml,${encodeURIComponent(source)}`;
+}
+
+const MARKS: Record<string, MarkDef | ImageMark> = {
   claude: {
     label: "Claude",
     tile: true,
@@ -73,12 +90,7 @@ const MARKS: Record<string, MarkDef> = {
   kilo: {
     label: "Kilo",
     tile: false,
-    paths: [
-      {
-        d: "M0 0v24h24V0H0zm22.222 22.222H1.778V1.778h20.444v20.444zm-7.555-4.964h2.222v1.778h-2.794L12.89 17.83v-2.794h1.778v2.222zm4 0h-1.778v-2.222h-2.222v-1.778h2.793l1.207 1.207v2.793zm-7.556-2.591H9.333v-1.778h1.778v1.778zm-5.778-1.778h1.778v4h4v1.778H6.54L5.333 17.46V12.89zm13.334-3.556v1.778h-5.778V9.333h1.987V7.111h-1.987V5.333h2.558l1.206 1.207v2.793h2.014zm-11.556-2h2.222l1.778 1.778v2H9.333v-2H7.111v2H5.333V5.333h1.778v2zm4 0H9.333v-2h1.778v2z",
-      },
-    ],
-    gradients: [],
+    src: svgImage(kiloSvg),
   },
   openai: {
     label: "ChatGPT",
@@ -103,15 +115,67 @@ const MARKS: Record<string, MarkDef> = {
   copilot: {
     label: "Copilot",
     tile: true,
+    src: svgImage(copilotSvg),
+  },
+  antigravity: {
+    label: "Antigravity",
+    tile: true,
+    src: svgImage(antigravitySvg),
+  },
+  opencode: {
+    label: "OpenCode",
+    tile: true,
     paths: [
       {
-        d: "M16.295 5.29l-0.242 0.986h-2.32c-1.721 0-3.22 1.197-3.638 2.902l-2.101 8.593H3.798c-2.44 0-4.229-2.342-3.637-4.761l2.106-8.612c0.557-2.274 2.556-3.87 4.85-3.87h5.54c2.44 0 4.23 2.343 3.638 4.761",
+        d: "M16 6H8v12h8V6zm4 16H4V2h16v20z",
+        fillRule: "evenodd",
+      },
+    ],
+    gradients: [],
+  },
+  pi: {
+    label: "Pi",
+    tile: true,
+    src: svgImage(piSvg),
+  },
+  cline: {
+    label: "Cline",
+    tile: true,
+    paths: [
+      {
+        d: "M17.035 3.991c2.75 0 4.98 2.24 4.98 5.003v1.667l1.45 2.896a1.01 1.01 0 01-.002.909l-1.448 2.864v1.668c0 2.762-2.23 5.002-4.98 5.002H7.074c-2.751 0-4.98-2.24-4.98-5.002V17.33l-1.48-2.855a1.01 1.01 0 01-.003-.927l1.482-2.887V8.994c0-2.763 2.23-5.003 4.98-5.003h9.962zM8.265 9.6a2.274 2.274 0 00-2.274 2.274v4.042a2.274 2.274 0 004.547 0v-4.042A2.274 2.274 0 008.265 9.6zm7.326 0a2.274 2.274 0 00-2.274 2.274v4.042a2.274 2.274 0 104.548 0v-4.042A2.274 2.274 0 0015.59 9.6z",
+        fillRule: "evenodd",
       },
       {
-        d: "M16.295 5.29l-0.242 0.986h-2.32c-1.721 0-3.22 1.197-3.638 2.902l-2.101 8.593H3.798c-2.44 0-4.229-2.342-3.637-4.761l2.106-8.612c0.557-2.274 2.556-3.87 4.85-3.87h5.54c2.44 0 4.23 2.343 3.638 4.761M7.752 18.758l0.242-0.986h2.321c1.72 0 3.22-1.197 3.637-2.903l2.102-8.593h4.196c2.439 0 4.228 2.343 3.637 4.762l-2.107 8.611c-0.556 2.274-2.555 3.87-4.85 3.87h-5.54c-2.44 0-4.229-2.342-3.638-4.761",
+        d: "M12.054 5.558a2.779 2.779 0 100-5.558 2.779 2.779 0 000 5.558z",
+        fillRule: "evenodd",
       },
+    ],
+    gradients: [],
+  },
+  openclaw: {
+    label: "OpenClaw",
+    tile: true,
+    src: svgImage(openclawSvg),
+  },
+  goose: {
+    label: "Goose",
+    tile: true,
+    paths: [
       {
-        d: "M7.752 18.758l0.242-0.986h2.321c1.72 0 3.22-1.197 3.637-2.903l2.102-8.593h4.196c2.439 0 4.228 2.343 3.637 4.762l-2.107 8.611c-0.556 2.274-2.555 3.87-4.85 3.87h-5.54c-2.44 0-4.229-2.342-3.638-4.761",
+        d: "M21.595 23.61c1.167-.254 2.405-.944 2.405-.944l-2.167-1.784a12.124 12.124 0 01-2.695-3.131 12.127 12.127 0 00-3.97-4.049l-.794-.462a1.115 1.115 0 01-.488-.815.844.844 0 01.154-.575c.413-.582 2.548-3.115 2.94-3.44.503-.416 1.065-.762 1.586-1.159.074-.056.148-.112.221-.17.003-.002.007-.004.009-.007.167-.131.325-.272.45-.438.453-.524.563-.988.59-1.193-.061-.197-.244-.639-.753-1.148.319.02.705.272 1.056.569.235-.376.481-.773.727-1.171.165-.266-.08-.465-.086-.471h-.001V3.22c-.007-.007-.206-.25-.471-.086-.567.35-1.134.702-1.639 1.021 0 0-.597-.012-1.305.599a2.464 2.464 0 00-.438.45l-.007.009c-.058.072-.114.147-.17.221-.397.521-.743 1.083-1.16 1.587-.323.391-2.857 2.526-3.44 2.94a.842.842 0 01-.574.153 1.115 1.115 0 01-.815-.488l-.462-.794a12.123 12.123 0 00-4.049-3.97 12.133 12.133 0 01-3.13-2.695L1.332 0S.643 1.238.39 2.405c.352.428 1.27 1.49 2.34 2.302C1.58 4.167.73 3.75.06 3.4c-.103.765-.063 1.92.043 2.816.726.317 1.961.806 3.219 1.066-1.006.236-2.11.278-2.961.262.15.554.358 1.119.64 1.688.119.263.25.52.39.77.452.125 2.222.383 3.164.171l-2.51.897a27.776 27.776 0 002.544 2.726c2.031-1.092 2.494-1.241 4.018-2.238-2.467 2.008-3.108 2.828-3.8 3.67l-.483.678c-.25.351-.469.725-.65 1.117-.61 1.31-1.47 4.1-1.47 4.1-.154.486.202.842.674.674 0 0 2.79-.861 4.1-1.47.392-.182.766-.4 1.118-.65l.677-.483c.227-.187.453-.37.701-.586 0 0 1.705 2.02 3.458 3.349l.896-2.511c-.211.942.046 2.712.17 3.163.252.142.509.272.772.392.569.28 1.134.49 1.688.64-.016-.853.026-1.956.261-2.962.26 1.258.75 2.493 1.067 3.219.895.106 2.051.146 2.816.043a73.87 73.87 0 01-1.308-2.67c.811 1.07 1.874 1.988 2.302 2.34h-.001z",
+        fillRule: "evenodd",
+      },
+    ],
+    gradients: [],
+  },
+  githubcopilot: {
+    label: "GitHub Copilot",
+    tile: true,
+    paths: [
+      {
+        d: "M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z",
+        fillRule: "evenodd",
       },
     ],
     gradients: [],
@@ -175,17 +239,37 @@ const MARKS: Record<string, MarkDef> = {
   },
 };
 
+// Match short names such as Pi exactly. Driver labels can also be free text.
+const driverAliases = new Map<string, AgentMarkName>([
+  ["antigravity", "antigravity"],
+  ["google antigravity", "antigravity"],
+  ["antigravity client", "antigravity"],
+  ["opencode", "opencode"],
+  ["pi", "pi"],
+  ["pi coding agent", "pi"],
+  ["cline", "cline"],
+  ["openclaw", "openclaw"],
+  ["goose", "goose"],
+  ["copilot cli", "githubcopilot"],
+]);
+
 /**
  * The mark for an agent driver name ("Kilo", "Claude Code", "ChatGPT"…), or null.
  */
 export function agentMarkFor(driver: string | null | undefined): AgentMarkName | null {
-  const name = String(driver ?? "").toLowerCase();
+  const name = String(driver ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s._-]+/g, " ");
+  const alias = driverAliases.get(name) ?? driverAliases.get(name.replace(/ cli$/, ""));
+  if (alias) return alias;
   if (!name || name === "browser") return null;
   if (name.includes("claude")) return "claude";
   if (name.includes("codex")) return "codex";
   if (name.includes("kilo")) return "kilo";
   if (/chatgpt|openai|\bgpt/.test(name)) return "openai";
   if (name.includes("cursor")) return "cursor";
+  if (/\bgithub ?copilot\b/.test(name)) return "githubcopilot";
   if (name.includes("copilot")) return "copilot";
   if (name.includes("gemini")) return "gemini";
   return null;
@@ -227,11 +311,24 @@ export function AgentMark({
   const data = mark ? MARKS[mark] : undefined;
   if (!data) return null;
 
+  const classes = "agent-mark agent-mark-" + mark + (className ? " " + className : "");
+  if ("src" in data)
+    return (
+      <img
+        src={data.src}
+        width={size}
+        height={size}
+        className={classes}
+        alt=""
+        aria-hidden="true"
+      />
+    );
+
   const ref = (fill: string | undefined) =>
     fill?.startsWith("url(#") ? `url(#${prefix}-${fill.slice(5, -1)})` : fill;
   return (
     <svg
-      className={"agent-mark agent-mark-" + mark + (className ? " " + className : "")}
+      className={classes}
       width={size}
       height={size}
       viewBox="0 0 24 24"
