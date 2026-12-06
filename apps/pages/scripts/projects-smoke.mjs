@@ -629,6 +629,9 @@ try {
     hasTouch: true,
     storageState: await context.storageState(),
   });
+  // The phone reads list rows and their times. Its storage is a copy of the
+  // owner's, so pin the list here rather than rely on the owner's last toggle.
+  await phoneContext.addInitScript(() => localStorage.setItem("nteract.pages.view", "list"));
   const phone = await phoneContext.newPage();
   phones.set("phone", phone);
   phone.on("pageerror", (error) => report.errors.push(error.message));
