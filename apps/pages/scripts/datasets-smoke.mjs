@@ -148,6 +148,7 @@ try {
   // An append returns the block it went into, or a new block's node_id
   // when it got one, and the new node's id in nodes.
   const afterInsert = (await tool(owner, "read_page", { page_id: pageId })).body;
+  const holderId = node.block ?? node.node_id;
   const holder = afterInsert.blocks.find((block) =>
     block.markdown.includes(`[Dataframe: Usage by day](${dataset.asset_url})`),
   );

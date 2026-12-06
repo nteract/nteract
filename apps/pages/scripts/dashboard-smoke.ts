@@ -144,17 +144,19 @@ try {
     expected_revision: 0,
     nonce: nonce(),
   });
-  const readQuartz = await mcp("read_page", { page_id: quartzBoth.page_id }, "editor");
-  const paragraph = readQuartz.blocks.find((block: unknown) =>
-    JSON.stringify(block).includes("Quartz samples"),
+  const readQuartz = await mcp(
+    "read_page",
+    { page_id: quartzBoth.page_id, search: ["Quartz samples"], context_nodes: 0 },
+    "editor",
   );
-  assert.ok(paragraph, "expected paragraph block in Quartz notes");
+  const quartzNodeId = readQuartz.blocks[0]?.nodes?.[0];
+  assert.ok(quartzNodeId, "expected paragraph node in Quartz notes");
   await mcp(
     "manage_page_comment",
     {
       page_id: quartzBoth.page_id,
       action: "add",
-      node_id: paragraph.node_id,
+      node_id: quartzNodeId,
       selected_text: "Quartz samples",
       revision: readQuartz.revision,
       body: "Can we verify the sample count before publishing?",
@@ -162,14 +164,19 @@ try {
     },
     "editor",
   );
+  const readFractures = await mcp(
+    "read_page",
+    { page_id: quartzBoth.page_id, search: ["clean fractures"], context_nodes: 0 },
+    "editor",
+  );
   const resolvedAdd = await mcp(
     "manage_page_comment",
     {
       page_id: quartzBoth.page_id,
       action: "add",
-      node_id: paragraph.node_id,
+      node_id: readFractures.blocks[0]?.nodes?.[0],
       selected_text: "clean fractures",
-      revision: readQuartz.revision,
+      revision: readFractures.revision,
       body: "Confirmed the ridge measurements and closed this thread.",
       nonce: nonce(),
     },
@@ -190,7 +197,7 @@ try {
     {
       page_id: quartzBoth.page_id,
       action: "add",
-      node_id: paragraph.node_id,
+      node_id: quartzNodeId,
       body: "General follow-up note without a selected passage.",
       nonce: nonce(),
     },
