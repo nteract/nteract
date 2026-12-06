@@ -424,9 +424,13 @@ test("the offline checker exposes the pinned optional libraries' ESM exports", a
     "semiotic/ordinal",
     "lucide-react",
     "topojson-client",
+    "maplibre-gl",
     ...Object.keys(viewComponents),
   ]) {
-    const names = Object.keys(await import(id))
+    const module = await import(id);
+    const names = (
+      id === "maplibre-gl" ? ["default", ...Object.keys(module.default)] : Object.keys(module)
+    )
       .filter(
         (name) =>
           !(

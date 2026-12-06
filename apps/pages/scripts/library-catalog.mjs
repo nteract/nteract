@@ -13,7 +13,12 @@ import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { VEGA_CHART_LIBRARY, standardImports, viewComponents } from "../shared/widget-imports.ts";
+import {
+  VEGA_CHART_LIBRARY,
+  maplibreExports,
+  standardImports,
+  viewComponents,
+} from "../shared/widget-imports.ts";
 
 import { compilePagesTailwind } from "./browser-tailwind.mjs";
 
@@ -178,6 +183,21 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
                   "  return load(...args);",
                   "}",
                 ].join("\n");
+              } else if (id === "maplibre-gl") {
+                // The v5 distribution includes its classic blob worker, which runs in
+                // the opaque-origin view. Install its control CSS only on import.
+                const dist = path.dirname(requireFromApp.resolve(id));
+                const css = await readFile(path.join(dist, "maplibre-gl.css"), "utf8");
+                const license = await readFile(path.join(dist, "LICENSE.txt"), "utf8");
+                contents = `/*!
+${license}
+*/
+import api from "maplibre-gl";
+const style = document.createElement("style");
+style.textContent = ${JSON.stringify(css)};
+document.head.append(style);
+export default api;
+export const {${maplibreExports.join(",")}} = api;`;
               } else if (id === "katex") {
                 const integrity =
                   "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");

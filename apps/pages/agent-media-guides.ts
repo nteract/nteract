@@ -193,6 +193,10 @@ Import names match exactly: subpaths such as \`d3/array\` and relative paths fai
 
 ${list(core)}
 
+## Street maps
+
+Import \`maplibre-gl\` for a pannable WebGL map. Its controls stylesheet and worker load with the library. Give the map container an explicit height, pass a CORS-enabled HTTPS style URL (and retain the provider attribution), and return a cleanup function that calls \`map.remove()\`. A D3 histogram can update an existing map layer with \`map.setFilter\` on each brush event. Test rendering in a browser with WebGL.
+
 ## Map boundaries
 
 Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. If the source already contains GeoJSON, pass it directly to Plot.geo or D3.

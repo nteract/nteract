@@ -83,7 +83,8 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
       id !== "lucide-react" &&
       id !== "pele" &&
       id !== "katex" &&
-      id !== "topojson-client",
+      id !== "topojson-client" &&
+      id !== "maplibre-gl",
   );
   const baseline = await buildLibraryCatalog(app, { entries: established });
   for (const [name, bytes] of baseline.files) {
@@ -142,6 +143,10 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
   assert.deepEqual([...staticFiles("topojson-client")], []);
   for (const id of Object.keys(imports).filter((id) => id !== "topojson-client")) {
     assert.ok(!staticFiles(id).has(imports["topojson-client"]), id);
+  }
+  assert.deepEqual([...staticFiles("maplibre-gl")], []);
+  for (const id of Object.keys(imports).filter((id) => id !== "maplibre-gl")) {
+    assert.ok(!staticFiles(id).has(imports["maplibre-gl"]), id);
   }
   const plot = staticFiles("@observablehq/plot");
   const families = ["semiotic/network", "semiotic/xy", "semiotic/ordinal"].map(staticFiles);
