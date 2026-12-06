@@ -119,6 +119,25 @@ test("a scoped directory sends an STS token for member search, never the secret"
   assert.equal(calls[0].init.headers.authorization.includes(client.secret), false);
 });
 
+test("scoped search and resolve without STS refuse instead of sending the shared secret", async () => {
+  let calls = 0;
+  const directory = kiloDirectory(
+    { ...directoryEnv, PAGES_KILO_SCOPED_DIRECTORY: "true" },
+    {
+      fetcher: async () => {
+        calls++;
+        return new Response(JSON.stringify({ members: [] }));
+      },
+    },
+  );
+  await assert.rejects(directory.search({ ...searcher, query: "jes" }), DirectoryUnavailable);
+  await assert.rejects(
+    directory.resolve({ ...searcher, memberId: "test-member" }),
+    DirectoryUnavailable,
+  );
+  assert.equal(calls, 0);
+});
+
 test("a stalled member-search mint is DirectoryUnavailable and never calls Kilo", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0;

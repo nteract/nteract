@@ -3,7 +3,7 @@
 //
 // A deployment that binds `STS` (`service: "sts"`, entrypoint
 // `SecretsBroker`, `props.caller` naming this Worker) holds no copy of them:
-// the binding is the authority, and a bundle that lacks any name fails the
+// the binding is the authority, and a bundle that lacks a required name fails the
 // request instead of reading a Worker secret or var as a fallback. A
 // deployment without the binding (`celld`, lab1, local tests) keeps `env`
 // unchanged, byte for byte.
@@ -11,12 +11,13 @@
 import { assertSessionKeyring } from "@nteract/session";
 
 /** The exact names the Pages STS grant covers. */
-const PAGES_SECRET_NAMES = [
+const CORE_SECRET_NAMES = [
   "NOTEBOOK_CLOUD_APP_SESSION_KEYS",
   "PAGES_KILO_EXCHANGE_SECRET",
-  "PAGES_SLACK_BOT_TOKEN",
-  "PAGES_SLACK_SIGNING_SECRET",
 ] as const;
+const SLACK_SECRET_NAMES = ["PAGES_SLACK_BOT_TOKEN", "PAGES_SLACK_SIGNING_SECRET"] as const;
+
+const PAGES_SECRET_NAMES = [...CORE_SECRET_NAMES, ...SLACK_SECRET_NAMES] as const;
 
 type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
 
@@ -113,17 +114,16 @@ function parseResult(result: unknown): Attempt {
   const missing: unknown = Reflect.get(result, "missing");
   const lackingNames = Array.isArray(missing) ? missing : [];
   const values = new Map<PagesSecretName, string>();
-  const lacking: PagesSecretName[] = [];
   for (const name of PAGES_SECRET_NAMES) {
     const entry: unknown = Object.hasOwn(secrets, name) ? Reflect.get(secrets, name) : undefined;
     const value: unknown =
       typeof entry === "object" && entry !== null && !Array.isArray(entry)
         ? Reflect.get(entry, "value")
         : undefined;
-    if (lackingNames.includes(name) || typeof value !== "string" || value === "")
-      lacking.push(name);
-    else values.set(name, value);
+    if (!lackingNames.includes(name) && typeof value === "string" && value !== "")
+      values.set(name, value);
   }
+  const lacking = CORE_SECRET_NAMES.filter((name) => !values.has(name));
   if (lacking.length) throw new PagesSecretsError(`bundle lacks ${lacking.join(", ")}`);
   const etag: unknown = Reflect.get(result, "etag");
   return {
@@ -245,12 +245,26 @@ async function readBundle(binding: BundleBinding): Promise<Admission> {
   return { bundle: current, useUntil: current.expiresAt };
 }
 
-function applyBundle<T extends object>(env: T, { values }: Cached): T {
+function applyBundle<T extends object>(env: T, binding: BundleBinding, bundle: Cached): T {
+  const team = Reflect.get(env, "PAGES_SLACK_TEAM_ID");
+  const slackEnabled = typeof team === "string" && team.length > 0;
+  // A cached bundle accepted by a Slack-off request must not admit a Slack-on one.
+  if (slackEnabled) {
+    const missing = SLACK_SECRET_NAMES.filter((name) => !bundle.values.has(name));
+    if (missing.length) {
+      const state = loaded.get(binding);
+      if (state?.bundle === bundle) delete state.bundle; // Retry after the grant is fixed.
+      throw new PagesSecretsError(`bundle lacks ${missing.join(", ")}`);
+    }
+  }
   const secured: T = Object.assign({}, env);
   Reflect.deleteProperty(secured, "NOTEBOOK_CLOUD_APP_SESSION_SECRET");
-  for (const name of PAGES_SECRET_NAMES)
+  if (!slackEnabled) {
+    for (const name of SLACK_SECRET_NAMES) Reflect.deleteProperty(secured, name);
+  }
+  for (const name of slackEnabled ? PAGES_SECRET_NAMES : CORE_SECRET_NAMES)
     Object.defineProperty(secured, name, {
-      value: values.get(name),
+      value: bundle.values.get(name),
       configurable: true,
       enumerable: true,
       writable: true,
@@ -263,7 +277,7 @@ function applyBundle<T extends object>(env: T, { values }: Cached): T {
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   const binding = stsBinding(env);
   if (binding === null) return env;
-  return applyBundle(env, (await readBundle(binding)).bundle);
+  return applyBundle(env, binding, (await readBundle(binding)).bundle);
 }
 
 /** Start the request-owned read at admission; its queue slot consumes the result. */
@@ -279,6 +293,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
     const { bundle, useUntil } = await pending;
     return applyBundle(
       env,
+      binding,
       loaded.get(binding)?.bundle === bundle && Date.now() < useUntil
         ? bundle
         : (await readBundle(binding)).bundle,

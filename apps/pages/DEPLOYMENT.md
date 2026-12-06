@@ -993,8 +993,9 @@ without them:
   deployment that binds `STS`, the bundle supplies it.
 
 Two optional variables move Pages' server-to-server calls from that shared
-secret to short-lived STS service tokens. Both need the `STS` binding; without
-it the Worker keeps the secret path, unchanged.
+secret to short-lived STS service tokens. An enabled flag requires the `STS` binding; if minting is
+unavailable the call fails rather than falling back to the shared secret.
+Leave a flag unset or false to keep that call on the shared secret.
 
 - `PAGES_KILO_SCOPED_EXCHANGE=true`: the browser code exchange sends a token
   for `web:pages-auth.exchange`, plus the callback `origin` and the
@@ -1738,7 +1739,7 @@ A consumer whose archive check refuses unknown top-level entries must accept
 
 ### Runtime secrets from STS
 
-A deployment can have the Worker read its two Pages runtime secrets from the
+A deployment can have the Worker read its Pages runtime secrets from the
 `STS` SecretsBroker instead of holding copies:
 
 ```json
@@ -1756,20 +1757,17 @@ A deployment can have the Worker read its two Pages runtime secrets from the
 
 `services` is a deployment's own field, like the D1 and R2 bindings, so it is
 not in the package. Binding it is the whole switch: a Worker with `env.STS`
-reads `PAGES_KILO_EXCHANGE_SECRET`, `PAGES_SLACK_BOT_TOKEN`,
-`PAGES_SLACK_SIGNING_SECRET` and `NOTEBOOK_CLOUD_APP_SESSION_KEYS` from the
-bundle on every request, and the bundle is authoritative. Every name must
-arrive as a non-empty string; one that is absent or listed in the bundle's
-`missing` fails the request with `500 server_misconfigured` and a
-`config.secrets_unavailable` log naming only the missing names. There is no
-fallback to the deployment's own copies, so a stale Worker var cannot mask a
-broken grant. A deployment without the binding (celld, local development)
-keeps reading its own values, unchanged.
+always requires `PAGES_KILO_EXCHANGE_SECRET` and `NOTEBOOK_CLOUD_APP_SESSION_KEYS`
+from the bundle. Slack previews are optional. Leave `PAGES_SLACK_TEAM_ID` unset
+or empty to keep previews off (404); no Slack credentials are required or
+passed to handlers. Before setting the team ID, provision `PAGES_SLACK_BOT_TOKEN`
+and `PAGES_SLACK_SIGNING_SECRET` in the deployment's STS grant. Both then
+become mandatory, even for requests unrelated to Slack.
 
-Slack previews stay off unless `PAGES_SLACK_TEAM_ID` is set: without it the
-endpoint answers 404 before it reads either Slack secret. A deployment that
-turns previews on binds `STS`, so its signing secret and bot token come from
-the same bundle as the keyring and exchange secret.
+Each required name must be a non-empty string. If it is absent or listed as
+`missing`, the request fails with `500 server_misconfigured`. Logs name the
+missing keys, never their values. STS is authoritative: local copies cannot
+mask a broken grant. Deployments without STS continue to use their own values.
 
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;
@@ -1778,8 +1776,8 @@ When STS answers `unavailable` or the RPC fails or times out (five seconds),
 the Worker serves its last good bundle for up to 24 hours, then fails closed.
 `denied` fails immediately and never serves the last good copy, and a bundle
 the Worker cannot parse or a malformed keyring fails closed without entering
-the cache. Keep the Worker's own copies of the four names while a rollback to a
-pre-STS version is possible; delete them once rollback is no longer needed.
+the cache. Keep existing Worker copies while rollback to a pre-STS version is possible;
+delete them once rollback is no longer needed.
 
 Because traces would carry secret-holding requests, the package's structural
 config enables Worker observability with `traces: { "enabled": false }`, and a
@@ -1805,8 +1803,8 @@ decides:
 - **Secrets.** The session keyring or single session secret and the identity
   provider's client secret go in with `wrangler secret put`
   ([On Cloudflare](#on-cloudflare)), never as plain variables. A deployment
-  that binds `STS` gets the session keyring, the Kilo exchange secret and both
-  Slack keys from the bundle instead ([Runtime secrets from
+  that binds `STS` gets the session keyring and Kilo exchange secret from the bundle, plus both
+  Slack keys when previews are enabled ([Runtime secrets from
   STS](#runtime-secrets-from-sts)).
 - **Address.** A deployment has one address. Where the Worker authenticates a
   request, it refuses an `Origin` other than `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`
