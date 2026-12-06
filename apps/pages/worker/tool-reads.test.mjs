@@ -618,6 +618,39 @@ test("a views read over its budget names views and suggests view_id", async (t) 
   assert.match(body.error, /^Views exceed max_bytes \(4096\)\. Raise it, up to 262144, or/);
   assert.match(body.error, /read one view with view_id/);
   assert.doesNotMatch(body.error, /^Sources exceed/);
+
+  const assetId = "b".repeat(64);
+  const by = authorOf({ principal: "user:one", displayName: "One", driver: "Test" });
+  const sourcesDoc = A.change(
+    A.clone(sourcesGenesis("5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f53")),
+    (d) =>
+      setSources(
+        d,
+        [{ op: "set_source", source_id: "s1", name: "data", asset_id: assetId, source_revision: null }],
+        { mediaTypes: new Map([[assetId, "application/vnd.apache.parquet"]]), by },
+      ),
+  );
+  t.after(() => A.free(sourcesDoc));
+
+  const both = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, sources: true, views: true, max_bytes: 4096 },
+    { revisions, sourcesDoc, views },
+  );
+  assert.equal(both.status, 413);
+  assert.match(both.body.error, /^Sources and views exceed max_bytes \(4096\)\./);
+  assert.match(both.body.error, /source_id or one view with view_id/);
+
+  const mixed = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, source_id: "s1", views: true, max_bytes: 4096 },
+    { revisions, sourcesDoc, views },
+  );
+  assert.equal(mixed.status, 413);
+  assert.match(mixed.body.error, /^Sources and views exceed max_bytes \(4096\)\./);
+  assert.match(mixed.body.error, /read one view with view_id/);
 });
 
 test("a CSV source reads back with its media type and no column summary", async (t) => {

@@ -449,7 +449,7 @@ export function findUniqueVisibleRange(
   if (matches.length === 0)
     throw refused(
       "match_zero",
-      `${op} found 0 matches. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs) within a single paragraph or cell; read the node again if the text changed.`,
+      `${op} found 0 matches. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs) within a single node; read the node again if the text changed.`,
       "match_text",
     );
   if (matches.length > 1)

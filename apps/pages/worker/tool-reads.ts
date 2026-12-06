@@ -598,17 +598,22 @@ export async function readTool(
     const viewsOnly = readsViews && !readsSources;
     const noun = viewsOnly ? "Views" : readsViews ? "Sources and views" : "Sources";
     const advice =
-      sources === true
+      sources === true && listViews === true
         ? budgetAdvice(
             settings.maxBytes,
-            "read one source with source_id rather than listing them with sources:true.",
+            "read one source with source_id or one view with view_id rather than listing both.",
           )
-        : viewsOnly && listViews === true
+        : sources === true
           ? budgetAdvice(
               settings.maxBytes,
-              "read one view with view_id rather than listing them with views:true.",
+              "read one source with source_id rather than listing them with sources:true.",
             )
-          : "Retry with a larger max_bytes.";
+          : listViews === true
+            ? budgetAdvice(
+                settings.maxBytes,
+                "read one view with view_id rather than listing them with views:true.",
+              )
+            : "Retry with a larger max_bytes.";
     body = {
       page_id: doc.page_id,
       error: `${noun} exceed max_bytes (${settings.maxBytes}). ${advice}`,
