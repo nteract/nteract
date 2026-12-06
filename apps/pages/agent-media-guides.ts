@@ -199,6 +199,26 @@ Import names match exactly: subpaths such as \`d3/array\` and relative paths fai
 
 ${list(core)}
 
+## Map boundaries
+
+Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. If the source already contains GeoJSON, pass it directly to Plot.geo or D3.
+
+\`\`\`js
+import { feature, mesh } from "topojson-client";
+import * as Plot from "@observablehq/plot";
+
+export async function render({ model, el }) {
+  const topology = await model.get("boundaries").json();
+  const districts = topology.objects.districts;
+  const areas = feature(topology, districts);
+  const borders = mesh(topology, districts, (a, b) => a !== b);
+  el.append(Plot.plot({
+    projection: { type: "mercator", domain: areas },
+    marks: [Plot.geo(areas, { fill: "lightblue" }), Plot.geo(borders, { stroke: "currentColor" })],
+  }));
+}
+\`\`\`
+
 ## UI components
 
 See ${link(origin, "/llms/components.txt", "View components and icons")} for named exports and React examples.
@@ -238,6 +258,8 @@ const visible = rows.filter(row => row.score >= minimum && (!openOnly || row.ope
 ## A searchable multi-select picker
 
 Use PopoverTrigger with asChild around a Button that reports the selection count. Inside PopoverContent, keep an Input for search, a scrollable checkbox list, and ordinary buttons for bulk selection. Give every checkbox a visible label. Use DropdownMenu inside the popover for discrete filter commands. DropdownMenuSubTrigger and DropdownMenuSubContent open a nested list of choices. Keep query, filter and selected IDs in the view so changing the query preserves the selection.
+
+For keyboard search, compose CommandInput, CommandList, CommandEmpty and CommandItem inside a Command. Give each item a stable value and use onSelect to update the selected ID. Use Select for a fixed single-choice layer, Dialog with DialogTitle for details, and TooltipProvider around labeled toolbar buttons with TooltipTrigger asChild.
 
 Floating panels stay within the iframe. Give the chart or its container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
 

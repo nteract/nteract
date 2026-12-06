@@ -385,9 +385,10 @@ function stubModule(specifier) {
   } else {
     lines.push("const p = baseProxy;");
   }
-  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
+  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "topojson-client" && specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
   const namedByLib = {
     ...${JSON.stringify(viewComponents)},
+    "topojson-client": "bbox feature mesh meshArcs merge mergeArcs neighbors quantize transform untransform".split(" "),
     "lucide-react": ${JSON.stringify(lucideExports)}.split(" "),
     react: ["createElement", "Fragment", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
     "react-dom": ["createPortal", "flushSync"],

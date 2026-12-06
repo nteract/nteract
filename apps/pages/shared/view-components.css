@@ -7,7 +7,9 @@
     button[data-slot="button"],
     button[role="checkbox"],
     button[role="switch"],
-    button[role="tab"]
+    button[role="tab"],
+    button[role="combobox"],
+    button[data-slot="dialog-close"]
   ) {
     justify-content: normal;
     gap: 0;
@@ -21,7 +23,9 @@
     button[data-slot="button"]:hover,
     button[role="checkbox"]:hover,
     button[role="switch"]:hover,
-    button[role="tab"]:hover
+    button[role="tab"]:hover,
+    button[role="combobox"]:hover,
+    button[data-slot="dialog-close"]:hover
   ) {
     filter: none;
   }
