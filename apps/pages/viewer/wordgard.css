@@ -496,9 +496,7 @@
   }
 }
 /* A Vega-Lite chart (viewer/vega-chart.ts): a figure in the text column.
-   The title in the Page's type sits above the drawing, with no card around
-   it; both start at the column's left edge, and the drawing fills the
-   column's width (vega-frame.ts). The axes, legend and tooltip inside are
+   The drawing fills the column's width (vega-frame.ts). The axes, legend and tooltip inside are
    Vega-Lite's own. */
 .pages-chart {
   display: flex;
@@ -512,6 +510,14 @@
   align-items: center;
   gap: 8px;
   min-height: 24px;
+}
+/* Inline views share their heading with the surrounding document. The same
+   DOM becomes the expanded dialog, where the view title is visible. */
+.wordgard-view-embed
+  :is(.pages-chart, .pages-anywidget-view):not(:popover-open)
+  > .pages-chart-header
+  > .pages-chart-title {
+  display: none;
 }
 .pages-chart-header[hidden] {
   display: none;

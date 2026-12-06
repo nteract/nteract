@@ -262,6 +262,12 @@ export function mount(
   const header = root.appendChild(doc.createElement("div"));
   header.className = "pages-chart-header";
   const title = header.appendChild(doc.createElement("h3"));
+  title.className = "pages-chart-title";
+  function label(text?: string | null) {
+    const name = text || "Interactive view";
+    title.textContent = name;
+    root.setAttribute("aria-label", name);
+  }
   const actions = header.appendChild(doc.createElement("div"));
   actions.className = "wordgard-diagram-actions";
   actions.setAttribute("role", "group");
@@ -311,7 +317,7 @@ export function mount(
           new Observable(() => {
             maximize.hidden = true;
             output.replaceChildren();
-            title.textContent = first.view?.title ?? "Interactive view";
+            label(first.view?.title);
             button.hidden = true;
             button.disabled = false;
             root.dataset.outputState = first.error ? "unavailable" : "loading";
@@ -337,7 +343,7 @@ export function mount(
                 distinctUntilChanged(),
               )
               .subscribe((text) => {
-                title.textContent = text ?? "Interactive view";
+                label(text);
                 if (outputHandle) outputHandle.frame.title = text || "Interactive output";
               });
             // A mount starts on first render, on Retry, and when the frame

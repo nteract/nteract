@@ -444,7 +444,7 @@ window.fixture={editor(){
   const csvHandle=mount(el,{view$:csvView$,sources,sourcesAnswer$:null});
   window.fixture.endCsvView=()=>{csvHandle.destroy();el.remove()};
 },libraryView(pin, sourceId="libview"){
-  const el=document.createElement('div');el.id='library-view';document.body.append(el);
+  const el=document.createElement('div');el.id='library-view';el.className='wordgard-view-embed';document.body.append(el);
   const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId}},catalog_revision:pin,revision:'1'}});
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
@@ -625,7 +625,12 @@ try {
     );
     const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
     await expect(chart.locator(".barlayer .point")).toHaveCount(3);
+    const caption = libraryView.locator(".pages-chart-title");
+    await expect(libraryView).toHaveAccessibleName("Library view");
+    await expect(caption).toBeHidden();
     await libraryView.getByRole("button", { name: "Maximize view" }).click();
+    await expect(caption).toBeVisible();
+    await expect(caption).toHaveText("Library view");
     // Plotly receives pointer events on its drag layer above the bars.
     await chart.locator(".barlayer .point path").first().hover({ force: true });
     await expect(chart.locator(".hoverlayer .hovertext").first()).toBeVisible();
@@ -634,6 +639,7 @@ try {
       .poll(() => libraryView.locator("iframe").evaluate((el) => el.getBoundingClientRect().width))
       .toBeLessThanOrEqual(390);
     await libraryView.getByRole("button", { name: "Close expanded view" }).click();
+    await expect(caption).toBeHidden();
     await expect
       .poll(async () => {
         const width = await chart
