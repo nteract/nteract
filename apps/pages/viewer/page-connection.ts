@@ -1,0 +1,71 @@
+// What a Page connection answer and its sync socket must satisfy, shared by
+// the Page session (session.ts) and the Page reader (page-reader.ts).
+import { parseGrantGeneration } from "../shared/grant-generation.ts";
+import { BUILD_FORMATS } from "../model/document-types.ts";
+
+export type LocalAccessRecord = import("./local-catalog.ts").LocalAccessRecord;
+
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+/** The `access` of a `/api/connect` answer, or a throw when it is malformed. */
+export function connectionAccess(access: unknown): LocalAccessRecord & { revision: number } {
+  if (!plainObject(access)) throw Error("Invalid Page connection");
+  if (
+    [
+      access.canRead,
+      access.canWrite,
+      access.canComment,
+      access.canManageAccess,
+      access.trashed,
+    ].some((flag) => flag !== undefined && typeof flag !== "boolean")
+  )
+    throw Error("Invalid Page capabilities");
+  if (
+    typeof access.role !== "string" ||
+    !["owner", "editor", "commenter", "viewer", "none"].includes(access.role) ||
+    !parseGrantGeneration(access.generation) ||
+    typeof access.revision !== "number" ||
+    !Number.isSafeInteger(access.revision) ||
+    access.revision < 0
+  )
+    throw Error("Invalid Page access response");
+  return access as LocalAccessRecord & { revision: number };
+}
+
+/** Resolves when `socket` opens; rejects if it closes or errors first. */
+export function socketOpened(socket: WebSocket) {
+  return new Promise<void>((resolve, reject) => {
+    if (socket.readyState === 1) return resolve();
+    const fail = () =>
+      reject(
+        Object.assign(Error("The sync connection closed."), {
+          code: "NETWORK_ERROR",
+        }),
+      );
+    socket.addEventListener("open", () => resolve(), { once: true });
+    socket.addEventListener("close", fail, { once: true });
+    socket.addEventListener("error", fail, { once: true });
+  });
+}
+
+/** `features` is this build's schema features. The host refuses edits from a
+ * tab whose build lacks an id the Page is stamped with; no parameter means the
+ * baseline, as for builds from before the stamp. `formats` is the document
+ * formats this build reads: the host refuses a socket whose client does not
+ * read the formats it writes. */
+export function pageSyncAddress(
+  pageId: string,
+  href: string,
+  activityEpoch?: string | null,
+  features: readonly string[] = [],
+) {
+  const address = new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
+  address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
+  // Plain Automerge sync (sync/wire.ts), the only sync the host speaks.
+  address.searchParams.set("sync", "automerge");
+  address.searchParams.set("formats", BUILD_FORMATS);
+  if (activityEpoch) address.searchParams.set("activity_epoch", activityEpoch);
+  if (features.length) address.searchParams.set("schema_features", [...features].sort().join(","));
+  return address;
+}

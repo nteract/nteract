@@ -13,13 +13,21 @@
 // session's view replicas and source store, the ones the live editor uses,
 // so a chart the editor already holds costs the shell no new lookup.
 //
+// Drawing is two steps. `mountFirstScreen` renders one theme into the frame,
+// waits for its widgets up to READY_MS and reports each first-screen widget
+// (`FirstScreenWidget`). `rasterizeFirstScreen` turns a mounted shell into an
+// image. `renderCardImages` composes them for both themes; a caller that
+// must not store an unfinished picture passes `accept` to stop before the
+// raster (card-backfill.ts). The report covers what card mode draws: an
+// executable view (module or anywidget) is never run, only captioned.
+//
 // The rasterizer (modern-screenshot) loads with this module, which loads on
 // the first capture, so neither grows the app's first download. Images are
 // drawn at card size before they are inlined, and a cross-origin image is
 // never drawn onto a canvas: it becomes a transparent pixel.
 import * as A from "@automerge/automerge/slim";
 import { Wordgard } from "wordgard/editor";
-import { filter, firstValueFrom, interval, race, take, timer } from "rxjs";
+import { filter, firstValueFrom, from, fromEvent, interval, race, take, timer } from "rxjs";
 import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
@@ -30,12 +38,40 @@ import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.t
 export type ScreenBudget = { nodes: number; text: number };
 export type ShellBlock = { id: string; spans: A.Span[] };
 export type CardTheme = "light" | "dark";
+/** One widget on the first screen after mounting. `state` reuses the view
+ * states (`data-view-state`, `viewSettled`): `waiting` means it had not
+ * settled at the deadline. `renderer` is `caption` for an executable view
+ * that card mode labels without running. */
+export type FirstScreenWidget = {
+  kind: "view" | "dataframe" | "diagram" | "image";
+  id: string;
+  state: "drawn" | "failed" | "blocked" | "waiting";
+  message: string;
+  renderer: "chart" | "snapshot" | "caption" | "sift" | "mermaid" | "image";
+};
+export type CardImage = { theme: CardTheme; blob: Blob; report: FirstScreenWidget[] };
+/** `accept` declined a theme's mounted first screen: nothing was rasterized. */
+export class CardDrawDeclined extends Error {
+  declare reason: string;
+  declare report: FirstScreenWidget[];
+  constructor(reason: string, report: FirstScreenWidget[]) {
+    super(`The card wasn't drawn: ${reason}`);
+    this.name = "CardDrawDeclined";
+    this.reason = reason;
+    this.report = report;
+  }
+}
 
 /** Top-level nodes and text the shell renders: well past one screen. */
 const MAX_NODES = 24;
 const MAX_TEXT = 4_000;
 /** How long the shell waits for its diagrams, tables and images. */
 const READY_MS = 10_000;
+/** How long, after that, image decodes and the last layout may take. */
+const SETTLE_MS = 2_000;
+/** A dataframe has drawn when a cell holds data: Sift's header row and its
+ * windowed placeholder rows and skeleton cells don't count. */
+const DATA_CELL = ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.sift-cell-skeleton)";
 const TRANSPARENT =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -238,6 +274,8 @@ export function viewSettled(embed: Element): boolean {
   if (embed.querySelector("[data-widget-caption]")) return true;
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const state = view?.dataset.viewState;
+  // An executable view drawn as its frame's snapshot image.
+  if (state === "drawn" && view?.dataset.viewRenderer === "snapshot") return true;
   if (state === "blocked" || state === "failed") return true;
   if (state === "drawn" && view) {
     const chart = view.querySelector(
@@ -270,7 +308,7 @@ function widgetsDrawn(shell: Element): boolean {
     const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
     const failed =
       status && !status.hidden && /unavailable|can't show/i.test(status.textContent ?? "");
-    if (!failed && !canvas?.querySelector(".sift-row, [role=row]")) return false;
+    if (!failed && !canvas?.querySelector(DATA_CELL)) return false;
   }
   return true;
 }
@@ -287,11 +325,24 @@ async function widgetsReady(shell: Element, signal: AbortSignal) {
     ).pipe(take(1)),
   );
   signal.throwIfAborted();
-  await Promise.all(
-    [...shell.querySelectorAll("img")].filter(onScreen).map((img) => img.decode().catch(() => {})),
+  // Image decodes, then two frames so the last layout (a table's rows, a
+  // diagram's fit) lands. Bounded: a stalled image is captured as it is.
+  await firstValueFrom(
+    race(
+      from(
+        Promise.all(
+          [...shell.querySelectorAll("img")]
+            .filter(onScreen)
+            .map((img) => img.decode().catch(() => {})),
+        ).then(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        ),
+      ),
+      fromEvent(signal, "abort"),
+      timer(SETTLE_MS),
+    ).pipe(take(1)),
   );
-  // Two frames, so the last layout (a table's rows, a diagram's fit) lands.
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   signal.throwIfAborted();
 }
 
@@ -346,6 +397,170 @@ function whenIdle(ms: number = 2_000): Promise<void> {
  * and `sources` are the session's (session.ts `views`, `pageSources`);
  * without them a view node draws as its inert figure.
  */
+/** The view embed's own widget: state and message from what it shows. */
+function viewWidget(embed: HTMLElement): FirstScreenWidget {
+  const id = embed.dataset.viewId ?? "";
+  const caption = embed.querySelector("[data-widget-caption]");
+  if (caption)
+    return {
+      kind: "view",
+      id,
+      state: "drawn",
+      message: caption.textContent ?? "",
+      renderer: "caption",
+    };
+  const view = embed.querySelector(".pages-view") as HTMLElement | null;
+  const state = view?.dataset.viewState;
+  const status = embed.querySelector(":scope > .wordgard-view-status");
+  const message = (
+    view?.querySelector("[role=status], p")?.textContent ??
+    status?.textContent ??
+    ""
+  )
+    .trim()
+    .slice(0, 200);
+  const renderer = view?.dataset.viewRenderer === "snapshot" ? "snapshot" : "chart";
+  if (state === "blocked" || state === "failed")
+    return { kind: "view", id, state, message, renderer };
+  if (status?.textContent === VIEW_EMBED_UNAVAILABLE)
+    return { kind: "view", id, state: "failed", message, renderer: "chart" };
+  return {
+    kind: "view",
+    id,
+    state: viewSettled(embed) ? "drawn" : "waiting",
+    message: "",
+    renderer,
+  };
+}
+
+/**
+ * Each widget on a mounted shell's first screen, in document order by kind.
+ */
+export function firstScreenReport(shell: Element): FirstScreenWidget[] {
+  const widgets: FirstScreenWidget[] = [];
+  for (const embed of shell.querySelectorAll(".wordgard-view-embed"))
+    if (onScreen(embed)) widgets.push(viewWidget(embed as HTMLElement));
+  shell.querySelectorAll(".wordgard-diagram").forEach((diagram, index) => {
+    if (!onScreen(diagram)) return;
+    const status = diagram.querySelector(":scope > p[role=status]")?.textContent ?? "";
+    const drawn = !!diagram.querySelector(".wordgard-diagram-canvas > svg");
+    widgets.push({
+      kind: "diagram",
+      id: String(index),
+      state: drawn ? "drawn" : /unavailable/i.test(status) ? "failed" : "waiting",
+      message: drawn ? "" : status.trim().slice(0, 200),
+      renderer: "mermaid",
+    });
+  });
+  shell.querySelectorAll(".wordgard-dataframe-table").forEach((table, index) => {
+    if (!onScreen(table)) return;
+    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
+    const text = status && !status.hidden ? (status.textContent ?? "") : "";
+    const drawn = !!table.querySelector(".wordgard-dataframe-canvas")?.querySelector(DATA_CELL);
+    widgets.push({
+      kind: "dataframe",
+      id: String(index),
+      state: drawn ? "drawn" : /unavailable|can't show/i.test(text) ? "failed" : "waiting",
+      message: drawn ? "" : text.trim().slice(0, 200),
+      renderer: "sift",
+    });
+  });
+  shell.querySelectorAll("img").forEach((image, index) => {
+    if (!onScreen(image)) return;
+    const loaded = image.complete && image.naturalWidth > 0;
+    widgets.push({
+      kind: "image",
+      id: image.getAttribute("alt") || String(index),
+      state: loaded ? "drawn" : image.complete ? "failed" : "waiting",
+      message: "",
+      renderer: "image",
+    });
+  });
+  return widgets;
+}
+
+/** The offscreen frame a caller mounts into; close it with closeCardFrame. */
+export async function openCardFrame(signal: AbortSignal): Promise<HTMLIFrameElement> {
+  await whenIdle();
+  signal.throwIfAborted();
+  return createFrame(globalThis.document, signal);
+}
+
+export function closeCardFrame(frame: HTMLIFrameElement) {
+  unmountShell(frame);
+  frame.remove();
+}
+
+/**
+ * Render `doc`'s first screen in `frame` under `theme` and wait (bounded)
+ * for its widgets. Returns the shell and its report.
+ */
+export async function mountFirstScreen(
+  frame: HTMLIFrameElement,
+  {
+    doc,
+    pageId,
+    theme,
+    signal,
+    views = null,
+    sources = null,
+  }: {
+    doc: A.Doc<import("../types/pages.d.ts").PageDoc>;
+    pageId: string;
+    theme: CardTheme;
+    signal: AbortSignal;
+    views?: Parameters<typeof readOnlyPageConfig>[0]["views"];
+    sources?: Parameters<typeof readOnlyPageConfig>[0]["sources"];
+  },
+): Promise<{ shell: HTMLElement; report: FirstScreenWidget[] }> {
+  const blocks = shellBlocks(doc);
+  if (!blocks.length) throw Error("The Page has no first screen to draw");
+  const shell = mountShell(frame, { blocks, pageId, theme, views, sources });
+  await widgetsReady(shell, signal);
+  return { shell, report: firstScreenReport(shell) };
+}
+
+/** A mounted shell drawn into one card-sized image. */
+export async function rasterizeFirstScreen(
+  frame: HTMLIFrameElement,
+  shell: HTMLElement,
+  signal: AbortSignal,
+  theme: CardTheme,
+): Promise<Blob> {
+  const { domToCanvas } = await import("modern-screenshot");
+  await whenIdle();
+  signal.throwIfAborted();
+  const start = performance.now();
+  const backgroundColor = frame.contentWindow?.getComputedStyle(shell).backgroundColor;
+  const canvas = await domToCanvas(shell, {
+    width: CARD_WIDTH,
+    height: CARD_HEIGHT,
+    scale: CARD_SCALE,
+    backgroundColor,
+    font: false,
+    timeout: 5_000,
+    fetchFn: cardImageFetch(shell, globalThis.location.origin),
+    filter: (node) => {
+      if (node.nodeType !== 1) return true;
+      const element = node as Element;
+      return element.getBoundingClientRect().top < CARD_HEIGHT;
+    },
+  });
+  const blob = await encodeCard(canvas);
+  performance.measure?.("pages-card-capture", {
+    start,
+    end: performance.now(),
+    detail: { theme, type: blob.type, bytes: blob.size },
+  });
+  signal.throwIfAborted();
+  return blob;
+}
+
+/**
+ * Both themes' images of `doc`'s first screen. `accept(report, theme)` runs
+ * after each theme mounts; returning a string declines the draw with that
+ * reason (CardDrawDeclined) before anything is rasterized.
+ */
 export async function renderCardImages({
   doc,
   pageId,
@@ -353,6 +568,7 @@ export async function renderCardImages({
   views = null,
   sources = null,
   themes = ["light", "dark"],
+  accept = () => true,
 }: {
   doc: A.Doc<import("../types/pages.d.ts").PageDoc>;
   pageId: string;
@@ -360,49 +576,28 @@ export async function renderCardImages({
   views?: Parameters<typeof readOnlyPageConfig>[0]["views"];
   sources?: Parameters<typeof readOnlyPageConfig>[0]["sources"];
   themes?: readonly CardTheme[];
-}): Promise<{ theme: CardTheme; blob: Blob }[]> {
-  const blocks = shellBlocks(doc);
-  if (!blocks.length) throw Error("The Page has no first screen to draw");
-  const { domToCanvas } = await import("modern-screenshot");
-  const document = globalThis.document;
-  await whenIdle();
-  signal.throwIfAborted();
-  const frame = await createFrame(document, signal);
+  accept?: (report: FirstScreenWidget[], theme: CardTheme) => true | string;
+}): Promise<CardImage[]> {
+  if (!shellBlocks(doc).length) throw Error("The Page has no first screen to draw");
+  await import("modern-screenshot");
+  const frame = await openCardFrame(signal);
   try {
-    const images: { theme: CardTheme; blob: Blob }[] = [];
+    const images: CardImage[] = [];
     for (const theme of themes) {
-      const shell = mountShell(frame, { blocks, pageId, theme, views, sources });
-      await widgetsReady(shell, signal);
-      await whenIdle();
-      signal.throwIfAborted();
-      const start = performance.now();
-      const backgroundColor = frame.contentWindow?.getComputedStyle(shell).backgroundColor;
-      const canvas = await domToCanvas(shell, {
-        width: CARD_WIDTH,
-        height: CARD_HEIGHT,
-        scale: CARD_SCALE,
-        backgroundColor,
-        font: false,
-        timeout: 5_000,
-        fetchFn: cardImageFetch(shell, globalThis.location.origin),
-        filter: (node) => {
-          if (node.nodeType !== 1) return true;
-          const element = node as Element;
-          return element.getBoundingClientRect().top < CARD_HEIGHT;
-        },
+      const { shell, report } = await mountFirstScreen(frame, {
+        doc,
+        pageId,
+        theme,
+        signal,
+        views,
+        sources,
       });
-      const blob = await encodeCard(canvas);
-      performance.measure?.("pages-card-capture", {
-        start,
-        end: performance.now(),
-        detail: { theme, type: blob.type, bytes: blob.size },
-      });
-      signal.throwIfAborted();
-      images.push({ theme, blob });
+      const verdict = accept(report, theme);
+      if (verdict !== true) throw new CardDrawDeclined(verdict, report);
+      images.push({ theme, blob: await rasterizeFirstScreen(frame, shell, signal, theme), report });
     }
     return images;
   } finally {
-    unmountShell(frame);
-    frame.remove();
+    closeCardFrame(frame);
   }
 }

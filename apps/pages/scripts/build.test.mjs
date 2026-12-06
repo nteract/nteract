@@ -31,6 +31,7 @@ import {
   digestHash,
   hashedAssetPath,
   headersFile,
+  HEADER_RULE_LIMIT,
   shellAssetDefine,
   stylesCovered,
   viewerAsset,
@@ -619,17 +620,35 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.ts",
   );
   assert.ok(editor, "page-editor.ts is its own chunk");
-  assert.ok(inputsOf([editor]).includes("wasm-ready:pages-wasm-ready"));
+  // The editor loads the WASM runtimes statically: in its own chunk, or in
+  // one it shares with the Page reader (page-reader.ts).
+  const editorLoads = (file, seen = new Set()) => {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    for (const item of outputs[file].imports)
+      if (item.kind === "import-statement") editorLoads(item.path, seen);
+    return seen;
+  };
+  assert.ok(inputsOf([...editorLoads(editor)]).includes("wasm-ready:pages-wasm-ready"));
   const editorStyles = chunks.find(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/wordgard.css",
   );
   assert.ok(editorStyles, "the live editor styles load separately from the Home warm-up");
-  // The card image shrink pass loads on the library's first large image.
-  const [shrink] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-shrink.ts",
+  // The library's idle card passes load as one chunk, on the first large
+  // image (card-shrink.ts) or rich card without a picture (card-backfill.ts).
+  // The shell holds only their offer tests and the backfill record.
+  const [cardPasses] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-passes.ts",
   );
-  assert.ok(shrink, "card-shrink.ts is its own chunk");
-  assert.equal(shell.includes("viewer/card-shrink.ts"), false);
+  assert.ok(cardPasses, "card-passes.ts is its own chunk");
+  for (const passOnly of ["viewer/card-shrink.ts", "viewer/card-backfill.ts"]) {
+    assert.equal(shell.includes(passOnly), false, passOnly);
+    assert.ok(inputsOf([cardPasses]).includes(passOnly), passOnly);
+  }
+  assert.ok(shell.includes("viewer/card-backfill-offers.ts"));
+  // The backfill's Page reader shares the editor's runtime and loads with it.
+  assert.equal(shell.includes("viewer/page-reader.ts"), false);
+  assert.ok(inputsOf([...editorLoads(editor)]).includes("viewer/page-reader.ts"));
   // Body search loads on the library's first listed query.
   const [bodySearch] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.ts",
@@ -764,7 +783,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     [
       editor,
       editorStyles,
-      shrink,
+      cardPasses,
       bodySearch,
       inbox,
       nextWaiting,
@@ -1063,6 +1082,14 @@ test("_headers caches exactly the hashed files as immutable", () => {
     "public/chunks/x.js",
   ])
     assert.throws(() => headersFile([], [file]), /Not a hashed viewer file/, file);
+  const letter = (n) => String.fromCharCode(65 + n);
+  const chunk = (n) => `public/chunks/AAAAAA${letter(Math.floor(n / 26))}${letter(n % 26)}.js`;
+  const full = Array.from({ length: HEADER_RULE_LIMIT - 1 }, (_, n) => chunk(n));
+  assert.equal(headersFile([], full).match(/^\//gm).length, HEADER_RULE_LIMIT);
+  assert.throws(
+    () => headersFile([], [...full, chunk(HEADER_RULE_LIMIT)]),
+    /_headers needs 101 rules/,
+  );
 });
 
 test("the Worker's own pages load the hashed theme and stylesheet", async () => {

@@ -102,6 +102,7 @@ import { Clock } from "./clock.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
+import { CardBackfillOffers } from "./card-backfill-offers.ts";
 import { ChoiceMenu } from "./ChoiceMenu.tsx";
 import { ProjectFilterBar } from "./ProjectFilterBar.tsx";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.ts";
@@ -189,6 +190,7 @@ export type LibraryRowsProps = {
   onWarm?: () => void;
   cards: PageCards;
   shrink: CardShrinkOffers;
+  backfill: CardBackfillOffers;
 };
 
 /**
@@ -460,6 +462,9 @@ export function Library({
   // Card images of the account's own Pages that are larger than a capture,
   // for this visit's shrink pass (card-shrink-offers.ts).
   const shrink = useConnected(() => new CardShrinkOffers());
+  // Rich JSON cards of the account's own Pages with no picture, for this
+  // visit's backfill pass (card-backfill-offers.ts).
+  const backfill = useConnected(() => new CardBackfillOffers({ principal }));
   const chooseDisplay = useCallback((mode: DisplayMode) => {
     const shown = writeDisplayMode(browser(), mode);
     if (shown) setDisplay(shown);
@@ -942,6 +947,7 @@ export function Library({
               onWarm={onWarm}
               cards={cards}
               shrink={shrink}
+              backfill={backfill}
             />
           </section>
         )}
@@ -1319,6 +1325,7 @@ function PageGrid({
   onWarm,
   cards,
   shrink,
+  backfill,
 }: LibraryRowsProps) {
   // The order batches top up in (page-cards.ts): the cards as shown, which
   // leaves out a folded group's.
@@ -1358,6 +1365,7 @@ function PageGrid({
                 row={row}
                 cards={cards}
                 shrink={shrink}
+                backfill={backfill}
                 onOpen={onOpen}
                 onWarm={onWarm}
                 priority={first.has(row.id)}
@@ -1374,12 +1382,14 @@ function PageGrid({
  * One grid card. A row the server listed asks for its card once it nears
  * the viewport; a row only this browser holds has none to ask for. A listed
  * row of the account's own Page offers its loaded card images to the shrink
- * pass; the Page host still decides whether it may upload.
+ * pass, and a rich card with no picture to the backfill pass; the Page host
+ * still decides whether either may upload.
  */
 function GridCard({
   row,
   cards,
   shrink,
+  backfill,
   onOpen,
   onWarm,
   priority,
@@ -1387,6 +1397,7 @@ function GridCard({
   row: LibraryRow;
   cards: PageCards;
   shrink?: CardShrinkOffers | null;
+  backfill?: CardBackfillOffers | null;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
   onWarm?: () => void;
   priority: boolean;
@@ -1411,6 +1422,9 @@ function GridCard({
   );
   const state = useStore(cards.store, (current) => current.get(key) ?? IDLE_CARD);
   const card = drawnCard(state) as PageCardData | null;
+  useEffect(() => {
+    if (owned && backfill) backfill.offer(row.id, card);
+  }, [owned, backfill, row.id, card]);
   // A held shared slot: the card's shape, no title, link or preview.
   if (row.held)
     return (

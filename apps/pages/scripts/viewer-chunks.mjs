@@ -375,6 +375,10 @@ export function withProductName(html, name = PRODUCT_NAME) {
   return named;
 }
 
+/** Rules a _headers file may hold. Cloudflare static assets and celld both
+ * refuse a file with more, so each hashed viewer file spends one of them. */
+export const HEADER_RULE_LIMIT = 100;
+
 /** The _headers file: `security` headers on every response, and immutable
  * caching on exactly the hashed files this build ships. Exact paths only: a
  * wildcard rule would also apply to the single-page fallback a retired name
@@ -383,6 +387,10 @@ export function withProductName(html, name = PRODUCT_NAME) {
  * @param {string[]} hashed
  */
 export function headersFile(security, hashed) {
+  if (hashed.length + 1 > HEADER_RULE_LIMIT)
+    throw new Error(
+      `_headers needs ${hashed.length + 1} rules; the limit is ${HEADER_RULE_LIMIT}. Merge lazy chunks.`,
+    );
   const rules = [...hashed].sort().map((file) => {
     if (!VIEWER_CHUNK.test(file) && !viewerAsset(file))
       throw new Error(`Not a hashed viewer file: ${file}`);
