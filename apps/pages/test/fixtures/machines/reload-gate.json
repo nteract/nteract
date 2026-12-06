@@ -443,7 +443,7 @@
                 "checkpointWritten": true
               }
             ],
-            "message": "Edits on Garden notes and Plans haven't reached the server yet. They're saved in this browser and sync when you open those Pages again."
+            "message": "Your edits to Garden notes and Plans are saved in this browser. Open those Pages here again and Pages will try to sync them."
           }
         },
         "effects": []
@@ -535,7 +535,7 @@
                 "checkpointWritten": true
               }
             ],
-            "message": "Edits on Garden notes haven't reached the server yet. They're saved in this browser and sync when you open that Page again."
+            "message": "Your edits to Garden notes are saved in this browser. Open that Page here again and Pages will try to sync them."
           }
         },
         "effects": []
@@ -1936,7 +1936,7 @@
                 "checkpointWritten": true
               }
             ],
-            "message": "Edits on Garden notes haven't reached the server yet. They're saved in this browser and sync when you open that Page again."
+            "message": "Your edits to Garden notes are saved in this browser. Open that Page here again and Pages will try to sync them."
           }
         },
         "effects": []
@@ -2673,7 +2673,7 @@
           "records": [],
           "drafts": false,
           "outcome": {
-            "message": "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again."
+            "message": "Pages couldn’t confirm your latest edits were saved, so this tab stayed open. Try Reload again in a moment."
           }
         },
         "effects": [{ "type": "resumeEdits", "ids": ["a"] }]
@@ -2745,7 +2745,7 @@
               {
                 "id": "a",
                 "key": "dev:page-a",
-                "result": "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again.",
+                "result": "Pages couldn’t confirm your latest edits were saved, so this tab stayed open. Try Reload again in a moment.",
                 "savedHeads": []
               }
             ],
@@ -2851,7 +2851,7 @@
               "checkpointWritten": true
             }
           ],
-          "message": "Edits on Garden notes haven't reached the server yet. They're saved in this browser and sync when you open that Page again."
+          "message": "Your edits to Garden notes are saved in this browser. Open that Page here again and Pages will try to sync them."
         }
       },
       "event": { "type": "reload", "acceptCheckpoints": true, "discard": [] },
@@ -3364,7 +3364,7 @@
                 "checkpointWritten": true
               }
             ],
-            "message": "Edits on Plan haven't reached the server yet. They're saved in this browser and sync when you open that Page again."
+            "message": "Your edits to Plan are saved in this browser. Open that Page here again and Pages will try to sync them."
           }
         },
         "effects": [
@@ -3610,7 +3610,7 @@
           "records": [],
           "drafts": false,
           "outcome": {
-            "message": "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again."
+            "message": "Pages couldn’t confirm your latest edits were saved, so this tab stayed open. Try Reload again in a moment."
           }
         },
         "effects": [{ "type": "resumeEdits", "ids": ["a"] }]
