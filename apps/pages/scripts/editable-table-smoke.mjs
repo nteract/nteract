@@ -242,7 +242,9 @@ try {
   await saved(a);
   let current = await call(a, "read_page", { page_id: fixture.page_id });
   const tableBlock = current.blocks.find((block) => block.markdown.includes("Pages A"));
+  const tableEntry = current.outline.entries.find((entry) => entry.type === "table");
   assert.ok(tableBlock, "read_page exports the table Markdown");
+  assert.ok(tableEntry, "read_page outline includes the table");
   assert.match(tableBlock.markdown, /\*\*Pages A\*\*/);
   assert.match(tableBlock.markdown, /Reviewed B/);
   await call(a, "edit_page", {
@@ -252,7 +254,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: tableBlock.node_id,
+        node_id: tableEntry.node_id,
         match_text: "Reviewed B",
         replacement: "Agent reviewed",
       },
@@ -285,7 +287,7 @@ try {
   await saved(a);
   current = await call(a, "read_page", { page_id: fixture.page_id });
   assert.match(
-    current.blocks.find((block) => block.node_id === tableBlock.node_id).markdown,
+    current.blocks.find((block) => block.markdown.includes("Pages A")).markdown,
     /together\.<br>A second line/,
   );
   checkpoint();

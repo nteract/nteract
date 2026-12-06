@@ -243,13 +243,13 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     expected_revision: 0,
     nonce: crypto.randomUUID(),
   });
-  const { blocks, revision } = await mcp("read_page", { page_id: pageId }, "editor");
+  const { outline, revision } = await mcp("read_page", { page_id: pageId }, "editor");
   const opened = await mcp(
     "manage_page_comment",
     {
       page_id: pageId,
       action: "add",
-      node_id: blocks.find((block) => JSON.stringify(block).includes(passage)).node_id,
+      node_id: outline.entries[0].node_id,
       selected_text: passage,
       revision,
       body,

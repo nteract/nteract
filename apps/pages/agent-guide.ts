@@ -1295,12 +1295,11 @@ not replace checking the result yourself.
 
 ### Addresses
 
-Every block, top-level node and image has a node_id, shaped
+Every top-level node and image has a node_id, shaped
 "<counter>@<actor hex>". Reads and receipts give them; never build one. An id
 names one thing in the whole Page, so it needs no block id beside it, and it
-stays the same while text around it changes. A block's id is its
-blocks[].node_id and the block field on its first outline entry. A node's id
-is its outline node_id. An image's is its node_id in summary.images.
+stays the same while text around it changes. A node's id is its
+outline.entries[].node_id. An image's is its node_id in summary.images.
 
 Each field takes only the kinds named here. An insert's after_node_id takes
 a top-level node's id, which writes the new
@@ -1349,9 +1348,7 @@ For body work, pass comments:"none". To discover a long Page first, pass
 include_content:false; this returns its title, revision and outline
 without body content or comments. The outline has entries, total, offset and
 next_offset; use outline_offset to fetch another page (outline_limit is at most 100).
-Each entry has node_id, type, heading_path and markdown_bytes; a block's first
-entry adds block, the block's id. Entries after it belong to that block until
-the next one with block. A heading adds heading, level and anchor for a heading, and typed fields
+Each entry has node_id, type, heading_path and markdown_bytes. A heading adds heading, level and anchor for a heading, and typed fields
 where they apply. anchor is the heading's link fragment: write [text](#anchor) to
 link to it from the same Page, or [text](/p/<page_id>#anchor) from another. It is
 a slug of the heading's visible text (lowercase, punctuation dropped, spaces as
@@ -1370,11 +1367,9 @@ the next same-or-higher-level heading. Repeated headings return ambiguous_sectio
 use the one-based section_occurrence to choose. Sections can span blocks. search:["literal"]
 returns matching top-level nodes and context_nodes neighbors (0–2; default 1).
 Lists and tables stay whole. section and search are mutually exclusive.
-node_ids (1–100 ids) returns blocks and nodes by id: a block's id returns the
-whole block in blocks; a node's id returns that node in nodes, with its block,
+node_ids (1–100 ids) returns nodes (or legacy blocks) by id: a node's id returns that node in nodes, with its
 Markdown and every typed field; a table row's or list item's id returns that
-row or item alone in nodes. With section or search, node_ids takes block
-ids only and narrows them. An image's id is wrong_address_kind; an id that names
+row or item alone in nodes. An image's id is wrong_address_kind; an id that names
 nothing is read_target_not_found.
 
 A selected section or search hit has partial:true on each returned block slice,
@@ -1394,8 +1389,8 @@ Explicit read options use a default response budget of 131072 JSON bytes;
 max_bytes can be 4096–262144. On a mixed read it covers the text payload and
 image references. Image attachments have a separate combined limit of 5 MiB
 before base64 encoding. Outline-only reads list references. To receive image
-bytes, omit include_content:false. A plain read_page({page_id}) keeps its original
-unbounded response for clients with cached tool definitions. The outline page may
+bytes, omit include_content:false. A plain read_page({page_id}) returns every block whole, the outline, and all
+comments without a budget cap. The outline page may
 contain fewer than outline_limit entries to fit the budget; follow next_offset.
 An oversized read returns read_budget_exceeded plus a bounded, explicitly paginated
 outline instead of partial content. Narrow the selection or omit comment messages

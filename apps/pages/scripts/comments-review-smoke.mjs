@@ -157,7 +157,7 @@ try {
     const added = await mutate("manage_page_comment", {
       page_id: pageId,
       action: "add",
-      node_id: document.blocks.find((block) => JSON.stringify(block).includes(quote)).node_id,
+      node_id: document.outline.entries[0].node_id,
       selected_text: quote,
       body: longBody(quote),
       body_format: "plain",

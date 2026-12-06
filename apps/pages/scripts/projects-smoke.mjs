@@ -652,7 +652,12 @@ try {
       revision: read.revision,
       nonce: crypto.randomUUID(),
       operations: [
-        { op: "replace_match", node_id: block.node_id, match_text: matchText, replacement },
+        {
+          op: "replace_match",
+          node_id: read.outline.entries[0].node_id,
+          match_text: matchText,
+          replacement,
+        },
       ],
     });
     await expect(tab.locator("wg-content").first()).toContainText(replacement, {
@@ -934,7 +939,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: block.node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "Outside any Project.",
           replacement: "Outside any Project. Revisited.",
         },
