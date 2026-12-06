@@ -49,6 +49,7 @@ import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
 import { insertOperation, insertedTypes, validAlignment } from "./node-registry.ts";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.ts";
+import { EXECUTION_BLOCK, EXECUTION_ID_PATTERN, validExecutionId } from "../shared/executions.ts";
 import { forOperation, refused } from "./edit-refusals.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 import type { BlockReads } from "./block-reads.ts";
@@ -68,7 +69,10 @@ type ImageInput = {
   asset_id?: string;
   dark_asset_id?: string | null;
 };
-type NodeInput = Parameters<typeof dataframeFor>[1] & { view_id?: string };
+type NodeInput = Parameters<typeof dataframeFor>[1] & {
+  view_id?: string;
+  execution_id?: string;
+};
 type EditContext = {
   trace?: EditTraceEntry[];
   touched: string[];
@@ -232,6 +236,20 @@ const NODE_INSERTIONS = Object.freeze({
     },
     stored: (_pageId: string, attrs: NodeInput) => ({ view_id: attrs.view_id }),
   },
+  [EXECUTION_BLOCK]: {
+    problem: (attrs: unknown) => {
+      if (!isPlainObject(attrs)) return "an execution node's attrs must be {execution_id}";
+      const extra = extraKey(attrs, ["execution_id"]);
+      if (extra !== undefined)
+        return `an execution node's attrs take execution_id only, not ${quoted(extra)}`;
+      if (attrs.execution_id === undefined)
+        return "an execution node needs attrs.execution_id: the execution_id record_execution returned";
+      if (!validExecutionId(attrs.execution_id))
+        return `attrs.execution_id must match ${EXECUTION_ID_PATTERN}`;
+      return null;
+    },
+    stored: (_pageId: string, attrs: NodeInput) => ({ execution_id: attrs.execution_id }),
+  },
 });
 /** Why an insert_node operation can't run, checked without a Page: its
  * shape, the node type and the attrs an agent may set. Null when it can. */
@@ -270,6 +288,18 @@ export function insertedViews(operations: readonly Input[]) {
     if (!views.includes(view_id)) views.push(view_id);
   }
   return views;
+}
+/** The execution ids a batch's insert_node operations name, each once, in order.
+ * Each operation is validated first; an invalid one throws. The host checks
+ * every one exists on the Page before the change. */
+export function insertedExecutions(operations: readonly Input[]) {
+  const executions: string[] = [];
+  for (const op of operations) {
+    if (typeof op?.type !== "string" || !insertOperation(op?.op)?.[op.type]?.execution) continue;
+    const execution_id = validateNodeInsertion(op).execution_id!;
+    if (!executions.includes(execution_id)) executions.push(execution_id);
+  }
+  return executions;
 }
 /** The stored assets a batch's node-creating operations name, for the host
  * to check before the change (`apply` can't await). Each operation is
@@ -313,8 +343,8 @@ export function insertedAssets(operations: readonly Input[], pageId: string) {
       validateNodeInsertion(op);
       continue;
     }
-    // A view names no asset; insertedViews lists the views to check.
-    if (insert.view) {
+    // A view or execution names no asset; insertedViews / insertedExecutions list them.
+    if (insert.view || insert.execution) {
       validateNodeInsertion(op);
       continue;
     }

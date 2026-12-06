@@ -184,6 +184,10 @@ const CARD_OVERRIDES: Readonly<PreviewOverrides> = Object.freeze({
       // The view's title is in its own document; the card names the view.
       case "view":
         return [["div", { "data-card-placeholder": "view" }, cut(String(param?.view_id))]];
+      case "execution":
+        return [
+          ["div", { "data-card-placeholder": "execution" }, cut(String(param?.execution_id))],
+        ];
       case "code-block": {
         const language = codeLanguage(attrs.params);
         return [

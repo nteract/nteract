@@ -31,6 +31,7 @@ import {
   initializePage,
   applyPageOperation,
   insertedAssets,
+  insertedExecutions,
   insertedViews,
 } from "../model/page.ts";
 import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
@@ -318,6 +319,17 @@ import {
 } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
 import { deleteUploadedAssets, requireStoredDatasetAsset } from "./image-assets.ts";
+import {
+  EXECUTION_INDEX_PREFIX,
+  EXECUTION_NONCE_PREFIX,
+  deleteExecutionRecords,
+  hasExecution,
+  listExecutions,
+  readExecution,
+  recordExecution,
+  validateListExecutionsArgs,
+  validateReadExecutionArgs,
+} from "./executions.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
 import {
   appendPosition,
@@ -6612,7 +6624,10 @@ export class Page {
     if (!this.env.PAGES_ASSETS || !validPageId(pageId)) return;
     try {
       await withTimeout(
-        deleteUploadedAssets(this.env.PAGES_ASSETS, pageId),
+        Promise.all([
+          deleteUploadedAssets(this.env.PAGES_ASSETS, pageId),
+          deleteExecutionRecords(this.env.PAGES_ASSETS, pageId),
+        ]),
         ASSET_DELETE_TIMEOUT_MS,
         "Page asset delete timed out",
       );
@@ -6654,7 +6669,11 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
-    await clearPrefixes(this.ctx.storage, [SOCKET_JOINED_PREFIX]);
+    await clearPrefixes(this.ctx.storage, [
+      SOCKET_JOINED_PREFIX,
+      EXECUTION_INDEX_PREFIX,
+      EXECUTION_NONCE_PREFIX,
+    ]);
     await this.deleteCard();
   }
 
@@ -8355,11 +8374,26 @@ export class Page {
             args.source_id !== undefined
               ? readSource(this.sourcesView(), args.source_id)
               : undefined;
-          const assetId = source?.asset_id ?? (args.asset_id as string);
+          let resolvedSourceRevision = source?.source_revision;
+          let assetId = source?.asset_id ?? (args.asset_id as string);
+          if (source && args.source_revision !== undefined) {
+            const pinned = source.history.find((state) => state.revision === args.source_revision);
+            if (!pinned)
+              throw new HttpError(
+                400,
+                "The source history does not hold that revision",
+                "unknown_source_revision",
+              );
+            resolvedSourceRevision = pinned.revision;
+            assetId = pinned.asset_id;
+          }
           return json({
             page_id: this.metadata?.pageId,
             asset_id: assetId,
-            ...(source && { source_id: source.source_id, source_revision: source.source_revision }),
+            ...(source && {
+              source_id: source.source_id,
+              source_revision: resolvedSourceRevision,
+            }),
             ...(representation === "download" &&
               (await issueAssetDownload(
                 this.ctx.storage,
@@ -8374,6 +8408,50 @@ export class Page {
                 }),
               ))),
           });
+        }
+        if (body.operation === "record_execution") {
+          const args = body.arguments ?? {};
+          if (pageState(this.metadata) !== "active")
+            throw new HttpError(410, "Page is in Trash", "page_trashed");
+          loadedPageValue(this.policy, "access policy").account(identity, true);
+          const pageId = loadedPageValue(this.metadata, "metadata").pageId;
+          const receipt = await recordExecution({
+            storage: this.ctx.storage,
+            bucket: this.env.PAGES_ASSETS,
+            pageId,
+            recorder: publicIdentity(identity),
+            args,
+            beforeCommit: async () => {
+              if (pageState(this.metadata) !== "active")
+                throw new HttpError(410, "Page is in Trash", "page_trashed");
+              loadedPageValue(this.policy, "access policy").account(
+                await authenticate(request, this.env),
+                true,
+              );
+            },
+          });
+          return json(receipt);
+        }
+        if (body.operation === "read_execution") {
+          const args = body.arguments ?? {};
+          loadedPageValue(this.policy, "access policy").account(identity, false);
+          const { execution_id } = validateReadExecutionArgs(args);
+          const pageId = loadedPageValue(this.metadata, "metadata").pageId;
+          const record = await readExecution({
+            storage: this.ctx.storage,
+            bucket: this.env.PAGES_ASSETS,
+            pageId,
+            executionId: execution_id,
+          });
+          return json(record);
+        }
+        if (body.operation === "list_executions") {
+          const args = body.arguments ?? {};
+          loadedPageValue(this.policy, "access policy").account(identity, false);
+          const { limit } = validateListExecutionsArgs(args);
+          const pageId = loadedPageValue(this.metadata, "metadata").pageId;
+          const executions = await listExecutions({ storage: this.ctx.storage, limit });
+          return json({ page_id: pageId, executions });
         }
         if (body.operation === "read_page_presence") {
           const args = body.arguments;
@@ -8661,6 +8739,14 @@ export class Page {
                         "unknown_view",
                       ),
                       { details: { view_ids: held } },
+                    );
+                  }
+                for (const executionId of insertedExecutions(inserts))
+                  if (!(await hasExecution(this.ctx.storage, executionId))) {
+                    throw new HttpError(
+                      400,
+                      `No execution "${executionId}" on this Page. Record it with record_execution, then insert its node.`,
+                      "unknown_execution",
                     );
                   }
                 // The Page queue orders ACL changes; OAuth/key expiry and revocation

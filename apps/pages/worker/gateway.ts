@@ -129,6 +129,7 @@ import {
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
 import { validPageId } from "./registration.ts";
+import { validExecutionId } from "../shared/executions.ts";
 import {
   readPageImage,
   authenticateAssets,
@@ -234,6 +235,9 @@ const operations = new Set([
   "read_page_presence",
   "report_page_progress",
   ASSET_UPLOAD_OPERATION,
+  "record_execution",
+  "read_execution",
+  "list_executions",
   "edit_page",
   "manage_page_comment",
   "reply_page_comment",
@@ -347,6 +351,8 @@ const READ_OPERATIONS = [
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
+  "read_execution",
+  "list_executions",
   "list_spaces",
   "get_space",
 ];
@@ -1509,6 +1515,36 @@ const gateway = {
             authorizeSource: (sourceId) => authorizeImage(request, env, sourceId, false),
           }),
         );
+      }
+      const executionRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/executions\/([^/]+)$/);
+      if (executionRoute) {
+        if (request.method !== "GET" && request.method !== "HEAD")
+          throw new HttpError(405, "Use GET");
+        const pageId = executionRoute[1];
+        let executionId: string;
+        try {
+          executionId = decodeURIComponent(executionRoute[2]);
+        } catch {
+          throw new HttpError(400, "Invalid execution_id", "invalid_execution_id");
+        }
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        if (!validExecutionId(executionId))
+          throw new HttpError(400, "Invalid execution_id", "invalid_execution_id");
+        await authenticate(request, env);
+        const answer = await env.PAGES.getByName(pageId).fetch(
+          forwarded(withOwnOrigin(request, env), "/internal/tool", {
+            operation: "read_execution",
+            arguments: { page_id: pageId, execution_id: executionId },
+          }),
+        );
+        if (!answer.ok) return await withRefusalCode(answer);
+        const headers = new Headers(answer.headers);
+        headers.set("Cache-Control", "private, no-store");
+        headers.set("X-Content-Type-Options", "nosniff");
+        return new Response(request.method === "HEAD" ? null : answer.body, {
+          status: answer.status,
+          headers,
+        });
       }
       const picturesRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/comment-author-pictures$/);
       if (picturesRoute) {

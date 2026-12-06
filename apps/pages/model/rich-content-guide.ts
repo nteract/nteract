@@ -55,6 +55,10 @@ export const NODE_OPERATIONS: readonly (readonly [string, string])[] = Object.fr
     'insert_node with type "dataframe" and attrs {asset_id, title} shows an uploaded Parquet or CSV dataset as a table (add media_type text/csv for a CSV); attrs {binding: {source_id, revision?}, title?} follows a source or pins a retained revision. A revision pin draws only while the history of the source still holds that revision (its newest 50 states), so a table that must keep its data names the dataset with asset_id. set_node with its node_id and attrs changes either reference in place, without match_text',
   ],
   ["view", 'insert_node with type "view" and attrs {view_id} places a view defined by set_view'],
+  [
+    "execution",
+    'insert_node with type "execution" and attrs {execution_id} embeds a pinned execution record stored by record_execution',
+  ],
 ]);
 
 const markNames = (marks: GuideMarkRegistry = MARK_REGISTRY): string[] =>
