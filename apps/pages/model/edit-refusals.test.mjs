@@ -217,6 +217,24 @@ test("the address shape's limit is the node id limit", () => {
   assert.equal(MAX_ADDRESS, MAX_NODE_ID);
 });
 
+test("match_zero explains plain visible text while match_many suggests occurrence/context", (t) => {
+  const doc = page("Alpha `code` beta beta");
+  t.after(() => A.free(doc));
+  const block = blockAddress(doc, KEY);
+  const zeroErr = refusal(doc, [
+    { op: "replace_match", node_id: block, match_text: "`code`", replacement: "x" },
+  ]);
+  assert.equal(refusalReason(zeroErr), "match_zero");
+  assert.match(zeroErr.message, /plain visible text without Markdown syntax/);
+  assert.doesNotMatch(zeroErr.message, /Use occurrence/);
+
+  const manyErr = refusal(doc, [
+    { op: "replace_match", node_id: block, match_text: "beta", replacement: "x" },
+  ]);
+  assert.equal(refusalReason(manyErr), "match_many");
+  assert.match(manyErr.message, /Use occurrence, context_before\/context_after/);
+});
+
 test("a refusal without a listed reason reads as other", () => {
   assert.equal(refusalReason(Error("anything")), "other");
   assert.equal(refusalReason({ editReason: "free text" }), "other");

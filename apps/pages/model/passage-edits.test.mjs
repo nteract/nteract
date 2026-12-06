@@ -98,7 +98,7 @@ test("node-scoped matching supports list/table/code nodes but never crosses nati
   }
   assert.throws(
     () => edit(doc, heads, [op(nodes[1], { match_text: "appleother" })]),
-    /exactly one/,
+    /found 0 matches/,
   );
 });
 

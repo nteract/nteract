@@ -36,8 +36,9 @@ import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
 import { observeSignedOut, request, tool } from "./request.ts";
 import {
-  SERVER_BUSY,
+  PAGE_RECONNECTING,
   reconnectingCopy,
+  hidesSavedIndicator,
   isConnectionWarning,
   failureMessage,
   screenBanners,
@@ -2425,7 +2426,7 @@ function App() {
           {hasDocument(session) && page && editorModule && (
             <div className="document-meta">
               <div className="document-status">
-                {(session.statusKey !== "saved" || !banners.some(isConnectionWarning)) && (
+                {(session.statusKey !== "saved" || !banners.some(hidesSavedIndicator)) && (
                   <editorModule.SaveStatus
                     status={session.status}
                     statusKey={session.statusKey}
@@ -2570,7 +2571,7 @@ function App() {
             tone={isConnectionWarning(message) ? "warning" : "error"}
             className="app-error"
           >
-            {message === SERVER_BUSY
+            {message === PAGE_RECONNECTING
               ? reconnectingCopy(!!session?.canWrite, !!session?.canComment)
               : message}
           </Notice>

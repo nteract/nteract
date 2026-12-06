@@ -399,7 +399,7 @@ test("zero, ambiguous, overlapping and contextual misses reject the whole batch"
             },
           }),
         ),
-      /exactly one is required/,
+      /found 0 matches|exactly one is required/,
     );
     assert.deepEqual(A.getHeads(doc), before);
     assert.equal(doc.title, "Original");

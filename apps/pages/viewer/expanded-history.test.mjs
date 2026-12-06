@@ -69,7 +69,7 @@ function createFakeWindow(initialUrl) {
   return win;
 }
 
-test("readFocusParam, shownFocus, focusUrl, and writePageRoute handle ?view=, ?image=, and ?execution=", () => {
+test("readFocusParam, shownFocus, focusUrl, and writePageRoute handle view and image links on Pages and Projects", () => {
   const pageBase = `https://pages.invalid/p/${PAGE_ID}/My-Page`;
   const projectBase = `https://pages.invalid/project/${PROJECT_ID}`;
 
@@ -78,9 +78,9 @@ test("readFocusParam, shownFocus, focusUrl, and writePageRoute handle ?view=, ?i
     kind: "image",
     id: ASSET_ID,
   });
-  assert.deepEqual(readFocusParam(`${projectBase}?execution=monty-run-1`), {
-    kind: "execution",
-    id: "monty-run-1",
+  assert.deepEqual(readFocusParam(`${projectBase}?view=forecast`), {
+    kind: "view",
+    id: "forecast",
   });
   assert.equal(readFocusParam(`${pageBase}?image=not-a-sha`), null);
   assert.equal(readFocusParam("https://pages.invalid/pages?view=revenue"), null);

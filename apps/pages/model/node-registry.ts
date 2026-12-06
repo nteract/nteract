@@ -57,7 +57,6 @@ export type NodeInsertSpec = {
   op: string;
   asset: string | null;
   view?: boolean;
-  execution?: boolean;
 };
 export type NodeTypeEntry = {
   block: string;
@@ -70,11 +69,7 @@ export type NodeTypeEntry = {
   attrs: Readonly<Record<string, NodeAttrSpec>>;
   insert: Readonly<NodeInsertSpec> | null;
 };
-export type InsertOperationTarget = Readonly<{
-  asset: string | null;
-  view: boolean;
-  execution: boolean;
-}>;
+export type InsertOperationTarget = Readonly<{ asset: string | null; view: boolean }>;
 export type SettableAttrEntry = { spec: NodeAttrSpec; stored: string; blocks: readonly string[] };
 
 export const ALIGNMENTS: readonly Alignment[] = Object.freeze(["left", "center", "right"]);
@@ -223,13 +218,6 @@ export const NODE_TYPES = Object.freeze([
     attrs: Object.freeze({ view_id: { type: "string" } }),
     insert: Object.freeze({ op: "insert_node", asset: null, view: true }),
   }),
-  entry("execution", {
-    kind: "leaf",
-    feature: "execution",
-    label: "an execution",
-    attrs: Object.freeze({ execution_id: { type: "string" } }),
-    insert: Object.freeze({ op: "insert_node", asset: null, execution: true }),
-  }),
 ]);
 
 const BY_BLOCK: Map<string, Readonly<NodeTypeEntry>> = new Map(
@@ -309,7 +297,6 @@ export const INSERT_OPERATIONS: Readonly<
       (out[type.insert.op] ??= {})[type.block] = Object.freeze({
         asset: type.insert.asset,
         view: !!type.insert.view,
-        execution: !!type.insert.execution,
       });
     }
     for (const value of Object.values(out)) Object.freeze(value);
@@ -317,10 +304,10 @@ export const INSERT_OPERATIONS: Readonly<
   })(),
 );
 
-/** Leaf blocks that draw stored data (a dataframe, a view, an execution): no Pages writer
+/** Leaf blocks that draw stored data (a dataframe, a view): no Pages writer
  * stores one inside a text container, and every reader draws one there as a
  * notice. */
-export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view", "execution"]));
+export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view"]));
 
 /**
  * The node-creating operation `name`, as `{ block: { asset, view } }`, or

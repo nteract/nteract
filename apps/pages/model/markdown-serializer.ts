@@ -12,7 +12,6 @@ import { dataframeLine } from "../shared/dataset-assets.ts";
 import { MARK_REGISTRY } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
-import { executionLine, readExecutionNode } from "../shared/executions.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
 import { DisplayMath, InlineMath } from "./math-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
@@ -33,7 +32,6 @@ import {
   OrderedList,
   PagesDataframe,
   PagesView,
-  PagesExecution,
   PagesForeignMarks,
   PagesHighlight,
   PagesImage,
@@ -244,8 +242,6 @@ function kind(node: WordgardNode): string {
       return "dataframe";
     case PagesView:
       return "view";
-    case PagesExecution:
-      return "execution";
     case PagesUnknownBlock:
       return "unknownBlock";
     case Aside.type:
@@ -681,7 +677,7 @@ function renderList(
   // A dataframe's or view's read-back link is also a Markdown paragraph.
   if (
     state.inTightList &&
-    ["paragraph", "dataframe", "view", "execution"].includes(state.closed?.kind ?? "") &&
+    ["paragraph", "dataframe", "view"].includes(state.closed?.kind ?? "") &&
     cannotInterrupt(node)
   )
     state.flushClose(2);
@@ -938,13 +934,6 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     const view = readViewNode(node.param);
     if (!view) notice(state, node, "view");
     else state.write(state.esc(viewLine(view.view_id)));
-    state.closeBlock(node);
-  },
-  execution(state, node) {
-    if (!node.isLeaf) return;
-    const execution = readExecutionNode(node.param);
-    if (!execution) notice(state, node, "execution");
-    else state.write(state.esc(executionLine(execution.execution_id)));
     state.closeBlock(node);
   },
   // A node this build doesn't know, written by a newer build. It reads as a

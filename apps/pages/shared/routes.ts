@@ -1,10 +1,10 @@
 export const EXPANDED_STATE_KEY = "pagesExpanded";
-export type FocusKind = "view" | "image" | "execution";
+export type FocusKind = "view" | "image";
 export type FocusTarget = {
   readonly kind: FocusKind;
   readonly id: string;
 };
-export const FOCUS_PARAMS = Object.freeze(["view", "image", "execution"] as const);
+export const FOCUS_PARAMS = Object.freeze(["view", "image"] as const);
 
 export type LibrarySort = "activity" | "title";
 export type LibrarySortEntry = {
@@ -474,7 +474,6 @@ const FOCUS_RESERVED = new Set(["constructor", "prototype", "__proto__"]);
 const FOCUS_PATTERNS: Readonly<Record<FocusKind, RegExp>> = Object.freeze({
   view: /^[a-z][a-z0-9_-]{0,63}$/,
   image: /^[a-f0-9]{64}$/,
-  execution: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/,
 });
 
 function validFocusId(kind: FocusKind, value: string | null): value is string {
@@ -484,8 +483,7 @@ function validFocusId(kind: FocusKind, value: string | null): value is string {
 }
 
 /**
- * The expanded or focused item `href` names (`?view=`, `?image=`, or
- * `?execution=`) on a Page or Project route, or null when none is valid.
+ * The expanded or focused item `href` names (`?view=` or `?image=`) on a Page or Project route, or null when none is valid.
  */
 export function readFocusParam(href: string = globalThis.location?.href): FocusTarget | null {
   if (!href) return null;

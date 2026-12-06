@@ -110,7 +110,6 @@ test("the Wordgard model draws every block type as a known node", () => {
       }),
     ],
     view: [marker("view", [], { view_id: S("revenue") })],
-    execution: [marker("execution", [], { execution_id: S("exec-1") })],
     image: [
       marker("paragraph"),
       {
@@ -178,14 +177,13 @@ test("helpers read the registry", () => {
     assert.equal(insertOperation(name), undefined, String(name));
   assert.equal(nodeType("task-list-item").governsFirstParagraph, true);
   assert.deepEqual(INSERT_OPERATIONS, {
-    insert_image: { image: { asset: "image", view: false, execution: false } },
+    insert_image: { image: { asset: "image", view: false } },
     insert_node: {
-      dataframe: { asset: "dataset", view: false, execution: false },
-      view: { asset: null, view: true, execution: false },
-      execution: { asset: null, view: false, execution: true },
+      dataframe: { asset: "dataset", view: false },
+      view: { asset: null, view: true },
     },
   });
-  assert.deepEqual([...DATA_LEAVES].sort(), ["dataframe", "execution", "view"]);
+  assert.deepEqual([...DATA_LEAVES].sort(), ["dataframe", "view"]);
   for (const block of DATA_LEAVES) assert.equal(nodeType(block).kind, "leaf");
 });
 

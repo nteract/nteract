@@ -55,7 +55,7 @@ import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { isTransientFailure, isUnansweredFailure, request } from "./request.ts";
 import { connectUrl, requestConnect } from "./early-session.ts";
-import { SERVER_BUSY, SERVER_UNREACHABLE } from "./alerts.ts";
+import { PAGE_RECONNECTING, SAVE_UNCONFIRMED } from "./alerts.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { activitySnapshot, presenceLabel } from "./activity.ts";
 import { Store } from "./store.ts";
@@ -469,9 +469,8 @@ const allSettledThen = (...promises: unknown[]) =>
 /** Whether a Page being left may still save with this status id. */
 export const drainingStatus = (id: string) => DRAINING_STATES.has(id);
 const SIGNING_KEY_REFUSED =
-  "This Page refused this tab's signing key. Your edits stay on this device. Retry, or open the Page in a new tab.";
-const SYNC_PAUSED =
-  "Sync paused: the host kept refusing this connection. Your edits stay on this device. Retry to reconnect.";
+  "Pages couldn’t verify this tab. Retry, or open this Page in a new tab.";
+const SYNC_PAUSED = "Sync paused. Choose Retry to reconnect.";
 /** Whether an admission close counts toward pausing sync. A
  * `temporarily_unavailable` close says the host is briefly busy (a handshake
  * deadline, a full socket quota, a storage stall), so it takes the backoff
@@ -1771,15 +1770,8 @@ export class PageSession {
           this.showConnectionProblem(SYNC_PAUSED);
           break;
         case "reportOutage": {
-          // A specific failure the person can act on stays in front; generic
-          // outage copy updates if the host shifts between unreachable and busy.
-          const message = effect.kind === "busy" ? SERVER_BUSY : SERVER_UNREACHABLE;
-          if (
-            !this.connectionProblem ||
-            this.connectionProblem === SERVER_UNREACHABLE ||
-            this.connectionProblem === SERVER_BUSY
-          )
-            this.showConnectionProblem(message);
+          // A specific failure the person can act on stays in front.
+          if (!this.connectionProblem) this.showConnectionProblem(PAGE_RECONNECTING);
           break;
         }
         case "park":
@@ -3678,7 +3670,7 @@ export class PageSession {
       heads,
       commentHeads,
       blocked,
-      problem: outage ? SERVER_UNREACHABLE : "",
+      problem: outage ? SAVE_UNCONFIRMED : "",
       outage,
     };
     this.syncStatus({ type: "queued", revision: this.receiptRevision, edit });
@@ -4103,7 +4095,7 @@ export class PageSession {
               now - this.receiptOutageSince >= OUTAGE_MS ||
               receiptRetryDelay(this.receiptRetryAttempts ?? 0, true) === undefined;
             if (this.problem === state.problem) this.problem = "";
-            state.problem = state.outage ? SERVER_UNREACHABLE : "";
+            state.problem = state.outage ? SAVE_UNCONFIRMED : "";
             if (state.outage && !this.localProblem) this.problem = state.problem;
             this.scheduleReceiptRetry(revision, synchronize, true);
           } else {

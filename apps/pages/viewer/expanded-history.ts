@@ -61,8 +61,7 @@ function canUseHistory(win: WindowLike | null | undefined): win is Required<Wind
 }
 
 /**
- * Whether the current URL names `target` (`?view=`, `?image=`, or
- * `?execution=`).
+ * Whether the current URL names `target` (`?view=` or `?image=`).
  */
 export function matchesCurrentFocus(
   target: FocusTarget | null | undefined,

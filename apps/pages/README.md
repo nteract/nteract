@@ -179,7 +179,8 @@ appended to `results.jsonl` and `summary.json` as it finishes.
 The Pages experiment workflow runs pnpm install, setup, typecheck, the unit
 suite in shards, and the Pages build. One of its jobs builds and checks the
 release package without publishing it. The separate Pages browser E2E workflow
-runs on the same changes without holding that gate. It downloads the official
+runs on relevant pushes to `main`. Add the `ci:pages-e2e` label to run it on
+a PR and on subsequent pushes while labeled. It downloads the official
 celld 0.6.3 Linux x86_64 release, checks the archive hash and the executable
 hash in `CELLD_RELEASE`, installs Playwright's Chromium and Firefox with system
 dependencies (Firefox runs only the `output-frame-firefox` suite), runs
