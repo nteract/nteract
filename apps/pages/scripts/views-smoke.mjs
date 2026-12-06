@@ -233,14 +233,12 @@ async function chartLayout(locator) {
   const outer = await iframe.evaluate((el) => {
     const frame = el.getBoundingClientRect();
     const figure = el.closest("figure.pages-chart");
-    const title = figure.querySelector(".pages-chart-title")?.getBoundingClientRect();
     const box = getComputedStyle(figure.querySelector(".pages-chart-frame"));
     const text = el.closest("wg-content")?.querySelector("p")?.getBoundingClientRect();
     return {
       frameLeft: frame.left,
       frameWidth: frame.width,
       frameHeight: frame.height,
-      titleLeft: title?.left ?? null,
       textLeft: text?.left ?? null,
       textWidth: text?.width ?? null,
       border: box.borderTopWidth,
@@ -301,8 +299,6 @@ function layoutProblems(layout) {
   if (layout.padding !== "0px") problems.push(`chart frame padding ${layout.padding}`);
   if (layout.textLeft !== null && Math.abs(layout.frameLeft - layout.textLeft) > 0.5)
     problems.push(`frame starts at ${layout.frameLeft}px, body text at ${layout.textLeft}px`);
-  if (layout.titleLeft !== null && Math.abs(layout.titleLeft - layout.textLeft) > 0.5)
-    problems.push(`title starts at ${layout.titleLeft}px, body text at ${layout.textLeft}px`);
   if (layout.textWidth !== null && Math.abs(layout.frameWidth - layout.textWidth) > 0.5)
     problems.push(`frame is ${layout.frameWidth}px wide, the text column ${layout.textWidth}px`);
   for (const color of [layout.background, layout.bodyBackground])
@@ -539,9 +535,9 @@ try {
   await reader.goto(`${origin}/p/${pageA}`);
   await expect(embeds(reader)).toHaveCount(2, { timeout: 20000 });
   await expectDrawn(embed(reader, "follows"), ["east", "west", "north"]);
-  await expect(chartOf(embed(reader, "follows")).locator(".pages-chart-title")).toHaveText(
-    "Chart follows",
-  );
+  const follows = chartOf(embed(reader, "follows"));
+  await expect(follows).toHaveAccessibleName("Chart follows");
+  await expect(follows.locator(".pages-chart-title")).toBeHidden();
   await expectDrawn(embed(reader, "pinned"), ["east", "west", "north"]);
   await reader.screenshot({ path: `${output}/views-drawn.png`, fullPage: true });
   complete("set_source, set_view and insert_node draw the chart from the source's rows");
@@ -549,9 +545,11 @@ try {
   // Chart selection uses Pages' existing cursor comments; Vega's event
   // streams stay disabled. Two charts ensure the comment names one marker.
   {
-    await chartOf(embed(reader, "follows")).locator(".pages-chart-title").click();
     await expect(reader.getByRole("toolbar", { name: "Chart actions" })).toBeHidden();
     await chartOf(embed(reader, "follows")).getByRole("button", { name: "Maximize chart" }).click();
+    await expect(
+      reader.getByRole("dialog", { name: "Chart follows" }).locator(".pages-chart-title"),
+    ).toBeVisible();
     await embed(reader, "follows")
       .getByRole("button", { name: "Comment on chart", exact: true })
       .click();
@@ -776,6 +774,7 @@ try {
   await expect(chartFrame(following).locator("#vg-tooltip-element")).toBeVisible();
   await reader.keyboard.press("Escape");
   await expect(maximize).toBeVisible();
+  await expect(chartOf(following).locator(".pages-chart-title")).toBeHidden();
   complete("expanded Vega-Lite chart shows live tooltips and closes with Escape");
   // Give this reader a chart well outside the lazy-loading margin. A copied
   // focus URL should draw it before the reader scrolls.

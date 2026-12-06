@@ -444,7 +444,7 @@ window.fixture={editor(){
   const csvHandle=mount(el,{view$:csvView$,sources,sourcesAnswer$:null});
   window.fixture.endCsvView=()=>{csvHandle.destroy();el.remove()};
 },libraryView(pin, sourceId="libview"){
-  const el=document.createElement('div');el.id='library-view';document.body.append(el);
+  const el=document.createElement('div');el.id='library-view';el.className='wordgard-view-embed';document.body.append(el);
   const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId}},catalog_revision:pin,revision:'1'}});
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
@@ -573,7 +573,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   // A module view's entry imports a Page import, a data/ file and a library
   // by bare name. All three resolve through the import map the frame runtime
   // appends at mount; the library's integrity is in that map too.
@@ -625,7 +625,13 @@ try {
     );
     const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
     await expect(chart.locator(".barlayer .point")).toHaveCount(3);
+    const caption = libraryView.locator(".pages-chart-title");
+    await expect(page.getByRole("figure", { name: "Library view" })).toBeVisible();
+    await expect(caption).toBeHidden();
     await libraryView.getByRole("button", { name: "Maximize view" }).click();
+    await expect(page.getByRole("dialog", { name: "Library view" })).toBeVisible();
+    await expect(caption).toBeVisible();
+    await expect(caption).toHaveText("Library view");
     // Plotly receives pointer events on its drag layer above the bars.
     await chart.locator(".barlayer .point path").first().hover({ force: true });
     await expect(chart.locator(".hoverlayer .hovertext").first()).toBeVisible();
@@ -634,6 +640,7 @@ try {
       .poll(() => libraryView.locator("iframe").evaluate((el) => el.getBoundingClientRect().width))
       .toBeLessThanOrEqual(390);
     await libraryView.getByRole("button", { name: "Close expanded view" }).click();
+    await expect(caption).toBeHidden();
     await expect
       .poll(async () => {
         const width = await chart
@@ -855,25 +862,32 @@ try {
   await page.screenshot({ path: new URL("narrow.png", out).pathname });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.evaluate(() => window.postMessage({ type: "error", message: "forged" }, "*"));
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   // A new recording is a buffer change: the same frame keeps its local state.
   await page.evaluate(() => window.fixture.change());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   await expect(frame.locator("main")).toHaveAttribute("data-recording-changes", "1");
   assert.equal(await page.locator("iframe").getAttribute("src"), frameUrl);
   await expect(frame.locator("output")).toHaveText("0.75");
   await expect(page.getByRole("button", { name: "Retry interactive view" })).toBeHidden();
   // A code change remounts; its failed load can be retried.
   await page.evaluate(() => window.fixture.transient());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "failed");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute(
+    "data-output-state",
+    "failed",
+  );
   await expect(page.locator("iframe")).toHaveCount(0);
   await page.getByRole("button", { name: "Retry interactive view" }).click();
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   if (process.env.PAGES_OUTPUT_CDN) {
     await page.evaluate(() => window.fixture.example());
-    await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready", {
-      timeout: 30000,
-    });
+    await expect(page.locator(".pages-anywidget-view")).toHaveAttribute(
+      "data-output-state",
+      "ready",
+      {
+        timeout: 30000,
+      },
+    );
     await expect(frame.locator("canvas")).toBeVisible();
     await page.screenshot({ path: new URL("dmel-narrow.png", out).pathname });
     await page.setViewportSize({ width: 1200, height: 850 });
@@ -884,7 +898,7 @@ try {
     await page.getByLabel("Appearance").selectOption("light");
   }
   await page.evaluate(() => window.fixture.layout());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   const assertFits = async () => {
     await expect
       .poll(async () =>
@@ -958,9 +972,12 @@ try {
   await page.screenshot({ path: new URL("upstream-composed-wide.png", out).pathname });
   await page.getByLabel("Appearance").selectOption("light");
   await page.evaluate(() => window.fixture.audio());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   await page.evaluate(() => window.fixture.fail());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "failed");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute(
+    "data-output-state",
+    "failed",
+  );
   await expect(page.getByText("intentional failure")).toBeVisible();
   await expect(page.locator("iframe")).toHaveCount(0);
   await page.evaluate(() => window.fixture.destroy());
