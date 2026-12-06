@@ -11,7 +11,6 @@ import {
 } from "./node-registry.ts";
 import { DATAFRAME_BLOCK, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
-import { EXECUTION_BLOCK, readExecutionNode } from "../shared/executions.ts";
 import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode, schema } from "./wordgard-doc.ts";
 import { noticeNode, treeMarkdown } from "./markdown-serializer.ts";
 import { UNREADABLE_NAME, codeTextUnmarked, markerParents } from "./richtext-format.ts";
@@ -50,8 +49,6 @@ export function markdownlessNode(
       return DATAFRAME_BLOCK;
     if (type === VIEW_BLOCK && parents.some((parent) => TEXT_CONTAINERS.has(parent)))
       return VIEW_BLOCK;
-    if (type === EXECUTION_BLOCK && parents.some((parent) => TEXT_CONTAINERS.has(parent)))
-      return EXECUTION_BLOCK;
     for (const name of [type, ...parents]) if (!isKnownBlock(name)) return name;
   }
   const notice = noticeNode(readTree(block));
@@ -190,15 +187,6 @@ export function validateRichSpans(spans: readonly A.Span[], maxBytes: number = 2
         )
       )
         throw Error("Invalid view: view_id must be a view id");
-      if (
-        type === EXECUTION_BLOCK &&
-        !readExecutionNode(
-          Object.fromEntries(
-            Object.entries(attrs).map(([k, v]) => [k, A.isImmutableString(v) ? String(v) : v]),
-          ),
-        )
-      )
-        throw Error("Invalid execution: execution_id must be an execution id");
     } else throw Error("Unsupported rich span");
   }
   const decoded = decode(codeTextUnmarked(spans));

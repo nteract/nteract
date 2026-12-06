@@ -5,8 +5,10 @@ import { validAlignment } from "../model/node-registry.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { PagesImage } from "./wordgard-model.ts";
 import { imageLifecycle } from "./image-lifecycle.ts";
+import { validAssetId } from "../shared/image-assets.ts";
 import { maximizeButton } from "./diagram-icons.ts";
 import { openImageViewer } from "./diagram-viewer.ts";
+import { matchesCurrentFocus, watchFocusHistory } from "./expanded-history.ts";
 
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type ImageAttrs = import("./image-lifecycle.ts").ImageAttrs;
@@ -17,8 +19,10 @@ export type ImageWidgetValue = {
   expand: boolean;
 };
 export type ImageMountState = {
+  stopHistory: () => void;
+  revisit: () => void;
   lifecycle: ReturnType<typeof imageLifecycle>;
-  viewer: { close(): void } | null;
+  viewer: { close(options?: { unmounting?: boolean }): void } | null;
   comment: HTMLButtonElement | null;
 };
 
@@ -75,23 +79,62 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
     slot.className = "pages-image-slot";
     const actions = expand || comments ? doc.createElement("span") : null;
     const expandButton = expand ? maximizeButton("Expand image", doc) : null;
+    const assetIdFromUrl = (src: unknown): string | null => {
+      if (typeof src !== "string") return null;
+      const match = src.match(/\/assets\/([a-f0-9]{64})(?:$|[?#])/);
+      return match && validAssetId(match[1]) ? match[1] : null;
+    };
+    const imageAssetId = assetIdFromUrl(attrs.src) ?? assetIdFromUrl(attrs.dark_src);
+    const target = imageAssetId ? { kind: "image" as const, id: imageAssetId } : null;
+    if (imageAssetId) dom.dataset.imageAssetId = imageAssetId;
+    const wantsImage = () =>
+      expand &&
+      dom.isConnected &&
+      matchesCurrentFocus(target, doc.defaultView) &&
+      doc.querySelector(`.pages-image[data-image-asset-id="${imageAssetId}"]`) === dom;
+    let autoOpened = false;
+
     const lifecycle = imageLifecycle(slot, attrs, {
       onChange: (phase) => {
         dom.dataset.imageState = phase;
         if (expandButton) expandButton.hidden = phase !== "ready";
+        if ((phase === "preferred" || phase === "fallback") && wantsImage()) {
+          const img = slot.querySelector("img");
+          if (img) img.loading = "eager";
+        }
+        if (phase === "ready" && !autoOpened && wantsImage()) {
+          autoOpened = true;
+          open(expandButton, true);
+        }
       },
     });
 
-    const state: ImageMountState = { lifecycle, viewer: null, comment: null };
+    const state: ImageMountState = {
+      lifecycle,
+      viewer: null,
+      comment: null,
+      stopHistory: () => {},
+      revisit: () => {
+        if (wantsImage()) {
+          if (lifecycle.image) open(expandButton, true);
+          else {
+            const img = slot.querySelector("img");
+            if (img) img.loading = "eager";
+          }
+        }
+      },
+    };
     mounted.set(dom, state);
 
-    const open = (opener: HTMLElement | null) => {
+    const open = (opener: HTMLElement | null, fromUrl = false) => {
       const img = lifecycle.image;
       if (!expand || !img) return false;
       state.viewer = openImageViewer({
         image: img,
         label: attrs.alt || attrs.title || "Image",
         opener,
+        focus: imageAssetId ? { kind: "image", id: imageAssetId } : null,
+        fromUrl,
       });
       return true;
     };
@@ -138,7 +181,11 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
   },
   connect(_value, dom) {
     const state = mounted.get(dom);
-    state?.lifecycle.connect();
+    if (state) {
+      state.stopHistory();
+      state.stopHistory = watchFocusHistory(dom, state.revisit);
+      state.lifecycle.connect();
+    }
     // Defer the post-connect refresh until after Wordgard finishes updating its
     // DOM/change-set mapping; calling posAtDOM synchronously inside connect()
     // flushes mid-patch DOM state and triggers Mismatched change set lengths.
@@ -150,13 +197,14 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
   disconnect(_value, dom) {
     const state = mounted.get(dom);
     if (!state) return;
+    state.stopHistory();
     state.lifecycle.disconnect();
     // Wordgard reconnects a widget it rewraps in the same update, before the
     // reader could have done anything; a viewer still open after that belongs
     // to an image that left the Page.
     queueMicrotask(() => {
       if (!dom.isConnected) {
-        state.viewer?.close();
+        state.viewer?.close({ unmounting: true });
         state.viewer = null;
       }
     });

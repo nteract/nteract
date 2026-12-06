@@ -94,3 +94,16 @@ test("read_asset routes Parquet previews through exact rows and a pinned continu
   assert.equal(fallback.delivery, "download");
   assert.equal(fallback.reason, "preview_unavailable");
 });
+
+test("read_asset accepts optional numeric source_revision only alongside source_id", () => {
+  assert.doesNotThrow(() =>
+    assetReadArguments({ source_id: "sales", source_revision: "1", representation: "download" }),
+  );
+  for (const bad of [
+    { asset_id: asset, source_revision: "1" },
+    { source_id: "sales", source_revision: "v1" },
+    { source_id: "sales", source_revision: "" },
+    { source_id: "sales", source_revision: 1 },
+  ])
+    assert.throws(() => assetReadArguments(bad), { code: "invalid_arguments" });
+});

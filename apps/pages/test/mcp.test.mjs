@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SEARCH_TOOL, handleMcp as handleMcpRequest, listedTools, tools } from "../mcp.ts";
+import { PAGES_BUILD } from "../shared/build-identity.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { logUsage } from "../worker/usage.ts";
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
@@ -57,7 +58,7 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // so the catalog has a budget in characters of JSON. The budget is a round
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
-const TOOL_CATALOG_BUDGET = 22_000;
+const TOOL_CATALOG_BUDGET = 21_500;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -250,9 +251,6 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     search_pages: read,
     read_page: read,
     read_asset: read,
-    record_execution: write,
-    read_execution: read,
-    list_executions: read,
     read_page_changes: read,
     list_page_comments: read,
     list_projects: read,
@@ -715,6 +713,7 @@ test("MCP initialization guides title authoring and successful receipts preserve
   const initialized = (await initialization.json()).result;
   assert.equal(initialized.serverInfo.name, PRODUCT_NAME);
   assert.equal(initialized.serverInfo.name, "Pages");
+  assert.equal(initialized.serverInfo.version, PAGES_BUILD);
   const [orientation, ...rest] = initialized.instructions.split("\n");
   assert.match(orientation, /^Start with list_pages/);
   assert.match(
@@ -992,8 +991,6 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "search_pages",
               "read_page",
               "read_asset",
-              "read_execution",
-              "list_executions",
               "read_page_changes",
               "list_page_comments",
               "list_projects",

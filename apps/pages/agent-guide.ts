@@ -358,9 +358,6 @@ ${part.authErrorItems}
 - invalid_view, unknown_source, unknown_source_revision, view_limit (400),
   view_not_found (404), stale_view (409): a set_view refusal; unknown_view
   (400): insert_node named a view this Page doesn't hold. See Charts below.
-- invalid_execution_id, unknown_execution, execution_limit_reached (400),
-  execution_not_found (404), execution_exists, nonce_reused (409),
-  execution_too_large (413): an execution record refusal. See /llms/executions.txt.
 - view_unavailable (503, retryable:true): set_view named a view whose slot the
   host is still clearing after a failed write. Retry the same request shortly.
 - document_conflict (409): this Page's own document id is the one the host
@@ -1822,9 +1819,6 @@ project_id, and exactly one asset_id or source_id (plus optional source_revision
 with source_id to read a pinned historical revision). A source resolves once to an
 immutable asset_id and returns its source_revision. representation is inspect,
 preview (default), or download. inspect returns stored MIME type and byte size.
-Use record_execution (with nonce, runtime, code, and OutputManifest outputs),
-read_execution, and list_executions to persist and inspect immutable code-execution
-records scoped to a Page or Project content document; see /llms/executions.txt.
 preview returns original PNG/JPEG/WebP as native MCP image content plus metadata;
 max_bytes bounds original image file bytes (at most 5 MiB). Text, CSV and JSON previews
 are bounded UTF-8 text, not parsed rows, capped at 64 KiB. Parquet previews return typed columns and up to 100 rows from one row group,

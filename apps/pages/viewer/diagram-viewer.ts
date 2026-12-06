@@ -5,6 +5,7 @@
 // diagram-viewer-machine.ts holds the state. This module is its interpreter:
 // it turns DOM input into events and runs the effects the machine returns.
 import { diagramIcon } from "./diagram-icons.ts";
+import { openExpandedHistory } from "./expanded-history.ts";
 import {
   ZOOM_STEP,
   initialViewer,
@@ -12,6 +13,7 @@ import {
   viewerEffects,
   zoomAvailability,
 } from "./diagram-viewer-machine.ts";
+import type { FocusTarget } from "../shared/routes.ts";
 
 export type DiagramIconKind = import("./diagram-icons.ts").DiagramIconKind;
 export type DiagramViewerState = import("./diagram-viewer-machine.ts").DiagramViewerState;
@@ -20,7 +22,7 @@ export type DiagramViewerEffect = import("./diagram-viewer-machine.ts").DiagramV
 export type DiagramViewerHandle = {
   dialog: HTMLDialogElement;
   readonly state: DiagramViewerState;
-  close: () => void;
+  close: (options?: { unmounting?: boolean }) => void;
 };
 
 const PAN_STEP = 48;
@@ -165,14 +167,27 @@ export function openDiagramViewer({
   svg,
   label = "Diagram",
   opener = null,
+  focus = null,
+  fromUrl = false,
 }: {
   svg: SVGSVGElement;
   label?: string;
   opener?: HTMLElement | null;
+  focus?: FocusTarget | null;
+  fromUrl?: boolean;
 }): DiagramViewerHandle {
   const id = nextViewerId();
   const copy = cloneDiagram(svg, id);
-  return openViewer({ id, node: copy.svg, width: copy.width, height: copy.height, label, opener });
+  return openViewer({
+    id,
+    node: copy.svg,
+    width: copy.width,
+    height: copy.height,
+    label,
+    opener,
+    focus,
+    fromUrl,
+  });
 }
 
 /**
@@ -185,10 +200,14 @@ export function openImageViewer({
   image,
   label = "Image",
   opener = null,
+  focus = null,
+  fromUrl = false,
 }: {
   image: HTMLImageElement;
   label?: string;
   opener?: HTMLElement | null;
+  focus?: FocusTarget | null;
+  fromUrl?: boolean;
 }): DiagramViewerHandle {
   const doc = image.ownerDocument;
   const copy = doc.createElement("img");
@@ -203,6 +222,8 @@ export function openImageViewer({
     height: image.naturalHeight,
     label,
     opener,
+    focus,
+    fromUrl,
     maxFit: 1,
     fitLabel: "Fit image to screen",
     stageLabel: "Image view",
@@ -221,6 +242,8 @@ function openViewer({
   height,
   label,
   opener,
+  focus = null,
+  fromUrl = false,
   maxFit,
   fitLabel = "Fit diagram to screen",
   stageLabel = "Diagram view",
@@ -231,11 +254,13 @@ function openViewer({
   height: number;
   label: string;
   opener: HTMLElement | null;
+  focus?: FocusTarget | null;
+  fromUrl?: boolean;
   maxFit?: number;
   fitLabel?: string;
   stageLabel?: string;
 }): DiagramViewerHandle {
-  active?.close();
+  active?.close({ unmounting: true });
   const doc = node.ownerDocument;
   const win = doc.defaultView;
 
@@ -334,6 +359,7 @@ function openViewer({
       }
       dialog.remove();
       if (active === handle) active = null;
+      historyHandle.close({ unmounting: closeUnmounting });
     },
     returnFocus() {
       if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -446,12 +472,23 @@ function openViewer({
   fit.addEventListener("click", () => dispatch({ type: "fit" }));
   close.addEventListener("click", () => dispatch({ type: "close" }));
 
+  let closeUnmounting = false;
+  const historyHandle = openExpandedHistory({
+    focus,
+    fromUrl,
+    onClose: () => dispatch({ type: "close" }),
+    win,
+  });
+
   const handle: DiagramViewerHandle = {
     dialog,
     get state() {
       return state;
     },
-    close: () => dispatch({ type: "close" }),
+    close: (options) => {
+      closeUnmounting = !!options?.unmounting;
+      dispatch({ type: "close" });
+    },
   };
   active = handle;
 

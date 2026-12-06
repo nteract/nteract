@@ -14,7 +14,7 @@ import {
   REFUSAL_LIMIT,
   backoffStep,
 } from "./reconnect-machine.ts";
-import { SERVER_BUSY, SERVER_UNREACHABLE } from "./alerts.ts";
+import { PAGE_RECONNECTING, SAVE_UNCONFIRMED } from "./alerts.ts";
 import { SLOW_SAVE_MS } from "./sync-status-machine.ts";
 import { CATCH_UP_LIMIT_MS, CATCH_UP_SHOW_MS } from "./catch-up-machine.ts";
 import { VirtualTimeScheduler } from "rxjs";
@@ -544,7 +544,7 @@ test("eight admitted Project leases reconnect at base delay despite discovery an
     hostClose(socket, 4503, "project_lease_expired");
     f.session.socketDisconnected(socket);
     assert.equal(f.session.retryAttempts, 1, `lease cycle ${cycle + 1}`);
-    assert.notEqual(f.session.connectionProblem, SERVER_UNREACHABLE);
+    assert.notEqual(f.session.connectionProblem, PAGE_RECONNECTING);
     const count = f.sockets.length;
     await f.advance(249);
     assert.equal(f.sockets.length, count);
@@ -565,10 +565,7 @@ test("eight admitted Project leases reconnect at base delay despite discovery an
   assert.equal(f.session.retryTimer, undefined);
 });
 
-for (const [reason, expectedCopy] of [
-  ["temporarily_unavailable", SERVER_BUSY],
-  ["project_lease_expired", SERVER_UNREACHABLE],
-]) {
+for (const reason of ["temporarily_unavailable", "project_lease_expired"]) {
   test(`eight early ${reason} closes before admission still back off and report an outage`, async (t) => {
     const f = fixture(t, { random: () => 0, date: true });
     f.hooks.setup = async () => {
@@ -580,11 +577,11 @@ for (const [reason, expectedCopy] of [
       assert.equal(f.session.retryAttempts, attempt);
       if (attempt < 8) await f.advance(backoffStep(attempt - 1) / 2);
     }
-    assert.equal(f.session.connectionProblem, expectedCopy);
+    assert.equal(f.session.connectionProblem, PAGE_RECONNECTING);
   });
 }
 
-test("eight admitted but unstable generic 4503 closes retain exponential backoff and show busy copy", async (t) => {
+test("eight admitted but unstable generic 4503 closes retain exponential backoff and show the reconnecting notice", async (t) => {
   const f = fixture(t, { random: () => 0, date: true });
   f.hooks.receipt = (request) => Response.json({ durableHeads: request.heads });
   await f.session.openConnection(false);
@@ -596,7 +593,7 @@ test("eight admitted but unstable generic 4503 closes retain exponential backoff
     assert.equal(f.session.retryAttempts, attempt);
     if (attempt < 8) await f.advance(backoffStep(attempt - 1) / 2);
   }
-  assert.equal(f.session.connectionProblem, SERVER_BUSY);
+  assert.equal(f.session.connectionProblem, PAGE_RECONNECTING);
 });
 
 test("refused native admission does not reset reconnect backoff", async (t) => {
@@ -1608,13 +1605,13 @@ test("an outage past the reconnect threshold shows one plain sentence until the 
   assert.equal(f.session.problem, "", "no banner before the threshold");
   await f.advance(backoffStep(f.session.retryAttempts - 1) / 2);
   assert.equal(f.session.retryAttempts, OUTAGE_ATTEMPTS);
-  assert.equal(f.session.problem, SERVER_UNREACHABLE);
+  assert.equal(f.session.problem, PAGE_RECONNECTING);
   assert.doesNotMatch(f.session.problem, /\d{3}/, "no status code");
   assert.equal(f.session.status, "Offline");
   assert.ok(f.session.retryTimer, "retries continue past the report");
   // Later failures repeat the report; it stays one sentence.
   await f.advance(backoffStep(f.session.retryAttempts - 1) / 2);
-  assert.equal(f.session.problem, SERVER_UNREACHABLE);
+  assert.equal(f.session.problem, PAGE_RECONNECTING);
 
   f.hooks.connect = undefined;
   f.mutate("Typed during the outage");
@@ -1674,7 +1671,7 @@ test("transient receipt failures retry quietly; an outage reports once and recon
         assert.equal(f.session.problem, "");
         await f.advance(backoffStep(attempt));
       }
-      assert.equal(f.session.problem, SERVER_UNREACHABLE);
+      assert.equal(f.session.problem, SAVE_UNCONFIRMED);
       assert.equal(f.session.receiptRetryTimer, undefined);
       const spent = f.requests.length;
       await f.advance(3_600_000);
@@ -1715,15 +1712,15 @@ test("edits during a receipt outage don't restart its quiet window; one success 
     f.session.queueSaved();
     await f.advance(1500);
   }
-  assert.equal(f.session.problem, SERVER_UNREACHABLE);
+  assert.equal(f.session.problem, SAVE_UNCONFIRMED);
   assert.equal(f.session.receiptState.outage, true);
   // More edits keep it on screen, including while their receipt is pending.
   for (let i = 0; i < 3; i++) {
     f.mutate(`Edit ${++edits}`);
     f.session.queueSaved();
-    assert.equal(f.session.problem, SERVER_UNREACHABLE);
+    assert.equal(f.session.problem, SAVE_UNCONFIRMED);
     await f.advance(1500);
-    assert.equal(f.session.problem, SERVER_UNREACHABLE);
+    assert.equal(f.session.problem, SAVE_UNCONFIRMED);
   }
   // One successful receipt clears it and ends the run.
   f.hooks.receipt = ({ heads }) => Response.json({ durableHeads: heads });
@@ -1762,7 +1759,7 @@ test("a wall-clock jump during a receipt outage neither hides nor hastens the no
       assert.equal(f.session.problem, "", "no notice before the threshold");
       // Back: the notice still comes once 20 s have passed.
       await quiet(4500);
-      assert.equal(f.session.problem, SERVER_UNREACHABLE);
+      assert.equal(f.session.problem, SAVE_UNCONFIRMED);
     });
   }
 });
@@ -1774,7 +1771,7 @@ test("signing out during an outage drops the stale outage notice for the sign-in
   await drain();
   f.hooks.connect = cloudflare503;
   await failReconnects(f, OUTAGE_ATTEMPTS);
-  assert.equal(f.session.problem, SERVER_UNREACHABLE);
+  assert.equal(f.session.problem, PAGE_RECONNECTING);
   // A renewal answers 401: the viewer hands the Page a signed-out session.
   assert.equal(f.session.acceptAuthentication({ identity: null, canWrite: false }), false);
   assert.equal(f.session.authRequired, true);
