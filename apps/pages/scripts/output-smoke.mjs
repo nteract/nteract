@@ -573,7 +573,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   // A module view's entry imports a Page import, a data/ file and a library
   // by bare name. All three resolve through the import map the frame runtime
   // appends at mount; the library's integrity is in that map too.
@@ -862,25 +862,32 @@ try {
   await page.screenshot({ path: new URL("narrow.png", out).pathname });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.evaluate(() => window.postMessage({ type: "error", message: "forged" }, "*"));
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   // A new recording is a buffer change: the same frame keeps its local state.
   await page.evaluate(() => window.fixture.change());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   await expect(frame.locator("main")).toHaveAttribute("data-recording-changes", "1");
   assert.equal(await page.locator("iframe").getAttribute("src"), frameUrl);
   await expect(frame.locator("output")).toHaveText("0.75");
   await expect(page.getByRole("button", { name: "Retry interactive view" })).toBeHidden();
   // A code change remounts; its failed load can be retried.
   await page.evaluate(() => window.fixture.transient());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "failed");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute(
+    "data-output-state",
+    "failed",
+  );
   await expect(page.locator("iframe")).toHaveCount(0);
   await page.getByRole("button", { name: "Retry interactive view" }).click();
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   if (process.env.PAGES_OUTPUT_CDN) {
     await page.evaluate(() => window.fixture.example());
-    await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready", {
-      timeout: 30000,
-    });
+    await expect(page.locator(".pages-anywidget-view")).toHaveAttribute(
+      "data-output-state",
+      "ready",
+      {
+        timeout: 30000,
+      },
+    );
     await expect(frame.locator("canvas")).toBeVisible();
     await page.screenshot({ path: new URL("dmel-narrow.png", out).pathname });
     await page.setViewportSize({ width: 1200, height: 850 });
@@ -891,7 +898,7 @@ try {
     await page.getByLabel("Appearance").selectOption("light");
   }
   await page.evaluate(() => window.fixture.layout());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   const assertFits = async () => {
     await expect
       .poll(async () =>
@@ -965,9 +972,12 @@ try {
   await page.screenshot({ path: new URL("upstream-composed-wide.png", out).pathname });
   await page.getByLabel("Appearance").selectOption("light");
   await page.evaluate(() => window.fixture.audio());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "ready");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   await page.evaluate(() => window.fixture.fail());
-  await expect(page.locator("section")).toHaveAttribute("data-output-state", "failed");
+  await expect(page.locator(".pages-anywidget-view")).toHaveAttribute(
+    "data-output-state",
+    "failed",
+  );
   await expect(page.getByText("intentional failure")).toBeVisible();
   await expect(page.locator("iframe")).toHaveCount(0);
   await page.evaluate(() => window.fixture.destroy());
