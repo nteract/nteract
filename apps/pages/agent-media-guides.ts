@@ -245,9 +245,9 @@ Import \`maplibre-gl\` for a pannable WebGL map. Its controls stylesheet and wor
 
 ## Map boundaries
 
-Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. For a GeoJSON FeatureCollection, skip the TopoJSON conversion and use the same winding check below.
+Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. For a GeoJSON source, pass its features through the same districtFeature helper. Omit the mesh and set a stroke on Plot.geo to outline the districts.
 
-If a Mercator map fills the frame and the districts shrink to a dot, check polygon winding before changing the projection or zoom. RFC 7946 specifies counterclockwise exterior rings. D3 spherical projections (including Plot’s Mercator) expect clockwise exteriors for regions smaller than a hemisphere. A district whose exterior measures over half the sphere (2π steradians) encloses the rest of the world in D3. Check each polygon separately and reverse its holes along with its exterior. This check assumes district-sized polygons; a region intentionally larger than a hemisphere needs its original winding.
+If a Mercator map fills the frame and the districts shrink to a dot, check polygon winding before changing the projection or zoom. RFC 7946 specifies counterclockwise exterior rings. D3 spherical projections (including Plot’s Mercator) expect clockwise exteriors for regions smaller than a hemisphere. With the exterior wound the other way, D3 measures the rest of the globe as the district’s interior. A reading above 2π steradians (half the globe) flags this for district-sized polygons. Check each polygon separately and reverse its holes along with its exterior. For regions that can cover a hemisphere or more, choose winding from the intended interior instead of using this size check.
 
 [D3 spherical geometry](https://d3js.org/d3-geo) · [RFC 7946 polygon rings](https://www.rfc-editor.org/rfc/rfc7946#section-3.1.6)
 
@@ -275,8 +275,9 @@ function districtFeature(f) {
 export async function render({ model, el }) {
   const topology = await model.get("boundaries").json();
   const districts = topology.objects.districts;
-  const collection = feature(topology, districts);
-  const areas = { ...collection, features: collection.features.map(districtFeature) };
+  const geo = feature(topology, districts);
+  const features = geo.type === "FeatureCollection" ? geo.features : [geo];
+  const areas = { type: "FeatureCollection", features: features.map(districtFeature) };
   const borders = mesh(topology, districts, (a, b) => a !== b);
   el.append(Plot.plot({
     projection: { type: "mercator", domain: areas },
