@@ -762,10 +762,10 @@ test("delete_project keeps its receipt under the caller's account", async (t) =>
   assert.equal(await owned.get(`host/operation/${nonce}`), undefined);
   assert.equal((await w.receipt(nonce)).pending, false);
   assert.deepEqual(await w.call("owner", "delete_project", args), deleted);
-  // A nonce outside the pattern is refused before any work.
+  // A nonce outside the allowed bounds is refused before any work.
   const malformed = await w.call("owner", "delete_project", {
     ...args,
-    nonce: `v1_${"a".repeat(64)}_${nonce}`,
+    nonce: "a".repeat(129),
   });
   assert.equal(malformed.status, 400, JSON.stringify(malformed.body));
   assert.equal(malformed.body.code, "invalid_nonce");

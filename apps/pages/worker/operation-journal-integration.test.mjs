@@ -594,9 +594,10 @@ test("a malformed nonce or revision is refused before the journal is touched", a
   const f = fixture();
   const revision = await f.revision();
   for (const [args, code] of [
-    [{ nonce: "short", revision }, "invalid_nonce"],
-    [{ nonce: "x".repeat(65), revision }, "invalid_nonce"],
-    [{ nonce: "has:colon", revision }, "invalid_nonce"],
+    [{ nonce: "", revision }, "invalid_nonce"],
+    [{ nonce: "   ", revision }, "invalid_nonce"],
+    [{ nonce: "x".repeat(129), revision }, "invalid_nonce"],
+    [{ nonce: "has\nnewline", revision }, "invalid_nonce"],
     [{ revision }, "invalid_nonce"],
     [{ nonce: "no-revision" }, "invalid_revision"],
     [{ nonce: "comments-letter", revision: "c1" }, "invalid_revision"],

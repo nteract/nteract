@@ -5192,8 +5192,8 @@ keeps showing JSON cards.
 
 After a conflict, reread before constructing new work. For an uncertain outcome,
 retry the **identical nonce and payload** from the same account. Every agent
-write takes a `nonce`, the caller's own: 6–64 letters, digits, `_` or `-`
-(`^[A-Za-z0-9_-]{6,64}$`), a new UUID for each new operation. Anything else is
+write takes a `nonce`, the caller's own: a non-empty string of 1–128
+non-control characters (not whitespace-only), new for each operation. Anything else is
 `400 invalid_nonce`. The host keys the receipt by the caller's principal, the
 receipt lane and the nonce:
 

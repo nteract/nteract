@@ -59,7 +59,7 @@ test("guarded writes refuse a stale or malformed revision with a code, not just 
   }
   const badKey = await f.tool("owner", "edit_page", {
     revision: await f.revision(),
-    nonce: "short",
+    nonce: "",
     operations: [{ op: "set_title", title: "Changed" }],
   });
   assert.equal(badKey.status, 400);

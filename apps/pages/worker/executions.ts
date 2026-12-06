@@ -10,7 +10,7 @@
 import { HttpError } from "./auth.ts";
 import { imageAssetKey } from "./image-assets.ts";
 import { validAssetId } from "../shared/image-assets.ts";
-import { validNonce } from "../model/nonce.ts";
+import { NONCE_ERROR_MESSAGE, validNonce } from "../model/nonce.ts";
 import {
   DEFAULT_EXECUTION_LIST_LIMIT,
   EXECUTION_SCHEMA_VERSION,
@@ -295,8 +295,7 @@ export function validateRecordExecutionArgs(
   for (const key of Object.keys(args)) {
     if (!RECORD_FIELDS.has(key)) invalid(`Unknown argument "${key}"`);
   }
-  if (!validNonce(args.nonce))
-    invalid("nonce must be 6-64 letters, digits, underscores, or hyphens", "invalid_nonce");
+  if (!validNonce(args.nonce)) invalid(NONCE_ERROR_MESSAGE, "invalid_nonce");
   if (args.execution_id !== undefined && !validExecutionId(args.execution_id))
     invalid("execution_id must be 1-128 safe identifier characters", "invalid_execution_id");
   if (

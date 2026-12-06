@@ -405,12 +405,17 @@ export function validateEditFields(op: PassageInput) {
   const fields = EDIT_FIELDS.get(op.op ?? "");
   if (!fields) return;
   const unexpected = Object.keys(op).find((field) => !["op", ...fields].includes(field));
-  if (unexpected)
+  if (unexpected) {
+    const hint =
+      op.op === "set_node" && unexpected === "markdown"
+        ? " (use replace_match or replace_nodes to edit text)"
+        : "";
     throw refused(
       "field_unexpected",
-      `${op.op} does not take ${String(unexpected).slice(0, 64)}; its fields are ${takenFields(op.op!)}`,
+      `${op.op} does not take ${String(unexpected).slice(0, 64)}${hint}; its fields are ${takenFields(op.op!)}`,
       unexpected,
     );
+  }
   if (fields.includes("markdown") && typeof op.markdown !== "string")
     throw refused("field_invalid", `${op.op} requires a markdown string`, "markdown");
 }

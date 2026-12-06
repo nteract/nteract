@@ -239,7 +239,7 @@ test("guide has callers send their own nonce and name revisions, never heads or 
     /retry_key_prefix|retry_token|retry_until|retry_expired|idempotency_key|base_heads|expected_heads|since_heads|comment_heads|stale_heads|current_heads/,
   );
   assert.doesNotMatch(guide, /[a-f0-9]{64}/);
-  assert.match(prose, /Send a new UUID as nonce for each new request/);
+  assert.match(prose, /Send a unique non-empty nonce for each new request/);
   assert.match(prose, /another account's identical nonce is another request/);
   assert.match(guide, /"nonce": "<new UUID>"/);
   assert.match(guide, /"revision": "<revision from read_page>"/);

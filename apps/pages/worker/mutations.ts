@@ -1,6 +1,7 @@
 import * as A from "@automerge/automerge";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
+import { NONCE_ERROR_MESSAGE } from "../model/nonce.ts";
 import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.ts";
 import { requireSupportedSchema } from "../model/schema-features.ts";
 import {
@@ -91,12 +92,7 @@ export function operationKey(
  * Refuse a write without a well-formed nonce, before any other work.
  */
 export function requireNonce(args: { nonce?: unknown } | null | undefined) {
-  if (!validNonce(args?.nonce))
-    reject(
-      400,
-      "nonce must be 6–64 letters, digits, underscores or hyphens, new for each request",
-      "invalid_nonce",
-    );
+  if (!validNonce(args?.nonce)) reject(400, NONCE_ERROR_MESSAGE, "invalid_nonce");
 }
 /**
  * `agent` is the client's resolved `{ name?, model? }` assertion, for a write

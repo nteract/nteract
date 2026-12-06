@@ -98,7 +98,7 @@ export function guardCommentIntent(
   if (action !== "add") return args;
   const { node_id: _address, ...intent } = args;
   if (!passageComment(operation, args))
-    return { ...intent, block_id: commentTarget(current, args, ["block"]).key };
+    return { ...intent, block_id: commentTarget(current, args, ["block", "node"]).key };
   if (!headsShape(baseHeads))
     fail(400, "revision from read_page is required for a passage comment", "invalid_revision");
   const currentHeads = A.getHeads(current);

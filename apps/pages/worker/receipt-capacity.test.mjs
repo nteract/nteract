@@ -4,7 +4,13 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Catalog } from "./index.ts";
 import { COMMENTS_DOC, documentMutation, operationKey } from "./mutations.ts";
-import { HORIZON, readRevision, reserveOperation } from "./operation-journal.ts";
+import {
+  HORIZON,
+  INTERNAL_PREFIX,
+  readRevision,
+  receiptKey,
+  reserveOperation,
+} from "./operation-journal.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 class Storage {
@@ -205,19 +211,15 @@ test("host migrations reserve in their own key space, past full client budgets",
     entry: entry(2),
   });
   assert.equal(storage.values.has(key), false);
-  // Client keys can't name the internal space.
-  await assert.rejects(
-    documentMutation({
-      storage,
-      handle: { doc: () => A.from({ page_id: "p" }) },
-      operation: "edit_page",
-      args: { nonce: "internal:preserved_markdown_two", revision: "r1" },
-      identity: { principal: "user:one", driver: "API" },
-      apply: () => {},
-      flush: async () => {},
-    }),
-    { code: "invalid_nonce" },
-  );
+  // Client keys can't name the internal space: even a nonce starting with
+  // `internal:` is prefixed with `host/operation/n1_<account>_<lane>_`.
+  const clientKey = await receiptKey({
+    principal: "user:one",
+    lane: "page",
+    nonce: "internal:preserved_markdown_two",
+  });
+  assert.ok(clientKey.startsWith("host/operation/n1_"));
+  assert.ok(!clientKey.startsWith(INTERNAL_PREFIX));
 });
 
 test("1,500 comment writes leave the Page writable, and recent receipts still replay", async (t) => {

@@ -549,7 +549,7 @@ test("each refusal carries its code and status, over HTTP and as MCP structured 
     ["invalid_position", 400, s.moveArgs(a, TOP, { before: a })],
     ["position_sibling_unknown", 400, s.moveArgs(a, TOP, { after: c })],
     ["position_sibling_unknown", 400, s.moveArgs(a, TOP, { before: trashed })],
-    ["invalid_nonce", 400, { ...s.moveArgs(a, TOP), nonce: "bad" }],
+    ["invalid_nonce", 400, { ...s.moveArgs(a, TOP), nonce: "" }],
   ];
   for (const [code, status, args] of cases) {
     const label = `${code}: ${JSON.stringify(args)}`;
