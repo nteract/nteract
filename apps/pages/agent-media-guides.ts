@@ -204,6 +204,41 @@ Use these references for APIs and examples. For Pages views, use the exact impor
 - [TopoJSON Client API](https://github.com/topojson/topojson-client/tree/v3.1.0#api-reference) for features, borders, and neighbors.
 - [React API](https://react.dev/reference/react), [Lucide React icons](https://lucide.dev/guide/packages/lucide-react), and [KaTeX supported functions](https://katex.org/docs/supported.html).
 
+## Audio excerpts
+
+Import WaveSurfer from \`wavesurfer.js\` to draw and seek through a waveform. Add the optional Regions plugin from \`wavesurfer.js/dist/plugins/regions.esm.js\` for draggable time intervals. Bind the recording as a Page source, load its bytes with \`await wave.loadBlob(new Blob([await model.get("recording").arrayBuffer()], {type:"audio/wav"}))\`, and call \`wave.destroy()\` on disposal. Match the Blob type to your source. This example reads the whole source and accepts clips up to 5 MiB. For longer recordings, bind an excerpt or use a CORS-enabled media URL that the reader can access. With a media URL, supplying precomputed peaks and duration lets WaveSurfer draw the waveform without decoding the entire recording. Start playback from a reader gesture.
+
+\`\`\`js
+import WaveSurfer from "wavesurfer.js";
+import Regions from "wavesurfer.js/dist/plugins/regions.esm.js";
+
+export async function render({ el, model, signal }) {
+  const bytes = await model.get("recording").arrayBuffer();
+  if (signal.aborted) return;
+  const container = document.createElement("div");
+  const replay = document.createElement("button");
+  replay.textContent = "Replay excerpt";
+  replay.disabled = true;
+  el.append(container, replay);
+  const wave = WaveSurfer.create({ container });
+  signal.addEventListener("abort", () => wave.destroy(), { once: true });
+  const regions = wave.registerPlugin(Regions.create());
+  try {
+    await wave.loadBlob(new Blob([bytes], { type: "audio/wav" }));
+    if (signal.aborted) return;
+    const clip = regions.addRegion({ start: 0, end: Math.min(1, wave.getDuration()), color: "rgba(30,160,140,0.25)" });
+    replay.onclick = () => clip.play(true);
+    replay.disabled = false;
+  } catch (error) {
+    if (signal.aborted) return;
+    wave.destroy();
+    throw error;
+  }
+}
+\`\`\`
+
+[WaveSurfer documentation and examples](https://wavesurfer.xyz/) · [Regions API](https://wavesurfer.xyz/docs/modules/plugins_regions.html)
+
 ## Street maps
 
 Import \`maplibre-gl\` for a pannable WebGL map. Its controls stylesheet and worker load with the library. Give the map container an explicit height, pass a CORS-enabled HTTPS style URL (and retain the provider attribution), and return a cleanup function that calls \`map.remove()\`. A D3 histogram can update an existing map layer with \`map.setFilter\` on each brush event. Test rendering in a browser with WebGL.

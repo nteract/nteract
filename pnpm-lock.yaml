@@ -838,6 +838,9 @@ importers:
       vega-tooltip:
         specifier: 1.1.0
         version: 1.1.0
+      wavesurfer.js:
+        specifier: 8.1.1
+        version: 8.1.1
       wordgard:
         specifier: 0.7.0
         version: 0.7.0
@@ -9307,6 +9310,9 @@ packages:
     resolution: {integrity: sha512-3e04qkoN3LxTMLakdqeWth8nih8usyg+sf1Bgdf9wwUkp05iuK1eSY/QpLvscT/+F/gA89+LpUmmgBtesbqI2Q==}
     engines: {node: '>=10'}
     hasBin: true
+
+  wavesurfer.js@8.1.1:
+    resolution: {integrity: sha512-Bcs4PqL9FKO6UfKBYW2VdDA0uK14TIYMZ2qEouyGKJNRQq4f0Xk9gMHZVyvCTRFtm0lDa16s54C21sAHmZTk+g==}
 
   wcwidth@1.0.1:
     resolution: {integrity: sha512-XHPEwS0q6TaxcvG85+8EYkbiCux2XtWG2mkc47Ng2A77BQu9+DqIOJldST4HgPkuea7dvKSj5VgX3P1d4rW8Tg==}
@@ -19033,6 +19039,8 @@ snapshots:
       debug: 4.4.3(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
+
+  wavesurfer.js@8.1.1: {}
 
   wcwidth@1.0.1:
     dependencies:

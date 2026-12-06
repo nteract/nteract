@@ -425,6 +425,8 @@ test("the offline checker exposes the pinned optional libraries' ESM exports", a
     "lucide-react",
     "topojson-client",
     "maplibre-gl",
+    "wavesurfer.js",
+    "wavesurfer.js/dist/plugins/regions.esm.js",
     ...Object.keys(viewComponents),
   ]) {
     const module = await import(id);

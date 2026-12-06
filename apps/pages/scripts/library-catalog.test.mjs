@@ -84,6 +84,7 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
       id !== "pele" &&
       id !== "katex" &&
       id !== "topojson-client" &&
+      !id.startsWith("wavesurfer.js") &&
       id !== "maplibre-gl",
   );
   const baseline = await buildLibraryCatalog(app, { entries: established });
@@ -100,6 +101,8 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
     "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");
   assert.ok(new TextDecoder().decode(files.get(imports.katex)).includes(integrity));
   for (const id of [
+    "wavesurfer.js",
+    "wavesurfer.js/dist/plugins/regions.esm.js",
     "topojson-client",
     "katex",
     "pele",
@@ -147,6 +150,15 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
   assert.deepEqual([...staticFiles("maplibre-gl")], []);
   for (const id of Object.keys(imports).filter((id) => id !== "maplibre-gl")) {
     assert.ok(!staticFiles(id).has(imports["maplibre-gl"]), id);
+  }
+  for (const audio of ["wavesurfer.js", "wavesurfer.js/dist/plugins/regions.esm.js"]) {
+    assert.deepEqual([...staticFiles(audio)], []);
+    const bundle = Buffer.from(files.get(imports[audio])).toString("base64");
+    const { default: api } = await import("data:text/javascript;base64," + bundle);
+    assert.equal(typeof api.create, "function", audio);
+    for (const id of Object.keys(imports).filter((id) => id !== audio)) {
+      assert.ok(!staticFiles(id).has(imports[audio]), id);
+    }
   }
   const plot = staticFiles("@observablehq/plot");
   const families = ["semiotic/network", "semiotic/xy", "semiotic/ordinal"].map(staticFiles);

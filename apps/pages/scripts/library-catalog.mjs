@@ -218,6 +218,12 @@ link.href = local.origin === ${JSON.stringify(managedLibraryOrigin)} ? ${JSON.st
 document.head.append(link);`;
               } else if (id === VEGA_CHART_LIBRARY) {
                 contents = `export * from ${JSON.stringify(vegaFrame)};`;
+              } else if (id === "wavesurfer.js" || id.startsWith("wavesurfer.js/")) {
+                const license = await readFile(
+                  path.join(app, "node_modules/wavesurfer.js/LICENSE"),
+                  "utf8",
+                );
+                contents = `/*!\n${license}\n*/\nexport { default } from '${id}';`;
               } else if (id === "plotly.js") {
                 const license = await readFile(
                   requireFromApp.resolve("plotly.js-dist-min/LICENSE"),
