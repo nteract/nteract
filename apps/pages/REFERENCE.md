@@ -1683,20 +1683,22 @@ A host restart is not an error the person can act on:
   same treatment (`isUnansweredFailure`); timed-out receipts still report an
   error because they block saving. Receipts retry on the same backoff.
 - **Outage banner:** starting on the 7th consecutive failure (about 15–30 s in),
-  the Page shows `"Pages can't reach the server. Your changes are saved on this
-  device."` and keeps retrying until an admitted connection clears it and
+  the Page shows “Reconnecting…” with the effect on edits or comments for the
+  current access level and keeps retrying until an admitted connection clears it and
   restarts the receipt. Receipts and session checks use a timer instead of a
   count (`OUTAGE_MS`, 20 s) because edits and reconnects also trigger them:
-  receipt failures time from the first failure after the last successful receipt
+  receipt failures say that Pages cannot confirm the latest changes were saved. They time from the first failure after the last successful receipt
   across edits, and the session-refresh machine tracks unreachable streaks so
-  library screens show the same message until a session request succeeds (a tab
+  library screens say that Pages is retrying the sign-in check until it succeeds (a tab
   with no account yet shows the raw check error instead). Both use one monotonic
   clock (`performance.now()`, [monotonic.ts](viewer/monotonic.ts)) so system
   clock changes cannot hide or hasten the notice.
 - **Auth refusals & deduplication:** server-refused renewals (`401` or `403`)
   sign the tab out and show `"Your session ended. Sign in again."`, the `403`
   message, or the open Page's sign-in prompt. Each screen renders banners from
-  one deduplicated list ([alerts.ts](viewer/alerts.ts)).
+  one deduplicated list ([alerts.ts](viewer/alerts.ts)). A reconnecting Page already
+  explains delayed updates, so it takes precedence over the sign-in check notice.
+  A delayed save confirmation and a delayed sign-in check can appear independently.
 
 The status line separates syncing from saving. Every head change asks the host
 for a receipt, but only a local edit marks the replica as holding unacknowledged

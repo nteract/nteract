@@ -7,12 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
-import {
-  SERVER_BUSY,
-  SERVER_UNREACHABLE,
-  SERVER_UNREACHABLE_ACTION,
-  SESSION_ENDED,
-} from "./alerts.ts";
+import { PAGE_RECONNECTING, SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { safeReturnTo } from "../worker/http-safety.ts";
@@ -1070,7 +1065,7 @@ test("a lasting outage shows a sticky warning and hides the saved indicator unti
     history.replaceState(null, "", "/");
   });
   const session = fakeSession(ROADMAP, "one", "Outage fixture");
-  session.problem = SERVER_UNREACHABLE;
+  session.problem = PAGE_RECONNECTING;
   globalThis.__openPage = async () => session;
   globalThis.__editor = {
     ...editorSurface,
@@ -1081,13 +1076,13 @@ test("a lasting outage shows a sticky warning and hides the saved indicator unti
   await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
   await settle();
   const strip = '.status-stack > [data-variant="strip"][data-tone="warning"][role="alert"]';
-  assert.equal(document.querySelector(strip)?.textContent, SERVER_UNREACHABLE);
+  assert.equal(document.querySelector(strip)?.textContent, PAGE_RECONNECTING);
   assert.equal(document.querySelector(".fixture-status"), null);
   await act(() => {
     session.statusKey = "saving";
     session.rename("Offline edit");
   });
-  assert.equal(document.querySelector(strip)?.textContent, SERVER_UNREACHABLE);
+  assert.equal(document.querySelector(strip)?.textContent, PAGE_RECONNECTING);
   assert.equal(document.querySelector(".fixture-status")?.textContent, "saving");
   for (const [canWrite, canComment, expected] of [
     [true, true, "Reconnecting… You and others may not see each other’s latest edits yet."],
@@ -1099,7 +1094,12 @@ test("a lasting outage shows a sticky warning and hides the saved indicator unti
     [false, false, "Reconnecting… You may not see the latest edits yet."],
   ]) {
     await act(() => {
-      Object.assign(session, { problem: SERVER_BUSY, canWrite, canComment, statusKey: "saved" });
+      Object.assign(session, {
+        problem: PAGE_RECONNECTING,
+        canWrite,
+        canComment,
+        statusKey: "saved",
+      });
       session.rename("Reconnecting");
     });
     assert.equal(document.querySelector(strip)?.textContent, expected);
