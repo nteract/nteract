@@ -35,6 +35,8 @@ function full(values = {}) {
   return bundle({
     NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
     PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+    PAGES_SLACK_BOT_TOKEN: SLACK_BOT,
+    PAGES_SLACK_SIGNING_SECRET: SLACK_SIGNING,
     ...values,
   });
 }
@@ -85,10 +87,11 @@ test("a deployment without the STS binding keeps its own values", async () => {
   assert.equal(await withPagesSecrets(env), env);
 });
 
-test("the STS bundle supplies the keyring and exchange secret and is read once per isolate", async () => {
+test("the STS bundle supplies the keyring, exchange secret and both Slack keys once per isolate", async () => {
   const calls = { count: 0, requests: [] };
   const env = legacyEnv({
-    STS: binding(full({ PAGES_SLACK_BOT_TOKEN: "xoxb-from-sts" }), calls),
+    PAGES_SLACK_TEAM_ID: "T_TEST",
+    STS: binding(full({ PAGES_SLACK_BOT_TOKEN: "bot-from-sts" }), calls),
   });
   assert.equal(hasSts(env), true);
   const first = await withPagesSecrets(env);
@@ -96,6 +99,8 @@ test("the STS bundle supplies the keyring and exchange secret and is read once p
   assert.equal(calls.count, 1);
   assert.equal(first.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
   assert.equal(first.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+  assert.equal(first.PAGES_SLACK_BOT_TOKEN, "bot-from-sts");
+  assert.equal(first.PAGES_SLACK_SIGNING_SECRET, SLACK_SIGNING);
   assert.equal(Object.hasOwn(first, "NOTEBOOK_CLOUD_APP_SESSION_SECRET"), false);
   assert.equal(second.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
 });
@@ -155,18 +160,72 @@ test("a name the bundle lists as missing refuses the read the same way", async (
   await assert.rejects(withPagesSecrets(listed), /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
 });
 
-test("the bundle never supplies the two Slack preview secrets", async () => {
+test("the bundle replaces both Slack preview keys the deployment still holds", async () => {
   const env = legacyEnv({
+    PAGES_SLACK_TEAM_ID: "T_TEST",
     STS: binding(
       full({
-        PAGES_SLACK_BOT_TOKEN: "xoxb-from-sts",
+        PAGES_SLACK_BOT_TOKEN: "bot-from-sts",
         PAGES_SLACK_SIGNING_SECRET: "signing-from-sts",
       }),
     ),
   });
   const secured = await withPagesSecrets(env);
-  assert.equal(secured.PAGES_SLACK_BOT_TOKEN, SLACK_BOT);
-  assert.equal(secured.PAGES_SLACK_SIGNING_SECRET, SLACK_SIGNING);
+  assert.equal(secured.PAGES_SLACK_BOT_TOKEN, "bot-from-sts");
+  assert.equal(secured.PAGES_SLACK_SIGNING_SECRET, "signing-from-sts");
+});
+
+test("a bundle that lacks a Slack name fails the read instead of falling back", async () => {
+  const env = legacyEnv({
+    PAGES_SLACK_TEAM_ID: "T_TEST",
+    STS: binding(
+      bundle({
+        NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+        PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+        PAGES_SLACK_BOT_TOKEN: SLACK_BOT,
+      }),
+    ),
+  });
+  await assert.rejects(withPagesSecrets(env), /bundle lacks PAGES_SLACK_SIGNING_SECRET/);
+});
+
+test("Slack-off gateway serves health and leaves the Slack route off with just the old STS grant", async () => {
+  const sts = binding(
+    bundle(
+      { NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING, PAGES_KILO_EXCHANGE_SECRET: EXCHANGE },
+      { missing: ["PAGES_SLACK_BOT_TOKEN", "PAGES_SLACK_SIGNING_SECRET"] },
+    ),
+  );
+  const env = legacyEnv({ STS: sts, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid" });
+  for (const teamId of [undefined, ""]) {
+    const off = { ...env, PAGES_SLACK_TEAM_ID: teamId };
+    const health = await worker.fetch(new Request("https://pages.invalid/health"), off, {
+      waitUntil() {},
+    });
+    assert.equal(health.status, 200);
+    const preview = await worker.fetch(
+      new Request("https://pages.invalid/api/slack/events", { method: "POST" }),
+      off,
+      { waitUntil() {} },
+    );
+    assert.equal(preview.status, 404);
+    const secured = await withPagesSecrets(off);
+    assert.equal(Object.hasOwn(secured, "PAGES_SLACK_BOT_TOKEN"), false);
+    assert.equal(Object.hasOwn(secured, "PAGES_SLACK_SIGNING_SECRET"), false);
+  }
+});
+
+test("queued Slack-on work rejects an incomplete Slack-off cache hit and retries after grant repair", async () => {
+  let response = full({ PAGES_SLACK_BOT_TOKEN: "" });
+  const sts = binding(() => response);
+  await withPagesSecrets(legacyEnv({ STS: sts }));
+  const on = legacyEnv({ STS: sts, PAGES_SLACK_TEAM_ID: "T_TEST" });
+  const queued = prepareQueuedPagesSecrets(on);
+  await assert.rejects(queued(), /bundle lacks PAGES_SLACK_BOT_TOKEN/);
+  assert.equal(sts.calls.count, 1);
+  response = full({ PAGES_SLACK_BOT_TOKEN: "repaired-bot" });
+  assert.equal((await withPagesSecrets(on)).PAGES_SLACK_BOT_TOKEN, "repaired-bot");
+  assert.equal(sts.calls.count, 2);
 });
 
 test("a denied bundle fails the read and leaves the deployment's values unused", async () => {
@@ -212,6 +271,8 @@ test("a stale bundle is rejected for the keyring and not cached", async () => {
               {
                 NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
                 PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+                PAGES_SLACK_BOT_TOKEN: SLACK_BOT,
+                PAGES_SLACK_SIGNING_SECRET: SLACK_SIGNING,
               },
               { stale: true },
             )
@@ -373,7 +434,12 @@ test("health refuses a missing, empty, or malformed broker keyring and retries a
     { NOTEBOOK_CLOUD_APP_SESSION_KEYS: "" },
     { NOTEBOOK_CLOUD_APP_SESSION_KEYS: "malformed keyring" },
   ]) {
-    let result = bundle({ PAGES_KILO_EXCHANGE_SECRET: EXCHANGE, ...values });
+    let result = bundle({
+      PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+      PAGES_SLACK_BOT_TOKEN: SLACK_BOT,
+      PAGES_SLACK_SIGNING_SECRET: SLACK_SIGNING,
+      ...values,
+    });
     const sts = binding(() => result);
     const env = legacyEnv({
       STS: sts,

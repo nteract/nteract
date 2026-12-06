@@ -6,7 +6,12 @@ import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import worker from "./index.ts";
 import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.ts";
 import { KILO_MEMBER_SEARCH_PATH, kiloDirectory, kiloMembers } from "./kilo-directory.ts";
-import { MAX_PROOF_LENGTH, exchangeKiloCode, kiloCapabilities } from "./kilo-exchange.ts";
+import {
+  DEFAULT_MINT_TIMEOUT_MS,
+  MAX_PROOF_LENGTH,
+  exchangeKiloCode,
+  kiloCapabilities,
+} from "./kilo-exchange.ts";
 import { handleKiloSignIn } from "./kilo-handoff.ts";
 import {
   DirectoryProtocolError,
@@ -81,6 +86,80 @@ test("a search posts the searcher's proof and query to Kilo on the deployment se
     proof: PROOF,
     query: "jes",
   });
+});
+
+test("a scoped directory sends an STS token for member search, never the secret", async () => {
+  const calls = [];
+  const fetcher = async (url, init) => {
+    calls.push({ url: String(url), init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ members: [] }), { status: 200 });
+  };
+  const mints = [];
+  const env = {
+    ...directoryEnv,
+    PAGES_KILO_SCOPED_DIRECTORY: "true",
+    STS: {
+      async mintTokens({ tokens }) {
+        mints.push(tokens);
+        return {
+          status: "ok",
+          tokens: [{ ...tokens[0], status: "issued", token: "scoped.member.token" }],
+        };
+      },
+    },
+  };
+  const directory = kiloDirectory(env, { fetcher });
+  assert.deepEqual(await directory.search({ ...searcher, query: "jes" }), { members: [] });
+  assert.deepEqual(mints, [
+    [{ audience: "web", scope: "web:pages-auth.organization-members.read" }],
+  ]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, `https://kilo.example${KILO_MEMBER_SEARCH_PATH}`);
+  assert.equal(calls[0].init.headers.authorization, "Bearer scoped.member.token");
+  assert.equal(calls[0].init.headers.authorization.includes(client.secret), false);
+});
+
+test("scoped search and resolve without STS refuse instead of sending the shared secret", async () => {
+  let calls = 0;
+  const directory = kiloDirectory(
+    { ...directoryEnv, PAGES_KILO_SCOPED_DIRECTORY: "true" },
+    {
+      fetcher: async () => {
+        calls++;
+        return new Response(JSON.stringify({ members: [] }));
+      },
+    },
+  );
+  await assert.rejects(directory.search({ ...searcher, query: "jes" }), DirectoryUnavailable);
+  await assert.rejects(
+    directory.resolve({ ...searcher, memberId: "test-member" }),
+    DirectoryUnavailable,
+  );
+  assert.equal(calls, 0);
+});
+
+test("a stalled member-search mint is DirectoryUnavailable and never calls Kilo", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  const env = {
+    ...directoryEnv,
+    PAGES_KILO_SCOPED_DIRECTORY: "true",
+    STS: {
+      mintTokens() {
+        return new Promise(() => {});
+      },
+    },
+  };
+  const directory = kiloDirectory(env, {
+    fetcher: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ members: [] }), { status: 200 });
+    },
+  });
+  const pending = directory.search({ ...searcher, query: "jes" });
+  t.mock.timers.tick(DEFAULT_MINT_TIMEOUT_MS);
+  await assert.rejects(pending, DirectoryUnavailable);
+  assert.equal(calls, 0);
 });
 
 test("the directory reads what an exchange reported, credential included", () => {
