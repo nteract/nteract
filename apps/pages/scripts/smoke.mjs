@@ -178,7 +178,7 @@ const moveResponse = await fetch(origin + "/mcp", {
 const movedResult = await moveResponse.json();
 assert.equal(movedResult.result?.isError, undefined, JSON.stringify(movedResult));
 const moved = await tool(cookie, "read_page", { page_id: page.page_id });
-assert.equal(moved.outline.entries[0].node_id, beforeMoveOutline.outline.entries[1].node_id);
+assert.equal(moved.blocks.length, 1);
 assert.equal(moved.blocks[0].markdown, finalMarkdown);
 assert.equal(moved.comments[0].selectionContext.status, "attached");
 

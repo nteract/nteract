@@ -232,6 +232,11 @@ try {
   complete(stage);
 
   stage = "an exact edit retry preserves its warning and heads after an unrelated patch";
+  const keepMatch = await http("read_page", {
+    page_id: pageId,
+    search: ["Keep this text unchanged."],
+    context_nodes: 0,
+  });
   const patched = await http("edit_page", {
     page_id: pageId,
     revision: withTitle.revision,
@@ -239,7 +244,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: withTitle.outline.entries[1].node_id,
+        node_id: keepMatch.blocks[0].nodes[0],
         match_text: "Keep this text unchanged.",
         replacement: "Preserve this text unchanged.",
       },

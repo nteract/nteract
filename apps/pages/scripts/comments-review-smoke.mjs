@@ -154,7 +154,7 @@ try {
   // Thread IDs in document order: review opens on the first, J moves to the second.
   const threadIds = [];
   for (const [quote, index] of [
-    ["first passage for review", 2],
+    ["first passage for review", 18],
     ["second passage for review", 24],
   ]) {
     const added = await mutate("manage_page_comment", {

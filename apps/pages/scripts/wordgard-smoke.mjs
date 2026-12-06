@@ -1283,31 +1283,31 @@ try {
 
   stage = "empty-code clipboard paste, inactive Mermaid, and native table with strikethrough";
   let current = await call(a, "read_page", { page_id: code.page_id });
-  const withTable = await call(a, "edit_page", {
+  const probe = await call(a, "edit_page", {
     page_id: code.page_id,
     revision: current.revision,
     nonce: crypto.randomUUID(),
     operations: [
       {
         op: "insert_markdown",
-        after_node_id: current.outline.entries.at(-1).node_id,
-        markdown: table,
+        after_node_id: current.outline.entries[0].node_id,
+        markdown: "probe",
       },
     ],
   });
+  const block0 = probe.result.edits[0].block;
+  const probeNode = probe.result.edits[0].nodes[0];
   await call(a, "edit_page", {
     page_id: code.page_id,
-    revision: withTable.revision,
+    revision: probe.revision,
     nonce: crypto.randomUUID(),
     operations: [
-      {
-        op: "insert_markdown",
-        after_node_id: withTable.result.edits[0].block,
-        markdown: "",
-      },
+      { op: "delete_node", node_id: probeNode },
+      { op: "insert_markdown", after_node_id: block0, markdown: "" },
+      { op: "insert_markdown", after_node_id: block0, markdown: table },
     ],
   });
-  for (const page of [a, b]) await expect(content(page)).toHaveCount(2);
+  for (const page of [a, b]) await expect(content(page)).toHaveCount(3);
   current = await call(a, "read_page", { page_id: code.page_id });
   const pastedIndex = current.blocks.findIndex((block) => block.markdown.trim() === "");
   assert.ok(pastedIndex >= 0, "fresh code-paste block exists");
