@@ -38,11 +38,16 @@ if (diagnostics.length) {
 }
 
 function rewriteCjsImports(content) {
-  return content
-    .replaceAll('require("../src/execution-store.cjs")', 'require("./execution-store.cjs")')
-    .replace(/require\("\.\/([a-z-]+)"\)/g, (match, name) =>
-      LOCAL_MODULE_SET.has(name) ? `require("./${name}.cjs")` : match,
-    );
+  return (
+    content
+      // These entry points have always exposed a CommonJS namespace. A marker
+      // without a default export breaks transpiled default imports.
+      .replace('Object.defineProperty(exports, "__esModule", { value: true });\n', "")
+      .replaceAll('require("../src/execution-store.cjs")', 'require("./execution-store.cjs")')
+      .replace(/require\("\.\/([a-z-]+)"\)/g, (match, name) =>
+        LOCAL_MODULE_SET.has(name) ? `require("./${name}.cjs")` : match,
+      )
+  );
 }
 
 function rewriteDtsImports(content) {

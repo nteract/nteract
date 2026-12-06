@@ -49,6 +49,10 @@ module.exports = {
       ): Promise<{ notebookId: string }>;
       openTelemetryRegistration?: unknown;
     };
+    // Transpilers wrap a plain CommonJS namespace for default imports.
+    for (const entry of ["index.cjs", "relay.cjs", "electron.cjs"]) {
+      expect(require(path.join(fixture, entry))).not.toHaveProperty("__esModule");
+    }
     const options = { socketPath: "/tmp/runtimed.sock", peerLabel: "host" };
     const session = await api.openNotebookPath("/tmp/analysis.ipynb", options);
 
