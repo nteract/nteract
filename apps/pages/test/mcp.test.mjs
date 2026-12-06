@@ -395,12 +395,13 @@ test("every Page tool takes project_id in place of page_id for Project content",
     "manage_page_comment",
   ];
   for (const name of addressed) {
-    const { inputSchema } = tools.find((tool) => tool.name === name);
+    const { description, inputSchema } = tools.find((tool) => tool.name === name);
+    assert.match(description, /Pass page_id or project_id, never both/, name);
     const { page_id, project_id } = inputSchema.properties;
     assert.equal(page_id.type, "string", name);
     assert.equal(project_id.type, "string", name);
     assert.doesNotMatch(project_id.description ?? "", /document_id/, name);
-    // Exactly one of the two: neither is in required; instructions state the rule.
+    // Exactly one of the two: neither is in required; description and instructions state the rule.
     assert.ok(!inputSchema.required.includes("page_id"), name);
     assert.ok(!inputSchema.required.includes("project_id"), name);
     assert.equal(inputSchema.oneOf, undefined);

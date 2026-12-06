@@ -399,14 +399,14 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_page",
-    "Read Page content, outline (include_content:false), comments, sources, or views (/llms.txt).",
+    "Read Page or Project content, outline (include_content:false), comments, sources, or views. Pass page_id or project_id, never both. /llms.txt.",
     { page_id: page, ...readSelectors },
     ["page_id"],
     READ,
   ),
   tool(
     "read_asset",
-    "Inspect, preview or download a Page asset or named source. Images return native content; large/unsupported previews return signed download URLs.",
+    "Inspect, preview or download a Page or Project asset or named source. Pass page_id or project_id, never both. Images return native content; large/unsupported previews return signed download URLs.",
     {
       page_id: page,
       asset_id: string,
@@ -423,7 +423,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_page_changes",
-    "Read content/comment deltas since a revision (/llms.txt).",
+    "Read content/comment deltas since a revision. Pass page_id or project_id, never both. /llms.txt.",
     {
       page_id: page,
       since_revision: revision,
@@ -436,7 +436,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_page_comments",
-    "List a Page's comment threads (default open) without body. No page_id/project_id: your queue, open threads where a person spoke last.",
+    "List a Page's comment threads (default open) without body. Pass page_id or project_id, never both; omit both for your queue (open threads where a person spoke last).",
     {
       page_id: page,
       state: choice("open", "resolved", "all"),
@@ -455,7 +455,7 @@ export const tools: McpToolDescriptor[] = [
   {
     ...tool(
       ASSET_UPLOAD_OPERATION,
-      "Request upload URL (never send your own API key) or import client-attached file. Prefer a view (/llms/views.txt) or Mermaid over images; /llms/assets-and-sources.txt.",
+      "Request upload URL (never send your own API key) or import client-attached file. Pass page_id or project_id, never both. Prefer a view (/llms/views.txt) or Mermaid over images; /llms/assets-and-sources.txt.",
       {
         page_id: page,
         content_type: choice(...ASSET_UPLOAD_TYPES),
@@ -487,7 +487,7 @@ export const tools: McpToolDescriptor[] = [
   },
   tool(
     "edit_page",
-    "Atomic Page edits (Markdown, footnotes, match/format, set_node, nodes, images, sources, views). /llms.txt, /llms/views.txt.\n" +
+    "Atomic Page or Project edits (Markdown, footnotes, match/format, set_node, nodes, images, sources, views). Pass page_id or project_id, never both. /llms.txt, /llms/views.txt.\n" +
       "set_footnote: {op, note_id, markdown} revises a footnote body. Write new notes with [^label] and a separate [^label]: definition line.\n" +
       "set_source: {op, source_id, name?, text, media_type} or {..., asset_id} (source_revision?: null|rev; batch sources together; keep Page revision r…, not sources_revision s…)\n" +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, view_revision?: null|rev} (must be solo in its own request)\n" +
@@ -505,7 +505,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "manage_page_comment",
-    "Add/reply/resolve/reopen/edit/delete comments (thread_ids batches resolve/reopen); keeps Page revision. /llms.txt.",
+    "Add/reply/resolve/reopen/edit/delete comments (thread_ids batches resolve/reopen); keeps Page revision. Pass page_id or project_id, never both. /llms.txt.",
     {
       ...guard,
       revision: { ...string, description: "For passage add." },

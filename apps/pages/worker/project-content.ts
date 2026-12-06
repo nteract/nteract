@@ -26,9 +26,17 @@ export const PROJECT_CONTENT_OPERATIONS = new Set([
 ]);
 
 export function contentSelector(args: Record<string, unknown>): string | null {
-  if (Object.hasOwn(args, "page_id") === Object.hasOwn(args, "project_id"))
-    throw new HttpError(400, "Supply exactly one of page_id or project_id", "invalid_arguments");
-  if (Object.hasOwn(args, "project_id")) return requireSpaceIdArgument(args.project_id);
+  const hasPage = Object.hasOwn(args, "page_id");
+  const hasProject = Object.hasOwn(args, "project_id");
+  if (hasPage && hasProject)
+    throw new HttpError(
+      400,
+      "Pass page_id (for a Page, including one inside a Project) or project_id (for a Project's own content), never both",
+      "invalid_arguments",
+    );
+  if (!hasPage && !hasProject)
+    throw new HttpError(400, "Pass page_id or project_id", "invalid_arguments");
+  if (hasProject) return requireSpaceIdArgument(args.project_id);
   requirePageIdArgument(args.page_id);
   return null;
 }
