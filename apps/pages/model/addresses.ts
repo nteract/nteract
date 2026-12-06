@@ -285,11 +285,15 @@ export function resolveAddressFor<K extends keyof typeof KIND_USES>(
   const resolved = resolveAddress(index, address, field);
   if (kinds.some((kind) => kind === resolved.kind))
     return resolved as Extract<typeof resolved, { kind: K }>;
+  const hint =
+    resolved.kind === "block" && kinds.some((kind) => kind === "node")
+      ? " Use an id from outline.entries[].node_id instead of blocks[].node_id."
+      : "";
   throw Object.assign(
     Error(
       `This id names ${addressLabel(doc, resolved)}; ${KIND_USES[resolved.kind]}. ${op} takes ${kinds
         .map((kind) => WANTED[kind])
-        .join(", or ")} as ${field}.`,
+        .join(", or ")} as ${field}.${hint}`,
     ),
     { status: 400, code: "wrong_address_kind", editField: field },
   );

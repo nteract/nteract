@@ -248,14 +248,29 @@ test("a set_view refusal names the field it is about and the rule it broke", () 
       "A chart can't load data from a URL (at data).",
     );
     assert.equal(
-      message({ spec: { ...SPEC, data: { values: [] } }, data }),
-      "A chart reads named data, not inline values (at data).",
+      message({ spec: { ...SPEC, data: { values: null } }, data }),
+      "A chart's inline data.values must not be null (at data.values).",
     );
     assert.equal(
       message({ spec: { ...SPEC, $schema: "https://vega.github.io/schema/vega/v5.json" }, data }),
       "Only Vega-Lite specs are supported.",
     );
   }
+  // Inline data.values needs no data binding map (and rejects unused bindings).
+  const inlineOp = validateViewOperation({
+    op: "set_view",
+    view_id: "summary",
+    view_type: "vega-lite",
+    spec: { ...SPEC, data: { values: [{ day: "Mon", count: 3 }] } },
+  });
+  assert.deepEqual(inlineOp.data, {});
+  assert.equal(
+    message({
+      spec: { ...SPEC, data: { values: [{ day: "Mon", count: 3 }] } },
+      data: { usage: { source_id: "usage" } },
+    }),
+    'data names "usage", but the spec doesn\'t read it.',
+  );
   // Empty data names what the spec reads.
   assert.equal(
     message({ data: {} }),

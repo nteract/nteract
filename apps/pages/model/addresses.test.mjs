@@ -10,6 +10,7 @@ import { textPath } from "./richtext.ts";
 import { projectReadContent } from "./read-content.ts";
 import { nodeIds } from "./node-ids.ts";
 import { imageIds } from "./image-ids.ts";
+import { guardCommentIntent } from "./comment-guard.ts";
 import {
   ADDRESS_PATTERN,
   MAX_ADDRESS,
@@ -695,4 +696,23 @@ test("no caller id reaches getCursorPosition through an edit batch", () => {
       false,
     );
   }
+});
+
+test("wrong_address_kind points block-id callers to outline.entries[].node_id and comments accept outline node_id", () => {
+  const { doc, keys } = page();
+  const block = blockAddress(doc, keys[0]);
+  const [paragraph] = nodesOf(doc, keys[0]);
+  assert.throws(
+    () => edit(doc, [{ op: "delete_node", node_id: block }]),
+    (error) =>
+      error.code === "wrong_address_kind" &&
+      /outline\.entries\[\]\.node_id instead of blocks\[\]\.node_id/.test(error.message),
+  );
+  // A non-passage comment given a top-level outline node_id resolves to its parent block.
+  const guarded = guardCommentIntent(doc, "manage_page_comment", {
+    action: "add",
+    node_id: paragraph,
+    body: "Note on this paragraph",
+  });
+  assert.equal(guarded.block_id, keys[0]);
 });

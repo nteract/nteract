@@ -116,8 +116,8 @@ ${searchGuideSection(env, origin)}
 
 ${part.quickStartConnect}
 
-Then read a Page from that list, or create one. Every write takes a nonce of
-6–64 letters, digits, underscores or hyphens, new for each request:
+Then read a Page from that list, or create one. Every write takes a non-empty
+nonce (1–128 non-control characters), new for each request:
 
 \`\`\`json
 {"operation":"read_page","arguments":{"page_id":"<page_id from list_pages>","comments":"none"}}
@@ -185,8 +185,8 @@ ${part.authErrorItems}
   back to a source without them.
 - invalid_agent_label (400): the X-Pages-Agent header is over 80 characters
   or holds a control character. Shorten it or leave it blank.
-- invalid_nonce: nonce is missing, or isn't 6–64 letters, digits, underscores
-  or hyphens. Send a new UUID.
+- invalid_nonce: nonce is missing, empty/whitespace, over 128 characters, or
+  contains a control character. Send a new non-empty string (e.g. a UUID).
 - invalid_revision: a revision argument is missing where it's required
   (edit_page always takes one), or isn't a revision handle: r… for revision
   and since_revision, c… for since_comment_revision. Copy it from a read or
@@ -1488,8 +1488,8 @@ optional guard. A revision is a short handle such as r42; it names one Page
 revision on that Page and means nothing elsewhere. comment_revision (c…) names
 the comments document's revision the same way, and sources_revision (s…) the
 sources document's.
-Send a new UUID as nonce for each new request (6–64 letters, digits,
-underscores or hyphens). Pages keys each receipt by your account and the nonce,
+Send a unique non-empty nonce for each new request (1–128 non-control
+characters, e.g. a UUID). Pages keys each receipt by your account and the nonce,
 so another account's identical nonce is another request. Resend the same nonce
 and payload to retry; a different payload under a nonce you already used is
 nonce_conflict.

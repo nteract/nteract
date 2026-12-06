@@ -89,6 +89,11 @@ test("edit_page rejects fields from another operation", () => {
     [{ op: "set_node", match_text: "Hello", level: 2 }],
     /set_node does not take level; its fields are node_id, match_text, context_before, context_after, occurrence, type, attrs$/,
   );
+  refuses(
+    doc,
+    [{ op: "set_node", match_text: "Hello", markdown: "New" }],
+    /set_node does not take markdown \(use replace_match or replace_nodes to edit text\); its fields are/,
+  );
   refuses(doc, [{ op: "set_title", title: null }], /set_title takes title as a string/);
   // Each is a valid insert apart from the top-level type.
   refuses(

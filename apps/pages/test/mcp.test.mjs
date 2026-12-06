@@ -204,8 +204,10 @@ test("MCP gives every refusal a stable code in text and structured content", asy
     ["create_page", "outcome_unknown", true, keyed],
     // Without a well-formed nonce there is no receipt to replay.
     ["create_page", "outcome_unknown", false],
-    ["edit_page", "outcome_unknown", false, { nonce: "short" }],
-    ["edit_page", "outcome_unknown", false, { nonce: "x".repeat(65) }],
+    ["edit_page", "outcome_unknown", false, { nonce: "" }],
+    ["edit_page", "outcome_unknown", false, { nonce: "x".repeat(129) }],
+    ["edit_page", "outcome_unknown", true, { nonce: "v1" }],
+    ["edit_page", "outcome_unknown", true, { nonce: "2026-12-06:1" }],
     ["create_page_asset_upload", "outcome_unknown", true],
   ]) {
     const body = await call(name, thrown, args);

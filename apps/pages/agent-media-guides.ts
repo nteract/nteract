@@ -623,7 +623,7 @@ The spec's data.name is a chart-local name; the outer data map binds it to a Pag
 
 ## Supported behavior
 
-Data references must be named datasets: {"name":"usage"}. Inline values, inline datasets, and URL data loading are not supported; bind every dataset to a Page source in data. Charts support interactive params (point and interval selections, bind: "scales" pan/zoom, and bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms, and multi-view compositions.
+Data references may be named datasets ({"name":"usage"}, bound to a Page source in data) or small inline data.values (spec <= 64 KiB, data omitted or {}). Inline datasets maps and URL data loading are not supported. Charts support interactive params (point and interval selections, bind: "scales" pan/zoom, and bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms, and multi-view compositions.
 
 A spec is limited to ${VIEW_SPEC_MAX_BYTES / 1024} KiB and each dataset to ${CHART_MAX_ROWS.toLocaleString("en-US")} input rows. Data-dependent or Vega-Lite compile errors appear when drawing, so verify in a browser after reading back the saved view.
 

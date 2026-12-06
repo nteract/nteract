@@ -51,10 +51,16 @@ function checkDataObject(
   location: string,
   names: string[],
   seen: Set<string>,
+  hasInline: { value: boolean },
 ): string | null {
   if (!isRecord(data)) return `A chart's data must be an object (at ${location}).`;
   if ("url" in data) return `A chart can't load data from a URL (at ${location}).`;
-  if ("values" in data) return `A chart reads named data, not inline values (at ${location}).`;
+  if ("values" in data) {
+    if (data["values"] === undefined || data["values"] === null)
+      return `A chart's inline data.values must not be null (at ${location}.values).`;
+    hasInline.value = true;
+    return null;
+  }
   if ("sequence" in data || "graticule" in data || "sphere" in data) return null;
   if ("name" in data) {
     if (typeof data["name"] !== "string" || !data["name"].trim())
@@ -65,7 +71,7 @@ function checkDataObject(
     }
     return null;
   }
-  return `A chart's data must name a dataset (at ${location}).`;
+  return `A chart's data must name a dataset or provide inline values (at ${location}).`;
 }
 
 function collectDatasets(
@@ -73,15 +79,16 @@ function collectDatasets(
   location: string,
   names: string[],
   seen: Set<string>,
+  hasInline: { value: boolean },
 ): string | null {
   if (!isRecord(view)) return `A chart view must be an object (at ${location}).`;
   if ("datasets" in view && view["datasets"] !== undefined) {
     const at = location ? `${location}.datasets` : "datasets";
-    return `A chart reads named data, not inline datasets (at ${at}).`;
+    return `A chart reads named data or inline data.values, not datasets (at ${at}).`;
   }
   if ("data" in view && view["data"] !== undefined && view["data"] !== null) {
     const at = location ? `${location}.data` : "data";
-    const problem = checkDataObject(view["data"], at, names, seen);
+    const problem = checkDataObject(view["data"], at, names, seen, hasInline);
     if (problem) return problem;
   }
   if (Array.isArray(view["transform"])) {
@@ -90,7 +97,7 @@ function collectDatasets(
       if (!isRecord(step) || !isRecord(step["from"]) || step["from"]["data"] === undefined)
         continue;
       const at = location ? `${location}.transform[${i}].from.data` : `transform[${i}].from.data`;
-      const problem = checkDataObject(step["from"]["data"], at, names, seen);
+      const problem = checkDataObject(step["from"]["data"], at, names, seen, hasInline);
       if (problem) return problem;
     }
   }
@@ -100,13 +107,13 @@ function collectDatasets(
     const list = view[key];
     if (!Array.isArray(list)) return `A chart's ${key} must be an array (at ${at}).`;
     for (let i = 0; i < list.length; i++) {
-      const problem = collectDatasets(list[i], `${at}[${i}]`, names, seen);
+      const problem = collectDatasets(list[i], `${at}[${i}]`, names, seen, hasInline);
       if (problem) return problem;
     }
   }
   if ("spec" in view && view["spec"] !== undefined) {
     const at = location ? `${location}.spec` : "spec";
-    const problem = collectDatasets(view["spec"], at, names, seen);
+    const problem = collectDatasets(view["spec"], at, names, seen, hasInline);
     if (problem) return problem;
   }
   return null;
@@ -145,9 +152,11 @@ export function checkChartSpec(
   const names: string[] = [];
 
   const seen: Set<string> = new Set();
-  const dataProblem = collectDatasets(spec, "", names, seen);
+  const hasInline = { value: false };
+  const dataProblem = collectDatasets(spec, "", names, seen, hasInline);
   if (dataProblem) return { ok: false, error: dataProblem };
-  if (!names.length) return { ok: false, error: "A chart spec must name at least one dataset." };
+  if (!names.length && !hasInline.value)
+    return { ok: false, error: "A chart spec must name a dataset or provide inline data.values." };
   if (datasets !== undefined) {
     const bound = new Set(datasets);
     for (const name of names) {

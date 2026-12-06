@@ -19,7 +19,7 @@
  * (`resync_required`) rather than guess whether it is a retry; that holds
  * whether or not the write moves the document it names (revisions.ts).
  */
-import { validNonce } from "../model/nonce.ts";
+import { NONCE_ERROR_MESSAGE, validNonce } from "../model/nonce.ts";
 import { latestRevision, REVISION_DOCS, revisionsFor } from "./revisions.ts";
 
 export type PagesDurableObjectStorage = import("../types/pages.d.ts").PagesDurableObjectStorage;
@@ -39,9 +39,9 @@ export const JOURNAL_LIMITS = Object.freeze({
   pendingBytes: 4 * 1024 * 1024,
 });
 const PREFIX = "host/operation/";
-/** The host's own writes. A client key can't reach it: client keys hold only
- * letters, digits, `_` and `-`, never `:`. Its entries count against neither
- * the client lane nor the client pending budget. */
+/** The host's own writes. A client key can't reach it: client keys always start
+ * with `host/operation/n1_`, never `host/operation/internal:`. Its entries
+ * count against neither the client lane nor the client pending budget. */
 export const INTERNAL_PREFIX = `${PREFIX}internal:`;
 export const INTERNAL_LIMITS = Object.freeze({ pendingEntries: 4 });
 
@@ -72,12 +72,7 @@ export async function receiptKey(
   if (typeof principal !== "string" || !principal.length || principal.length > 1024)
     throw new TypeError("An authenticated principal is required");
   if (!LANE.test(lane ?? "")) throw new TypeError("Invalid receipt lane");
-  if (!validNonce(nonce))
-    reject(
-      400,
-      "invalid_nonce",
-      "nonce must be 6–64 letters, digits, underscores or hyphens, new for each request",
-    );
+  if (!validNonce(nonce)) reject(400, "invalid_nonce", NONCE_ERROR_MESSAGE);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(principal)));
   // Text, built byte by byte: a typed array's own map() would coerce each
   // hex pair back into a byte.

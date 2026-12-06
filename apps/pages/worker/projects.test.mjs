@@ -261,11 +261,11 @@ test("a nonce outside the pattern is refused before any write", async (t) => {
     ["create_page", { title: "Keyed" }],
     ["create_project", { title: "Keyed" }],
   ])
-    for (const nonce of [`v1_${"a".repeat(64)}_${crypto.randomUUID()}`, "short", "with space"]) {
+    for (const nonce of ["a".repeat(129), "", "   ", "with\nnewline"]) {
       const refused = await w.call("owner", operation, { ...args, nonce });
       assert.equal(refused.status, 400, operation);
       assert.equal(refused.body.code, "invalid_nonce", operation);
-      assert.match(refused.body.error, /nonce must be 6–64 letters/, operation);
+      assert.match(refused.body.error, /nonce must be a non-empty string of 1–128/, operation);
     }
   assert.equal((await w.call("owner", "list_pages")).body.pages.length, 0);
 });

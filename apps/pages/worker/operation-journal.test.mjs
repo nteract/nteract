@@ -86,7 +86,12 @@ test("a receipt key is the account digest, the lane and the nonce", async () => 
   // The first 16 bytes of SHA-256("user:issuer:alice"), as 32 hex characters
   // (shasum -a 256).
   assert.equal(key, "host/operation/n1_91a4f8f1f0a1a4066497cfe6d9841857_comments_abc_123");
-  for (const nonce of [undefined, null, 7, "", "short", "x".repeat(65), "has space", "a:b"])
+  for (const nonce of ["v1", "2026-12-06:1", "edit.1", "has space", "x".repeat(128)]) {
+    const k = await receiptKey({ principal: alice, lane: "page", nonce });
+    assert.ok(k.startsWith("host/operation/n1_"), nonce);
+    assert.ok(!k.startsWith("host/operation/internal:"), nonce);
+  }
+  for (const nonce of [undefined, null, 7, "", "   ", "x".repeat(129), "a\nb", "a\0b", "a\u0085b"])
     await assert.rejects(receiptKey({ principal: alice, lane: "page", nonce }), {
       status: 400,
       code: "invalid_nonce",

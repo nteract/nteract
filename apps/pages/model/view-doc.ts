@@ -259,6 +259,19 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
   if (!checked.ok) fail("invalid_view", checked.error);
   if (isExecutableView(mediaType)) return op as ValidatedViewOperation;
   const names = (checked as { names: string[] }).names;
+  if (!names.length) {
+    if (op.data !== undefined) {
+      if (!isMap(op.data))
+        fail("invalid_view", "data must be an object mapping data names to sources");
+      const extra = Object.keys(op.data);
+      if (extra.length)
+        fail(
+          "invalid_view",
+          `data names ${quotedDataName(extra[0])}, but the spec doesn't read it.`,
+        );
+    }
+    return { ...op, data: {} } as ValidatedViewOperation;
+  }
   if (!isMap(op.data) || !Object.keys(op.data).length)
     fail(
       "invalid_view",
