@@ -10,7 +10,7 @@ export const DISPLAY_KEY = "nteract.pages.view";
 
 export const DISPLAY_MODES: readonly DisplayMode[] = Object.freeze(["list", "grid"]);
 
-export const DEFAULT_DISPLAY: DisplayMode = "list";
+export const DEFAULT_DISPLAY: DisplayMode = "grid";
 
 /**
  * The stored mode, or the default when storage is blocked, empty or holds

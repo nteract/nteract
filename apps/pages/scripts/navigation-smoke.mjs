@@ -1,6 +1,6 @@
 // Run against the loopback OIDC fixture only. Intentionally hold registration
 // to prove that editing and navigation do not wait for the host to create a Page.
-import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
+import { keepListView, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { PRODUCT_NAME } from "../shared/product.ts";
@@ -24,6 +24,7 @@ const api = async (page, operation, args = {}) => {
 };
 try {
   const context = await browser.newContext();
+  await context.addInitScript(keepListView);
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(origin + "/api/auth/login");
@@ -84,6 +85,7 @@ try {
   );
   // A direct link must not depend on the catalog returning first.
   const peerContext = await browser.newContext();
+  await peerContext.addInitScript(keepListView);
   const peer = await peerContext.newPage();
   peer.on("pageerror", (e) => errors.push(e.message));
   await peer.goto(

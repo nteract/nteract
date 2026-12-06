@@ -12,6 +12,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import {
   createStepLogger,
+  keepListView,
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
@@ -25,11 +26,13 @@ const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
 const ROWS = ".index-row-link, .index-card-link";
 
-const signIn = (email) => signInLocal(browser, origin, email, { viewport: WIDE });
+const signIn = (email) =>
+  signInLocal(browser, origin, email, { viewport: WIDE, initScripts: [keepListView] });
 
 /** A signed-in tab with an empty HTTP cache. */
 async function fresh(storageState, viewport, options = {}) {
   const context = await browser.newContext({ storageState, viewport, ...options });
+  await context.addInitScript(keepListView);
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.message));
   return page;
