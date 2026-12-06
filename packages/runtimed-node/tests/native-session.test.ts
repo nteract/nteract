@@ -20,7 +20,7 @@ import {
   onTestFailed,
   vi,
 } from "vite-plus/test";
-import type { ExecutionViewChangeset, SessionStatus } from "../src/index";
+import type { ExecutionViewChangeset, SessionStatus } from "../src/index.cjs";
 import { NativeTestDiagnostics } from "./native-test-diagnostics";
 
 const require = createRequire(import.meta.url);
@@ -149,7 +149,7 @@ async function runtimeStateProxy(upstreamPath: string, proxyPath: string) {
 }
 
 describe.skipIf(!nativeEnabled)("@runtimed/node daemon-backed events", () => {
-  let rt: typeof import("../src/index");
+  let rt: typeof import("../src/index.cjs");
   let binding: typeof import("../src/binding");
   let directory: string;
   let socketPath: string;
@@ -159,7 +159,7 @@ describe.skipIf(!nativeEnabled)("@runtimed/node daemon-backed events", () => {
 
   async function captureSession(
     name: string,
-    session: import("../src/index").Session,
+    session: import("../src/index.cjs").Session,
     diagnostic: Pick<NativeTestDiagnostics, "capture">,
   ) {
     await Promise.all([
@@ -310,7 +310,7 @@ describe.skipIf(!nativeEnabled)("@runtimed/node daemon-backed events", () => {
       workingDir: directory,
     });
     const { Session } = require("../src/session.cjs") as {
-      Session: new (native: import("../src/binding").Session) => import("../src/index").Session;
+      Session: new (native: import("../src/binding").Session) => import("../src/index.cjs").Session;
     };
     // Subscribe in the same JS turn as construction, before native callbacks run.
     const session = new Session(native);
@@ -657,7 +657,7 @@ describe.skipIf(!nativeEnabled)("@runtimed/node daemon compatibility probe", () 
     try {
       server.listen(socketPath);
       await once(server, "listening");
-      const api: typeof import("../src/relay") = require("../src/relay.cjs");
+      const api: typeof import("../src/relay.cjs") = require("../src/relay.cjs");
       const result = await api.queryDaemonInfo({ socketPath });
       expect(requests).toEqual([{ channel: "pool" }, { type: "get_daemon_info" }]);
       return { result, socketPath };
@@ -669,11 +669,11 @@ describe.skipIf(!nativeEnabled)("@runtimed/node daemon compatibility probe", () 
   }
 
   it("preserves reported versions and accepts a different artifact build", async () => {
-    const rootApi: typeof import("../src/index") = require("../src/index.cjs");
-    const relayApi: typeof import("../src/relay") = require("../src/relay.cjs");
+    const rootApi: typeof import("../src/index.cjs") = require("../src/index.cjs");
+    const relayApi: typeof import("../src/relay.cjs") = require("../src/relay.cjs");
     expect(rootApi.queryDaemonInfo).toBe(relayApi.queryDaemonInfo);
     expectTypeOf<typeof rootApi.queryDaemonInfo>().toEqualTypeOf<typeof relayApi.queryDaemonInfo>();
-    expectTypeOf<import("../src/relay").DaemonInfo>().toEqualTypeOf<
+    expectTypeOf<import("../src/relay.cjs").DaemonInfo>().toEqualTypeOf<
       import("../src/binding").DaemonInfo
     >();
     const { result, socketPath } = await probe(compatible);
@@ -717,7 +717,7 @@ describe.skipIf(!nativeEnabled)("@runtimed/node daemon compatibility probe", () 
   it("returns null for unavailable metadata", async () => {
     const { result, socketPath } = await probe({ type: "error", message: "Unknown request" });
     expect(result).toBeNull();
-    const api: typeof import("../src/relay") = require("../src/relay.cjs");
+    const api: typeof import("../src/relay.cjs") = require("../src/relay.cjs");
     await expect(api.queryDaemonInfo({ socketPath })).resolves.toBeNull();
   });
 });
