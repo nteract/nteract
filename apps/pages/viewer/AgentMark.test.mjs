@@ -38,6 +38,8 @@ test("agentMarkFor recognizes the agents that comment", () => {
   assert.equal(agentMarkFor("ChatGPT"), "openai");
   assert.equal(agentMarkFor("OpenAI agent"), "openai");
   assert.equal(agentMarkFor("GitHub Copilot"), "copilot");
+  assert.equal(agentMarkFor("Antigravity"), "antigravity");
+  assert.equal(agentMarkFor("Google Antigravity"), "antigravity");
   assert.equal(agentMarkFor("Gemini CLI"), "gemini");
   assert.equal(agentMarkFor("Browser"), null);
   assert.equal(agentMarkFor("Some new agent"), null);
@@ -50,7 +52,7 @@ test("modelMarkFor names the maker of a reported model", () => {
   for (const model of ["gpt-5", "openai/gpt-4.1", "o3-mini", "gpt-5-codex"])
     assert.equal(modelMarkFor(model), "openai", model);
   assert.equal(modelMarkFor("gemini-2.5-pro"), "gemini");
-  for (const model of ["kilo", "llama-4", "mistral-large", "", undefined, "photo3"])
+  for (const model of ["kilo", "Antigravity", "llama-4", "mistral-large", "", undefined, "photo3"])
     assert.equal(modelMarkFor(model), null, String(model));
 });
 

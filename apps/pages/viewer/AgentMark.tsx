@@ -12,7 +12,8 @@ export type AgentMarkName =
   | "openai"
   | "cursor"
   | "copilot"
-  | "gemini";
+  | "gemini"
+  | "antigravity";
 export type MarkPath = { d: string; fill?: string; fillRule?: "nonzero" | "evenodd" | "inherit" };
 export type MarkStop = { offset?: string; "stop-color": string; "stop-opacity"?: string };
 export type MarkGradient = {
@@ -116,6 +117,17 @@ const MARKS: Record<string, MarkDef> = {
     ],
     gradients: [],
   },
+  antigravity: {
+    label: "Antigravity",
+    tile: true,
+    paths: [
+      {
+        d: "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z",
+        fillRule: "evenodd",
+      },
+    ],
+    gradients: [],
+  },
   gemini: {
     label: "Gemini",
     tile: true,
@@ -187,6 +199,7 @@ export function agentMarkFor(driver: string | null | undefined): AgentMarkName |
   if (/chatgpt|openai|\bgpt/.test(name)) return "openai";
   if (name.includes("cursor")) return "cursor";
   if (name.includes("copilot")) return "copilot";
+  if (name === "antigravity" || name === "google antigravity") return "antigravity";
   if (name.includes("gemini")) return "gemini";
   return null;
 }
