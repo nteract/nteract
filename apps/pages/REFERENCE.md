@@ -2661,7 +2661,9 @@ draws nothing and says it couldn't be drawn.
 `read_page` takes `views: true`, listing `{ view_id, title, media_type,
 revision, data }` for each view, and `view_id`, which reads one with its
 `spec` and `producer` (`404 view_not_found`, `400 invalid_view` for a
-malformed id). Alone they read no Page content.
+malformed id). Both forms also return `libraries`, the host's bare import
+specifiers (default `read_page` omits `libraries`). Alone they read no Page
+content.
 
 Trash and restore keep the views. Permanent deletion deletes every listed
 view's document with the Page's, then the `host/view/` keys.

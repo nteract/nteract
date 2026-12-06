@@ -289,7 +289,7 @@ const writers = fc
 const refused = (error) =>
   error.code === "nodes_would_join" ||
   error.code === "node_not_found" ||
-  /applies to .+; match_text is in |not found|no match|matches; exactly one|can't format text inside a code block/i.test(
+  /applies to .+; match_text is in |not found|no match|found 0 matches|matches; exactly one|can't format text inside a code block/i.test(
     error.message,
   );
 
