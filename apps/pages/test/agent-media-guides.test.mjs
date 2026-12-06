@@ -132,6 +132,7 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     const librariesText = await (
       await worker.fetch(new Request(site + "/llms/libraries.txt"), config)
     ).text();
+    assert.ok(librariesText.includes("https://semiotic.nteract.io/llms.txt"));
     for (const name of standardImports) {
       assert.ok(
         librariesText.includes(`\`${name}\``),

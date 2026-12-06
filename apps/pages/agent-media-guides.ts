@@ -193,6 +193,21 @@ Import names match exactly: subpaths such as \`d3/array\` and relative paths fai
 
 ${list(core)}
 
+## Upstream documentation
+
+Use these references for APIs and examples. For Pages views, use the exact import names listed above. Upstream examples may use additional packages or newer APIs.
+
+- [Semiotic agent guide](https://semiotic.nteract.io/llms.txt) and [chart reference](https://semiotic.nteract.io/api/charts) for XY, ordinal, and network charts.
+- [Observable Plot marks and transforms](https://observablehq.com/plot/api) and [D3 API](https://d3js.org/api) for charts, scales, projections, and brushing.
+- [Plotly JavaScript figure reference](https://plotly.com/javascript/reference/) for traces, layout, and interactions.
+- [MapLibre GL JS API](https://maplibre.org/maplibre-gl-js/docs/API/) and [MapLibre style specification](https://maplibre.org/maplibre-style-spec/) for maps and layers.
+- [TopoJSON Client API](https://github.com/topojson/topojson-client/tree/v3.1.0#api-reference) for features, borders, and neighbors.
+- [React API](https://react.dev/reference/react), [Lucide React icons](https://lucide.dev/guide/packages/lucide-react), and [KaTeX supported functions](https://katex.org/docs/supported.html).
+
+## Street maps
+
+Import \`maplibre-gl\` for a pannable WebGL map. Its controls stylesheet and worker load with the library. Give the map container an explicit height, pass a CORS-enabled HTTPS style URL (and retain the provider attribution), and return a cleanup function that calls \`map.remove()\`. A D3 histogram can update an existing map layer with \`map.setFilter\` on each brush event. Test rendering in a browser with WebGL.
+
 ## Map boundaries
 
 Bind a TopoJSON file as a data source (here, \`boundaries\`). Choose the named object from the file. For a GeometryCollection, \`feature\` returns a GeoJSON FeatureCollection; \`mesh\` with the filter below draws each border shared by two districts once. If the source already contains GeoJSON, pass it directly to Plot.geo or D3.

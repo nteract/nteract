@@ -1,5 +1,5 @@
 import * as lucide from "lucide-react";
-import { standardImports, viewComponents } from "./shared/widget-imports.ts";
+import { maplibreExports, standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 
 /** Public route serving the standalone zero-dependency Node dry-runner for Pages views. */
@@ -388,6 +388,7 @@ function stubModule(specifier) {
   if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "topojson-client" && specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
   const namedByLib = {
     ...${JSON.stringify(viewComponents)},
+    "maplibre-gl": ${JSON.stringify(maplibreExports)},
     "topojson-client": "bbox feature mesh meshArcs merge mergeArcs neighbors quantize transform untransform".split(" "),
     "lucide-react": ${JSON.stringify(lucideExports)}.split(" "),
     react: ["createElement", "Fragment", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
@@ -433,6 +434,8 @@ export async function resolve(specifier, context, nextResolve) {
     );
   }
   if (cfg.libraries.includes(specifier)) {
+    // Node has no map canvas and the installed UMD lacks the catalog's named exports.
+    if (specifier === "maplibre-gl") return { url: "pages-lib:maplibre-gl", shortCircuit: true };
     try {
       return await nextResolve(specifier, context);
     } catch {
