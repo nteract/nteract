@@ -208,10 +208,13 @@ the tool calls and file contents ahead of it are not findings.
   shared style tokens. A change that touches none of them leaves it skipped,
   and GitHub counts a skipped required check as passed. `Lint & Format` also
   starts on that filter, so a Pages-only change is formatted and linted too.
-- Only Build runs in the queue. The Pages, Smoke, and Nix workflows run on the
-  pull request and on `main` after the merge. Read their results on the pull
-  request before you queue it, and on `main` afterward.
-- The queue is not a review. Queue a pull request only when you may merge it.
+- Once review is complete, you have merge authorization, and the relevant fast
+  PR checks pass, queue the PR. For Pages, check the native test shards,
+  integration and release package checks. Investigate any known relevant
+  failure. Pending trailing canaries can finish after queueing.
+- Only Build runs in the queue. Full Pages browser E2E runs on relevant pushes
+  to `main`. Add `ci:pages-e2e` to a PR to run it before merge and on later
+  pushes to that PR. Check the main SHA's E2E result before promoting Pages.
 - In `build.yml`, a lane that treats a queue entry like a pull request reads
   `needs.changes.outputs.pr_like`. Do not test `github.event_name` against
   `pull_request` in a lane.
