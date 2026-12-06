@@ -626,7 +626,15 @@ test("a views read over its budget names views and suggests view_id", async (t) 
     (d) =>
       setSources(
         d,
-        [{ op: "set_source", source_id: "s1", name: "data", asset_id: assetId, source_revision: null }],
+        [
+          {
+            op: "set_source",
+            source_id: "s1",
+            name: "data",
+            asset_id: assetId,
+            source_revision: null,
+          },
+        ],
         { mediaTypes: new Map([[assetId, "application/vnd.apache.parquet"]]), by },
       ),
   );
