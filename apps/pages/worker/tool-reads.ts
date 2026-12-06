@@ -390,9 +390,13 @@ export async function readTool(
     content: ReturnType<typeof projectReadContent> | undefined,
     payload: Record<string, unknown>,
     status = 200;
+  const blockCount = orderedBlockIds(doc).length;
   const outline = () => {
     content ??= project({ include_content: false });
-    return outlinePage(content.outline, settings.offset, settings.limit);
+    return {
+      ...outlinePage(content.outline, settings.offset, settings.limit),
+      ...(blockCount > 1 && { block_count: blockCount }),
+    };
   };
   // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
 
