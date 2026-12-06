@@ -50,11 +50,12 @@ const LISTS = new Set<string | undefined | null>(["bullet-list", "ordered-list",
 const MARKDOWNLESS = new Set<string | undefined>([
   "dataframe",
   "view",
+  "execution",
   "aside",
   "unknown",
   "unknown-inline",
 ]);
-const MARKDOWNLESS_MARKERS = new Set(["dataframe", "view", "aside"]);
+const MARKDOWNLESS_MARKERS = new Set(["dataframe", "view", "execution", "aside"]);
 const REPLACE_BUDGET =
   "This batch replaces nodes inside blocks too many times for their size. Send fewer replace_nodes per request.";
 

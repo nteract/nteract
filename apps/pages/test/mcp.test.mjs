@@ -57,7 +57,7 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // so the catalog has a budget in characters of JSON. The budget is a round
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
-const TOOL_CATALOG_BUDGET = 21_500;
+const TOOL_CATALOG_BUDGET = 22_000;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -248,6 +248,9 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     search_pages: read,
     read_page: read,
     read_asset: read,
+    record_execution: write,
+    read_execution: read,
+    list_executions: read,
     read_page_changes: read,
     list_page_comments: read,
     list_projects: read,
@@ -986,6 +989,8 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "search_pages",
               "read_page",
               "read_asset",
+              "read_execution",
+              "list_executions",
               "read_page_changes",
               "list_page_comments",
               "list_projects",

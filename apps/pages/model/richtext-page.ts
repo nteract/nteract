@@ -6,6 +6,7 @@ import { updateSpansConfig } from "./marks.ts";
 import { stampSpans } from "./schema-features.ts";
 import { DATAFRAME_BLOCK, dataframeAttrs } from "../shared/dataset-assets.ts";
 import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
+import { EXECUTION_BLOCK, readExecutionNode } from "../shared/executions.ts";
 import {
   decode,
   schema,
@@ -13,6 +14,7 @@ import {
   PagesImage,
   PagesDataframe,
   PagesView,
+  PagesExecution,
 } from "./wordgard-doc.ts";
 import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.ts";
 import { textPath, updateSpansExactly } from "./richtext-format.ts";
@@ -94,12 +96,15 @@ export function imageSpans({
  */
 export function nodeSpans({ type, attrs }: { type: string; attrs: unknown }): A.Span[] {
   const view = type === VIEW_BLOCK ? readViewNode(attrs) : null;
+  const execution = type === EXECUTION_BLOCK ? readExecutionNode(attrs) : null;
   const node =
     type === DATAFRAME_BLOCK
       ? PagesDataframe.of(dataframeAttrs(attrs))
       : view
         ? PagesView.of(view)
-        : null;
+        : execution
+          ? PagesExecution.of(execution)
+          : null;
   if (!node) throw Error(`Unsupported node type: ${type}`);
   return pageSpans(schema.doc([node]));
 }

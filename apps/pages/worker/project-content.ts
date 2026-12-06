@@ -23,6 +23,9 @@ export const PROJECT_CONTENT_OPERATIONS = new Set([
   "report_page_progress",
   "create_page_asset_upload",
   "reply_page_comment",
+  "record_execution",
+  "read_execution",
+  "list_executions",
 ]);
 
 export function contentSelector(args: Record<string, unknown>): string | null {

@@ -1,6 +1,7 @@
 import { HttpError } from "./auth.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MEDIA_TYPES, validAssetId } from "../shared/image-assets.ts";
 import { validSourceId } from "../shared/sources.ts";
+import { validSourceRevision } from "../shared/executions.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { ASSET_UPLOAD_TYPES } from "./asset-uploads.ts";
 import { imageAssetKey, readPageImage, storedImageMetadata } from "./image-assets.ts";
@@ -14,13 +15,27 @@ export function assetReadArguments(args: Record<string, unknown>) {
   if (
     Object.keys(args).some(
       (k) =>
-        !["page_id", "asset_id", "source_id", "representation", "max_bytes", "cursor"].includes(k),
+        ![
+          "page_id",
+          "asset_id",
+          "source_id",
+          "source_revision",
+          "representation",
+          "max_bytes",
+          "cursor",
+        ].includes(k),
     ) ||
     Object.hasOwn(args, "asset_id") === Object.hasOwn(args, "source_id") ||
     (Object.hasOwn(args, "asset_id") && !validAssetId(args.asset_id)) ||
     (Object.hasOwn(args, "source_id") && !validSourceId(args.source_id))
   )
     throw new HttpError(400, "Supply exactly one asset_id or source_id", "invalid_arguments");
+  if (args.source_revision !== undefined) {
+    if (!Object.hasOwn(args, "source_id"))
+      throw new HttpError(400, "source_revision requires source_id", "invalid_arguments");
+    if (!validSourceRevision(args.source_revision))
+      throw new HttpError(400, "Invalid source_revision", "invalid_arguments");
+  }
   const representation = args.representation ?? "preview";
   if (!["inspect", "preview", "download"].includes(representation as string))
     throw new HttpError(400, "representation is inspect, preview or download", "invalid_arguments");

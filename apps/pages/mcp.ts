@@ -241,8 +241,8 @@ const editOperation = {
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
     type: {
-      ...choice(...retypeTargets("paragraph"), "dataframe", "view"),
-      description: "set_node (paragraph/heading) or insert_node (dataframe/view) type.",
+      ...choice(...retypeTargets("paragraph"), "dataframe", "view", "execution"),
+      description: "set_node (paragraph/heading) or insert_node (dataframe/view/execution) type.",
     },
     attrs: {
       type: "object",
@@ -252,6 +252,7 @@ const editOperation = {
         title: nullableString,
         media_type: choice(...DATAFRAME_MEDIA_TYPES),
         view_id: string,
+        execution_id: string,
         ...Object.fromEntries(
           Object.entries(SETTABLE_ATTRS).map(([name, attr]) => [name, attrSchema(attr)]),
         ),
@@ -411,12 +412,64 @@ export const tools: McpToolDescriptor[] = [
       page_id: page,
       asset_id: string,
       source_id: string,
+      source_revision: {
+        ...string,
+        description: "Optional pinned source revision (with source_id); resolves from history.",
+      },
       representation: choice("inspect", "preview", "download"),
       max_bytes: integer,
       cursor: {
         ...string,
         description: "Parquet preview next_cursor; reuse with the returned asset_id.",
       },
+    },
+    ["page_id"],
+    READ,
+  ),
+  tool(
+    "record_execution",
+    "Store immutable execution record with OutputManifest outputs (/llms/executions.txt).",
+    {
+      page_id: page,
+      nonce,
+      execution_id: string,
+      runtime: string,
+      status: choice("done", "error"),
+      code: string,
+      inputs: { type: "object" },
+      source_revisions: { type: "object" },
+      outputs: {
+        type: "array",
+        items: { type: "object" },
+      },
+      artifacts: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { name: string, media_type: string, asset_id: string },
+          required: ["name", "media_type", "asset_id"],
+        },
+      },
+    },
+    ["page_id", "nonce", "runtime", "code", "outputs"],
+    WRITE,
+  ),
+  tool(
+    "read_execution",
+    "Read execution record by execution_id (/llms/executions.txt).",
+    {
+      page_id: page,
+      execution_id: string,
+    },
+    ["page_id", "execution_id"],
+    READ,
+  ),
+  tool(
+    "list_executions",
+    "List recent execution records on a Page (/llms/executions.txt).",
+    {
+      page_id: page,
+      limit: integer,
     },
     ["page_id"],
     READ,
