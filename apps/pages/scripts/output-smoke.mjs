@@ -626,9 +626,10 @@ try {
     const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
     await expect(chart.locator(".barlayer .point")).toHaveCount(3);
     const caption = libraryView.locator(".pages-chart-title");
-    await expect(libraryView).toHaveAccessibleName("Library view");
+    await expect(page.getByRole("figure", { name: "Library view" })).toBeVisible();
     await expect(caption).toBeHidden();
     await libraryView.getByRole("button", { name: "Maximize view" }).click();
+    await expect(page.getByRole("dialog", { name: "Library view" })).toBeVisible();
     await expect(caption).toBeVisible();
     await expect(caption).toHaveText("Library view");
     // Plotly receives pointer events on its drag layer above the bars.

@@ -256,7 +256,7 @@ export function mount(
   }: AnywidgetMountOptions,
 ): { destroy(): void } {
   const doc = container.ownerDocument;
-  const root = container.appendChild(doc.createElement("section"));
+  const root = container.appendChild(doc.createElement("figure"));
   root.className = "pages-anywidget-view";
 
   const header = root.appendChild(doc.createElement("div"));

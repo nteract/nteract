@@ -575,6 +575,9 @@
   position: static;
   margin-inline-start: auto;
 }
+.pages-anywidget-view {
+  margin: 0;
+}
 .pages-anywidget-view .pages-chart-header > h3 {
   margin: 0;
   flex: 1;

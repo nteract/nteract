@@ -774,6 +774,7 @@ try {
   await expect(chartFrame(following).locator("#vg-tooltip-element")).toBeVisible();
   await reader.keyboard.press("Escape");
   await expect(maximize).toBeVisible();
+  await expect(chartOf(following).locator(".pages-chart-title")).toBeHidden();
   complete("expanded Vega-Lite chart shows live tooltips and closes with Escape");
   // Give this reader a chart well outside the lazy-loading margin. A copied
   // focus URL should draw it before the reader scrolls.
