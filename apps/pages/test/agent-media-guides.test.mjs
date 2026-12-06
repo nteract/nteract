@@ -17,6 +17,7 @@ import { validateEditFields, validateNodeInsertion } from "../model/page.ts";
 import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
+import { standardImports } from "../shared/widget-imports.ts";
 import { tools } from "../mcp.ts";
 
 const origin = "https://pages.example";
@@ -118,16 +119,25 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     );
     assert.ok(guide.includes('"view_type": "module"'));
     assert.ok(guide.includes('"activity-controls"'));
-    assert.ok(guide.includes("read_page.libraries"));
+    assert.ok(guide.includes(`${site}/llms/libraries.txt`));
     assert.ok(guide.includes("view.catalog_revision"));
     // What a view can import, and what set_view does when it can't.
     assert.ok(
       guide.includes(
-        "A view's modules can import the names in read_page.libraries, a name bound in imports, data/<alias> for a file bound in data, or an https: URL.",
+        `A view's modules can import the names in [Hosted view libraries](${site}/llms/libraries.txt), a name bound in imports, data/<alias> for a file bound in data, or an https: URL.`,
       ),
     );
     assert.ok(!guide.includes("This host offers no libraries."));
     assert.ok(guide.includes("refuses the view with invalid_view when a static import can't load"));
+    const librariesText = await (
+      await worker.fetch(new Request(site + "/llms/libraries.txt"), config)
+    ).text();
+    for (const name of standardImports) {
+      assert.ok(
+        librariesText.includes(`\`${name}\``),
+        `${site} /llms/libraries.txt missing ${name}`,
+      );
+    }
   }
 });
 
@@ -229,7 +239,7 @@ test("the views guide teaches files asked with await, the table, and change list
     'const table = await model.get("activity").parquet();\n  el.append(Plot.barY(table, { x: "day", y: "people" }).plot());',
     'model.on("change:activity", draw);\n  await draw();',
     'For plain rows, read (await model.get("activity").parquet()).toArray()',
-    "A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names read_page.libraries lists.",
+    "A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names listed there.",
   ])
     assert.ok(guide.includes(sentence), sentence);
   assert.doesNotMatch(guide, /loadTableFile/);

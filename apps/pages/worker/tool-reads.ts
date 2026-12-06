@@ -516,7 +516,9 @@ export async function readTool(
     ...(sources_revision && { sources_revision }),
     // The Page's schema stamp; empty when it uses only the baseline.
     ...(operation === "read_page" && { schema_features: documentFeatures(doc) }),
-    ...(operation === "read_page" && status === 200 && libraries ? { libraries } : {}),
+    ...(operation === "read_page" && status === 200 && readsViews && libraries
+      ? { libraries }
+      : {}),
     ...(recovery ? { recovery } : {}),
     ...(historyIncomplete && { history_incomplete: historyIncomplete }),
   };
