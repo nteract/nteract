@@ -125,6 +125,10 @@ test("refuses URL data, null inline values, inline datasets, missing names, and 
     "A chart spec must name a dataset or provide inline data.values.",
   );
   assert.equal(
+    checkChartSpec({ data: { sequence: { start: 0, stop: 1e9, step: 1 } }, mark: "line" }).error,
+    "A chart spec must name a dataset or provide inline data.values.",
+  );
+  assert.equal(
     checkChartSpec(BAR, { datasets: [] }).error,
     'The spec reads "sales", but data doesn\'t map it to a source.',
   );

@@ -4,8 +4,7 @@
  * repeat with the same nonce and arguments: a retry returns the receipt. */
 export const NONCE_MIN_LENGTH = 1;
 export const NONCE_MAX_LENGTH = 128;
-// eslint-disable-next-line no-control-regex
-const NONCE_CONTROL = /[\u0000-\u001f\u007f]/;
+const NONCE_CONTROL = /\p{Cc}/u;
 export const NONCE_ERROR_MESSAGE =
   "nonce must be a non-empty string of 1–128 non-control characters, new for each request";
 

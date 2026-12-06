@@ -145,7 +145,8 @@ export const forwardedCreationState = (
   !record ? "absent" : record.pending ? "forwarding" : "completed";
 
 /**
- * The owner Catalog's journal key for a forward. Client keys never hold `:`.
+ * The owner Catalog's journal key for a forward. Client keys always start with
+ * `host/operation/n1_`, never `host/operation/forward:`.
  */
 export const forwardKey = (forwardId: string): string => `host/operation/forward:${forwardId}`;
 

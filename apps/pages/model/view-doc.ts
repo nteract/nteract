@@ -265,7 +265,10 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
         fail("invalid_view", "data must be an object mapping data names to sources");
       const extra = Object.keys(op.data);
       if (extra.length)
-        fail("invalid_view", `data names "${extra[0]}", but the spec doesn't read it.`);
+        fail(
+          "invalid_view",
+          `data names ${quotedDataName(extra[0])}, but the spec doesn't read it.`,
+        );
     }
     return { ...op, data: {} } as ValidatedViewOperation;
   }

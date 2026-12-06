@@ -91,7 +91,7 @@ test("a receipt key is the account digest, the lane and the nonce", async () => 
     assert.ok(k.startsWith("host/operation/n1_"), nonce);
     assert.ok(!k.startsWith("host/operation/internal:"), nonce);
   }
-  for (const nonce of [undefined, null, 7, "", "   ", "x".repeat(129), "a\nb", "a\0b"])
+  for (const nonce of [undefined, null, 7, "", "   ", "x".repeat(129), "a\nb", "a\0b", "a\u0085b"])
     await assert.rejects(receiptKey({ principal: alice, lane: "page", nonce }), {
       status: 400,
       code: "invalid_nonce",

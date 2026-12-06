@@ -61,10 +61,7 @@ function checkDataObject(
     hasInline.value = true;
     return null;
   }
-  if ("sequence" in data || "graticule" in data || "sphere" in data) {
-    hasInline.value = true;
-    return null;
-  }
+  if ("sequence" in data || "graticule" in data || "sphere" in data) return null;
   if ("name" in data) {
     if (typeof data["name"] !== "string" || !data["name"].trim())
       return `A chart's data name must be a non-empty string (at ${location}.name).`;
