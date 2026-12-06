@@ -142,6 +142,8 @@ export const standardImports = Object.freeze([
   "d3",
   "topojson-client",
   "maplibre-gl",
+  "wavesurfer.js",
+  "wavesurfer.js/dist/plugins/regions.esm.js",
   "plotly.js",
   "@observablehq/plot",
   "@nteract/sift/parquet",
