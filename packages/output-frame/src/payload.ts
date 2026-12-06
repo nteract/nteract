@@ -1,5 +1,5 @@
-// @ts-check
-import { checkAnywidgetSpec, widgetDefinitions } from "./schema.mjs";
+import { checkAnywidgetSpec, widgetDefinitions } from "./schema.ts";
+import type { AnywidgetOutput, AnywidgetSpec, ModuleOutput, OutputAsset } from "./types.ts";
 
 /** The most libraries one mount's map may name. */
 export const MAX_LIBRARIES = 64;
@@ -15,18 +15,20 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // A sha256 integrity value, as an import map's `integrity` takes it.
 const SHA256_INTEGRITY = /^sha256-[A-Za-z0-9+/]{43}=$/;
 
-/** @param {unknown} value
- * @returns {value is Record<string, unknown>} */
-const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
 
-/** The catalog revision of `value`, a module URL in the library origin's
+/**
+ * The catalog revision of `value`, a module URL in the library origin's
  * catalog: `<origin>/catalog/<revision>/<file>.js`, exactly as written, over
  * https or over http on a loopback host. Throws, naming `label`, otherwise.
- * @param {unknown} value
- * @param {string | undefined} origin
- * @param {string} label */
-function catalogRevision(value, origin, label) {
-  let url;
+ */
+function catalogRevision(
+  value: unknown,
+  origin: string | undefined,
+  label: string,
+): { url: string; revision: string } {
+  let url: URL;
   try {
     if (typeof value !== "string") throw Error();
     url = new URL(value);
@@ -59,26 +61,27 @@ function catalogRevision(value, origin, label) {
  * only on a loopback host. At most MAX_LIBRARIES names and MAX_LIBRARY_FILES integrity
  * entries; integrity needs libraries. Returns copies, each undefined when
  * empty.
- * @param {unknown} libraries
- * @param {string | undefined} origin
- * @param {unknown} [integrity]
  */
-export function checkLibraries(libraries, origin, integrity) {
+export function checkLibraries(
+  libraries: unknown,
+  origin: string | undefined,
+  integrity?: unknown,
+): {
+  libraries: Record<string, string> | undefined;
+  integrity: Record<string, string> | undefined;
+} {
   if (libraries === undefined && integrity === undefined)
     return { libraries: undefined, integrity: undefined };
   if (!isRecord(libraries)) throw Error("A library map is an object of names to URLs.");
   const entries = Object.entries(libraries);
   if (entries.length > MAX_LIBRARIES)
     throw Error(`A view's library map names at most ${MAX_LIBRARIES} libraries.`);
-  /** @type {string | undefined} */
-  let revision;
-  /** @param {string} next */
-  const same = (next) => {
+  let revision: string | undefined;
+  const same = (next: string) => {
     if ((revision ??= next) !== next)
       throw Error("A view's libraries come from one catalog revision.");
   };
-  /** @type {Record<string,string>} */
-  const checked = {};
+  const checked: Record<string, string> = {};
   for (const [name, value] of entries) {
     if (!LIBRARY_NAME.test(name) || name.length > 200 || name in Object.prototype)
       throw Error("A library is named by a bare specifier.");
@@ -86,8 +89,7 @@ export function checkLibraries(libraries, origin, integrity) {
     same(entry.revision);
     checked[name] = entry.url;
   }
-  /** @type {Record<string,string> | undefined} */
-  let hashes;
+  let hashes: Record<string, string> | undefined;
   if (integrity !== undefined) {
     if (!isRecord(integrity) || !entries.length)
       throw Error("Library integrity is an object of library module URLs to sha256 values.");
@@ -108,30 +110,56 @@ export function checkLibraries(libraries, origin, integrity) {
   };
 }
 
+export interface CopiedAsset {
+  bytes: Uint8Array<ArrayBuffer>;
+  mediaType: string;
+  assetId?: string;
+}
+
+export type WidgetPayload = AnywidgetOutput & { kind?: undefined };
+export type ModulePayload = ModuleOutput;
+
+export interface PreparedCommon {
+  title?: string;
+  imports?: Record<string, CopiedAsset>;
+  libraries?: Record<string, string>;
+  libraryIntegrity?: Record<string, string>;
+}
+
+export interface PreparedModulePayload extends PreparedCommon {
+  kind: "module";
+  assets: { entry: CopiedAsset };
+}
+
+export interface PreparedWidgetPayload extends PreparedCommon {
+  kind?: undefined;
+  spec: AnywidgetSpec;
+  assets: Record<string, CopiedAsset>;
+}
+
+export type PreparedPayload = PreparedModulePayload | PreparedWidgetPayload;
+
 // Copy exactly the authorized view, never the unseen tail of a shared buffer.
 // Only dedicated buffers are transferred; callers retain their data.
 // `origin` is the library origin, the one origin a library map may name
 // (checkLibraries).
-/** @typedef {import("./index.js").AnywidgetOutput & {kind?: undefined}} WidgetPayload */
-/** @typedef {import("./index.js").ModuleOutput} ModulePayload */
-/** @param {WidgetPayload | ModulePayload} payload
- * @param {{origin?:string}} [options] */
-export function preparePayload(payload, { origin } = {}) {
+export function preparePayload(
+  payload: WidgetPayload | ModulePayload,
+  { origin }: { origin?: string } = {},
+): PreparedPayload {
   const module = payload.kind === "module";
   const checked = module
-    ? { ok: /** @type {const} */ (true), names: ["entry"] }
+    ? { ok: true as const, names: ["entry"] }
     : checkAnywidgetSpec(payload.spec);
   if (!checked.ok) throw Error(checked.error);
-  /** @type {Record<string, import("./index.js").OutputAsset>} */
-  const inputs = payload.assets ?? {};
+  const inputs: Record<string, OutputAsset> = payload.assets ?? {};
   if (
     Object.keys(inputs).length !== checked.names.length ||
     checked.names.some((name) => !Object.hasOwn(inputs, name))
   )
     throw Error("Provide exactly the assets named by the widget spec.");
   let total = 0;
-  /** @param {import("./index.js").OutputAsset} input */
-  function copy(input) {
+  function copy(input: OutputAsset): CopiedAsset {
     if (!(input?.bytes instanceof Uint8Array) || input.bytes.length > 5 * 1024 * 1024)
       throw Error("Widget assets require Uint8Array bytes, at most 5 MiB each.");
     total += input.bytes.length;
@@ -142,12 +170,12 @@ export function preparePayload(payload, { origin } = {}) {
       assetId: input.assetId,
     };
   }
-  /** @type {Record<string, ReturnType<typeof copy>>} */
-  const assets = Object.fromEntries(checked.names.map((name) => [name, copy(inputs[name])]));
+  const assets: Record<string, CopiedAsset> = Object.fromEntries(
+    checked.names.map((name) => [name, copy(inputs[name])]),
+  );
   const entries = Object.entries(payload.imports ?? {});
   if (entries.length > 16) throw Error("At most 16 widget module imports are supported.");
-  /** @type {Record<string, ReturnType<typeof copy>>} */
-  const imports = Object.fromEntries(
+  const imports: Record<string, CopiedAsset> = Object.fromEntries(
     entries.map(([name, input]) => {
       if (
         !/^[a-z][a-z0-9-]{0,63}$/.test(name) ||
@@ -171,13 +199,13 @@ export function preparePayload(payload, { origin } = {}) {
     if (definition._css && assets[definition._css].mediaType !== "text/css")
       throw Error("_css requires text/css.");
   }
-  const common = {
+  const common: PreparedCommon = {
     title: payload.title,
     ...(entries.length && { imports }),
     ...(libraries && { libraries }),
     ...(integrity && { libraryIntegrity: integrity }),
   };
   return module
-    ? { ...common, kind: /** @type {const} */ ("module"), assets: { entry: assets.entry } }
+    ? { ...common, kind: "module" as const, assets: { entry: assets.entry } }
     : { ...common, spec: structuredClone(payload.spec), assets };
 }

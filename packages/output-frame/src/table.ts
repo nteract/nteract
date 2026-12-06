@@ -1,6 +1,5 @@
-// @ts-check
 // The table a file object's parquet() gives: a frozen, Arrow-style wrapper
-// over one checked ColumnSet (column-set.mjs). It spells its members as an
+// over one checked ColumnSet (column-set.ts). It spells its members as an
 // Apache Arrow JS table does, so code written for an Arrow table, and Plot,
 // read it. This is the author interface; nothing else on the object is part
 // of it. csv() gives the same values as rows (columnRows).
@@ -22,28 +21,40 @@
 //   what it reads back.
 // - getChild and getChildAt answer null for a name or index the table does
 //   not hold, and select skips unknown names, as Arrow JS does.
-import { checkColumnSet } from "./column-set.mjs";
+import { checkColumnSet } from "./column-set.ts";
+import type {
+  ColumnDataType,
+  ColumnSetColumn,
+  ColumnTable,
+  ColumnType,
+  CsvRows,
+  Row,
+  TableColumn,
+} from "./types.ts";
 
 // Each column type as an Arrow DataType reads: `typeId` from apache-arrow's
 // Type enum (Int 2, Float 3, Utf8 5, Bool 6, Timestamp 10, NONE 0) and
 // `unit` from its TimeUnit (MILLISECOND 1). Plot reads typeId 10 with
 // unit 1 as a time column. `kind` is the ColumnSet type.
-const TYPES = Object.freeze({
-  number: Object.freeze({ typeId: 3, kind: "number" }),
-  bigint: Object.freeze({ typeId: 2, bitWidth: 64, kind: "bigint" }),
-  date: Object.freeze({ typeId: 10, unit: 1, kind: "date" }),
-  string: Object.freeze({ typeId: 5, kind: "string" }),
-  boolean: Object.freeze({ typeId: 6, kind: "boolean" }),
-  other: Object.freeze({ typeId: 0, kind: "other" }),
+const TYPES: Readonly<Record<ColumnType, ColumnDataType>> = Object.freeze({
+  number: Object.freeze({ typeId: 3, kind: "number" as const }),
+  bigint: Object.freeze({ typeId: 2, bitWidth: 64, kind: "bigint" as const }),
+  date: Object.freeze({ typeId: 10, unit: 1, kind: "date" as const }),
+  string: Object.freeze({ typeId: 5, kind: "string" as const }),
+  boolean: Object.freeze({ typeId: 6, kind: "boolean" as const }),
+  other: Object.freeze({ typeId: 0, kind: "other" as const }),
 });
 
-/** @typedef {Omit<import("./index.js").ColumnTable,"toArray"> & {toArray():Record<string,unknown>[]}} Table */
+export type MutableColumnTable = Omit<ColumnTable, "toArray" | "select"> & {
+  toArray(): Row[];
+  select(names: readonly string[]): MutableColumnTable;
+};
 
-/** An Arrow-style table over the ColumnSet `set`. Throws for a set
- * checkColumnSet refuses. The table reads `set` in place. */
-/** @param {unknown} set
- * @returns {Table} */
-export function columnTable(set) {
+/**
+ * An Arrow-style table over the ColumnSet `set`. Throws for a set
+ * checkColumnSet refuses. The table reads `set` in place.
+ */
+export function columnTable(set: unknown): MutableColumnTable {
   const { numRows, columns } = checkColumnSet(set);
   return tableOf(
     numRows,
@@ -51,56 +62,51 @@ export function columnTable(set) {
   );
 }
 
-/** The ColumnSet `set` as rows, the shape Observable's FileAttachment.csv
+/**
+ * The ColumnSet `set` as rows, the shape Observable's FileAttachment.csv
  * gives: an array of plain row objects, one per row, with a `columns`
  * property listing the column names in order. Values follow the table's
- * rules. Throws for a set checkColumnSet refuses. */
-/** @param {unknown} set */
-export function columnRows(set) {
+ * rules. Throws for a set checkColumnSet refuses.
+ */
+export function columnRows(set: unknown): CsvRows {
   const table = columnTable(set);
   const rows = table.toArray();
   return Object.assign(rows, { columns: table.schema.fields.map((field) => field.name) });
 }
 
-/** @param {number} numRows
- * @param {ReturnType<typeof columnOf>[]} children
- * @returns {Table} */
-function tableOf(numRows, children) {
+function tableOf(
+  numRows: number,
+  children: { name: string; column: TableColumn }[],
+): MutableColumnTable {
   const fields = Object.freeze(
     children.map(({ name, column }) =>
       Object.freeze({ name, type: column.type, nullable: column.nullCount > 0 }),
     ),
   );
-  /** @type {Record<string, unknown>[] | undefined} */
-  let rows;
-  const toArray = () => {
+  let rows: Row[] | undefined;
+  const toArray = (): Row[] => {
     if (!rows) {
       const values = children.map(({ column }) => column.toArray());
       rows = Array.from({ length: numRows }, (_, row) => {
-        /** @type {Record<string, unknown>} */
-        const out = {};
+        const out: Row = {};
         children.forEach(({ name }, index) => (out[name] = values[index][row]));
         return out;
       });
     }
     return rows;
   };
-  /** @param {number} index */
-  const getChildAt = (index) => children[index]?.column ?? null;
+  const getChildAt = (index: number): TableColumn | null => children[index]?.column ?? null;
   return Object.freeze({
     numRows,
     numCols: children.length,
     schema: Object.freeze({ fields }),
-    /** @param {string} name */
-    getChild: (name) => getChildAt(children.findIndex((child) => child.name === name)),
+    getChild: (name: string) => getChildAt(children.findIndex((child) => child.name === name)),
     getChildAt,
-    /** @param {number} index */
-    get: (index) =>
+    get: (index: number) =>
       Number.isInteger(index) && index >= 0 && index < numRows ? toArray()[index] : null,
     toArray,
     [Symbol.iterator]: () => toArray()[Symbol.iterator](),
-    /** @param {string[]} names */
-    select(names) {
+    select(names: readonly string[]) {
       const picked = names.flatMap((name) => children.filter((child) => child.name === name));
       return tableOf(numRows, picked);
     },
@@ -112,29 +118,26 @@ function tableOf(numRows, children) {
 // through toJSON (Plot 0.6.17 src/options.js: isArrowTable, isArrowVector,
 // vectorToArray, lengthof). A function channel reads rows through the
 // table's iterator, and some transforms through get(index).
-/** @param {import("./index.js").ColumnSetColumn} columnData
- * @param {number} numRows */
-function columnOf({ name, type, values, nulls }, numRows) {
+function columnOf(
+  { name, type, values, nulls }: ColumnSetColumn,
+  numRows: number,
+): { name: string; column: TableColumn } {
   let nullCount = 0;
   if (nulls) for (const bit of nulls) nullCount += bit ? 0 : 1;
-  /** @type {import("./index.js").ColumnSetColumn["values"] | undefined} */
-  let built;
-  const toArray = () => {
+  let built: ColumnSetColumn["values"] | undefined;
+  const toArray = (): ColumnSetColumn["values"] => {
     if (built) return built;
     if (!nulls && (type === "number" || type === "bigint")) return (built = values);
-    /** @type {unknown[]} */
-    const out = new Array(numRows);
-    for (let row = 0; row < numRows; row++)
-      out[row] =
-        nulls && !nulls[row] ? null : type === "date" ? new Date(Number(values[row])) : values[row];
+    const out: unknown[] = Array.from({ length: numRows }, (_, row) =>
+      nulls && !nulls[row] ? null : type === "date" ? new Date(Number(values[row])) : values[row],
+    );
     return (built = out);
   };
-  const column = Object.freeze({
+  const column: TableColumn = Object.freeze({
     length: numRows,
     nullCount,
     type: TYPES[type],
-    /** @param {number} index */
-    get: (index) =>
+    get: (index: number) =>
       Number.isInteger(index) && index >= 0 && index < numRows ? toArray()[index] : null,
     toArray,
     toJSON: toArray,

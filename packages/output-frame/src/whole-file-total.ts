@@ -1,4 +1,5 @@
-// @ts-check
+import type { TableFormat } from "./types.ts";
+
 // The whole reads a module view's parent serves, by exposed file. Each file
 // has one share per whole-read kind:
 // - "bytes": the whole file, whose size counts toward the view's limit;
@@ -23,20 +24,30 @@
 // nothing. Returns the next state and, for "reserve", null or why it is
 // refused.
 
-/** @typedef {"bytes" | import("./index.js").TableFormat} ReadKind
- * @typedef {{phase:"reading"|"delivered";size:number}} Share
- * @typedef {Readonly<Record<string, Partial<Record<ReadKind, Share>>>>} Shares
- * @typedef {{type:"reserve";file:string;kind:ReadKind;size:number;limit:number}} Reserve
- * @typedef {Reserve | {type:"failed"|"delivered";file:string;kind:ReadKind} | {type:"replaced";file:string}} ShareEvent
- * @type {Shares} */
-export const NO_WHOLE_FILES = Object.freeze({});
-export const WHOLE_READ_KINDS = Object.freeze(["bytes", "parquet", "csv"]);
+export type ReadKind = "bytes" | TableFormat;
+export interface Share {
+  readonly phase: "reading" | "delivered";
+  readonly size: number;
+}
+export type Shares = Readonly<Record<string, Readonly<Partial<Record<ReadKind, Share>>>>>;
+export interface ReserveEvent {
+  type: "reserve";
+  file: string;
+  kind: ReadKind;
+  size: number;
+  limit: number;
+}
+export type ShareEvent =
+  | ReserveEvent
+  | { type: "failed" | "delivered"; file: string; kind: ReadKind }
+  | { type: "replaced"; file: string };
+
+export const NO_WHOLE_FILES: Shares = Object.freeze({});
+export const WHOLE_READ_KINDS: readonly ReadKind[] = Object.freeze(["bytes", "parquet", "csv"]);
 
 const MIB = 1024 * 1024;
 
-/** @param {Shares} state
- * @param {Reserve} event */
-function refusal(state, { file, kind, size, limit }) {
+function refusal(state: Shares, { file, kind, size, limit }: ReserveEvent): string | null {
   const share = state[file]?.[kind];
   const what = kind === "bytes" ? "This file is" : "This file's table is";
   if (share?.phase === "reading") return `${what} already being read.`;
@@ -50,27 +61,24 @@ function refusal(state, { file, kind, size, limit }) {
   return total > limit ? `This view's files exceed ${limit / MIB} MiB read whole.` : null;
 }
 
-/** @param {Shares} state
- * @param {string} file
- * @param {ReadKind} kind
- * @param {Share|null} share */
-function withShare(state, file, kind, share) {
-  const shares = { ...state[file] };
+function withShare(state: Shares, file: string, kind: ReadKind, share: Share | null): Shares {
+  const shares: Partial<Record<ReadKind, Share>> = { ...state[file] };
   if (share) shares[kind] = Object.freeze(share);
   else delete shares[kind];
-  const next = { ...state };
+  const next: Record<string, Readonly<Partial<Record<ReadKind, Share>>>> = { ...state };
   if (Object.keys(shares).length) next[file] = Object.freeze(shares);
   else delete next[file];
   return Object.freeze(next);
 }
 
-/** @param {Shares} state
- * @param {ShareEvent} event */
-export function wholeFileTransition(state, event) {
+export function wholeFileTransition(
+  state: Shares,
+  event: ShareEvent,
+): { state: Shares; refused: string | null } {
   const unchanged = { state, refused: null };
   if (event.type === "replaced") {
     if (!state[event.file]) return unchanged;
-    const next = { ...state };
+    const next: Record<string, Readonly<Partial<Record<ReadKind, Share>>>> = { ...state };
     delete next[event.file];
     return { state: Object.freeze(next), refused: null };
   }
@@ -100,15 +108,27 @@ export function wholeFileTransition(state, event) {
   }
 }
 
-/** The shares of one view's files (effects at the edge of
+export interface FileShares {
+  reserve(kind: ReadKind): string | null;
+  delivered(kind: ReadKind): void;
+  failed(kind: ReadKind): void;
+}
+
+export interface WholeFiles {
+  readonly state: Shares;
+  file(file: string, size: number): FileShares;
+  replaced(file: string): void;
+}
+
+/**
+ * The shares of one view's files (effects at the edge of
  * wholeFileTransition): `file(id, size)` gives the {reserve, delivered,
  * failed} callbacks for one exposed file, each taking a kind; `replaced(id)`
- * drops its shares. */
-/** @param {number} limit */
-export function createWholeFiles(limit) {
+ * drops its shares.
+ */
+export function createWholeFiles(limit: number): WholeFiles {
   let state = NO_WHOLE_FILES;
-  /** @param {ShareEvent} event */
-  const apply = (event) => {
+  const apply = (event: ShareEvent): string | null => {
     const result = wholeFileTransition(state, event);
     state = result.state;
     return result.refused;
@@ -117,17 +137,11 @@ export function createWholeFiles(limit) {
     get state() {
       return state;
     },
-    /** @param {string} file
-     * @param {number} size */
     file: (file, size) => ({
-      /** @param {ReadKind} kind */
       reserve: (kind) => apply({ type: "reserve", file, kind, size, limit }),
-      /** @param {ReadKind} kind */
       delivered: (kind) => void apply({ type: "delivered", file, kind }),
-      /** @param {ReadKind} kind */
       failed: (kind) => void apply({ type: "failed", file, kind }),
     }),
-    /** @param {string} file */
     replaced: (file) => void apply({ type: "replaced", file }),
   };
 }

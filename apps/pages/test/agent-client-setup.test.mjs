@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import {
   checkAccountCommand,
@@ -12,6 +11,7 @@ import {
   setupPrompt,
 } from "../agent-client-setup.ts";
 import { connectAgentResponse } from "../connect-agent.ts";
+import { wireConnectCopyButtons } from "../viewer/connect-agent.ts";
 import { identityProvider } from "../identity-provider.ts";
 import { FAVICON_LINK } from "../shared/brand-mark.ts";
 
@@ -258,7 +258,7 @@ test("copy actions copy only public recipes and report the matching next step", 
   Object.defineProperty(dom.window.navigator, "clipboard", {
     value: { writeText: async (text) => copied.push(text) },
   });
-  dom.window.eval(await readFile(new URL("../viewer/connect-agent.js", import.meta.url), "utf8"));
+  wireConnectCopyButtons(dom.window.document, dom.window.navigator);
   for (const button of dom.window.document.querySelectorAll("[data-copy]")) {
     assert.equal(button.hidden, false);
     button.click();
@@ -288,7 +288,7 @@ test("copy works when the setup page has no status element", async () => {
   Object.defineProperty(dom.window.navigator, "clipboard", {
     value: { writeText: async (text) => copied.push(text) },
   });
-  dom.window.eval(await readFile(new URL("../viewer/connect-agent.js", import.meta.url), "utf8"));
+  wireConnectCopyButtons(dom.window.document, dom.window.navigator);
   const button = dom.window.document.querySelector("button");
   assert.equal(button.hidden, false);
   button.click();

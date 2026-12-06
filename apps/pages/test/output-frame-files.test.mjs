@@ -17,7 +17,7 @@ import { csvArrow } from "../viewer/csv-arrow.ts";
 import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.ts";
 
 const { createWidgetSession } = await import(
-  new URL("./anywidget.mjs", import.meta.resolve("@nteract/output-frame/runtime"))
+  new URL("./anywidget.ts", import.meta.resolve("@nteract/output-frame/runtime"))
 );
 
 const text = (value) => new TextEncoder().encode(value);

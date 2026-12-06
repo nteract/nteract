@@ -7,9 +7,7 @@ import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { checkView, readView, setView, viewGenesis, viewSummary } from "../model/view-doc.ts";
 import { anywidgetPlan } from "../viewer/anywidget-view.ts";
-const { preparePayload } = await import(
-  new URL("./payload.mjs", import.meta.resolve("@nteract/output-frame"))
-);
+import { preparePayload } from "@nteract/output-frame/payload";
 import { widgetState } from "@nteract/output-frame/schema";
 
 const source = (source_id, revision) => ({ source_id, ...(revision && { revision }) });

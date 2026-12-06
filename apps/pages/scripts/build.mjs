@@ -227,7 +227,15 @@ for (const state of EMPTY_STATE_ART)
     path.join(app, "viewer/empty-states", state + ".webp"),
     path.join(dist, "public" + emptyArtPath(state)),
   );
-await copyFile(path.join(app, "viewer/connect-agent.js"), path.join(dist, "public/connect.js"));
+await build({
+  entryPoints: [path.join(app, "viewer/connect-agent.ts")],
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: "es2022",
+  minify: true,
+  outfile: path.join(dist, "public/connect.js"),
+});
 await writeFile(
   path.join(dist, "public/index.html"),
   withProductName(

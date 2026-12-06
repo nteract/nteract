@@ -1,6 +1,5 @@
-// @ts-check
-import { exposeFile } from "./byte-source.mjs";
-import { createReadBudget } from "./read-budget.mjs";
+import { exposeFile, type FileDescriptor } from "./byte-source.ts";
+import { createReadBudget, type ReadBudget } from "./read-budget.ts";
 import { filter, from, fromEvent, Subscription, timer } from "rxjs";
 import {
   answerTransition,
@@ -12,12 +11,23 @@ import {
   dataTransition,
   outputTransition,
   startupFailure,
-} from "./lifecycle.mjs";
-import { DATA_NAME, MAX_DATA_NAMES, bufferNames } from "./data.mjs";
-import { createWholeFiles } from "./whole-file-total.mjs";
-import { preparePayload } from "./payload.mjs";
-import { normalizeHostContext } from "./context.mjs";
-export { readHostContext, OUTPUT_STYLE_VARIABLES } from "./context.mjs";
+  type OutputEvent,
+} from "./lifecycle.ts";
+import { DATA_NAME, MAX_DATA_NAMES, bufferNames } from "./data.ts";
+import { createWholeFiles } from "./whole-file-total.ts";
+import { preparePayload, type WidgetPayload } from "./payload.ts";
+import { normalizeHostContext } from "./context.ts";
+import type {
+  DataInput,
+  ModuleOutput,
+  OutputHandle,
+  OutputOptions,
+  OutputSnapshot,
+  OutputState,
+} from "./types.ts";
+
+export { readHostContext, OUTPUT_STYLE_VARIABLES } from "./context.ts";
+export type * from "./types.ts";
 
 const MAX_DATA_BYTES = 5 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
@@ -26,14 +36,11 @@ const MAX_SNAPSHOT_PIXELS = 25_000_000;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const IHDR_HEADER = [0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52];
 
-/** @param {unknown} value
- * @returns {value is Record<string, unknown>} */
-function record(value) {
+function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
 
-/** @param {unknown} value */
-function validSnapshot(value) {
+function validSnapshot(value: unknown): OutputSnapshot | null {
   if (!record(value)) return null;
   const { bytes, width, height } = value;
   if (
@@ -72,20 +79,18 @@ function validSnapshot(value) {
       : new Uint8Array(bytes);
   return { bytes: owned, width, height };
 }
+
 // The most bytes a module view's live files may hold read whole: each file
-// is delivered whole at most once (whole-file-total.mjs).
+// is delivered whole at most once (whole-file-total.ts).
 export const MAX_WHOLE_FILE_TOTAL = 32 * 1024 * 1024;
 
 // A module view's data input is a file the embedder serves on request:
 // {mimeType, byteLength, read(offset, length, signal), bytes(signal),
 // columns?(format, signal)}. `columns` reads the file as a ColumnSet in a
-// table format (byte-source.mjs TABLE_FORMATS) and rejects for a format the
+// table format (byte-source.ts TABLE_FORMATS) and rejects for a format the
 // file is not in; it is absent when the embedder can decode the file in no
 // format. An anywidget buffer is a whole file (Uint8Array).
-/** @typedef {import("./index.js").DataInput} DataInput */
-/** @param {unknown} value
- * @param {boolean} module */
-function checkDataInput(value, module) {
+function checkDataInput(value: unknown, module: boolean): void {
   if (module) {
     if (
       record(value) &&
@@ -112,26 +117,25 @@ function checkDataInput(value, module) {
 // data/ files or the anywidget buffers, can change within the mount through
 // setData.
 //
-// `frameUrl` serves the bootstrap document (bootstrap.mjs). `runtime` is the
+// `frameUrl` serves the bootstrap document (bootstrap.ts). `runtime` is the
 // frame runtime's text from the embedder's own build, or a function that
 // resolves to it; the host sends it in the boot message, so the runtime always
 // matches this host.
 //
 // `payload.libraries` maps bare names to library modules on `libraryOrigin`
-// (payload.mjs checkLibraries): the embedder's own origin unless it names
+// (payload.ts checkLibraries): the embedder's own origin unless it names
 // another. The frame's import map resolves them; the frame document itself
 // names none. An embedder on a private address names a public library origin:
 // Chrome refuses a public frame's requests to private addresses (Local Network
 // Access).
 export { mountModuleOutput as mountAnywidgetOutput };
-/** @param {HTMLElement} container
- * @param {import("./payload.mjs").WidgetPayload | import("./index.js").ModuleOutput} output
- * @param {Partial<import("./index.js").OutputOptions>} [options]
- * @returns {import("./index.js").OutputHandle} */
+
 export function mountModuleOutput(
-  container,
-  output,
-  {
+  container: HTMLElement,
+  output: WidgetPayload | ModuleOutput,
+  options: OutputOptions,
+): OutputHandle {
+  const {
     frameUrl,
     runtime,
     hostContext,
@@ -142,8 +146,7 @@ export function mountModuleOutput(
     onState = () => {},
     onUnhandledData = () => {},
     libraryOrigin,
-  } = {},
-) {
+  } = options ?? ({} as Partial<OutputOptions>);
   if (!frameUrl) throw Error("An output frame URL is required.");
   if (typeof runtime !== "string" && typeof runtime !== "function")
     throw Error("An output frame runtime is required.");
@@ -186,27 +189,24 @@ export function mountModuleOutput(
   const channel = new MessageChannel();
   const subscriptions = new Subscription();
   const lifetime = new AbortController();
-  /** @type {import("./index.js").OutputState} */
-  let state = "connecting";
+  let state: OutputState = "connecting";
   // One read budget for the view, shared by all of its files, including
   // those a data change exposes. Created at mount.
-  /** @type {ReturnType<typeof createReadBudget>} */
-  let budget;
+  let budget: ReadBudget;
   // Data changes not yet sent (see dataTransition).
-  /** @type {readonly (readonly [string, DataInput])[]} */
-  let pending = [];
+  let pending: readonly (readonly [string, DataInput])[] = [];
   // Names whose sent data message the frame may still answer as unhandled
   // (see answerTransition).
-  /** @type {readonly string[]} */
-  let awaiting = [];
+  let awaiting: readonly string[] = [];
   // Each name's exposed file: its lifetime and its id in `wholeFiles`, the
   // whole reads of the view's files.
-  /** @type {Map<string,{lifetime:AbortController; id:string}>} */
-  const exposed = new Map();
+  const exposed = new Map<string, { lifetime: AbortController; id: string }>();
   const wholeFiles = createWholeFiles(MAX_WHOLE_FILE_TOTAL);
   let fileIds = 0;
-  /** @type {Map<number,{timeout: Subscription; resolve:(snapshot: import("./index.js").OutputSnapshot|null)=>void}>} */
-  const pendingSnapshots = new Map();
+  const pendingSnapshots = new Map<
+    number,
+    { timeout: Subscription; resolve: (snapshot: OutputSnapshot | null) => void }
+  >();
   let snapshotIds = 0;
   const settleSnapshots = () => {
     for (const pending of pendingSnapshots.values()) {
@@ -217,10 +217,10 @@ export function mountModuleOutput(
   };
   // Ends `name`'s previous input and describes `value` for the frame: a
   // dedicated copy of whole bytes, or a new port that serves the file.
-  /** @param {string} name
-   * @param {DataInput} value
-   * @returns {[{bytes:Uint8Array}|ReturnType<typeof exposeFile>, Transferable[]]} */
-  const describe = (name, value) => {
+  const describe = (
+    name: string,
+    value: DataInput,
+  ): [{ bytes: Uint8Array } | FileDescriptor, Transferable[]] => {
     const previous = exposed.get(name);
     exposed.delete(name);
     previous?.lifetime.abort();
@@ -236,8 +236,7 @@ export function mountModuleOutput(
     const file = exposeFile(value, signal, budget, wholeFiles.file(id, value.byteLength));
     return [file, [file.port]];
   };
-  /** @param {readonly [string,DataInput]} [change] */
-  const deliver = (change) => {
+  const deliver = (change?: readonly [string, DataInput]) => {
     const result = dataTransition(state, pending, change);
     pending = result.pending;
     for (const [name, value] of result.send) {
@@ -251,9 +250,7 @@ export function mountModuleOutput(
         : { type: "sent", names: result.send.map(([name]) => name) },
     ).awaiting;
   };
-  /** @param {import("./lifecycle.mjs").OutputEvent} event
-   * @param {string} [error] */
-  const step = (event, error) => {
+  const step = (event: OutputEvent, error?: string) => {
     const next = outputTransition(state, event);
     if (next === state) return;
     state = next;
@@ -342,16 +339,14 @@ export function mountModuleOutput(
       if (!record(data)) return;
       if (data.type === "connected" && state === "booting") {
         step("connected");
-        /** @type {Transferable[]} */
-        const transfers = [
+        const transfers: Transferable[] = [
           ...Object.values(payload.assets),
           ...Object.values(payload.imports ?? {}),
         ].map((asset) => asset.bytes.buffer);
         try {
           step("mount");
           budget = createReadBudget({ lifetime: lifetime.signal, scheduler });
-          /** @type {Record<string, ReturnType<typeof describe>[0]>} */
-          const described = {};
+          const described: Record<string, { bytes: Uint8Array } | FileDescriptor> = {};
           for (const [name, value] of Object.entries(files)) {
             const [input, transfer] = describe(name, value);
             described[name] = input;

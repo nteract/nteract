@@ -1,4 +1,3 @@
-// @ts-check
 // What a module view gets for each bound file, from `model.get(alias)` and
 // from `import f from "data/<alias>"`. Its members are Observable
 // FileAttachment's where they overlap, and Blob's for slice:
@@ -6,9 +5,9 @@
 // - arrayBuffer(), text(), json(): the whole file, read once per file object
 //   and shared by all three. arrayBuffer() gives a fresh copy on each call,
 //   so a view that writes to one cannot change what text() or json() read;
-// - parquet(): the file as a table (table.mjs), decoded by the parent. It
+// - parquet(): the file as a table (table.ts), decoded by the parent. It
 //   takes no options yet, and one passed is refused rather than ignored;
-// - csv(): the file parsed as CSV by the parent, as rows (table.mjs
+// - csv(): the file parsed as CSV by the parent, as rows (table.ts
 //   columnRows) with typed values. It takes no options, {} or
 //   { typed: true }; any other is refused rather than ignored;
 // - slice(start, end): a range object {size, arrayBuffer(), text()} over
@@ -22,20 +21,20 @@
 // Nothing reaches the parent until a member is called. Once `lifetime`
 // ends, when the name gets a new file, every pending and later call rejects
 // as aborted.
-import { receiveFile } from "./byte-source.mjs";
-import { columnRows, columnTable } from "./table.mjs";
+import { receiveFile, type FileDescriptor } from "./byte-source.ts";
+import { columnRows, columnTable } from "./table.ts";
+import type { FileObject, FileRange } from "./types.ts";
 
-/** @param {unknown} value
- * @returns {value is Record<string,unknown>} */
-const record = (value) => !!value && typeof value === "object";
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object";
 
 const MAX_MEDIA_TYPE = 255;
 
-/** Whether `descriptor` is a bound file as the parent describes it:
+/**
+ * Whether `descriptor` is a bound file as the parent describes it:
  * {mimeType, size, port}.
- * @param {unknown} descriptor
- * @returns {descriptor is import("./byte-source.mjs").FileDescriptor} */
-export function isFileDescriptor(descriptor) {
+ */
+export function isFileDescriptor(descriptor: unknown): descriptor is FileDescriptor {
   return (
     record(descriptor) &&
     typeof descriptor.mimeType === "string" &&
@@ -50,10 +49,7 @@ export function isFileDescriptor(descriptor) {
 
 // Blob.slice's clamping: an integer offset, counted from the end when
 // negative, kept within [0, size].
-/** @param {unknown} value
- * @param {number} fallback
- * @param {number} size */
-const clamp = (value, fallback, size) => {
+const clamp = (value: unknown, fallback: number, size: number): number => {
   if (value === undefined) return fallback;
   const offset = Math.trunc(Number(value)) || 0;
   return offset < 0 ? Math.max(size + offset, 0) : Math.min(offset, size);
@@ -63,8 +59,7 @@ const clamp = (value, fallback, size) => {
 // one options object may be empty or { typed: true }; typed set to anything
 // else, or any other key, is refused.
 const CSV_OPTIONS = "call it with no options or { typed: true }.";
-/** @param {unknown[]} options */
-function csvRefusal(options) {
+function csvRefusal(options: unknown[]): string | null {
   if (options.length > 1) return `csv() takes one options object; ${CSV_OPTIONS}`;
   const [given] = options;
   if (given === undefined) return null;
@@ -77,19 +72,15 @@ function csvRefusal(options) {
   return null;
 }
 
-/** @param {Uint8Array} bytes */
-const copy = (bytes) => bytes.slice().buffer;
-/** @param {Uint8Array} bytes */
-const decode = (bytes) => new TextDecoder().decode(bytes);
+const copy = (bytes: Uint8Array): ArrayBuffer => bytes.slice().buffer;
+const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
-/** The file object for alias `name` over `descriptor`, alive until
+/**
+ * The file object for alias `name` over `descriptor`, alive until
  * `lifetime` ends. Throws for a descriptor isFileDescriptor refuses, and
  * closes any port it carries.
- * @param {string} name
- * @param {unknown} descriptor
- * @param {AbortSignal} lifetime
- * @returns {import("./index.js").FileObject} */
-export function fileObject(name, descriptor, lifetime) {
+ */
+export function fileObject(name: string, descriptor: unknown, lifetime: AbortSignal): FileObject {
   if (!isFileDescriptor(descriptor)) {
     if (
       record(descriptor) &&
@@ -104,11 +95,8 @@ export function fileObject(name, descriptor, lifetime) {
   // Each member keeps the promise `start` gives while it is pending and once
   // it resolves; a rejected one is dropped, so the next call asks again.
   // Once the file object ends, every call rejects as aborted.
-  /** @template T
-   * @param {()=>Promise<T>} start */
-  const live = (start) => {
-    /** @type {Promise<T>|undefined} */
-    let promise;
+  const live = <T>(start: () => Promise<T>): (() => Promise<T>) => {
+    let promise: Promise<T> | undefined;
     return () => {
       if (lifetime.aborted) return Promise.reject(lifetime.reason);
       if (!promise) {
@@ -123,12 +111,10 @@ export function fileObject(name, descriptor, lifetime) {
   };
   const whole = live(() => port.request({ kind: "bytes" }));
   const text = live(() => whole().then(decode));
-  const json = live(() => text().then((value) => JSON.parse(value)));
+  const json = live(() => text().then((value) => JSON.parse(value) as unknown));
   const table = live(() => port.request({ kind: "columns", format: "parquet" }).then(columnTable));
   const rows = live(() => port.request({ kind: "columns", format: "csv" }).then(columnRows));
-  /** @param {number} [start]
-   * @param {number} [end] */
-  const range = (start, end) => {
+  const range = (start?: number, end?: number): FileRange => {
     const from = clamp(start, 0, size);
     const length = Math.max(clamp(end, size, size) - from, 0);
     const bytes = live(() =>
@@ -148,21 +134,17 @@ export function fileObject(name, descriptor, lifetime) {
     mimeType,
     size,
     byteLength: size,
-    /** @param {number} offset
-     * @param {number} length
-     * @param {AbortSignal} [signal] */
-    read: (offset, length, signal) => port.request({ kind: "range", offset, length }, signal),
+    read: (offset: number, length: number, signal?: AbortSignal) =>
+      port.request({ kind: "range", offset, length }, signal),
     arrayBuffer: () => whole().then(copy),
     text,
     json,
-    /** @param {...unknown} options */
-    parquet(...options) {
+    parquet(...options: unknown[]) {
       if (options.length)
         return Promise.reject(Error("parquet() takes no options yet; call it with none."));
       return table();
     },
-    /** @param {...unknown} options */
-    csv(...options) {
+    csv(...options: unknown[]) {
       const refused = csvRefusal(options);
       if (refused) return Promise.reject(Error(refused));
       return rows();

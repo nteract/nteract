@@ -284,7 +284,7 @@ for (const fails of [true, false])
             "viewer/index.html",
             readFileSync(new URL("../viewer/index.html", import.meta.url), "utf8"),
           );
-          write("viewer/connect-agent.js", "fixture connect");
+          write("viewer/connect-agent.ts", "export {};");
         }
         write("dist/build-receipt.json", JSON.stringify({ fingerprint: { sha256: "source-A" } }));
         write("dist/index.js", "source-A bundle");
