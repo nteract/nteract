@@ -8,7 +8,6 @@ import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode } from "../shared/views.ts";
-import { readExecutionNode } from "../shared/executions.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.ts";
 import { quotableNodeType } from "./richtext-notices.ts";
 import {
@@ -415,11 +414,6 @@ function ownNodeFields(
         attrs: { view_id: value.view_id },
         ...(view && { summary: { title: view.title, media_type: view.media_type } }),
       };
-    }
-    case "execution": {
-      const value = readExecutionNode(node.tag.param);
-      if (!value) return { readable: false };
-      return { attrs: { execution_id: value.execution_id } };
     }
     case "heading":
       return { attrs: { level: node.tag.param } };

@@ -85,7 +85,6 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "comments-doc",
     "dataframe",
     "dataframe-source",
-    "execution",
     "footnotes",
     "horizontal-rule",
     "image-theme-variants",
@@ -108,7 +107,6 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
       ["horizontal-rule", "horizontal-rule"],
       ["dataframe", "dataframe"],
       ["view", "view"],
-      ["execution", "execution"],
     ],
   );
 });

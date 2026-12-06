@@ -48,11 +48,6 @@
       "id": "dataframe-source",
       "description": "Dataframes may store a source binding instead of an asset URL.",
       "attributes": [{ "block": "dataframe", "name": "binding" }]
-    },
-    {
-      "id": "execution",
-      "description": "Execution nodes: a block with no text whose one attr, execution_id, names an immutable execution record stored on this Page. It reads in Markdown as a [Execution: <execution_id>] line of text: agents write one with the insert_node operation.",
-      "blocks": ["execution"]
     }
   ]
 }
