@@ -39,10 +39,13 @@ test("agentMarkFor recognizes the agents that comment", () => {
   assert.equal(agentMarkFor("OpenAI agent"), "openai");
   assert.equal(agentMarkFor("GitHub Copilot"), "githubcopilot");
   assert.equal(agentMarkFor("GitHub Copilot Chat"), "githubcopilot");
+  assert.equal(agentMarkFor("JetBrains AI Assistant with GitHub Copilot"), "githubcopilot");
+  assert.equal(agentMarkFor("github_copilot"), "githubcopilot");
   assert.equal(agentMarkFor("Copilot CLI"), "githubcopilot");
   assert.equal(agentMarkFor("Microsoft Copilot"), "copilot");
   assert.equal(agentMarkFor("Copilot"), "copilot");
   assert.equal(agentMarkFor("OpenCode"), "opencode");
+  assert.equal(agentMarkFor("OpenCode CLI"), "opencode");
   assert.equal(agentMarkFor("Pi"), "pi");
   assert.equal(agentMarkFor("pi-coding-agent"), "pi");
   assert.equal(agentMarkFor("Cline"), "cline");

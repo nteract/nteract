@@ -287,11 +287,11 @@ const MARKS: Record<string, MarkDef> = {
 const driverAliases = new Map<string, AgentMarkName>([
   ["antigravity", "antigravity"],
   ["google antigravity", "antigravity"],
+  ["antigravity client", "antigravity"],
   ["opencode", "opencode"],
   ["pi", "pi"],
-  ["pi-coding-agent", "pi"],
+  ["pi coding agent", "pi"],
   ["cline", "cline"],
-  ["cline cli", "cline"],
   ["openclaw", "openclaw"],
   ["goose", "goose"],
   ["copilot cli", "githubcopilot"],
@@ -301,8 +301,11 @@ const driverAliases = new Map<string, AgentMarkName>([
  * The mark for an agent driver name ("Kilo", "Claude Code", "ChatGPT"…), or null.
  */
 export function agentMarkFor(driver: string | null | undefined): AgentMarkName | null {
-  const name = String(driver ?? "").trim().toLowerCase();
-  const alias = driverAliases.get(name);
+  const name = String(driver ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s._-]+/g, " ");
+  const alias = driverAliases.get(name) ?? driverAliases.get(name.replace(/ cli$/, ""));
   if (alias) return alias;
   if (!name || name === "browser") return null;
   if (name.includes("claude")) return "claude";
@@ -310,7 +313,7 @@ export function agentMarkFor(driver: string | null | undefined): AgentMarkName |
   if (name.includes("kilo")) return "kilo";
   if (/chatgpt|openai|\bgpt/.test(name)) return "openai";
   if (name.includes("cursor")) return "cursor";
-  if (/^github[ -]copilot(?:$|[ -])/.test(name)) return "githubcopilot";
+  if (/\bgithub ?copilot\b/.test(name)) return "githubcopilot";
   if (name.includes("copilot")) return "copilot";
   if (name.includes("gemini")) return "gemini";
   return null;
