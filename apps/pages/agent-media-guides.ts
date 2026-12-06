@@ -108,12 +108,6 @@ export const MEDIA_GUIDES = Object.freeze([
     description: "Chart specifications connected to named Parquet sources.",
     body: vegaGuide,
   },
-  {
-    path: "/llms/executions.txt",
-    title: "Execution records",
-    description: "Immutable code-execution artifacts, pinned source reads, and execution embeds.",
-    body: executionsGuide,
-  },
 ]);
 
 export function mediaGuideIndex(origin: string) {
@@ -636,49 +630,5 @@ A spec is limited to ${VIEW_SPEC_MAX_BYTES / 1024} KiB and each dataset to ${CHA
 To refresh data, upload a replacement Parquet file and update source daily with its observed source_revision. The chart follows without a view edit. To change the chart configuration, read view_id:daily-chart and send the complete set_view using its revision as view_revision. Bind {source_id, revision} to pin a retained source version; history retention still applies.
 
 See ${link(origin, "/llms/views.txt", "Rendering and views")} for identity, placement, batching and error recovery.
-`;
-}
-
-function executionsGuide(_origin: string) {
-  const recordExample = call("record_execution", {
-    page_id: "<page_id>",
-    nonce: "exec-run-001",
-    runtime: "monty-1.0",
-    code: "total = sum(row['amount'] for row in load_source('sales'))\nprint(total)\ntotal",
-    source_revisions: { sales: "1" },
-    outputs: [
-      { output_type: "stream", name: "stdout", text: { inline: "420\n" } },
-      {
-        output_type: "execute_result",
-        data: {
-          "text/plain": { inline: "420" },
-          "application/json": { inline: 420 },
-        },
-      },
-    ],
-  });
-  const pinExample = edit("pin-exec-001", [
-    {
-      op: "insert_node",
-      type: "execution",
-      attrs: { execution_id: "monty-run-001" },
-      after_node_id: "<node_id of the paragraph the execution follows>",
-    },
-  ]);
-  return `Pages stores immutable code-execution records scoped to a Page (or Project content document) under the Page's read/write ACLs. Each record is a JSON envelope holding nteract OutputManifest entries (\`stream\`, \`execute_result\`, \`display_data\`, \`error\`) whose MIME payloads use \`{ inline }\` or \`{ asset_id }\` refs to Page assets.
-
-## Fetch a pinned source before running
-
-Runtime peers (such as a Monty host exposing \`load_source(source_id)\`) read named sources with \`read_asset\`. Pass \`source_revision\` to pin a retained revision from \`source.history\`; omit it to read the latest revision. Both forms return the resolved \`asset_id\`, \`source_revision\`, and (with \`representation: "download"\`) a short-lived signed \`download_url\`. Record the resolved \`source_revision\` map on \`record_execution\` for auditability.
-
-## Record an immutable execution
-${recordExample}
-Writes are idempotent by \`nonce\` (retrying with the same \`nonce\` and arguments returns the original receipt; reusing a \`nonce\` with different arguments returns \`409 nonce_reused\`). Supply \`execution_id\` for deterministic or content-addressed IDs, or omit it to let the host mint a UUID. Existing \`execution_id\`s cannot be overwritten (\`409 execution_exists\`). Large outputs (PNGs, CSVs, Parquet) should be uploaded as Page assets first and referenced by \`asset_id\` in \`outputs\` or \`artifacts\`.
-
-## Read, list, and pin in the Page
-
-Use \`read_execution\` (by \`execution_id\`) and \`list_executions\` (newest first, optional \`limit\` 1-100) to inspect recorded runs. To embed a pinned, read-only execution block in the Page body, place an \`execution\` node with \`edit_page\`:
-${pinExample}
-The host verifies that \`execution_id\` exists on this Page before admitting the insert. In Markdown reads, a pinned execution projects as \`[Execution: <execution_id>]\`.
 `;
 }

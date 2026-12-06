@@ -1,7 +1,10 @@
 import { HttpError } from "./auth.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MEDIA_TYPES, validAssetId } from "../shared/image-assets.ts";
-import { validSourceId } from "../shared/sources.ts";
-import { validSourceRevision } from "../shared/executions.ts";
+import { SOURCE_REVISION_PATTERN, validSourceId } from "../shared/sources.ts";
+
+const SOURCE_REVISION = new RegExp(SOURCE_REVISION_PATTERN);
+const validSourceRevision = (rev: unknown): rev is string =>
+  typeof rev === "string" && SOURCE_REVISION.test(rev) && Number.isSafeInteger(Number(rev));
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { ASSET_UPLOAD_TYPES } from "./asset-uploads.ts";
 import { imageAssetKey, readPageImage, storedImageMetadata } from "./image-assets.ts";

@@ -115,7 +115,6 @@ import {
   pastedPageHTML,
 } from "./wordgard-model.ts";
 import { wordgardViews } from "./wordgard-views.ts";
-import { wordgardExecutions } from "./wordgard-executions.ts";
 import { viewHeights } from "./view-heights.ts";
 import { sourcesAnswer$ } from "./page-source-store.ts";
 import { DATASET_ACCEPT } from "../shared/dataset-assets.ts";
@@ -715,7 +714,6 @@ export function WordgardEditor(props: WordgardEditorProps) {
         // documents; the chart chunk loads near the viewport. Each embed
         // reserves the height this browser last drew its chart at, for this
         // account and Page.
-        wordgardExecutions({ pageId: replica.pageId }),
         wordgardViews({
           comments: embedComments(PagesView),
           views: replica.views ?? null,

@@ -30,7 +30,6 @@ import {
 } from "./wordgard-binding.ts";
 import { wordgardWidgets } from "./wordgard-widgets.ts";
 import { wordgardDataframes } from "./wordgard-dataframes.ts";
-import { wordgardExecutions } from "./wordgard-executions.ts";
 import { wordgardViews } from "./wordgard-views.ts";
 import { wordgardImages } from "./wordgard-images.ts";
 import { codeHighlighting } from "./code-highlight.ts";
@@ -86,7 +85,6 @@ export function readOnlyPageConfig({
     wordgardWidgets(),
     ...wordgardMathEditing(),
     wordgardDataframes({ pageId, eager: eagerDataframes, sources }),
-    wordgardExecutions({ pageId }),
     ...(views && sources ? [wordgardViews({ views, sources, card: true })] : []),
     wordgardImages(),
     wordgardCodeNewlines,

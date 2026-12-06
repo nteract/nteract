@@ -204,9 +204,8 @@ test("published tool examples pass current source and view validators", () => {
         } else {
           assert.equal(op.op, "insert_node");
           validateNodeInsertion(op);
-          assert.ok(op.type === "view" || op.type === "execution", op.type);
-          if (op.type === "view") assert.ok(op.attrs.view_id);
-          else assert.ok(op.attrs.execution_id);
+          assert.equal(op.type, "view");
+          assert.ok(op.attrs.view_id);
           placements++;
         }
       }

@@ -28,7 +28,6 @@ import {
   PagesImage,
   PagesDataframe,
   PagesView,
-  PagesExecution,
   PagesUnknownEmbed,
   PagesUnknownBlock,
   PagesForeignMarks,
@@ -46,7 +45,6 @@ import { codeTextUnmarked } from "./richtext-format.ts";
 import { unknownNodeNotice } from "./richtext-notices.ts";
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode } from "../shared/views.ts";
-import { readExecutionNode } from "../shared/executions.ts";
 import {
   DATA_LEAVES,
   isKnownBlock,
@@ -80,7 +78,6 @@ export type ReadKind =
   | "image"
   | "dataframe"
   | "view"
-  | "execution"
   | "unknown-inline"
   | "unknown"
   | "text";
@@ -139,7 +136,6 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [PagesImage, "image"],
   [PagesDataframe, "dataframe"],
   [PagesView, "view"],
-  [PagesExecution, "execution"],
   [PagesUnknownEmbed, "unknown-inline"],
 ] as [unknown, ReadKind][]);
 
@@ -305,7 +301,6 @@ function descriptor(type: string, attrs: ReadAttrs = {}): ReadDescriptor {
 const LEAVES: Readonly<Record<string, Leaf.Type<unknown>>> = Object.freeze({
   dataframe: PagesDataframe,
   view: PagesView,
-  execution: PagesExecution,
 });
 
 const createLeaf = Leaf as unknown as {
@@ -503,9 +498,7 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
     const readable =
       type === "view"
         ? scalars && !!readViewNode(attrs)
-        : type === "execution"
-          ? scalars && !!readExecutionNode(attrs)
-          : !!readDataframe(attrs) && Object.entries(attrs).every(([k, v]) => dataframeValue(k, v));
+        : !!readDataframe(attrs) && Object.entries(attrs).every(([k, v]) => dataframeValue(k, v));
     const shown =
       !(
         parents.some((parent) => TEXT_CONTAINERS.has(parent)) ||
@@ -537,9 +530,7 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
       if (!shown) notice(type);
       else if (type === "dataframe")
         append(PagesDataframe.of(attrs as Parameters<typeof PagesDataframe.of>[0]), at, attrs);
-      else if (type === "view")
-        append(PagesView.of(attrs as Parameters<typeof PagesView.of>[0]), at, attrs);
-      else append(PagesExecution.of(attrs as Parameters<typeof PagesExecution.of>[0]), at, attrs);
+      else append(PagesView.of(attrs as Parameters<typeof PagesView.of>[0]), at, attrs);
     } else if (leafNode) append(HorizontalRule.type.of(null), at, attrs);
     else if (desc.tag.type === ReadUnknown && inline()) notice(type);
     else open(desc, at, attrs);

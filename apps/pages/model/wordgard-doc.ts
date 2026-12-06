@@ -48,12 +48,6 @@ import {
 } from "./marks.ts";
 import { DATAFRAME_BLOCK, readDataframe } from "../shared/dataset-assets.ts";
 import { VIEW_ATTR, VIEW_BLOCK, VIEW_ID_ATTR, readViewNode } from "../shared/views.ts";
-import {
-  EXECUTION_ATTR,
-  EXECUTION_BLOCK,
-  EXECUTION_ID_ATTR,
-  readExecutionNode,
-} from "../shared/executions.ts";
 import { imageAttrs } from "./image-attrs.ts";
 import { markerParents } from "./richtext-format.ts";
 import {
@@ -78,7 +72,6 @@ type UnknownMarker = {
 type Image = Attributes & { src: string; alt?: string | null; title?: string | null };
 type Dataframe = Attributes & { title?: string | null };
 type View = Attributes & { view_id: string };
-type Execution = Attributes & { execution_id: string };
 type Link = { href: string; title?: string | null };
 type Tag = Plot.Tag<unknown>;
 type Container = { tag: Tag; name: string | null };
@@ -346,40 +339,6 @@ export const PagesView = Leaf.Type.define<View>("PagesView", {
       ),
   },
 });
-// A pinned execution output: a block with no text whose `execution_id` names
-// an immutable execution record stored on this Page.
-export const PagesExecution = Leaf.Type.define<Execution>("PagesExecution", {
-  group: Node.Group.Content,
-  selectable: true,
-  validate(value) {
-    if (!readExecutionNode(value) || Object.values(value).some((v) => !scalar(v)))
-      throw Error("Invalid Pages execution");
-  },
-  parseRules: [
-    {
-      selector: `figure[${EXECUTION_ATTR}]`,
-      readElement(element) {
-        const value = readExecutionNode({
-          execution_id: element.getAttribute(EXECUTION_ID_ATTR),
-        });
-        return value ?? parse.Reject;
-      },
-    },
-  ],
-  shape: {
-    structure: (value) =>
-      Elt.mk(
-        "figure",
-        {
-          class: "wordgard-execution",
-          [EXECUTION_ATTR]: "",
-          [EXECUTION_ID_ATTR]: value.execution_id,
-          "aria-label": `Execution ${value.execution_id}`,
-        },
-        [value.execution_id],
-      ),
-  },
-});
 // A node this build doesn't know, written by a newer build. Its feature stamp
 // makes the Page read-only here (schemaGateStep in viewer/session.ts), so it
 // is drawn as a notice. Its value is the stored marker: type, attrs, parents
@@ -517,7 +476,6 @@ export const elements = [
   PagesImage,
   PagesDataframe,
   PagesView,
-  PagesExecution,
   PagesUnknownBlock,
   PagesUnknownEmbed,
   Aside,
@@ -1024,14 +982,7 @@ export function decode(spans: readonly A.Span[]) {
       type === VIEW_BLOCK && !inText && readViewNode(attrs) && Object.values(attrs).every(scalar)
         ? attrs
         : null;
-    const execution =
-      type === EXECUTION_BLOCK &&
-      !inText &&
-      readExecutionNode(attrs) &&
-      Object.values(attrs).every(scalar)
-        ? attrs
-        : null;
-    const builtIn = type === "horizontal-rule" || !!dataframe || !!view || !!execution;
+    const builtIn = type === "horizontal-rule" || !!dataframe || !!view;
     let desc = builtIn || unreadable ? null : descriptor(type, attrs);
     // The node itself nests the same way. A table part no container in its
     // chain holds is drawn inside the table containers it needs
@@ -1043,9 +994,7 @@ export function decode(spans: readonly A.Span[]) {
           ? PagesDataframe
           : view
             ? PagesView
-            : execution
-              ? PagesExecution
-              : desc?.tag;
+            : desc?.tag;
     const fits = (tag: NestTag) => {
       const depth = nestIn(outer, tag);
       if (depth === null) return false;
@@ -1120,7 +1069,6 @@ export function decode(spans: readonly A.Span[]) {
     } else if (type === "horizontal-rule") leaf(HorizontalRule);
     else if (dataframe) leaf(PagesDataframe.of(dataframe as Dataframe));
     else if (view) leaf(PagesView.of(view as View));
-    else if (execution) leaf(PagesExecution.of(execution as Execution));
     else open(desc!.tag, true, type);
   }
   // Empty text, which a merge can leave too: one empty unmarked paragraph.
@@ -1205,10 +1153,6 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     }
     if (node.type === PagesView) {
       marker(VIEW_BLOCK, parents, node.tag.param as Attributes);
-      return;
-    }
-    if (node.type === PagesExecution) {
-      marker(EXECUTION_BLOCK, parents, node.tag.param as Attributes);
       return;
     }
     if (!node.isPlot) throw Error(`Unsupported Wordgard block: ${node.name}`);
