@@ -36,7 +36,9 @@ import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
 import { observeSignedOut, request, tool } from "./request.ts";
 import {
-  SERVER_UNREACHABLE,
+  SERVER_BUSY,
+  reconnectingCopy,
+  isConnectionWarning,
   failureMessage,
   screenBanners,
   sessionAnswerNotice,
@@ -2423,7 +2425,7 @@ function App() {
           {hasDocument(session) && page && editorModule && (
             <div className="document-meta">
               <div className="document-status">
-                {(session.statusKey !== "saved" || !banners.includes(SERVER_UNREACHABLE)) && (
+                {(session.statusKey !== "saved" || !banners.some(isConnectionWarning)) && (
                   <editorModule.SaveStatus
                     status={session.status}
                     statusKey={session.statusKey}
@@ -2565,10 +2567,12 @@ function App() {
           <Notice
             key={message}
             variant="strip"
-            tone={message === SERVER_UNREACHABLE ? "warning" : "error"}
+            tone={isConnectionWarning(message) ? "warning" : "error"}
             className="app-error"
           >
-            {message}
+            {message === SERVER_BUSY
+              ? reconnectingCopy(!!session?.canWrite, !!session?.canComment)
+              : message}
           </Notice>
         ))}
       </div>
