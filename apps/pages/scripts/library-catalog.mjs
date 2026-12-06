@@ -220,6 +220,7 @@ export { default } from "plotly.js-dist-min";`;
               if (
                 group === "semiotic" ||
                 group === "lucide-react" ||
+                group === "topojson-client" ||
                 group === "pele" ||
                 group === "katex"
               ) {

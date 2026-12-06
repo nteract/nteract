@@ -7,7 +7,12 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { SERVER_UNREACHABLE, SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
+import {
+  SERVER_BUSY,
+  SERVER_UNREACHABLE,
+  SERVER_UNREACHABLE_ACTION,
+  SESSION_ENDED,
+} from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { safeReturnTo } from "../worker/http-safety.ts";
@@ -1084,6 +1089,22 @@ test("a lasting outage shows a sticky warning and hides the saved indicator unti
   });
   assert.equal(document.querySelector(strip)?.textContent, SERVER_UNREACHABLE);
   assert.equal(document.querySelector(".fixture-status")?.textContent, "saving");
+  for (const [canWrite, canComment, expected] of [
+    [true, true, "Reconnecting… You and others may not see each other’s latest edits yet."],
+    [
+      false,
+      true,
+      "Reconnecting… You may not see the latest edits, and others may not see your comments yet.",
+    ],
+    [false, false, "Reconnecting… You may not see the latest edits yet."],
+  ]) {
+    await act(() => {
+      Object.assign(session, { problem: SERVER_BUSY, canWrite, canComment, statusKey: "saved" });
+      session.rename("Reconnecting");
+    });
+    assert.equal(document.querySelector(strip)?.textContent, expected);
+    assert.equal(document.querySelector(".fixture-status"), null);
+  }
   await act(() => {
     session.problem = "";
     session.statusKey = "saved";
