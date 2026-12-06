@@ -49,7 +49,7 @@ try {
     revision: read.revision,
     nonce: crypto.randomUUID(),
     action: "add",
-    node_id: read.blocks[0].node_id,
+    node_id: read.outline.entries[0].node_id,
     body: "Keep this comment",
   });
   assert.equal(commented.status, 200);
@@ -95,7 +95,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "keeps",
           replacement: "lost",
         },

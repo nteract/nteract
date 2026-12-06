@@ -160,13 +160,10 @@ test("targets require known heads and bounded distinct passages", () => {
     () => targets(doc, "Before", { node_id: "999999@abcdef" }),
     expectedError(404, "presence_target_not_found"),
   );
-  // A target names a block; a node's id is the wrong kind.
+  // A target accepts a top-level node's id and resolves it to its block.
   const [node] = nodeAddresses(doc, "one");
   assert.ok(node);
-  assert.throws(
-    () => targets(doc, "Before", { node_id: node }),
-    expectedError(400, "wrong_address_kind"),
-  );
+  assert.equal(targets(doc, "Before", { node_id: node })[0].block_id, "one");
 });
 
 test("context disambiguates repeated passages and cannot cross rich structural boundaries", () => {

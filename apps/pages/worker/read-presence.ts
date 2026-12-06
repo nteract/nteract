@@ -25,8 +25,12 @@ export type ReadBlock = { node_id: string; partial?: boolean };
  * roster holds a passage. A list added to the roster with passages of its own
  * needs the same scoping here.
  */
-export function presenceFor(presence: Roster, blocks: ReadBlock[]): Roster {
-  const whole = new Set(blocks.filter((block) => !block.partial).map((block) => block.node_id));
+export function presenceFor(presence: Roster, blocks: ReadBlock[] | Iterable<string>): Roster {
+  const whole = new Set(
+    Array.isArray(blocks) && (blocks.length === 0 || typeof blocks[0] !== "string")
+      ? (blocks as ReadBlock[]).filter((block) => !block.partial).map((block) => block.node_id)
+      : (blocks as Iterable<string>),
+  );
 
   const scoped = (passage: Passage) => {
     if (passage.quote === undefined) return passage;

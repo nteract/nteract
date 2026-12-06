@@ -312,7 +312,7 @@ try {
       {
         ...receipt.insert,
         alt: "Imported private image",
-        after_node_id: read.blocks[0].node_id,
+        after_node_id: read.outline.entries[0].node_id,
       },
     ],
   };
@@ -322,22 +322,21 @@ try {
   const insertedImage = inserted.result.edits[0];
   assert.deepEqual(insertedImage, {
     op: "insert_image",
-    node_id: insertedImage.node_id,
+    block: insertedImage.block,
     nodes: insertedImage.nodes,
     image: insertedImage.image,
     asset_id: asset.asset_id,
     asset_url: asset.asset_url,
     alt: "Imported private image",
   });
-  assert.equal(typeof insertedImage.node_id, "string");
+  assert.equal(typeof insertedImage.block, "string");
   assert.equal(typeof insertedImage.image, "string");
   assert.ok(Array.isArray(insertedImage.nodes));
   assert.notDeepEqual(inserted.revision, read.revision);
   assert.deepEqual(await call(ownerGrant.client, "edit_page", insertion), inserted);
   const after = await call(ownerGrant.client, "read_page", { page_id: pageId });
-  assert.equal(after.blocks.length, read.blocks.length + 1);
-  assert.equal(after.blocks[1].node_id, insertedImage.node_id);
-  assert.equal(after.blocks[1].markdown, `![Imported private image](${asset.asset_url})`);
+  assert.equal(after.outline.entries[1].node_id, insertedImage.nodes[0]);
+  assert.ok(after.blocks[0].markdown.includes(`![Imported private image](${asset.asset_url})`));
   assert.deepEqual(after.revision, inserted.revision);
   assert.equal(JSON.stringify(after).includes("oaiusercontent"), false);
   assert.equal(JSON.stringify(after).includes(imageFileId), false);

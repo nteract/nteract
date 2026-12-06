@@ -263,7 +263,7 @@ try {
   const first = await apiTool(a, "report_page_progress", {
     page_id: pageId,
     message: "Checking the shared passage",
-    targets: [{ node_id: baseline.blocks[0].node_id, match_text: anchorText }],
+    targets: [{ node_id: baseline.outline.entries[0].node_id, match_text: anchorText }],
     revision: baseline.revision,
   });
   assert.equal(typeof first.lease_token, "string");

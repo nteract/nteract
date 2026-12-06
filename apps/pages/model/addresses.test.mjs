@@ -650,9 +650,9 @@ test("inserts return the new ids, and the next request uses them with no read", 
   assert.equal(next.edits.length, 5);
   assert.equal(next.edits[2].removed_block, true);
   assert.deepEqual(orderedBlockIds(second), keys);
-  const blocks = projectReadContent(second, {}).blocks;
+  const blocks = projectReadContent(second, { node_ids: [picture.block] }).blocks;
   assert.match(
-    blocks.find((entry) => entry.node_id === picture.block)?.markdown,
+    blocks[0]?.markdown,
     /^## New\n\nChanged text\n\n!\[Retitled\]\([^)]*\)\n\nAfter the image\n\nIntro /,
   );
   assert.deepEqual(nodesOf(second, keys[2]), nodesOf(doc, keys[2]));

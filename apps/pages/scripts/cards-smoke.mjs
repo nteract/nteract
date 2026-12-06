@@ -106,7 +106,7 @@ async function edit(page, pageId, [from, to]) {
     operations: [
       {
         op: "replace_match",
-        node_id: read.body.blocks[0].node_id,
+        node_id: read.body.outline.entries[0].node_id,
         match_text: from,
         replacement: to,
       },

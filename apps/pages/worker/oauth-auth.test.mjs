@@ -602,10 +602,8 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
           "read_page",
           { node_ids: [block], comments: "none" },
           (body) => {
-            assert.deepEqual(
-              body.blocks.map((entry) => entry.node_id),
-              [block],
-            );
+            assert.equal(body.blocks.length, 1);
+            assert.equal(body.blocks[0].node_id, undefined);
             assert.match(body.blocks[0].markdown, /Visible selected passage/);
             assert.doesNotMatch(
               JSON.stringify(body),

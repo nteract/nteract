@@ -127,14 +127,9 @@ const tool = (doc, id, operation, op) =>
     }),
   );
 
-/** The outline entries of the block whose id is `address`: its first
- * entry names the block, and the entries after it up to the next one that
- * names a block are its nodes. */
-function blockOutline(outline, address) {
-  const start = outline.findIndex((entry) => entry.block === address);
-  if (start < 0) return [];
-  const next = outline.findIndex((entry, index) => index > start && entry.block !== undefined);
-  return outline.slice(start, next < 0 ? undefined : next);
+/** The outline entries of the block whose id is `address`. */
+function blockOutline(doc, address) {
+  return projectReadContent(doc, { include_content: false, node_ids: [address] }).outline;
 }
 
 /** One writer's edit, chosen by `kind` with `pick` and `variant` as its
@@ -338,7 +333,7 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
   const native = nativeRead(doc.blocks[id], PAGE_ID).nodes;
   const addresses = blockAddresses(spans);
   if (!lossy) assert.equal(addresses.placed, true, label);
-  const outline = blockOutline(projectReadContent(doc, {}).outline, blockAddress(doc, id));
+  const outline = blockOutline(doc, blockAddress(doc, id));
   const markdown = blockMarkdown(doc.blocks[id], PAGE_ID);
   assert.equal(typeof markdown, "string", label);
   // A block holding a node this build can't place gives no ids

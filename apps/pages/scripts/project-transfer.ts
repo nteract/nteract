@@ -1389,7 +1389,15 @@ export function bodyUnits(
  * dataframe/view/unknown/aside node), the entire block run is cleared with one
  * range `delete_node` — emptying the block to a single blank paragraph without
  * hitting `nodes_would_join` — and every non-empty unit appends in order. */
-export function bodyOperations(entries: Outline[], units: Unit[]): Operation[] {
+export function bodyOperations(
+  entries: Outline[],
+  units: Unit[],
+  blockCount?: number,
+): Operation[] {
+  if (blockCount !== undefined && blockCount > 1)
+    throw new TransferError(
+      `Target Page has ${blockCount} blocks; node-only edit_page operations cannot remove extra blocks on legacy multi-block Pages`,
+    );
   const write = (unit: Unit, after?: string | null) =>
     unit.dataframe
       ? {

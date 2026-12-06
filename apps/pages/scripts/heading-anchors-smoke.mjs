@@ -168,7 +168,8 @@ try {
     ].join("\n\n"),
   });
   const pageId = target.page_id;
-  const first = (await tool(owner.page, "read_page", { page_id: pageId })).blocks[0].node_id;
+  const first = (await tool(owner.page, "read_page", { page_id: pageId })).outline.entries[0]
+    .node_id;
   // Block 2: an image a few lines above the target heading.
   const png = await owner.page.evaluate(() => {
     const canvas = document.createElement("canvas");

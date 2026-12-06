@@ -1290,12 +1290,12 @@ try {
     operations: [
       {
         op: "insert_markdown",
-        after_node_id: current.blocks[0].node_id,
+        after_node_id: current.outline.entries[0].node_id,
         markdown: "",
       },
       {
         op: "insert_markdown",
-        after_node_id: current.blocks[0].node_id,
+        after_node_id: current.outline.entries[0].node_id,
         markdown: table,
       },
     ],

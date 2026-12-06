@@ -158,7 +158,7 @@ for (const [n, base64] of pictures.entries()) {
   assert.ok([200, 201].includes(uploaded.status()), await uploaded.text());
   const asset = await uploaded.json();
   const read = await call(ownerPage, "read_page", { page_id: pageId });
-  const blocks = read.blocks;
+  const entries = read.outline.entries;
   await call(ownerPage, "edit_page", {
     page_id: pageId,
     revision: read.revision,
@@ -168,7 +168,7 @@ for (const [n, base64] of pictures.entries()) {
         op: "insert_image",
         asset_id: asset.asset_id,
         alt: `Figure ${n + 1}`,
-        after_node_id: blocks[Math.floor(((n + 1) * blocks.length) / (IMAGES + 1))].node_id,
+        after_node_id: entries[Math.floor(((n + 1) * entries.length) / (IMAGES + 1))].node_id,
       },
     ],
   });

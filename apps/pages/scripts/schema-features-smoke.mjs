@@ -199,7 +199,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: futureRead.body.blocks[0].node_id,
+        node_id: futureRead.body.outline.entries[0].node_id,
         match_text: "newer",
         replacement: "older",
       },

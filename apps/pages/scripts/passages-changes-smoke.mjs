@@ -228,7 +228,7 @@ try {
   const baseline = await read();
   assert.equal(baseline.blocks.length, 1);
   assert.equal(baseline.outline.entries.length, 5);
-  const blockId = baseline.blocks[0].node_id;
+  const blockId = baseline.outline.entries[0].node_id;
   nodeIds = baseline.outline.entries.map((entry) => entry.node_id);
   assert.ok(nodeIds.every((id) => typeof id === "string"));
   complete(stage);

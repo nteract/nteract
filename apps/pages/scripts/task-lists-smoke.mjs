@@ -479,7 +479,7 @@ try {
   const source = await readCommented();
   const { result: thread } = await call(a, "manage_page_comment", {
     page_id: commented.page_id,
-    node_id: source.blocks[0].node_id,
+    node_id: source.outline.entries[0].node_id,
     action: "add",
     selected_text: "Child label",
     body: "Discuss the child",

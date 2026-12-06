@@ -168,12 +168,16 @@ export function readTargets(
   args: { include_content?: boolean; search?: unknown; section?: unknown; node_ids?: unknown } = {},
   body: {
     include_content?: boolean;
-    blocks?: Array<{ node_id?: unknown; partial?: boolean; nodes?: unknown }>;
+    blocks?: Array<{ node_id?: unknown; position?: unknown; partial?: boolean; nodes?: unknown }>;
     nodes?: Array<{ node_id?: unknown }>;
   } = {},
 ): AgentPresenceTarget[] {
   if (!args || body?.include_content === false || args.include_content === false) return [];
   const index = addressIndex(doc);
+  const byPosition = new Map<string, string>();
+  for (const [key, block] of Object.entries(doc.blocks ?? {})) {
+    if (block?.position !== undefined) byPosition.set(String(block.position), key);
+  }
 
   const range = (address: unknown): ReturnType<typeof resolveAddress> | null => {
     try {
@@ -182,16 +186,33 @@ export function readTargets(
       return null;
     }
   };
+  const blockKeyOf = (block: {
+    node_id?: unknown;
+    position?: unknown;
+    partial?: boolean;
+    nodes?: unknown;
+  }): string | undefined => {
+    const direct = range(block?.node_id)?.key;
+    if (typeof direct === "string") return direct;
+    if (Array.isArray(block?.nodes)) {
+      for (const id of block.nodes) {
+        const hit = range(id)?.key;
+        if (typeof hit === "string") return hit;
+      }
+    }
+    if (block?.position !== undefined) return byPosition.get(String(block.position));
+    return undefined;
+  };
   const blocks = (Array.isArray(body?.blocks) ? body.blocks : [])
     .map((block) => ({
       block,
-      key: range(block?.node_id)?.key as string | undefined,
+      key: blockKeyOf(block),
     }))
     .filter(
       (
         item,
       ): item is {
-        block: { node_id?: unknown; partial?: boolean; nodes?: unknown };
+        block: { node_id?: unknown; position?: unknown; partial?: boolean; nodes?: unknown };
         key: string;
       } => item.key !== undefined,
     );

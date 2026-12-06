@@ -967,7 +967,6 @@ test("the llms.txt image workflow: upload light and dark, interleave with text, 
   const light = (await upload(w, grant)).body.asset_id;
   const dark = (await upload(w, grant, { body: webp })).body.asset_id;
   const read = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
-  const [first] = read.blocks;
   // The guide's batch: rewrite the first node, then append in order. Each
   // append writes after the last node of the Page's one block.
   const edit = await w.call("owner", "edit_page", {
@@ -996,10 +995,8 @@ test("the llms.txt image workflow: upload light and dark, interleave with text, 
   ]);
   assert.equal(mixed.structured.image_content, undefined);
   assert.ok(after.schema_features.includes("image-theme-variants"));
-  assert.deepEqual(
-    after.blocks.map((block) => block.node_id),
-    [first.node_id],
-  );
+  assert.equal(after.blocks.length, 1);
+  assert.equal(after.blocks[0].node_id, undefined);
   const image = (alt, asset) => `!\\[${alt}\\]\\(/api/pages/${pageId}/assets/${asset}\\)`;
   assert.match(
     after.blocks[0].markdown,

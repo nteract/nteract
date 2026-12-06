@@ -469,7 +469,8 @@ test("set_view, then insert_node after a paragraph's id, puts the view inside it
   assert.deepEqual(Object.keys(edit).sort(), ["attrs", "block", "nodes", "op", "type"]);
   const read = await h.tool(h.host, "read_page", { comments: "none" });
   assert.equal(read.body.blocks.length, 1);
-  assert.equal(edit.block, read.body.blocks[0].node_id);
+  assert.equal(read.body.blocks[0].node_id, undefined);
+  assert.match(edit.block, /^[0-9]+@[0-9a-f]+$/);
   assert.equal(
     read.body.blocks[0].markdown,
     String.raw`Before the chart.
@@ -530,8 +531,8 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   const line = String.raw`\[View: daily\]`;
   // The view goes after the text of the Page's one block.
   assert.deepEqual(
-    read.body.blocks.map((block) => [block.node_id, block.markdown]),
-    [[edit.block, `Some text\n\n${line}`]],
+    read.body.blocks.map((block) => block.markdown),
+    [`Some text\n\n${line}`],
   );
   const entry = read.body.outline.entries.find((item) => item.type === "view");
   assert.deepEqual(entry.attrs, { view_id: "daily" });
