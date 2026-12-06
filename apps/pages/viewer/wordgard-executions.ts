@@ -8,7 +8,7 @@ import { Elt } from "wordgard/doc";
 import { PagesExecution } from "../model/wordgard-doc.ts";
 import { readExecutionNode } from "../shared/executions.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
-import { matchesCurrentFocus } from "./expanded-history.ts";
+import { matchesCurrentFocus, watchFocusHistory } from "./expanded-history.ts";
 import type {
   ExecutionContentRef,
   ExecutionOutput,
@@ -22,6 +22,7 @@ export type ExecutionEmbedValue = {
 
 type MountedExecution = {
   abort: AbortController;
+  stopHistory: () => void;
 };
 
 const mounted: WeakMap<HTMLElement, MountedExecution> = new WeakMap();
@@ -128,7 +129,6 @@ function renderRecord(dom: HTMLElement, pageId: string, record: ExecutionRecord)
   header.appendChild(idSpan);
   dom.appendChild(header);
 
-  let codeDetails: HTMLDetailsElement | null = null;
   if (record.code) {
     const details = document.createElement("details");
     details.style.marginTop = "6px";
@@ -145,7 +145,6 @@ function renderRecord(dom: HTMLElement, pageId: string, record: ExecutionRecord)
     pre.textContent = record.code;
     details.append(summary, pre);
     dom.appendChild(details);
-    codeDetails = details;
   }
 
   for (const output of record.outputs) {
@@ -159,17 +158,6 @@ function renderRecord(dom: HTMLElement, pageId: string, record: ExecutionRecord)
     list.style.color = "var(--muted-foreground)";
     list.textContent = `Artifacts: ${record.artifacts.map((a) => `${a.name} (${a.media_type})`).join(", ")}`;
     dom.appendChild(list);
-  }
-
-  if (
-    matchesCurrentFocus(
-      { kind: "execution", id: record.execution_id },
-      dom.ownerDocument.defaultView,
-    )
-  ) {
-    if (codeDetails) codeDetails.open = true;
-    dom.style.outline = "2px solid var(--ring)";
-    dom.scrollIntoView?.({ block: "center" });
   }
 }
 
@@ -197,7 +185,18 @@ const executionEmbed: Widget.Type<ExecutionEmbedValue> = Widget.define({
   connect({ pageId, executionId }, rawDom) {
     const dom = rawDom as HTMLElement;
     const abort = new AbortController();
-    mounted.set(dom, { abort });
+    const focusExecution = () => {
+      const focused =
+        dom.isConnected &&
+        matchesCurrentFocus({ kind: "execution", id: executionId }, dom.ownerDocument.defaultView);
+      dom.style.outline = focused ? "2px solid var(--ring)" : "";
+      if (focused) {
+        const code = dom.querySelector("details");
+        if (code) code.open = true;
+        dom.scrollIntoView?.({ block: "center" });
+      }
+    };
+    mounted.set(dom, { abort, stopHistory: watchFocusHistory(dom, focusExecution) });
     if (!pageId || !executionId || typeof fetch !== "function") {
       dom.textContent = `Execution ${executionId}`;
       return;
@@ -209,7 +208,10 @@ const executionEmbed: Widget.Type<ExecutionEmbedValue> = Widget.define({
         return (await response.json()) as ExecutionRecord;
       })
       .then((record) => {
-        if (!abort.signal.aborted) renderRecord(dom, pageId, record);
+        if (!abort.signal.aborted) {
+          renderRecord(dom, pageId, record);
+          focusExecution();
+        }
       })
       .catch(() => {
         if (abort.signal.aborted) return;
@@ -224,7 +226,9 @@ const executionEmbed: Widget.Type<ExecutionEmbedValue> = Widget.define({
   },
   disconnect(_value, rawDom) {
     const dom = rawDom as HTMLElement;
-    mounted.get(dom)?.abort.abort();
+    const state = mounted.get(dom);
+    state?.stopHistory();
+    state?.abort.abort();
     mounted.delete(dom);
   },
   propagateEvent: executionEventReachesEditor,

@@ -2,7 +2,7 @@
 // the module, and reflowing a chart can reset a selection or a 3D camera.
 import { diagramButton, diagramIcon } from "./diagram-icons.ts";
 import { fitScale, scaleLimits, ZOOM_STEP } from "./diagram-viewer-machine.ts";
-import { matchesCurrentFocus, openExpandedHistory } from "./expanded-history.ts";
+import { matchesCurrentFocus, openExpandedHistory, watchFocusHistory } from "./expanded-history.ts";
 import { validViewId } from "../shared/views.ts";
 import type { ExpandedHistoryHandle } from "./expanded-history.ts";
 
@@ -130,12 +130,28 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
   button.onclick = () => open(false);
 
   const maybeAutoOpen = () => {
-    if (autoOpened || button.hidden || root.matches(":popover-open")) return;
+    if (!root.isConnected || autoOpened || button.hidden || root.matches(":popover-open")) return;
     const viewId = currentViewId();
     if (!viewId || !matchesCurrentFocus({ kind: "view", id: viewId }, doc.defaultView)) return;
+    if (
+      doc.querySelector(`.wordgard-view-embed[data-view-id="${viewId}"]`) !==
+      root.closest(".wordgard-view-embed")
+    )
+      return;
     autoOpened = true;
     open(true);
   };
 
-  return { button, maybeAutoOpen, destroy: () => endSession?.(true) };
+  const stop = watchFocusHistory(root, () => {
+    autoOpened = false;
+    maybeAutoOpen();
+  });
+  return {
+    button,
+    maybeAutoOpen,
+    destroy: () => {
+      stop();
+      endSession?.(true);
+    },
+  };
 }

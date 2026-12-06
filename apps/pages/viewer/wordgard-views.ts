@@ -18,6 +18,7 @@ import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
 import { PagesView } from "../model/wordgard-doc.ts";
 import { readViewNode } from "../shared/views.ts";
+import { matchesCurrentFocus } from "./expanded-history.ts";
 import { viewHeight } from "./view-heights.ts";
 import { dataframeLifecycle } from "./wordgard-dataframes.ts";
 import { reportRendererUnavailable } from "./wordgard-widgets.ts";
@@ -336,7 +337,12 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
         comments: attrs.comments,
         card: attrs.card,
         frame,
-        ...(attrs.eager && { observe: alwaysNear }),
+        ...((attrs.eager ||
+          (!attrs.card &&
+            matchesCurrentFocus(
+              { kind: "view", id: attrs.viewId },
+              frame.dom.ownerDocument.defaultView,
+            ))) && { observe: alwaysNear }),
       }),
       recorder: heightRecorder({ dom: frame.dom, viewId: attrs.viewId, heights: attrs.heights }),
     });

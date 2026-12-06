@@ -149,7 +149,7 @@ test("openExpandedHistory: click maximize pushes ?view=, Back closes overlay wit
   assert.equal(win.counts().backCalls, 0);
 });
 
-test("openExpandedHistory: Close button after click maximize pops synthetic entry via history.back()", () => {
+test("openExpandedHistory: Close button after click maximize pops synthetic entry via history.back()", async () => {
   const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
   const handle = openExpandedHistory({
     focus: { kind: "image", id: ASSET_ID },
@@ -160,6 +160,7 @@ test("openExpandedHistory: Close button after click maximize pops synthetic entr
 
   assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo?image=${ASSET_ID}`);
   handle.close();
+  await Promise.resolve();
   assert.equal(win.counts().backCalls, 1);
   assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo`);
 });
