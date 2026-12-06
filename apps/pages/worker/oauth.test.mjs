@@ -1394,3 +1394,111 @@ test("Kilo never accepts alternate loopback hosts, ports, paths or private-netwo
     );
   }
 });
+
+test("refresh_token allows omitting resource while still enforcing explicit resource validation", async (t) => {
+  const antigravity = "https://antigravity.google/oauth/client-metadata.json";
+  const antigravityCallback = "https://antigravity.google/oauth-callback";
+  const env = fixture(t),
+    login = await session(env);
+  serve(t, {
+    [antigravity]: {
+      client_id: antigravity,
+      client_name: "Google Antigravity",
+      client_uri: "https://antigravity.google",
+      redirect_uris: [antigravityCallback],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    },
+  });
+  const options = {
+    client_id: antigravity,
+    redirect_uri: antigravityCallback,
+    scope: "pages:read pages:write",
+  };
+  const screen = await consent(env, login, options);
+  assert.match(screen.text, /<h1>Connect Antigravity to Pages<\/h1>/);
+  assert.match(
+    screen.text,
+    /<strong>Antigravity<\/strong> \(antigravity\.google\) wants access to Pages at <strong>page10\.example<\/strong>/,
+  );
+  const approved = await approve(env, login, screen.fields);
+  const target = await consentReturn(approved);
+  const grantCode = target.searchParams.get("code");
+
+  // authorization_code still requires resource.
+  const missingOnCode = await handleOAuth(
+    post("/oauth/token", {
+      grant_type: "authorization_code",
+      client_id: antigravity,
+      redirect_uri: antigravityCallback,
+      code_verifier: verifier,
+      code: grantCode,
+    }),
+    env,
+  );
+  assert.equal(missingOnCode.status, 400);
+  assert.equal((await missingOnCode.json()).error, "invalid_request");
+
+  const exchanged = await exchange(env, grantCode, options);
+  assert.equal(exchanged.status, 200);
+  const tokens = await exchanged.json();
+
+  // Explicit empty or wrong resource on refresh is refused without consuming the token.
+  const emptyResource = await handleOAuth(
+    post("/oauth/token", {
+      grant_type: "refresh_token",
+      client_id: antigravity,
+      resource: "",
+      refresh_token: tokens.refresh_token,
+    }),
+    env,
+  );
+  assert.equal(emptyResource.status, 400);
+  assert.equal((await emptyResource.json()).error, "invalid_request");
+
+  for (const wrong of [origin, "https://evil.example/mcp"]) {
+    const mismatched = await handleOAuth(
+      post("/oauth/token", {
+        grant_type: "refresh_token",
+        client_id: antigravity,
+        resource: wrong,
+        refresh_token: tokens.refresh_token,
+      }),
+      env,
+    );
+    assert.equal(mismatched.status, 400, wrong);
+    assert.equal((await mismatched.json()).error, "invalid_target", wrong);
+  }
+
+  // Omitting resource on refresh defaults to this deployment's MCP resource.
+  const refreshed = await handleOAuth(
+    post("/oauth/token", {
+      grant_type: "refresh_token",
+      client_id: antigravity,
+      refresh_token: tokens.refresh_token,
+    }),
+    env,
+  );
+  assert.equal(refreshed.status, 200);
+  const next = await refreshed.json();
+  assert.match(next.access_token, /^pages_at_/);
+  assert.match(next.refresh_token, /^pages_rt_/);
+  assert.equal(next.scope, "pages:read pages:write");
+  const access = await readAccessToken(env, next.access_token, { resource: origin + "/mcp" });
+  assert.equal(access.clientId, antigravity);
+  assert.equal(access.identity.principal, "user:anaconda:person");
+
+  // Scope narrowing still works when resource is omitted.
+  const narrowed = await handleOAuth(
+    post("/oauth/token", {
+      grant_type: "refresh_token",
+      client_id: antigravity,
+      refresh_token: next.refresh_token,
+      scope: "pages:read",
+    }),
+    env,
+  );
+  assert.equal(narrowed.status, 200);
+  assert.equal((await narrowed.json()).scope, "pages:read");
+});

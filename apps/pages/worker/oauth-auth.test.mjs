@@ -230,6 +230,7 @@ test("a grant's client names the driver unless the request sends its own label",
     ["pages-kilo", "Kilo"],
     ["https://claude.ai/oauth/mcp-oauth-client-metadata", "Claude"],
     ["https://claude.ai/oauth/claude-code-client-metadata", "Claude Code"],
+    ["https://antigravity.google/oauth/client-metadata.json", "Antigravity"],
     ["https://app.example/client.json", "app.example"],
     ["pages-local-e2e", "MCP"],
   ]) {
