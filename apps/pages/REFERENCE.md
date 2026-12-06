@@ -3497,8 +3497,9 @@ target default before the first listing. A full owner limit refuses the editor w
 
 Each build has a 12-character id: the start of its source fingerprint, also
 recorded as `build_id` in `dist/build-receipt.json`. The Worker reports it as
-`build` in `/health` and in an `X-Pages-Build` header on every `/api/*`
-response; the viewer bundle embeds the same id. The Worker also advertises
+`build` in `/health`, in an `X-Pages-Build` header on every `/api/*` response,
+and as `serverInfo.version` on `/mcp` (both `initialize` and `2026-07-28`
+responses); the viewer bundle embeds the same id. The Worker also advertises
 `minViewerProtocol` (header `X-Pages-Min-Viewer-Protocol`), the oldest viewer
 protocol it serves. Both live in [build-identity.ts](shared/build-identity.ts).
 
