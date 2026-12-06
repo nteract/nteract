@@ -86,3 +86,12 @@ test("marks render as decorative SVG with gradients scoped per instance", () => 
   for (const id of ids) assert.ok(html.includes(`url(#${id})`));
   assert.equal(renderToStaticMarkup(createElement(AgentMark, { mark: "unknown" })), "");
 });
+
+test("color artwork renders from the bundle at the requested avatar size", () => {
+  for (const mark of ["antigravity", "openclaw", "pi", "kilo", "copilot"]) {
+    const html = renderToStaticMarkup(createElement(AgentMark, { mark, size: 15 }));
+    assert.match(html, /<img [^>]*src="data:image\/svg\+xml,/);
+    assert.match(html, /width="15" height="15"/);
+    assert.match(html, /alt=""/);
+  }
+});
