@@ -2349,7 +2349,8 @@ Pages and the notebook output host.
 
 Every build carries the view library catalog
 ([scripts/library-catalog.mjs](scripts/library-catalog.mjs)): the libraries in
-`read_page.libraries`, bundled into `public/catalog/<revision>/` with a
+`/llms/libraries.txt` (also returned as `libraries` by `read_page` when `views: true`
+or `view_id` is passed), bundled into `public/catalog/<revision>/` with a
 `manifest.json` that maps each library to its file and each file to its
 sha256. The revision is the sha256 of the manifest's text, and the Worker
 knows its own from the build ([shared/library-catalog.ts](shared/library-catalog.ts)).
@@ -2400,7 +2401,8 @@ asks again.
 
 `edit_page` sends `set_view` as a solo operation. Every view carries `view_id`,
 `title`, `view_type`, and `view_revision` (all three view types share the same
-`view` node; `read_page.libraries` lists host-provided library names):
+`view` node; `/llms/libraries.txt` and `read_page` with `views: true` or `view_id`
+list host-provided library names):
 
 - **`module` (default for new JavaScript):** names an entry source in `module`,
   optional `data` file bindings, and optional `imports` for local JavaScript
@@ -2475,7 +2477,7 @@ Before the slot, set_view reads the text of an executable view's modules (the
 entry and each import, or an anywidget's modules) at the versions the view
 binds and lexes their imports ([worker/view-imports.ts](worker/view-imports.ts),
 [shared/module-imports.ts](shared/module-imports.ts)). A view can use the
-host's libraries (`read_page.libraries`): every save of an executable view
+host's libraries (`/llms/libraries.txt` or `read_page` with `views: true` / `view_id`): every save of an executable view
 records the host's `catalog_revision`. A
 module view's static import that can't load is the refusal above. An
 `import("…")` with a literal that can't load, a module the lexer can't parse,
@@ -3766,7 +3768,7 @@ token or Anaconda API key in `Authorization: Bearer ...`; `X-Pages-Driver` is an
 optional client label and `X-Pages-Agent` an optional session label. OAuth
 scopes and current Page permissions apply on every call. The public `/llms.txt`
 is the tool usage and authentication reference. Its media-authoring index links to
-`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/components.txt`, `/llms/anywidget.txt`, and
+`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/libraries.txt`, `/llms/components.txt`, `/llms/anywidget.txt`, and
 `/llms/vega-lite.txt`, plus the standalone zero-dependency Node dry-runner at
 `/llms/check-view.mjs` (`agent-check-view.ts`, served as `text/javascript`). These focused guides contain deployment-supported examples,
 not proposed schemas. They are served from `agent-media-guides.ts` before session

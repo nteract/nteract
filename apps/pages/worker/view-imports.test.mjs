@@ -183,9 +183,10 @@ test("react is accepted on a host with no catalog configuration, and the save pi
   const written = await h.edit([moduleView()]);
   assert.equal(written.status, 200, JSON.stringify(written.body));
   assert.equal(written.body.result.edits[0].catalog_revision, LIBRARY_CATALOG_REVISION);
-  // read_page lists the libraries the check accepted.
-  const read = await h.tool("read_page", { include_content: false });
-  assert.deepEqual(read.body.libraries, [
+  // Default read_page omits libraries to avoid per-turn bloat; views: true and view_id include them.
+  const defaultRead = await h.tool("read_page", { include_content: false });
+  assert.equal(defaultRead.body.libraries, undefined);
+  const expectedLibraries = [
     "react",
     "react-dom",
     "react-dom/client",
@@ -210,7 +211,11 @@ test("react is accepted on a host with no catalog configuration, and the save pi
     "@/components/ui/dropdown-menu",
     "@/components/ui/switch",
     "@/components/ui/tabs",
-  ]);
+  ];
+  const viewsRead = await h.tool("read_page", { views: true });
+  assert.deepEqual(viewsRead.body.libraries, expectedLibraries);
+  const viewRead = await h.tool("read_page", { view_id: "chart" });
+  assert.deepEqual(viewRead.body.libraries, expectedLibraries);
   // A subpath the catalog doesn't list is still refused.
   h.code.set(ENTRY, `import { renderToString } from "react-dom/server";\n${render}`);
   const subpath = await h.edit([moduleView({ view_revision: "1" })]);

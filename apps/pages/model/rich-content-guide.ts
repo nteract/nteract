@@ -159,7 +159,7 @@ holding a dataframe, view, aside, or unknown node: exclude the node from the
 range, or manage it with insert_node, move_nodes, set_node and delete_node.
 ${typedReadFields()}
 ${richEditOperations()}
-For new JavaScript, save a module view with set_view and place it with insert_node. Its module field is a JavaScript source, data binds ranged files, and imports names shared JavaScript sources. read_page.libraries lists standard libraries on this host. See /llms/views.txt for a working example. Existing widgets that need a model can use view_type anywidget and the frontend adapter in /llms/anywidget.txt.
+For new JavaScript, save a module view with set_view and place it with insert_node. Its module field is a JavaScript source, data binds ranged files, and imports names shared JavaScript sources. See /llms/libraries.txt (or read_page with views: true) for the standard libraries on this host. See /llms/views.txt for a working example. Existing widgets that need a model can use view_type anywidget and the frontend adapter in /llms/anywidget.txt.
 
 
 These targeted operations keep comment anchors and untouched characters in

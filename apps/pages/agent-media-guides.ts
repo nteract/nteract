@@ -1,4 +1,4 @@
-import { viewComponents } from "./shared/widget-imports.ts";
+import { standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { CHECK_VIEW_PATH } from "./agent-check-view.ts";
 import { ANYWIDGET_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
@@ -83,6 +83,12 @@ export const MEDIA_GUIDES = Object.freeze([
     description:
       "Choose how to display data and build theme-aware JavaScript views with hosted libraries.",
     body: viewsGuide,
+  },
+  {
+    path: "/llms/libraries.txt",
+    title: "Hosted view libraries",
+    description: "Exact bare import specifiers served by this deployment's view catalog.",
+    body: librariesGuide,
   },
   {
     path: "/llms/components.txt",
@@ -174,11 +180,33 @@ Images can be inserted directly from an asset. A Parquet or CSV dataframe can us
 `;
 }
 
+function librariesGuide(origin: string) {
+  const componentSet = new Set(Object.keys(viewComponents));
+  const core = standardImports.filter((name) => !componentSet.has(name));
+  const ui = standardImports.filter((name) => componentSet.has(name));
+  const list = (names: readonly string[]) => names.map((name) => `- \`${name}\``).join("\n");
+  return `Exact bare import specifiers served by this deployment's view catalog. \`read_page\` also returns this array as \`libraries\` when called with \`views: true\` or \`view_id\`.
+
+Import names match exactly: subpaths such as \`d3/array\` and relative paths fail.
+
+## Libraries
+
+${list(core)}
+
+## UI components
+
+See ${link(origin, "/llms/components.txt", "View components and icons")} for named exports and React examples.
+
+${list(ui)}
+
+See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placing and theming views, and ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} to dry-run a view locally.`;
+}
+
 function componentsGuide(origin: string) {
   const rows = Object.entries(viewComponents).map(
     ([path, names]) => `| \`${path}\` | ${names.map((name) => `\`${name}\``).join(", ")} |`,
   );
-  return `Import shared shadcn controls by their usual paths and Lucide icons by name from \`lucide-react\`. Pages resolves these names through the view's catalog. Check \`read_page.libraries\` for the import paths available on this deployment.
+  return `Import shared shadcn controls by their usual paths and Lucide icons by name from \`lucide-react\`. Pages resolves these names through the view's catalog. See ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} for every import path available on this deployment.
 
 | Import path | Named exports |
 | --- | --- |
@@ -283,7 +311,7 @@ export async function render({ model, el }) {
 
 For plain rows, read (await model.get("activity").parquet()).toArray(), or await model.get("activity").csv() for a CSV: one object per row, such as { day, people }.
 
-Every save of a view pins the host's current libraries. read_page.libraries lists the exact names available here. Import them directly, as this entry imports @observablehq/plot. The receipt and read_page.view.catalog_revision identify that library build. A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names read_page.libraries lists.
+Every save of a view pins the host's current libraries. ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} (and \`read_page\` with \`views: true\`) lists the exact names available here. Import them directly, as this entry imports @observablehq/plot. The receipt and read_page.view.catalog_revision identify that library build. A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names listed there.
 
 Write the entry, and any data you hold as text, in one batch. ${INLINE_LIMITS}. On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source exists). On set_view, title defaults to view_id (or keeps the existing title on update) and omitting view_revision creates like null (refused with stale_view if the view exists). Keep the Page revision (r…) for every edit_page call — never pass a receipt's sources_revision (s…).
 ${edit("write-activity-sources", [textSource("activity-module", "Activity chart", "text/javascript", 'import * as Plot from "@observablehq/plot";\nexport async function render({ model, el }) {\n  const rows = await model.get("activity").csv();\n  el.append(Plot.barY(rows, { x: "day", y: "people" }).plot());\n}\n'), textSource("project-activity", "Activity by day", "text/csv", "day,people\n2026-11-01,3\n2026-11-02,5\n")])}
@@ -296,7 +324,7 @@ To share a component, write its JavaScript once as a source. Each view chooses a
 
 ${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "activity-controls": { source_id: "controls" } }, data: { activity: { source_id: "project-activity" } } }])}
 
-A view's modules can import the names in read_page.libraries, a name bound in imports, data/<alias> for a file bound in data, or an https: URL. Names match exactly, so a subpath such as d3/array and any relative path fail. set_view reads the entry and each import and refuses the view with invalid_view when a static import can't load, naming each one. An import("…") that can't load, a module it can't parse, or a module it couldn't read is saved with a warning in the receipt. A set_source that gives a followed module new code warns for each view it breaks among the views the host has open; save a view again with set_view to check it.
+A view's modules can import the names in ${link(origin, "/llms/libraries.txt", "Hosted view libraries")}, a name bound in imports, data/<alias> for a file bound in data, or an https: URL. Names match exactly, so a subpath such as d3/array and any relative path fail. set_view reads the entry and each import and refuses the view with invalid_view when a static import can't load, naming each one. An import("…") that can't load, a module it can't parse, or a module it couldn't read is saved with a warning in the receipt. A set_source that gives a followed module new code warns for each view it breaks among the views the host has open; save a view again with set_view to check it.
 
 Import \`katex\` to render math, for example \`import {render} from "katex"\` followed by \`render("x^2", el)\`. The module installs its matching stylesheet in the frame. Import \`pele\` for Mermaid diagrams.
 
@@ -414,7 +442,7 @@ To build a new Page, create it with only the prose before the first view, and sa
 
 A view runs in a sandboxed frame with an opaque origin.
 
-- Scripts: import libraries by name through read_page.libraries and imports first. Beyond those, a script may come from any https: host, inline or a blob, so a library that ships only as a classic (UMD) bundle can load with a script element. There is no eval: eval and new Function throw. WebAssembly compiles.
+- Scripts: import libraries by name from ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} and imports first. Beyond those, a script may come from any https: host, inline or a blob, so a library that ships only as a classic (UMD) bundle can load with a script element. There is no eval: eval and new Function throw. WebAssembly compiles.
 - Network: fetch and WebSocket may reach any host, but not a data: or blob: URL. A server sees Origin: null, so a cross-origin read needs a CORS answer that allows any origin. Images and media load from any host; fonts from https: or data:; stylesheets from https: or inline; workers only from a blob. Nested frames are refused.
 - Layout: the frame's base styles set a 14px system font and the Page's background. Buttons and range inputs have min-height: 44px, so a compact control sets its own min-height. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
 - Height: the frame grows to the body's height by itself, up to 100000 px. Don't set a height on the view or give the whole view an inner scroller.
