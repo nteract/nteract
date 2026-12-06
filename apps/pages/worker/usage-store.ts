@@ -89,6 +89,7 @@ const drivers = new Set([
   "ChatGPT",
   "Cursor",
   "Gemini",
+  "Antigravity",
 ]);
 const visits = "'page.read', 'page.visit', 'page.write', 'comment.write', 'page.create'";
 
