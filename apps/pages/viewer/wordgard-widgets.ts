@@ -19,7 +19,7 @@ export type DiagramMountState = {
   maximize: HTMLButtonElement;
   instance: { destroy(): void } | null;
   timer: ReturnType<typeof setTimeout> | null;
-  viewer: { close(): void } | null;
+  viewer: { close(options?: { unmounting?: boolean }): void } | null;
 };
 
 // The renderer is a separate content-hashed file (scripts/browser-mermaid.mjs).
@@ -336,7 +336,7 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
     state.instance = null;
     // The Page moved on (navigation, or a peer replaced this diagram): an
     // expanded copy of it must not outlive the editor that showed it.
-    state.viewer?.close();
+    state.viewer?.close({ unmounting: true });
     state.viewer = null;
   },
   propagateEvent: false,

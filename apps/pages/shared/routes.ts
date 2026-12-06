@@ -1,3 +1,14 @@
+import { validExecutionId } from "./executions.ts";
+import { validAssetId } from "./image-assets.ts";
+import { validViewId } from "./views.ts";
+
+export type FocusKind = "view" | "image" | "execution";
+export type FocusTarget = {
+  readonly kind: FocusKind;
+  readonly id: string;
+};
+export const FOCUS_PARAMS = Object.freeze(["view", "image", "execution"] as const);
+
 export type LibrarySort = "activity" | "title";
 export type LibrarySortEntry = {
   readonly value: LibrarySort;
@@ -58,6 +69,7 @@ export type WritePageRouteOptions = WriteRouteOptions & {
   anchor?: string | null;
   slug?: string | null;
   thread?: string | null;
+  focus?: FocusTarget | null;
 };
 export type PageListingLike = {
   page_id: string;
@@ -461,6 +473,57 @@ export function shownThread(id: string, href: string = globalThis.location?.href
   return route.kind === "page" && route.pageId === id && thread ? thread : null;
 }
 
+function validFocusId(kind: FocusKind, value: string | null): value is string {
+  if (!value) return false;
+  if (kind === "view") return validViewId(value);
+  if (kind === "image") return validAssetId(value);
+  return validExecutionId(value);
+}
+
+/**
+ * The expanded or focused item `href` names (`?view=`, `?image=`, or
+ * `?execution=`) on a Page or Project route, or null when none is valid.
+ */
+export function readFocusParam(href: string = globalThis.location?.href): FocusTarget | null {
+  if (!href) return null;
+  const url = new URL(href, "https://pages.invalid");
+  const route = readPageRoute(url.href);
+  if (route.kind !== "page" && route.kind !== "project") return null;
+  for (const kind of FOCUS_PARAMS) {
+    const value = url.searchParams.get(kind);
+    if (validFocusId(kind, value)) return { kind, id: value };
+  }
+  return null;
+}
+
+/**
+ * The focused item `href` opens on Page or Project `id`, or null when `href`
+ * names none or shows a different document.
+ */
+export function shownFocus(
+  id: string,
+  href: string = globalThis.location?.href,
+): FocusTarget | null {
+  if (!href) return null;
+  const url = new URL(href, "https://pages.invalid");
+  const route = readPageRoute(url.href);
+  const matches =
+    (route.kind === "page" && route.pageId === id) ||
+    (route.kind === "project" && route.projectId === id);
+  return matches ? readFocusParam(url.href) : null;
+}
+
+/**
+ * Return `href`'s relative URL (`pathname + search + hash`) with any existing
+ * focus query param replaced by `focus` (or removed when `focus` is null).
+ */
+export function focusUrl(href: string, focus: FocusTarget | null): string {
+  const url = new URL(href, "https://pages.invalid");
+  for (const param of FOCUS_PARAMS) url.searchParams.delete(param);
+  if (focus && validFocusId(focus.kind, focus.id)) url.searchParams.set(focus.kind, focus.id);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /**
  * The slug address `href` shows for Page `id`, or null when it shows none
  * or shows something else.
@@ -514,6 +577,7 @@ export function writePageRoute(id: string | null | undefined, options: WritePage
     anchor = null,
     slug: given = null,
     thread: givenThread = null,
+    focus: givenFocus,
     location = globalThis.location,
     ...rest
   } = options;
@@ -525,10 +589,21 @@ export function writePageRoute(id: string | null | undefined, options: WritePage
     id && !isProjectId(id)
       ? (givenThread ?? (rest.replace ? shownThread(id, location?.href) : null))
       : null;
+  const focus = id
+    ? givenFocus !== undefined
+      ? givenFocus
+      : rest.replace
+        ? shownFocus(id, location?.href)
+        : null
+    : null;
+  const params = new URLSearchParams();
+  if (thread) params.set("thread", thread);
+  if (focus && validFocusId(focus.kind, focus.id)) params.set(focus.kind, focus.id);
+  const search = params.toString() ? `?${params.toString()}` : "";
   const path = id
     ? isProjectId(id)
-      ? projectPath(id)
-      : `${pagePath(id, slug)}${thread ? `?thread=${encodeURIComponent(thread)}` : ""}`
+      ? `${projectPath(id)}${search}`
+      : `${pagePath(id, slug)}${search}`
     : "/";
   const fragment = !id
     ? ""

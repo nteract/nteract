@@ -5,8 +5,10 @@ import { validAlignment } from "../model/node-registry.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { PagesImage } from "./wordgard-model.ts";
 import { imageLifecycle } from "./image-lifecycle.ts";
+import { validAssetId } from "../shared/image-assets.ts";
 import { maximizeButton } from "./diagram-icons.ts";
 import { openImageViewer } from "./diagram-viewer.ts";
+import { matchesCurrentFocus } from "./expanded-history.ts";
 
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type ImageAttrs = import("./image-lifecycle.ts").ImageAttrs;
@@ -18,7 +20,7 @@ export type ImageWidgetValue = {
 };
 export type ImageMountState = {
   lifecycle: ReturnType<typeof imageLifecycle>;
-  viewer: { close(): void } | null;
+  viewer: { close(options?: { unmounting?: boolean }): void } | null;
   comment: HTMLButtonElement | null;
 };
 
@@ -75,23 +77,43 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
     slot.className = "pages-image-slot";
     const actions = expand || comments ? doc.createElement("span") : null;
     const expandButton = expand ? maximizeButton("Expand image", doc) : null;
+    const assetIdFromUrl = (src: unknown): string | null => {
+      if (typeof src !== "string") return null;
+      const match = src.match(/\/assets\/([a-f0-9]{64})(?:$|[?#])/);
+      return match && validAssetId(match[1]) ? match[1] : null;
+    };
+    const imageAssetId = assetIdFromUrl(attrs.src) ?? assetIdFromUrl(attrs.dark_src);
+    let autoOpened = false;
+
     const lifecycle = imageLifecycle(slot, attrs, {
       onChange: (phase) => {
         dom.dataset.imageState = phase;
         if (expandButton) expandButton.hidden = phase !== "ready";
+        if (
+          phase === "ready" &&
+          expand &&
+          !autoOpened &&
+          imageAssetId &&
+          matchesCurrentFocus({ kind: "image", id: imageAssetId }, doc.defaultView)
+        ) {
+          autoOpened = true;
+          open(expandButton, true);
+        }
       },
     });
 
     const state: ImageMountState = { lifecycle, viewer: null, comment: null };
     mounted.set(dom, state);
 
-    const open = (opener: HTMLElement | null) => {
+    const open = (opener: HTMLElement | null, fromUrl = false) => {
       const img = lifecycle.image;
       if (!expand || !img) return false;
       state.viewer = openImageViewer({
         image: img,
         label: attrs.alt || attrs.title || "Image",
         opener,
+        focus: imageAssetId ? { kind: "image", id: imageAssetId } : null,
+        fromUrl,
       });
       return true;
     };
@@ -156,7 +178,7 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
     // to an image that left the Page.
     queueMicrotask(() => {
       if (!dom.isConnected) {
-        state.viewer?.close();
+        state.viewer?.close({ unmounting: true });
         state.viewer = null;
       }
     });

@@ -2,6 +2,9 @@
 // the module, and reflowing a chart can reset a selection or a 3D camera.
 import { diagramButton, diagramIcon } from "./diagram-icons.ts";
 import { fitScale, scaleLimits, ZOOM_STEP } from "./diagram-viewer-machine.ts";
+import { matchesCurrentFocus, openExpandedHistory } from "./expanded-history.ts";
+import { validViewId } from "../shared/views.ts";
+import type { ExpandedHistoryHandle } from "./expanded-history.ts";
 
 export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: string) {
   const doc = root.ownerDocument;
@@ -10,8 +13,15 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
   button.setAttribute("aria-expanded", "false");
   stage.classList.add("live-view-stage");
 
-  let endSession: (() => void) | undefined;
-  button.onclick = () => {
+  let endSession: ((unmounting?: boolean) => void) | undefined;
+  let autoOpened = false;
+
+  const currentViewId = (): string | null => {
+    const id = root.closest<HTMLElement>("[data-view-id]")?.getAttribute("data-view-id");
+    return validViewId(id) ? id : null;
+  };
+
+  const open = (fromUrl: boolean) => {
     if (root.matches(":popover-open")) {
       root.hidePopover();
       return;
@@ -40,6 +50,16 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-label", inlineLabel || frame.title || "Interactive view");
     root.showPopover();
+
+    const viewId = currentViewId();
+    const historyHandle: ExpandedHistoryHandle = openExpandedHistory({
+      focus: viewId ? { kind: "view", id: viewId } : null,
+      fromUrl,
+      onClose: () => {
+        if (root.matches(":popover-open")) root.hidePopover();
+      },
+      win: doc.defaultView,
+    });
 
     button.title = "Close expanded view";
     button.setAttribute("aria-label", button.title);
@@ -78,11 +98,12 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
       if (!event.composedPath().includes(root)) button.focus({ preventScroll: true });
     };
     doc.addEventListener("focusin", keepFocus);
-    const end = () => {
+    const end = (unmounting = false) => {
       endSession = undefined;
-      root.removeEventListener("beforetoggle", end);
+      root.removeEventListener("beforetoggle", onBeforeToggle);
       doc.removeEventListener("focusin", keepFocus);
       observer.disconnect();
+      historyHandle.close({ unmounting });
       zoom.remove();
       root.removeAttribute("role");
       root.removeAttribute("aria-modal");
@@ -101,8 +122,20 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
           button.focus({ preventScroll: true });
       });
     };
+    const onBeforeToggle = () => end(false);
     endSession = end;
-    root.addEventListener("beforetoggle", end);
+    root.addEventListener("beforetoggle", onBeforeToggle);
   };
-  return { button, destroy: () => endSession?.() };
+
+  button.onclick = () => open(false);
+
+  const maybeAutoOpen = () => {
+    if (autoOpened || button.hidden || root.matches(":popover-open")) return;
+    const viewId = currentViewId();
+    if (!viewId || !matchesCurrentFocus({ kind: "view", id: viewId }, doc.defaultView)) return;
+    autoOpened = true;
+    open(true);
+  };
+
+  return { button, maybeAutoOpen, destroy: () => endSession?.(true) };
 }

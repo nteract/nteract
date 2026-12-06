@@ -8,6 +8,7 @@ import { Elt } from "wordgard/doc";
 import { PagesExecution } from "../model/wordgard-doc.ts";
 import { readExecutionNode } from "../shared/executions.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
+import { matchesCurrentFocus } from "./expanded-history.ts";
 import type {
   ExecutionContentRef,
   ExecutionOutput,
@@ -127,6 +128,7 @@ function renderRecord(dom: HTMLElement, pageId: string, record: ExecutionRecord)
   header.appendChild(idSpan);
   dom.appendChild(header);
 
+  let codeDetails: HTMLDetailsElement | null = null;
   if (record.code) {
     const details = document.createElement("details");
     details.style.marginTop = "6px";
@@ -143,6 +145,7 @@ function renderRecord(dom: HTMLElement, pageId: string, record: ExecutionRecord)
     pre.textContent = record.code;
     details.append(summary, pre);
     dom.appendChild(details);
+    codeDetails = details;
   }
 
   for (const output of record.outputs) {
@@ -156,6 +159,17 @@ function renderRecord(dom: HTMLElement, pageId: string, record: ExecutionRecord)
     list.style.color = "var(--muted-foreground)";
     list.textContent = `Artifacts: ${record.artifacts.map((a) => `${a.name} (${a.media_type})`).join(", ")}`;
     dom.appendChild(list);
+  }
+
+  if (
+    matchesCurrentFocus(
+      { kind: "execution", id: record.execution_id },
+      dom.ownerDocument.defaultView,
+    )
+  ) {
+    if (codeDetails) codeDetails.open = true;
+    dom.style.outline = "2px solid var(--ring)";
+    dom.scrollIntoView?.({ block: "center" });
   }
 }
 

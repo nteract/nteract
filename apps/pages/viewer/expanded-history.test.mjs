@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { JSDOM } from "jsdom";
+import { focusUrl, readFocusParam, shownFocus, writePageRoute } from "../shared/routes.ts";
+import {
+  EXPANDED_STATE_KEY,
+  matchesCurrentFocus,
+  openExpandedHistory,
+} from "./expanded-history.ts";
+import { openDiagramViewer, openImageViewer } from "./diagram-viewer.ts";
+
+const PAGE_ID = "11111111-1111-4111-8111-111111111111";
+const PROJECT_ID = "prj_22222222-2222-4222-8222-222222222222";
+const ASSET_ID = "a".repeat(64);
+
+function createFakeWindow(initialUrl) {
+  const stack = [{ url: initialUrl, state: { pageId: PAGE_ID } }];
+  let index = 0;
+  let backCalls = 0;
+  let pushCalls = 0;
+  let replaceCalls = 0;
+  const listeners = new Set();
+
+  const resolve = (url) => new URL(url ?? stack[index].url, stack[index].url).href;
+  const emitPop = () => {
+    for (const listener of Array.from(listeners)) listener();
+  };
+
+  const win = {
+    get location() {
+      return { href: stack[index].url };
+    },
+    history: {
+      get state() {
+        return stack[index].state;
+      },
+      pushState(data, _unused, url) {
+        pushCalls++;
+        stack.splice(index + 1);
+        stack.push({ url: resolve(url), state: data });
+        index = stack.length - 1;
+      },
+      replaceState(data, _unused, url) {
+        replaceCalls++;
+        stack[index] = { url: resolve(url), state: data };
+      },
+      back() {
+        backCalls++;
+        if (index > 0) {
+          index--;
+          emitPop();
+        }
+      },
+    },
+    addEventListener(type, listener) {
+      if (type === "popstate") listeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === "popstate") listeners.delete(listener);
+    },
+    simulateBack() {
+      if (index > 0) {
+        index--;
+        emitPop();
+      }
+    },
+    counts: () => ({ backCalls, pushCalls, replaceCalls, depth: stack.length, index }),
+  };
+  return win;
+}
+
+test("readFocusParam, shownFocus, focusUrl, and writePageRoute handle ?view=, ?image=, and ?execution=", () => {
+  const pageBase = `https://pages.invalid/p/${PAGE_ID}/My-Page`;
+  const projectBase = `https://pages.invalid/project/${PROJECT_ID}`;
+
+  assert.deepEqual(readFocusParam(`${pageBase}?view=revenue`), { kind: "view", id: "revenue" });
+  assert.deepEqual(readFocusParam(`${pageBase}?image=${ASSET_ID}`), {
+    kind: "image",
+    id: ASSET_ID,
+  });
+  assert.deepEqual(readFocusParam(`${projectBase}?execution=monty-run-1`), {
+    kind: "execution",
+    id: "monty-run-1",
+  });
+  assert.equal(readFocusParam(`${pageBase}?image=not-a-sha`), null);
+  assert.equal(readFocusParam("https://pages.invalid/pages?view=revenue"), null);
+
+  assert.deepEqual(shownFocus(PAGE_ID, `${pageBase}?view=revenue`), {
+    kind: "view",
+    id: "revenue",
+  });
+  assert.equal(
+    shownFocus("33333333-3333-4333-8333-333333333333", `${pageBase}?view=revenue`),
+    null,
+  );
+
+  assert.equal(
+    focusUrl(`${pageBase}?thread=t1#intro`, { kind: "view", id: "revenue" }),
+    `/p/${PAGE_ID}/My-Page?thread=t1&view=revenue#intro`,
+  );
+  assert.equal(
+    focusUrl(`${pageBase}?thread=t1&view=revenue#intro`, null),
+    `/p/${PAGE_ID}/My-Page?thread=t1#intro`,
+  );
+
+  // writePageRoute preserves ?view= on replace (e.g. slug update) and clears it on push.
+  const win = createFakeWindow(`${pageBase}?view=revenue#sec`);
+  writePageRoute(PAGE_ID, {
+    replace: true,
+    slug: "Renamed-Page",
+    history: win.history,
+    location: new URL(win.location.href),
+  });
+  assert.equal(
+    win.location.href,
+    `https://pages.invalid/p/${PAGE_ID}/Renamed-Page?view=revenue#sec`,
+  );
+
+  writePageRoute(PAGE_ID, {
+    replace: false,
+    slug: "Fresh-Visit",
+    history: win.history,
+    location: new URL(win.location.href),
+  });
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Fresh-Visit`);
+});
+
+test("openExpandedHistory: click maximize pushes ?view=, Back closes overlay without extra back()", () => {
+  const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
+  let closed = 0;
+
+  const handle = openExpandedHistory({
+    focus: { kind: "view", id: "revenue" },
+    fromUrl: false,
+    onClose: () => {
+      closed++;
+      handle.close();
+    },
+    win,
+  });
+
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo?view=revenue`);
+  assert.equal(win.history.state[EXPANDED_STATE_KEY], true);
+  assert.equal(matchesCurrentFocus({ kind: "view", id: "revenue" }, win), true);
+
+  win.simulateBack();
+  assert.equal(closed, 1);
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo`);
+  assert.equal(win.counts().backCalls, 0);
+});
+
+test("openExpandedHistory: Close button after click maximize pops synthetic entry via history.back()", () => {
+  const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
+  const handle = openExpandedHistory({
+    focus: { kind: "image", id: ASSET_ID },
+    fromUrl: false,
+    onClose: () => {},
+    win,
+  });
+
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo?image=${ASSET_ID}`);
+  handle.close();
+  assert.equal(win.counts().backCalls, 1);
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo`);
+});
+
+test("openExpandedHistory: inline diagram (focus: null) still supports Back-button close", () => {
+  const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
+  let closed = 0;
+  const handle = openExpandedHistory({
+    focus: null,
+    fromUrl: false,
+    onClose: () => {
+      closed++;
+      handle.close();
+    },
+    win,
+  });
+
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo`);
+  assert.equal(win.history.state[EXPANDED_STATE_KEY], true);
+
+  win.simulateBack();
+  assert.equal(closed, 1);
+  assert.equal(win.history.state[EXPANDED_STATE_KEY], undefined);
+});
+
+test("openExpandedHistory: deeplink (fromUrl: true) does not push and clears query via replaceState on close", () => {
+  const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo?view=revenue`);
+  const handle = openExpandedHistory({
+    focus: { kind: "view", id: "revenue" },
+    fromUrl: true,
+    onClose: () => {},
+    win,
+  });
+
+  assert.equal(win.counts().pushCalls, 0);
+  handle.close();
+  assert.equal(win.counts().backCalls, 0);
+  assert.equal(win.counts().replaceCalls, 1);
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo`);
+});
+
+test("openExpandedHistory: unmounting detaches listeners without mutating history", () => {
+  const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
+  let closed = 0;
+  const handle = openExpandedHistory({
+    focus: { kind: "view", id: "revenue" },
+    fromUrl: false,
+    onClose: () => closed++,
+    win,
+  });
+
+  handle.close({ unmounting: true });
+  assert.equal(win.counts().backCalls, 0);
+  win.simulateBack();
+  assert.equal(closed, 0);
+});
+
+test("openImageViewer and openDiagramViewer integrate with browser URL and popstate", () => {
+  const dom = new JSDOM(`<!doctype html><body><button id="opener">Expand</button></body>`, {
+    url: `https://pages.invalid/p/${PAGE_ID}/Demo`,
+  });
+  const doc = dom.window.document;
+  const img = doc.createElement("img");
+  img.src = `https://pages.invalid/api/pages/${PAGE_ID}/assets/${ASSET_ID}`;
+  Object.defineProperty(img, "naturalWidth", { value: 400 });
+  Object.defineProperty(img, "naturalHeight", { value: 300 });
+  doc.body.appendChild(img);
+
+  const viewer = openImageViewer({
+    image: img,
+    label: "Chart",
+    opener: doc.getElementById("opener"),
+    focus: { kind: "image", id: ASSET_ID },
+  });
+  assert.equal(
+    dom.window.location.href,
+    `https://pages.invalid/p/${PAGE_ID}/Demo?image=${ASSET_ID}`,
+  );
+  assert.equal(viewer.state.name, "idle");
+
+  // Simulate Back restoring the pre-expand entry.
+  dom.window.history.replaceState({ pageId: PAGE_ID }, "", `/p/${PAGE_ID}/Demo`);
+  dom.window.dispatchEvent(new dom.window.PopStateEvent("popstate"));
+  assert.equal(viewer.state.name, "closed");
+
+  // Mermaid diagram opens with state-only entry and closes cleanly on close({ unmounting: true }).
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("width", "200");
+  svg.setAttribute("height", "100");
+  doc.body.appendChild(svg);
+  const diagram = openDiagramViewer({ svg, label: "Flow" });
+  assert.equal(dom.window.history.state[EXPANDED_STATE_KEY], true);
+  diagram.close({ unmounting: true });
+  assert.equal(diagram.state.name, "closed");
+});
