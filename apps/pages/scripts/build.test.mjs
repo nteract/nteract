@@ -1111,3 +1111,85 @@ test("the editor imports Mermaid from the URL the build passes", async () => {
   });
   assert.match(result.outputFiles[0].text, /import\("\/mermaid-ABCDEFGH\.js"\)/);
 });
+
+test("bundled /mcp stamps __PAGES_BUILD__ into serverInfo.version for both protocol eras", async () => {
+  const buildId = "0123456789ab";
+  const result = await build({
+    entryPoints: [path.join(app, "mcp.ts")],
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "esm",
+    target: "es2022",
+    define: { __PAGES_BUILD__: JSON.stringify(buildId) },
+    plugins: [
+      {
+        name: "external-packages",
+        setup(b) {
+          b.onResolve({ filter: /^[^./]/ }, (args) => ({
+            path: import.meta.resolve(args.path),
+            external: true,
+          }));
+        },
+      },
+    ],
+  });
+  const bundled = await import(
+    "data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
+  );
+  const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
+  const noInvoke = async () => assert.fail("discovery must not invoke a tool");
+  const post = (body, headers = {}) =>
+    new Request("http://127.0.0.1:9477/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  const legacy = await bundled.handleMcp(
+    post({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "build-test", version: "1" },
+      },
+    }),
+    noInvoke,
+    env,
+  );
+  assert.deepEqual((await legacy.json()).result.serverInfo, {
+    name: PRODUCT_NAME,
+    version: buildId,
+  });
+
+  const modern = await bundled.handleMcp(
+    post(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "server/discover",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: "build-test", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      },
+      { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" },
+    ),
+    noInvoke,
+    env,
+  );
+  assert.deepEqual((await modern.json()).result._meta["io.modelcontextprotocol/serverInfo"], {
+    name: PRODUCT_NAME,
+    version: buildId,
+  });
+});

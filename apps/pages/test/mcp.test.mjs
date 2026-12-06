@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SEARCH_TOOL, handleMcp as handleMcpRequest, listedTools, tools } from "../mcp.ts";
+import { PAGES_BUILD } from "../shared/build-identity.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { logUsage } from "../worker/usage.ts";
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
@@ -709,6 +710,7 @@ test("MCP initialization guides title authoring and successful receipts preserve
   const initialized = (await initialization.json()).result;
   assert.equal(initialized.serverInfo.name, PRODUCT_NAME);
   assert.equal(initialized.serverInfo.name, "Pages");
+  assert.equal(initialized.serverInfo.version, PAGES_BUILD);
   const [orientation, ...rest] = initialized.instructions.split("\n");
   assert.match(orientation, /^Start with list_pages/);
   assert.match(

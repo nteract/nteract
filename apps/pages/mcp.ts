@@ -3,6 +3,7 @@ import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
+import { PAGES_BUILD } from "./shared/build-identity.ts";
 import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.ts";
 import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.ts";
 import { richContentInstructions } from "./model/rich-content-guide.ts";
@@ -725,7 +726,7 @@ export function listedTools(
   return canShare ? base : base.filter((entry) => !isShareTool(entry));
 }
 
-const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: "0.1.0" });
+const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: PAGES_BUILD });
 
 const securityHeaders = (response: Response): Response => {
   response.headers.set("Cache-Control", "no-store");
