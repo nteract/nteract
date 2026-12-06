@@ -148,6 +148,20 @@ export function createMcpClient({
 }
 
 /**
+ * An init script that opens the library as a list in a browser that has not
+ * chosen a display. Smokes that read list rows and columns use it; the grid
+ * is the default, and a toggle the smoke makes still sticks.
+ */
+export function keepListView() {
+  try {
+    if (!localStorage.getItem("nteract.pages.view"))
+      localStorage.setItem("nteract.pages.view", "list");
+  } catch {
+    // Storage can be blocked on an opaque origin before the first navigation.
+  }
+}
+
+/**
  * Sign a fresh browser context into the local OIDC issuer as `email` and wait
  * until the Pages library shell is ready.
  */

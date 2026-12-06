@@ -16,6 +16,7 @@ import {
   createMcpClient,
   createStepLogger,
   launchSmokeBrowser,
+  keepListView,
   smokeEnv,
 } from "./smoke-harness.ts";
 import { pageUrl } from "../shared/routes.ts";
@@ -273,6 +274,7 @@ try {
   complete("A Project ID passed as page_id names get_project; another account sees no Project");
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.addInitScript(keepListView);
   owner = await context.newPage();
   owner.on("pageerror", (error) => report.errors.push(error.message));
   const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
@@ -627,6 +629,9 @@ try {
     hasTouch: true,
     storageState: await context.storageState(),
   });
+  // The phone reads list rows and their times. Its storage is a copy of the
+  // owner's, so pin the list here rather than rely on the owner's last toggle.
+  await phoneContext.addInitScript(() => localStorage.setItem("nteract.pages.view", "list"));
   const phone = await phoneContext.newPage();
   phones.set("phone", phone);
   phone.on("pageerror", (error) => report.errors.push(error.message));
@@ -856,6 +861,7 @@ try {
     assert.equal(invited.status, 200, JSON.stringify(invited.body));
   }
   const aliceContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await aliceContext.addInitScript(keepListView);
   const alice = await aliceContext.newPage();
   phones.set("alice", alice);
   alice.on("pageerror", (error) => report.errors.push(error.message));

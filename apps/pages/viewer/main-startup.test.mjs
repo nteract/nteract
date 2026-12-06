@@ -2,7 +2,7 @@
 // session maintenance and the banner region, with only the network and the
 // editor chunk replaced.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -62,6 +62,9 @@ for (const [key, value] of Object.entries({
   saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
+// These tests read the library's list rows. The grid test clears this and
+// opens the grid itself.
+beforeEach(() => window.localStorage.setItem("nteract.pages.view", "list"));
 const originalFetch = globalThis.fetch;
 // The shell's own timers (build checks, session renewals) outlive a test;
 // record them so the file can end.

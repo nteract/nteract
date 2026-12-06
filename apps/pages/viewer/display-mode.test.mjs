@@ -27,18 +27,18 @@ const blockedBrowser = () => ({
 test("the key, modes and default are the stored contract", () => {
   assert.equal(DISPLAY_KEY, "nteract.pages.view");
   assert.deepEqual(DISPLAY_MODES, ["list", "grid"]);
-  assert.equal(DEFAULT_DISPLAY, "list");
+  assert.equal(DEFAULT_DISPLAY, "grid");
 });
 
-test("a stored mode reads back; anything else is the list", () => {
+test("a stored mode reads back; anything else is the grid", () => {
   assert.equal(readDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "grid" })), "grid");
   assert.equal(readDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "list" })), "list");
-  assert.equal(readDisplayMode(memoryBrowser()), "list");
-  assert.equal(readDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "table" })), "list");
-  assert.equal(readDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "GRID" })), "list");
-  assert.equal(readDisplayMode(undefined), "list");
-  assert.equal(readDisplayMode({}), "list");
-  assert.equal(readDisplayMode(blockedBrowser()), "list");
+  assert.equal(readDisplayMode(memoryBrowser()), "grid");
+  assert.equal(readDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "table" })), "grid");
+  assert.equal(readDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "GRID" })), "grid");
+  assert.equal(readDisplayMode(undefined), "grid");
+  assert.equal(readDisplayMode({}), "grid");
+  assert.equal(readDisplayMode(blockedBrowser()), "grid");
 });
 
 test("writing stores a valid mode and refuses others", () => {

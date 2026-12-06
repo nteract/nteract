@@ -1,7 +1,7 @@
 // The Pages library (/ and /pages) and /projects mounted in jsdom under
 // StrictMode, with list_pages and list_projects answered by a fake tool.
 import assert from "node:assert/strict";
-import { after, afterEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -116,6 +116,10 @@ const id = (n) => `1a160b47-6df1-4983-81eb-${String(n).padStart(12, "0")}`;
 const projectId = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";
 const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000 - 60 * 1000).toISOString();
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+// Most tests here read the list's rows and columns. The display tests set
+// their own mode; the grid is what a browser with nothing stored sees.
+beforeEach(() => window.localStorage.setItem("nteract.pages.view", "list"));
 
 const mountedRoots = new Set();
 afterEach(async () => {
@@ -1074,6 +1078,18 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
   window.localStorage.clear();
   const mounted = [];
   try {
+    const fresh = await mount(createElement(Library, props));
+    mounted.push(fresh);
+    assert.equal(
+      fresh.host.querySelector('button[aria-label="Grid view"]').getAttribute("aria-pressed"),
+      "true",
+      "the grid is the default",
+    );
+    assert.ok(fresh.host.querySelector(".index-grid"));
+    assert.equal(window.localStorage.getItem("nteract.pages.view"), null, "showing writes nothing");
+    await mounted.pop().unmount();
+
+    window.localStorage.setItem("nteract.pages.view", "list");
     const app = await mount(createElement(Library, props));
     mounted.push(app);
     const group = app.host.querySelector('[role=group][aria-label="Display"]');
@@ -1088,7 +1104,7 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
         ["Grid view", "false"],
         ["List view", "true"],
       ],
-      "the list is the default",
+      "a stored list shows the list",
     );
     assert.deepEqual(
       [...app.host.querySelectorAll(".index-cell-source")].map((cell) => cell.textContent),

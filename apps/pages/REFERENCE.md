@@ -4662,7 +4662,7 @@ Library navigation, grouping, drafts, and view modes:
   `project_not_found` renders `"Unknown Project"` with a clear-filter button
   (client Project lists can lag a brand-new Project). **Load more** follows
   `next_cursor` and restarts from page 1 on `invalid_cursor`. The List/Grid
-  toggle is always available (List default, persisted in `nteract.pages.view`,
+  toggle is always available (Grid default, persisted in `nteract.pages.view`,
   no `pages.grid` flag needed). `?grid=1` switches to Grid, persists it, and
   strips the query param. Grid cards show first-screen previews (see
   [Card previews](#card-previews)).

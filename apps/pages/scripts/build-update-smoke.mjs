@@ -8,6 +8,7 @@ import { expect } from "@playwright/test";
 import {
   launchSmokeBrowser,
   restartCelld,
+  keepListView,
   signIn as signInLocal,
   smokeEnv,
 } from "./smoke-harness.ts";
@@ -61,7 +62,7 @@ const redBanners = (page) => page.evaluate(() => window.__pagesBanners);
 const signIn = (email) =>
   signInLocal(browser, origin, email, {
     viewport: null,
-    initScripts: [recordBanners],
+    initScripts: [recordBanners, keepListView],
     onError: (error) => report.errors.push(error.message),
   });
 /** Click Reload (header action for optional update, or strip button when blocking) and wait for the document itself to be replaced. */

@@ -25,6 +25,7 @@ import {
   createMcpClient,
   createStepLogger,
   launchSmokeBrowser,
+  keepListView,
   signIn as signInLocal,
   smokeEnv,
 } from "./smoke-harness.ts";
@@ -231,6 +232,7 @@ try {
   const page = await signInLocal(browser, origin, "dev@localhost", {
     viewport: { width: 1280, height: 800 },
     contextOptions: { colorScheme: "dark" },
+    initScripts: [keepListView],
     onPage: (p) => openPages.push(p),
     onError: (err) => report.errors.push(`owner: ${err.message}`),
   });
