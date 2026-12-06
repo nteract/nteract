@@ -504,9 +504,6 @@ function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSumma
     // merge can leave and the next write to the block marks, and in a block
     // holding a node this build can't place (readableNodeIds).
     node_id: entry.nodeId,
-    // A block's first node names the block; the entries after it, up to the
-    // next one that names a block, are in the same block.
-    ...(entry.nodeIndex === 0 && { block: entry.block }),
     // The agent-facing name set_node and insert_node take (node-registry.ts).
     type: readKind(entry.node),
     heading_path: [...entry.headingPath],
@@ -592,14 +589,13 @@ function selectedNodes(nodes: NodeEntry[], args: ReadArgs, inScope: (entry: Node
 
 /** A whole block as an agent reads it. */
 export const agentBlock = (doc: PageDoc, key: string, tree?: NativeReadResult) => ({
-  node_id: blockAddress(doc, key),
   position: doc.blocks[key].position,
   markdown: tree ? readMarkdown(tree.nodes) : blockMarkdown(doc.blocks[key], doc.page_id),
 });
 
 /** Runs of consecutive selected nodes in one block, as partial blocks: the
- * block's id, its position, the run's Markdown and the run's node ids (null
- * for a node with no id). */
+ * block's position, the run's Markdown and the run's node ids (null for a
+ * node with no id). */
 function projectedSlices(doc: PageDoc, nodes: readonly NodeEntry[]) {
   const slices: { blockId: string; to: number; entries: NodeEntry[] }[] = [];
   for (const entry of nodes) {
@@ -610,7 +606,6 @@ function projectedSlices(doc: PageDoc, nodes: readonly NodeEntry[]) {
     } else slices.push({ blockId: entry.blockId, to: entry.nodeIndex + 1, entries: [entry] });
   }
   return slices.map(({ blockId, entries }) => ({
-    node_id: entries[0].block,
     position: doc.blocks[blockId].position,
     markdown: markdownFor(entries.map((entry) => entry.node)),
     partial: true,
@@ -622,7 +617,6 @@ function projectedSlices(doc: PageDoc, nodes: readonly NodeEntry[]) {
  * with no per-item cap, as the change feed reports a node. */
 const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary) => ({
   node_id: entry.nodeId,
-  block: entry.block,
   type: readKind(entry.node),
   heading_path: [...entry.headingPath],
   markdown: markdownFor([entry.node]),
@@ -643,7 +637,6 @@ const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary)
 function namedTableRow(entry: NodeEntry, id: string, rowIndex: number) {
   return {
     node_id: id,
-    block: entry.block,
     type: "table-row",
     heading_path: [...entry.headingPath],
     table: entry.nodeId,
@@ -659,7 +652,6 @@ function namedListItem(entry: NodeEntry, id: string, itemIndex: number) {
   const item = readChildren(entry.node)[itemIndex];
   return {
     node_id: id,
-    block: entry.block,
     type: "list-item",
     heading_path: [...entry.headingPath],
     list: entry.nodeId,
@@ -835,13 +827,18 @@ export function projectReadContent(
       : { entries: [], found: 0 };
   if (selected.found !== namedCount)
     missing("A node in node_ids has no id in this build's reading of its block");
+  const wholeBlockKeys =
+    !content || chosen.selection
+      ? []
+      : [...trees.keys()].filter((key) => !named || named.blocks.has(key));
   const blocks = !content
     ? []
     : chosen.selection
       ? projectedSlices(doc, chosen.nodes)
-      : [...trees.keys()]
-          .filter((key) => !named || named.blocks.has(key))
-          .map((key) => ({ ...prepared.blocks.get(key)! }));
+      : wholeBlockKeys.map((key) => ({ ...prepared.blocks.get(key)! }));
+  const wholeBlockIds = wholeBlockKeys
+    .map((key) => blockAddress(doc, key))
+    .filter((id): id is string => id !== null);
   const notes = new Set<string>();
   if (content)
     visitSelection(chosen.nodes, named, (node) => {
@@ -850,6 +847,7 @@ export function projectReadContent(
   const imageManifest = selectedImageManifest(chosen.nodes, named, doc.page_id);
   return {
     blocks,
+    wholeBlockIds,
     ...(imageManifest.total_assets ? { image_manifest: imageManifest } : {}),
     ...(notes.size ? { footnotes: footnoteDefinitions(doc, notes) } : {}),
     ...(args.include_images && {

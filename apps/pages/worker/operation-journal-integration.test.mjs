@@ -7,6 +7,7 @@ import { DocumentPolicy } from "./policy.ts";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { orderedBlockIds } from "../model/order.ts";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import {
   HORIZON,
@@ -1152,10 +1153,8 @@ for (const operation of ["read_page", "list_page_comments"]) {
     assert.equal(f.updates(), 0);
     assert.match(before.revision, /^r\d+$/);
     if (operation === "read_page") {
-      assert.deepEqual(
-        before.blocks.map((block) => block.node_id),
-        [f.block],
-      );
+      assert.equal(before.blocks.length, 1);
+      assert.equal(before.blocks[0].node_id, undefined);
       assert.doesNotMatch(JSON.stringify(before), /Other block|Original comment/);
     } else {
       assert.deepEqual(
@@ -1325,7 +1324,10 @@ test("Page image insertion validates storage once and journals actual block iden
         op: "insert_image",
         asset_id: assetId,
         alt: "A cat",
-        after_node_id: before.blocks.at(-1).node_id,
+        after_node_id: blockAddress(
+          f.page.handle.doc(),
+          orderedBlockIds(f.page.handle.doc()).at(-1),
+        ),
       },
     ],
   };
@@ -1491,7 +1493,10 @@ test("Page dataframe insertion checks storage once and replays without it", asyn
         op: "insert_node",
         type: "dataframe",
         attrs: { asset_id: assetId, title: "Usage" },
-        after_node_id: before.blocks.at(-1).node_id,
+        after_node_id: blockAddress(
+          f.page.handle.doc(),
+          orderedBlockIds(f.page.handle.doc()).at(-1),
+        ),
       },
     ],
   };

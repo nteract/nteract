@@ -300,7 +300,7 @@ try {
   const comment = await tool(owner, "manage_page_comment", {
     page_id: pageId,
     action: "add",
-    node_id: authority.blocks[0].node_id,
+    node_id: authority.outline.entries[0].node_id,
     body: "Deploy thread",
     body_format: "plain",
     revision: authority.revision,

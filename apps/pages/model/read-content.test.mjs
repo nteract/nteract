@@ -109,7 +109,7 @@ const contentJSON = (value) =>
     ),
   );
 
-test("default and block-id reads return node_id, position and markdown in document order", () => {
+test("default and block-id reads return position and markdown in document order without block node_id", () => {
   let doc = page([
     { id: "later", markdown: "Later", position: "a2" },
     { id: "first", markdown: "Old import", position: "a0" },
@@ -120,8 +120,7 @@ test("default and block-id reads return node_id, position and markdown in docume
     // A field a peer added is never returned.
     d.blocks.first.extension = { version: 2 };
   });
-  const expected = projectPage(doc).blocks.map(({ id, position, markdown }) => ({
-    node_id: blockAddress(doc, id),
+  const expected = projectPage(doc).blocks.map(({ position, markdown }) => ({
     position,
     markdown,
   }));
@@ -134,7 +133,7 @@ test("default and block-id reads return node_id, position and markdown in docume
   assert.equal(selected.blocks[0].partial, undefined);
   assert.equal(selected.nodes, undefined);
   for (const block of read(doc).blocks)
-    assert.deepEqual(Object.keys(block).sort(), ["markdown", "node_id", "position"]);
+    assert.deepEqual(Object.keys(block).sort(), ["markdown", "position"]);
   assert.deepEqual(selected.selection, { type: "nodes", node_ids: ids });
 });
 
@@ -148,11 +147,10 @@ test("a section inside one rich block includes its heading and children until a 
   ]);
   const result = read(doc, { section: "Target 🌊" });
   assert.equal(result.blocks.length, 1);
-  assert.equal(result.blocks[0].node_id, blockAddress(doc, "one"));
+  assert.equal(result.blocks[0].node_id, undefined);
   assert.equal(result.blocks[0].partial, true);
   assert.deepEqual(Object.keys(result.blocks[0]).sort(), [
     "markdown",
-    "node_id",
     "nodes",
     "partial",
     "position",
@@ -180,8 +178,8 @@ test("sections span blocks and respect headings in excluded blocks as boundaries
   ]);
   const result = read(doc, { section: "Target" });
   assert.deepEqual(
-    result.blocks.map((block) => block.node_id),
-    [blockAddress(doc, "start"), blockAddress(doc, "middle")],
+    result.blocks.map((block) => String(block.position)),
+    ["a0", "a1"],
   );
   assert.deepEqual(result.blocks[1].nodes, nodeAddresses(doc, "middle").slice(0, 3));
   assert.equal(result.blocks[1].markdown, "Second.\n\n## Child\n\nThird.");
@@ -189,8 +187,8 @@ test("sections span blocks and respect headings in excluded blocks as boundaries
     read(doc, {
       section: "Target",
       node_ids: [blockAddress(doc, "start"), blockAddress(doc, "tail")],
-    }).blocks.map((block) => block.node_id),
-    [blockAddress(doc, "start")],
+    }).blocks.map((block) => String(block.position)),
+    ["a0"],
   );
 });
 
@@ -268,14 +266,14 @@ test("search context crosses block edges but does not pull content outside node_
   ]);
   const block = (key) => blockAddress(doc, key);
   assert.deepEqual(
-    read(doc, { search: ["Needle"] }).blocks.map((entry) => entry.node_id),
-    [block("before"), block("match"), block("after")],
+    read(doc, { search: ["Needle"] }).blocks.map((entry) => String(entry.position)),
+    ["a0", "a1", "a2"],
   );
   assert.deepEqual(
-    read(doc, { search: ["Needle"], node_ids: [block("match")] }).blocks.map(
-      (entry) => entry.node_id,
+    read(doc, { search: ["Needle"], node_ids: [block("match")] }).blocks.map((entry) =>
+      String(entry.position),
     ),
-    [block("match")],
+    ["a1"],
   );
   assert.deepEqual(read(doc, { search: ["Needle"], node_ids: [block("before")] }).blocks, []);
 });
@@ -333,31 +331,22 @@ test("outline-only reads expose revision-bound node addresses and no content blo
   assert.deepEqual(result.blocks, []);
   const one = nodeAddresses(doc, "one"),
     two = nodeAddresses(doc, "two");
-  // Only a block's first node names its block.
+  // Outline entries omit internal block container ids.
   assert.deepEqual(
-    result.outline.map(({ node_id, block, type, heading_path }) => ({
+    result.outline.map(({ node_id, type, heading_path }) => ({
       node_id,
-      block,
       type,
       heading_path,
     })),
     [
-      { node_id: one[0], block: blockAddress(doc, "one"), type: "heading", heading_path: ["A"] },
-      { node_id: one[1], block: undefined, type: "heading", heading_path: ["A", "B"] },
-      { node_id: one[2], block: undefined, type: "paragraph", heading_path: ["A", "B"] },
-      {
-        node_id: two[0],
-        block: blockAddress(doc, "two"),
-        type: "paragraph",
-        heading_path: ["A", "B"],
-      },
-      { node_id: two[1], block: undefined, type: "heading", heading_path: ["C"] },
+      { node_id: one[0], type: "heading", heading_path: ["A"] },
+      { node_id: one[1], type: "heading", heading_path: ["A", "B"] },
+      { node_id: one[2], type: "paragraph", heading_path: ["A", "B"] },
+      { node_id: two[0], type: "paragraph", heading_path: ["A", "B"] },
+      { node_id: two[1], type: "heading", heading_path: ["C"] },
     ],
   );
-  assert.deepEqual(
-    result.outline.map((entry) => "block" in entry),
-    [true, false, false, true, false],
-  );
+  assert.ok(result.outline.every((entry) => !("block" in entry)));
   for (const entry of result.outline) {
     assert.equal("block_id" in entry, false);
     assert.equal("node_index" in entry, false);
@@ -738,9 +727,10 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   // A block's id selects the whole block in blocks, and no nodes.
   const whole = read(doc, { node_ids: [block] });
   assert.deepEqual(
-    whole.blocks.map((entry) => entry.node_id),
-    [block],
+    whole.blocks.map((entry) => String(entry.position)),
+    ["a0"],
   );
+  assert.equal(whole.blocks[0].node_id, undefined);
   assert.equal(whole.blocks[0].partial, undefined);
   assert.equal("nodes" in whole, false);
 
@@ -751,7 +741,7 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   assert.equal(named.nodes.length, 1);
   const [node] = named.nodes;
   assert.equal(node.node_id, ids[1]);
-  assert.equal(node.block, block);
+  assert.equal(node.block, undefined);
   assert.equal(node.type, "task-list");
   assert.deepEqual(node.heading_path, ["Tasks"]);
   assert.equal(node.markdown, tasks);
@@ -769,8 +759,8 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   // A block and a node from another block together.
   const mixed = read(doc, { node_ids: [blockAddress(doc, "two"), ids[0]] });
   assert.deepEqual(
-    mixed.blocks.map((entry) => entry.node_id),
-    [blockAddress(doc, "two")],
+    mixed.blocks.map((entry) => String(entry.position)),
+    ["a1"],
   );
   assert.deepEqual(
     mixed.nodes.map((entry) => entry.node_id),

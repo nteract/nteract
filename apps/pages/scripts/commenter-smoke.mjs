@@ -122,7 +122,7 @@ try {
   checkpoint("the owner invites a commenter from the sharing panel");
 
   const read = (await tool(owner, "read_page", { page_id: pageId })).body;
-  const blockId = read.blocks[0].node_id;
+  const blockId = read.outline.entries[0].node_id;
   const ownerComment = await tool(owner, "manage_page_comment", {
     page_id: pageId,
     action: "add",

@@ -225,13 +225,18 @@ try {
   const inserted = await mcp("edit_page", insertArgs);
   const withTitle = await read();
   // A null anchor writes before the first node, inside the first block.
-  assert.equal(withTitle.blocks[0].node_id, initial.blocks[0].node_id);
+  assert.equal(withTitle.blocks.length, 1);
   assert.equal(withTitle.blocks[0].markdown, `# ${fixtureTitle}\n\n${introduction}`);
   const titleHeading = await openingHeading();
   warning(inserted, titleHeading);
   complete(stage);
 
   stage = "an exact edit retry preserves its warning and heads after an unrelated patch";
+  const keepMatch = await http("read_page", {
+    page_id: pageId,
+    search: ["Keep this text unchanged."],
+    context_nodes: 0,
+  });
   const patched = await http("edit_page", {
     page_id: pageId,
     revision: withTitle.revision,
@@ -239,7 +244,7 @@ try {
     operations: [
       {
         op: "replace_match",
-        node_id: initial.blocks[0].node_id,
+        node_id: keepMatch.blocks[0].nodes[0],
         match_text: "Keep this text unchanged.",
         replacement: "Preserve this text unchanged.",
       },

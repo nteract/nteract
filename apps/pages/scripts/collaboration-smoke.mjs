@@ -487,7 +487,7 @@ try {
               operations: [
                 {
                   op: "replace_match",
-                  node_id: current.blocks[0].node_id,
+                  node_id: current.outline.entries[0].node_id,
                   match_text: from,
                   replacement: to,
                 },

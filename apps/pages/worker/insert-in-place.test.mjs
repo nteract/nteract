@@ -43,7 +43,6 @@ test("an insert after a node lands in its block; receipts chain the next request
   const { f, call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const [entry] = read.outline.entries;
-  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
@@ -55,6 +54,7 @@ test("an insert after a node lands in its block; receipts chain the next request
       },
     ],
   });
+  const block = { node_id: written.result.edits[0].block };
   const [first, last] = written.result.edits[0].nodes;
 
   // One batch: two inserts after different nodes, applied in order.
@@ -92,10 +92,10 @@ test("an insert after a node lands in its block; receipts chain the next request
   );
   const nodes = await call("read_page", { node_ids: [middle, under] });
   assert.deepEqual(
-    nodes.nodes.map((node) => [node.node_id, node.block, node.type]),
+    nodes.nodes.map((node) => [node.node_id, node.type]),
     [
-      [middle, block.node_id, "heading"],
-      [under, block.node_id, "paragraph"],
+      [middle, "heading"],
+      [under, "paragraph"],
     ],
   );
   // The block's key never reaches a result.

@@ -138,7 +138,7 @@ function targetBlock(
     return resolveAddressFor(index, doc, address, {
       op: "report_page_progress",
       field: "node_id",
-      kinds: ["block"],
+      kinds: ["block", "node"],
     }).key;
   } catch (error) {
     const err = error as { code?: unknown; status?: unknown; message?: unknown } | null | undefined;

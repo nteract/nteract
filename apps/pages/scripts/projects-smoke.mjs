@@ -652,7 +652,12 @@ try {
       revision: read.revision,
       nonce: crypto.randomUUID(),
       operations: [
-        { op: "replace_match", node_id: block.node_id, match_text: matchText, replacement },
+        {
+          op: "replace_match",
+          node_id: read.outline.entries[0].node_id,
+          match_text: matchText,
+          replacement,
+        },
       ],
     });
     await expect(tab.locator("wg-content").first()).toContainText(replacement, {
@@ -934,7 +939,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: block.node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "Outside any Project.",
           replacement: "Outside any Project. Revisited.",
         },
@@ -1578,7 +1583,11 @@ try {
     await watchGlide(tab);
   }
   const glideWrite = async (matchText, replacement) => {
-    const read = await ok("owner", "read_page", { page_id: glidePage.page_id });
+    const read = await ok("owner", "read_page", {
+      page_id: glidePage.page_id,
+      search: [matchText],
+      context_nodes: 0,
+    });
     await ok("owner", "edit_page", {
       page_id: glidePage.page_id,
       revision: read.revision,
@@ -1586,7 +1595,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.blocks[0].nodes[0],
           match_text: matchText,
           replacement,
         },

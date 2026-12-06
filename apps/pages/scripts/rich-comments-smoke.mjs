@@ -156,14 +156,14 @@ try {
   const { result: legacy } = await mutate("manage_page_comment", {
     page_id: pageId,
     action: "add",
-    node_id: document.blocks[0].node_id,
+    node_id: document.outline.entries[0].node_id,
     body: "**Legacy literal** | value |",
     body_format: "plain",
   });
   const { result: added } = await mutate("manage_page_comment", {
     page_id: pageId,
     action: "add",
-    node_id: document.blocks[0].node_id,
+    node_id: document.outline.entries[0].node_id,
     selected_text: "passage",
     body: "**Native discussion**\n\n| Approach | Tradeoff |\n| --- | --- |\n| Rich text | **Editable cells** |\n| Markdown | `Agent friendly` |",
     body_format: "markdown",

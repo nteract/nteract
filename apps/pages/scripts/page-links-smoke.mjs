@@ -170,7 +170,7 @@ try {
   const { result: comment } = await tool(owner.page, "manage_page_comment", {
     page_id: source.page_id,
     action: "add",
-    node_id: sourceRead.blocks[0].node_id,
+    node_id: sourceRead.outline.entries[0].node_id,
     body: `See [the evening focus](/p/${target.page_id}) before standup.`,
     body_format: "markdown",
     nonce: key(),
@@ -588,7 +588,7 @@ try {
     const { result: chitComment } = await tool(owner.page, "manage_page_comment", {
       page_id: chits.page_id,
       action: "add",
-      node_id: chitsRead.blocks[0].node_id,
+      node_id: chitsRead.outline.entries[0].node_id,
       body: `Start from <${targetUrl}>.`,
       body_format: "markdown",
       nonce: key(),

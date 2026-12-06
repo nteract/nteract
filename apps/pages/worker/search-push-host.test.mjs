@@ -140,7 +140,7 @@ async function host(t, { gate }) {
       operations: [
         {
           op: "replace_match",
-          node_id: read.body.blocks[0].node_id,
+          node_id: read.body.outline.entries[0].node_id,
           match_text: "Friday",
           replacement: "Monday",
         },

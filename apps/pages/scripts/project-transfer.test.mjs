@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { generateKeyBetween } from "fractional-indexing";
+import { blockAddress } from "../model/addresses.ts";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { projectReadContent } from "../model/read-content.ts";
 import { orderedBlockIds } from "../model/order.ts";
@@ -2236,7 +2237,7 @@ test("bodyOperations converges against the real Automerge Page model across reru
   assert.equal(cleared.read.blocks[0].markdown, "");
 
   // 6. Legacy 2-block PageDoc fails closed instead of leaving a stray blank block.
-  const firstBlockId = cleared.read.blocks[0].node_id;
+  const firstBlockId = blockAddress(doc, orderedBlockIds(doc)[0]);
   const multiDoc = A.change(doc, (draft) => {
     applyPageOperation(draft, {
       operation: "edit_page",
@@ -2247,11 +2248,10 @@ test("bodyOperations converges against the real Automerge Page model across reru
       },
     });
   });
-  assert.equal(orderedBlockIds(multiDoc).length, 2);
-  const multiRead = projectReadContent(multiDoc, { comments: "none" });
+  const multiRead = projectReadContent(multiDoc, {});
   assert.throws(
-    () => bodyOperations(multiRead.outline, [{ markdown: "Collapsed" }]),
-    /legacy multi-block Pages/,
+    () => bodyOperations(multiRead.outline, [{ markdown: "Cleaned." }], multiRead.blocks.length),
+    /Target Page has 2 blocks/,
   );
 });
 

@@ -89,7 +89,7 @@ const mutation = {
   operations: [
     {
       op: "replace_match",
-      node_id: read.blocks[0].node_id,
+      node_id: read.outline.entries[0].node_id,
       match_text: "fox",
       replacement: "otter",
     },
@@ -106,7 +106,7 @@ const comment = await tool(cookie, "manage_page_comment", {
   revision: current.revision,
   nonce: crypto.randomUUID(),
   action: "add",
-  node_id: current.blocks[0].node_id,
+  node_id: current.outline.entries[0].node_id,
   selected_text: "otter",
   body: "A passage comment from the HTTP API.",
 });
@@ -178,7 +178,7 @@ const moveResponse = await fetch(origin + "/mcp", {
 const movedResult = await moveResponse.json();
 assert.equal(movedResult.result?.isError, undefined, JSON.stringify(movedResult));
 const moved = await tool(cookie, "read_page", { page_id: page.page_id });
-assert.equal(moved.blocks[0].node_id, current.blocks[0].node_id);
+assert.equal(moved.blocks.length, 1);
 assert.equal(moved.blocks[0].markdown, finalMarkdown);
 assert.equal(moved.comments[0].selectionContext.status, "attached");
 

@@ -153,11 +153,14 @@ try {
   const document = await call("read_page", { page_id: pageId });
   // Thread IDs in document order: review opens on the first, J moves to the second.
   const threadIds = [];
-  for (const quote of ["first passage for review", "second passage for review"]) {
+  for (const [quote, index] of [
+    ["first passage for review", 18],
+    ["second passage for review", 24],
+  ]) {
     const added = await mutate("manage_page_comment", {
       page_id: pageId,
       action: "add",
-      node_id: document.blocks.find((block) => JSON.stringify(block).includes(quote)).node_id,
+      node_id: document.outline.entries[index].node_id,
       selected_text: quote,
       body: longBody(quote),
       body_format: "plain",

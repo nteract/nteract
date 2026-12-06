@@ -97,7 +97,12 @@ const PAGES = [
 ];
 
 async function edit(page, pageId, [from, to]) {
-  const read = await tool(page, "read_page", { page_id: pageId, comments: "none" });
+  const read = await tool(page, "read_page", {
+    page_id: pageId,
+    search: [from],
+    context_nodes: 0,
+    comments: "none",
+  });
   assert.equal(read.status, 200, JSON.stringify(read.body));
   const patched = await tool(page, "edit_page", {
     page_id: pageId,
@@ -106,7 +111,7 @@ async function edit(page, pageId, [from, to]) {
     operations: [
       {
         op: "replace_match",
-        node_id: read.body.blocks[0].node_id,
+        node_id: read.body.blocks[0].nodes[0],
         match_text: from,
         replacement: to,
       },

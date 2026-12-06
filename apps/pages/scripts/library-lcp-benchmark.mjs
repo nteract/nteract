@@ -161,7 +161,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].node_id,
+          node_id: read.outline.entries[0].node_id,
           match_text: "notes",
           replacement: "review",
         },

@@ -1,6 +1,7 @@
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
+import { blockAddress } from "../model/addresses.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import { agentBlock, projectReadContent, validateReadSelectors } from "../model/read-content.ts";
 import { projectReadComments } from "../model/read-comments.ts";
@@ -389,20 +390,24 @@ export async function readTool(
     content: ReturnType<typeof projectReadContent> | undefined,
     payload: Record<string, unknown>,
     status = 200;
+  const blockCount = orderedBlockIds(doc).length;
   const outline = () => {
     content ??= project({ include_content: false });
-    return outlinePage(content.outline, settings.offset, settings.limit);
+    return {
+      ...outlinePage(content.outline, settings.offset, settings.limit),
+      ...(blockCount > 1 && { block_count: blockCount }),
+    };
   };
   // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
 
-  const activePresence = (blocks: Array<{ node_id?: string | null; [key: string]: unknown }>) => {
+  const activePresence = (wholeBlocks: Iterable<string>) => {
     if (!getPresence) return undefined;
     const presence = capturedPresence;
     return presence &&
       ((presence.participants?.length ?? 0) > 0 ||
         (presence.progress?.length ?? 0) > 0 ||
         (presence.agents?.length ?? 0) > 0)
-      ? presenceFor(presence, blocks as import("./read-presence.ts").ReadBlock[])
+      ? presenceFor(presence, wholeBlocks)
       : undefined;
   };
   try {
@@ -433,19 +438,23 @@ export async function readTool(
         ...(await reads()),
       };
     } else if (Object.keys(argObj).every((key) => key === "page_id")) {
-      // A read with no selector: every block whole and every thread with its
-      // messages, without an outline or a budget.
+      // A read with no selector: every block whole, the outline, and every
+      // thread with its messages, without a budget cap.
       legacy = true;
+      const blockKeys = orderedBlockIds(doc);
       const blocks = contentProjection
         ? [...contentProjection.read(doc).blocks.values()].map((block) => ({ ...block }))
-        : orderedBlockIds(doc).map((key) => agentBlock(doc, key));
-      const presence = activePresence(blocks);
+        : blockKeys.map((key) => agentBlock(doc, key));
+      const presence = activePresence(
+        blockKeys.map((key) => blockAddress(doc, key)).filter((id): id is string => id !== null),
+      );
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
       const imageManifest = project({ include_content: false }).image_manifest;
       payload = {
         page_id: doc.page_id,
         title: doc.title,
         blocks,
+        outline: outline(),
         ...(notes.length ? { footnotes: notes } : {}),
         ...(imageManifest && { image_manifest: imageManifest }),
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
@@ -456,7 +465,7 @@ export async function readTool(
       const mode = argObj.comments ?? (argObj.include_content === false ? "none" : "summary");
       // A read without content has no presence.
       const presence =
-        argObj.include_content === false ? undefined : activePresence(content.blocks);
+        argObj.include_content === false ? undefined : activePresence(content.wholeBlockIds);
       payload = {
         page_id: doc.page_id,
         title: doc.title,

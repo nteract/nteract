@@ -134,7 +134,7 @@ async function host(t, { gate }) {
     await settle();
   };
   const firstBlock = async () =>
-    (await tool("read_page", { comments: "none" })).body.blocks[0].node_id;
+    (await tool("read_page", { comments: "none" })).body.outline.entries[0].node_id;
   const setRole = async (role, nonce) => {
     const response = await call("/internal/access", {
       action: "set_role",

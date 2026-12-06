@@ -104,7 +104,6 @@ test("read_page and read_page_changes expose stable item node_ids distinct from 
   assert.deepEqual(byItem.nodes, [
     {
       node_id: bullet.itemIds[0],
-      block: bullet.entry.block,
       type: "list-item",
       heading_path: [],
       list: bullet.listId,
@@ -113,7 +112,6 @@ test("read_page and read_page_changes expose stable item node_ids distinct from 
     },
     {
       node_id: task.itemIds[2],
-      block: bullet.entry.block,
       type: "list-item",
       heading_path: [],
       list: task.listId,

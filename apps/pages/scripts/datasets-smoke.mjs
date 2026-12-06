@@ -149,11 +149,10 @@ try {
   // when it got one, and the new node's id in nodes.
   const afterInsert = (await tool(owner, "read_page", { page_id: pageId })).body;
   const holderId = node.block ?? node.node_id;
-  const holder = afterInsert.blocks.find((block) => block.node_id === holderId);
-  assert.ok(
-    holder.markdown.includes(`[Dataframe: Usage by day](${dataset.asset_url})`),
-    holder.markdown,
+  const holder = afterInsert.blocks.find((block) =>
+    block.markdown.includes(`[Dataframe: Usage by day](${dataset.asset_url})`),
   );
+  assert.ok(holder, JSON.stringify(afterInsert.blocks));
   // A read with content carries no outline; the outline names the node's type.
   const { outline } = (await tool(owner, "read_page", { page_id: pageId, include_content: false }))
     .body;

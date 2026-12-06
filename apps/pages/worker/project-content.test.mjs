@@ -336,7 +336,7 @@ test("patch, comment and presence tools resolve the same content and receipt sco
   });
   assert.equal(insert.status, 200, JSON.stringify(insert.body));
   const after = (await w.call("owner", "read_page", { project_id: project.project_id })).body;
-  const inserted = after.blocks.find((block) => block.markdown.includes("Original passage."));
+  const inserted = after.outline.entries.at(-1);
   const patch = {
     page_id: project.document_id,
     revision: after.revision,

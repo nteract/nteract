@@ -71,7 +71,6 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
   assert.deepEqual(byRow.nodes, [
     {
       node_id: rowIds[1],
-      block: byNode.nodes[0].block,
       type: "table-row",
       heading_path: [],
       table: tableId,
@@ -595,7 +594,6 @@ test("a row read alone writes back unchanged: insert_markdown after it, and each
   const header = read(rowIds[0]);
   assert.deepEqual(header, {
     node_id: rowIds[0],
-    block: header.block,
     type: "table-row",
     heading_path: ["Tracker"],
     table: tableId,

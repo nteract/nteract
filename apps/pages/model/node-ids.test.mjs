@@ -50,15 +50,9 @@ const projected = (markdown) => {
 };
 const edit = (doc, operations) => run(doc, "edit_page", operations);
 const patch = (doc, operations) => run(doc, "edit_page", operations).doc;
-/** The outline entries of block `id`: from the entry that names the block
- * up to the next one that names a block. */
-const outline = (doc, id) => {
-  const entries = projectReadContent(doc, { include_content: false }).outline;
-  const start = entries.findIndex((entry) => entry.block === blockAddress(doc, id));
-  if (start < 0) return [];
-  const next = entries.findIndex((entry, index) => index > start && entry.block !== undefined);
-  return entries.slice(start, next < 0 ? undefined : next);
-};
+/** The outline entries of block `id`. */
+const outline = (doc, id) =>
+  projectReadContent(doc, { include_content: false, node_ids: [blockAddress(doc, id)] }).outline;
 const resolve = (doc, address) => resolveAddress(addressIndex(doc), address);
 const idOf = (doc, id, type) => outline(doc, id).find((entry) => entry.type === type).node_id;
 const refuses = (doc, operations, check) => assert.throws(() => edit(doc, operations), check);
@@ -250,7 +244,7 @@ test("a block's id and its nodes' ids hold through rewrites, moves, save and loa
     assert.ok(Object.hasOwn(after.blocks, id), label);
     assert.equal(blockAddress(after, id), block, label);
     assert.deepEqual(resolve(after, block), { kind: "block", key: id }, label);
-    assert.equal(outline(after, id)[0].block, block, label);
+    assert.equal(outline(after, id)[0].block, undefined, label);
     if (keepsNodes) assert.deepEqual(nodeAddresses(after, id), nodes, label);
   }
   // The moves put the block where they said.

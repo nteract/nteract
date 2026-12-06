@@ -112,10 +112,12 @@ test("a scripted session names everything by node_id, and nothing by a block's k
 
   let read = await call("read_page", { comments: "all" });
   const [first] = read.blocks;
-  assert.match(first.node_id, ADDRESS_PATTERN);
+  assert.equal(first.node_id, undefined);
   const { outline } = await call("read_page", { include_content: false });
-  assert.equal(outline.entries[0].block, first.node_id);
+  assert.equal(outline.entries[0].block, undefined);
   const [paragraph] = outline.entries.map((entry) => entry.node_id);
+  const firstBlockId = read.comments[0].node_id;
+  assert.match(firstBlockId, ADDRESS_PATTERN);
 
   // Inserts teach their ids; the next request uses them with no read.
   const inserted = await call("edit_page", {
@@ -125,7 +127,7 @@ test("a scripted session names everything by node_id, and nothing by a block's k
       {
         op: "insert_markdown",
         markdown: "## Plan\n\nShip it on Friday.",
-        after_node_id: first.node_id,
+        after_node_id: firstBlockId,
       },
       { op: "replace_match", node_id: paragraph, match_text: "Friday", replacement: "Monday" },
     ],
@@ -147,15 +149,13 @@ test("a scripted session names everything by node_id, and nothing by a block's k
       { op: "move_nodes", node_id: added.nodes[0], after_node_id: added.nodes[1] },
     ],
   });
-  read = await call("read_page", { node_ids: [added.nodes[1], first.node_id] });
+  read = await call("read_page", { node_ids: [added.nodes[1], firstBlockId] });
   assert.deepEqual(
-    read.nodes.map((node) => [node.node_id, node.block, node.type]),
-    [[added.nodes[1], added.node_id, "heading"]],
+    read.nodes.map((node) => [node.node_id, node.type]),
+    [[added.nodes[1], "heading"]],
   );
-  assert.deepEqual(
-    read.blocks.map((block) => block.node_id),
-    [first.node_id],
-  );
+  assert.equal(read.blocks.length, 1);
+  assert.equal(read.blocks[0].node_id, undefined);
 
   // Refusals name ids too.
   const wrongKind = await call(

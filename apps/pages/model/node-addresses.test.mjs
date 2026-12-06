@@ -115,11 +115,10 @@ test("node ids, outline entries and ranges match the frozen expectations", () =>
     const { name: _name, hash: _hash, ...frozen } = expected;
     assert.deepEqual(observed, frozen, name);
     if (!outline) continue;
-    // The outline has one entry per top-level node; the first names the
-    // block, and each node_id is the cursor at the frozen marker.
-    assert.deepEqual(
-      outline.map((entry) => entry.block),
-      frozen.ids.map((_at, index) => (index === 0 ? blockAddress(doc, id) : undefined)),
+    // The outline has one entry per top-level node (with no block container id),
+    // and each node_id is the cursor at the frozen marker.
+    assert.ok(
+      outline.every((entry) => entry.block === undefined),
       name,
     );
     assert.deepEqual(

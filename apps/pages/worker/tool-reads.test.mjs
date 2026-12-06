@@ -342,21 +342,23 @@ test("a read with only page_id returns every block and thread by id; explicit bo
   const revision = await revisions.handle("page", before);
   const legacy = await read(doc, { page_id: doc.page_id });
   assert.equal(legacy.status, 200);
-  // Every block whole, under its id; every thread; both revisions; the stamp.
+  // Every block whole (without block node_id), the outline, every thread, both revisions, the stamp.
   const page = projectPage(doc);
   assert.deepEqual(legacy.body, {
     page_id: page.page_id,
     title: page.title,
-    blocks: page.blocks.map(({ id, position, markdown }) => ({
-      node_id: blockAddress(doc, id),
+    blocks: page.blocks.map(({ position, markdown }) => ({
       position,
       markdown,
     })),
+    outline: legacy.body.outline,
     comments: projectReadComments(doc, { state: "all" }, commentsOf.get(doc)),
     revision,
     comment_revision: await revisions.handle("comments", A.getHeads(commentsOf.get(doc))),
     schema_features: ["comments-doc"],
   });
+  assert.ok(legacy.body.outline.entries.length > 0);
+  assert.ok(legacy.body.outline.entries.every((entry) => entry.block === undefined));
   assert.equal(legacy.body.comments[0].node_id, blockAddress(doc, blockId));
   assert.doesNotMatch(JSON.stringify(legacy.body), new RegExp(blockId));
   const body = await read(doc, { comments: "none" });
