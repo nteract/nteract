@@ -6,6 +6,7 @@ import { maintainBrowserSession } from "./browser-session.ts";
 import { sessionRefreshMachine } from "./session-refresh-machine.ts";
 import { OUTAGE_MS } from "./reconnect-machine.ts";
 import {
+  PAGE_RECONNECTING,
   SERVER_UNREACHABLE,
   SESSION_ENDED,
   screenBanners,
@@ -432,9 +433,7 @@ test("a healthy Page whose renewal keeps failing shows the same single notice", 
   await screen.renewAfter(60_000);
   assert.deepEqual(screen.banners(healthy), [SERVER_UNREACHABLE]);
   // A Page that reports its own outage too still shows one notice.
-  assert.deepEqual(screen.banners({ ...healthy, problem: SERVER_UNREACHABLE }), [
-    SERVER_UNREACHABLE,
-  ]);
+  assert.deepEqual(screen.banners({ ...healthy, problem: PAGE_RECONNECTING }), [PAGE_RECONNECTING]);
   screen.set("ok");
   await screen.renewAfter(60_000);
   assert.deepEqual(screen.banners(healthy), []);

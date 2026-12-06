@@ -1,4 +1,4 @@
-// What the viewer's red banners say, and which of them a screen shows.
+// What the viewer's banners say, and which of them a screen shows.
 //
 // A banner is for a failure the person can act on, or one that has lasted
 // long enough to matter. A transient failure (isTransientFailure: a restart,
@@ -17,20 +17,24 @@ export type ScreenBannerPage = {
   accessProblem?: string;
 };
 
-/** An open Page could not reach the server for longer than its retries. */
+/** The signed-in browser could not renew its session. It keeps checking. */
 export const SERVER_UNREACHABLE =
-  "Pages can't reach the server. Your changes are saved on this device.";
-/** An open Page's host kept answering busy (`temporarily_unavailable`) across retries. */
-export const SERVER_BUSY = "Reconnecting… You may not see the latest edits yet.";
+  "Pages can’t check your sign-in right now. Trying again automatically.";
+/** A Page connection is retrying. Readers see this fallback. */
+export const PAGE_RECONNECTING = "Reconnecting… You may not see the latest edits yet.";
+export const SAVE_UNCONFIRMED = "Pages can’t confirm that the latest changes have been saved.";
+
 export function isConnectionWarning(message: string): boolean {
-  return message === SERVER_BUSY || message === SERVER_UNREACHABLE;
+  return (
+    message === PAGE_RECONNECTING || message === SERVER_UNREACHABLE || message === SAVE_UNCONFIRMED
+  );
 }
 
 export function reconnectingCopy(canWrite: boolean, canComment: boolean): string {
   if (canWrite) return "Reconnecting… You and others may not see each other’s latest edits yet.";
   if (canComment)
     return "Reconnecting… You may not see the latest edits, and others may not see your comments yet.";
-  return SERVER_BUSY;
+  return PAGE_RECONNECTING;
 }
 
 /** An action the person asked for failed because the server was unreachable. */
@@ -107,10 +111,15 @@ export function screenBanners({
   page?: ScreenBannerPage | null;
 } = {}): string[] {
   const signInPrompt = !!page?.authRequired;
+  const pageOutage =
+    !signInPrompt && (page?.problem === PAGE_RECONNECTING || page?.problem === SAVE_UNCONFIRMED);
+  const redundantSessionNotice = pageOutage && sessionNotice?.message === SERVER_UNREACHABLE;
   return bannerMessages(
     [
       error,
-      sessionNotice && !(sessionNotice.signIn && signInPrompt) ? sessionNotice.message : "",
+      sessionNotice && !redundantSessionNotice && !(sessionNotice.signIn && signInPrompt)
+        ? sessionNotice.message
+        : "",
       page && !signInPrompt ? page.problem : "",
     ],
     { shown: page ? [signInPrompt ? page.authProblem : "", page.accessProblem] : [] },
