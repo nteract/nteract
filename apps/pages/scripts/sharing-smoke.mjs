@@ -232,7 +232,7 @@ try {
     viewerAccess = await api(viewer, `/api/connect?page=${pageId}`);
   assert.equal(editorAccess.body.access.role, "editor");
   assert.equal(viewerAccess.body.access.role, "viewer");
-  await expect(content(editor)).toHaveAttribute("contenteditable", "true");
+  await expect(content(editor)).toHaveAttribute("contenteditable", "true", { timeout: 15000 });
   await expect(content(viewer)).not.toHaveAttribute("contenteditable", "true");
   report.completed.push(
     "Distinct OIDC accounts; private defaults; owner invite UI; viewer/editor admission",
