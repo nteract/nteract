@@ -137,9 +137,9 @@ project_id instead of page_id:
 \`\`\`
 
 Content tools accept exactly one of page_id or project_id: read_page,
-read_page_changes, edit_page, list_page_comments, manage_page_comment,
-reply_page_comment and create_page_asset_upload. list_page_comments with
-neither reads your comment queue.
+read_asset, read_page_changes, edit_page, list_page_comments,
+manage_page_comment, reply_page_comment and create_page_asset_upload.
+list_page_comments with neither reads your comment queue.
 A project_id address needs read access to the Project and never widens it; the
 content document's own permissions still decide each operation. For retries,
 replace only the selector in the same payload position; keep all other
@@ -1027,7 +1027,7 @@ ${part.jsonToolsParagraph}
 
 read_page returns title, ordered blocks, comments, revision and
 comment_revision. Keep the returned page_id, node_ids and revision. Every tool that takes page_id
-(read_page, read_page_changes, edit_page, list_page_comments,
+(read_page, read_asset, read_page_changes, edit_page, list_page_comments,
 manage_page_comment, create_page_asset_upload) takes project_id in its place to address a Project's
 content; give one, never both
 (invalid_arguments). Such a read answers with kind "project", project_id and the

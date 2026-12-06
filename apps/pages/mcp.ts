@@ -436,7 +436,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_page_comments",
-    "List a Page's comment threads (default open) without body. Pass page_id or project_id, never both; omit both for your queue (open threads where a person spoke last).",
+    "List a Page or Project's comment threads (default open) without body. Pass page_id or project_id, never both; omit both for your queue (open threads where a person spoke last).",
     {
       page_id: page,
       state: choice("open", "resolved", "all"),
