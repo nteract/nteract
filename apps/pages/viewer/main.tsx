@@ -38,6 +38,7 @@ import { observeSignedOut, request, tool } from "./request.ts";
 import {
   PAGE_RECONNECTING,
   reconnectingCopy,
+  hidesSavedIndicator,
   isConnectionWarning,
   failureMessage,
   screenBanners,
@@ -2425,7 +2426,7 @@ function App() {
           {hasDocument(session) && page && editorModule && (
             <div className="document-meta">
               <div className="document-status">
-                {(session.statusKey !== "saved" || !banners.some(isConnectionWarning)) && (
+                {(session.statusKey !== "saved" || !banners.some(hidesSavedIndicator)) && (
                   <editorModule.SaveStatus
                     status={session.status}
                     statusKey={session.statusKey}

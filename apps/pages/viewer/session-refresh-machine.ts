@@ -47,7 +47,7 @@
  * - `quiet`: nothing. An unreachable answer for a tab that is signed in,
  *   before the run of them has lasted OUTAGE_MS. The Page keeps working on
  *   the session it has, and the next renewal asks again.
- * - `outage`: one notice that the server can't be reached, for a tab that is
+ * - `outage`: one notice that the sign-in check is retrying, for a tab that is
  *   signed in, once the run of unreachable answers has lasted OUTAGE_MS,
  *   until any other answer ends the run. The notice describes the session check.
  * - `failure`: the error itself. Any `failed` answer, and every unreachable

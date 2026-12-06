@@ -24,10 +24,12 @@ export const SERVER_UNREACHABLE =
 export const PAGE_RECONNECTING = "Reconnecting… You may not see the latest edits yet.";
 export const SAVE_UNCONFIRMED = "Pages can’t confirm that the latest changes have been saved.";
 
+export function hidesSavedIndicator(message: string): boolean {
+  return message === PAGE_RECONNECTING || message === SAVE_UNCONFIRMED;
+}
+
 export function isConnectionWarning(message: string): boolean {
-  return (
-    message === PAGE_RECONNECTING || message === SERVER_UNREACHABLE || message === SAVE_UNCONFIRMED
-  );
+  return hidesSavedIndicator(message) || message === SERVER_UNREACHABLE;
 }
 
 export function reconnectingCopy(canWrite: boolean, canComment: boolean): string {
@@ -111,8 +113,7 @@ export function screenBanners({
   page?: ScreenBannerPage | null;
 } = {}): string[] {
   const signInPrompt = !!page?.authRequired;
-  const pageOutage =
-    !signInPrompt && (page?.problem === PAGE_RECONNECTING || page?.problem === SAVE_UNCONFIRMED);
+  const pageOutage = !signInPrompt && page?.problem === PAGE_RECONNECTING;
   const redundantSessionNotice = pageOutage && sessionNotice?.message === SERVER_UNREACHABLE;
   return bannerMessages(
     [

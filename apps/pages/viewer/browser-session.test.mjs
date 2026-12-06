@@ -515,7 +515,7 @@ test("a refused renewal during an outage replaces the notice with one sign-in ba
       const prompt = "Sign in again to sync this Page. Keep it open while you sign in.";
       assert.deepEqual(
         screen.banners({
-          problem: SERVER_UNREACHABLE,
+          problem: PAGE_RECONNECTING,
           authRequired: true,
           authProblem: prompt,
           accessProblem: "",

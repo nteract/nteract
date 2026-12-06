@@ -1696,7 +1696,9 @@ A host restart is not an error the person can act on:
 - **Auth refusals & deduplication:** server-refused renewals (`401` or `403`)
   sign the tab out and show `"Your session ended. Sign in again."`, the `403`
   message, or the open Page's sign-in prompt. Each screen renders banners from
-  one deduplicated list ([alerts.ts](viewer/alerts.ts)).
+  one deduplicated list ([alerts.ts](viewer/alerts.ts)). A reconnecting Page already
+  explains delayed updates, so it takes precedence over the sign-in check notice.
+  A delayed save confirmation and a delayed sign-in check can appear independently.
 
 The status line separates syncing from saving. Every head change asks the host
 for a receipt, but only a local edit marks the replica as holding unacknowledged
