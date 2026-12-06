@@ -68,14 +68,18 @@ test("every content tool rejects absent or ambiguous selectors before mapping", 
   const w = await world(t);
   t.mock.method(w.env.PROJECTS, "getByName", () => assert.fail("must not resolve"));
   for (const operation of PROJECT_CONTENT_OPERATIONS) {
-    for (const args of [
-      {},
-      { page_id: crypto.randomUUID(), project_id: `prj_${crypto.randomUUID()}` },
-    ]) {
-      const result = await w.call("owner", operation, args);
-      assert.equal(result.status, 400, operation);
-      assert.equal(result.body.code, "invalid_arguments", operation);
-    }
+    const missing = await w.call("owner", operation, {});
+    assert.equal(missing.status, 400, operation);
+    assert.equal(missing.body.code, "invalid_arguments", operation);
+    assert.match(missing.body.error, /Pass page_id or project_id/, operation);
+
+    const both = await w.call("owner", operation, {
+      page_id: crypto.randomUUID(),
+      project_id: `prj_${crypto.randomUUID()}`,
+    });
+    assert.equal(both.status, 400, operation);
+    assert.equal(both.body.code, "invalid_arguments", operation);
+    assert.match(both.body.error, /including one inside a Project[\s\S]*never both/, operation);
   }
   assert.equal((await w.call("owner", "read_page", { project_id: null })).status, 400);
 });

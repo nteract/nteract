@@ -332,7 +332,7 @@ test("tools name the right argument when a Project ID and a Page ID are swapped"
       "read_page",
       { page_id: pageId, project_id: project.project_id },
       "invalid_arguments",
-      /exactly one/,
+      /never both/,
     ],
     ["get_project", { project_id: pageId }, "page_id_as_project_id", /read_page/],
     [
