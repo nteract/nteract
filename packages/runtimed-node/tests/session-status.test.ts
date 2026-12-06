@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { expect, expectTypeOf, it, vi } from "vite-plus/test";
-import type { Session, SessionStatus } from "../src/index";
+import type { Session, SessionStatus } from "../src/index.cjs";
 
 const require = createRequire(import.meta.url);
 const { Session: SessionWrapper } = require("../src/session.cjs") as {

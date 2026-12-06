@@ -6,13 +6,13 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
-import type { OpenTelemetryRegistrationOptions, TelemetryRegistration } from "../src/index";
+import type { OpenTelemetryRegistrationOptions, TelemetryRegistration } from "../src/index.cjs";
 
 const require = createRequire(import.meta.url);
 const nativeEnabled = process.env.RUNTIMED_NODE_NATIVE_INTEGRATION === "1";
 
 describe.skipIf(!nativeEnabled)("native host telemetry registration", () => {
-  let rt: typeof import("../src/index");
+  let rt: typeof import("../src/index.cjs");
   let directory: string;
   let socketPath: string;
   let server: net.Server;

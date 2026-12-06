@@ -15,7 +15,7 @@ const root = fileURLToPath(new URL("../../..", import.meta.url));
 const nativeEnabled = process.env.RUNTIMED_NODE_NATIVE_INTEGRATION === "1";
 
 describe.skipIf(!nativeEnabled)("native NotebookDoc sync receipts", () => {
-  let rt: typeof import("../src/index");
+  let rt: typeof import("../src/index.cjs");
   let directory: string;
   let socketPath: string;
   let daemon: ChildProcess;
@@ -23,7 +23,7 @@ describe.skipIf(!nativeEnabled)("native NotebookDoc sync receipts", () => {
 
   beforeAll(async () => {
     rt = require("../src/index.cjs");
-    const relay: typeof import("../src/relay") = require("../src/relay.cjs");
+    const relay: typeof import("../src/relay.cjs") = require("../src/relay.cjs");
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "runt-receipt-"));
     socketPath = path.join(directory, "daemon.sock");
     const binary = path.resolve(
@@ -163,9 +163,9 @@ describe.skipIf(!nativeEnabled)("native NotebookDoc sync receipts", () => {
     });
     proxy.listen(proxyPath);
     await once(proxy, "listening");
-    let legacy: import("../src/index").Session | undefined;
-    let old: import("../src/index").Session | undefined;
-    let replacement: import("../src/index").Session | undefined;
+    let legacy: import("../src/index.cjs").Session | undefined;
+    let old: import("../src/index.cjs").Session | undefined;
+    let replacement: import("../src/index.cjs").Session | undefined;
     try {
       for (const supported of [undefined, false]) {
         advertisedReceipt = supported;

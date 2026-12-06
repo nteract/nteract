@@ -8,7 +8,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import type { RuntimeState, Session } from "../src/index";
+import type { RuntimeState, Session } from "../src/index.cjs";
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("../../..", import.meta.url));
@@ -16,8 +16,8 @@ const nativeEnabled = process.env.RUNTIMED_NODE_NATIVE_INTEGRATION === "1";
 const executionEnabled = process.env.RUNTIMED_NODE_EXECUTION_INTEGRATION === "1";
 
 describe.skipIf(!nativeEnabled)("explicit environment.yml initialization", () => {
-  let rt: typeof import("../src/index");
-  let relayApi: typeof import("../src/relay");
+  let rt: typeof import("../src/index.cjs");
+  let relayApi: typeof import("../src/relay.cjs");
   let directory: string;
   let socketPath: string;
   let daemon: ChildProcess | undefined;
