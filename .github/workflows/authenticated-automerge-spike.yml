@@ -14,6 +14,7 @@ on:
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
       - src/components/ui/**
@@ -31,6 +32,7 @@ on:
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
       - src/components/ui/**

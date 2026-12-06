@@ -213,8 +213,11 @@ the tool calls and file contents ahead of it are not findings.
   integration and release package checks. Investigate any known relevant
   failure. Pending trailing canaries can finish after queueing.
 - Only Build runs in the queue. Full Pages browser E2E runs on relevant pushes
-  to `main`. Add `ci:pages-e2e` to a PR to run it before merge and on later
-  pushes to that PR. Check the main SHA's E2E result before promoting Pages.
+  to `main`. Add `ci:pages-e2e` to run the suite on the PR and on later
+  pushes while labeled. If the merge decision depends on that result, wait
+  for it before queueing. Otherwise, queue once the relevant fast checks pass.
+  Before promoting Pages, confirm both Pages experiment and Pages browser E2E
+  passed for the exact source SHA on `main`.
 - In `build.yml`, a lane that treats a queue entry like a pull request reads
   `needs.changes.outputs.pr_like`. Do not test `github.event_name` against
   `pull_request` in a lane.
