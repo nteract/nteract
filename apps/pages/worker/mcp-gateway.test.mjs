@@ -507,10 +507,10 @@ test("a transient failure is retryable only for a request that is safe to repeat
   // A write that carries its nonce is safe to repeat.
   const repeated = await call("create_page", { title: "New", ...keyed });
   assert.equal(repeated.retryable, true);
-  // A nonce outside the pattern is refused, so it is never safe to repeat.
+  // A nonce outside the allowed bounds is refused, so it is never safe to repeat.
   const built = await call("create_page", {
     title: "New",
-    nonce: `v1_${"a".repeat(64)}_request-1`,
+    nonce: "a".repeat(129),
   });
   assert.equal(built.retryable, false);
 });
