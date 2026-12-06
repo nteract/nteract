@@ -20,6 +20,57 @@ test("the Parquet entry carries the integrity of the catalog's sift.wasm", async
   assert.ok(!entry.includes(app), "the entry names no build path");
 });
 
+test("a map-only catalog decodes polygons and draws their shared border without other JS", async () => {
+  const { files } = await buildLibraryCatalog(app, { entries: ["topojson-client"] });
+  assert.deepEqual(
+    [...files.keys()].filter((name) => name.endsWith(".js")),
+    ["topojson-client.js"],
+  );
+  const bundle = Buffer.from(files.get("topojson-client.js")).toString("base64");
+  const { feature, mesh, neighbors } = await import("data:text/javascript;base64," + bundle);
+  // Two districts share arc 0 in opposite directions.
+  const districts = {
+    type: "GeometryCollection",
+    geometries: [
+      { type: "Polygon", arcs: [[0, 1]], id: "west" },
+      { type: "Polygon", arcs: [[-1, 2]], id: "east" },
+    ],
+  };
+  const topology = {
+    type: "Topology",
+    objects: { districts },
+    arcs: [
+      [
+        [1, 0],
+        [1, 1],
+      ],
+      [
+        [1, 1],
+        [0, 1],
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [1, 0],
+        [2, 0],
+        [2, 1],
+        [1, 1],
+      ],
+    ],
+  };
+  assert.deepEqual(
+    feature(topology, districts).features.map((area) => area.id),
+    ["west", "east"],
+  );
+  assert.deepEqual(mesh(topology, districts, (a, b) => a !== b).coordinates, [
+    [
+      [1, 0],
+      [1, 1],
+    ],
+  ]);
+  assert.deepEqual(neighbors(districts.geometries), [[1], [0]]);
+});
+
 test("each Semiotic family has browser code that stays unloaded by the other families and Plot", async () => {
   const { files, manifest } = await buildLibraryCatalog(app);
   const { imports } = JSON.parse(manifest);
@@ -31,7 +82,8 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
       !id.startsWith("@/components/ui/") &&
       id !== "lucide-react" &&
       id !== "pele" &&
-      id !== "katex",
+      id !== "katex" &&
+      id !== "topojson-client",
   );
   const baseline = await buildLibraryCatalog(app, { entries: established });
   for (const [name, bytes] of baseline.files) {
@@ -46,7 +98,14 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
   const integrity =
     "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");
   assert.ok(new TextDecoder().decode(files.get(imports.katex)).includes(integrity));
-  for (const id of ["katex", "pele", "semiotic/network", "semiotic/xy", "semiotic/ordinal"]) {
+  for (const id of [
+    "topojson-client",
+    "katex",
+    "pele",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
+  ]) {
     const license = await readFile(
       path.join(app, "node_modules", id.split("/")[0], "LICENSE"),
       "utf8",
@@ -79,6 +138,10 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
   )) {
     assert.ok(!plotly.has(imports[id]), id);
     assert.ok(!staticFiles(id).has(imports["plotly.js"]), id);
+  }
+  assert.deepEqual([...staticFiles("topojson-client")], []);
+  for (const id of Object.keys(imports).filter((id) => id !== "topojson-client")) {
+    assert.ok(!staticFiles(id).has(imports["topojson-client"]), id);
   }
   const plot = staticFiles("@observablehq/plot");
   const families = ["semiotic/network", "semiotic/xy", "semiotic/ordinal"].map(staticFiles);
