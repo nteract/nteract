@@ -781,7 +781,7 @@ test("a discovery answer becomes one event", () => {
   assert.deepEqual(event({ documents: { page, sources: null } }), answer("unreadable"));
 });
 
-test("after a halt no state looks a document up or arms a timer again", () => {
+test("after a halt nothing is in flight or armed, and a late timer or lookup answer is rejected", () => {
   const timers = new Set(["lookup", "schedule", "cool"]);
   for (const start of [
     closed,
@@ -800,7 +800,13 @@ test("after a halt no state looks a document up or arms a timer again", () => {
     assert.ok(!state.cooling, JSON.stringify(state));
     assert.ok(!halted.effects.some((effect) => timers.has(effect.type)));
     // A late timer or lookup answer after the halt starts nothing.
-    for (const late of [cooled, settled("timer", 2), settled("lookupFailed", 1)]) {
+    for (const late of [
+      cooled,
+      ...["timer", "opened", "lookupFailed", "unknown"].flatMap((type) => [
+        settled(type, 1),
+        settled(type, 2),
+      ]),
+    ]) {
       const after = hostDocOpenMachine.step(state, late);
       assert.ok(after.rejected, `${state.name} took a late ${late.type}`);
     }

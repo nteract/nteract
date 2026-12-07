@@ -142,8 +142,8 @@ export class HostDocReplica {
    * was: what is left of it is never longer than the window itself. */
   #lookAgainAt = -Infinity;
   #lookAgainWindow = 0;
-  /** Advances on retire and close, so a derivation that settles after
-   * either steps nothing. */
+  /** Advances on retire, close and halt, so a derivation that settles
+   * after any of them steps nothing. */
   #epoch = 0;
 
   /**
@@ -279,12 +279,14 @@ export class HostDocReplica {
 
   /**
    * The replica's connection closed and no other follows
-   * (host-doc-open-machine.ts `halt`). After it no lookup is in flight and
-   * no timer is armed, and neither starts again: a lookup or retry closes,
-   * which its holders read as still pending (view-store.ts), and an absent
-   * replica's rest ends with its answer kept. A derivation still settling
-   * steps nothing. A replica that holds its document keeps it, and one the
-   * host answered keeps that answer.
+   * (host-doc-open-machine.ts `halt`). Afterwards no lookup is in flight and
+   * no timer is armed, and a late timer or lookup answer changes nothing: a
+   * lookup or retry closes, which its holders read as still pending
+   * (view-store.ts), and an absent replica's rest ends with its answer kept.
+   * A derivation still settling steps nothing. A replica that holds its
+   * document keeps it, and one the host answered keeps that answer. No
+   * lookup starts later only while the caller keeps `linked()` and
+   * `stored()` false and calls connected() and discovered() no more.
    */
   halt() {
     this.#epoch++;

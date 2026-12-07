@@ -728,6 +728,37 @@ test("a halt drops an ask that waited for the window, so no lookup runs when it 
   stop();
 });
 
+test("after a halt with no link and no stored copy, an ask starts no lookup and arms no timer", async () => {
+  for (const start of ["closed", "absent", "opening"]) {
+    const r = replica({ linked: () => false, stored: () => false });
+    if (start === "absent") {
+      r.sources.discovered(none);
+      await tick();
+    }
+    if (start === "opening") {
+      r.sources.discovered(named());
+      await tick();
+    }
+    const calls = r.repo.calls.length;
+    r.sources.halt();
+    r.sources.want();
+    const stop = r.sources.demand();
+    await tick();
+    r.sources.want();
+    await tick();
+    assert.equal(r.repo.calls.length, calls, `${start}: no lookup`);
+    assert.equal(
+      r.scheduler.actions.filter((action) => !action.closed).length,
+      0,
+      `${start}: no timer`,
+    );
+    r.advance(PAST_EVERY_TIMER);
+    await tick();
+    assert.equal(r.repo.calls.length, calls, `${start}: none later either`);
+    stop();
+  }
+});
+
 test("a halt leaves an open document installed", async () => {
   const r = linkedReplica();
   r.sources.discovered(named());
