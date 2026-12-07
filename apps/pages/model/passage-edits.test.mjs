@@ -424,6 +424,19 @@ test("a batch with no scope rebases past a stale revision only on unchanged pass
     [elsewhere, heads, [op(nodes[1], { match_text: "absent" })]],
     [elsewhere, heads, [op(nodes[1]), fmt(nodes[1], { match_text: "result" })]],
     [elsewhere, heads, [op(nodes[1]), fmt(nodes[1])]],
+    // The first operation moves the text the second one's context names.
+    [
+      elsewhere,
+      heads,
+      [
+        op(nodes[1], { match_text: "Keep target", replacement: "Hold target" }),
+        op(nodes[1], {
+          match_text: "unchanged",
+          replacement: "as is",
+          context_before: "Keep target ",
+        }),
+      ],
+    ],
     [elsewhere, ["0".repeat(64)], [op(nodes[1])]],
     [elsewhere, ["bad"], [op(nodes[1])]],
     [reframed, A.getHeads(framed), [set]],

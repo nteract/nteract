@@ -653,10 +653,13 @@ const BATCH_CONFLICTS = new Set([
  *
  * Returns null when the guard can't decide either: the batch holds an
  * operation or field only page scope takes (`all`, a dataframe's set_node),
- * a selector finds nothing at the base revision, that revision is
- * unavailable, or one operation depends on another's result. The caller
- * refuses null as page scope refuses any stale revision, because the same
- * request may apply as sent at the current one.
+ * an operation the guard refuses as written (a selector that finds nothing
+ * at the base revision), that revision is unavailable (resync_required),
+ * two operations overlap or one depends on another's result, or the Page
+ * changed more than the guard compares. The caller refuses null as page
+ * scope refuses any stale revision. That hides the guard's own refusal on
+ * purpose: the same request may apply as sent at the current revision, and
+ * one that can't is refused there by the operation itself.
  */
 export function rebasePassageEdits(
   current: A.Doc<PageDoc>,

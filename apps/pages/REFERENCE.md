@@ -4221,7 +4221,8 @@ the point of refusal:
 
 | HTTP & code | Condition |
 | --- | --- |
-| `409 stale_revision` | Exact-revision guard failed (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
+| `409 stale_revision` | The Page changed since the revision and the batch needs the exact one: any batch under `conflict_scope: "page"`, and with no scope any batch the passage guard can't apply past the change (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
+| `409 edit_conflict` | A passage the batch addresses changed since the revision, under the passage guard; `conflicts` lists each `node_id` and `reason` |
 | `400 invalid_revision` | Malformed revision handle |
 | `400 invalid_edit_selector` | Missing `revision`, or unapplicable edit batch (zero/multiple matches, unknown block/op/mark/column, ragged row); carries `error_reason` (below) |
 | `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |

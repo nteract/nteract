@@ -432,10 +432,15 @@ test("native overlap after synchronous capture merges normally and exact retry n
   assert.equal(f.applications(), 1);
 });
 
-for (const recovery of ["retry", "startup"]) {
-  test(`pending target edit retains its bytes and receipt through ${recovery} after later edits`, async (t) => {
+for (const [recovery, conflict_scope] of [
+  ["retry", "target"],
+  ["startup", "target"],
+  ["retry", undefined],
+  ["startup", undefined],
+]) {
+  test(`pending ${conflict_scope ?? "unscoped"} edit retains its bytes and receipt through ${recovery} after later edits`, async (t) => {
     const f = fixture(t);
-    const args = await f.args();
+    const args = await f.args({ conflict_scope });
     f.replace("Alpha", "Human");
     let flushes = 0;
     await assert.rejects(
