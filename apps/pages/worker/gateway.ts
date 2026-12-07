@@ -108,7 +108,22 @@ import {
   untilAborted,
   withinToolDeadline,
 } from "./tool-deadline.ts";
-import { isLoopbackHost } from "./http-safety.ts";
+import { BodyTooLargeError, isLoopbackHost, readBoundedText } from "./http-safety.ts";
+import {
+  RENDER_ASSET_PATH,
+  RENDER_CONNECT_PATH,
+  RENDER_LINK_HEADER,
+  RENDER_SESSION_HEADER,
+  RENDER_SESSION_PATH,
+  renderCookieValues,
+  renderLinksEnabled,
+  renderOriginRefusal,
+  renderSessionCookie,
+  renderSessionRefusal,
+  renderUnavailable,
+} from "./render-links.ts";
+import { setResponseHeaders } from "./response-headers.ts";
+import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
 import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
@@ -184,6 +199,7 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
     PAGES_CLOUDFLARE_WEB_ANALYTICS?: string;
+    PAGES_RENDER_LINKS?: string;
     PAGES_THEME_TOKENS?: string;
     PAGES_BRAND_NAME?: string;
     PAGES_BRAND_MARK_URL?: string;
@@ -826,6 +842,135 @@ async function commentInbox(
   );
 }
 
+/** Headers on every render answer, refusals included: no search index, no
+ * `Referer` from the render page, and no reader on another origin. */
+const RENDER_HEADERS: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ["X-Robots-Tag", "noindex"],
+  ["Referrer-Policy", "no-referrer"],
+  ["Cross-Origin-Resource-Policy", "same-origin"],
+]);
+/** The exchange body is `{ "token": "<link>" }`, and a link is at most 4096
+ * characters (operation-journal.ts openCapability). */
+const RENDER_EXCHANGE_BYTES = 8 * 1024;
+const RENDER_METHODS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  session: ["POST"],
+  connect: ["GET"],
+  assets: ["GET", "HEAD"],
+});
+
+/** A hop to the Page host's render route: a new request carrying only the
+ * capability this code read, so no cookie, bearer or `Origin` reaches it. */
+const renderHop = (
+  env: GatewayEnv,
+  pageId: string,
+  path: string,
+  capability: [string, string],
+  body: Record<string, unknown>,
+) =>
+  env.PAGES.getByName(pageId).fetch(
+    new Request("https://pages.internal" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", [capability[0]]: capability[1] },
+      body: JSON.stringify(body),
+    }),
+  );
+
+/** The link token in an exchange body, and nothing else. */
+async function renderExchangeToken(request: Request): Promise<string> {
+  const refused = () =>
+    new HttpError(
+      400,
+      'Send the render link\'s token as {"token": "<token>"}',
+      "invalid_arguments",
+    );
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBoundedText(request.body, RENDER_EXCHANGE_BYTES));
+  } catch (error) {
+    if (error instanceof BodyTooLargeError || error instanceof SyntaxError) throw refused();
+    throw error;
+  }
+  if (!isMap(body) || Object.keys(body).length !== 1 || typeof body.token !== "string")
+    throw refused();
+  return body.token;
+}
+
+/**
+ * The render routes, `/render/<page_id>/{session,connect,assets/<asset_id>}`
+ * (render-links.ts). They never call authenticate() and read no credential
+ * but a render capability: the link in the exchange's body, the render
+ * cookie on the reads. The Page host screens the capability, rebuilds the
+ * minter's identity from it and runs its usual access check.
+ */
+async function renderRoute(
+  request: Request,
+  env: GatewayEnv,
+  pageId: string,
+  route: "session" | "connect" | "assets",
+  assetId: string | undefined,
+): Promise<Response> {
+  let response: Response;
+  try {
+    if (!renderLinksEnabled(env)) throw renderUnavailable();
+    const refusal = renderOriginRefusal(request, pagesPublicOrigin(env));
+    if (refusal) throw refusal;
+    if (!validPageId(pageId)) throw new HttpError(400, "Invalid page", "invalid_page_id");
+    if (!RENDER_METHODS[route].includes(request.method))
+      throw Object.assign(new HttpError(405, `Use ${RENDER_METHODS[route].join(" or ")}`), {
+        allow: RENDER_METHODS[route].join(", "),
+      });
+    if (route === "session") {
+      const token = await renderExchangeToken(request);
+      const answer = await renderHop(
+        env,
+        pageId,
+        RENDER_SESSION_PATH,
+        [RENDER_LINK_HEADER, token],
+        {
+          page_id: pageId,
+        },
+      );
+      if (!answer.ok) response = answer;
+      else {
+        const { session, expires_at } = responseRecord(await answer.json());
+        const expiresAt = typeof expires_at === "string" ? Date.parse(expires_at) : NaN;
+        if (typeof session !== "string" || !Number.isSafeInteger(expiresAt))
+          throw new HttpError(502, "The host returned an invalid response");
+        response = json({ page_id: pageId, expires_at });
+        response.headers.set("Set-Cookie", renderSessionCookie(pageId, session, expiresAt));
+      }
+    } else {
+      const candidates = renderCookieValues(request.headers.get("cookie"));
+      if (!candidates.length) throw renderSessionRefusal();
+      const capability: [string, string] = [RENDER_SESSION_HEADER, candidates.join(",")];
+      response =
+        route === "connect"
+          ? await renderHop(env, pageId, RENDER_CONNECT_PATH, capability, { page_id: pageId })
+          : privateImageResponse(
+              await handleImageAssets(request, env, {
+                pageId,
+                assetId,
+                identify: () => undefined,
+                authorize: () =>
+                  renderHop(env, pageId, RENDER_ASSET_PATH, capability, {
+                    page_id: pageId,
+                    asset_id: assetId,
+                  }),
+              }),
+            );
+    }
+  } catch (error) {
+    response = errorResponse(error, "render");
+    const allow = isMap(error) && typeof error.allow === "string" ? error.allow : undefined;
+    if (allow) response.headers.set("Allow", allow);
+  }
+  return setResponseHeaders(await withRefusalCode(response), [
+    // Asset bytes keep privateImageResponse's own `private, no-store`.
+    ...(route === "assets" ? [] : [["Cache-Control", "no-store"] as const]),
+    ...RENDER_HEADERS,
+  ]);
+}
+
 /**
  * Add what the caller may see of a read_page result's location. The Page
  * admitted the caller's read and names its owner. The owner's Catalog, the
@@ -1421,6 +1566,15 @@ const gateway = {
         }
         return await withRefusalCode(await usage.finish(response));
       }
+      const render = /^\/render\/([^/]+)\/(session|connect|assets\/([^/]+))$/.exec(url.pathname);
+      if (render)
+        return await renderRoute(
+          request,
+          env,
+          render[1],
+          render[3] === undefined ? (render[2] as "session" | "connect") : "assets",
+          render[3],
+        );
       const imageRoute = url.pathname.match(
         /^\/api\/(pages|projects)\/([^/]+)\/assets(?:\/([^/]+))?$/,
       );

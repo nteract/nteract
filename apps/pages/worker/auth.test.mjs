@@ -693,6 +693,12 @@ test("a Kilo deployment refuses every non-OAuth bearer before any outbound reque
   // Refusals ahead of the key check keep their own codes.
   const upload = await call({ authorization: "Bearer pu1.token" });
   assert.equal(upload.body.code, "upload_capability_invalid");
+  for (const token of ["pr1.token", "prs1.token"]) {
+    const render = await call({ authorization: `Bearer ${token}` });
+    assert.equal(render.status, 401, token);
+    assert.equal(render.body.code, "render_link_invalid", token);
+    assert.match(render.body.error, /opens in a browser/);
+  }
   // A Pages OAuth token is handled by its own branch, never the key check.
   const oauth = await call({ authorization: "Bearer pages_not-a-grant" });
   assert.equal(oauth.status, 403);

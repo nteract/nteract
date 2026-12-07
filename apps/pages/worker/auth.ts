@@ -382,6 +382,14 @@ async function authenticateRequest(
         "Send an upload capability only to its upload_url, as Authorization: Pages-Upload <token>",
         "upload_capability_invalid",
       );
+    // A render link or render session (render-links.ts) is refused the
+    // same way: the render routes read it, and no route takes it as a bearer.
+    if (token.startsWith("pr1.") || token.startsWith("prs1."))
+      throw new HttpError(
+        401,
+        "A render link opens in a browser. It is not an API credential.",
+        "render_link_invalid",
+      );
     if (token.startsWith("pages_")) {
       // Internal routes are only reachable through host namespace forwarding.
       // An MCP grant cannot be used to change ACLs or open a native sync socket.
@@ -711,6 +719,11 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "document_conflict",
   "upload_capability_invalid",
   "upload_capability_expired",
+  "render_unavailable",
+  "render_link_invalid",
+  "render_link_used",
+  "render_link_limit",
+  "render_session_invalid",
   "upload_mismatch",
   "invalid_presence_target",
   "presence_revision_changed",

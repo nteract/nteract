@@ -1,0 +1,472 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import worker from "./index.ts";
+import { world } from "./projects-fixture.mjs";
+import {
+  RENDER_COOKIE,
+  RENDER_LINK_LIMITS,
+  RENDER_LINK_PREFIX,
+  RENDER_LINK_TTL_MS,
+  issueRenderLink,
+} from "./render-links.ts";
+import { imageAssetKey } from "./image-assets.ts";
+import { newCommentsDoc } from "../model/comments-test-support.mjs";
+
+const origin = "https://pages.invalid";
+const namespace = "user:anaconda-fixture";
+const png = new Uint8Array(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGP07NrPAAZMEIqBgQEAHAoBlkMvCokAAAAASUVORK5CYII=",
+    "base64",
+  ),
+);
+const assetId = "c".repeat(64);
+
+class Bucket {
+  objects = new Map();
+  calls = [];
+  async head(key) {
+    this.calls.push(["head", key]);
+    return this.objects.get(key) ?? null;
+  }
+  async get(key, options) {
+    this.calls.push(["get", key]);
+    const object = this.objects.get(key);
+    const range = options?.range;
+    const bytes =
+      object && range
+        ? object.bytes.slice(range.offset, range.offset + range.length)
+        : object?.bytes;
+    return object ? { ...object, ...(range && { range }), body: new Blob([bytes]).stream() } : null;
+  }
+  async list({ prefix = "" } = {}) {
+    const keys = [...this.objects.keys()].filter((key) => key.startsWith(prefix));
+    return { objects: keys.map((key) => ({ key })), truncated: false };
+  }
+  async delete(keys) {
+    for (const key of [keys].flat()) this.objects.delete(key);
+  }
+}
+
+/** Real Catalog and Page hosts (projects-fixture.mjs) with render links on
+ * (`renderLinks: null` leaves the flag unset),
+ * one Page the owner created, one stored image, and every request the
+ * gateway sends a Page host, as sent. */
+async function setup(t, { renderLinks = "true" } = {}) {
+  const w = await world(t);
+  w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = origin;
+  if (renderLinks !== null) w.env.PAGES_RENDER_LINKS = renderLinks;
+  const bucket = new Bucket();
+  w.env.PAGES_ASSETS = bucket;
+  const pageId = await createPage(w, "Rendered");
+  bucket.objects.set(imageAssetKey(pageId, assetId), {
+    key: imageAssetKey(pageId, assetId),
+    bytes: png,
+    size: png.length,
+    httpEtag: '"etag"',
+    httpMetadata: { contentType: "image/png" },
+  });
+  const hops = [];
+  const pages = w.env.PAGES;
+  w.env.PAGES = {
+    getByName(id) {
+      const host = pages.getByName(id);
+      return {
+        fetch(request, init) {
+          hops.push(request.clone());
+          return host.fetch(request, init);
+        },
+      };
+    },
+  };
+  return { w, pageId, bucket, hops };
+}
+
+async function createPage(w, title) {
+  const created = await w.createPage({ title });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  return created.body.page_id;
+}
+
+const principals = (w) => ({ owner: w.owner, member: w.member, stranger: "x" });
+
+/** A render link `who` minted on `pageId` with an API key, as the host
+ * signs it, `at` the minting time. */
+async function mint(w, pageId, who = "owner", { at = Date.now(), viewId } = {}) {
+  const { url } = await issueRenderLink(w.page(pageId).ctx.storage, {
+    pageId,
+    viewId,
+    identity: {
+      principal: principals(w)[who],
+      namespace,
+      canWrite: true,
+      credentialKind: "api-key",
+      expiresAt: at + 60_000,
+    },
+    origin,
+    now: at,
+  });
+  return url;
+}
+
+const tokenOf = (url) => new URL(url).hash.slice("#t=".length);
+
+/** The exchange the render page's script makes, from this origin. */
+const exchange = (w, pageId, token, headers = { origin, "sec-fetch-site": "same-origin" }) =>
+  worker.fetch(
+    new Request(`${origin}/render/${pageId}/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ token }),
+    }),
+    w.env,
+  );
+
+/** The render session cookie value the exchange set. */
+async function opened(w, pageId, url) {
+  const response = await exchange(w, pageId, tokenOf(url));
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.headers.get("set-cookie").split(";")[0];
+}
+
+const read = (w, pageId, cookie, { path = "connect", method = "GET", headers = {} } = {}) =>
+  worker.fetch(
+    new Request(`${origin}/render/${pageId}/${path}`, {
+      method,
+      headers: { "sec-fetch-site": "same-origin", ...(cookie && { cookie }), ...headers },
+    }),
+    w.env,
+  );
+
+const body = async (response) => JSON.parse(await response.text());
+
+function assertRenderHeaders(response, cache = "no-store") {
+  assert.equal(response.headers.get("cache-control"), cache);
+  assert.equal(response.headers.get("x-robots-tag"), "noindex");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(response.headers.get("cross-origin-resource-policy"), "same-origin");
+}
+
+async function setRole(w, pageId, role, revision) {
+  const result = await w.call("owner", "manage_page_access", {
+    page_id: pageId,
+    action: "set_role",
+    principal: w.member,
+    role,
+    expected_revision: revision,
+    nonce: w.key(),
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+}
+
+test("the exchange sets one Page's render cookie once and never answers the token", async (t) => {
+  const { w, pageId, hops } = await setup(t);
+  const url = await mint(w, pageId);
+  const response = await exchange(w, pageId, tokenOf(url));
+  assert.equal(response.status, 200, await response.clone().text());
+  assertRenderHeaders(response);
+  const cookie = response.headers.get("set-cookie");
+  const [pair, ...attributes] = cookie.split("; ");
+  assert.ok(pair.startsWith(`${RENDER_COOKIE}=prs1.`));
+  const maxAge = Number(attributes[1].slice("Max-Age=".length));
+  assert.ok(maxAge > RENDER_LINK_TTL_MS / 1000 - 5 && maxAge <= RENDER_LINK_TTL_MS / 1000);
+  assert.deepEqual(attributes, [
+    `Path=/render/${pageId}/`,
+    `Max-Age=${maxAge}`,
+    "HttpOnly",
+    "Secure",
+    "SameSite=Strict",
+  ]);
+  const answer = await body(response);
+  assert.deepEqual(Object.keys(answer).sort(), ["expires_at", "page_id"]);
+  assert.equal(answer.page_id, pageId);
+  // The host hop carries the link in its own header and nothing a browser sent.
+  const hop = hops.at(-1);
+  assert.equal(new URL(hop.url).pathname, "/internal/render/session");
+  assert.deepEqual([...hop.headers.keys()].sort(), ["content-type", "x-pages-render-link"]);
+  const again = await exchange(w, pageId, tokenOf(url));
+  assert.equal(again.status, 409);
+  assert.equal((await body(again)).code, "render_link_used");
+  assertRenderHeaders(again);
+  assert.equal(again.headers.get("set-cookie"), null);
+});
+
+test("the exchange refuses a foreign, expired or malformed link and another origin", async (t) => {
+  const { w, pageId, hops } = await setup(t);
+  const otherId = await createPage(w, "Other");
+  const refused = async (response, status, code) => {
+    assert.equal(response.status, status);
+    if (code) assert.equal((await body(response)).code, code);
+    assert.equal(response.headers.get("set-cookie"), null);
+    assertRenderHeaders(response);
+  };
+  await refused(
+    await exchange(w, otherId, tokenOf(await mint(w, pageId))),
+    401,
+    "render_link_invalid",
+  );
+  const stale = await mint(w, pageId, "owner", { at: Date.now() - RENDER_LINK_TTL_MS - 1 });
+  await refused(await exchange(w, pageId, tokenOf(stale)), 401, "render_link_invalid");
+  await refused(await exchange(w, pageId, "pr1.forged.token"), 401, "render_link_invalid");
+  const fresh = tokenOf(await mint(w, pageId));
+  hops.length = 0;
+  for (const headers of [
+    {},
+    { "sec-fetch-site": "same-origin" },
+    { origin: "https://evil.invalid", "sec-fetch-site": "same-origin" },
+    { origin, "sec-fetch-site": "same-site" },
+    { origin, "sec-fetch-site": "cross-site" },
+  ])
+    await refused(await exchange(w, pageId, fresh, headers), 403);
+  assert.deepEqual(hops, [], "an origin refusal never reaches the host");
+  for (const payload of ["", "[]", JSON.stringify({ token: fresh, extra: 1 }), "x".repeat(9000)]) {
+    const response = await worker.fetch(
+      new Request(`${origin}/render/${pageId}/session`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: payload,
+      }),
+      w.env,
+    );
+    await refused(response, 400, "invalid_arguments");
+  }
+  const get = await read(w, pageId, null, { path: "session", headers: { origin } });
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get("allow"), "POST");
+  // The unspent link still opens.
+  assert.equal((await exchange(w, pageId, fresh)).status, 200);
+});
+
+test("with the flag off every render route answers render_unavailable and no host is asked", async (t) => {
+  for (const renderLinks of [null, "false"]) {
+    const { w, pageId, hops } = await setup(t, { renderLinks });
+    const url = await mint(w, pageId);
+    hops.length = 0;
+    const responses = [
+      await exchange(w, pageId, tokenOf(url)),
+      await read(w, pageId, `${RENDER_COOKIE}=prs1.a.b`),
+      await read(w, pageId, `${RENDER_COOKIE}=prs1.a.b`, { path: `assets/${assetId}` }),
+    ];
+    for (const response of responses) {
+      assert.equal(response.status, 404);
+      assert.equal((await body(response)).code, "render_unavailable");
+      assertRenderHeaders(response);
+    }
+    assert.deepEqual(hops, []);
+    // A Page host on such a deployment refuses the hop itself.
+    const direct = await w.page(pageId).fetch(
+      new Request("https://pages.internal/internal/render/session", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-pages-render-link": tokenOf(url) },
+        body: JSON.stringify({ page_id: pageId }),
+      }),
+    );
+    assert.equal(direct.status, 404);
+    assert.equal((await direct.json()).code, "render_unavailable");
+    // The render page's own address is the app shell's, untouched here.
+    const shelled = [];
+    w.env.ASSETS = {
+      fetch: async (request) => {
+        shelled.push(new URL(request.url).pathname);
+        return new Response("<!doctype html><title>Pages</title>", {
+          headers: { "content-type": "text/html" },
+        });
+      },
+    };
+    const shell = await worker.fetch(new Request(`${origin}/render/${pageId}`), w.env);
+    assert.equal(shell.status, 200);
+    assert.ok(shelled.length > 0);
+  }
+});
+
+test("a minter holds at most 64 live links; an expired one frees its slot", async (t) => {
+  const { w, pageId } = await setup(t);
+  const storage = w.page(pageId).ctx.storage;
+  const now = Date.now();
+  for (let index = 0; index < RENDER_LINK_LIMITS.principal; index++)
+    await storage.put(`${RENDER_LINK_PREFIX}seed-${index}`, {
+      principal: w.owner,
+      exp: index === 0 ? now + 30_000 : now + RENDER_LINK_TTL_MS,
+    });
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const url = await mint(w, pageId);
+  const limited = await exchange(w, pageId, tokenOf(url));
+  assert.equal(limited.status, 429);
+  assert.equal((await body(limited)).code, "render_link_limit");
+  // Another principal's links are not this one's.
+  await setRole(w, pageId, "viewer", 0);
+  assert.equal((await exchange(w, pageId, tokenOf(await mint(w, pageId, "member")))).status, 200);
+  t.mock.timers.setTime(now + 31_000);
+  assert.equal((await exchange(w, pageId, tokenOf(url))).status, 200);
+  assert.equal(await storage.get(`${RENDER_LINK_PREFIX}seed-0`), undefined);
+});
+
+test("a Page in Trash refuses the exchange and its reads; a purge forgets its link ids", async (t) => {
+  const { w, pageId } = await setup(t);
+  const cookie = await opened(w, pageId, await mint(w, pageId));
+  const url = await mint(w, pageId);
+  const trashed = await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  const refused = await exchange(w, pageId, tokenOf(url));
+  assert.equal(refused.status, 410);
+  assert.equal((await body(refused)).code, "page_trashed");
+  assert.equal((await read(w, pageId, cookie)).status, 410);
+  assert.equal((await read(w, pageId, cookie, { path: `assets/${assetId}` })).status, 410);
+  const storage = w.page(pageId).ctx.storage;
+  const linkIds = async () => [...(await storage.list({ prefix: RENDER_LINK_PREFIX })).keys()];
+  assert.equal((await linkIds()).length, 1);
+  const preview = await w.call("owner", "purge_page", { page_id: pageId, action: "preview" });
+  const purged = await w.call("owner", "purge_page", {
+    page_id: pageId,
+    action: "confirm",
+    preview_token: preview.body.preview_token,
+    nonce: w.key(),
+  });
+  assert.equal(purged.status, 200, JSON.stringify(purged.body));
+  while (w.jobs.length) await Promise.allSettled(w.jobs.splice(0));
+  assert.deepEqual(await linkIds(), []);
+});
+
+test("connect answers the minter's read-only view without comments, presence or a name", async (t) => {
+  const { w, pageId, hops } = await setup(t);
+  // The Page holds a comments document, as a Page with a discussion does.
+  const page = w.page(pageId);
+  const comments = newCommentsDoc();
+  page.commentsUuid ??= crypto.randomUUID();
+  page.commentsHandle = { doc: () => comments, update: async () => {}, broadcast() {} };
+  const cookie = await opened(w, pageId, await mint(w, pageId));
+  hops.length = 0;
+  const response = await read(w, pageId, cookie);
+  assert.equal(response.status, 200, await response.clone().text());
+  assertRenderHeaders(response);
+  const answer = await body(response);
+  assert.equal(answer.page_id, pageId);
+  assert.equal(answer.identity.principal, w.owner);
+  assert.equal(answer.canWrite, false);
+  assert.equal(answer.access.canWrite, false);
+  assert.equal(answer.access.canComment, false);
+  assert.equal(answer.access.canRead, true);
+  assert.equal(answer.documents.page.id, answer.documentId);
+  for (const key of [
+    "commentsDocumentId",
+    "peerProfiles",
+    "activity",
+    "recovery",
+    "trash",
+    "preview",
+    "historyIncomplete",
+  ])
+    assert.equal(Object.hasOwn(answer, key), false, key);
+  assert.equal(Object.hasOwn(answer.documents, "comments"), false);
+  // The viewer's own connect, for the same owner, names its comments.
+  const viewer = await w.page(pageId).fetch(
+    new Request(`${origin}/api/connect?page=${pageId}`, {
+      headers: { authorization: `Bearer ${w.token("owner")}` },
+    }),
+  );
+  const full = await viewer.json();
+  assert.equal(viewer.status, 200, JSON.stringify(full));
+  assert.ok(full.peerProfiles);
+  assert.ok(full.commentsDocumentId);
+  assert.ok(full.documents.comments);
+  // The host hop carries the cookie's value in its own header and nothing else.
+  assert.equal(hops.length, 1);
+  assert.deepEqual([...hops[0].headers.keys()].sort(), ["content-type", "x-pages-render"]);
+});
+
+test("a render cookie reads as its minter, whatever other credential the request carries", async (t) => {
+  const { w, pageId } = await setup(t);
+  await setRole(w, pageId, "viewer", 0);
+  const before = structuredClone(w.page(pageId).metadata.acl.members[w.member]);
+  const member = await opened(w, pageId, await mint(w, pageId, "member"));
+  const both = await read(w, pageId, `other=1; ${member}`, {
+    headers: { authorization: `Bearer ${w.token("owner")}` },
+  });
+  assert.equal(both.status, 200, await both.clone().text());
+  assert.equal((await body(both)).identity.principal, w.member);
+  assert.deepEqual(w.page(pageId).metadata.acl.members[w.member], before, "no name recorded");
+  // The member's own viewer connect records one.
+  const own = await w.page(pageId).fetch(
+    new Request(`${origin}/api/connect?page=${pageId}`, {
+      headers: { authorization: `Bearer ${w.token("member")}` },
+    }),
+  );
+  assert.equal(own.status, 200);
+  assert.notDeepEqual(w.page(pageId).metadata.acl.members[w.member], before);
+  // The owner's bearer alone opens no render route.
+  const bearer = await read(w, pageId, null, {
+    headers: { authorization: `Bearer ${w.token("owner")}` },
+  });
+  assert.equal(bearer.status, 401);
+  assert.equal((await body(bearer)).code, "render_session_invalid");
+  // A sibling's cookie of the same name doesn't hide the real one.
+  const shadowed = await read(w, pageId, `${RENDER_COOKIE}=prs1.forged.value; ${member}`);
+  assert.equal(shadowed.status, 200);
+  // A link is not a session.
+  const link = tokenOf(await mint(w, pageId, "member"));
+  const misused = await read(w, pageId, `${RENDER_COOKIE}=${link}`);
+  assert.equal(misused.status, 401);
+  assert.equal((await body(misused)).code, "render_session_invalid");
+  // One Page's session opens nothing on another.
+  const otherId = await createPage(w, "Other");
+  const foreign = await read(w, otherId, member);
+  assert.equal(foreign.status, 401);
+  assert.equal((await body(foreign)).code, "render_session_invalid");
+  // Removing the minter ends the render at the next read.
+  await setRole(w, pageId, null, 1);
+  const removed = await read(w, pageId, member);
+  assert.equal(removed.status, 403);
+  assert.equal((await read(w, pageId, member, { path: `assets/${assetId}` })).status, 403);
+});
+
+test("a render session ends at its expiry", async (t) => {
+  const { w, pageId } = await setup(t);
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const cookie = await opened(w, pageId, await mint(w, pageId));
+  assert.equal((await read(w, pageId, cookie)).status, 200);
+  t.mock.timers.setTime(now + RENDER_LINK_TTL_MS);
+  const expired = await read(w, pageId, cookie);
+  assert.equal(expired.status, 401);
+  assert.equal((await body(expired)).code, "render_session_invalid");
+});
+
+test("render assets serve bytes, HEAD and ranges with the cookie, and nothing without it", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const cookie = await opened(w, pageId, await mint(w, pageId));
+  const path = `assets/${assetId}`;
+  const get = await read(w, pageId, cookie, { path });
+  assert.equal(get.status, 200, await get.clone().text());
+  assertRenderHeaders(get, "private, no-store");
+  assert.equal(get.headers.get("content-disposition"), "inline");
+  assert.deepEqual(new Uint8Array(await get.arrayBuffer()), png);
+  const head = await read(w, pageId, cookie, { path, method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  const ranged = await read(w, pageId, cookie, {
+    path,
+    headers: { Range: "bytes=2-5", "If-Range": head.headers.get("etag") },
+  });
+  assert.equal(ranged.status, 206);
+  assert.deepEqual(new Uint8Array(await ranged.arrayBuffer()), png.slice(2, 6));
+  const stale = await read(w, pageId, cookie, {
+    path,
+    headers: { Range: "bytes=2-5", "If-Range": '"old"' },
+  });
+  assert.equal(stale.status, 200);
+  bucket.calls.length = 0;
+  const anonymous = await read(w, pageId, null, { path });
+  assert.equal(anonymous.status, 401);
+  assert.equal((await body(anonymous)).code, "render_session_invalid");
+  assertRenderHeaders(anonymous);
+  for (const headers of [
+    { origin: "https://evil.invalid" },
+    { "sec-fetch-site": "same-site" },
+    { "sec-fetch-site": "cross-site" },
+  ])
+    assert.equal((await read(w, pageId, cookie, { path, headers })).status, 403);
+  const post = await read(w, pageId, cookie, { path, method: "POST", headers: { origin } });
+  assert.equal(post.status, 405);
+  assert.deepEqual(bucket.calls, []);
+});

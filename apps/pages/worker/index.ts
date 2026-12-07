@@ -111,6 +111,25 @@ import {
   downloadIdentity,
   issueAssetDownload,
 } from "./asset-downloads.ts";
+import {
+  RENDER_ASSET_PATH,
+  RENDER_HOST_PATHS,
+  RENDER_LINK_HEADER,
+  RENDER_LINK_PREFIX,
+  RENDER_SESSION_PATH,
+  exchangeRenderLink,
+  renderIdentity,
+  renderLinkRefusal,
+  renderLinksEnabled,
+  renderSessionCandidates,
+  renderSessionRefusal,
+  renderUnavailable,
+  screenRenderLink,
+  screenRenderSession,
+  verifyRenderLink,
+  verifyRenderSession,
+} from "./render-links.ts";
+import { validAssetId } from "../shared/image-assets.ts";
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
@@ -4553,6 +4572,7 @@ type HostEnv = ProjectContentEnv & {
     PAGES_AUTHSU_URL?: string;
     PAGES_E2E_ONLY?: string;
     PAGES_SEARCH_INDEX?: string;
+    PAGES_RENDER_LINKS?: string;
     PAGES_COMMENT_INBOX?: string;
     PAGES_AUDIT_LOG?: string;
   };
@@ -5233,36 +5253,64 @@ export class Page {
   }
 
   /** Authenticate a request's caller with its own credentials. The asset
-   * authorization route alone also takes an upload capability, which this
-   * Page verifies with its own key (asset-uploads.ts); the identity it
+   * authorization route alone also takes an upload capability, the download
+   * route a download capability, and the render routes a render capability
+   * and nothing else. This Page verifies each with its own key
+   * (asset-uploads.ts, asset-downloads.ts, render-links.ts); the identity it
    * stands for then meets the same checks as any other. */
   async identify(request: Request) {
     const capability = hostUploadCapability(request);
-    const download = new URL(request.url).pathname === DOWNLOAD_AUTHORIZE_PATH;
-    const identity = download
+    const path = new URL(request.url).pathname;
+    const download = path === DOWNLOAD_AUTHORIZE_PATH;
+    const grantActive = (grant: string) => oauthGrantActive(this.env, grant);
+    // A render route's caller is the minter its capability names, and
+    // nothing else the request carries.
+    const render = RENDER_HOST_PATHS.includes(path)
       ? await withDomainAccess(
-          downloadIdentity(
-            await verifyAssetDownload(
-              this.ctx.storage,
-              request.headers.get("x-pages-download") ?? "",
-              this.metadata?.pageId,
-              request.headers.get("x-pages-download-asset"),
-              (grant) => oauthGrantActive(this.env, grant),
-            ),
+          renderIdentity(
+            path === RENDER_SESSION_PATH
+              ? await verifyRenderLink(
+                  this.ctx.storage,
+                  request.headers.get(RENDER_LINK_HEADER),
+                  this.metadata?.pageId,
+                  grantActive,
+                )
+              : await verifyRenderSession(
+                  this.ctx.storage,
+                  renderSessionCandidates(request),
+                  this.metadata?.pageId,
+                  grantActive,
+                ),
           ),
           this.env,
         )
-      : capability === undefined
-        ? await authenticate(request, this.env)
-        : await withDomainAccess(
-            uploadIdentity(
-              await verifyAssetUpload(this.ctx.storage, capability, {
-                pageId: this.metadata?.pageId,
-                grantActive: (grantId) => oauthGrantActive(this.env, grantId),
-              }),
+      : undefined;
+    const identity =
+      render ??
+      (download
+        ? await withDomainAccess(
+            downloadIdentity(
+              await verifyAssetDownload(
+                this.ctx.storage,
+                request.headers.get("x-pages-download") ?? "",
+                this.metadata?.pageId,
+                request.headers.get("x-pages-download-asset"),
+                (grant) => oauthGrantActive(this.env, grant),
+              ),
             ),
             this.env,
-          );
+          )
+        : capability === undefined
+          ? await authenticate(request, this.env)
+          : await withDomainAccess(
+              uploadIdentity(
+                await verifyAssetUpload(this.ctx.storage, capability, {
+                  pageId: this.metadata?.pageId,
+                  grantActive: (grantId) => oauthGrantActive(this.env, grantId),
+                }),
+              ),
+              this.env,
+            ));
     if (identity.principal !== this.metadata?.owner) {
       const metadata = this.metadata;
       const observed = this.projectAccessState ?? PROJECT_ACCESS_EMPTY;
@@ -7639,6 +7687,11 @@ export class Page {
       holdUntilSettled(this.ctx, work.then(noop, noop));
       return work;
     };
+    // A render route carries a render capability and no other credential.
+    // It is screened here and always queues; it never takes the unqueued
+    // path below.
+    if (RENDER_HOST_PATHS.includes(new URL(request.url).pathname))
+      return settle(this.screenRender(request));
     if (
       [
         "/api/sync",
@@ -7695,6 +7748,87 @@ export class Page {
       return errorResponse(error, "page");
     }
     return this.enqueue(request);
+  }
+
+  /** Reject a render route before it may queue or boot documents: the
+   * feature is off on this deployment, or its capability (the link on the
+   * exchange, a session on the reads) doesn't open for this Page now. The
+   * admitted request repeats verification and checks the OAuth grant and the
+   * Page's access (render-links.ts). */
+  async screenRender(request: Request) {
+    try {
+      if (!renderLinksEnabled(this.env)) throw renderUnavailable();
+      await this.ready;
+      const at = { pageId: this.metadata?.pageId, now: Date.now() };
+      if (new URL(request.url).pathname === RENDER_SESSION_PATH) {
+        if (
+          !(await screenRenderLink(this.ctx.storage, request.headers.get(RENDER_LINK_HEADER), at))
+        )
+          throw renderLinkRefusal();
+      } else if (
+        !(await screenRenderSession(this.ctx.storage, renderSessionCandidates(request), at))
+      )
+        throw renderSessionRefusal();
+    } catch (error) {
+      return errorResponse(error, "page");
+    }
+    return this.enqueue(request);
+  }
+
+  /**
+   * A render route, after admission has checked the minter's read access
+   * (render-links.ts). Each reads an active Page only. The exchange consumes
+   * the link and answers the session token to the gateway, which sets it as
+   * a cookie. Connect answers what a render page needs to read the Page and
+   * its views and sources: no comments document, profiles, activity or
+   * presence, and no write access. It records no member name and caches no
+   * title. The asset route authorizes a read of the Page's asset bytes.
+   */
+  async render(request: Request, identity: PageIdentity) {
+    if (pageState(this.metadata) !== "active")
+      throw new HttpError(410, "Page is in Trash", "page_trashed");
+    const metadata = loadedPageValue(this.metadata, "metadata");
+    const policy = loadedPageValue(this.policy, "access policy");
+    const access = policy.account(identity, false);
+    const path = new URL(request.url).pathname;
+    if (path === RENDER_SESSION_PATH) {
+      const claims = await screenRenderLink(
+        this.ctx.storage,
+        request.headers.get(RENDER_LINK_HEADER),
+        { pageId: metadata.pageId, now: Date.now() },
+      );
+      if (!claims) throw renderLinkRefusal();
+      const { session, expires_at } = await exchangeRenderLink(this.ctx.storage, claims);
+      logUsage(
+        { action: "render.open", surface: "browser-sync", identity, pageId: metadata.pageId },
+        this.env,
+      );
+      return json({ page_id: metadata.pageId, session, expires_at });
+    }
+    const args = await pageArguments(request);
+    if (args.page_id !== metadata.pageId) throw new HttpError(400, "Invalid render reference");
+    if (path === RENDER_ASSET_PATH) {
+      if (!validAssetId(args.asset_id)) throw new HttpError(400, "Invalid render reference");
+      return json({ page_id: metadata.pageId });
+    }
+    return json({
+      page_id: metadata.pageId,
+      documentId: metadata.documentId,
+      documents: pageDocuments(
+        loadedPageValue(recordDocumentFormats(metadata), "document formats"),
+        metadata.documentId,
+        undefined,
+        this.sourcesView()
+          ? derivedDocumentId(loadedPageValue(this.sourcesUuid, "sources UUID"))
+          : undefined,
+        this.viewDocumentIds(),
+      ),
+      recordStorage: "automerge",
+      serverSenderId: this.serverSenderId,
+      identity: publicIdentity(identity),
+      canWrite: false,
+      access: { ...access, canWrite: false, canComment: false },
+    });
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -8108,6 +8242,7 @@ export class Page {
         loadedPageValue(this.policy, "access policy").account(identity, false);
         return json({ page_id: args.page_id });
       }
+      if (RENDER_HOST_PATHS.includes(url.pathname)) return await this.render(request, identity);
       if (url.pathname === ASSET_AUTHORIZE_PATH) {
         const args = await pageArguments(request);
         if (
@@ -9931,7 +10066,7 @@ export class Page {
         );
         // After the documents: a restart that still finds the list repeats
         // the deletes above.
-        await clearPrefixes(this.ctx.storage, [VIEW_KEY_PREFIX]);
+        await clearPrefixes(this.ctx.storage, [VIEW_KEY_PREFIX, RENDER_LINK_PREFIX]);
         if (loadedPageValue(this.metadata, "metadata").recordStorageMigratedFrom)
           await this.purgeConvertedRecords();
         return;
