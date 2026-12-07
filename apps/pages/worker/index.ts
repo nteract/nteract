@@ -115,6 +115,7 @@ import {
   RENDER_ASSET_PATH,
   RENDER_HOST_PATHS,
   RENDER_LINK_HEADER,
+  RENDER_LINK_HINT,
   RENDER_LINK_PREFIX,
   RENDER_SESSION_PATH,
   RENDER_SYNC_PATH,
@@ -9841,7 +9842,10 @@ export class Page {
             throw viewRefusal(error);
           }
         },
-        receiptFields: async () => ({ view_revision: viewRevision }),
+        receiptFields: async () => ({
+          view_revision: viewRevision,
+          ...(renderLinksEnabled(this.env) && { hint: RENDER_LINK_HINT }),
+        }),
         flush: () => this.flush(),
       });
     } finally {

@@ -128,6 +128,13 @@ export function renderLinksEnabled(
   return typeof raw === "string" && raw.trim() === "true";
 }
 
+/** The `hint` a `set_view` receipt carries while render links are on, as a
+ * budget-cut `read_page` carries one: one sentence, since every `set_view`
+ * pays for it. It names the link only, since `render: "image"` is refused
+ * with `render_unavailable` until a renderer exists. */
+export const RENDER_LINK_HINT =
+  'To see what this view draws, call read_page with render: "link" and this view_id.';
+
 export const renderUnavailable = (image = false) =>
   new HttpError(
     404,

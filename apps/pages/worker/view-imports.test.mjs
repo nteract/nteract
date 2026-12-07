@@ -11,6 +11,7 @@ import { standardImports } from "../shared/widget-imports.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
+import { RENDER_LINK_HINT } from "./render-links.ts";
 
 const ENTRY = "e".repeat(64),
   HELPER = "f".repeat(64),
@@ -22,8 +23,9 @@ const LIBRARIES = `one of the host's libraries (${standardImports.join(", ")})`;
 /** A Page with three sources: `main` (asset ENTRY) and `helper` (HELPER),
  * both JavaScript, and `sales` (DATA), a dataset. `code` maps an asset id to
  * the text its object holds; an id it lacks has no object. The host has no
- * catalog or frame configuration: its libraries come with its build. */
-async function importsHost(t) {
+ * catalog or frame configuration: its libraries come with its build.
+ * `settings` joins the host's env, such as `PAGES_RENDER_LINKS`. */
+async function importsHost(t, settings = {}) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   t.mock.method(console, "error", () => {});
@@ -37,6 +39,7 @@ async function importsHost(t) {
   const env = {
     ...auth.env,
     CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
+    ...settings,
     PAGES_ASSETS: {
       head: async (key) => ({
         size: 1018,
@@ -537,4 +540,62 @@ test("an anywidget view with an unresolved static import is written with a warni
     /A view can import one of the host's libraries \([^)]*\) or an https: URL\. Relative paths/,
   );
   assert.equal((await h.views()).length, 1);
+});
+
+test("with render links on, a set_view receipt of each view type carries the render hint, and other edits don't", async (t) => {
+  const views = [
+    moduleView(),
+    {
+      op: "set_view",
+      view_type: "anywidget",
+      view_id: "widget",
+      title: "Widget",
+      spec: { module: { source_id: "main" } },
+      view_revision: null,
+    },
+    {
+      op: "set_view",
+      view_type: "vega-lite",
+      view_id: "sales-chart",
+      title: "Sales",
+      spec: { data: { name: "sales" }, mark: "bar" },
+      data: { sales: { source_id: "sales" } },
+      view_revision: null,
+    },
+  ];
+  for (const [settings, hint] of [
+    [{ PAGES_RENDER_LINKS: "true" }, RENDER_LINK_HINT],
+    [{}, undefined],
+    [{ PAGES_RENDER_LINKS: "false" }, undefined],
+  ]) {
+    const h = await importsHost(t, settings);
+    h.code.set(ENTRY, `${render}\nexport default { render() {} };`);
+    for (const view of views) {
+      const args = {
+        revision: await h.revision(),
+        nonce: `hint-${view.view_id}`,
+        operations: [view],
+      };
+      const written = await h.tool("edit_page", args);
+      assert.equal(written.status, 200, JSON.stringify(written.body));
+      assert.equal(written.body.hint, hint, `${view.view_type} ${JSON.stringify(settings)}`);
+      assert.equal(written.body.view_revision, "1");
+      // The hint is part of the stored receipt, so a retry replays it.
+      assert.deepEqual((await h.tool("edit_page", args)).body, written.body);
+    }
+    const source = await h.edit([
+      {
+        op: "set_source",
+        source_id: "notes",
+        name: "notes",
+        asset_id: DATA,
+        source_revision: null,
+      },
+    ]);
+    assert.equal(source.status, 200, JSON.stringify(source.body));
+    const body = await h.edit([{ op: "insert_node", type: "view", attrs: { view_id: "chart" } }]);
+    assert.equal(body.status, 200, JSON.stringify(body.body));
+    for (const receipt of [source, body]) assert.equal(Object.hasOwn(receipt.body, "hint"), false);
+  }
+  assert.equal(RENDER_LINK_HINT.split(". ").length, 1, "one sentence");
 });
