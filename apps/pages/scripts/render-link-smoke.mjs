@@ -31,6 +31,9 @@ import {
   tool,
 } from "./smoke-harness.ts";
 
+/** How long a tall screenshot waits for a frame to paint. */
+const PAINT_WAIT_MS = 10_000;
+
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-render-link",
   requireKeys: true,
@@ -468,16 +471,28 @@ function chrome() {
 /**
  * Screenshot `page` with the viewport at the report's document height, so
  * every frame on the page paints, and save it as `name`. Returns the PNG.
+ * With `paints`, a frame measured after the resize (`paints.box(page)`)
+ * must show more than one colour: an out-of-process frame paints on its own
+ * schedule, so the screenshot is taken again until it does, for at most
+ * PAINT_WAIT_MS. Returns `{ png, box, colours, shots }` then.
  */
-async function tallShot(page, name) {
+async function tallShot(page, name, paints) {
   const { document: size } = await readReport(page);
   await page.setViewportSize({ width: 1200, height: Math.max(size.height, 200) });
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-  const png = await page.screenshot({ path: path.join(output, name) });
-  await page.setViewportSize({ width: 1200, height: 900 });
-  return png;
+  try {
+    if (!paints) return await page.screenshot({ path: path.join(output, name) });
+    const box = await paints.box(page);
+    const started = Date.now();
+    for (let shots = 1; ; shots++) {
+      const png = await page.screenshot({ path: path.join(output, name) });
+      const seen = await colours(paints.decoder, png, box);
+      if (seen > 1 || Date.now() - started > PAINT_WAIT_MS)
+        return { png, box, colours: seen, shots };
+      await page.waitForTimeout(250);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1200, height: 900 });
+  }
 }
 /** How many distinct colours `png` holds inside `box` (CSS pixels at scale
  * 1), decoded in a page of its own so the render page requests nothing. */
@@ -590,19 +605,16 @@ async function renderPageSteps(owner) {
   assert.equal(rendered.view_id, null);
   assert.equal(rendered.theme, "light");
   assert.equal(rendered.error, null);
-  assert.deepEqual(
-    widgetKeys(rendered),
-    [
-      `dataframe:${csv}:drawn`,
-      "dataframe:sales:drawn",
-      "diagram:0:drawn",
-      `image:${image}:drawn`,
-      "view:chart:drawn",
-      "view:sales-chart:drawn",
-      "view:widget:drawn",
-    ].sort(),
-    JSON.stringify(rendered.widgets),
-  );
+  const everyWidgetDrawn = [
+    `dataframe:${csv}:drawn`,
+    "dataframe:sales:drawn",
+    "diagram:0:drawn",
+    `image:${image}:drawn`,
+    "view:chart:drawn",
+    "view:sales-chart:drawn",
+    "view:widget:drawn",
+  ].sort();
+  assert.deepEqual(widgetKeys(rendered), everyWidgetDrawn, JSON.stringify(rendered.widgets));
   for (const widget of rendered.widgets) assert.ok(widget.height > 0, JSON.stringify(widget));
   assert.ok(
     rendered.document.width > 1000 && rendered.document.width <= 1200,
@@ -668,18 +680,20 @@ async function renderPageSteps(owner) {
   // height.
   const box = await widgetBox(page);
   const fullPage = await page.screenshot({ fullPage: true });
-  const tall = await tallShot(page, "render-light.png");
+  const tall = await tallShot(page, "render-light.png", { box: widgetBox, decoder });
   report.moduleViewColours = {
     box,
     fullPage: await colours(decoder, fullPage, box),
-    tallViewport: await colours(decoder, tall, box),
+    tallBox: tall.box,
+    tallViewport: tall.colours,
+    tallShots: tall.shots,
   };
   assert.ok(
     report.moduleViewColours.tallViewport > 1,
     `the module view painted in the tall screenshot: ${JSON.stringify(report.moduleViewColours)}`,
   );
   complete(
-    `The module view painted at the report's document height (${report.moduleViewColours.tallViewport} colours; a full-page capture had ${report.moduleViewColours.fullPage})`,
+    `The module view painted at the report's document height (${report.moduleViewColours.tallViewport} colours after ${report.moduleViewColours.tallShots} screenshot(s); a full-page capture had ${report.moduleViewColours.fullPage})`,
   );
 
   // The same Page open in the owner's app, at the same width: the text
@@ -719,10 +733,7 @@ async function renderPageSteps(owner) {
   await settled(page);
   const dark = await readReport(page);
   assert.equal(dark.theme, "dark");
-  assert.ok(
-    dark.widgets.every((widget) => widget.state === "drawn"),
-    JSON.stringify(dark),
-  );
+  assert.deepEqual(widgetKeys(dark), everyWidgetDrawn, JSON.stringify(dark.widgets));
   assert.deepEqual(
     await page.evaluate(() => ({
       dark: document.documentElement.classList.contains("dark"),
