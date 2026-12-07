@@ -4210,7 +4210,9 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   fragment when the call names a view. The token is only in the fragment.
   The call takes `page_id` and an optional `view_id`; any other selector is
   `invalid_read_selector`, and `project_id` is `invalid_arguments`.
-  `render: "image"` answers 404 `render_unavailable`.
+  `render: "image"` answers 404 `render_unavailable`. With the flag off,
+  the gateway answers every `read_page` call with `render` 404
+  `render_unavailable` before any other check, and asks no Page host.
 - **Who mints.** An API key, an OAuth token or a Kilo agent token that can
   read the Page. A browser session gets 403 `access_denied`. The Page host
   signs the claims (purpose `pages-render-link-v1`, prefix `pr1`): Page,
@@ -4227,13 +4229,22 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   (purpose `pages-render-session-v1`, prefix `prs1`) with the link's claims,
   so it ends when the link would have. A spent link answers 409
   `render_link_used`. A principal holds at most 64 unexpired spent links on
-  a Page, and a Page at most 512; the next answers 429 `render_link_limit`.
-- **Reads.** `GET /render/<page_id>/connect` answers the documents a
-  read-only viewer opens: the content, sources and view documents, never the
-  comments document. `GET` and `HEAD /render/<page_id>/assets/<asset_id>`
+  a Page. Principals other than the owner share 448 more; the owner's 64
+  are reserved, so readers can't lock the owner's agent out. An exchange
+  past either limit answers 429 `render_link_limit`. A body token that
+  can't be a link token (padded, too long, or with a character outside
+  base64url and `.`) answers 401 `render_link_invalid` before any Page host
+  is asked.
+- **Reads.** `GET /render/<page_id>/connect` answers exactly `page_id`,
+  `documentId`, `documents`, `recordStorage`, `serverSenderId`,
+  `canWrite: false` and `access: { canRead: true, canWrite: false,
+  canComment: false }`. `documents` names the content, sources and view
+  documents, never the comments document. Nothing names the minter: no
+  identity, role or grant. `GET` and `HEAD /render/<page_id>/assets/<asset_id>`
   answer a private image as the asset route does, ranges included. Each
   request is admitted by the cookie alone. A bearer token or a viewer cookie
-  on the same request is ignored.
+  on the same request is ignored. Only cookie values shaped like a session
+  token (`prs1.`) reach a Page host.
 - **Each use is a fresh check.** The host rebuilds the minter's identity from
   the claims with `canWrite: false` and credential kind `render-capability`,
   then runs its usual access check. Removing the minter from the Page,
@@ -4248,7 +4259,10 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   same-origin`. Exchange and connect answers are `no-store`.
 - **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
   answers 401 `render_link_invalid`.
-- **Usage.** Minting logs `render.link` and an exchange logs `render.open`.
+- **Usage.** The gateway logs `render.link` for each link it answers, on
+  the call's surface (`mcp` or `http-tools`). The Page host logs
+  `render.open` for each exchange, on `browser-sync`. A render route writes
+  nothing else: it repairs no index and claims no invitation.
 
 The render page and its sync route are not part of this build. Bad or
 expired links answer 401 `render_link_invalid`, a missing or ended session

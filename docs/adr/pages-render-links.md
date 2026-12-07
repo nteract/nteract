@@ -122,6 +122,8 @@ in the Page host's storage. The host deletes expired ids on each exchange and
 keeps at most 64 live ids per minting principal and 512 for the Page; an
 exchange past either is refused until an id expires. A Page holds at most ten
 views, so an agent that opens each view several times stays inside the bound.
+Principals other than the Page's owner share 448 of the 512, and the owner's
+64 are reserved, so a crowd of readers cannot lock the owner's agent out.
 The list needs no timer, and neither one agent nor a crowd can grow it.
 
 ## Decision 3: Render Routes Stand Apart From the Viewer's

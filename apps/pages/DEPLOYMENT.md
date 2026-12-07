@@ -166,6 +166,10 @@ Render links are off by default
 | `true`, after trimming | On |
 | Unset, or anything else | Off |
 
+- **What turning it on allows.** A member's agent can open a Page it can
+  read in a browser that has not signed in, for up to ten minutes per link.
+  That includes a Page limited to an organization or a company domain. An
+  operator who needs every reader signed in leaves the flag off.
 - **On.** `read_page` lists `render` and mints links. The gateway serves
   `/render/<page_id>/session`, `/connect` and `/assets/<asset_id>`. Each
   exchange writes one `host/render-link/<jti>` record in the Page host, and
