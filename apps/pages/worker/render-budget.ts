@@ -8,9 +8,9 @@
 // - NORMATIVE. Nothing else holds these numbers: no Durable Object, Page host
 //   record, usage table or Cloudflare report is read back into them, so
 //   nothing can regenerate a row. No reconcile pass, migration or repair may
-//   clear or rewrite them. The one deletion is the prune in `reserveRenders`,
-//   which drops reservations older than a day and daily counts older than a
-//   week; month rows are kept.
+//   clear or rewrite them. The one deletion is the prune in a reserving
+//   `reserveRenders` call, which drops reservations older than a day and daily
+//   counts older than a week; month rows are kept.
 // - The family has its own schema-version table, `pages_render_schema`, and its
 //   own migration list (`RENDER_BUDGET_MIGRATIONS`), apart from the catalog's
 //   projection chain. It reads no catalog table. It shares D1's `DB` binding,
@@ -20,8 +20,8 @@
 // A server render is a paid browser call. Before the call the host reserves
 // the call's full time limit against the month's budget, adds to a daily count
 // per account and kind, and records the render for its Page, target and theme.
-// After the call it settles the reservation down to the milliseconds the
-// browser used.
+// After the call it settles the reservation to the milliseconds the browser
+// used, which may be more or less than the hold.
 //
 // A reservation's lifecycle:
 //
@@ -32,7 +32,8 @@
 // Events: `reserve` creates rows in `held`, all of one request or none.
 // `settle` moves one row from `held` to `settled` once; its guard is
 // `settled_by IS NULL` in the claim statement, so a second settle changes
-// nothing. `prune` deletes a row of either state a day after `reserved_at`.
+// nothing. `prune` deletes a row of either state a day after `reserved_at`,
+// and runs only in a call that reserves.
 // A call that times out or fails is never settled and keeps its full hold.
 // Every guard lives in SQL inside one batch (one D1 transaction), so
 // concurrent requests from any number of hosts cannot pass a limit together.
@@ -82,6 +83,9 @@ export const RENDER_COUNT_KEEP_DAYS = 7;
 const DEFAULT_BUDGET_MINUTES = 600;
 const DEFAULT_AGENT_DAILY = 50;
 const DEFAULT_CARD_DAILY = 40;
+/** The last epoch millisecond whose ISO string has a four-digit year, so the
+ * `YYYY-MM` and `YYYY-MM-DD` keys keep their shape. */
+const MAX_NOW = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 /** The longest account, Page id, target or render id. An account is a principal,
  * which access.ts bounds at 512 characters. */
 const MAX_KEY_LENGTH = 512;
@@ -156,21 +160,30 @@ const ledgerReady = isolateSetup((db: PagesD1Database) => migrateRenderBudget(db
  * The D1 binding with the ledger's schema current, or null when the
  * deployment has no D1 binding the Worker may use (`PAGES_CATALOG_INDEX` off
  * or no `DB`). Without the ledger a server render cannot be budgeted, so a
- * null here means the caller starts no render. Throws when D1 doesn't answer.
+ * null here means the caller starts no render. Throws when D1 doesn't answer
+ * within the catalog read timeout.
+ *
+ * A caller that gives up here leaves the migration attempt running under
+ * `isolateSetup`, which holds it until its own deadline
+ * (`isolateSetupTimeouts.attempt`). Until then a later caller waits for it on
+ * its own timer and gives up at this same timeout; once the attempt succeeds
+ * every caller passes at once, and once it fails or reaches its deadline the
+ * next caller starts a fresh one.
  */
 export async function renderBudgetDatabase(
   env: PagesEnv & { DB?: PagesD1Database },
 ): Promise<RenderD1Database | null> {
   if (!catalogIndexEpoch(env as Parameters<typeof catalogIndexEpoch>[0])) return null;
   const db = env.DB as RenderD1Database;
-  await ledgerReady(db);
+  await withTimeout(ledgerReady(db), catalogIndexTimeouts.read, TIMED_OUT);
   return db;
 }
 
 function limitOf(raw: unknown, fallback: number): number {
-  if (raw === undefined || raw === null || raw === "") return fallback;
+  if (raw === undefined || raw === null) return fallback;
   const text = String(raw).trim();
-  return /^\d{1,6}$/.test(text) ? Number(text) : fallback;
+  if (text === "") return fallback;
+  return /^\d{1,6}$/.test(text) ? Number(text) : 0;
 }
 
 /**
@@ -178,8 +191,13 @@ function limitOf(raw: unknown, fallback: number): number {
  * browser time (default 600, the ten hours the plan includes);
  * `PAGES_RENDER_DAILY_LIMIT` is each account's daily agent renders (default
  * 50); `PAGES_RENDER_CARD_DAILY_LIMIT` is each Page owner's daily card
- * pictures (default 40). Unset, empty or malformed takes the default. Zero is
- * a limit: it refuses every reservation of that kind.
+ * pictures (default 40). Unset, null, empty or blank takes the default; one
+ * to six digits, padded or not, is the value. Zero is a limit: it refuses
+ * every reservation of that kind.
+ *
+ * Any other value is 0. That fails closed where `defaultPageQuota` falls back
+ * to its default, on purpose: these limits bound money, and a typo in one
+ * must stop renders rather than spend the full default.
  */
 export function renderBudgetLimits(env: PagesEnv | null | undefined): RenderBudgetLimits {
   return {
@@ -189,8 +207,14 @@ export function renderBudgetLimits(env: PagesEnv | null | undefined): RenderBudg
   };
 }
 
-const changesOf = (result: PagesD1Result | undefined): number =>
-  typeof result?.meta?.changes === "number" ? result.meta.changes : 0;
+/** Rows a statement of a batch changed. Both writers decide on this, so a
+ * result without the count is an error, not zero. */
+function changesOf(result: PagesD1Result | undefined): number {
+  const changes = result?.meta?.changes;
+  if (typeof changes !== "number")
+    throw new Error("A render ledger statement answered without its changed-row count");
+  return changes;
+}
 
 const isoDay = (now: number): string => new Date(now).toISOString().slice(0, 10);
 const isoMonth = (now: number): string => new Date(now).toISOString().slice(0, 7);
@@ -227,8 +251,16 @@ function validRequest(request: RenderReservationRequest): void {
     if (!THEMES.has(theme as string)) throw new TypeError("theme must be light or dark");
   if (!Number.isInteger(holdMs) || holdMs < 1 || holdMs > MAX_RENDER_MS)
     throw new TypeError(`holdMs must be an integer from 1 to ${MAX_RENDER_MS}`);
-  if (!Number.isSafeInteger(now) || now < 0)
-    throw new TypeError("now must be a time in epoch milliseconds");
+  if (!Number.isSafeInteger(now) || now < 0 || now > MAX_NOW)
+    throw new TypeError("now must be a time in epoch milliseconds before the year 10000");
+}
+
+function validLimits(limits: RenderBudgetLimits): void {
+  for (const name of ["budgetMs", "agentDaily", "cardDaily"] as const) {
+    const value = limits?.[name];
+    if (!Number.isSafeInteger(value) || value < 0)
+      throw new TypeError(`limits.${name} must be a non-negative integer`);
+  }
 }
 
 /** A SQL fragment and the values its `?` placeholders bind, in order. */
@@ -236,12 +268,14 @@ type Fragment = { sql: string; params: unknown[] };
 
 /**
  * Reserve one request's renders, all or none. Returns `{ reserved: true }`, or
- * a refusal with the code of the first limit that refused and `retryAt`, the
- * epoch milliseconds when that limit next has room. When several refuse, the
- * longest wait is named: the month's budget (`render_budget_spent`, room at
- * the next UTC month), then the kind's daily count (`render_daily_limit`, the
- * next UTC day), then the one-minute gap (`render_too_soon`, a minute after
- * the latest render of this Page and target in an asked theme).
+ * a refusal with the code of the limit that refused and `retryAt`, the epoch
+ * milliseconds when that limit next has room. When several refuse, the order
+ * is fixed: the month's budget (`render_budget_spent`, room at the next UTC
+ * month), then the kind's daily count (`render_daily_limit`, the next UTC
+ * day), then the one-minute gap (`render_too_soon`, a minute after the latest
+ * render of this Page and target in an asked theme). A caller that waits for
+ * the named limit then meets the others only if they still refuse, and the
+ * gap, the shortest wait in all but the last minute of a day, comes last.
  *
  * The month is charged `holdMs` per render. A card spends only down to a
  * fifth of the budget, so the last fifth is held for agents' own requests.
@@ -249,16 +283,20 @@ type Fragment = { sql: string; params: unknown[] };
  * One batch, one transaction, decides and applies the request. Its first
  * statement reads each guard; the insert runs the same guard fragments in its
  * WHERE, so a refusal is named by the rule that refused. The budget and count
- * writes add only the rows that carry this attempt's `reserved_by`, so they
- * apply exactly when this batch inserted.
+ * writes and the prune touch only rows reached through this attempt's
+ * `reserved_by`, so they apply exactly when this batch inserted: a refusal or
+ * a replay changes nothing.
  *
- * A request whose ids all exist is a replay of a reservation whose answer was
- * lost: it answers `{ reserved: true }` and charges nothing again. Some ids
- * present and others not is a broken invariant, and throws. Bad input is a
- * caller's bug and throws a TypeError.
+ * A replay is a request whose renders all exist as one earlier reservation:
+ * the same ids and themes, kind, account, Page, target and hold, inserted by
+ * one attempt that inserted nothing else. It answers `{ reserved: true }` and
+ * charges nothing again, so a caller that lost D1's answer can ask again with
+ * the same ids. Any other request naming an existing id throws: the id belongs
+ * to another render, or the ids are recorded in part. Bad input or limits are
+ * a caller's bug and throw a TypeError.
  *
- * The same batch prunes reservations older than a day and counts older than a
- * week.
+ * A reserving call also prunes reservations older than a day and counts older
+ * than a week.
  */
 export async function reserveRenders(
   db: RenderD1Database,
@@ -266,11 +304,13 @@ export async function reserveRenders(
   limits: RenderBudgetLimits,
 ): Promise<RenderReservation> {
   validRequest(request);
+  validLimits(limits);
   const { kind, account, pageId, target, renders, holdMs, now } = request;
   const month = isoMonth(now);
   const day = isoDay(now);
   const ids = JSON.stringify(renders.map((render) => render.id));
   const themes = JSON.stringify(renders.map((render) => render.theme));
+  const pairs = JSON.stringify(renders.map((render) => [render.id, render.theme]));
   const claim = crypto.randomUUID();
   const ceiling =
     kind === "agent" ? limits.budgetMs : limits.budgetMs - Math.floor(limits.budgetMs / 5);
@@ -296,6 +336,14 @@ export async function reserveRenders(
                        WHERE id IN (SELECT value FROM json_each(?)))`,
     params: [ids],
   };
+  // The rows an earlier attempt of this same request would have inserted.
+  const sameRequest: Fragment = {
+    sql: `FROM pages_render_reservations
+           WHERE (id, theme) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+                                   FROM json_each(?))
+             AND kind = ? AND account = ? AND page_id = ? AND target = ? AND held_ms = ?`,
+    params: [pairs, kind, account, pageId, target, holdMs],
+  };
   const guards = [budgetFits, countFits, gapClear, idsNew];
   const values = renders.map(() => "(?, ?)").join(", ");
   const claimed = `FROM pages_render_reservations
@@ -312,7 +360,11 @@ export async function reserveRenders(
                     WHERE page_id = ? AND target = ?
                       AND theme IN (SELECT value FROM json_each(?))) AS latest,
                   (SELECT count(*) FROM pages_render_reservations
-                    WHERE id IN (SELECT value FROM json_each(?))) AS existing`,
+                    WHERE id IN (SELECT value FROM json_each(?))) AS existing,
+                  (SELECT count(*) ${sameRequest.sql}) AS matched,
+                  (SELECT count(DISTINCT reserved_by) ${sameRequest.sql}) AS attempts,
+                  (SELECT count(*) FROM pages_render_reservations
+                    WHERE reserved_by = (SELECT min(reserved_by) ${sameRequest.sql})) AS attempt_rows`,
         )
         .bind(
           ...budgetFits.params,
@@ -322,6 +374,9 @@ export async function reserveRenders(
           target,
           themes,
           ids,
+          ...sameRequest.params,
+          ...sameRequest.params,
+          ...sameRequest.params,
         ),
       db
         .prepare(
@@ -344,6 +399,8 @@ export async function reserveRenders(
           ...renders.flatMap((render) => [render.id, render.theme]),
           ...guards.flatMap((guard) => guard.params),
         ),
+      // GROUP BY makes no group, and so no row, when this attempt inserted
+      // nothing; a bare aggregate would insert a NULL sum.
       db
         .prepare(
           `INSERT INTO pages_render_budget (month, charged_ms)
@@ -361,11 +418,14 @@ export async function reserveRenders(
         )
         .bind(day, kind, account, ids, claim),
       db
-        .prepare(`DELETE FROM pages_render_reservations WHERE reserved_at < ?`)
-        .bind(now - RENDER_RESERVATION_KEEP_MS),
+        .prepare(
+          `DELETE FROM pages_render_reservations
+            WHERE reserved_at < ? AND EXISTS (SELECT 1 ${claimed})`,
+        )
+        .bind(now - RENDER_RESERVATION_KEEP_MS, ids, claim),
       db
-        .prepare(`DELETE FROM pages_render_counts WHERE day < ?`)
-        .bind(isoDay(now - RENDER_COUNT_KEEP_DAYS * DAY)),
+        .prepare(`DELETE FROM pages_render_counts WHERE day < ? AND EXISTS (SELECT 1 ${claimed})`)
+        .bind(isoDay(now - RENDER_COUNT_KEEP_DAYS * DAY), ids, claim),
     ]),
     catalogIndexTimeouts.write,
     TIMED_OUT,
@@ -376,10 +436,18 @@ export async function reserveRenders(
     gap_clear: number;
     latest: number | null;
     existing: number;
+    matched: number;
+    attempts: number;
+    attempt_rows: number;
   };
-  if (read.existing === renders.length) return { reserved: true };
-  if (read.existing > 0)
-    throw new Error("A render reservation's ids are partly recorded: the ledger is inconsistent");
+  const n = renders.length;
+  if (read.existing > 0) {
+    if (read.matched === n && read.attempts === 1 && read.attempt_rows === n)
+      return { reserved: true };
+    throw new Error(
+      "A render reservation names ids recorded for another render or in part: the ledger is inconsistent",
+    );
+  }
   if (!read.budget_fits)
     return { reserved: false, code: "render_budget_spent", retryAt: nextMonthStart(now) };
   if (!read.count_fits)
@@ -390,7 +458,7 @@ export async function reserveRenders(
       code: "render_too_soon",
       retryAt: Number(read.latest) + RENDER_GAP_MS,
     };
-  if (changesOf(inserted) !== renders.length)
+  if (changesOf(inserted) !== n)
     throw new Error("A render reservation changed rows its own read did not predict");
   return { reserved: true };
 }
@@ -404,7 +472,8 @@ export async function reserveRenders(
  * a retry of a settle whose answer was lost.
  *
  * One batch: the claim (`settled_by IS NULL`) and the month's change, which
- * applies only to a row carrying this attempt's `settled_by`.
+ * applies only to a row carrying this attempt's `settled_by`. A claimed row
+ * whose month has no budget row is a broken invariant, and throws.
  */
 export async function settleRender(
   db: RenderD1Database,
@@ -414,7 +483,7 @@ export async function settleRender(
   if (!Number.isFinite(spentMs)) throw new TypeError("spentMs must be a finite number");
   const spent = Math.min(MAX_RENDER_MS, Math.max(0, Math.round(spentMs)));
   const claim = crypto.randomUUID();
-  const [claimed] = await withTimeout(
+  const [claimed, charged] = await withTimeout(
     db.batch([
       db
         .prepare(
@@ -438,5 +507,8 @@ export async function settleRender(
     catalogIndexTimeouts.write,
     TIMED_OUT,
   );
-  return { settled: changesOf(claimed) === 1 };
+  const settled = changesOf(claimed) === 1;
+  if (changesOf(charged) !== (settled ? 1 : 0))
+    throw new Error("A render settle changed rows its own claim did not predict");
+  return { settled };
 }

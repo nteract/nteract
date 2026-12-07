@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { isolateSetupTimeouts } from "./isolate-setup.ts";
 import {
   MAX_RENDER_MS,
   migrateRenderBudget,
@@ -204,7 +206,7 @@ test("zero limits refuse every reservation", async (t) => {
   assert.deepEqual(everything(db), { budget: [], counts: [], reservations: [] });
 });
 
-test("the longest wait is named when two or three limits refuse at once", async (t) => {
+test("a fixed order names the refusal when two or three limits refuse at once", async (t) => {
   const { db } = await ledger(t);
   const tight = { budgetMs: HOLD, agentDaily: 1, cardDaily: 1 };
   assert.deepEqual(await reserveRenders(db, request(), tight), RESERVED);
@@ -319,36 +321,82 @@ test("the one-minute gap holds per Page, target and theme, across a restarted ho
   );
 });
 
-test("months and days roll over in UTC at the last millisecond of a month and a year", async (t) => {
-  for (const [last, month, day, nextMonth, nextDay] of [
-    [Date.UTC(2026, 10, 30, 23, 59, 59, 999), "2026-11", "2026-11-30", "2026-12", "2026-12-01"],
-    [Date.UTC(2026, 11, 31, 23, 59, 59, 999), "2026-12", "2026-12-31", "2027-01", "2027-01-01"],
+test("months and days roll over in UTC at the last millisecond of a month, a year and a leap February", async (t) => {
+  for (const [last, keys, next, nextMonthStart] of [
+    // [last ms, its month and day, the next ms's month and day, the next month's start]
+    [
+      Date.UTC(2026, 10, 30, 23, 59, 59, 999),
+      ["2026-11", "2026-11-30"],
+      ["2026-12", "2026-12-01"],
+      Date.UTC(2026, 11, 1),
+    ],
+    [
+      Date.UTC(2026, 11, 31, 23, 59, 59, 999),
+      ["2026-12", "2026-12-31"],
+      ["2027-01", "2027-01-01"],
+      Date.UTC(2027, 0, 1),
+    ],
+    [
+      Date.UTC(2027, 0, 31, 23, 59, 59, 999),
+      ["2027-01", "2027-01-31"],
+      ["2027-02", "2027-02-01"],
+      Date.UTC(2027, 1, 1),
+    ],
+    [
+      Date.UTC(2028, 1, 28, 23, 59, 59, 999),
+      ["2028-02", "2028-02-28"],
+      ["2028-02", "2028-02-29"],
+      Date.UTC(2028, 2, 1),
+    ],
+    [
+      Date.UTC(2028, 1, 29, 23, 59, 59, 999),
+      ["2028-02", "2028-02-29"],
+      ["2028-03", "2028-03-01"],
+      Date.UTC(2028, 2, 1),
+    ],
   ]) {
     const { db } = await ledger(t);
-    const limits = { budgetMs: HOLD, agentDaily: 1, cardDaily: 1 };
+    const label = new Date(last).toISOString();
+    const spent = { budgetMs: HOLD, agentDaily: 1, cardDaily: 1 };
+    const roomy = { ...spent, budgetMs: 10 * HOLD };
     assert.deepEqual(
-      await reserveRenders(db, request({ now: last, pageId: month }), limits),
+      await reserveRenders(db, request({ now: last, pageId: "a" }), spent),
       RESERVED,
     );
-    const spent = await reserveRenders(db, request({ now: last, pageId: `${month}b` }), limits);
-    assert.deepEqual(spent, refused("render_budget_spent", last + 1));
     assert.deepEqual(
-      await reserveRenders(db, request({ now: last, pageId: `${month}b` }), {
-        ...limits,
-        budgetMs: 2 * HOLD,
-      }),
+      await reserveRenders(db, request({ now: last, pageId: "b" }), spent),
+      refused("render_budget_spent", nextMonthStart),
+      label,
+    );
+    assert.deepEqual(
+      await reserveRenders(db, request({ now: last, pageId: "b" }), roomy),
       refused("render_daily_limit", last + 1),
+      label,
     );
     assert.deepEqual(
-      await reserveRenders(db, request({ now: last + 1, pageId: `${month}b` }), limits),
+      await reserveRenders(db, request({ now: last + 1, pageId: "b" }), roomy),
       RESERVED,
     );
-    assert.equal(charged(db, month), HOLD);
-    assert.equal(charged(db, nextMonth), HOLD);
-    assert.equal(counted(db, day), 1);
-    assert.equal(counted(db, nextDay), 1);
+    assert.deepEqual(
+      reservations(db).map((row) => [row.month, row.day]),
+      [keys, next],
+      label,
+    );
+    assert.equal(counted(db, keys[1]), 1, label);
+    assert.equal(counted(db, next[1]), 1, label);
+    assert.equal(
+      db.rows("SELECT sum(charged_ms) AS total FROM pages_render_budget")[0].total,
+      2 * HOLD,
+      label,
+    );
   }
 });
+
+// The concurrency tests hold every batch until all are bound, then release
+// them across two connections. node:sqlite runs each batch to completion, so
+// these show that the guards hold whatever order the batches land in; they
+// cannot show D1 interleaving statements. D1 runs a batch as one transaction,
+// and that is the guarantee the ledger rests on.
 
 /** Wrap `db.batch` so each call waits for `gate` after its statements are bound. */
 function heldBatches(db, gate) {
@@ -393,6 +441,8 @@ test("concurrent reservations of one Page and theme serve one", async (t) => {
   release();
   const answers = await Promise.all(attempts);
   assert.equal(answers.filter((answer) => answer.reserved).length, 1);
+  for (const answer of answers.filter((answer) => !answer.reserved))
+    assert.deepEqual(answer, refused("render_too_soon", NOW + 60_000));
   assert.equal(charged(db), HOLD);
   assert.equal(counted(db), 1);
 });
@@ -444,7 +494,80 @@ test("ids recorded in part throw", async (t) => {
       }),
       LIMITS,
     ),
-    /partly recorded/,
+    /another render or in part/,
+  );
+  assert.equal(reservations(db).length, 1);
+});
+
+test("an id reused for another render throws, even where limits would refuse", async (t) => {
+  const { db } = await ledger(t);
+  const original = request({ renders: [{ id: "used", theme: "light" }] });
+  assert.deepEqual(await reserveRenders(db, original, LIMITS), RESERVED);
+  const spentEverywhere = { budgetMs: 0, agentDaily: 0, cardDaily: 0 };
+  const before = everything(db);
+  for (const fields of [
+    { pageId: "page-2" },
+    { target: "view:v1" },
+    { kind: "card" },
+    { account: "acct-2" },
+    { renders: [{ id: "used", theme: "dark" }] },
+    { holdMs: HOLD + 1 },
+  ]) {
+    await assert.rejects(
+      reserveRenders(db, { ...original, ...fields }, spentEverywhere),
+      /another render or in part/,
+      JSON.stringify(fields),
+    );
+    assert.deepEqual(everything(db), before, JSON.stringify(fields));
+  }
+  // The original itself is still a replay.
+  assert.deepEqual(await reserveRenders(db, original, spentEverywhere), RESERVED);
+});
+
+test("ids from two separate reservations asked together throw", async (t) => {
+  const { db } = await ledger(t);
+  const card = (renders, now) => request({ kind: "card", target: "card", renders, now });
+  assert.deepEqual(
+    await reserveRenders(db, card([{ id: "l", theme: "light" }], NOW), LIMITS),
+    RESERVED,
+  );
+  assert.deepEqual(
+    await reserveRenders(db, card([{ id: "d", theme: "dark" }], NOW + 1), LIMITS),
+    RESERVED,
+  );
+  const before = everything(db);
+  await assert.rejects(
+    reserveRenders(
+      db,
+      card(
+        [
+          { id: "l", theme: "light" },
+          { id: "d", theme: "dark" },
+        ],
+        NOW + 2,
+      ),
+      { budgetMs: 0, agentDaily: 0, cardDaily: 0 },
+    ),
+    /another render or in part/,
+  );
+  assert.deepEqual(everything(db), before);
+  // One render of a two-render reservation is not a replay of it either.
+  assert.deepEqual(await reserveRenders(db, card(both("pair"), NOW + 120_000), LIMITS), RESERVED);
+  await assert.rejects(
+    reserveRenders(db, card([both("pair")[0]], NOW + 120_000), LIMITS),
+    /another render or in part/,
+  );
+  assert.equal(reservations(db).length, 4);
+  assert.deepEqual(everything(db).budget, [{ month: "2026-12", charged_ms: 4 * HOLD }]);
+});
+
+test("a clock behind a stored reservation is refused until a minute after the stored time", async (t) => {
+  const { db, open } = await ledger(t);
+  assert.deepEqual(await reserveRenders(db, request({ now: NOW }), LIMITS), RESERVED);
+  const behind = open();
+  assert.deepEqual(
+    await reserveRenders(behind, request({ now: NOW - 30_000 }), LIMITS),
+    refused("render_too_soon", NOW + 60_000),
   );
 });
 
@@ -579,7 +702,34 @@ test("a reservation prunes rows past a day and counts past a week, and keeps mon
   assert.deepEqual(everything(db), before);
 });
 
-test("the limits parse like the page quota: defaults, values, zero and malformed", () => {
+test("only a reserving call prunes: a refusal and a replay leave old rows in place", async (t) => {
+  const { db } = await ledger(t);
+  const DAY = 86_400_000;
+  const old = request({ now: NOW - 10 * DAY, renders: [{ id: "old", theme: "light" }] });
+  assert.deepEqual(await reserveRenders(db, old, LIMITS), RESERVED);
+  const before = everything(db);
+  // A refusal ten days later prunes nothing.
+  assert.deepEqual(
+    await reserveRenders(db, request({ pageId: "p" }), { ...LIMITS, agentDaily: 0 }),
+    refused("render_daily_limit", Date.UTC(2026, 11, 7)),
+  );
+  assert.deepEqual(everything(db), before);
+  // A replay ten days later answers for the row and does not delete it.
+  assert.deepEqual(await reserveRenders(db, { ...old, now: NOW }, LIMITS), RESERVED);
+  assert.deepEqual(everything(db), before);
+  // A reserving call prunes both the reservation and the count.
+  assert.deepEqual(await reserveRenders(db, request({ pageId: "p" }), LIMITS), RESERVED);
+  assert.deepEqual(
+    reservations(db).map((row) => [row.page_id, row.reserved_at]),
+    [["p", NOW]],
+  );
+  assert.deepEqual(
+    db.rows("SELECT day FROM pages_render_counts").map((row) => row.day),
+    ["2026-12-06"],
+  );
+});
+
+test("the limits parse: defaults, values and zero, and a malformed limit fails closed at zero", () => {
   const defaults = { budgetMs: 600 * 60_000, agentDaily: 50, cardDaily: 40 };
   assert.deepEqual(renderBudgetLimits(undefined), defaults);
   assert.deepEqual(renderBudgetLimits({}), defaults);
@@ -588,6 +738,14 @@ test("the limits parse like the page quota: defaults, values, zero and malformed
       PAGES_RENDER_BUDGET_MINUTES: "",
       PAGES_RENDER_DAILY_LIMIT: "",
       PAGES_RENDER_CARD_DAILY_LIMIT: "",
+    }),
+    defaults,
+  );
+  assert.deepEqual(
+    renderBudgetLimits({
+      PAGES_RENDER_BUDGET_MINUTES: "   ",
+      PAGES_RENDER_DAILY_LIMIT: null,
+      PAGES_RENDER_CARD_DAILY_LIMIT: "\t",
     }),
     defaults,
   );
@@ -611,16 +769,21 @@ test("the limits parse like the page quota: defaults, values, zero and malformed
     renderBudgetLimits({ PAGES_RENDER_BUDGET_MINUTES: "999999" }).budgetMs,
     999_999 * 60_000,
   );
-  for (const bad of ["-1", "1.5", "1e3", "ten", "1000000", "0x10", "12 3", true])
+  for (const bad of ["-1", "1.5", "1e3", "ten", "1000000", "0x10", "12 3", true, 7.5])
     assert.deepEqual(
       renderBudgetLimits({
         PAGES_RENDER_BUDGET_MINUTES: bad,
         PAGES_RENDER_DAILY_LIMIT: bad,
         PAGES_RENDER_CARD_DAILY_LIMIT: bad,
       }),
-      defaults,
+      { budgetMs: 0, agentDaily: 0, cardDaily: 0 },
       String(bad),
     );
+  // One malformed limit leaves the others alone.
+  assert.deepEqual(renderBudgetLimits({ PAGES_RENDER_DAILY_LIMIT: "5O" }), {
+    ...defaults,
+    agentDaily: 0,
+  });
 });
 
 test("bad input throws a TypeError and writes nothing", async (t) => {
@@ -657,6 +820,7 @@ test("bad input throws a TypeError and writes nothing", async (t) => {
     { now: Number.NaN },
     { now: Number.POSITIVE_INFINITY },
     { now: -1 },
+    { now: Date.UTC(10000, 0, 1) },
   ])
     await assert.rejects(
       reserveRenders(db, request(fields), LIMITS),
@@ -672,4 +836,151 @@ test("bad input throws a TypeError and writes nothing", async (t) => {
   ])
     await assert.rejects(settleRender(db, input), TypeError, JSON.stringify(input));
   assert.deepEqual(everything(db), { budget: [], counts: [], reservations: [] });
+});
+
+test("limits that are not non-negative integers throw a TypeError, and the last ms of 9999 is a time", async (t) => {
+  const { db } = await ledger(t);
+  for (const bad of [
+    { ...LIMITS, budgetMs: -1 },
+    { ...LIMITS, agentDaily: 1.5 },
+    { ...LIMITS, cardDaily: Number.NaN },
+    { ...LIMITS, budgetMs: "100" },
+    { agentDaily: 1, cardDaily: 1 },
+    null,
+  ])
+    await assert.rejects(reserveRenders(db, request(), bad), TypeError, JSON.stringify(bad));
+  assert.deepEqual(everything(db), { budget: [], counts: [], reservations: [] });
+  const last = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+  assert.deepEqual(await reserveRenders(db, request({ now: last }), LIMITS), RESERVED);
+  assert.deepEqual(
+    reservations(db).map((row) => [row.month, row.day]),
+    [["9999-12", "9999-12-31"]],
+  );
+});
+
+/** Shorten the D1 and setup timeouts for one test. */
+function shortTimeouts(t) {
+  const saved = { ...catalogIndexTimeouts };
+  const savedSetup = { ...isolateSetupTimeouts };
+  Object.assign(catalogIndexTimeouts, { read: 40, write: 40 });
+  Object.assign(isolateSetupTimeouts, { attempt: 150 });
+  t.after(() => {
+    Object.assign(catalogIndexTimeouts, saved);
+    Object.assign(isolateSetupTimeouts, savedSetup);
+  });
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a hung D1 times the accessor out, and a later caller starts afresh once the attempt expires", async (t) => {
+  shortTimeouts(t);
+  const db = sqliteD1(t, "pages-render-").open();
+  const env = { DB: db, PAGES_CATALOG_INDEX: "1" };
+  db.mode = "hang";
+  await assert.rejects(renderBudgetDatabase(env), /Render budget timed out/);
+  // While the abandoned attempt holds its key, a caller waits and gives up at the same bound.
+  db.mode = "ok";
+  await assert.rejects(renderBudgetDatabase(env), /Render budget timed out/);
+  // Past the attempt's deadline the next caller starts a fresh migration.
+  await sleep(isolateSetupTimeouts.attempt + 20);
+  assert.equal(await renderBudgetDatabase(env), db);
+  assert.equal(db.rows("SELECT max(version) AS v FROM pages_render_schema")[0].v, 1);
+});
+
+test("a hung or failing D1 rejects a reserve and a settle", async (t) => {
+  shortTimeouts(t);
+  const { db } = await ledger(t);
+  await reserveRenders(db, request({ renders: [{ id: "s", theme: "light" }] }), LIMITS);
+  const before = everything(db);
+  db.mode = "hang";
+  await assert.rejects(
+    reserveRenders(db, request({ pageId: "p" }), LIMITS),
+    /Render budget timed out/,
+  );
+  await assert.rejects(settleRender(db, { id: "s", spentMs: 1 }), /Render budget timed out/);
+  db.mode = "fail";
+  await assert.rejects(reserveRenders(db, request({ pageId: "p" }), LIMITS), /injected D1 outage/);
+  await assert.rejects(settleRender(db, { id: "s", spentMs: 1 }), /injected D1 outage/);
+  db.mode = "ok";
+  assert.deepEqual(everything(db), before);
+});
+
+test("a statement result without a changed-row count is an error, not zero", async (t) => {
+  const { db } = await ledger(t);
+  await reserveRenders(db, request({ renders: [{ id: "s", theme: "light" }] }), LIMITS);
+  const batch = db.batch.bind(db);
+  db.batch = async (statements) =>
+    (await batch(statements)).map(({ meta, ...result }) => (void meta, result));
+  await assert.rejects(
+    reserveRenders(db, request({ pageId: "p" }), LIMITS),
+    /without its changed-row count/,
+  );
+  await assert.rejects(settleRender(db, { id: "s", spentMs: 1 }), /without its changed-row count/);
+});
+
+test("a settle whose month row is missing throws", async (t) => {
+  const { db } = await ledger(t);
+  await reserveRenders(db, request({ renders: [{ id: "s", theme: "light" }] }), LIMITS);
+  db.rows("DELETE FROM pages_render_budget");
+  await assert.rejects(settleRender(db, { id: "s", spentMs: 1 }), /did not predict/);
+});
+
+test("a replay must match one whole earlier attempt, render for render", async (t) => {
+  const { db } = await ledger(t);
+  const spentEverywhere = { budgetMs: 0, agentDaily: 0, cardDaily: 0 };
+  const card = (renders, fields = {}) =>
+    request({ kind: "card", target: "card", renders, ...fields });
+  // Rows from two attempts of the same Page, target, kind, account and hold.
+  // `a` sorts before `b`, so the first attempt holds as many rows as are asked.
+  const insert = (id, theme, attempt) =>
+    db.rows(
+      `INSERT INTO pages_render_reservations
+         (id, month, day, kind, account, page_id, target, theme, reserved_at, held_ms, reserved_by)
+       VALUES (?, '2026-12', '2026-12-06', 'card', 'acct-1', 'page-1', 'card', ?, ?, ?, ?)`,
+      id,
+      theme,
+      NOW,
+      HOLD,
+      attempt,
+    );
+  insert("x", "light", "a");
+  insert("y", "dark", "a");
+  insert("z", "dark", "b");
+  await assert.rejects(
+    reserveRenders(
+      db,
+      card([
+        { id: "x", theme: "light" },
+        { id: "z", theme: "dark" },
+      ]),
+      spentEverywhere,
+    ),
+    /another render or in part/,
+  );
+  // One asked id matches the first attempt, the other exists for another Page.
+  insert("w", "dark", "c");
+  db.rows("UPDATE pages_render_reservations SET page_id = 'page-2' WHERE id = 'w'");
+  await assert.rejects(
+    reserveRenders(
+      db,
+      card([
+        { id: "x", theme: "light" },
+        { id: "w", theme: "dark" },
+      ]),
+      spentEverywhere,
+    ),
+    /another render or in part/,
+  );
+  // The first attempt asked whole is a replay.
+  assert.deepEqual(
+    await reserveRenders(
+      db,
+      card([
+        { id: "x", theme: "light" },
+        { id: "y", theme: "dark" },
+      ]),
+      spentEverywhere,
+    ),
+    RESERVED,
+  );
 });
