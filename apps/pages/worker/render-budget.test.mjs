@@ -859,11 +859,11 @@ test("limits that are not non-negative integers throw a TypeError, and the last 
 });
 
 /** Shorten the D1 and setup timeouts for one test. */
-function shortTimeouts(t) {
+function shortTimeouts(t, attempt = 150) {
   const saved = { ...catalogIndexTimeouts };
   const savedSetup = { ...isolateSetupTimeouts };
   Object.assign(catalogIndexTimeouts, { read: 40, write: 40 });
-  Object.assign(isolateSetupTimeouts, { attempt: 150 });
+  Object.assign(isolateSetupTimeouts, { attempt });
   t.after(() => {
     Object.assign(catalogIndexTimeouts, saved);
     Object.assign(isolateSetupTimeouts, savedSetup);
@@ -873,16 +873,19 @@ function shortTimeouts(t) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("a hung D1 times the accessor out, and a later caller starts afresh once the attempt expires", async (t) => {
-  shortTimeouts(t);
+  // The attempt's deadline is far above the 40 ms bound, so the second call
+  // lands inside it even on a loaded machine.
+  shortTimeouts(t, 1_000);
   const db = sqliteD1(t, "pages-render-").open();
   const env = { DB: db, PAGES_CATALOG_INDEX: "1" };
+  const startedAt = Date.now();
   db.mode = "hang";
   await assert.rejects(renderBudgetDatabase(env), /Render budget timed out/);
   // While the abandoned attempt holds its key, a caller waits and gives up at the same bound.
   db.mode = "ok";
   await assert.rejects(renderBudgetDatabase(env), /Render budget timed out/);
   // Past the attempt's deadline the next caller starts a fresh migration.
-  await sleep(isolateSetupTimeouts.attempt + 20);
+  await sleep(startedAt + isolateSetupTimeouts.attempt + 50 - Date.now());
   assert.equal(await renderBudgetDatabase(env), db);
   assert.equal(db.rows("SELECT max(version) AS v FROM pages_render_schema")[0].v, 1);
 });
