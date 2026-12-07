@@ -1552,24 +1552,44 @@ marks, follow with format_match over the right ranges. A partial mark none of wh
 words changed still covers them and is not reported.
 
 An edit names the revision you read. While the Page is still at that revision,
-any batch applies. Once the Page has changed, a batch of only replace_match,
-format_match and set_node still applies when you leave conflict_scope out, as
-long as the native characters each operation addresses, their marks and the
-surrounding node structure are unchanged since your read. Unrelated edits,
-including elsewhere in the same rich-text block, are preserved, so you can keep
-editing one paragraph while a person types in another. Deleted/reinserted
-lookalike text does not count as the same target. A changed target refuses the
-whole batch with edit_conflict.
+any batch applies. Once the Page has changed, a batch of replace_match,
+format_match, set_node and inserts (insert_markdown, insert_image, insert_node),
+in any order, still applies when you leave conflict_scope out, as long as
+nothing it depends on changed since your read:
+- replace_match, format_match and set_node depend on their passage: the native
+  characters each operation addresses, their marks and the surrounding node
+  structure. Deleted/reinserted lookalike text does not count as the same
+  target.
+- An insert depends on the node its after_node_id names. The id must still name
+  the same kind of thing: a top-level node, a list item, a table row or a
+  block. Text changed inside that node doesn't matter. An insert at the Page's
+  start (after_node_id null) or end (omitted) depends on nothing.
+
+Unrelated edits, including elsewhere in the same rich-text block, are preserved,
+so you can keep editing one paragraph, or adding sections, while a person types
+in another. A changed passage refuses the whole batch with edit_conflict. So
+does an insert whose node was deleted (reason anchor_deleted) or became another
+kind of node, such as a paragraph made a list item
+(anchor_structure_changed).
+
+An insert that applies past a change lands directly after its node, ahead of
+anything another writer put there since your read. It is refused as it would be
+at the current revision when it can't be written there now: nodes_would_join
+when a list of the same kind now sits beside the node, table_column_mismatch
+when the table's columns changed. Nothing checks whether another writer added
+the same content since your read; pass conflict_scope:"page" for an insert that
+must land only on the Page as you read it.
 
 Every other batch needs the exact current revision, and past it refuses
-stale_revision: insert_markdown, insert_image, insert_node, delete_node,
-replace_nodes, move_nodes, set_title, set_image, set_footnote, format_match with
-all, set_node on a dataframe, any of these beside a passage operation, and a
-passage batch whose targets overlap or whose operation matches text an earlier
-one wrote. Reconsider it against the current content, as stale_revision
-describes, then resend at current_revision. set_source, delete_source and
-set_view never conflict with a Page change: they check source_revision and
-view_revision.
+stale_revision: delete_node, replace_nodes, move_nodes, set_title, set_image,
+set_footnote, format_match with all, set_node on a dataframe, any of these
+beside another operation, an insert after an id made later than your revision,
+and a batch whose passage targets overlap or whose passage operation matches
+text an earlier operation wrote. When a passage in such a batch changed, the
+refusal can be edit_conflict instead. Reconsider the batch against the current
+content, as stale_revision describes, then resend at current_revision.
+set_source, delete_source and set_view never conflict with a Page change: they
+check source_revision and view_revision.
 
 conflict_scope:"page" holds any batch to the exact current revision.
 conflict_scope:"target" checks the passages at every revision, the current one
@@ -1581,8 +1601,9 @@ you read, in every scope. An occurrence an earlier operation in the batch
 changed is refused. Overlapping matches each count for occurrence; all skips
 them. Comments have their own rules; see below.
 
-An edit_conflict identifies passages to reread. Catch up with read_page_changes,
-reconsider those passages and submit a new request with a new nonce. The receipt
+An edit_conflict identifies what to reread: conflicts lists each node_id with
+its reason. Catch up with read_page_changes, reconsider those passages, or
+choose again where an insert goes, and submit a new request with a new nonce. The receipt
 of an edit that applied past a change includes
 concurrency:{rebased:true,base_revision,observed_revision}: observed_revision is
 the revision the edit met, and read_page_changes from base_revision returns
@@ -1701,8 +1722,9 @@ rewriting it:
   conflicting.
 - insert_markdown with after_node_id set to a row id (including the header row)
   inserts one or more GFM table rows right after it and returns the new row ids
-  in nodes. Passing the table's node_id inserts top-level content after the
-  table.
+  in nodes. Past a changed revision it applies while that row stands and the
+  rows still fit the table's columns. Passing the table's node_id inserts
+  top-level content after the table.
 - delete_node with a body row id (and optional through_node_id in the same
   table) removes those rows in place. Deleting the header row is refused.
 - read_page node_ids with a row id returns that row alone: type table-row,
@@ -1729,7 +1751,8 @@ Item ids edit a list without rewriting it:
   toggles that task directly without match_text.
 - insert_markdown with after_node_id set to an item id inserts one or more
   items of the same list kind right after it and returns the new item ids in
-  nodes. Passing the list's node_id inserts top-level content after the list.
+  nodes. Past a changed revision it applies while that item stands. Passing
+  the list's node_id inserts top-level content after the list.
 - delete_node with an item id (and optional through_node_id in the same list)
   removes those items in place. Deleting the first item changes the list's own
   node_id (read again if you still hold it). Passage comments take the list's

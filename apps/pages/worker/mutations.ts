@@ -2,7 +2,8 @@ import * as A from "@automerge/automerge";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { NONCE_ERROR_MESSAGE } from "../model/nonce.ts";
-import { guardPassageEdits, PASSAGE_OPS, rebasePassageEdits } from "../model/passage-edits.ts";
+import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.ts";
+import { rebaseEdits } from "../model/rebase-edits.ts";
 import { requireSupportedSchema } from "../model/schema-features.ts";
 import {
   INTERNAL_PREFIX,
@@ -25,7 +26,7 @@ export type PagesAgentAssertion = import("../types/pages.d.ts").PagesAgentAssert
 export type OperationEntry = import("./operation-journal.ts").OperationEntry;
 export type RevisionPlan = import("./revisions.ts").RevisionPlan;
 type PageDoc = import("../types/pages.d.ts").PageDoc;
-type GuardedPassages = ReturnType<typeof guardPassageEdits>;
+type RebasedEdits = import("../model/rebase-edits.ts").RebasedEdits;
 export type DocumentHandle = {
   doc: () => A.Doc<Record<string, unknown>>;
   update: (
@@ -184,9 +185,8 @@ function conflictScope(args: MutationArgs): "page" | "target" | undefined {
 }
 /**
  * Check a new Page edit, which read `baseHeads`, against `doc`, the Page as
- * it is now. Returns the guarded batch for an edit that applies by its
- * passages, and null for one that applies because it read `doc`'s own
- * revision.
+ * it is now. Returns the batch for an edit that applies by what it depends
+ * on, and null for one that applies because it read `doc`'s own revision.
  *
  * - "target" proves each passage unchanged since the base revision
  *   (guardPassageEdits), whether or not the Page moved.
@@ -194,21 +194,21 @@ function conflictScope(args: MutationArgs): "page" | "target" | undefined {
  * - With no scope, the current revision is admitted as "page" admits it, so
  *   a batch whose later operation matches text an earlier one wrote applies.
  *   A revision the Page has moved past is admitted when every operation is a
- *   passage operation whose passage is unchanged (rebasePassageEdits). A
- *   changed passage refuses edit_conflict, and any other batch
- *   stale_revision.
+ *   passage operation whose passage is unchanged or an insert whose anchor
+ *   still stands (rebaseEdits). A changed passage or anchor refuses
+ *   edit_conflict, and any other batch stale_revision.
  */
 function admitPageEdit(
   doc: A.Doc<unknown>,
   baseHeads: unknown,
   scope: "page" | "target" | undefined,
   operations: unknown,
-): GuardedPassages | null {
+): RebasedEdits | null {
   const page = doc as A.Doc<PageDoc>;
   if (scope === "target") return guardPassageEdits(page, baseHeads, operations);
   const stale = staleRevision(doc, baseHeads);
   if (!stale) return null;
-  const rebased = scope === undefined ? rebasePassageEdits(page, baseHeads, operations) : null;
+  const rebased = scope === undefined ? rebaseEdits(page, baseHeads, operations) : null;
   if (!rebased) throw stale;
   return rebased;
 }

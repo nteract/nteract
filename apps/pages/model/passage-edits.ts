@@ -271,6 +271,36 @@ function remapTarget(
 }
 
 /**
+ * `heads` as the heads of one revision a Page read gave, or null: 1 to 128
+ * distinct change hashes.
+ */
+export function revisionHeads(heads: unknown): A.Heads | null {
+  return Array.isArray(heads) &&
+    heads.length > 0 &&
+    heads.length <= 128 &&
+    new Set(heads).size === heads.length &&
+    heads.every((head) => typeof head === "string" && /^[a-f0-9]{64}$/.test(head))
+    ? (heads as A.Heads)
+    : null;
+}
+
+/**
+ * `current` as it was at `heads`, which it holds (A.hasHeads), on a backend
+ * of its own; `free()` releases it. A view of `current` is not enough: the
+ * pinned SDK's path helpers may resolve a view's object path against the
+ * latest heads. The owned backend is viewed again to rematerialize nested
+ * values too: clone(view) can otherwise keep a nested object's cached
+ * latest-state reference.
+ */
+export function revisionSnapshot(
+  current: A.Doc<PageDoc>,
+  heads: A.Heads,
+): { doc: A.Doc<PageDoc>; free: () => void } {
+  const owned = A.clone(A.view(current, heads));
+  return { doc: A.view(owned, A.getHeads(owned)), free: () => A.free(owned) };
+}
+
+/**
  * Prepare a target-scoped batch of replace_match, format_match and set_node
  * operations against a
  * captured current snapshot. Text identity, current formatting and structure
@@ -293,15 +323,9 @@ export function guardPassageEdits(
   current_heads: A.Heads;
 } {
   const currentHeads = A.getHeads(current);
-  if (
-    !Array.isArray(baseHeads) ||
-    !baseHeads.length ||
-    baseHeads.length > 128 ||
-    new Set(baseHeads).size !== baseHeads.length ||
-    baseHeads.some((head) => typeof head !== "string" || !/^[a-f0-9]{64}$/.test(head))
-  )
+  const validHeads =
+    revisionHeads(baseHeads) ??
     invalid("revision_required", "A revision from a Page read is required");
-  const validHeads = baseHeads as A.Heads;
   if (
     !Array.isArray(operations) ||
     !operations.length ||
@@ -330,12 +354,8 @@ export function guardPassageEdits(
       },
     });
   }
-  // Pin an owned backend to the historical snapshot. The pinned SDK's path
-  // helpers may otherwise resolve a view's object path against latest heads.
-  const ownedBase = A.clone(A.view(current, validHeads));
-  // Re-view the owned backend to rematerialize nested values too: clone(view)
-  // can otherwise retain a nested object's cached latest-state reference.
-  const base = A.view(ownedBase, A.getHeads(ownedBase));
+  const snapshot = revisionSnapshot(current, validHeads);
+  const base = snapshot.doc;
   try {
     const patches = A.diff(current, validHeads, currentHeads);
     if (patches.length > 10000) conflict({ input: ops[0] }, "change_set_too_large");
@@ -632,7 +652,7 @@ export function guardPassageEdits(
       current_heads: currentHeads,
     };
   } finally {
-    A.free(ownedBase);
+    snapshot.free();
   }
 }
 

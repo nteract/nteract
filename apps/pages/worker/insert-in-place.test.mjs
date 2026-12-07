@@ -103,7 +103,70 @@ test("an insert after a node lands in its block; receipts chain the next request
   for (const key of keys) assert.ok(!JSON.stringify([batch, chained]).includes(key));
 });
 
-test("an insert after a node needs the current revision, and target scope refuses it", async (t) => {
+test("an insert after a node applies past a changed revision while the node stands", async (t) => {
+  const { call } = await session(t);
+  const read = await call("read_page", { include_content: false });
+  const node = read.outline.entries[0].node_id;
+  const after = (id, markdown) => ({ op: "insert_markdown", markdown, after_node_id: id });
+  const moved = await call("edit_page", {
+    revision: read.revision,
+    nonce: nonce(),
+    operations: [after(node, "One.")],
+  });
+  const one = moved.result.edits[0].nodes[0];
+  // The Page moved past this revision, and the node it names still stands.
+  const rebased = await call("edit_page", {
+    revision: read.revision,
+    nonce: nonce(),
+    operations: [after(node, "Two.")],
+  });
+  assert.deepEqual(rebased.concurrency, {
+    rebased: true,
+    base_revision: read.revision,
+    observed_revision: moved.revision,
+  });
+  // Directly after the node, ahead of what the other request put there.
+  const { outline } = await call("read_page", { include_content: false });
+  assert.deepEqual(
+    outline.entries.slice(0, 3).map((entry) => entry.node_id),
+    [node, rebased.result.edits[0].nodes[0], one],
+  );
+  // Page scope holds the same insert to the revision it read.
+  const exact = await call(
+    "edit_page",
+    {
+      revision: read.revision,
+      nonce: nonce(),
+      conflict_scope: "page",
+      operations: [after(node, "Three.")],
+    },
+    { ok: false },
+  );
+  assert.equal(exact.code, "stale_revision", JSON.stringify(exact));
+  // A node deleted since the read is named, with the revision to read at.
+  const deleted = await call("edit_page", {
+    revision: rebased.revision,
+    nonce: nonce(),
+    operations: [{ op: "delete_node", node_id: one }],
+  });
+  const gone = await call(
+    "edit_page",
+    { revision: moved.revision, nonce: nonce(), operations: [after(one, "Four.")] },
+    { ok: false },
+  );
+  assert.equal(gone.code, "edit_conflict", JSON.stringify(gone));
+  assert.deepEqual(gone.conflicts, [{ node_id: one, reason: "anchor_deleted" }]);
+  assert.equal(gone.current_revision, deleted.revision);
+  // An id made after the revision named is no anchor a read there gave.
+  const unread = await call(
+    "edit_page",
+    { revision: read.revision, nonce: nonce(), operations: [after(one, "Five.")] },
+    { ok: false },
+  );
+  assert.equal(unread.code, "stale_revision", JSON.stringify(unread));
+});
+
+test("target scope refuses an insert, and a join refusal leaves the Page as it was", async (t) => {
   const { call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const node = read.outline.entries[0].node_id;
@@ -112,17 +175,6 @@ test("an insert after a node needs the current revision, and target scope refuse
     nonce: nonce(),
     operations: [{ op: "insert_markdown", markdown: "One.", after_node_id: node }],
   });
-  // A revision the Page has moved past is refused, as for every insert.
-  const stale = await call(
-    "edit_page",
-    {
-      revision: read.revision,
-      nonce: nonce(),
-      operations: [{ op: "insert_markdown", markdown: "Two.", after_node_id: node }],
-    },
-    { ok: false },
-  );
-  assert.equal(stale.code, "stale_revision", JSON.stringify(stale));
   const scoped = await call(
     "edit_page",
     {

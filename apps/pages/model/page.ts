@@ -928,6 +928,16 @@ const nodeBlockOf = (index: AddressIndex, address: unknown) =>
     ? index.find(address)?.key
     : undefined;
 const INSERTS = new Set(["insert_markdown", "insert_image", "insert_node"]);
+/** Whether operation `name` is an insert: it writes new nodes at a node
+ * boundary and changes no node already stored. */
+export const isInsert = (name: unknown): boolean => INSERTS.has(name as string);
+/** What insert `op`'s after_node_id names in `index`'s document
+ * (resolveAddress), or the value itself when it is null or omitted: the
+ * Page's start or end, which names no node. Throws node_not_found or
+ * wrong_address_kind as the insert does. */
+export function resolveInsertAnchor(index: AddressIndex, doc: Doc, op: Input) {
+  return resolveOperation(index, doc, op).after_node_id;
+}
 
 function applyOperation(
   doc: Doc,
