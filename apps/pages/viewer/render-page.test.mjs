@@ -49,7 +49,8 @@ dom.window.Range.prototype.getClientRects = () => [];
 dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { PageReaderRefused } = await import("./page-reader.ts");
-const { ASK_FOR_A_NEW_LINK, RENDER_REPORT_ID, renderPage } = await import("./render-page.ts");
+const { ASK_FOR_A_NEW_LINK, RENDER_REPORT_ID, renderPage, savedView } =
+  await import("./render-page.ts");
 const { RENDER_POLL_MS } = await import("./render-machine.ts");
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
@@ -77,6 +78,7 @@ async function render({
   watch,
   scheduler,
   loadMath,
+  deadlineMs = 2_000,
 } = {}) {
   const document = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     pretendToBeVisual: true,
@@ -112,7 +114,7 @@ async function render({
       if (openReader) return openReader(options);
       throw new PageReaderRefused("unavailable", "The Page's sync connection didn't open");
     },
-    deadlineMs: 2_000,
+    deadlineMs,
     ...(loadMs && { loadMs }),
     ...(scheduler && { scheduler }),
     ...(loadMath && { loadMath }),
@@ -231,9 +233,12 @@ function pageDoc(markdown) {
   doc = A.change(doc, (d) => initializePage(d, markdown));
   return doc;
 }
+/** A reader over `doc`. Its views never answer; `held` records the id of
+ * each view a widget holds. */
 const reader = (doc, { sources = null } = {}) => {
   let closed = 0;
   let disconnected = 0;
+  const held = [];
   return {
     get closed() {
       return closed;
@@ -241,9 +246,15 @@ const reader = (doc, { sources = null } = {}) => {
     get disconnected() {
       return disconnected;
     },
+    held,
     disconnect: () => disconnected++,
     doc,
-    views: { hold: () => ({ view$: NEVER, release() {} }) },
+    views: {
+      hold: (viewId) => {
+        held.push(viewId);
+        return { view$: NEVER, release() {} };
+      },
+    },
     sources,
     close: () => closed++,
   };
@@ -283,7 +294,8 @@ test("the whole Page draws read-only with its title, settles and closes its sock
 });
 
 /** A connect answer that lists the saved views `ids`, as the host lists
- * every view it holds a write for. */
+ * every saved view whose document it serves, placed or not: the same set a
+ * link can be issued for. */
 const withViews = (...ids) =>
   answer({
     documents: {
@@ -308,20 +320,29 @@ const placed = (markdown, viewId) =>
     }),
   );
 
-test("?view= draws a placed view alone, with its block and no title", async () => {
+/** The one widget a `?view=` render reports when the fixture's view never
+ * answers: the view, still waiting at the deadline. */
+const waitingView = (report, viewId) => {
+  assert.deepEqual(
+    report.widgets.map(({ kind, id, state, message }) => [kind, id, state, message]),
+    [["view", viewId, "waiting", ""]],
+    `the fixture's view never answers, so it is still waiting at the deadline: ${JSON.stringify(report.widgets)}`,
+  );
+};
+
+test("?view= mounts a placed view alone from its block, with no title", async () => {
   const opened = reader(placed("Text before the chart.", "chart"), { sources: {} });
   const { report, document } = await render({
     token: null,
     search: "?view=chart",
     routes: { [CONNECT]: ok(withViews("chart", "other")) },
     openReader: () => opened,
+    deadlineMs: 50,
   });
   assert.equal(report.state, "settled", JSON.stringify(report));
   assert.equal(report.view_id, "chart");
-  assert.deepEqual(
-    report.widgets.map(({ kind, id }) => [kind, id]),
-    [["view", "chart"]],
-  );
+  assert.deepEqual(opened.held, ["chart"], "the widget holds the view");
+  waitingView(report, "chart");
   const main = document.querySelector("main.workspace.document.render-view");
   assert.equal(main.querySelector("h1"), null, "a single view draws no title");
   assert.equal(main.querySelectorAll("section.page-block").length, 1);
@@ -329,21 +350,20 @@ test("?view= draws a placed view alone, with its block and no title", async () =
   assert.ok(main.querySelector('[data-view-id="chart"]'), "the view's block is drawn");
 });
 
-test("?view= draws a saved view that no block on the Page names", async () => {
+test("?view= mounts a saved view that no block on the Page names", async () => {
   const opened = reader(placed("Text before the chart.", "placed"), { sources: {} });
   const { report, document, root } = await render({
     token: null,
     search: "?view=draft",
     routes: { [CONNECT]: ok(withViews("draft", "placed")) },
     openReader: () => opened,
+    deadlineMs: 50,
   });
   assert.equal(report.state, "settled", JSON.stringify(report));
   assert.equal(report.error, null);
   assert.equal(report.view_id, "draft");
-  assert.deepEqual(
-    report.widgets.map(({ kind, id }) => [kind, id]),
-    [["view", "draft"]],
-  );
+  assert.deepEqual(opened.held, ["draft"], "the widget holds the saved view, and no other");
+  waitingView(report, "draft");
   assert.equal(root.dataset.renderState, "settled");
   const main = document.querySelector("main.workspace.document.render-view");
   assert.equal(main.querySelector("h1"), null);
@@ -377,6 +397,31 @@ test("?view= names an id no saved view has: view_not_found, before the reader op
     routes: { [CONNECT]: ok(answer()) },
   });
   assert.equal(none.report.error.code, "view_not_found", "a Page with no views");
+});
+
+test("savedView takes only a well-formed view id listed with a document id", () => {
+  const listed = (views) => ({ page: { id: "doc" }, views });
+  for (const [documents, viewId, expected, label] of [
+    [listed({ chart: "doc1" }), "chart", true, "a listed id"],
+    [listed({ chart: "doc1" }), "other", false, "an id not listed"],
+    [listed({ chart: "doc1" }), "Chart", false, "a case mismatch"],
+    [listed({ NotValid: "doc1" }), "NotValid", false, "a malformed id the answer lists"],
+    [listed({ constructor: "doc1" }), "constructor", false, "constructor"],
+    [listed({ toString: "doc1" }), "toString", false, "toString"],
+    [listed(JSON.parse('{"__proto__": "doc1"}')), "__proto__", false, "an own __proto__ key"],
+    [listed({}), "constructor", false, "an inherited constructor"],
+    [listed({ chart: 7 }), "chart", false, "a non-string value"],
+    [listed({ chart: "" }), "chart", false, "an empty value"],
+    [listed({ chart: null }), "chart", false, "a null value"],
+    [undefined, "chart", false, "documents missing"],
+    [null, "chart", false, "documents null"],
+    [[{ views: { chart: "doc1" } }], "chart", false, "documents an array"],
+    [{ page: { id: "doc" } }, "chart", false, "views missing"],
+    [listed(null), "chart", false, "views null"],
+    [listed([["chart", "doc1"]]), "chart", false, "views an array"],
+    [listed("chart"), "chart", false, "views a string"],
+  ])
+    assert.equal(savedView(documents, viewId), expected, label);
 });
 
 test("a load that outlasts its deadline fails with render_timeout and aborts its request", async () => {
