@@ -272,24 +272,20 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
 });
 
-test("read_page lists render only where render links are on", () => {
+test("read_page does not list render regardless of PAGES_RENDER_LINKS", () => {
   const renderOf = (list) =>
     list.find((tool) => tool.name === "read_page").inputSchema.properties.render;
-  for (const off of [{}, { PAGES_RENDER_LINKS: "false" }, { PAGES_RENDER_LINKS: "yes" }]) {
-    assert.equal(renderOf(listedTools(off)), undefined, JSON.stringify(off));
-    assert.equal(renderOf(listedTools({ ...off, PAGES_SEARCH_INDEX: "false" })), undefined);
-  }
-  for (const on of [
+  for (const settings of [
+    {},
+    { PAGES_RENDER_LINKS: "false" },
+    { PAGES_RENDER_LINKS: "yes" },
     { PAGES_RENDER_LINKS: "true" },
     { PAGES_RENDER_LINKS: "true", PAGES_SEARCH_INDEX: "false" },
   ]) {
-    assert.deepEqual(renderOf(listedTools(on)).enum, ["link"], JSON.stringify(on));
+    assert.equal(renderOf(listedTools(settings)), undefined, JSON.stringify(settings));
   }
-  // Only read_page changes; every other descriptor is the shared one.
-  const off = listedTools({ PAGES_SEARCH_INDEX: "false" });
-  for (const [index, tool] of off.entries()) {
-    if (tool.name !== "read_page") assert.equal(tool, tools[index], tool.name);
-  }
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "false" }), tools);
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" }), tools);
 });
 
 test("search_pages is listed and callable by default, and neither where search is off", async () => {

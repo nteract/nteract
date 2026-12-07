@@ -117,9 +117,9 @@ export function mediaGuideIndex(origin: string) {
 }
 
 /** What a guide's text depends on beyond its origin: the deployment settings
- * that decide which tool arguments it may teach. `renderLinks` is
+ * that decide which capabilities it may teach. `renderLinks` is
  * `renderLinksEnabled(env)` (worker/render-links.ts); off, no media guide
- * teaches `read_page`'s `render` argument, which `read_page` then refuses. */
+ * teaches `set_view`'s `preview` link. */
 export type MediaGuideSettings = { renderLinks: boolean };
 
 export function mediaGuide(
@@ -379,13 +379,11 @@ Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the modul
 const renderSection = () => `
 ## See what a view draws
 
-check-view.mjs is the check before upload. A render is the check after: it draws the saved Page or one saved view in a browser, as a reader sees it. With a browser you can drive, save the view, then ask read_page for a render link:
-${call("read_page", { page_id: "<page_id>", view_id: "activity", render: "link" })}
-With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument, such as comments. With view_id the link draws that saved view alone, whether or not it is on the Page. Without view_id the link draws the whole Page, which shows only the views placed on it. A render fails as view_not_found when the Page holds no saved view with that view_id. Save the view, look at it, fix it, then place it with insert_node.
+check-view.mjs is the check before upload. A preview link is the check after: it draws the saved view alone in a browser, as a reader sees it, whether or not a block on the Page places it yet. When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at } by default—no extra argument and no follow-up read_page call. Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node. Project content addressed by project_id returns no preview, and ordinary reads carry no previews.
 
-The answer carries url and expires_at. The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so ask for a new link instead. The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
+The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so retry the set_view edit (with the same nonce) or save a new revision for a fresh link. preview.url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
 
-Open the url once. Wait until data-render-state on the root element reads settled or failed. Once its script runs, the page ends by itself: failed when it can't draw within 20 seconds, and settled at most 20 seconds after the draw. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
+Open preview.url once. Wait until data-render-state on the root element reads settled or failed. Once its script runs, the page ends by itself: failed when it can't draw within 20 seconds, and settled at most 20 seconds after the draw. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
 
 - drawn: it drew.
 - failed: it drew an error, its data couldn't be fetched, or its renderer didn't load.
@@ -394,7 +392,7 @@ Open the url once. Wait until data-render-state on the root element reads settle
 
 For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters. A table or diagram still waiting carries its loading status the same way when it shows one. message is empty for every other widget, except a view drawn as a caption, whose message is the caption's text.
 
-The report says whether each widget loaded; a screenshot says whether it looks right. A frame wholly below the viewport may not paint, so before a full-page screenshot set the viewport height to the report's document.height, or draw one view with view=<view_id> in the url's query. To fix the theme, add theme=dark or theme=light to the query, before the #, and load the url again: the session draws it, so the spent token does no harm.
+The report says whether the view loaded; a screenshot says whether it looks right. A frame wholly below the viewport may not paint, so before a screenshot set the viewport height to the report's document.height when the view is taller than the viewport. preview.url already targets the saved view with view=<view_id>. To fix the theme, add &theme=dark or &theme=light to the query, before the #, and load the url again: the session draws it, so the spent token does no harm.
 `;
 
 function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
@@ -577,7 +575,7 @@ A view runs in a sandboxed frame with an opaque origin.
 - Network: fetch and WebSocket may reach any host, but not a data: or blob: URL. A server sees Origin: null, so a cross-origin read needs a CORS answer that allows any origin. Images and media load from any host; fonts from https: or data:; stylesheets from https: or inline; workers only from a blob. Nested frames are refused.
 - Layout: the frame's base styles set a 14px system font and the Page's background. Buttons and range inputs have min-height: 44px, so a compact control sets its own min-height. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
 - Height: the frame grows to the body's height by itself, up to 100000 px. Don't set a height on the view or give the whole view an inner scroller.
-- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.${renderLinks ? " After saving the view, a render link shows what it draws, described in See what a view draws below." : ""}
+- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.${renderLinks ? " After saving the view, the set_view receipt carries a preview link that shows what it draws, described in See what a view draws below." : ""}
 
 ## Dry-run locally
 
@@ -661,7 +659,7 @@ Create or read your Page and write the module as source counter-module, with set
 ${edit("create-counter-001", [counter])}
 Place it in a new request, using the latest Page revision:
 ${edit("place-counter-001", [place("counter")])}
-Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.${renderLinks ? ` To open the Page in a browser with no sign-in, follow ${link(origin, "/llms/views.txt", "See what a view draws")}.` : ""}
+Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.${renderLinks ? ` To open the saved view in a browser with no sign-in, follow ${link(origin, "/llms/views.txt", "See what a view draws")}.` : ""}
 
 ## CSS and binary input
 

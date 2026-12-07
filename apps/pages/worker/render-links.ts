@@ -2,10 +2,11 @@
  * Render links: a capability that lets a browser with no session read one
  * Page, read-only, for at most ten minutes (docs/adr/pages-render-links.md).
  *
- * An agent asks `read_page` with `render: "link"`. The Page host signs a link
- * capability with its own key (operation-journal.ts signCapability) and
- * answers `/render/<page_id>#t=<token>`. The token is only ever in the
- * fragment, so no request carries it in a URL.
+ * When an eligible agent saves a Page view with `edit_page` `set_view`, the
+ * Page host signs a link capability with its own key (operation-journal.ts
+ * signCapability) and adds `preview: { url, expires_at }` to the response,
+ * aiming at `/render/<page_id>?view=<view_id>#t=<token>`. The token is only
+ * ever in the fragment, so no request carries it in a URL.
  *
  * The browser posts the token once to `POST /render/<page_id>/session`. The
  * host records the token's id (`host/render-link/<jti>`) and answers a second
@@ -128,37 +129,25 @@ export function renderLinksEnabled(
   return typeof raw === "string" && raw.trim() === "true";
 }
 
-/** The `hint` a `set_view` answer carries while render links are on, as a
- * budget-cut `read_page` carries one: one sentence, since every `set_view`
- * pays for it. The Page host adds it when it answers the write, first or
- * replayed, and the journal never stores it; the gateway drops it from a
- * Project content answer, where `read_page` refuses `render`. It names the
- * link only, since `render: "image"` is refused with `render_unavailable`
- * until a renderer exists. A saved view draws alone whether or not it is
- * placed, so the hint applies as soon as the write lands. */
-export const RENDER_LINK_HINT =
-  'To see what this view draws, call read_page with render: "link" and this view_id.';
+/** Whether `identity` can mint a render link: an agent credential (API key,
+ * OAuth connection or Kilo agent token), not a browser session or capability. */
+export const canIssueRenderLink = (identity: Pick<PagesIdentity, "credentialKind">): boolean =>
+  typeof identity.credentialKind === "string" && ISSUING_KINDS.has(identity.credentialKind);
 
-export const renderUnavailable = (image = false) =>
-  new HttpError(
-    404,
-    image
-      ? 'This deployment has no renderer, so render: "image" is unavailable. Use render: "link" and open the URL in a browser.'
-      : "Render links are off on this deployment.",
-    "render_unavailable",
-  );
+export const renderUnavailable = () =>
+  new HttpError(404, "Render links are off on this deployment.", "render_unavailable");
 /** One refusal for a malformed, forged, expired or foreign link: verifying
  * needs the Page's own key, so they look the same. */
 export const renderLinkRefusal = () =>
   new HttpError(
     401,
-    'This render link is invalid or expired. Call read_page with render: "link" for a new one.',
+    "This render link is invalid or expired. Save the view or retry the set_view edit for a new preview link.",
     "render_link_invalid",
   );
 export const renderLinkUsed = () =>
   new HttpError(
     409,
-    'This render link was already opened, and a link opens once. Call read_page with render: "link" for a new one.',
+    "This render link was already opened, and a link opens once. Save the view or retry the set_view edit for a new preview link.",
     "render_link_used",
   );
 export const renderLinkLimit = () =>
@@ -170,7 +159,7 @@ export const renderLinkLimit = () =>
 export const renderSessionRefusal = () =>
   new HttpError(
     401,
-    'No render session for this Page. Call read_page with render: "link" for a new link and open it.',
+    "No render session for this Page. Save the view or retry the set_view edit for a new preview link and open it.",
     "render_session_invalid",
   );
 
@@ -348,13 +337,13 @@ export async function issueRenderLink(
     now?: number;
   },
 ) {
-  const kind = identity.credentialKind;
-  if (kind !== "api-key" && kind !== "oauth" && kind !== "kilo-token")
+  if (!canIssueRenderLink(identity))
     throw new HttpError(
       403,
       "Only an agent credential (an API key, an OAuth connection or a Kilo agent token) makes render links. A browser session opens the Page itself and needs none.",
       "access_denied",
     );
+  const kind = identity.credentialKind as IssuingCredentialKind;
   if (kind === "oauth" && (typeof identity.grantId !== "string" || !identity.grantId))
     throw new Error("OAuth identity has no grant");
   const lease = kind === "api-key" ? Infinity : identity.expiresAt;

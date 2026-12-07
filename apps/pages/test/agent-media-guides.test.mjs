@@ -409,19 +409,14 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
 
 const RENDER_GUIDE_FACTS = [
   "## See what a view draws",
-  "check-view.mjs is the check before upload. A render is the check after",
-  "save the view, then ask read_page for a render link:",
-  '"render": "link"',
-  "With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument",
-  "With view_id the link draws that saved view alone, whether or not it is on the Page.",
-  "Without view_id the link draws the whole Page, which shows only the views placed on it.",
-  "A render fails as view_not_found when the Page holds no saved view with that view_id.",
-  "Save the view, look at it, fix it, then place it with insert_node.",
-  "The answer carries url and expires_at.",
+  "check-view.mjs is the check before upload. A preview link is the check after",
+  "When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at } by default—no extra argument and no follow-up read_page call.",
+  "Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node.",
+  "Project content addressed by project_id returns no preview, and ordinary reads carry no previews.",
   "The link is read-only and needs no sign-in.",
   "It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends.",
   "It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it",
-  "The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
+  "preview.url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
   "Wait until data-render-state on the root element reads settled or failed.",
   "script#pages-render-report",
   "document: { width, height }",
@@ -486,20 +481,22 @@ test("with render links on, the views guide says how to see a render, and the gu
   assert.ok(views.indexOf("## Dry-run locally") < views.indexOf("## See what a view draws"));
   assert.ok(
     views.includes(
-      "After saving the view, a render link shows what it draws, described in See what a view draws below.",
+      "After saving the view, the set_view receipt carries a preview link that shows what it draws, described in See what a view draws below.",
     ),
   );
   const pointer = `[See what a view draws](${origin}/llms/views.txt)`;
   for (const path of ["/llms/anywidget.txt", "/llms/vega-lite.txt"])
     assert.ok(served[path].includes(pointer), path);
   assert.equal(views, mediaGuide("/llms/views.txt", origin, { renderLinks: true }));
+  // The dropped read_page render argument is never taught.
+  assert.doesNotMatch(views, /"render":\s*"link"|render:\s*"link"/);
 });
 
-/** Anything that teaches the render argument, the section or the hint. */
+/** Anything that teaches render links, the section or set_view's preview link. */
 const TEACHES_RENDER =
-  /render: "link"|"render":|render link|read_page\b[^.]{0,40}\brender\b|See what a view draws|pages-render-report|data-render-state|RENDER_LINK_HINT/i;
+  /render: "link"|"render":|render link|preview link|preview\.url|See what a view draws|pages-render-report|data-render-state|RENDER_LINK_HINT/i;
 
-test("with render links off, no media guide, search guide or server instruction teaches the render argument", async () => {
+test("with render links off, no media guide, search guide or server instruction teaches preview links", async () => {
   for (const settings of [{}, { PAGES_RENDER_LINKS: "false" }, { PAGES_RENDER_LINKS: "yes" }]) {
     const served = await servedGuides(settings);
     // /llms.txt's refusal-code list names render_unavailable and the
@@ -512,7 +509,7 @@ test("with render links off, no media guide, search guide or server instruction 
     const codes = index.slice(start, end).split("\n");
     assert.deepEqual(
       codes.map((line) => (line.startsWith("- ") ? line.slice(0, line.indexOf(" (")) : "  …")),
-      ["- render_unavailable", "  …", "- render_link_invalid", "  …", "  …", "  …"],
+      ["- render_unavailable", "- render_link_invalid", "  …", "  …", "  …"],
     );
     served["/llms.txt"] = index.slice(0, start) + index.slice(end + 1);
     for (const [path, text] of Object.entries(served))

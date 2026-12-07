@@ -7,6 +7,7 @@ import {
   RENDER_LINK_LIMITS,
   RENDER_LINK_PREFIX,
   RENDER_LINK_TTL_MS,
+  canIssueRenderLink,
   consumeRenderLink,
   exchangeRenderLink,
   issueRenderLink,
@@ -429,4 +430,11 @@ test("render links are on only for PAGES_RENDER_LINKS=true", () => {
   assert.equal(renderLinksEnabled(undefined), false);
   assert.equal(renderLinksEnabled({ PAGES_RENDER_LINKS: "true" }), true);
   assert.equal(renderLinksEnabled({ PAGES_RENDER_LINKS: " true\n" }), true);
+});
+
+test("canIssueRenderLink admits only agent credentials", () => {
+  for (const credentialKind of ["api-key", "oauth", "kilo-token"])
+    assert.equal(canIssueRenderLink({ credentialKind }), true, credentialKind);
+  for (const credentialKind of ["oidc", "upload-capability", RENDER_CREDENTIAL, undefined])
+    assert.equal(canIssueRenderLink({ credentialKind }), false, String(credentialKind));
 });

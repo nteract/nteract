@@ -115,10 +115,10 @@ import {
   RENDER_ASSET_PATH,
   RENDER_HOST_PATHS,
   RENDER_LINK_HEADER,
-  RENDER_LINK_HINT,
   RENDER_LINK_PREFIX,
   RENDER_SESSION_PATH,
   RENDER_SYNC_PATH,
+  canIssueRenderLink,
   exchangeRenderLink,
   issueRenderLink,
   renderIdentity,
@@ -443,7 +443,7 @@ import {
 import { locationScanMemo } from "./catalog-scan-memo.ts";
 import { accessBasis, projectReads } from "./project-read-memo.ts";
 import { boundedMap } from "./bounded-map.ts";
-import { readTool, requireView } from "./tool-reads.ts";
+import { readTool } from "./tool-reads.ts";
 import { RoomReadProjection } from "../model/room-read-projection.ts";
 import { DatasetSummaries } from "./dataset-summary.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
@@ -4603,6 +4603,7 @@ type PageToolCall = {
   operation: string;
   arguments?: Record<string, unknown>;
   asset_hints?: unknown;
+  project_content?: boolean;
   _owner?: unknown;
 };
 async function pageToolCall(request: Request): Promise<PageToolCall> {
@@ -8045,39 +8046,27 @@ export class Page {
     return claims;
   }
 
-  /**
-   * `read_page` with `render`: a render link to this Page, or to one of its
-   * views, for the caller admission has let read it (render-links.ts). It
-   * stores nothing, so a repeat makes another link. It records no member
-   * name and publishes no presence: the link is read later, by a browser.
-   */
-  async renderLink(identity: PageIdentity, args: Record<string, unknown>) {
-    if (!renderLinksEnabled(this.env)) throw renderUnavailable();
-    if (args.render === "image") throw renderUnavailable(true);
-    if (args.render !== "link")
-      throw new HttpError(400, 'render takes "link"', "invalid_arguments");
-    if (Object.keys(args).some((key) => !["page_id", "view_id", "render"].includes(key)))
-      throw new HttpError(
-        400,
-        "With render, read_page takes page_id and an optional view_id only",
-        "invalid_read_selector",
-      );
-    if (pageState(this.metadata) !== "active")
-      throw new HttpError(410, "Page is in Trash", "page_trashed");
-    const pageId = loadedPageValue(this.metadata, "metadata").pageId;
-    if (args.view_id !== undefined) requireView(this.viewReads(), args.view_id);
-    const link = await issueRenderLink(this.ctx.storage, {
-      pageId,
-      viewId: args.view_id as string | undefined,
-      identity,
-      origin: pagesPublicOrigin({
-        NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
-          this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
-          "public origin",
-        ),
-      }),
-    });
-    return { kind: "render_link", page_id: pageId, ...link };
+  /** Mint a one-time preview link for a saved view after the write commits
+   * (render-links.ts). Runs outside the persisted receipt so every retry gets
+   * a fresh link, and swallows minting failures so a committed write still
+   * reports success. */
+  async viewPreview(identity: PageIdentity, viewId: string) {
+    try {
+      return await issueRenderLink(this.ctx.storage, {
+        pageId: loadedPageValue(this.metadata, "metadata").pageId,
+        viewId,
+        identity,
+        origin: pagesPublicOrigin({
+          NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
+            this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
+            "public origin",
+          ),
+        }),
+      });
+    } catch (error) {
+      logFailure(error, "render-preview");
+      return undefined;
+    }
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -8802,12 +8791,6 @@ export class Page {
             ),
           );
         }
-        if (
-          body.operation === "read_page" &&
-          isMap(body.arguments) &&
-          Object.hasOwn(body.arguments, "render")
-        )
-          return json(await this.renderLink(identity, body.arguments));
         if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
           this.cacheTitle(identity);
           const options: import("./tool-reads.ts").ReadToolOptions &
@@ -9845,12 +9828,19 @@ export class Page {
         receiptFields: async () => ({ view_revision: viewRevision }),
         flush: () => this.flush(),
       });
-      // The hint is the deployment's advice, not part of the write: it is
-      // added to the answer, a first write's or a replay's, from the flag as
-      // it stands now, and the journal never stores it.
-      return receipt && renderLinksEnabled(this.env)
-        ? { ...receipt, hint: RENDER_LINK_HINT }
-        : receipt;
+      // The preview link is minted when forming the authorized response,
+      // outside the persisted receipt: each retry gets a fresh unspent URL,
+      // flag changes take effect immediately, Project content and ineligible
+      // credentials get none, and a minting failure never fails the save.
+      const preview =
+        receipt &&
+        !body.project_content &&
+        renderLinksEnabled(this.env) &&
+        canIssueRenderLink(identity) &&
+        pageState(this.metadata) === "active"
+          ? await this.viewPreview(identity, viewId)
+          : undefined;
+      return preview ? { ...receipt, preview } : receipt;
     } finally {
       if (genesis) A.free(genesis);
     }

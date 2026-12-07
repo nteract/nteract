@@ -1,19 +1,24 @@
 // Render links on a real local host (worker/render-links.ts,
-// docs/adr/pages-render-links.md). The owner's agent mints a link over MCP.
-// A browser with no cookies spends it from page script on a same-origin page
-// that never reads the fragment, gets the scoped cookie, reads connect, and
-// holds the sync socket open. The link spends once, a signed-in route stays
-// shut to the render cookie, and the open socket names no peer profile.
+// docs/adr/pages-render-links.md). The owner's agent saves a view over MCP
+// (`edit_page` `set_view`) and receives `preview: { url, expires_at }` in the
+// receipt. A browser with no cookies spends it from page script on a
+// same-origin page that never reads the fragment, gets the scoped cookie, reads
+// connect, and holds the sync socket open. The link spends once, a signed-in
+// route stays shut to the render cookie, and the open socket names no peer
+// profile.
 //
-// Then the render page itself (viewer/render-page.ts): a browser with no
-// cookies opens a fresh link to a Page with text, a heading, a list, code,
-// math, a Mermaid diagram, a footnote, an image, a Vega-Lite chart, a module
-// view and a CSV table. It settles with every widget drawn, requests nothing
-// outside its allowed set, writes no browser storage, keeps what it drew
-// after its socket closes, reloads dark and as one view from the session it
-// holds, and fails `view_not_found` for an id no view has. A link minted for
-// a saved view that no block names draws that view alone. A second browser
-// that opens the first link fails and says to ask for a new one. Screenshots of the three renders land in the output.
+// Then the render page itself (viewer/render-page.ts): the agent saves an
+// unplaced view over MCP, opens `preview.url` directly in a clean browser and
+// verifies the isolated iframe draws v1, updates the view over MCP, opens the
+// new receipt's `preview.url` and verifies the changed v2 output, and records
+// both receipts with tokens redacted. A browser with no cookies also opens a
+// saved view's preview link and renders the full Page with text, a heading, a
+// list, code, math, a Mermaid diagram, a footnote, an image, a Vega-Lite chart,
+// a module view and a CSV table. It settles with every widget drawn, requests
+// nothing outside its allowed set, writes no browser storage, keeps what it
+// drew after its socket closes, reloads dark and as each placed view from the
+// session it holds, fails `view_not_found` for an id no view has, and fails a
+// spent link in a second browser. Screenshots land in the output.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -40,11 +45,22 @@ const { origin, output, keys } = await smokeEnv({
   requireKeys: true,
   keyHint: "Run through local-sharing-e2e.mjs --render-link for fixture API keys",
 });
-const report = { completed: [], errors: [] };
+const report = { completed: [], errors: [], receipts: {} };
 const complete = createStepLogger("Render link E2E", report);
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const callMcp = createMcpClient({ origin, keys, driver: "Render link E2E agent" });
 const COOKIE = "__Secure-pages_render";
+
+/** Copy a set_view receipt with any `#t=pr1...` preview token redacted. */
+const redactReceipt = (receipt) => ({
+  ...receipt,
+  ...(receipt?.preview && {
+    preview: {
+      ...receipt.preview,
+      url: receipt.preview.url.replace(/#t=pr1\.[^#]+$/, "#t=pr1.<redacted>"),
+    },
+  }),
+});
 
 let owner, reader;
 try {
@@ -58,23 +74,52 @@ try {
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const pageId = created.body.page_id;
-  // A browser session can't mint; the owner's agent, with an API key, can.
-  const refused = await tool(owner, "read_page", { page_id: pageId, render: "link" });
-  assert.equal(refused.status, 403, JSON.stringify(refused.body));
-  assert.equal(refused.body.code, "access_denied");
-  const minted = await callMcp("owner", "read_page", { page_id: pageId, render: "link" });
-  assert.equal(minted.isError, false, JSON.stringify(minted.body));
-  assert.deepEqual(Object.keys(minted.body).sort(), ["expires_at", "kind", "page_id", "url"]);
-  assert.equal(minted.body.kind, "render_link");
-  assert.equal(minted.body.page_id, pageId);
-  const url = new URL(minted.body.url);
+  const initialRead = await tool(owner, "read_page", { page_id: pageId, include_content: false });
+  assert.equal(initialRead.status, 200, JSON.stringify(initialRead.body));
+  const baseRevision = initialRead.body.revision;
+  const inlineView = (view_id) => ({
+    op: "set_view",
+    view_id,
+    title: `View ${view_id}`,
+    media_type: "application/vnd.vegalite.v6+json",
+    spec: { data: { values: [{ a: 1 }] }, mark: "bar" },
+    data: {},
+    view_revision: null,
+  });
+  // A browser session saves the view with no preview; read_page refuses render;
+  // the owner's agent receives preview: { url, expires_at } from set_view.
+  const browserSaved = await tool(owner, "edit_page", {
+    page_id: pageId,
+    revision: baseRevision,
+    nonce: crypto.randomUUID(),
+    operations: [inlineView("browser-view")],
+  });
+  assert.equal(browserSaved.status, 200, JSON.stringify(browserSaved.body));
+  assert.equal(Object.hasOwn(browserSaved.body, "preview"), false);
+  const readRender = await callMcp("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(readRender.isError, true);
+  assert.equal(readRender.body.code, "invalid_arguments", JSON.stringify(readRender.body));
+  const saved = await callMcp("owner", "edit_page", {
+    page_id: pageId,
+    revision: baseRevision,
+    nonce: crypto.randomUUID(),
+    operations: [inlineView("agent-view")],
+  });
+  assert.equal(saved.isError, false, JSON.stringify(saved.body));
+  assert.equal(saved.body.page_id, pageId);
+  assert.equal(saved.body.url, `${origin}/p/${pageId}`);
+  assert.equal(Object.hasOwn(saved.body, "hint"), false);
+  assert.deepEqual(Object.keys(saved.body.preview).sort(), ["expires_at", "url"]);
+  const url = new URL(saved.body.preview.url);
   assert.equal(url.origin, origin);
   assert.equal(url.pathname, `/render/${pageId}`);
-  assert.equal(url.search, "");
+  assert.equal(url.search, "?view=agent-view");
   assert.match(url.hash, /^#t=pr1\.[A-Za-z0-9_.-]+$/);
   const token = url.hash.slice("#t=".length);
-  assert.ok(Date.parse(minted.body.expires_at) > Date.now());
-  complete("The owner's agent minted a render link; the owner's browser session could not");
+  assert.ok(Date.parse(saved.body.preview.expires_at) > Date.now());
+  complete(
+    "The owner's agent got preview from set_view; the browser session got none and read_page refused render",
+  );
 
   // A browser with no cookies, on a same-origin page that never reads the
   // fragment. The link's own URL is never opened.
@@ -319,6 +364,19 @@ async function widgetPage(owner) {
       operations,
     });
     assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    return edited.body;
+  };
+  const mcpEdit = async (operations) => {
+    const read = await callMcp("owner", "read_page", { page_id: pageId, include_content: false });
+    assert.equal(read.isError, false, JSON.stringify(read.body));
+    const edited = await callMcp("owner", "edit_page", {
+      page_id: pageId,
+      revision: read.body.revision,
+      nonce: crypto.randomUUID(),
+      operations,
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited.body));
+    return edited.body;
   };
   await edit([
     {
@@ -327,6 +385,26 @@ async function widgetPage(owner) {
       name: "Widget code",
       media_type: "text/javascript",
       text: 'export default { render({ el }) { el.innerHTML = "<p style=\\"font: 20px sans-serif; padding: 24px\\">A module view drew this.</p>"; } };',
+      source_revision: null,
+    },
+  ]);
+  await edit([
+    {
+      op: "set_source",
+      source_id: "draft-code-v1",
+      name: "Draft code v1",
+      media_type: "text/javascript",
+      text: 'export default { render({ el }) { el.innerHTML = "<div style=\\"font: 22px sans-serif; padding: 24px; background: #e0f2fe; color: #0c4a6e\\">Unplaced draft render v1 — alpha.</div>"; } };',
+      source_revision: null,
+    },
+  ]);
+  await edit([
+    {
+      op: "set_source",
+      source_id: "draft-code-v2",
+      name: "Draft code v2",
+      media_type: "text/javascript",
+      text: 'export default { render({ el }) { el.innerHTML = "<div style=\\"font: 22px sans-serif; padding: 24px; background: #fef3c7; color: #78350f\\">Unplaced draft render v2 — beta.</div>"; } };',
       source_revision: null,
     },
   ]);
@@ -341,6 +419,7 @@ async function widgetPage(owner) {
       y: { field: "total", type: "quantitative" },
     },
   });
+  let chartPreviewUrl = null;
   for (const [view_id, title, spec, data] of [
     [
       "chart",
@@ -354,8 +433,8 @@ async function widgetPage(owner) {
       }),
     ],
     ["sales-chart", "Sales by region", bars({ name: "sales" }), { sales: { source_id: "sales" } }],
-  ])
-    await edit([
+  ]) {
+    const receipt = await mcpEdit([
       {
         op: "set_view",
         view_id,
@@ -366,20 +445,29 @@ async function widgetPage(owner) {
         view_revision: null,
       },
     ]);
-  for (const [view_id, title] of [
-    ["widget", "A module view"],
-    ["draft", "A saved view no block names"],
-  ])
-    await edit([
-      {
-        op: "set_view",
-        view_id,
-        title,
-        media_type: "application/vnd.nteract.module-view.v1+json",
-        spec: { module: { source_id: "widget-code" } },
-        view_revision: null,
-      },
-    ]);
+    assert.match(new URL(receipt.preview.url).hash, /^#t=pr1\./);
+    if (view_id === "chart") chartPreviewUrl = receipt.preview.url;
+  }
+  await mcpEdit([
+    {
+      op: "set_view",
+      view_id: "widget",
+      title: "A module view",
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: "widget-code" } },
+      view_revision: null,
+    },
+  ]);
+  const draftCreateReceipt = await mcpEdit([
+    {
+      op: "set_view",
+      view_id: "draft",
+      title: "A saved view no block names",
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: "draft-code-v1" } },
+      view_revision: null,
+    },
+  ]);
   await edit([
     { op: "insert_image", asset_id: image, alt: "An uploaded image" },
     { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
@@ -396,7 +484,7 @@ async function widgetPage(owner) {
       attrs: { binding: { source_id: "sales" }, title: "Sales" },
     },
   ]);
-  return { pageId, image, csv, sales };
+  return { pageId, image, csv, sales, chartPreviewUrl, draftCreateReceipt, mcpEdit };
 }
 
 /** Every request and WebSocket in `context`, as URLs, from now on. */
@@ -536,20 +624,12 @@ function widgetBox(page) {
 }
 
 async function renderPageSteps(owner) {
-  const { pageId, image, csv, sales } = await widgetPage(owner);
+  const { pageId, image, csv, sales, chartPreviewUrl, draftCreateReceipt, mcpEdit } =
+    await widgetPage(owner);
   complete(
     "The owner's agent wrote a Page with text, math, a diagram, a footnote and seven widgets, two of them reading a CSV source",
   );
-  const mint = async (viewId) => {
-    const minted = await callMcp("owner", "read_page", {
-      page_id: pageId,
-      render: "link",
-      ...(viewId && { view_id: viewId }),
-    });
-    assert.equal(minted.isError, false, JSON.stringify(minted.body));
-    return minted.body.url;
-  };
-  const link = await mint();
+  const link = chartPreviewUrl;
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   const watched = watchContext(context);
   const page = await context.newPage();
@@ -598,6 +678,10 @@ async function renderPageSteps(owner) {
       { local: 0, session: 0, databases: [] },
     );
 
+  // Open the set_view preview link for `chart` first: this exchanges the
+  // one-time fragment token for the Page-scoped render session cookie and
+  // renders `chart` alone, then reload `/render/<pageId>` on that session to
+  // check the full Page.
   await page.goto(link);
   await settled(page);
   ({ frameOrigin, libraryOrigin } = await page.evaluate(() => {
@@ -607,7 +691,14 @@ async function renderPageSteps(owner) {
       libraryOrigin: meta("pages-library-origin") ?? location.origin,
     };
   }));
-  assert.equal(page.url(), `${origin}/render/${pageId}`, "the token left the address");
+  assert.equal(page.url(), `${origin}/render/${pageId}?view=chart`, "the token left the address");
+  const firstChart = await readReport(page);
+  assert.equal(firstChart.state, "settled", JSON.stringify(firstChart));
+  assert.equal(firstChart.view_id, "chart");
+  assert.deepEqual(widgetKeys(firstChart), ["view:chart:drawn"], JSON.stringify(firstChart));
+  await page.goto(`${origin}/render/${pageId}`);
+  await settled(page);
+  assert.equal(page.url(), `${origin}/render/${pageId}`);
   const rendered = await readReport(page);
   assert.equal(rendered.version, 1);
   assert.equal(rendered.state, "settled", JSON.stringify(rendered));
@@ -662,11 +753,14 @@ async function renderPageSteps(owner) {
     `The render page made ${watched.requests.length} requests, all in the allowed set, the sources' bytes through its asset route, and wrote no storage`,
   );
 
-  // A second after settling, the socket is closed and every widget still
-  // shows what it drew.
+  // A second after settling, both sockets (initial preview open and full-Page
+  // load) are closed and every widget still shows what it drew.
   await page.waitForTimeout(1_000);
-  assert.equal(watched.sockets.length, 1, JSON.stringify(watched.sockets));
-  assert.equal(watched.sockets[0].closed, true, "the reader closed its sync socket");
+  assert.equal(watched.sockets.length, 2, JSON.stringify(watched.sockets));
+  assert.ok(
+    watched.sockets.every((socket) => socket.closed),
+    "the reader closed its sync sockets",
+  );
   assert.deepEqual(await shown(page), {
     chart: "rendered",
     chartFrame: true,
@@ -778,32 +872,74 @@ async function renderPageSteps(owner) {
     "Reloads from the held session drew the Page dark, and the chart, the module view and the source-backed chart each alone; an id no view has failed view_not_found",
   );
 
-  // A view that is saved and on no block draws alone from a link minted for
-  // it, in a fresh browser.
-  const draftLink = new URL(await mint("draft"));
-  assert.equal(draftLink.searchParams.get("view"), "draft");
-  const draftContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
-  const draftWatch = watchContext(draftContext);
-  const draftPage = await draftContext.newPage();
-  draftPage.on("pageerror", (error) => report.errors.push(`draft render: ${error.stack}`));
-  await draftPage.goto(draftLink.href);
-  await settled(draftPage);
-  const draft = await readReport(draftPage);
-  assert.equal(draft.state, "settled", JSON.stringify(draft));
-  assert.equal(draft.view_id, "draft");
-  assert.equal(draft.error, null);
-  assert.deepEqual(widgetKeys(draft), ["view:draft:drawn"], JSON.stringify(draft));
-  assert.equal(await draftPage.locator("h1.document-title").count(), 0);
-  assert.equal(await draftPage.locator("section.page-block").count(), 1);
-  await expect(
-    draftPage
-      .frameLocator('.wordgard-view-embed[data-view-id="draft"] iframe')
-      .getByText("A module view drew this."),
-  ).toBeVisible();
-  checkRequests(draftWatch, "?view=draft link");
-  await noStorage(draftPage);
-  await draftContext.close();
-  complete("A link minted for a saved view that no block names settled with that view drawn");
+  // Ordinary Page links, including `/p/<page_id>?view=<view_id>`, keep working.
+  await owner.goto(`${origin}/p/${pageId}?view=chart`);
+  await expect(owner.locator('.wordgard-view-embed[data-view-id="chart"]')).toBeVisible({
+    timeout: 15_000,
+  });
+  complete("Ordinary Page link /p/<page_id>?view=chart still works");
+
+  // Save an unplaced view over MCP, open `preview.url` directly in a fresh
+  // browser and verify v1 draws inside the isolated frame; then update the
+  // view over MCP, open the new receipt's `preview.url` in a fresh browser and
+  // verify v2 replaces v1 (catching stale content).
+  const openUnplacedPreview = async (receipt, expectedText, absentText, screenshot) => {
+    const previewUrl = new URL(receipt.preview.url);
+    assert.equal(previewUrl.pathname, `/render/${pageId}`);
+    assert.equal(previewUrl.searchParams.get("view"), "draft");
+    assert.match(previewUrl.hash, /^#t=pr1\./);
+    const draftContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const draftWatch = watchContext(draftContext);
+    const draftPage = await draftContext.newPage();
+    draftPage.on("pageerror", (error) => report.errors.push(`draft render: ${error.stack}`));
+    await draftPage.goto(previewUrl.href);
+    await settled(draftPage);
+    assert.equal(draftPage.url(), `${origin}/render/${pageId}?view=draft`);
+    const draft = await readReport(draftPage);
+    assert.equal(draft.state, "settled", JSON.stringify(draft));
+    assert.equal(draft.view_id, "draft");
+    assert.equal(draft.error, null);
+    assert.deepEqual(widgetKeys(draft), ["view:draft:drawn"], JSON.stringify(draft));
+    assert.equal(await draftPage.locator("h1.document-title").count(), 0);
+    assert.equal(await draftPage.locator("section.page-block").count(), 1);
+    const frame = draftPage.frameLocator('.wordgard-view-embed[data-view-id="draft"] iframe');
+    await expect(frame.getByText(expectedText)).toBeVisible();
+    assert.equal(await frame.getByText(absentText).count(), 0);
+    await tallShot(draftPage, screenshot);
+    checkRequests(draftWatch, `${screenshot} preview`);
+    await noStorage(draftPage);
+    await draftContext.close();
+  };
+
+  report.receipts.create = redactReceipt(draftCreateReceipt);
+  await openUnplacedPreview(
+    draftCreateReceipt,
+    "Unplaced draft render v1 — alpha.",
+    "beta",
+    "render-unplaced-v1.png",
+  );
+  complete("Saved unplaced view over MCP and opened its preview.url directly: v1 drew in frame");
+
+  const draftUpdateReceipt = await mcpEdit([
+    {
+      op: "set_view",
+      view_id: "draft",
+      title: "A saved view no block names (v2)",
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: "draft-code-v2" } },
+      view_revision: draftCreateReceipt.view_revision,
+    },
+  ]);
+  assert.equal(draftUpdateReceipt.view_revision, "2");
+  assert.notEqual(draftUpdateReceipt.preview.url, draftCreateReceipt.preview.url);
+  report.receipts.update = redactReceipt(draftUpdateReceipt);
+  await openUnplacedPreview(
+    draftUpdateReceipt,
+    "Unplaced draft render v2 — beta.",
+    "alpha",
+    "render-unplaced-v2.png",
+  );
+  complete("Updated unplaced view over MCP and opened the new preview.url: v2 replaced v1");
 
   // The same link, fragment and all, in a second fresh browser: spent.
   const second = await browser.newContext();
