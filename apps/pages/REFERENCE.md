@@ -112,6 +112,10 @@ headers as the committed card. Unset, or a value of any other shape, selects
 the committed card; a value of another shape is logged once per isolate. Any
 other `v`, a missing object or a failed read answers with the committed card
 and `max-age=300`, so a broken setting never leaves a link without an image.
+`PAGES_SHARE_DESCRIPTION` supplies the generic HTML, Open Graph and Twitter
+description. `PAGES_SOCIAL_CARD_ALT` describes the default image in both card
+formats. An explicit route description (such as `/connect`) takes precedence,
+and a published Page uses its approved preview fields.
 See [Brand card](DEPLOYMENT.md#brand-card).
 
 The optional single-workspace Slack adapter (`worker/slack-previews.ts`)
