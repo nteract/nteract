@@ -8,6 +8,7 @@ import { PAGE_FAMILY_MODULES } from "../worker/document-modules.ts";
 import { PlainSync, treeOf } from "../worker/plain-sync.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { readableFormats } from "../model/document-types.ts";
+import { sourcesGenesis } from "../model/sources-doc.ts";
 import { pageSyncAddress } from "./page-connection.ts";
 import { PageReaderRefused, connectPageReader, openPageReader } from "./page-reader.ts";
 
@@ -73,9 +74,10 @@ test("a connect answer without an identity or document is unavailable", async ()
   await assert.rejects(open(answer({ access: { role: "owner" } })).reader, /Invalid Page access/);
 });
 
-// The socket half over a real host: PlainSync serving a Page document, and a
-// WebSocket double the reader opens at the address it is given.
-test("connectPageReader reads the Page over the address and asset request it is given", async (t) => {
+// The socket half over a real host: PlainSync serving a Page document (and,
+// with `sources`, its sources document), and a WebSocket double the reader
+// opens at the address it is given.
+async function renderHost(t, { sources = false } = {}) {
   const plain = new PlainSync({
     storage: new PlainHostStorage(),
     modules: PAGE_FAMILY_MODULES,
@@ -92,6 +94,15 @@ test("connectPageReader reads the Page over the address and asset request it is 
     "page",
     A.from({ title: "Read over a render socket", blocks: {} }, { actor: "00".repeat(16) }),
   );
+  const documents = {};
+  if (sources) {
+    const uuid = crypto.randomUUID();
+    const sourcesId = interpretAsDocumentId(
+      Uint8Array.from(Buffer.from(uuid.replaceAll("-", ""), "hex")),
+    );
+    await plain.host.seed(treeOf(sourcesId), "sources", sourcesGenesis(uuid));
+    documents.sources = { id: sourcesId, type: "pages.sources", format: 1 };
+  }
   const opened = [];
   const sockets = [];
   t.mock.method(globalThis, "WebSocket", function (url) {
@@ -130,15 +141,28 @@ test("connectPageReader reads the Page over the address and asset request it is 
       events.dispatchEvent(new Event("open"));
     });
   });
+  const connect = (options = {}) =>
+    connectPageReader({
+      pageId: P1,
+      answer: { serverSenderId: "pages-host", documentId, documents },
+      address: () =>
+        pageSyncAddress(P1, "http://localhost:9894/", null, BUILD_FEATURES, `/render/${P1}/sync`),
+      signal: new AbortController().signal,
+      ...options,
+    });
+  return { opened, sockets, connect };
+}
+/** The answer `answer$` holds now. */
+const current = (answer$) => {
+  let value;
+  answer$.subscribe((state) => (value = state)).unsubscribe();
+  return value;
+};
+
+test("connectPageReader reads the Page over the address and asset request it is given", async (t) => {
+  const { opened, sockets, connect } = await renderHost(t);
   const request = async () => Response.json({});
-  const reader = await connectPageReader({
-    pageId: P1,
-    answer: { serverSenderId: "pages-host", documentId },
-    address: () =>
-      pageSyncAddress(P1, "http://localhost:9894/", null, BUILD_FEATURES, `/render/${P1}/sync`),
-    request,
-    signal: new AbortController().signal,
-  });
+  const reader = await connect({ request });
   try {
     assert.equal(reader.doc.title, "Read over a render socket");
     assert.equal(reader.sources.request, request, "the source store reads bytes with `request`");
@@ -156,6 +180,43 @@ test("connectPageReader reads the Page over the address and asset request it is 
     assert.equal(sockets[0].readyState, 3);
     assert.equal(reader.doc.title, "Read over a render socket");
     assert.equal(reader.sources.request, request);
+  } finally {
+    reader.close();
+  }
+});
+
+test("awaitSources resolves once the sources document is open, or at once when there is none", async (t) => {
+  const named = await renderHost(t, { sources: true });
+  const early = await named.connect();
+  try {
+    assert.equal(current(early.sourcesAnswer$), "unknown", "without the wait, the lookup runs on");
+  } finally {
+    early.close();
+  }
+  const waited = await named.connect({ awaitSources: true });
+  try {
+    assert.equal(current(waited.sourcesAnswer$), "known");
+  } finally {
+    waited.close();
+  }
+  const none = await (await renderHost(t)).connect({ awaitSources: true });
+  try {
+    assert.equal(current(none.sourcesAnswer$), "known", "a Page with no sources answers at once");
+  } finally {
+    none.close();
+  }
+});
+
+test("after disconnect, nothing the reader holds looks a document up again", async (t) => {
+  const { connect } = await renderHost(t);
+  const reader = await connect();
+  try {
+    reader.disconnect();
+    const held = reader.views.hold("chart");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(reader.views.replica("chart")?.state$.snapshot().name, "closed");
+    assert.equal(current(reader.sourcesAnswer$), "known");
+    held.release();
   } finally {
     reader.close();
   }

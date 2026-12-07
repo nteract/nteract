@@ -17,7 +17,16 @@
 // the Page's owner, when `owner` is set), the socket is admitted, and the
 // local document satisfies `until`. A document that doesn't within
 // `catchUpMs` rejects with `stale`.
-import { concatMap, filter, firstValueFrom, fromEventPattern, of, startWith, timeout } from "rxjs";
+import {
+  BehaviorSubject,
+  concatMap,
+  filter,
+  firstValueFrom,
+  fromEventPattern,
+  of,
+  startWith,
+  timeout,
+} from "rxjs";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { socketTransport } from "../sync/wire.ts";
@@ -26,7 +35,7 @@ import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { HostDocReplica, evictUnavailable } from "./host-doc-replica.ts";
-import { PageSourceStore } from "./page-source-store.ts";
+import { PageSourceStore, sourcesAnswer$ } from "./page-source-store.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { connectUrl } from "./early-session.ts";
 import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
@@ -37,6 +46,9 @@ export type PageReader = {
   doc: import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>;
   views: ViewReplicas;
   sources: PageSourceStore;
+  /** What the reader knows about the Page's sources document
+   * (page-source-store.ts `sourcesAnswer$`), for views that draw from it. */
+  sourcesAnswer$: import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>;
   /** Close the sync socket only. The document, the view replicas and the
    * source store keep what they read, so what was drawn from them stays. */
   disconnect: () => void;
@@ -130,6 +142,13 @@ export async function openPageReader({
  * when absent). Resolves and rejects as `openPageReader` does once its
  * answer is checked: `busy` or `unavailable` when the socket doesn't open,
  * `stale` when the document doesn't satisfy `until` within `catchUpMs`.
+ *
+ * With `awaitSources`, it also waits until the sources document's answer is
+ * no longer `unknown` (page-source-store.ts `sourcesAnswer`): open, settled
+ * as none, or unreachable. Discovery that names the document starts its
+ * lookup; discovery that names none answers at once. A wait that outlasts
+ * `catchUpMs` resolves anyway, and the views read `unknown` until the
+ * answer comes.
  */
 export async function connectPageReader({
   pageId,
@@ -137,6 +156,7 @@ export async function connectPageReader({
   address,
   request: assetRequest,
   until = () => true,
+  awaitSources = false,
   signal,
   catchUpMs = PAGE_READER_CATCH_UP_MS,
 }: {
@@ -145,6 +165,7 @@ export async function connectPageReader({
   address: (peerId: string) => URL;
   request?: typeof fetch;
   until?: (doc: PageReaderDoc) => boolean | Promise<boolean>;
+  awaitSources?: boolean;
   signal: AbortSignal;
   catchUpMs?: number;
 }): Promise<PageReader> {
@@ -155,12 +176,16 @@ export async function connectPageReader({
     peerId,
   });
   const sockets: WebSocket[] = [];
+  // Whether the socket is up: lookups run only on it, and once it closes a
+  // replica's look-again timer starts nothing.
+  let linked = true;
+  const link$ = new BehaviorSubject<{ link: string }>({ link: "online" });
   const lookups: import("./host-doc-replica.ts").HostDocReplicaOptions = {
     find: (id, options) => backend.find(id, options),
     forget: (id, options) => evictUnavailable(backend, id, options),
     claims: new Set<string>(),
-    link: () => 1,
-    linked: () => true,
+    link: () => (linked ? 1 : undefined),
+    linked: () => linked,
     stored: () => false,
   };
   const sources = new HostDocReplica({
@@ -179,8 +204,11 @@ export async function connectPageReader({
     demand: () => sources.demand(),
     ...(assetRequest && { request: assetRequest }),
   });
+  const answer$ = sourcesAnswer$(sources.state$.state$, link$);
   const disconnect = () => {
+    linked = false;
     for (const socket of sockets) socket.close();
+    link$.next({ link: "offline" });
   };
   let closed = false;
   const close = () => {
@@ -240,7 +268,22 @@ export async function connectPageReader({
     signal.throwIfAborted();
     const doc = handle.doc();
     if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
-    return { doc: doc as PageReaderDoc, views, sources: store, disconnect, close };
+    if (awaitSources)
+      await firstValueFrom(
+        answer$.pipe(
+          filter((state) => state !== "unknown"),
+          timeout({ first: catchUpMs, with: () => of("unknown") }),
+        ),
+      );
+    signal.throwIfAborted();
+    return {
+      doc: doc as PageReaderDoc,
+      views,
+      sources: store,
+      sourcesAnswer$: answer$,
+      disconnect,
+      close,
+    };
   } catch (error) {
     close();
     throw error;

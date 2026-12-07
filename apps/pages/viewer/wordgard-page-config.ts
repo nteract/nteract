@@ -75,7 +75,9 @@ export const pageNodes = () => [
  * mounts live in its sandboxed frame, as on an open Page; `eager`, so views
  * and images load at once; `assets` (render-assets.ts), the addresses its
  * images and pinned datasets load from; and `theme`, the fixed theme its
- * images' dark variants and executable views follow.
+ * images' dark variants and executable views follow; and `sourcesAnswer$`,
+ * what its reader knows about the sources document, so a view whose sources
+ * document can't be read says so instead of drawing without its data.
  */
 export function readOnlyPageConfig({
   pageId,
@@ -87,6 +89,7 @@ export function readOnlyPageConfig({
   eager = false,
   assets = null,
   theme = null,
+  sourcesAnswer$ = null,
 }: {
   pageId: string;
   eagerDataframes?: boolean;
@@ -97,6 +100,9 @@ export function readOnlyPageConfig({
   eager?: boolean;
   assets?: RenderAssets | null;
   theme?: FixedTheme | null;
+  sourcesAnswer$?:
+    | import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>
+    | null;
 }) {
   const images =
     eager || assets || theme ? { eager, address: assets?.address ?? null, theme } : null;
@@ -115,7 +121,7 @@ export function readOnlyPageConfig({
       ...(assets && { request: assets.request }),
     }),
     ...(views && sources
-      ? [wordgardViews({ views, sources, card, snapshotRasterizer, eager, theme })]
+      ? [wordgardViews({ views, sources, sourcesAnswer$, card, snapshotRasterizer, eager, theme })]
       : []),
     wordgardImages({ loading: images }),
     wordgardCodeNewlines,
