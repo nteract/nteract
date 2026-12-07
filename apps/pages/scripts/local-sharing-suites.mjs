@@ -99,6 +99,7 @@ export const SUITES = Object.freeze(
     { flag: "--search", script: "scripts/search-smoke.mjs", ipc: true },
     { flag: "--cards", script: "scripts/cards-smoke.mjs" },
     { flag: "--card-images", script: "scripts/card-images-smoke.mjs" },
+    { flag: "--card-alarm", script: "scripts/card-alarm-smoke.mjs" },
     {
       flag: "--listing-bench",
       script: "scripts/listing-benchmark.mjs",
