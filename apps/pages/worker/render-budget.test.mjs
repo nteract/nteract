@@ -72,6 +72,7 @@ test("the migration creates the ledger, is idempotent, and survives two connecti
     "pages_render_budget",
     "pages_render_counts",
     "pages_render_reservations",
+    "pages_render_reservations_by_attempt",
     "pages_render_reservations_by_render",
     "pages_render_reservations_by_time",
     "pages_render_schema",

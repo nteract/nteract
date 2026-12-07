@@ -35,6 +35,13 @@
 // nothing. `prune` deletes a row of either state a day after `reserved_at`,
 // and runs only in a call that reserves.
 // A call that times out or fails is never settled and keeps its full hold.
+//
+// A row is the ledger's only memory of a render, so both answers that depend
+// on it last as long as the row does, RENDER_RESERVATION_KEEP_MS: a reserve
+// asked again with the same ids after its row is pruned is a new reservation
+// and is charged again, and a settle for a pruned row changes nothing, so the
+// full hold stands. A caller retries a lost answer within minutes; raise the
+// keep time before any caller retries on a longer fuse.
 // Every guard lives in SQL inside one batch (one D1 transaction), so
 // concurrent requests from any number of hosts cannot pass a limit together.
 
@@ -73,9 +80,10 @@ export const MAX_RENDER_MS = 120_000;
 /** Two renders of one Page and target, in any shared theme, are this far apart
  * at least. */
 export const RENDER_GAP_MS = MINUTE;
-/** How long a reservation row is kept. A settle needs it for about a minute
- * and the gap for one; the rest is slack for a restarted host that asks again
- * with the same ids. */
+/** How long a reservation row is kept, and so how long a reserve asked again
+ * with the same ids is recognized and a settle can still land. A settle needs
+ * the row for about a minute and the gap for one; the rest is slack for a
+ * restarted host that asks again. */
 export const RENDER_RESERVATION_KEEP_MS = DAY;
 /** How long a daily count is kept after its day. */
 export const RENDER_COUNT_KEEP_DAYS = 7;
@@ -103,7 +111,8 @@ const THEMES: ReadonlySet<string> = new Set(["light", "dark"]);
  *   reserve attempt that inserted it and `settled_by` the settle attempt that
  *   claimed it; both are random per attempt and gate that attempt's own
  *   budget and count writes. The first index answers the one-minute gap, the
- *   second the prune. */
+ *   second the prune, the third a reserve's read of an earlier attempt's
+ *   rows. */
 export const RENDER_BUDGET_MIGRATIONS = Object.freeze([
   Object.freeze({
     version: 1,
@@ -139,6 +148,8 @@ export const RENDER_BUDGET_MIGRATIONS = Object.freeze([
         ON pages_render_reservations (page_id, target, theme, reserved_at)`,
       `CREATE INDEX IF NOT EXISTS pages_render_reservations_by_time
         ON pages_render_reservations (reserved_at)`,
+      `CREATE INDEX IF NOT EXISTS pages_render_reservations_by_attempt
+        ON pages_render_reservations (reserved_by)`,
     ]),
   }),
 ]);
@@ -473,7 +484,10 @@ export async function reserveRenders(
  *
  * One batch: the claim (`settled_by IS NULL`) and the month's change, which
  * applies only to a row carrying this attempt's `settled_by`. A claimed row
- * whose month has no budget row is a broken invariant, and throws.
+ * whose month has no budget row is a broken invariant, and throws. The batch
+ * has committed by then: the reservation is settled and its month still holds
+ * the full hold, which only a repair by hand corrects. Nothing in this module
+ * deletes a month row, so that needs a deletion from outside it.
  */
 export async function settleRender(
   db: RenderD1Database,
