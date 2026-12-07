@@ -46,7 +46,7 @@ import { orderedBlockIds } from "../model/order.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { noteBody, referencedFootnotes } from "../model/footnotes.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
-import { VIEW_BLOCK } from "../shared/views.ts";
+import { VIEW_BLOCK, validViewId } from "../shared/views.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig } from "./wordgard-page-config.ts";
 import { PageReaderRefused, connectPageReader } from "./page-reader.ts";
@@ -198,14 +198,18 @@ export async function connectRender(
 }
 
 /**
- * Whether the connect answer's `documents` lists view `viewId`. The host
- * lists every view it holds a write for, placed on the Page or not
- * (worker/index.ts `viewDocumentIds`), and issues a link only for one of
- * those.
+ * Whether the connect answer's `documents` lists view `viewId`: a
+ * well-formed view id (shared/views.ts `validViewId`) mapped to a non-empty
+ * document id. The host lists every saved view whose document it serves,
+ * placed on the Page or not (worker/index.ts `viewDocumentIds`): the same
+ * set a link can be issued for.
  */
 export function savedView(documents: unknown, viewId: string): boolean {
+  if (!validViewId(viewId)) return false;
   const views = plainObject(documents) ? documents.views : undefined;
-  return plainObject(views) && Object.hasOwn(views, viewId) && typeof views[viewId] === "string";
+  if (!plainObject(views) || !Object.hasOwn(views, viewId)) return false;
+  const documentId = views[viewId];
+  return typeof documentId === "string" && documentId !== "";
 }
 
 /**
