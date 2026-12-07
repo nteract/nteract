@@ -7885,10 +7885,11 @@ export class Page {
 
   /**
    * A render socket reads the Page and its sources and views and never its
-   * comments, writes nothing, takes no part in presence, and renews against its session
-   * capability: the hop's own header, verified again with its OAuth grant,
-   * never authenticate(). The rebuilt identity's leases are derived again,
-   * so the socket ends at the capability's `exp` at the latest.
+   * comments, writes nothing, takes no part in presence, and renews against
+   * its session capability: the hop's own header, verified again with its
+   * OAuth grant, never authenticate(). The rebuilt identity's leases are
+   * derived again, so the socket ends at the capability's `exp` at the
+   * latest.
    */
   renderSocketTerms(request: Request): SocketTerms {
     // Renewal accepts the admitted session and no other. The pin is its
