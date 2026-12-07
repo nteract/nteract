@@ -53,14 +53,19 @@ export function socketOpened(socket: WebSocket) {
  * tab whose build lacks an id the Page is stamped with; no parameter means the
  * baseline, as for builds from before the stamp. `formats` is the document
  * formats this build reads: the host refuses a socket whose client does not
- * read the formats it writes. */
+ * read the formats it writes. `path` names a socket route of its own, such
+ * as a render page's `/render/<page_id>/sync`, whose path names the Page:
+ * the address then has no `page` parameter. */
 export function pageSyncAddress(
   pageId: string,
   href: string,
   activityEpoch?: string | null,
   features: readonly string[] = [],
+  path?: string,
 ) {
-  const address = new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
+  const address = path
+    ? new URL(path, href)
+    : new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
   address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
   // Plain Automerge sync (sync/wire.ts), the only sync the host speaks.
   address.searchParams.set("sync", "automerge");

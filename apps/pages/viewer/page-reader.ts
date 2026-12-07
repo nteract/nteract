@@ -2,6 +2,8 @@
 // over a sync connection and held only as long as its caller draws from
 // them. The card picture backfill uses it (card-backfill.ts,
 // docs/adr/pages-card-picture-backfill.md); it knows nothing about cards.
+// The render page (render-page.ts) checks its own connect answer and opens
+// the socket half, `connectPageReader`, over its render routes.
 //
 // It is not a Page session (session.ts). It keeps the document in memory
 // (a DocStore over a MemoryByteStore), writes nothing to browser storage,
@@ -56,6 +58,15 @@ const plainObject = (value: unknown): value is Record<string, unknown> =>
 
 type PageReaderDoc = PageReader["doc"];
 
+/** The fields of a connect answer the reader's socket and replicas use,
+ * checked by the caller. `documents` names the sources document, when the
+ * Page has one. */
+export type PageReaderAnswer = {
+  serverSenderId: string;
+  documentId: string;
+  documents?: unknown;
+};
+
 /**
  * Open `pageId` as `principal`.
  *
@@ -95,7 +106,45 @@ export async function openPageReader({
     throw new PageReaderRefused("not_owner", "This account doesn't own the Page");
   if (typeof answer.serverSenderId !== "string" || typeof answer.documentId !== "string")
     throw new PageReaderRefused("unavailable", "The Page connection named no document");
+  return connectPageReader({
+    pageId,
+    answer: answer as PageReaderAnswer,
+    address: (sender) => {
+      const address = pageSyncAddress(pageId, href, null, BUILD_FEATURES);
+      address.searchParams.set("sender", sender);
+      return address;
+    },
+    until,
+    signal,
+    catchUpMs,
+  });
+}
 
+/**
+ * The reader's socket and replicas, from a connect answer the caller has
+ * already checked. `address(peerId)` is the sync socket's address; `request`
+ * is the `fetch` the source store reads asset bytes with (global `fetch`
+ * when absent). Resolves and rejects as `openPageReader` does once its
+ * answer is checked: `busy` or `unavailable` when the socket doesn't open,
+ * `stale` when the document doesn't satisfy `until` within `catchUpMs`.
+ */
+export async function connectPageReader({
+  pageId,
+  answer,
+  address,
+  request: assetRequest,
+  until = () => true,
+  signal,
+  catchUpMs = PAGE_READER_CATCH_UP_MS,
+}: {
+  pageId: string;
+  answer: PageReaderAnswer;
+  address: (peerId: string) => URL;
+  request?: typeof fetch;
+  until?: (doc: PageReaderDoc) => boolean | Promise<boolean>;
+  signal: AbortSignal;
+  catchUpMs?: number;
+}): Promise<PageReader> {
   const peerId = `b-${crypto.randomUUID()}`;
   const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
@@ -125,6 +174,7 @@ export async function openPageReader({
     pageId,
     doc$: sources.doc$,
     demand: () => sources.demand(),
+    ...(assetRequest && { request: assetRequest }),
   });
   let closed = false;
   const close = () => {
@@ -140,9 +190,7 @@ export async function openPageReader({
   signal.addEventListener("abort", close, { once: true });
 
   try {
-    const address = pageSyncAddress(pageId, href, null, BUILD_FEATURES);
-    address.searchParams.set("sender", peerId);
-    const socket = new WebSocket(address);
+    const socket = new WebSocket(address(peerId));
     socket.binaryType = "arraybuffer";
     sockets.push(socket);
     let refusal: ReturnType<typeof admissionCloseOutcome>;

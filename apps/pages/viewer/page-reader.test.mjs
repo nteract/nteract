@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PageReaderRefused, openPageReader } from "./page-reader.ts";
+import * as A from "@automerge/automerge";
+import { interpretAsDocumentId } from "../shared/automerge-url.ts";
+import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
+import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
+import { PAGE_FAMILY_MODULES } from "../worker/document-modules.ts";
+import { PlainSync, treeOf } from "../worker/plain-sync.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { readableFormats } from "../model/document-types.ts";
+import { pageSyncAddress } from "./page-connection.ts";
+import { PageReaderRefused, connectPageReader, openPageReader } from "./page-reader.ts";
 
 const P1 = "11111111-1111-4111-8111-111111111111";
 const access = (role) => ({
@@ -62,4 +71,85 @@ test("a connect answer without an identity or document is unavailable", async ()
   await assert.rejects(open(answer({ identity: null })).reader, refusedWith("unavailable"));
   await assert.rejects(open(answer({ documentId: undefined })).reader, refusedWith("unavailable"));
   await assert.rejects(open(answer({ access: { role: "owner" } })).reader, /Invalid Page access/);
+});
+
+// The socket half over a real host: PlainSync serving a Page document, and a
+// WebSocket double the reader opens at the address it is given.
+test("connectPageReader reads the Page over the address and asset request it is given", async (t) => {
+  const plain = new PlainSync({
+    storage: new PlainHostStorage(),
+    modules: PAGE_FAMILY_MODULES,
+    policy: {
+      account: () => ({ role: "viewer", canWrite: false, canComment: false, generation: 0 }),
+      leaseExpiresAt: () => Infinity,
+    },
+  });
+  await plain.load([]);
+  t.after(() => plain.close());
+  const documentId = interpretAsDocumentId(crypto.getRandomValues(new Uint8Array(16)));
+  await plain.host.seed(
+    treeOf(documentId),
+    "page",
+    A.from({ title: "Read over a render socket", blocks: {} }, { actor: "00".repeat(16) }),
+  );
+  const opened = [];
+  t.mock.method(globalThis, "WebSocket", function (url) {
+    opened.push(String(url));
+    const events = new EventTarget();
+    const link = framePipe();
+    Object.defineProperty(this, "binaryType", { value: "blob", writable: true });
+    Object.defineProperty(this, "readyState", { value: 0, writable: true });
+    this.addEventListener = events.addEventListener.bind(events);
+    this.removeEventListener = events.removeEventListener.bind(events);
+    this.dispatchEvent = events.dispatchEvent.bind(events);
+    this.send = (bytes) => link.client.send(decodeFrame(bytes));
+    this.close = () => {
+      this.readyState = 3;
+      link.client.close();
+    };
+    link.client.onMessage((frame) =>
+      events.dispatchEvent(
+        Object.assign(new Event("message"), { data: encodeFrame(frame).buffer }),
+      ),
+    );
+    link.client.onClose(() => events.dispatchEvent(new Event("close")));
+    plain.accept(
+      new EventTarget(),
+      { principal: "account:render", driver: "Browser", canWrite: false },
+      {
+        transport: link.host,
+        features: [...BUILD_FEATURES],
+        formats: readableFormats(),
+        readOnly: true,
+      },
+    );
+    queueMicrotask(() => {
+      this.readyState = 1;
+      events.dispatchEvent(new Event("open"));
+    });
+  });
+  const request = async () => Response.json({});
+  const reader = await connectPageReader({
+    pageId: P1,
+    answer: { serverSenderId: "pages-host", documentId },
+    address: () =>
+      pageSyncAddress(P1, "http://localhost:9894/", null, BUILD_FEATURES, `/render/${P1}/sync`),
+    request,
+    signal: new AbortController().signal,
+  });
+  try {
+    assert.equal(reader.doc.title, "Read over a render socket");
+    assert.equal(reader.sources.request, request, "the source store reads bytes with `request`");
+    assert.equal(opened.length, 1);
+    const address = new URL(opened[0]);
+    assert.equal(address.protocol, "ws:");
+    assert.equal(address.pathname, `/render/${P1}/sync`);
+    assert.deepEqual(
+      [...address.searchParams.keys()].sort(),
+      ["formats", "schema_features", "sync"],
+      "the render socket's address names no page or sender",
+    );
+  } finally {
+    reader.close();
+  }
 });
