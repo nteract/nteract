@@ -117,10 +117,14 @@ test("the owner uploads both themes; the card object names the hash once both la
   const hash = await hashOf(pageId);
   const light = await upload("owner", pageId, { theme: "light", kind: "webp" });
   assert.equal(light.status, 201, JSON.stringify(light.body));
-  assert.deepEqual(light.body, { card_hash: null, themes: { light: "webp" } });
+  assert.deepEqual(light.body, { card_hash: null, owner_drew: false, themes: { light: "webp" } });
   const dark = await upload("owner", pageId, { theme: "dark", kind: "png" });
   assert.equal(dark.status, 201, JSON.stringify(dark.body));
-  assert.deepEqual(dark.body, { card_hash: hash, themes: { light: "webp", dark: "png" } });
+  assert.deepEqual(dark.body, {
+    card_hash: hash,
+    owner_drew: true,
+    themes: { light: "webp", dark: "png" },
+  });
   assert.ok(assets.objects.has(cardImageKey(pageId, hash, "light", "webp")));
   assert.ok(assets.objects.has(cardImageKey(pageId, hash, "dark", "png")));
   const stored = assets.objects.get(cardImageKey(pageId, hash, "dark", "png"));
@@ -130,7 +134,7 @@ test("the owner uploads both themes; the card object names the hash once both la
   const pointer = await send("owner", "GET", `/api/pages/${pageId}/card-image`);
   assert.equal(pointer.status, 200);
   assert.equal(pointer.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual(await pointer.json(), { card_hash: hash });
+  assert.deepEqual(await pointer.json(), { card_hash: hash, owner_drew: true });
 
   // page_cards names both images beside the JSON card of the same hash.
   const cards = await w.call("owner", "page_cards", { page_ids: [pageId] });
@@ -147,24 +151,64 @@ test("the owner uploads both themes; the card object names the hash once both la
   );
 });
 
-test("only the owner uploads: editors, viewers, strangers and read-only keys are refused", async (t) => {
+test("writers upload; viewers, strangers and read-only keys are refused", async (t) => {
   const { w, assets, create, upload } = await imagesWorld(t);
   const pageId = await create();
-  await setRole(w, pageId, w.member, "editor");
-  const editor = await upload("member", pageId);
-  assert.equal(editor.status, 403, JSON.stringify(editor.body));
-  assert.equal(editor.body.code, "not_page_owner");
   await setRole(w, pageId, w.member, "viewer");
-  assert.equal((await upload("member", pageId)).status, 403);
+  const viewer = await upload("member", pageId);
+  assert.equal(viewer.status, 403, JSON.stringify(viewer.body));
   const stranger = await upload("stranger", pageId);
   assert.ok([403, 404].includes(stranger.status), String(stranger.status));
   assert.equal((await upload("reader", pageId)).status, 403);
-  assert.equal(assets.objects.has(cardImagePointerKey(pageId)), false);
   assert.equal(
     [...assets.objects.keys()].some((key) => key.includes("/card/")),
     false,
     "a refused upload stores nothing",
   );
+  await setRole(w, pageId, w.member, "editor");
+  const editor = await upload("member", pageId);
+  assert.equal(editor.status, 201, JSON.stringify(editor.body));
+  assert.deepEqual(recordOf(assets, pageId).uploaders, {
+    light: { principal: w.member, owner: false },
+  });
+});
+
+test("an editor's picture shows until the owner's capture replaces it; the owner's stays", async (t) => {
+  const { w, assets, hashOf, create, send, upload } = await imagesWorld(t);
+  const pageId = await create();
+  const hash = await hashOf(pageId);
+  await setRole(w, pageId, w.member, "editor");
+  for (const theme of ["light", "dark"])
+    assert.equal((await upload("member", pageId, { theme })).status, 201);
+  // Readers see the editor's picture; the owner's tab reads it as not its own.
+  const cards = await w.call("owner", "page_cards", { page_ids: [pageId] });
+  assert.equal(cards.body.cards[pageId].image.card_hash, hash);
+  const pointer = await send("owner", "GET", `/api/pages/${pageId}/card-image`);
+  assert.deepEqual(await pointer.json(), { card_hash: hash, owner_drew: false });
+
+  // The owner's gap is its own: the editor's uploads don't hold it back.
+  const light = await upload("owner", pageId, { theme: "light", kind: "png" });
+  assert.equal(light.status, 201, JSON.stringify(light.body));
+  assert.equal(light.body.owner_drew, false, "the dark theme is still the editor's");
+  const dark = await upload("owner", pageId, { theme: "dark", kind: "png" });
+  assert.deepEqual(dark.body, {
+    card_hash: hash,
+    owner_drew: true,
+    themes: { light: "png", dark: "png" },
+  });
+  assert.deepEqual(recordOf(assets, pageId).uploaders, {
+    light: { principal: w.owner, owner: true },
+    dark: { principal: w.owner, owner: true },
+  });
+
+  // For the same first screen, the owner's picture stays, bytes and all.
+  const before = assets.objects.get(cardImageKey(pageId, hash, "light", "png"));
+  w.page(pageId).cardImageGuard = new CardImageGuard(0);
+  const kept = await upload("member", pageId, { theme: "light", kind: "png" });
+  assert.equal(kept.status, 409, JSON.stringify(kept.body));
+  assert.equal(kept.body.code, "card_image_owner_drawn");
+  assert.equal(assets.objects.get(cardImageKey(pageId, hash, "light", "png")), before);
+  assert.equal(recordOf(assets, pageId).uploaders.light.owner, true);
 });
 
 test("the body must be a small WebP, PNG or JPEG, and the hash the host's current one", async (t) => {
@@ -312,7 +356,11 @@ test("a smaller image re-uploaded under the same hash, theme and extension repla
   const deletes = t.mock.method(assets, "delete");
   const again = await upload("owner", pageId, { theme: "light", body: small, type: "image/png" });
   assert.equal(again.status, 201, JSON.stringify(again.body));
-  assert.deepEqual(again.body, { card_hash: hash, themes: { light: "png", dark: "png" } });
+  assert.deepEqual(again.body, {
+    card_hash: hash,
+    owner_drew: true,
+    themes: { light: "png", dark: "png" },
+  });
   // The record swap and its cleanup leave the object just written alone.
   assert.deepEqual(
     deletes.mock.calls.map((call) => call.arguments[0]),
@@ -343,7 +391,11 @@ test("a PNG shrunk to WebP moves the record to .webp and deletes the .png", asyn
   w.page(pageId).cardImageGuard = new CardImageGuard(0);
   const light = await upload("owner", pageId, { theme: "light", kind: "webp" });
   assert.equal(light.status, 201, JSON.stringify(light.body));
-  assert.deepEqual(light.body, { card_hash: hash, themes: { light: "webp", dark: "png" } });
+  assert.deepEqual(light.body, {
+    card_hash: hash,
+    owner_drew: true,
+    themes: { light: "webp", dark: "png" },
+  });
   const keys = () => [...assets.objects.keys()].filter((key) => key.includes("/card/")).sort();
   assert.deepEqual(keys(), [
     cardImageKey(pageId, hash, "dark", "png"),
@@ -771,7 +823,11 @@ test("a card is one R2 read; a legacy card adds its pointer's and keeps its pict
     head: [cardImagePointerKey(pageId)],
   });
   const stored = await send("owner", "GET", `/api/pages/${pageId}/card-image`);
-  assert.deepEqual(await stored.json(), { card_hash: hash }, "the owner's tab sees the picture");
+  assert.deepEqual(
+    await stored.json(),
+    { card_hash: hash, owner_drew: true },
+    "the owner's tab sees the picture",
+  );
   assert.equal((await send("owner", "GET", url("light", "webp"))).status, 200);
 
   // An upload starts from the pointer's record and writes it into card.json:

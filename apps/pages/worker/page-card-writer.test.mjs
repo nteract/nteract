@@ -656,7 +656,16 @@ test("a card write over a legacy object copies the legacy pointer's record", asy
   assert.deepEqual(metadata, {
     card_hash: H2,
     content_updated_at: "",
-    ...cardImageMetadata({ card_hash: H2, revision: 4, themes: { light: "webp", dark: "png" } }),
+    // The pointer predates uploaders, so its themes read as the owner's.
+    ...cardImageMetadata({
+      card_hash: H2,
+      revision: 4,
+      themes: { light: "webp", dark: "png" },
+      uploaders: {
+        light: { principal: null, owner: true },
+        dark: { principal: null, owner: true },
+      },
+    }),
   });
   assert.deepEqual(answer(h), { card: H2, image: H2 }, "the picture survives the rewrite");
   // The record now lives in card.json: the next write never reads the pointer.

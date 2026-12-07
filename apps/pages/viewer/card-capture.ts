@@ -12,6 +12,8 @@
 //
 // The stored image's hash comes from one `GET /api/pages/:id/card-image`
 // when the Page opens, then from each upload's answer: no request per edit.
+// A picture an editor uploaded counts as none (`owner_drew`), so the
+// owner's capture draws over it.
 //
 // A tab never captures on Save-Data, on a device reporting under 2 GB of
 // memory (card-raster.ts captureAllowed), or for anyone but the Page's owner
@@ -30,6 +32,13 @@ import {
 } from "rxjs";
 import { defineMachine, reject } from "../shared/machine.ts";
 import { captureAllowed } from "./card-raster.ts";
+
+/** The stored image's hash, or null when there is none or an editor drew it. */
+export function ownersHash(body: unknown): string | null {
+  const answer = body as { card_hash?: unknown; owner_drew?: unknown } | null;
+  if (answer?.owner_drew === false) return null;
+  return typeof answer?.card_hash === "string" ? answer.card_hash : null;
+}
 
 export type PageAutomergeDoc = import("@automerge/automerge/slim").Doc<
   import("../types/pages.d.ts").PageDoc
@@ -542,8 +551,7 @@ export function captureCards(
       readStored: async () => {
         const response = await fetch(`/api/pages/${pageId}/card-image`);
         if (!response.ok) throw Error(`card image state answered ${response.status}`);
-        const body = (await response.json()) as { card_hash?: string | null };
-        return body.card_hash ?? null;
+        return ownersHash(await response.json());
       },
       capture: async (hash, signal) => {
         const shell = await loadShell();
@@ -573,8 +581,7 @@ export function captureCards(
             },
           );
           if (!response.ok) throw Error(`card image upload answered ${response.status}`);
-          const body = (await response.json()) as { card_hash?: string | null };
-          stored = body.card_hash ?? null;
+          stored = ownersHash(await response.json());
         }
         return stored;
       },
