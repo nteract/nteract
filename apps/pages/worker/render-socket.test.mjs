@@ -27,7 +27,7 @@ import {
 } from "./oauth-store.ts";
 import { secretHash } from "@nteract/session";
 import { storedUsage } from "./usage-store.ts";
-import { authenticate } from "./auth.ts";
+import { authenticate, withDomainAccess } from "./auth.ts";
 
 const origin = "https://pages.invalid";
 const namespace = "user:anaconda-fixture";
@@ -848,4 +848,123 @@ test("a renewal that resolves after the socket closed changes nothing", async (t
   await settle();
   assert.equal(renewed.mock.callCount(), 0, "the closed connection is not renewed");
   assert.equal(timeouts.mock.callCount(), 0, "and no expiry timer is armed for it");
+});
+
+/** A render session minted by a reader with no member row of their own,
+ * whose read rests on the Page's company domain grant, which their API key's
+ * verified email proves for one more minute. */
+async function domainCookie(h) {
+  h.env.PAGES_COMPANY_VIEW_DOMAINS = "anaconda.com";
+  h.page.metadata = {
+    ...h.page.metadata,
+    acl: {
+      ...h.page.metadata.acl,
+      domainView: { domain: "anaconda.com", namespace, role: "viewer" },
+    },
+  };
+  const identity = await withDomainAccess(
+    {
+      principal: `${namespace}:domain-reader`,
+      namespace,
+      canWrite: true,
+      credentialKind: "api-key",
+      verifiedEmail: "reader@anaconda.com",
+      verifiedEmailUntil: Date.now() + 60_000,
+      expiresAt: Date.now() + 60_000,
+    },
+    h.env,
+  );
+  assert.ok(identity.domainAccess, "the minter holds a domain lease");
+  const { url } = await issueRenderLink(h.storage, { pageId, identity, origin });
+  return exchange(h, url);
+}
+
+test("a render socket resting on a domain grant closes at domain_exp", async (t) => {
+  const h = await setup(t);
+  const opensAt = Date.now();
+  const render = await opened(await renderUpgrade(h, { cookie: await domainCookie(h) }));
+  await render.sync(documentId(h));
+  t.mock.timers.tick(59_999 - (Date.now() - opensAt));
+  await settle();
+  assert.equal(render.socket.closed, null, "open before domain_exp");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.ok(render.socket.closed, "closed at domain_exp, nine minutes before exp");
+});
+
+test("a Page in Trash refuses a grant-only reader's render socket as not found", async (t) => {
+  const h = await setup(t);
+  const cookie = await domainCookie(h);
+  const revision = (await h.tool("owner", "read_page", { include_content: false })).body.revision;
+  const trashed = await h.call("owner", "/internal/trash", {
+    page_id: pageId,
+    revision,
+    nonce: "render-socket-trash-domain",
+  });
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  const response = await renderUpgrade(h, { cookie });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).code, "page_not_found");
+});
+
+/** The upgrade query with only the Page document's format declared. */
+const pageOnlyQuery = () =>
+  `sync=automerge&formats=${BUILD_FORMATS.split(",")
+    .filter((pair) => pair.startsWith("pages.page:"))
+    .join(",")}&schema_features=${BUILD_FEATURES.join(",")}`;
+
+/** The refusal code a socket upgrade answered, as JSON or as a close. */
+async function refusalCode(response) {
+  if (response.status !== 101) return (await response.json()).code;
+  await settle();
+  return response.webSocket.closed?.reason;
+}
+
+test("a render socket needs only the Page format; a member's socket needs every member format", async (t) => {
+  const h = await setup(t);
+  const render = await opened(
+    await worker.fetch(
+      new Request(`${origin}/render/${pageId}/sync?${pageOnlyQuery()}`, {
+        headers: {
+          upgrade: "websocket",
+          origin,
+          "sec-fetch-site": "same-origin",
+          cookie: await renderCookie(h),
+        },
+      }),
+      h.env,
+    ),
+  );
+  const { doc } = await render.sync(documentId(h));
+  assert.deepEqual(A.getHeads(doc), hostHeads(h));
+  const member = await worker.fetch(
+    new Request(`${origin}/api/sync?${pageOnlyQuery()}&page=${pageId}`, {
+      headers: { upgrade: "websocket", authorization: `Bearer ${h.tokens.member}` },
+    }),
+    h.env,
+  );
+  assert.equal(await refusalCode(member), "schema_unsupported");
+});
+
+test("a view document syncs to a render socket", async (t) => {
+  const h = await setup(t);
+  const { view } = await sourcedAndViewed(h);
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  const { doc } = await render.sync(view);
+  assert.notDeepEqual(A.getHeads(doc), []);
+  assert.deepEqual(A.getHeads(doc), await storedHeads(h, view));
+});
+
+test("opening and closing a render socket sends a listening member no frame", async (t) => {
+  const h = await setup(t);
+  const member = await opened(await viewerUpgrade(h));
+  await member.sync(documentId(h));
+  await settle();
+  const heard = member.frames.length;
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h, "member") }));
+  await render.sync(documentId(h));
+  render.socket.close();
+  await settle();
+  assert.ok(render.socket.closed);
+  assert.deepEqual(member.frames.slice(heard), []);
 });
