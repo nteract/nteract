@@ -580,8 +580,12 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // Metafile paths are relative to the real dist path; tmpdir() can be a symlink.
   const dist = realpathSync(mkdtempSync(path.join(tmpdir(), "pages-viewer-split-")));
   t.after(() => rmSync(dist, { recursive: true, force: true }));
+  const options = viewerBuildOptions(app, dist);
   const result = await build({
-    ...viewerBuildOptions(app, dist),
+    ...options,
+    // The build writes .output-dist first. Another test may be writing it
+    // now, so the split check leaves the generated frame text out.
+    external: [...(options.external ?? []), "../.output-dist/*"],
     write: false,
     logLevel: "silent",
   });

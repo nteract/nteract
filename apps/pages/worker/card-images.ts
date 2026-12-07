@@ -30,14 +30,21 @@
 // scans at most four prefix-listing pages; it may not collect every orphan.
 // Successful-swap cleanup is not fenced and can still race with key reuse.
 //
-// Who writes. Only the Page owner, checked by the Page host's own policy
-// (`authorizeCardImageUpload`, run inside the Page object), never D1. The
+// Who writes. The Page's writers, the owner and its editors, checked by the
+// Page host's own policy (`authorizeCardImageUpload`, run inside the Page
+// object), never D1. The record keeps each theme's uploader and whether it
+// was the owner. For one hash an owner's theme stays: an editor's upload of
+// it is refused, while the owner's replaces an editor's. The owner's capture
+// reads a picture as stored only when the owner drew both themes, so it
+// draws over an editor's. The check runs before the bytes are written; an
+// editor's upload racing the owner's for one theme can still leave the
+// editor's bytes under the owner's record. The
 // host also requires the upload's hash to be the `card_hash` of its loaded
 // document, so a capture of an older first screen is refused, and allows one
-// upload per theme per minute. Each admitted upload gets the host's next
+// upload per theme per minute for each writer. Each admitted upload gets the host's next
 // revision, and the record refuses a swap to an older one (storeCardImage).
 // The server can't check that the pixels match
-// the content: that is the same trust as an image the owner inserts into the
+// the content: that is the same trust as an image a writer inserts into the
 // Page, and only people who can read the Page see it.
 //
 // Who reads. `GET /api/pages/:id/card-image/<hash>-<theme>.<ext>` decides
@@ -67,10 +74,14 @@ export type CardR2Bucket = Omit<PagesR2Bucket, "head" | "get"> & {
   head(key: string): Promise<CardR2Object | null>;
   get(key: string, options?: Record<string, unknown>): Promise<CardR2Object | null>;
 };
+/** Who uploaded a theme. `principal` is null for an image stored before
+ * uploads were recorded; those were all the owner's. */
+export type CardImageUploader = { principal: string | null; owner: boolean };
 export type CardImageRecord = {
   card_hash: string | null;
   revision: number;
   themes: Partial<Record<CardImageTheme, CardImageExt>>;
+  uploaders: Partial<Record<CardImageTheme, CardImageUploader>>;
 };
 export type CardImageView = {
   card_hash: string;
@@ -168,7 +179,7 @@ function matchesContentType<T extends { mime_type: string }>(
 }
 
 /**
- * A record `{ card_hash, revision, themes }` from its stored fields. A
+ * A record `{ card_hash, revision, themes, uploaders }` from its stored fields. A
  * theme whose extension isn't one this build writes counts as missing.
  */
 function imageRecord(
@@ -177,15 +188,22 @@ function imageRecord(
   metadata: Record<string, string | undefined>,
 ): CardImageRecord {
   const themes: Partial<Record<CardImageTheme, CardImageExt>> = {};
+  const uploaders: Partial<Record<CardImageTheme, CardImageUploader>> = {};
   for (const theme of CARD_IMAGE_THEMES) {
     const ext = metadata[theme];
-    if (ext && MEDIA_TYPES[ext]) themes[theme] = ext as CardImageExt;
+    if (!ext || !MEDIA_TYPES[ext]) continue;
+    themes[theme] = ext as CardImageExt;
+    uploaders[theme] = {
+      principal: metadata[`${theme}_by`] || null,
+      owner: metadata[`${theme}_role`] !== "writer",
+    };
   }
   const number = Number(revision);
   return {
     card_hash: validCardHash(hash) ? hash : null,
     revision: Number.isSafeInteger(number) && number > 0 ? number : 0,
     themes,
+    uploaders,
   };
 }
 
@@ -222,13 +240,30 @@ export function cardImageMetadata(record: CardImageRecord | null | undefined): {
   image_revision: string;
   light: string;
   dark: string;
+  light_by: string;
+  dark_by: string;
+  light_role: string;
+  dark_role: string;
 } {
+  const role = (theme: CardImageTheme) => {
+    const uploader = record?.uploaders?.[theme];
+    return uploader ? (uploader.owner ? "owner" : "writer") : "";
+  };
   return {
     image_hash: record?.card_hash ?? "",
     image_revision: String(record?.revision ?? 0),
     light: record?.themes?.light ?? "",
     dark: record?.themes?.dark ?? "",
+    light_by: record?.uploaders?.light?.principal ?? "",
+    dark_by: record?.uploaders?.dark?.principal ?? "",
+    light_role: role("light"),
+    dark_role: role("dark"),
   };
+}
+
+/** Whether the owner uploaded every theme of `record`. */
+export function ownerDrew(record: CardImageRecord | null | undefined): boolean {
+  return CARD_IMAGE_THEMES.every((theme) => record?.uploaders?.[theme]?.owner === true);
 }
 
 /**
@@ -363,6 +398,8 @@ export async function storeCardImage(
     bytes,
     contentType,
     revision = 0,
+    uploader,
+    reencode = false,
   }: {
     pageId: string;
     hash: string;
@@ -370,14 +407,33 @@ export async function storeCardImage(
     bytes: Uint8Array;
     contentType?: string | null;
     revision?: number;
+    uploader: CardImageUploader;
+    /** A smaller copy of the stored image: the theme keeps its uploader. */
+    reencode?: boolean;
   },
 ): Promise<{
   etag: string | undefined;
   card_hash: string;
   revision: number;
   themes: Partial<Record<CardImageTheme, CardImageExt>>;
+  uploaders: Partial<Record<CardImageTheme, CardImageUploader>>;
 }> {
   const inspected = matchesContentType(inspectCardImage(bytes), contentType);
+  const keepsOwner = (previous: CardImageRecord | null) => {
+    if (!uploader.owner && previous?.card_hash === hash && previous.uploaders[theme]?.owner)
+      throw new HttpError(
+        409,
+        "The Page owner's card image for this first screen stays",
+        "card_image_owner_drawn",
+      );
+  };
+  // Refused before the bytes are written, so an editor doesn't overwrite the
+  // owner's image under the key the two share, unless the owner's upload
+  // lands between this check and the write (see the module header).
+  if (!uploader.owner) {
+    const card = await bucket.head(cardKey(pageId));
+    keepsOwner(await readCardImageRecord(bucket, pageId, card ? card.customMetadata : undefined));
+  }
   const imageKey = cardImageKey(pageId, hash, theme, inspected.ext);
   await bucket.put(imageKey, bytes, {
     httpMetadata: { contentType: inspected.mime_type, cacheControl: "private, no-store" },
@@ -388,6 +444,7 @@ export async function storeCardImage(
     const metadata = card?.customMetadata ?? {};
     const body = card ? await card.text() : "null";
     const previous = await readCardImageRecord(bucket, pageId, card ? metadata : undefined);
+    keepsOwner(previous);
     const same = previous?.card_hash === hash;
     if (previous && !same && previous.revision > revision) {
       // The hash/theme key is shared: a newer accepted upload may already
@@ -399,9 +456,13 @@ export async function storeCardImage(
       ...(same && previous ? previous.themes : {}),
       [theme]: inspected.ext,
     };
+    const uploaders: Partial<Record<CardImageTheme, CardImageUploader>> = {
+      ...(same && previous ? previous.uploaders : {}),
+      [theme]: (reencode && same && previous?.uploaders[theme]) || uploader,
+    };
     const kept = same && previous ? Math.max(previous.revision, revision) : revision;
 
-    const record: CardImageRecord = { card_hash: hash, revision: kept, themes };
+    const record: CardImageRecord = { card_hash: hash, revision: kept, themes, uploaders };
     const written = await bucket.put(cardKey(pageId), body, {
       httpMetadata: { contentType: "application/json" },
       customMetadata: { ...metadata, ...cardImageMetadata(record) },
@@ -418,7 +479,7 @@ export async function storeCardImage(
           .filter((key) => !keep.has(key))
       : [];
     await Promise.allSettled(stale.map((key) => bucket.delete(key)));
-    return { etag: written.etag, card_hash: hash, revision: kept, themes };
+    return { etag: written.etag, card_hash: hash, revision: kept, themes, uploaders };
   }
   throw new HttpError(503, "Card image storage is busy; try again", "card_image_busy");
 }
@@ -460,11 +521,12 @@ export async function deleteCardObjects(bucket: CardR2Bucket, pageId: string): P
  *
  * - `account()` is the host policy's edit check (`policy.account(identity,
  *   true)`): it refuses readers, a read-only credential and a trashed Page.
- * - The caller must be `owner`. Editors can already insert any image, so
- *   they could be admitted later; for now only the owner's tab captures.
+ * - Any writer passes; the answer says whether it is `owner`. Editors can
+ *   already insert any image into the Page.
  * - `currentHash()` is the `card_hash` of the host's loaded document. An
  *   upload for any other hash is stale.
- * - `guard` admits one upload per theme per CARD_IMAGE_UPLOAD_GAP_MS.
+ * - `guard` admits one upload per theme per CARD_IMAGE_UPLOAD_GAP_MS, the
+ *   owner's apart from each editor's, so one writer never spends another's.
  */
 export async function authorizeCardImageUpload({
   args,
@@ -484,23 +546,26 @@ export async function authorizeCardImageUpload({
   currentHash: () => Promise<string | null> | string | null;
   guard: CardImageGuard;
   now?: number;
-}): Promise<{ page_id: string; card_hash: string }> {
+}): Promise<{ page_id: string; card_hash: string; principal: string; owner: boolean }> {
   if (args?.page_id !== pageId || !validCardHash(args.hash) || !validCardTheme(args.theme))
     throw new HttpError(400, "Invalid card image request", "invalid_card_image");
   account();
-  if (identity?.principal !== owner)
-    throw new HttpError(403, "Only the Page owner uploads card images", "not_page_owner");
+  const principal = identity?.principal;
+  if (typeof principal !== "string" || !principal)
+    throw new HttpError(403, "Only the Page's writers upload card images", "not_page_writer");
+  const isOwner = principal === owner;
   const current = await currentHash();
   if (current !== args.hash)
     throw new HttpError(409, "This card image is for an older first screen", "card_image_stale");
-  const wait = guard.wait(args.theme, now);
+  const slot = isOwner ? args.theme : `${args.theme}/${principal}`;
+  const wait = guard.wait(slot, now);
   if (wait > 0)
     throw Object.assign(
       new HttpError(429, "Card images upload at most once a minute", "card_image_rate_limited"),
       { retryAfter: Math.ceil(wait / 1000) },
     );
-  guard.accept(args.theme, now);
-  return { page_id: pageId, card_hash: current };
+  guard.accept(slot, now);
+  return { page_id: pageId, card_hash: current, principal, owner: isOwner };
 }
 
 /** One Page's upload gap, per theme. It lives in the Page object's memory:
@@ -533,6 +598,8 @@ const CARD_IMAGE_CODES = new Set([
   "card_image_stale",
   "card_image_rate_limited",
   "card_image_busy",
+  "card_image_owner_drawn",
+  "not_page_writer",
 ]);
 
 /**
@@ -567,13 +634,16 @@ function cardImageHeaders(response: Response, cache: string = "private, no-store
  * The card image routes, at the Worker edge. Bytes never enter a Durable
  * Object.
  *
- * - `PUT /api/pages/:id/card-image?hash=&theme=`: the owner's upload.
+ * - `PUT /api/pages/:id/card-image?hash=&theme=[&reencode=1]`: a writer's
+ *   upload. `reencode=1` marks a smaller copy of the stored image (the
+ *   library's shrink pass): the theme keeps its uploader.
  *   `authorizeUpload({ hash, theme })` is the Page host's check; it answers
- *   `{ revision }` (see storeCardImage). After the write, `recheckUpload()`
+ *   `{ revision, principal, owner }` (see storeCardImage). After the write, `recheckUpload()`
  *   asks the host again: a Page purged meanwhile admits no one, and its card
  *   object and images are deleted here.
  * - `GET /api/pages/:id/card-image`: the stored image's hash, for the
- *   owner's scheduler: `{ card_hash }`, null until both themes exist.
+ *   owner's scheduler: `{ card_hash, owner_drew }`, the hash null until
+ *   both themes exist. An upload answers the same fields.
  * - `GET|HEAD /api/pages/:id/card-image/<hash>-<theme>.<ext>`: the image.
  *
  * Both reads ask `authorizeRead(identity)`, the decision page_cards makes:
@@ -611,6 +681,7 @@ export async function handleCardImage(
     const url = new URL(request.url);
     const hash = url.searchParams.get("hash");
     const theme = url.searchParams.get("theme");
+    const reencode = url.searchParams.get("reencode") === "1";
     if (upload && (!validCardHash(hash) || !validCardTheme(theme)))
       throw new HttpError(400, "Invalid card hash or theme", "invalid_card_image");
     const identity = await authenticate(request, env);
@@ -619,6 +690,7 @@ export async function handleCardImage(
 
     let bytes: Uint8Array | undefined;
     let revision = 0;
+    let uploader: CardImageUploader | undefined;
     if (upload) {
       bytes = await readImageBody(request, {
         maxBytes: CARD_IMAGE_MAX_BYTES,
@@ -630,10 +702,17 @@ export async function handleCardImage(
         theme: theme as CardImageTheme,
       });
       if (!access.ok) return cardImageHeaders(access);
-      const accessBody = (await access.json()) as { revision?: unknown };
+      const accessBody = (await access.json()) as {
+        revision?: unknown;
+        principal?: unknown;
+        owner?: unknown;
+      };
       revision = accessBody.revision as number;
       if (!Number.isSafeInteger(revision) || revision < 1)
         throw new Error("The Page host answered no card image revision");
+      if (typeof accessBody.principal !== "string" || typeof accessBody.owner !== "boolean")
+        throw new Error("The Page host answered no card image uploader");
+      uploader = { principal: accessBody.principal, owner: accessBody.owner };
     } else if (!(await timingFor(request).measure("allowed", () => authorizeRead(identity)))) {
       throw new HttpError(404, "Card image not found");
     }
@@ -647,6 +726,8 @@ export async function handleCardImage(
         bytes: bytes as Uint8Array,
         contentType: request.headers.get("content-type"),
         revision,
+        uploader: uploader as CardImageUploader,
+        reencode,
       });
       const current = await recheckUpload();
       if (!current.ok) {
@@ -655,7 +736,11 @@ export async function handleCardImage(
       }
       return cardImageHeaders(
         Response.json(
-          { card_hash: cardImageView(pageId, stored)?.card_hash ?? null, themes: stored.themes },
+          {
+            card_hash: cardImageView(pageId, stored)?.card_hash ?? null,
+            owner_drew: ownerDrew(stored as CardImageRecord),
+            themes: stored.themes,
+          },
           { status: 201 },
         ),
       );
@@ -663,11 +748,11 @@ export async function handleCardImage(
     if (pointer) {
       const measure: BucketMeasure = (read) => timingFor(request).measure("r2", read);
       const card = await measure(() => bucket.head(cardKey(pageId)));
-      const view = cardImageView(
-        pageId,
-        await readCardImageRecord(bucket, pageId, card?.customMetadata, measure),
+      const record = await readCardImageRecord(bucket, pageId, card?.customMetadata, measure);
+      const view = cardImageView(pageId, record);
+      return cardImageHeaders(
+        Response.json({ card_hash: view?.card_hash ?? null, owner_drew: ownerDrew(record) }),
       );
-      return cardImageHeaders(Response.json({ card_hash: view?.card_hash ?? null }));
     }
     const [, imageHash, imageTheme, ext] = parsed as RegExpExecArray;
     const key = cardImageKey(pageId, imageHash, imageTheme, ext);

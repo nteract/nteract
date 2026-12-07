@@ -285,7 +285,14 @@ test("twenty cards cost twenty R2 reads, pictures included", async (t) => {
   for (const pageId of ids.slice(0, 10)) {
     const hash = assets.card(cardKey(pageId)).card_hash;
     for (const theme of ["light", "dark"])
-      await storeCardImage(assets, { pageId, hash, theme, bytes: WEBP, revision: 1 });
+      await storeCardImage(assets, {
+        pageId,
+        hash,
+        theme,
+        bytes: WEBP,
+        revision: 1,
+        uploader: { principal: null, owner: true },
+      });
   }
   assets.reads.length = 0;
   assets.heads.length = 0;

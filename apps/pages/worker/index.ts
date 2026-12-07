@@ -255,6 +255,7 @@ import { holdsSlot, operationIntent, replies } from "./operation-intent.ts";
 import {
   CONTENT_ACTIVITY_KEY,
   ContentActivity,
+  CONTENT_ACTIVITY_INTERVAL_MS,
   acceptedTime,
   changesContent,
   laterTime,
@@ -4759,6 +4760,11 @@ function restoredUsage(
   return { name: state?.name === "waiting" ? "waiting" : "closed" };
 }
 const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
+/** When the Page's JSON card is next due from its alarm (cardDuePass). */
+const CARD_DUE_KEY = "host/card-due";
+/** Boots the alarm tries for one due card before it gives up. */
+const CARD_DUE_TRIES = 3;
+type CardDue = { at: number; tries: number };
 
 type HibernatedAttach = {
   ws: WorkerSocket;
@@ -4802,6 +4808,14 @@ export class Page {
   declare datasetSummaries?: DatasetSummaries;
   declare sourceBytes?: SourceBytesCache;
   declare pageCard?: PageCardWriter | null;
+  /** The stored CARD_DUE_KEY: undefined until read, null when nothing is
+   * due. */
+  declare cardDueAt?: number | null;
+  /** Boots already failed for the due card. */
+  declare cardDueTries?: number;
+  /** A content change, or a creation, that no live request has armed a
+   * card alarm for yet (armCardDue). */
+  declare cardDueWanted?: boolean;
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
   declare views?: Map<string, ViewEntry>;
@@ -5563,8 +5577,89 @@ export class Page {
     else this.persistSocketAttachment(entry);
   }
 
+  /** Read CARD_DUE_KEY once. */
+  async loadCardDue() {
+    if (this.cardDueAt === undefined) {
+      const stored = await this.ctx.storage.get<CardDue>(CARD_DUE_KEY);
+      const tries = stored?.tries;
+      this.cardDueTries = typeof tries === "number" && Number.isFinite(tries) ? tries : 0;
+      this.cardDueAt ??=
+        typeof stored?.at === "number" && Number.isFinite(stored.at) ? stored.at : null;
+    }
+    return this.cardDueAt;
+  }
+
+  /** Store the due card, `tries` boots already failed for it. */
+  async storeCardDue(at: number, tries: number) {
+    await this.ctx.storage.put(CARD_DUE_KEY, { at, tries } satisfies CardDue);
+    this.cardDueAt = at;
+    this.cardDueTries = tries;
+    await this.scheduleNextAlarm();
+  }
+
+  /** From a live request: when content changed or the Page was created
+   * since, make the JSON card due one content window from now, unless one
+   * is due already. The Page's alarm writes it then (cardDuePass), with no
+   * request or socket open. While one is, its content flush writes the card
+   * first, and the alarm finds the hash unchanged. */
+  async armCardDue(now = Date.now()) {
+    if (!this.cardDueWanted || !this.pageCard) return;
+    if (this.storageRefusal() || !this.supportsHibernation()) return;
+    this.cardDueWanted = false;
+    try {
+      if ((await this.loadCardDue()) !== null) return;
+      await this.storeCardDue(now + CONTENT_ACTIVITY_INTERVAL_MS, 0);
+    } catch (error) {
+      // Not armed: the next live request tries again.
+      this.cardDueWanted = true;
+      throw error;
+    }
+  }
+
+  /** From the alarm: write the JSON card if it is due. A change after this
+   * arms the next one. A Page that isn't active is skipped without a boot. A
+   * boot that fails is tried again a window later, CARD_DUE_TRIES times in
+   * all, so a Page that can't boot (a format this build doesn't read) isn't
+   * woken on every alarm. */
+  async cardDuePass(now: number) {
+    const due = await this.loadCardDue();
+    if (due === null || due > now) return;
+    const tries = this.cardDueTries ?? 0;
+    // Null before the delete, so an arm that runs meanwhile stores the next
+    // card after it rather than finding this one still due.
+    this.cardDueAt = null;
+    try {
+      await this.ctx.storage.delete(CARD_DUE_KEY);
+    } catch (error) {
+      // The record stays; hold it a window, so a failing store isn't
+      // retried at once and the card isn't forgotten until eviction.
+      this.cardDueAt ??= now + CONTENT_ACTIVITY_INTERVAL_MS;
+      await this.scheduleNextAlarm();
+      throw error;
+    }
+    if (this.metadata && pageState(this.metadata) !== "active") return;
+    try {
+      await this.documentReady();
+    } catch (error) {
+      if (tries + 1 < CARD_DUE_TRIES && this.cardDueAt === null)
+        await this.storeCardDue(now + CONTENT_ACTIVITY_INTERVAL_MS, tries + 1).catch(() => {
+          // Left wanted, so the next request arms it again.
+          this.cardDueWanted = true;
+        });
+      throw error;
+    }
+    if (pageState(this.metadata) !== "active") return;
+    this.pageCard?.request();
+    this.pageCard?.pump();
+  }
+
   async scheduleNextAlarm({ throwOnError = false } = {}) {
     if (!this.supportsHibernation() || this.storageRefusal()) return;
+    // An evicted host reads its due card back first, so the alarm it armed
+    // before eviction isn't deleted as having nothing to wake for.
+    // A failed read keeps the cached time: scheduling stays best effort.
+    if (this.pageCard !== null)
+      await this.loadCardDue().catch((error) => logFailure(error, "page-card"));
     if (this.alarmRetryAt !== undefined) {
       await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt), throwOnError);
       return;
@@ -5583,6 +5678,7 @@ export class Page {
     const target = nextAlarmAt({
       sockets,
       projectLeaseState: this.projectLease?.state ?? null,
+      cardDueAt: this.cardDueAt ?? null,
       now: Date.now(),
     });
     await this.scheduleAlarmAt(target, throwOnError);
@@ -5883,6 +5979,8 @@ export class Page {
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
     await this.pumpAfterSyncFrame(frame);
+    // The frame's change was observed once it settled, above.
+    await this.armCardDue().catch((error) => logFailure(error, "page-card"));
   }
 
   /** A hibernated socket has no resident serve loop. Its change listener
@@ -6023,6 +6121,7 @@ export class Page {
         /* Already closed. */
       }
     }
+    if (typeof this.cardDueAt === "number") nextAt = Math.min(nextAt, this.cardDueAt);
     return Math.max(now, nextAt);
   }
 
@@ -6041,6 +6140,12 @@ export class Page {
   async alarm() {
     this.scheduledAlarmAt = undefined;
     await this.ready;
+    // Before the socket work and its backoff: a due card needs neither.
+    try {
+      await this.cardDuePass(Date.now());
+    } catch (error) {
+      logFailure(error, "page-card");
+    }
     if (this.alarmRetryAt !== undefined) {
       const now = Date.now();
       if (now < this.alarmRetryAt) {
@@ -6426,8 +6531,10 @@ export class Page {
       this.contentHandle = this.handle;
       this.contentListener ??= ({ patches }) => {
         this.readProjection.invalidate();
-        if (changesContent(patches))
+        if (changesContent(patches)) {
           loadedPageValue(this.contentActivity, "content activity").changed();
+          this.cardDueWanted = true;
+        }
       };
       this.handle.on("change", this.contentListener);
       this.readHeadsChanged ??= () => this.readProjection.invalidate();
@@ -6716,7 +6823,7 @@ export class Page {
   }
 
   /** Stop recording for good and forget the stored content time, title
-   * projection and card: the Page is being deleted. The search push record
+   * projection, card and due card: the Page is being deleted. The search push record
    * and the comment inbox push record stay for `retireIndex`, which deletes
    * each once every reader's index or inbox has answered its removal. A
    * flush already storing
@@ -6738,6 +6845,10 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
+    await this.ctx.storage.delete(CARD_DUE_KEY);
+    this.cardDueAt = null;
+    this.cardDueTries = undefined;
+    this.cardDueWanted = false;
     await clearPrefixes(this.ctx.storage, [SOCKET_JOINED_PREFIX]);
     await this.deleteCard();
   }
@@ -8260,6 +8371,10 @@ export class Page {
         if (!intent) throw new Error("Missing creation intent");
         await this.initializeRepo(intent.metadata);
         await this.finishCreation(intent);
+        // Creating a Page is no content change, and an agent often fills
+        // the Page in over its next edits: its card is due at the window's
+        // end, like an edit's.
+        this.cardDueWanted = true;
         return json(await this.createdReply(intent.metadata.createdReceipt), 201);
       }
       const hidden = this.hiddenRefusal(identity, admissionRoute);
@@ -8436,7 +8551,7 @@ export class Page {
         });
       }
       if (url.pathname === "/internal/card-image/authorize") {
-        // The owner's grid card image (card-images.ts): this host's policy
+        // A writer's grid card image (card-images.ts): this host's policy
         // and its loaded document decide, never D1.
         try {
           const accepted = await authorizeCardImageUpload({
@@ -9100,6 +9215,7 @@ export class Page {
       // waited for a peer's heads) was observed by now, and its flush runs
       // on this request's hold.
       this.contentActivity?.pump();
+      await this.armCardDue().catch((error) => logFailure(error, "page-card"));
       this.searchPush?.pump();
       this.commentInbox?.pump();
       flushUsage(this.env, this.ctx);
