@@ -3859,17 +3859,35 @@ focused reads.
 Mutations require a `nonce`. Content edits also require the observed
 `revision`, and so does a comment on selected text, which is located at it.
 Other comment writes (a block comment, a reply, resolve, reopen, edit and
-delete) take none. `delete_page` takes one as an optional guard. The default
-`conflict_scope:"page"` requires the current revision. `edit_page` can use
-`conflict_scope:"target"` for batches of only `replace_match`, `format_match`
-and `set_node`, without `all`:
-native identity maps
-historical literal ranges into current text, checking text, marks, and structure.
+delete) take none. `delete_page` takes one as an optional guard.
+
+`edit_page` checks its revision by `conflict_scope` (`admitPageEdit` in
+[worker/mutations.ts](worker/mutations.ts)). A passage batch holds only
+`replace_match`, `format_match` and `set_node`.
+
+| `conflict_scope` | Revision is current | Page changed since the revision |
+| --- | --- | --- |
+| omitted | Any batch applies | A passage batch applies when each passage is unchanged, and refuses `409 edit_conflict` when one changed. Any other batch refuses `409 stale_revision` |
+| `"page"` | Any batch applies | `409 stale_revision` |
+| `"target"` | A passage batch applies through the guard; any other batch refuses `target_scope_ops` | The same |
+
+The guard ([model/passage-edits.ts](model/passage-edits.ts)) maps historical
+literal ranges into current text by native identity, checking text, marks, and
+structure.
 A node's `node_id` narrows the match to that node; a block's matches anywhere in
 it. Unrelated edits,
-even within the same block, survive. Deleted/reinserted text is a new target;
-overlapping batch targets are rejected. Structural/Markdown changes retain the
-exact-revision guard. Conflicts provide bounded addresses for focused rereading.
+even within the same block, survive. Deleted/reinserted text is a new target.
+Conflicts provide bounded addresses for focused rereading.
+
+With no scope, a passage batch the guard can't decide past a changed revision
+refuses `stale_revision` as any other batch does, never a refusal of the
+guard's own (`rebasePassageEdits`): `format_match` with `all`, `set_node` on a
+dataframe, a selector that finds nothing at the revision read, overlapping
+targets, or an operation that matches text an earlier one wrote. The same
+request may apply as sent at the current revision, where it runs as page scope
+runs it. `"target"` refuses overlapping targets and dependent operations at
+every revision. `set_source`, `delete_source` and `set_view` write their own
+documents and never conflict with a Page change.
 Guards check the preparation snapshot; native changes can still merge during
 persistence. Tool mutations do not simulate typing or lock out peers.
 
@@ -3936,7 +3954,7 @@ marks on marker characters, which format nothing, are dropped, as every editor
 keystroke in the block already does. Inline embeds (hard breaks, images)
 govern no text. In agent tools a quote's or list item's first paragraph is
 addressed through the container's marker, so a type change there names the
-quote or list item and is refused. In target scope a concurrent
+quote or list item and is refused. Under the passage guard a concurrent
 change to the node's attributes is a `target_structure_changed` conflict, and a
 `set_node` may share its passage with another operation.
 
@@ -4203,10 +4221,11 @@ the point of refusal:
 
 | HTTP & code | Condition |
 | --- | --- |
-| `409 stale_revision` | Exact-revision guard failed (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
+| `409 stale_revision` | The Page changed since the revision and the batch needs the exact one: any batch under `conflict_scope: "page"`, and with no scope any batch the passage guard can't apply past the change (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
+| `409 edit_conflict` | A passage the batch addresses changed since the revision, under the passage guard; `conflicts` lists each `node_id` and `reason` |
 | `400 invalid_revision` | Malformed revision handle |
 | `400 invalid_edit_selector` | Missing `revision`, or unapplicable edit batch (zero/multiple matches, unknown block/op/mark/column, ragged row); carries `error_reason` (below) |
-| `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (guarded `conflict_scope: "target"` edits refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
+| `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
@@ -4372,12 +4391,12 @@ still replay the recorded receipt; these guards run only for new intents.
   operations on that block ([model/block-reads.ts](model/block-reads.ts)).
   An insert, move or node delete replaces the kept read with the read it
   checks its write with; a mark keeps the block's text runs, and a
-  `replace_match` splice updates them. A target-scoped batch's guard
+  `replace_match` splice updates them. The passage guard
   ([model/passage-edits.ts](model/passage-edits.ts)) keeps one read per
   block for each document it reads: the base revision, the current one and
   its dry run. Passage operations search a block of up to
   `MAX_PASSAGE_BLOCK_LENGTH` (262,144 UTF-16 units), set by the
-  target-scope guard, which views and clones the whole document and reads
+  passage guard, which views and clones the whole document and reads
   the block three times; `match_text`, context and replacements are each up
   to 262,144. `scripts/edit-batch-benchmark.mjs` times batches on one large
   block and on the same text split into blocks, in page and target scope.
@@ -5269,9 +5288,9 @@ sources document revision as `s<n>` ([revisions.ts](worker/revisions.ts));
 the letters come from the host's type modules. Results carry `revision`,
 `comment_revision` and, once the Page has sources, `sources_revision`;
 revision refusals (`stale_revision`, `edit_conflict`,
-`resync_required`) carry `current_revision` and `comment_revision`; a
-target-scoped edit's `concurrency` is `{rebased, base_revision,
-observed_revision}`. Arguments are `revision`, `since_revision` and
+`resync_required`) carry `current_revision` and `comment_revision`; an
+edit that passed the passage guard carries `concurrency`: `{rebased,
+base_revision, observed_revision}`. Arguments are `revision`, `since_revision` and
 `since_comment_revision`. A malformed handle, or one with the other document's
 letter, is `400 invalid_revision`; a well-formed handle the host doesn't hold is
 `409 resync_required`. Browsers, sync and host-to-host calls keep heads.

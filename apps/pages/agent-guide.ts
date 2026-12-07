@@ -191,7 +191,8 @@ ${part.authErrorItems}
   (edit_page always takes one), or isn't a revision handle: r… for revision
   and since_revision, c… for since_comment_revision. Copy it from a read or
   receipt.
-- stale_revision (409): the Page changed since your read. MCP results add
+- stale_revision (409): the Page changed since your read, and the batch needs
+  the exact revision (see Guarded edits for the batches that don't). MCP results add
   retryable:true. The refusal carries current_revision (and comment_revision
   when the Page has a comments document). Reconsider the edit against the
   current content, then send a new request with that revision and a new nonce;
@@ -1550,24 +1551,43 @@ edit_index (its position in result.edits) and node_id. The write succeeded. If t
 marks, follow with format_match over the right ranges. A partial mark none of whose
 words changed still covers them and is not reported.
 
-By default conflict_scope:"page" requires the exact current Page revision. For a
-batch of only replace_match, format_match and set_node (without all), opt into
-conflict_scope:"target" to
-allow an older read
-when the addressed native characters, current marks and surrounding node structure
-are unchanged. Unrelated edits, including elsewhere in the same rich-text block,
-are preserved. Deleted/reinserted lookalike text does not count as the same target.
-Overlapping targets in one such batch are rejected, except a set_node's, which
-changes no text; submit one combined edit or read again between dependent edits.
+An edit names the revision you read. While the Page is still at that revision,
+any batch applies. Once the Page has changed, a batch of only replace_match,
+format_match and set_node still applies when you leave conflict_scope out, as
+long as the native characters each operation addresses, their marks and the
+surrounding node structure are unchanged since your read. Unrelated edits,
+including elsewhere in the same rich-text block, are preserved, so you can keep
+editing one paragraph while a person types in another. Deleted/reinserted
+lookalike text does not count as the same target. A changed target refuses the
+whole batch with edit_conflict.
+
+Every other batch needs the exact current revision, and past it refuses
+stale_revision: insert_markdown, insert_image, insert_node, delete_node,
+replace_nodes, move_nodes, set_title, set_image, set_footnote, format_match with
+all, set_node on a dataframe, any of these beside a passage operation, and a
+passage batch whose targets overlap or whose operation matches text an earlier
+one wrote. Reconsider it against the current content, as stale_revision
+describes, then resend at current_revision. set_source, delete_source and
+set_view never conflict with a Page change: they check source_revision and
+view_revision.
+
+conflict_scope:"page" holds any batch to the exact current revision.
+conflict_scope:"target" checks the passages at every revision, the current one
+included, so it also refuses overlapping targets (except a set_node's, which
+changes no text) and an operation that depends on an earlier one; submit one
+combined edit or read again between dependent edits.
 occurrence counts matches in the Page as it was before the batch, the revision
-you read, in either scope. An occurrence an earlier operation in the batch
+you read, in every scope. An occurrence an earlier operation in the batch
 changed is refused. Overlapping matches each count for occurrence; all skips
-them. Structural and Markdown replacements keep the
-exact Page revision guard. Comments have their own rules; see below.
+them. Comments have their own rules; see below.
 
 An edit_conflict identifies passages to reread. Catch up with read_page_changes,
-reconsider those passages and submit a new request with a new nonce. A success
-includes concurrency:{rebased,base_revision,observed_revision} for target scope. The check occurs
+reconsider those passages and submit a new request with a new nonce. The receipt
+of an edit that applied past a change includes
+concurrency:{rebased:true,base_revision,observed_revision}: observed_revision is
+the revision the edit met, and read_page_changes from base_revision returns
+what changed around it. conflict_scope:"target" reports concurrency on every
+receipt. The check occurs
 when the immutable edit is prepared; it does not lock out later native typing.
 Changes arriving during persistence still merge through Automerge. Exact retries
 return the original receipt, including its captured concurrency metadata, without
@@ -1603,8 +1623,9 @@ or end inside a character, and reports matched
 with the number it formatted. At least one is required, and at most 1000. A
 batch writes formatting on at most 2000 ranges, each mark counted once, including
 replacement_markdown runs; split larger edits into several batches.
-Both refusals are invalid_edit_selector. all needs
-conflict_scope:"page", because a target is one captured passage.
+Both refusals are invalid_edit_selector. all needs the exact current
+revision, and conflict_scope:"target" refuses it, because a target is one
+captured passage.
 
 To rewrite text and its formatting together, give replace_match a
 replacement_markdown instead of replacement: one line of inline Markdown, such as
@@ -1675,7 +1696,7 @@ rewriting it:
   (including empty cells, and renaming a header cell when node_id is the header
   row) while keeping the row's node_id; it refuses cells holding an image or
   line break (use match_text there) and detaches comments anchored in that cell
-  (match_text keeps them). Under conflict_scope target, concurrent text edits
+  (match_text keeps them). Past a changed revision, concurrent text edits
   to other rows or cells, and row inserts or deletes elsewhere, land without
   conflicting.
 - insert_markdown with after_node_id set to a row id (including the header row)
@@ -1702,7 +1723,7 @@ replace_nodes). An item's range includes its nested items (delete_node removes
 them, insert_markdown lands after them, replace_match matches inside them).
 Item ids edit a list without rewriting it:
 - replace_match or format_match with node_id set to an item id scopes matching
-  to that item; under conflict_scope target, edits to other items and item
+  to that item; past a changed revision, edits to other items and item
   inserts or deletes elsewhere land without conflicting.
 - set_node with node_id set to a task-list item id and attrs: { checked }
   toggles that task directly without match_text.
