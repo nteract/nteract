@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
-import { VirtualTimeScheduler } from "rxjs";
+import { NEVER, VirtualTimeScheduler } from "rxjs";
 import { until } from "../sync/test-helpers.mjs";
 import { blockAddress } from "../model/addresses.ts";
 import {
@@ -231,7 +231,7 @@ function pageDoc(markdown) {
   doc = A.change(doc, (d) => initializePage(d, markdown));
   return doc;
 }
-const reader = (doc) => {
+const reader = (doc, { sources = null } = {}) => {
   let closed = 0;
   let disconnected = 0;
   return {
@@ -243,8 +243,8 @@ const reader = (doc) => {
     },
     disconnect: () => disconnected++,
     doc,
-    views: { hold: () => ({ view$: { subscribe: () => ({ unsubscribe() {} }) }, release() {} }) },
-    sources: null,
+    views: { hold: () => ({ view$: NEVER, release() {} }) },
+    sources,
     close: () => closed++,
   };
 };
@@ -282,8 +282,17 @@ test("the whole Page draws read-only with its title, settles and closes its sock
   assert.equal(opened.closed, 0, "the replicas stay for the widgets that drew from them");
 });
 
-test("?view= draws that view alone, with no title", async () => {
-  const doc = A.change(pageDoc("Text before the chart."), (draft) =>
+/** A connect answer that lists the saved views `ids`, as the host lists
+ * every view it holds a write for. */
+const withViews = (...ids) =>
+  answer({
+    documents: {
+      page: { id: "doc" },
+      views: Object.fromEntries(ids.map((id) => [id, `view-doc-${id}`])),
+    },
+  });
+const placed = (markdown, viewId) =>
+  A.change(pageDoc(markdown), (draft) =>
     applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
@@ -291,22 +300,28 @@ test("?view= draws that view alone, with no title", async () => {
           {
             op: "insert_node",
             type: "view",
-            attrs: { view_id: "chart" },
+            attrs: { view_id: viewId },
             after_node_id: blockAddress(draft, orderedBlockIds(draft).at(-1)),
           },
         ],
       },
     }),
   );
-  const opened = reader(doc);
+
+test("?view= draws a placed view alone, with its block and no title", async () => {
+  const opened = reader(placed("Text before the chart.", "chart"), { sources: {} });
   const { report, document } = await render({
     token: null,
     search: "?view=chart",
-    routes: { [CONNECT]: ok(answer()) },
+    routes: { [CONNECT]: ok(withViews("chart", "other")) },
     openReader: () => opened,
   });
   assert.equal(report.state, "settled", JSON.stringify(report));
   assert.equal(report.view_id, "chart");
+  assert.deepEqual(
+    report.widgets.map(({ kind, id }) => [kind, id]),
+    [["view", "chart"]],
+  );
   const main = document.querySelector("main.workspace.document.render-view");
   assert.equal(main.querySelector("h1"), null, "a single view draws no title");
   assert.equal(main.querySelectorAll("section.page-block").length, 1);
@@ -314,18 +329,54 @@ test("?view= draws that view alone, with no title", async () => {
   assert.ok(main.querySelector('[data-view-id="chart"]'), "the view's block is drawn");
 });
 
-test("?view= names a view the Page doesn't hold: view_not_found", async () => {
-  const opened = reader(pageDoc("Text only."));
-  const { report } = await render({
+test("?view= draws a saved view that no block on the Page names", async () => {
+  const opened = reader(placed("Text before the chart.", "placed"), { sources: {} });
+  const { report, document, root } = await render({
     token: null,
-    search: "?view=v-missing",
-    routes: { [CONNECT]: ok(answer()) },
+    search: "?view=draft",
+    routes: { [CONNECT]: ok(withViews("draft", "placed")) },
     openReader: () => opened,
   });
-  assert.equal(report.state, "failed");
-  assert.equal(report.error.code, "view_not_found");
-  assert.equal(report.view_id, "v-missing");
-  assert.equal(opened.closed, 1);
+  assert.equal(report.state, "settled", JSON.stringify(report));
+  assert.equal(report.error, null);
+  assert.equal(report.view_id, "draft");
+  assert.deepEqual(
+    report.widgets.map(({ kind, id }) => [kind, id]),
+    [["view", "draft"]],
+  );
+  assert.equal(root.dataset.renderState, "settled");
+  const main = document.querySelector("main.workspace.document.render-view");
+  assert.equal(main.querySelector("h1"), null);
+  assert.equal(main.querySelectorAll("section.page-block").length, 1);
+  assert.doesNotMatch(main.textContent, /Text before the chart/);
+  assert.ok(main.querySelector('[data-view-id="draft"]'), "the saved view is drawn");
+  assert.equal(main.querySelector('[data-view-id="placed"]'), null, "the placed view isn't");
+});
+
+test("?view= names an id no saved view has: view_not_found, before the reader opens", async () => {
+  // A block that names the id doesn't make it a saved view.
+  for (const doc of [pageDoc("Text only."), placed("Text only.", "v-missing")]) {
+    const { report, opened, document } = await render({
+      token: null,
+      search: "?view=v-missing",
+      routes: { [CONNECT]: ok(withViews("chart")) },
+      openReader: () => reader(doc),
+    });
+    assert.equal(report.state, "failed");
+    assert.equal(report.error.code, "view_not_found");
+    assert.equal(report.view_id, "v-missing");
+    assert.equal(opened.length, 0, "the reader never opens");
+    assert.equal(
+      document.querySelector(".render-failure").textContent,
+      "No view with this id is saved on this Page.",
+    );
+  }
+  const none = await render({
+    token: null,
+    search: "?view=chart",
+    routes: { [CONNECT]: ok(answer()) },
+  });
+  assert.equal(none.report.error.code, "view_not_found", "a Page with no views");
 });
 
 test("a load that outlasts its deadline fails with render_timeout and aborts its request", async () => {

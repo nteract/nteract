@@ -11,8 +11,9 @@
 // view and a CSV table. It settles with every widget drawn, requests nothing
 // outside its allowed set, writes no browser storage, keeps what it drew
 // after its socket closes, reloads dark and as one view from the session it
-// holds, and a second browser that opens the same link fails and says to ask
-// for a new one. Screenshots of the three renders land in the output.
+// holds, and fails `view_not_found` for an id no view has. A link minted for
+// a saved view that no block names draws that view alone. A second browser
+// that opens the first link fails and says to ask for a new one. Screenshots of the three renders land in the output.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -262,6 +263,7 @@ try {
  * heading, a list, code, math, a Mermaid diagram and a footnote in Markdown,
  * then an image, a pinned CSV table, a Vega-Lite chart with inline values,
  * a module view, and a chart and a table that read the CSV source `sales`.
+ * A second module view, `draft`, is saved and never placed on the Page.
  */
 async function widgetPage(owner) {
   const created = await tool(owner, "create_page", {
@@ -364,16 +366,20 @@ async function widgetPage(owner) {
         view_revision: null,
       },
     ]);
-  await edit([
-    {
-      op: "set_view",
-      view_id: "widget",
-      title: "A module view",
-      media_type: "application/vnd.nteract.module-view.v1+json",
-      spec: { module: { source_id: "widget-code" } },
-      view_revision: null,
-    },
-  ]);
+  for (const [view_id, title] of [
+    ["widget", "A module view"],
+    ["draft", "A saved view no block names"],
+  ])
+    await edit([
+      {
+        op: "set_view",
+        view_id,
+        title,
+        media_type: "application/vnd.nteract.module-view.v1+json",
+        spec: { module: { source_id: "widget-code" } },
+        view_revision: null,
+      },
+    ]);
   await edit([
     { op: "insert_image", asset_id: image, alt: "An uploaded image" },
     { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
@@ -534,8 +540,12 @@ async function renderPageSteps(owner) {
   complete(
     "The owner's agent wrote a Page with text, math, a diagram, a footnote and seven widgets, two of them reading a CSV source",
   );
-  const mint = async () => {
-    const minted = await callMcp("owner", "read_page", { page_id: pageId, render: "link" });
+  const mint = async (viewId) => {
+    const minted = await callMcp("owner", "read_page", {
+      page_id: pageId,
+      render: "link",
+      ...(viewId && { view_id: viewId }),
+    });
     assert.equal(minted.isError, false, JSON.stringify(minted.body));
     return minted.body.url;
   };
@@ -756,10 +766,44 @@ async function renderPageSteps(owner) {
     if (viewId === "chart") await tallShot(page, "render-view.png");
     checkRequests(watched, `?view=${viewId}`);
   }
+  await page.goto(`${origin}/render/${pageId}?view=no-such-view`);
+  await settled(page, "failed");
+  const unknown = await readReport(page);
+  assert.equal(unknown.error?.code, "view_not_found", JSON.stringify(unknown));
+  await expect(page.locator(".render-failure")).toHaveText(
+    "No view with this id is saved on this Page.",
+  );
   await noStorage(page);
   complete(
-    "Reloads from the held session drew the Page dark, and the chart, the module view and the source-backed chart each alone",
+    "Reloads from the held session drew the Page dark, and the chart, the module view and the source-backed chart each alone; an id no view has failed view_not_found",
   );
+
+  // A view that is saved and on no block draws alone from a link minted for
+  // it, in a fresh browser.
+  const draftLink = new URL(await mint("draft"));
+  assert.equal(draftLink.searchParams.get("view"), "draft");
+  const draftContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const draftWatch = watchContext(draftContext);
+  const draftPage = await draftContext.newPage();
+  draftPage.on("pageerror", (error) => report.errors.push(`draft render: ${error.stack}`));
+  await draftPage.goto(draftLink.href);
+  await settled(draftPage);
+  const draft = await readReport(draftPage);
+  assert.equal(draft.state, "settled", JSON.stringify(draft));
+  assert.equal(draft.view_id, "draft");
+  assert.equal(draft.error, null);
+  assert.deepEqual(widgetKeys(draft), ["view:draft:drawn"], JSON.stringify(draft));
+  assert.equal(await draftPage.locator("h1.document-title").count(), 0);
+  assert.equal(await draftPage.locator("section.page-block").count(), 1);
+  await expect(
+    draftPage
+      .frameLocator('.wordgard-view-embed[data-view-id="draft"] iframe')
+      .getByText("A module view drew this."),
+  ).toBeVisible();
+  checkRequests(draftWatch, "?view=draft link");
+  await noStorage(draftPage);
+  await draftContext.close();
+  complete("A link minted for a saved view that no block names settled with that view drawn");
 
   // The same link, fragment and all, in a second fresh browser: spent.
   const second = await browser.newContext();

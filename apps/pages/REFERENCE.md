@@ -4352,8 +4352,14 @@ editor's chunk and adds no hashed file. Its lifecycle is
   class, `data-theme`, `color-scheme`). The shell's head script and theme
   store may read the stored preference first; it never decides the render
   page's theme and is never written. `?view=<view_id>` draws that one view
-  alone, with no title. A view the Page doesn't hold fails as
-  `view_not_found`.
+  alone, with no title, whether or not a block on the Page names it. The
+  first block that names it draws with its attributes; for a view no block
+  names, the page draws a view block that carries only `view_id`.
+  `insert_node` writes no other attribute on a view block, so both draw the
+  same. The page checks
+  the id against the views the connect answer lists (`documents.views`,
+  every view the host holds a write for) before it opens the reader. An id
+  no saved view has fails as `view_not_found`.
 - **States.** `data-render-state` on the root element reads `loading`, then
   `settled` or `failed`. `settled` means every widget has drawn or given up,
   and the Page's math has drawn, or 20 seconds have passed since the draw.
@@ -4372,7 +4378,8 @@ editor's chunk and adds no hashed file. Its lifecycle is
   reads a source, else the id of the asset it drew. An image's is its asset
   id. Any other widget's is its index among its kind. A chart that drew its
   error, data that can't be fetched (`unreachable`) and a renderer that
-  didn't load read `failed`; a view the Page doesn't hold reads `blocked`; a
+  didn't load read `failed`; a view block whose view the host doesn't hold
+  reads `blocked`; a
   table with no rows reads `drawn`. The classifier is
   [`viewer/widget-report.ts`](viewer/widget-report.ts).
 - **Screenshots.** A frame wholly below the viewport may not paint, so a
