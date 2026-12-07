@@ -198,6 +198,7 @@ const SUITES = Object.freeze([
   // Its shrink check waits out the host's one upload per theme a minute.
   { name: "card-images", harness: sharing("--card-images"), timeout: 6 * minute },
   { name: "card-backfill", harness: sharing("--card-backfill"), timeout: 6 * minute },
+  { name: "render-link", harness: sharing("--render-link"), timeout: 3 * minute },
   {
     name: "oauth",
     harness: ["scripts/local-oauth-e2e.mjs"],
