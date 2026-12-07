@@ -224,7 +224,9 @@ export function renderBudgetLimits(env: PagesEnv | null | undefined): RenderBudg
 }
 
 /** Rows a statement of a batch changed. Both writers decide on this, so a
- * result without the count is an error, not zero. */
+ * result without the count is an error, not zero. It is read after the batch
+ * has committed, so a throw says nothing about what the batch wrote; each
+ * writer's comment says what a retry then answers. */
 function changesOf(result: PagesD1Result | undefined): number {
   const changes = result?.meta?.changes;
   if (typeof changes !== "number" || !Number.isSafeInteger(changes) || changes < 0)
@@ -310,6 +312,11 @@ type Fragment = { sql: string; params: unknown[] };
  * the same ids. Any other request naming an existing id throws: the id belongs
  * to another render, or the ids are recorded in part. Bad input or limits are
  * a caller's bug and throw a TypeError.
+ *
+ * An error after the batch ran, such as a lost answer or a result without
+ * its changed-row count, says nothing about what was written: the renders
+ * may be reserved and charged. Asking again with the same ids settles it,
+ * as a replay when they were written and as a fresh decision when not.
  *
  * A reserving call also prunes reservations older than a day and counts older
  * than a week.
@@ -493,6 +500,11 @@ export async function reserveRenders(
  * has committed by then: the reservation is marked settled and no month's
  * charge moved, which only a repair by hand corrects. Nothing in this module
  * deletes a month row, so that needs a deletion from outside it.
+ *
+ * Any other error after the batch ran, such as a lost answer or a result
+ * without its changed-row count, says nothing about what was written: the
+ * settle may have applied in full. A retry then returns false whether it had
+ * or the id is unknown, so a caller that must know reads the row.
  */
 export async function settleRender(
   db: RenderD1Database,

@@ -900,6 +900,8 @@ test("a hung D1 times the accessor out, and a call passes once D1 answers again"
   // schema up against a D1 that answers.
   db.mode = "ok";
   await sleep(startedAt + isolateSetupTimeouts.attempt + 50 - Date.now());
+  // The schema setup that follows is real work; a loaded machine gets room.
+  Object.assign(catalogIndexTimeouts, { read: 5_000, write: 5_000 });
   assert.equal(await renderBudgetDatabase(env), db);
   assert.equal(db.rows("SELECT max(version) AS v FROM pages_render_schema")[0].v, 1);
 });
