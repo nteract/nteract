@@ -113,6 +113,7 @@ import {
   RENDER_ASSET_PATH,
   RENDER_CONNECT_PATH,
   RENDER_LINK_HEADER,
+  RENDER_LINK_HINT,
   RENDER_SESSION_HEADER,
   RENDER_SESSION_PATH,
   RENDER_SYNC_PATH,
@@ -649,6 +650,10 @@ async function invoke(
         delete body._owner;
         body.kind = "project";
         body.project_id = projectId;
+        // The Page host answers Project content as the Page it is, so a
+        // set_view receipt carries the render hint; read_page refuses
+        // render with project_id, so the answer drops it.
+        if (body.hint === RENDER_LINK_HINT) delete body.hint;
       } else await locationView(request, env, body, signal);
       if (
         operation === "read_page" &&

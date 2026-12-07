@@ -9,6 +9,7 @@ import { world } from "./projects-fixture.mjs";
 import { headsFor } from "./revisions.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
 import { tools } from "../mcp.ts";
+import { RENDER_LINK_HINT } from "./render-links.ts";
 
 // The Projects fixture stubs native transport. Supply mutable document handles
 // for journal tests; record-admission behavior has its own integration suite.
@@ -268,6 +269,41 @@ test("alias edits replay the physical journal and keep the stale-revision fence"
     nonce: crypto.randomUUID(),
   });
   assert.equal(wrongDocument.body.code, "invalid_revision", JSON.stringify(wrongDocument.body));
+});
+
+test("a set_view on Project content answers without the render hint; the same call on a Page carries it", async (t) => {
+  const w = await world(t);
+  w.env.PAGES_RENDER_LINKS = "true";
+  const project = await w.createProject();
+  const page = await w.createPage({ title: "Charted" });
+  assert.equal(page.status, 200, JSON.stringify(page.body));
+  const view = {
+    op: "set_view",
+    view_id: "points",
+    title: "Points",
+    media_type: "application/vnd.vegalite.v6+json",
+    spec: { data: { values: [{ a: 1 }] }, mark: "point" },
+    data: {},
+    view_revision: null,
+  };
+  const setView = async (address) => {
+    const read = await w.call("owner", "read_page", address);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    return w.call("owner", "edit_page", {
+      ...address,
+      revision: read.body.revision,
+      nonce: crypto.randomUUID(),
+      operations: [view],
+    });
+  };
+  const content = await setView({ project_id: project.project_id });
+  assert.equal(content.status, 200, JSON.stringify(content.body));
+  assert.equal(content.body.kind, "project");
+  assert.equal(content.body.view_revision, "1");
+  assert.equal(Object.hasOwn(content.body, "hint"), false);
+  const onPage = await setView({ page_id: page.body.page_id });
+  assert.equal(onPage.status, 200, JSON.stringify(onPage.body));
+  assert.equal(onPage.body.hint, RENDER_LINK_HINT);
 });
 
 for (const damage of [
