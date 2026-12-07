@@ -4287,7 +4287,9 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   then runs its usual access check. Removing the minter from the Page,
   revoking the OAuth grant, or the end of a domain grant ends the session at
   its next request. A Page in Trash refuses its owner's session with 410
-  `page_trashed`, and anyone else's with 403. A purge clears the spent ids.
+  `page_trashed` and a direct member's with 403. It refuses a reader with
+  no member row of their own (a domain, organization or Project grant) with
+  404 `page_not_found`, as for a missing Page. A purge clears the spent ids.
 - **Origin.** A render route refuses a request whose `Origin` is another
   origin or whose `Sec-Fetch-Site` is not `same-origin`, with 403. The
   exchange and the socket upgrade need an `Origin` header.
