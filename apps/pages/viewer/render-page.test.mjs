@@ -5,7 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
-import { createPageData, initializePage } from "../model/page.ts";
+import { blockAddress } from "../model/addresses.ts";
+import {
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "../model/page.ts";
 
 // Wordgard mounts real DOM: give it a jsdom window. jsdom has no layout.
 const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
@@ -198,10 +204,15 @@ function pageDoc(markdown) {
 }
 const reader = (doc) => {
   let closed = 0;
+  let disconnected = 0;
   return {
     get closed() {
       return closed;
     },
+    get disconnected() {
+      return disconnected;
+    },
+    disconnect: () => disconnected++,
     doc,
     views: { hold: () => ({ view$: { subscribe: () => ({ unsubscribe() {} }) }, release() {} }) },
     sources: null,
@@ -209,7 +220,7 @@ const reader = (doc) => {
   };
 };
 
-test("the whole Page draws read-only with its title, settles and closes its reader", async () => {
+test("the whole Page draws read-only with its title, settles and closes its socket", async () => {
   const opened = reader(pageDoc("## A heading\n\nSome text with a [link](https://example.com)."));
   const { report, document, root } = await render({
     token: null,
@@ -237,7 +248,40 @@ test("the whole Page draws read-only with its title, settles and closes its read
   assert.match(main.querySelector("article > section.page-block h2").textContent, /A heading/);
   assert.equal(main.querySelector("a[href]"), null, "links draw as text");
   assert.equal(main.querySelector("[contenteditable=true]"), null);
-  assert.equal(opened.closed, 1, "the reader closes once the page has settled");
+  assert.equal(opened.disconnected, 1, "the socket closes once the page has settled");
+  assert.equal(opened.closed, 0, "the replicas stay for the widgets that drew from them");
+});
+
+test("?view= draws that view alone, with no title", async () => {
+  const doc = A.change(pageDoc("Text before the chart."), (draft) =>
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          {
+            op: "insert_node",
+            type: "view",
+            attrs: { view_id: "chart" },
+            after_node_id: blockAddress(draft, orderedBlockIds(draft).at(-1)),
+          },
+        ],
+      },
+    }),
+  );
+  const opened = reader(doc);
+  const { report, document } = await render({
+    token: null,
+    search: "?view=chart",
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+  });
+  assert.equal(report.state, "settled", JSON.stringify(report));
+  assert.equal(report.view_id, "chart");
+  const main = document.querySelector("main.workspace.document.render-view");
+  assert.equal(main.querySelector("h1"), null, "a single view draws no title");
+  assert.equal(main.querySelectorAll("section.page-block").length, 1);
+  assert.doesNotMatch(main.textContent, /Text before the chart/);
+  assert.ok(main.querySelector('[data-view-id="chart"]'), "the view's block is drawn");
 });
 
 test("?view= names a view the Page doesn't hold: view_not_found", async () => {

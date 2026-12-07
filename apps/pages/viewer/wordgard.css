@@ -1752,6 +1752,13 @@ span.unknown-node {
   }
 }
 
+/* The render page (render-page.ts) draws a Page's column outside the app
+   shell, so it sets the column measures the shell's .app sets. */
+.render-page {
+  --document-max-width: 1056px;
+  --document-outer-inset: 1.5rem;
+  --article-inset: 1.5rem;
+}
 /* The render page (render-page.ts): its footnotes, listed below the Page's
    blocks, and the sentence a failed render shows. */
 .render-footnotes {

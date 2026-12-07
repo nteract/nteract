@@ -93,8 +93,10 @@ test("connectPageReader reads the Page over the address and asset request it is 
     A.from({ title: "Read over a render socket", blocks: {} }, { actor: "00".repeat(16) }),
   );
   const opened = [];
+  const sockets = [];
   t.mock.method(globalThis, "WebSocket", function (url) {
     opened.push(String(url));
+    sockets.push(this);
     const events = new EventTarget();
     const link = framePipe();
     Object.defineProperty(this, "binaryType", { value: "blob", writable: true });
@@ -149,6 +151,11 @@ test("connectPageReader reads the Page over the address and asset request it is 
       ["formats", "schema_features", "sync"],
       "the render socket's address names no page or sender",
     );
+    // Disconnecting closes the socket and keeps the document and the store.
+    reader.disconnect();
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(reader.doc.title, "Read over a render socket");
+    assert.equal(reader.sources.request, request);
   } finally {
     reader.close();
   }

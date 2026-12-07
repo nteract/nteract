@@ -22,7 +22,9 @@
 // - watch: the widgets (widget-report.ts) until each has drawn or given up,
 //   or RENDER_DEADLINE_MS.
 // - finish: the report in `script#pages-render-report`, then
-//   `data-render-state` on the root element, then the reader closes.
+//   `data-render-state` on the root element. A settled page closes the
+//   reader's socket and keeps its replicas, so every widget keeps what it
+//   drew; a failed page closes the reader.
 //
 // The page requests its render routes, the build's own files, the library
 // catalog and the output frame's host. It never requests `/api/`, `/p/` or
@@ -191,7 +193,9 @@ function viewSpans(doc: A.Doc<PageDoc>, viewId: string): A.Span[] | null {
     for (const span of A.spans(doc, textPath(id))) {
       if (span.type !== "block" || String(span.value.type) !== VIEW_BLOCK) continue;
       const attrs = span.value.attrs as { view_id?: unknown } | undefined;
-      if (attrs?.view_id === viewId) return [{ ...span, value: { ...span.value, parents: [] } }];
+      // Stored attributes may be Automerge ImmutableStrings.
+      if (String(attrs?.view_id ?? "") === viewId)
+        return [{ ...span, value: { ...span.value, parents: [] } }];
     }
   return null;
 }
@@ -425,10 +429,14 @@ export function renderPage({
       };
       writeReport(document, report);
       root.dataset.renderState = renderStateAttribute(final);
-      // What is drawn stays drawn: the reader's socket and replicas go, and
-      // every widget keeps what it shows.
-      reader?.close();
-      controller.abort();
+      // What is drawn stays drawn: a live view reads its replica and the
+      // source store for as long as it shows, so a settled page closes only
+      // the socket.
+      if (final.name === "settled") reader?.disconnect();
+      else {
+        reader?.close();
+        controller.abort();
+      }
       resolve(report);
     };
 

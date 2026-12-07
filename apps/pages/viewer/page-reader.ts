@@ -37,6 +37,9 @@ export type PageReader = {
   doc: import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>;
   views: ViewReplicas;
   sources: PageSourceStore;
+  /** Close the sync socket only. The document, the view replicas and the
+   * source store keep what they read, so what was drawn from them stays. */
+  disconnect: () => void;
   close: () => void;
 };
 
@@ -176,6 +179,9 @@ export async function connectPageReader({
     demand: () => sources.demand(),
     ...(assetRequest && { request: assetRequest }),
   });
+  const disconnect = () => {
+    for (const socket of sockets) socket.close();
+  };
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -184,7 +190,7 @@ export async function connectPageReader({
     store.destroy();
     views.close();
     sources.close();
-    for (const socket of sockets) socket.close();
+    disconnect();
     backend.shutdown();
   };
   signal.addEventListener("abort", close, { once: true });
@@ -234,7 +240,7 @@ export async function connectPageReader({
     signal.throwIfAborted();
     const doc = handle.doc();
     if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
-    return { doc: doc as PageReaderDoc, views, sources: store, close };
+    return { doc: doc as PageReaderDoc, views, sources: store, disconnect, close };
   } catch (error) {
     close();
     throw error;
