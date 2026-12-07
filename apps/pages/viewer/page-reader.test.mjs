@@ -11,6 +11,8 @@ import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { readableFormats } from "../model/document-types.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
 import { until } from "../sync/test-helpers.mjs";
+import { LOOKUP_TIMEOUT_MS } from "./host-doc-replica.ts";
+import { retryDelay } from "./host-doc-open-machine.ts";
 import { pageSyncAddress, socketOpened } from "./page-connection.ts";
 import { PageReaderRefused, connectPageReader, openPageReader } from "./page-reader.ts";
 
@@ -312,4 +314,45 @@ test("socketOpened rejects at once when its signal aborts, and waits on without 
   socket.dispatchEvent(new Event("open"));
   assert.equal(await outcome(unwatched), "resolved");
   await assert.rejects(socketOpened(socket, AbortSignal.abort(new Error("early"))), /early/);
+});
+
+test("awaitSources waits past catchUpMs while the lookup retries, and ends when it answers or aborts", async (t) => {
+  const host = await renderHost(t, { sources: true });
+  const sourcesId = host.documents.sources.id;
+  /** A reader whose sources lookup is held and then fails once on timeout,
+   * so it is retrying well past its catch-up bound. */
+  const retrying = async (signal) => {
+    host.held.add(sourcesId);
+    const scheduler = new VirtualTimeScheduler();
+    let caughtUp = false;
+    const reading = host.connect({
+      awaitSources: true,
+      signal,
+      scheduler,
+      catchUpMs: 100,
+      until: () => (caughtUp = true),
+    });
+    await until(() => caughtUp, { label: "the Page document catches up" });
+    advance(scheduler, LOOKUP_TIMEOUT_MS);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await outcome(reading), "pending", "a retrying lookup keeps the reader waiting");
+    return { reading, scheduler };
+  };
+
+  const { reading, scheduler } = await retrying(new AbortController().signal);
+  // The host answers the retry.
+  host.release(sourcesId);
+  advance(scheduler, retryDelay(1));
+  const reader = await reading;
+  try {
+    assert.equal(current(reader.sourcesAnswer$), "known");
+  } finally {
+    reader.close();
+  }
+
+  const controller = new AbortController();
+  const aborted = await retrying(controller.signal);
+  controller.abort(new Error("deadline"));
+  assert.match(String(await outcome(aborted.reading)), /deadline/);
+  host.release(sourcesId);
 });

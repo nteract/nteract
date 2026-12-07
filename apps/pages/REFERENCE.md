@@ -4332,8 +4332,9 @@ editor's chunk and adds no hashed file. Its lifecycle is
   [`viewer/page-reader.ts`](viewer/page-reader.ts)) over
   `/render/<page_id>/sync`, with no `PageSession`. It draws once the Page is
   read and its sources document is open, settled as none, or unreachable,
-  so a chart or table that reads a source draws from it. A reader that
-  can't open fails as `reader_<reason>`.
+  so a chart or table that reads a source draws from it. Only the load
+  deadline bounds that wait. A reader that can't open fails as
+  `reader_<reason>`.
 - **Load deadline.** The exchange, the connect read, the socket and the
   draw share 20 seconds. Past that the page fails with `render_timeout` and
   aborts its requests and its reader.

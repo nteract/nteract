@@ -161,9 +161,9 @@ export async function openPageReader({
  * With `awaitSources`, it also waits until the sources document's answer is
  * no longer `unknown` (page-source-store.ts `sourcesAnswer`): open, settled
  * as none, or unreachable. Discovery that names the document starts its
- * lookup; discovery that names none answers at once. A wait that outlasts
- * `catchUpMs` resolves anyway, and the views read `unknown` until the
- * answer comes.
+ * lookup; discovery that names none answers at once. Nothing but an abort
+ * bounds this wait: a lookup that keeps failing ends `failed`, which reads
+ * as unreachable, and the caller's own deadline aborts one that runs on.
  */
 export async function connectPageReader({
   pageId,
@@ -299,13 +299,7 @@ export async function connectPageReader({
     if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
     if (awaitSources)
       await firstValueFrom(
-        race(
-          answer$.pipe(
-            filter((state) => state !== "unknown"),
-            timeout({ first: catchUpMs, with: () => of("unknown"), scheduler }),
-          ),
-          aborted$(signal),
-        ),
+        race(answer$.pipe(filter((state) => state !== "unknown")), aborted$(signal)),
       );
     signal.throwIfAborted();
     return {
