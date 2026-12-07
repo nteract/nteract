@@ -379,9 +379,9 @@ Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the modul
 const renderSection = () => `
 ## See what a view draws
 
-check-view.mjs is the check before upload. A render is the check after: it draws the saved Page in a browser, as a reader sees it. With a browser you can drive, save and place the view, then ask read_page for a render link:
+check-view.mjs is the check before upload. A render is the check after: it draws the saved Page or one saved view in a browser, as a reader sees it. With a browser you can drive, save the view, then ask read_page for a render link:
 ${call("read_page", { page_id: "<page_id>", view_id: "activity", render: "link" })}
-With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument, such as comments. With view_id the link draws that view alone, and the view must be placed on the Page with insert_node: a saved view that isn't placed fails the render as view_not_found. Without view_id the link draws the whole Page.
+With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument, such as comments. With view_id the link draws that saved view alone, whether or not it is on the Page. Without view_id the link draws the whole Page, which shows only the views placed on it. A render fails as view_not_found when the Page holds no saved view with that view_id. Save the view, look at it, fix it, then place it with insert_node.
 
 The answer carries url and expires_at. The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so ask for a new link instead. The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
 
@@ -389,7 +389,7 @@ Open the url once. Wait until data-render-state on the root element reads settle
 
 - drawn: it drew.
 - failed: it drew an error, its data couldn't be fetched, or its renderer didn't load.
-- blocked: the view can't be shown, and message says why. Most often the Page holds no view by that id; a view document that can't be read or isn't available, a spec the chart check refuses, or a Page past its view limit blocks it too.
+- blocked: the view can't be shown, and message says why. Most often a view node names an id the Page holds no view by; a view document that can't be read or isn't available, a spec the chart check refuses, or a Page past its view limit blocks it too.
 - waiting: it hadn't finished when the page settled, 20 seconds after the draw.
 
 For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters. A table or diagram still waiting carries its loading status the same way when it shows one. message is empty for every other widget, except a view drawn as a caption, whose message is the caption's text.

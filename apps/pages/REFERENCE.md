@@ -4306,8 +4306,8 @@ runs only when `PAGES_RENDER_LINKS` is `true`
 - **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
   answers 401 `render_link_invalid`.
 - **Agents.** A `set_view` answer carries `hint` (`RENDER_LINK_HINT`): call
-  `read_page` with `render: "link"` and the `view_id` argument once the view
-  is placed on the Page. The Page host adds it when it answers the write,
+  `read_page` with `render: "link"` and the `view_id` argument. A saved view
+  draws alone whether or not it is placed on the Page. The Page host adds it when it answers the write,
   first or replayed, from the flag at that moment; the journal never stores
   it. The gateway drops it from a Project content answer, where `read_page`
   refuses `render`. `/llms/views.txt` has a "See what a view draws" section

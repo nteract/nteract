@@ -237,7 +237,8 @@ No tool is added. `read_page` gains one optional argument.
   `apps/pages/worker/gateway.ts`).
 - `render` applies to a Page. With `project_id` it is refused in this version.
 - The `set_view` receipt carries a hint naming both. With no renderer the
-  hint names the link only, once the view is placed on the Page. It is the
+  hint names the link only, as soon as the view is saved: a saved view draws
+  alone whether or not it is placed (Decision 4). It is the
   answer's `hint` field, added when the Page host answers the write and never
   journaled, only while render links are on, and not on Project content,
   where `render` is refused.

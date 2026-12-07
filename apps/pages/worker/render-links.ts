@@ -134,10 +134,10 @@ export function renderLinksEnabled(
  * replayed, and the journal never stores it; the gateway drops it from a
  * Project content answer, where `read_page` refuses `render`. It names the
  * link only, since `render: "image"` is refused with `render_unavailable`
- * until a renderer exists, and it says the view must be placed, since the
- * render page draws only a view on the Page. */
+ * until a renderer exists. A saved view draws alone whether or not it is
+ * placed, so the hint applies as soon as the write lands. */
 export const RENDER_LINK_HINT =
-  'To see what this view draws once it is placed on the Page, call read_page with render: "link" and this view_id.';
+  'To see what this view draws, call read_page with render: "link" and this view_id.';
 
 export const renderUnavailable = (image = false) =>
   new HttpError(

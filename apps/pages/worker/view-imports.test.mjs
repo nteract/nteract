@@ -597,6 +597,12 @@ test("with render links on, a set_view answer of each view type carries the rend
     for (const receipt of [source, body]) assert.equal(Object.hasOwn(receipt.body, "hint"), false);
   }
   assert.equal(RENDER_LINK_HINT.split(". ").length, 1, "one sentence");
+  // A saved view draws alone before it is placed, so the hint asks for no
+  // placement first.
+  assert.equal(
+    RENDER_LINK_HINT,
+    'To see what this view draws, call read_page with render: "link" and this view_id.',
+  );
 });
 
 test("the render hint follows the flag when the write is answered, and the journal never stores it", async (t) => {
