@@ -397,14 +397,19 @@ test("renderLinkShaped admits a link token's shape and nothing else", () => {
 });
 
 test("renderOriginRefusal admits only this origin's own requests", () => {
-  for (const method of ["GET", "HEAD", "POST"])
+  // An upgrade is a GET that needs the Origin, as the exchange does.
+  for (const method of ["GET", "HEAD", "POST", "UPGRADE"])
     for (const origin_ of [null, origin, "https://evil.invalid"])
       for (const site of [null, "same-origin", "same-site", "cross-site", "none"]) {
         const headers = new Headers();
         if (origin_) headers.set("origin", origin_);
         if (site) headers.set("sec-fetch-site", site);
-        const request = new Request(`${origin}/render/${page}/connect`, { method, headers });
-        const read = method !== "POST";
+        if (method === "UPGRADE") headers.set("upgrade", "websocket");
+        const request = new Request(`${origin}/render/${page}/connect`, {
+          method: method === "UPGRADE" ? "GET" : method,
+          headers,
+        });
+        const read = method === "GET" || method === "HEAD";
         const admitted =
           (origin_ === null || origin_ === origin) &&
           (site === null || site === "same-origin") &&

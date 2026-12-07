@@ -115,6 +115,7 @@ import {
   RENDER_LINK_HEADER,
   RENDER_SESSION_HEADER,
   RENDER_SESSION_PATH,
+  RENDER_SYNC_PATH,
   renderCookieValues,
   renderLinkRefusal,
   renderLinkShaped,
@@ -870,8 +871,27 @@ const RENDER_EXCHANGE_BYTES = 8 * 1024;
 const RENDER_METHODS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   session: ["POST"],
   connect: ["GET"],
+  sync: ["GET"],
   assets: ["GET", "HEAD"],
 });
+/** The query parameters the Page host's sync reads (Page.connect,
+ * requirePlainSyncClient), and the only ones a sync hop carries. */
+const RENDER_SYNC_PARAMS = Object.freeze(["sync", "formats", "schema_features", "sender"]);
+
+/** The sync hop: an upgrade to the Page host's render socket carrying the
+ * candidate session tokens and the sync parameters, and nothing else the
+ * browser sent. */
+function renderSyncHop(env: GatewayEnv, pageId: string, request: Request, sessions: string) {
+  const url = new URL("https://pages.internal" + RENDER_SYNC_PATH);
+  const sent = new URL(request.url).searchParams;
+  for (const name of RENDER_SYNC_PARAMS)
+    for (const value of sent.getAll(name)) url.searchParams.append(name, value);
+  return env.PAGES.getByName(pageId).fetch(
+    new Request(url, {
+      headers: { upgrade: "websocket", [RENDER_SESSION_HEADER]: sessions },
+    }),
+  );
+}
 
 /** A hop to the Page host's render route: a new request carrying only the
  * capability this code read, so no cookie, bearer or `Origin` reaches it. */
@@ -914,17 +934,19 @@ async function renderExchangeToken(request: Request): Promise<string> {
 }
 
 /**
- * The render routes, `/render/<page_id>/{session,connect,assets/<asset_id>}`
+ * The render routes,
+ * `/render/<page_id>/{session,connect,sync,assets/<asset_id>}`
  * (render-links.ts). They never call authenticate() and read no credential
  * but a render capability: the link in the exchange's body, the render
- * cookie on the reads. The Page host screens the capability, rebuilds the
- * minter's identity from it and runs its usual access check.
+ * cookie on the reads and the socket. The Page host screens the capability,
+ * rebuilds the minter's identity from it and runs its usual access check. A
+ * socket's 101 passes back untouched, as on `/api/sync`.
  */
 async function renderRoute(
   request: Request,
   env: GatewayEnv,
   pageId: string,
-  route: "session" | "connect" | "assets",
+  route: "session" | "connect" | "sync" | "assets",
   assetId: string | undefined,
 ): Promise<Response> {
   let response: Response;
@@ -958,24 +980,31 @@ async function renderRoute(
         response.headers.set("Set-Cookie", renderSessionCookie(pageId, session, expiresAt));
       }
     } else {
+      if (route === "sync" && request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+        throw new HttpError(426, "WebSocket upgrade required");
       const candidates = renderCookieValues(request.headers.get("cookie"));
       if (!candidates.length) throw renderSessionRefusal();
       const capability: [string, string] = [RENDER_SESSION_HEADER, candidates.join(",")];
-      response =
-        route === "connect"
-          ? await renderHop(env, pageId, RENDER_CONNECT_PATH, capability, { page_id: pageId })
-          : privateImageResponse(
-              await handleImageAssets(request, env, {
-                pageId,
-                assetId,
-                identify: () => undefined,
-                authorize: () =>
-                  renderHop(env, pageId, RENDER_ASSET_PATH, capability, {
-                    page_id: pageId,
-                    asset_id: assetId,
-                  }),
-              }),
-            );
+      if (route === "sync") {
+        const upgraded = await renderSyncHop(env, pageId, request, capability[1]);
+        if (upgraded.status === 101) return upgraded;
+        response = upgraded;
+      } else
+        response =
+          route === "connect"
+            ? await renderHop(env, pageId, RENDER_CONNECT_PATH, capability, { page_id: pageId })
+            : privateImageResponse(
+                await handleImageAssets(request, env, {
+                  pageId,
+                  assetId,
+                  identify: () => undefined,
+                  authorize: () =>
+                    renderHop(env, pageId, RENDER_ASSET_PATH, capability, {
+                      page_id: pageId,
+                      asset_id: assetId,
+                    }),
+                }),
+              );
     }
   } catch (error) {
     response = errorResponse(error, "render");
@@ -1587,13 +1616,15 @@ const gateway = {
         }
         return await withRefusalCode(await usage.finish(response));
       }
-      const render = /^\/render\/([^/]+)\/(session|connect|assets\/([^/]+))$/.exec(url.pathname);
+      const render = /^\/render\/([^/]+)\/(session|connect|sync|assets\/([^/]+))$/.exec(
+        url.pathname,
+      );
       if (render)
         return await renderRoute(
           request,
           env,
           render[1],
-          render[3] === undefined ? (render[2] as "session" | "connect") : "assets",
+          render[3] === undefined ? (render[2] as "session" | "connect" | "sync") : "assets",
           render[3],
         );
       const imageRoute = url.pathname.match(

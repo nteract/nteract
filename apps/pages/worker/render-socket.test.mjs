@@ -1,0 +1,652 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as A from "@automerge/automerge";
+import { BUILD_FORMATS } from "../model/document-types.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { cbor } from "../shared/cbor.ts";
+import { hostTreeOf } from "../sync/host-handle.ts";
+import { decodeFrame, encodeFrame } from "../sync/wire.ts";
+import worker from "./index.ts";
+import { createAuthFixture } from "../auth-fixtures.mjs";
+import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { Page } from "./index.ts";
+import {
+  RENDER_COOKIE,
+  RENDER_CREDENTIAL,
+  RENDER_LINK_TTL_MS,
+  exchangeRenderLink,
+  issueRenderLink,
+  screenRenderLink,
+} from "./render-links.ts";
+import {
+  exchangeAuthorizationCode,
+  issueAuthorizationCode,
+  revokeOAuthToken,
+} from "./oauth-store.ts";
+import { secretHash } from "@nteract/session";
+import { storedUsage } from "./usage-store.ts";
+import { authenticate } from "./auth.ts";
+
+const origin = "https://pages.invalid";
+const namespace = "user:anaconda-fixture";
+const pageId = "44444444-4444-4444-8444-444444444444";
+
+// A Cloudflare WebSocketPair double that delivers binary frames and close
+// codes across the pair (project-socket.test.mjs), so the gateway and the
+// Page host run their real socket paths.
+class Socket extends EventTarget {
+  readyState = 1;
+  closed = null;
+  accept() {}
+  send(data) {
+    if (this.readyState !== 1) return;
+    this.other.dispatchEvent(new MessageEvent("message", { data }));
+  }
+  close(code = 1000, reason = "") {
+    if (this.closed) return;
+    this.closed = { code, reason };
+    this.other.closed = { code, reason };
+    this.readyState = 3;
+    this.other.readyState = 3;
+    for (const socket of [this, this.other])
+      socket.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
+  }
+}
+
+function installWebSocketPair(t) {
+  const PreviousPair = globalThis.WebSocketPair;
+  const PreviousResponse = globalThis.Response;
+  globalThis.WebSocketPair = class WebSocketPair {
+    constructor() {
+      const a = new Socket();
+      const b = new Socket();
+      a.other = b;
+      b.other = a;
+      return { 0: a, 1: b };
+    }
+  };
+  globalThis.Response = class extends PreviousResponse {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        Object.defineProperty(this, "status", { value: 101 });
+        this.webSocket = init.webSocket;
+        return;
+      }
+      super(body, init);
+    }
+  };
+  t.after(() => {
+    globalThis.WebSocketPair = PreviousPair;
+    globalThis.Response = PreviousResponse;
+  });
+}
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+};
+
+class Storage {
+  values = new Map();
+  async get(key) {
+    return structuredClone(this.values.get(key));
+  }
+  async put(key, value) {
+    if (typeof key === "object") {
+      for (const [name, entry] of Object.entries(key))
+        this.values.set(name, structuredClone(entry));
+      return;
+    }
+    this.values.set(key, structuredClone(value));
+  }
+  async delete(key) {
+    for (const name of Array.isArray(key) ? key : [key]) this.values.delete(name);
+  }
+  async list({ prefix = "", limit = Infinity, startAfter } = {}) {
+    const keys = [...this.values.keys()]
+      .filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter))
+      .sort()
+      .slice(0, limit);
+    return new Map(keys.map((key) => [key, structuredClone(this.values.get(key))]));
+  }
+  async sync() {}
+}
+
+/**
+ * A real Page host behind the real gateway, under mocked timers: the owner
+ * created it, the member edits it, render links are on unless
+ * `renderLinks` is false, and `hops` lists every path the gateway asks the
+ * host for.
+ */
+async function setup(t, { renderLinks = true } = {}) {
+  installWebSocketPair(t);
+  const auth = await createAuthFixture();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  t.mock.method(globalThis, "fetch", auth.fetch);
+  t.mock.method(console, "error", () => {});
+  const owner = `user:anaconda-fixture:${auth.subject}`;
+  const member = "user:anaconda-fixture:member-user";
+  const tokens = { owner: auth.apiKey(), member: auth.apiKey({ userId: "member-user" }) };
+  const storage = new Storage();
+  const hops = [];
+  const sent = [];
+  let page;
+  const env = {
+    ...auth.env,
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    DB: sqliteD1(t).open(),
+    ...(renderLinks && { PAGES_RENDER_LINKS: "true" }),
+    CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
+    // Inline sources store their bytes here (set_source with text).
+    PAGES_ASSETS: {
+      objects: new Map(),
+      async head(key) {
+        return this.objects.get(key) ?? null;
+      },
+      async put(key, bytes, options) {
+        const object = { key, bytes: bytes.slice(), size: bytes.length, ...options };
+        this.objects.set(key, object);
+        return object;
+      },
+      async get(key) {
+        const object = this.objects.get(key);
+        return object && { ...object, text: async () => new TextDecoder().decode(object.bytes) };
+      },
+    },
+    PAGES: {
+      getByName: (id) => ({
+        fetch: (request) => {
+          hops.push(new URL(request.url).pathname);
+          sent.push(request);
+          return id === pageId
+            ? page.fetch(request)
+            : Promise.resolve(Response.json({ error: "Not found" }, { status: 404 }));
+        },
+      }),
+    },
+  };
+  page = new Page(
+    { id: { name: pageId }, storage, blockConcurrencyWhile: (fn) => fn(), waitUntil() {} },
+    env,
+  );
+  t.after(async () => {
+    await page.plain?.close();
+    page.projectLease?.stop();
+  });
+  let nonces = 0;
+  const call = async (who, path, body) => {
+    const response = await page.fetch(
+      new Request(`${origin}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { authorization: `Bearer ${tokens[who]}`, "x-pages-driver": "ChatGPT" },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      }),
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const tool = (who, operation, args = {}) =>
+    call(who, "/internal/tool", {
+      operation,
+      arguments: { page_id: pageId, nonce: `render-socket-${++nonces}`, ...args },
+    });
+  const created = await call("owner", "/internal/create", {
+    page_id: pageId,
+    title: "Rendered",
+    markdown: "Some text",
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const access = (args) =>
+    call("owner", "/internal/access", {
+      action: "set_role",
+      nonce: `render-socket-${++nonces}`,
+      ...args,
+    });
+  const shared = await access({ principal: member, role: "editor", expected_revision: 0 });
+  assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  return { env, page, storage, owner, member, tokens, hops, sent, call, tool, access };
+}
+
+/** A render link `who` minted on the Page with an API key, signed as the
+ * host signs one, `identity` overriding the minter's. */
+const mint = (h, who = "member", identity = {}) =>
+  issueRenderLink(h.storage, {
+    pageId,
+    identity: {
+      principal: h[who],
+      namespace,
+      canWrite: true,
+      credentialKind: "api-key",
+      expiresAt: Date.now() + 60_000,
+      ...identity,
+    },
+    origin,
+  }).then(({ url }) => url);
+
+/** The render cookie the gateway sets for a link. */
+async function exchange(h, url) {
+  const response = await worker.fetch(
+    new Request(`${origin}/render/${pageId}/session`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ token: new URL(url).hash.slice("#t=".length) }),
+    }),
+    h.env,
+  );
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.headers.get("set-cookie").split(";")[0];
+}
+
+const renderCookie = async (h, who, identity) => exchange(h, await mint(h, who, identity));
+
+const query = (sender) =>
+  `sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}` +
+  `&sender=${sender}`;
+
+/** The upgrade a render page's script makes, from this origin. */
+const renderUpgrade = (h, headers, { page = pageId, sender = crypto.randomUUID() } = {}) =>
+  worker.fetch(
+    new Request(
+      `${origin}/render/${page}/sync?${query(sender)}&page=${page}` +
+        "&activity_epoch=00000000-0000-4000-8000-000000000000",
+      { headers: { upgrade: "websocket", origin, "sec-fetch-site": "same-origin", ...headers } },
+    ),
+    h.env,
+  );
+
+/** A signed-in member's socket, with its bearer token. */
+const viewerUpgrade = (h, who = "member", sender = crypto.randomUUID()) =>
+  worker.fetch(
+    new Request(`${origin}/api/sync?${query(sender)}&page=${pageId}`, {
+      headers: { upgrade: "websocket", authorization: `Bearer ${h.tokens[who]}` },
+    }),
+    h.env,
+  );
+
+/** A client over one socket: the frames it received, and a sync of one
+ * document, from nothing unless `doc` is given. */
+function client(socket) {
+  const frames = [];
+  socket.addEventListener("message", ({ data }) => frames.push(decodeFrame(new Uint8Array(data))));
+  let round = 0;
+  const sync = async (documentId, doc = A.init(), state = A.initSyncState()) => {
+    const id = hostTreeOf(documentId);
+    let seen = frames.length;
+    for (let pass = 0; pass < 6; pass++) {
+      const [next, message] = A.generateSyncMessage(doc, state);
+      state = next;
+      socket.send(encodeFrame({ t: "sync", doc: id, m: message ?? null, r: ++round }));
+      await settle();
+      for (const frame of frames.slice(seen))
+        if (frame.t === "sync" && frame.doc === id && frame.m)
+          [doc, state] = A.receiveSyncMessage(doc, state, frame.m);
+      seen = frames.length;
+    }
+    return { doc, state };
+  };
+  const of = (documentId, type) =>
+    frames.filter((frame) => frame.doc === hostTreeOf(documentId) && (!type || frame.t === type));
+  return { socket, frames, sync, of };
+}
+
+async function opened(response) {
+  assert.equal(response.status, 101, response.status === 101 ? "" : await response.text());
+  const socket = response.webSocket;
+  await settle();
+  assert.equal(socket.closed, null, JSON.stringify(socket.closed));
+  return client(socket);
+}
+
+const eph = (documentId, sender) =>
+  encodeFrame({
+    t: "eph",
+    doc: hostTreeOf(documentId),
+    e: {
+      messageId: crypto.randomUUID(),
+      origin: { kind: "pages-session", id: sender },
+      payload: new Uint8Array(cbor.encode({ kind: "presence", cursor: 1 })),
+    },
+  });
+
+const documentId = (h) => h.page.metadata.documentId;
+const hostHeads = (h) => A.getHeads(h.page.handle.doc());
+
+test("a render cookie opens a socket that syncs the Page through the gateway", async (t) => {
+  const h = await setup(t);
+  // A host that hibernates sockets, where every identity carries an OIDC
+  // session check: the render socket still stays resident, since the
+  // hibernated path re-authenticates with that check alone.
+  h.page.supportsHibernation = () => true;
+  const check = { entries: [{ kid: "k1", id: "session" }], origin };
+  h.page.oidcSessionChecks = { get: () => check, set() {} };
+  const cookie = await renderCookie(h);
+  h.hops.length = 0;
+  const render = await opened(await renderUpgrade(h, { cookie: `a=1; ${cookie}` }));
+  assert.deepEqual(h.hops, ["/internal/render/sync"]);
+  const { doc } = await render.sync(documentId(h));
+  assert.deepEqual(A.getHeads(doc), hostHeads(h));
+  assert.equal(doc.title, "Rendered");
+  // The hop carries the session and the sync parameters, nothing else.
+  const hop = h.sent.at(-1);
+  const url = new URL(hop.url);
+  assert.equal(url.pathname, "/internal/render/sync");
+  assert.deepEqual([...new Set(url.searchParams.keys())].sort(), [
+    "formats",
+    "schema_features",
+    "sender",
+    "sync",
+  ]);
+  assert.deepEqual([...hop.headers.keys()].sort(), ["upgrade", "x-pages-render"]);
+  // It is never hibernated: the host keeps it as a resident socket.
+  assert.equal(h.page.hibernated.size, 0);
+  assert.equal(h.page.wires.size, 1);
+  const [conn] = [...h.page.plain.host.connections()].filter((conn) => !conn.trusted);
+  assert.equal(conn.identity.credentialKind, RENDER_CREDENTIAL);
+  assert.equal(conn.ephemeral, false);
+  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "view"]);
+});
+
+test("the render socket refuses another origin, no cookie, the wrong capability and a Page in Trash", async (t) => {
+  const h = await setup(t);
+  const cookie = await renderCookie(h);
+  const refused = async (response, status, code) => {
+    assert.equal(response.status, status);
+    if (code) assert.equal((await response.json()).code, code);
+  };
+  h.hops.length = 0;
+  for (const headers of [
+    { cookie, origin: "https://evil.invalid" },
+    { cookie, "sec-fetch-site": "same-site" },
+    { cookie, "sec-fetch-site": "cross-site" },
+  ])
+    await refused(await renderUpgrade(h, headers), 403);
+  // No Origin header at all: an upgrade needs one.
+  const bare = await worker.fetch(
+    new Request(`${origin}/render/${pageId}/sync?${query("s")}`, {
+      headers: { upgrade: "websocket", cookie },
+    }),
+    h.env,
+  );
+  await refused(bare, 403);
+  assert.deepEqual(h.hops, [], "an origin refusal never reaches the host");
+  await refused(await renderUpgrade(h, {}), 401, "render_session_invalid");
+  await refused(
+    await renderUpgrade(h, { authorization: `Bearer ${h.tokens.member}` }),
+    401,
+    "render_session_invalid",
+  );
+  // A link token in the cookie never reaches the host.
+  const link = new URL(await mint(h)).hash.slice("#t=".length);
+  await refused(
+    await renderUpgrade(h, { cookie: `${RENDER_COOKIE}=${link}` }),
+    401,
+    "render_session_invalid",
+  );
+  assert.deepEqual(h.hops, []);
+  // A session for another Page, signed with this Page's own key, opens
+  // nothing here.
+  const elsewhere = "55555555-5555-4555-8555-555555555555";
+  const { url: foreignLink } = await issueRenderLink(h.storage, {
+    pageId: elsewhere,
+    identity: {
+      principal: h.member,
+      namespace,
+      canWrite: true,
+      credentialKind: "api-key",
+      expiresAt: Date.now() + 60_000,
+    },
+    origin,
+  });
+  const claims = await screenRenderLink(h.storage, new URL(foreignLink).hash.slice(3), {
+    pageId: elsewhere,
+    now: Date.now(),
+  });
+  const { session } = await exchangeRenderLink(h.storage, claims, h.owner);
+  await refused(
+    await renderUpgrade(h, { cookie: `${RENDER_COOKIE}=${session}` }),
+    401,
+    "render_session_invalid",
+  );
+  // A plain GET is no upgrade.
+  const plain = await worker.fetch(
+    new Request(`${origin}/render/${pageId}/sync`, {
+      headers: { origin, "sec-fetch-site": "same-origin", cookie },
+    }),
+    h.env,
+  );
+  assert.equal(plain.status, 426);
+  // A Page in Trash: the owner's render session is refused as trashed, a
+  // member's as a reader the Page no longer admits.
+  const owned = await renderCookie(h, "owner");
+  const revision = (await h.tool("owner", "read_page", { include_content: false })).body.revision;
+  const trashed = await h.call("owner", "/internal/trash", {
+    page_id: pageId,
+    revision,
+    nonce: "render-socket-trash",
+  });
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  await refused(await renderUpgrade(h, { cookie: owned }), 410, "page_trashed");
+  await refused(await renderUpgrade(h, { cookie }), 403);
+});
+
+test("with the flag off the render socket answers render_unavailable and asks no host", async (t) => {
+  const h = await setup(t, { renderLinks: false });
+  h.hops.length = 0;
+  const response = await renderUpgrade(h, { cookie: `${RENDER_COOKIE}=prs1.a.b` });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).code, "render_unavailable");
+  assert.deepEqual(h.hops, []);
+});
+
+test("a render socket reads as its minter: removing the member closes it and refuses the next", async (t) => {
+  const h = await setup(t);
+  const cookie = await renderCookie(h, "member");
+  const ownerBearer = { authorization: `Bearer ${h.tokens.owner}` };
+  const render = await opened(await renderUpgrade(h, { cookie, ...ownerBearer }));
+  await render.sync(documentId(h));
+  const removed = await h.access({ principal: h.member, role: null, expected_revision: 1 });
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  await settle();
+  if (!render.socket.closed) {
+    render.socket.send(encodeFrame({ t: "sync", doc: hostTreeOf(documentId(h)), m: null, r: 99 }));
+    await settle();
+  }
+  assert.ok(render.socket.closed, "the open socket closes");
+  const again = await renderUpgrade(h, { cookie, ...ownerBearer });
+  assert.ok(
+    again.status === 403 || (again.status === 101 && again.webSocket.closed),
+    `refused: ${again.status}`,
+  );
+});
+
+test("a render socket is never served the comments document; a member's socket is", async (t) => {
+  const h = await setup(t);
+  const live = h.page.handle.doc();
+  const block = blockAddress(live, Object.keys(live.blocks)[0]);
+  const commented = await h.tool("member", "manage_page_comment", {
+    action: "add",
+    node_id: block,
+    body: "Looks good",
+  });
+  assert.equal(commented.status, 200, JSON.stringify(commented.body));
+  const connect = await h.call("member", `/api/connect?page=${pageId}`);
+  const commentsId = connect.body.commentsDocumentId;
+  assert.ok(commentsId);
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  const { doc } = await render.sync(commentsId);
+  assert.deepEqual(A.getHeads(doc), []);
+  assert.ok(render.of(commentsId).length > 0);
+  for (const frame of render.of(commentsId)) {
+    assert.equal(frame.m, null);
+    assert.equal(frame.has, false);
+  }
+  const member = await opened(await viewerUpgrade(h));
+  const synced = await member.sync(commentsId);
+  assert.notDeepEqual(A.getHeads(synced.doc), []);
+});
+
+test("a render socket takes no part in presence, in or out", async (t) => {
+  const h = await setup(t);
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  await render.sync(documentId(h));
+  const memberSender = crypto.randomUUID();
+  const member = await opened(await viewerUpgrade(h, "member", memberSender));
+  await member.sync(documentId(h));
+  // The member's discovery and the profiles it hears name the member's own
+  // socket and no render socket, though the render link's minter is the
+  // member too.
+  const minted = (profiles) =>
+    Object.values(profiles).filter((profile) => profile.principal === h.member);
+  const connect = await h.call("member", `/api/connect?page=${pageId}`);
+  assert.equal(minted(connect.body.peerProfiles).length, 1);
+  const heard = member.frames
+    .filter((frame) => frame.t === "eph")
+    .map((frame) => cbor.decode(frame.e.payload))
+    .filter((message) => message.kind === "identity-profiles");
+  assert.ok(heard.length > 0);
+  for (const message of heard) assert.equal(minted(message.peerProfiles).length, 1);
+  // Presence from the member, and a write, reach the render socket as no
+  // ephemeral frame.
+  member.socket.send(eph(documentId(h), memberSender));
+  await settle();
+  const edited = await h.tool("member", "edit_page", {
+    revision: (await h.tool("member", "read_page", { include_content: false })).body.revision,
+    operations: [{ op: "insert_markdown", markdown: "More text" }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  await settle();
+  assert.deepEqual(
+    render.frames.filter((frame) => frame.t === "eph"),
+    [],
+  );
+  // The render socket's own presence is dropped.
+  const before = member.frames.filter((frame) => frame.t === "eph").length;
+  render.socket.send(eph(documentId(h), "render-sender"));
+  await settle();
+  const relayed = member.frames
+    .filter((frame) => frame.t === "eph")
+    .slice(before)
+    .filter((frame) => frame.sender?.kind === "pages-session");
+  assert.deepEqual(relayed, []);
+});
+
+test("a render socket writes nothing: a Page change is stripped and a sources change refused", async (t) => {
+  const h = await setup(t);
+  const read = await h.tool("member", "read_page", { include_content: false });
+  const sourced = await h.tool("member", "edit_page", {
+    revision: read.body.revision,
+    operations: [
+      {
+        op: "set_source",
+        source_id: "code",
+        name: "Code",
+        media_type: "text/javascript",
+        text: "export function render({ el }) { el.textContent = 'hi'; }\n",
+        source_revision: null,
+      },
+    ],
+  });
+  assert.equal(sourced.status, 200, JSON.stringify(sourced.body));
+  const sourcesId = (await h.call("member", `/api/connect?page=${pageId}`)).body.documents.sources
+    .id;
+  const member = await opened(await viewerUpgrade(h));
+  await member.sync(documentId(h));
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  const page = await render.sync(documentId(h));
+  const before = hostHeads(h);
+  const heard = member.of(documentId(h), "sync").length;
+  const changed = A.change(page.doc, (draft) => {
+    draft.title = "Changed by a render socket";
+  });
+  await render.sync(documentId(h), changed, page.state);
+  assert.deepEqual(hostHeads(h), before, "the Page document is unchanged");
+  assert.equal(h.page.handle.doc().title, "Rendered");
+  assert.equal(
+    member
+      .of(documentId(h), "sync")
+      .slice(heard)
+      .filter((frame) => frame.m).length,
+    0,
+    "the member receives nothing",
+  );
+  // The sources document is read, and a change to it is refused by name.
+  const sources = await render.sync(sourcesId);
+  assert.notDeepEqual(A.getHeads(sources.doc), []);
+  const sourcesHeads = A.getHeads(h.page.sourcesHandle.doc());
+  const edited = A.change(sources.doc, (draft) => {
+    draft.extra = "render";
+  });
+  await render.sync(sourcesId, edited, sources.state);
+  assert.deepEqual(A.getHeads(h.page.sourcesHandle.doc()), sourcesHeads);
+  assert.ok(
+    render.of(sourcesId, "refused").some((frame) => frame.code === "request_rejected"),
+    JSON.stringify(render.of(sourcesId, "refused")),
+  );
+});
+
+test("a render socket renews against its capability and closes at its expiry", async (t) => {
+  const usage = [];
+  t.mock.method(console, "info", (line) => {
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed.event === "pages.usage.v1") usage.push(parsed);
+    } catch {
+      /* not a usage line */
+    }
+  });
+  const h = await setup(t);
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  // The hop carries no credential authenticate() could read, so a renewal
+  // that called it would close the socket. Each tick runs one.
+  for (let step = 0; step < Math.floor(RENDER_LINK_TTL_MS / 15_000) - 1; step++) {
+    t.mock.timers.tick(15_000);
+    await settle();
+    assert.equal(render.socket.closed, null, `open at ${(step + 1) * 15}s`);
+  }
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.ok(render.socket.closed, "closed at the capability's expiry");
+  assert.ok(render.socket.closed.code >= 4000, JSON.stringify(render.socket.closed));
+  // sync.open names the credential, and the usage store keeps it.
+  const open = usage.find((line) => line.action === "sync.open" && line.admitted);
+  assert.equal(open.credential, RENDER_CREDENTIAL);
+  assert.notEqual(storedUsage(open), null, JSON.stringify(open));
+  const close = usage.find((line) => line.action === "sync.close");
+  assert.equal(close.credential, RENDER_CREDENTIAL);
+});
+
+test("a render socket from an OAuth link closes within one renewal of the grant's revocation", async (t) => {
+  const h = await setup(t);
+  const clientId = "https://chatgpt.com/oauth/client.json";
+  const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const verifier = "v".repeat(43);
+  const { code } = await issueAuthorizationCode(h.env, {
+    clientId,
+    redirectUri,
+    resource: `${origin}/mcp`,
+    scope: "pages:read offline_access",
+    codeChallenge: await secretHash(verifier),
+    identity: { principal: h.owner, namespace, displayName: "Fixture" },
+  });
+  const tokens = await exchangeAuthorizationCode(h.env, {
+    code,
+    clientId,
+    redirectUri,
+    resource: `${origin}/mcp`,
+    codeVerifier: verifier,
+  });
+  const identity = await authenticate(
+    new Request(`${origin}/mcp`, { headers: { authorization: `Bearer ${tokens.access_token}` } }),
+    h.env,
+  );
+  assert.equal(identity.credentialKind, "oauth");
+  const { url } = await issueRenderLink(h.storage, { pageId, identity, origin });
+  const render = await opened(await renderUpgrade(h, { cookie: await exchange(h, url) }));
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.equal(render.socket.closed, null);
+  await revokeOAuthToken(h.env, { token: tokens.access_token, clientId });
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.ok(render.socket.closed, "closed at the next renewal");
+});

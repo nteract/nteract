@@ -50,15 +50,17 @@ export const RENDER_COOKIE = "__Secure-pages_render";
 export const RENDER_SESSION_PATH = "/internal/render/session";
 export const RENDER_CONNECT_PATH = "/internal/render/connect";
 export const RENDER_ASSET_PATH = "/internal/render/asset";
+export const RENDER_SYNC_PATH = "/internal/render/sync";
 export const RENDER_HOST_PATHS: readonly string[] = Object.freeze([
   RENDER_SESSION_PATH,
   RENDER_CONNECT_PATH,
   RENDER_ASSET_PATH,
+  RENDER_SYNC_PATH,
 ]);
 /** The link token on the exchange hop. The gateway sets it from the request
  * body; a client header of this name never reaches the host. */
 export const RENDER_LINK_HEADER = "x-pages-render-link";
-/** The candidate session tokens on the connect and asset hops, comma
+/** The candidate session tokens on the connect, asset and sync hops, comma
  * separated. The gateway sets it from the render cookies. */
 export const RENDER_SESSION_HEADER = "x-pages-render";
 /**
@@ -504,14 +506,17 @@ export const renderSessionCandidates = (request: Request): string[] =>
  * The refusal for a render request another origin started, or null. Pure.
  * An `Origin` must be this Pages origin, and a `Sec-Fetch-Site` must be
  * `same-origin`: `same-site` is refused, since `SameSite` does not stop a
- * sibling subdomain. The exchange, the one request that is not a read, needs
- * the `Origin`. A read with neither header is a client that holds the cookie
- * without a browser's fetch metadata.
+ * sibling subdomain. The exchange and a socket upgrade need the `Origin`: a
+ * browser always sends one on both, and a WebSocket has no CORS to stop
+ * another origin reading its answers. A read with neither header is a
+ * client that holds the cookie without a browser's fetch metadata.
  */
 export function renderOriginRefusal(request: Request, publicOrigin: string): HttpError | null {
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
-  const read = request.method === "GET" || request.method === "HEAD";
+  const read =
+    (request.method === "GET" || request.method === "HEAD") &&
+    request.headers.get("upgrade") === null;
   if (
     (origin !== null && origin !== publicOrigin) ||
     (site !== null && site !== "same-origin") ||

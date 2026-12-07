@@ -117,6 +117,7 @@ import {
   RENDER_LINK_HEADER,
   RENDER_LINK_PREFIX,
   RENDER_SESSION_PATH,
+  RENDER_SYNC_PATH,
   exchangeRenderLink,
   issueRenderLink,
   renderIdentity,
@@ -4686,6 +4687,31 @@ function trashedMetadata(metadata: PageHostRecord | undefined) {
   return { ...metadata, trash: metadata.trash };
 }
 type PageIdentity = Awaited<ReturnType<Page["identify"]>>;
+/**
+ * How a socket differs from a signed-in reader's (`Page.connect`). Each is
+ * unset for a viewer's socket.
+ */
+type SocketTerms = {
+  /** The member types the client must declare it reads, in place of
+   * MEMBER_TYPES (host-support.ts requireReadableDocuments). */
+  requiredTypes?: readonly string[];
+  /** The only document kinds the connection reads (PlainConnection). */
+  readableKinds?: ReadonlySet<string>;
+  /** `false` keeps the connection out of presence: no profile, no ephemeral
+   * frame in or out (HostConnection), and opening or closing it starts no
+   * presence, activity or comment inbox work. */
+  ephemeral?: false;
+  /** The renewed identity, every 15 seconds, in place of authenticating the
+   * upgrade request again. A socket with its own renewal never hibernates. */
+  renew?: () => Promise<PageIdentity>;
+};
+/** What a render socket reads: the Page and its sources and views, never
+ * its comments. */
+const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
+  PAGE_MODULE.kind,
+  SOURCES_MODULE.kind,
+  VIEW_MODULE.kind,
+]);
 type PageHostRecord = import("./access.ts").AccessMetadata &
   import("./page-lifecycle.ts").LifecycleMetadata & {
     documentId: string;
@@ -7132,10 +7158,11 @@ export class Page {
       onActors: () => {},
       onWrite: (conn, doc) => this.browserWrite(conn, conn.identity, doc.kind),
       // A browser receives host messages once it has joined the document
-      // that carries them, the Page document (document-modules.ts).
+      // that carries them, the Page document (document-modules.ts). A
+      // connection outside presence joins without telling anyone.
       onJoined: (conn, doc, hostMessages) => {
         this.recordSocketJoined(conn, doc);
-        if (hostMessages) {
+        if (hostMessages && conn.ephemeral !== false) {
           this.broadcastProfiles();
           this.broadcastActivity();
           this.broadcastActorSnapshot();
@@ -7689,8 +7716,8 @@ export class Page {
       return work;
     };
     // A render route carries a render capability and no other credential.
-    // It is screened here and always queues; it never takes the unqueued
-    // path below.
+    // It is screened here, first. The render socket then runs unqueued, as
+    // /api/sync does; the other render routes queue.
     if (RENDER_HOST_PATHS.includes(new URL(request.url).pathname))
       return settle(this.screenRender(request));
     if (
@@ -7773,7 +7800,9 @@ export class Page {
     } catch (error) {
       return errorResponse(error, "page");
     }
-    return this.enqueue(request);
+    return new URL(request.url).pathname === RENDER_SYNC_PATH
+      ? this.run(request).then(finishPageRequest)
+      : this.enqueue(request);
   }
 
   /**
@@ -7784,7 +7813,8 @@ export class Page {
    * its views and sources, and nothing about who minted the link: no
    * identity, role or grant, no comments document, profiles, activity or
    * presence, and no write access. It records no member name and caches no
-   * title. The asset route authorizes a read of the Page's asset bytes.
+   * title. The asset route authorizes a read of the Page's asset bytes. The
+   * socket is a viewer's socket on the render terms (renderSocketTerms).
    */
   async render(request: Request, identity: PageIdentity) {
     if (pageState(this.metadata) !== "active")
@@ -7793,6 +7823,8 @@ export class Page {
     const policy = loadedPageValue(this.policy, "access policy");
     policy.account(identity, false);
     const path = new URL(request.url).pathname;
+    if (path === RENDER_SYNC_PATH)
+      return this.connect(request, identity, this.renderSocketTerms(request));
     if (path === RENDER_SESSION_PATH) {
       const claims = await screenRenderLink(
         this.ctx.storage,
@@ -7840,6 +7872,33 @@ export class Page {
       canWrite: false,
       access: { canRead: true, canWrite: false, canComment: false },
     });
+  }
+
+  /**
+   * A render socket reads the Page and its sources and views and never its
+   * comments, takes no part in presence, and renews against its session
+   * capability: the hop's own header, verified again with its OAuth grant,
+   * never authenticate(). The rebuilt identity's leases are derived again,
+   * so the socket ends at the capability's `exp` at the latest.
+   */
+  renderSocketTerms(request: Request): SocketTerms {
+    return {
+      requiredTypes: [PAGE_MODULE.type],
+      readableKinds: RENDER_READABLE_KINDS,
+      ephemeral: false,
+      renew: async () =>
+        withDomainAccess(
+          renderIdentity(
+            await verifyRenderSession(
+              this.ctx.storage,
+              renderSessionCandidates(request),
+              this.metadata?.pageId,
+              (grant) => oauthGrantActive(this.env, grant),
+            ),
+          ),
+          this.env,
+        ),
+    };
   }
 
   /**
@@ -8051,11 +8110,11 @@ export class Page {
       admissionIdentity = identity;
       // An ambiguous storage failure retains the exact proposed ACL/receipt.
       // Normal HTTP work retries that barrier before reading or changing it.
-      if (this.pendingAccess && !["/api/sync", "/api/saved"].includes(url.pathname))
-        await this.installAccess(this.pendingAccess);
+      // The unqueued routes leave both barriers to queued work.
+      const unqueued = ["/api/sync", "/api/saved", RENDER_SYNC_PATH].includes(url.pathname);
+      if (this.pendingAccess && !unqueued) await this.installAccess(this.pendingAccess);
       // Likewise a lifecycle transition whose barrier failed completes first.
-      if (this.pendingLifecycle && !["/api/sync", "/api/saved"].includes(url.pathname))
-        await this.settleLifecycle();
+      if (this.pendingLifecycle && !unqueued) await this.settleLifecycle();
       if (url.pathname === "/internal/register") return await this.register(request, identity);
       if (url.pathname === "/internal/create") {
         requireWrite(identity);
@@ -10502,7 +10561,7 @@ export class Page {
     return undefined;
   }
 
-  connect(request: Request, identity: PageIdentity) {
+  connect(request: Request, identity: PageIdentity, terms: SocketTerms = {}) {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError(426, "WebSocket upgrade required");
     // A record in a format this build doesn't write serves no document.
@@ -10557,25 +10616,29 @@ export class Page {
           recordDocumentFormats(loadedPageValue(this.metadata, "metadata")),
           "document format record",
         ),
+        terms.requiredTypes,
       );
     } catch (error) {
       return refuseSocket(error, identity);
     }
-    return this.connectPlain(request, identity, features, sender, readable);
+    return this.connectPlain(request, identity, features, sender, readable, terms);
   }
 
   /** connect()'s socket. HTTP authentication already named the
    * principal; the socket speaks plain Automerge sync (sync/wire.ts), and
    * PlainSync checks access on every frame. No handshake, no signing key.
-   * `sender` is PlainSync.sender's decision for this socket's presence id, and
-   * `formats` the document formats its client declared it reads. */
+   * `sender` is PlainSync.sender's decision for this socket's presence id,
+   * `formats` the document formats its client declared it reads, and
+   * `terms` how it differs from a signed-in reader's socket. */
   connectPlain(
     request: Request,
     identity: PageIdentity,
     features: string[],
     sender: ReturnType<import("./plain-sync.ts").PlainSync["sender"]>,
     formats: import("../model/document-types.ts").FormatPair[],
+    terms: SocketTerms = {},
   ) {
+    const presence = terms.ephemeral !== false;
     const pair = socketPair();
     const client = pair[0],
       socket = pair[1];
@@ -10613,7 +10676,9 @@ export class Page {
       }
       return socketUpgrade(client);
     }
-    const sessionCheck = this.oidcSessionChecks?.get(identity) ?? null;
+    // A socket that renews its own credential stays resident: the
+    // hibernated path re-authenticates with an OIDC session check only.
+    const sessionCheck = terms.renew ? null : (this.oidcSessionChecks?.get(identity) ?? null);
     const reauthAt = started + OIDC_REAUTH_MS;
     const projectBound =
       Number.isFinite(admittedExpiresAt) &&
@@ -10720,6 +10785,8 @@ export class Page {
       features,
       formats,
       senderId: sender.senderId,
+      readableKinds: terms.readableKinds,
+      ephemeral: terms.ephemeral,
     });
     const wire = {
       disconnect: async (code?: number, reason?: string) =>
@@ -10762,9 +10829,10 @@ export class Page {
     const projectLease = this.ensureProjectLease();
     const projectDeadline = this.nextProjectLeaseDeadline();
     if (projectDeadline !== null) projectLease.leaseBound(projectDeadline);
+    const renew = terms.renew ?? (() => authenticate(request, this.env));
     const renewal = setInterval(() => {
       void (async () => {
-        const renewed = await authenticate(request, this.env);
+        const renewed = await renew();
         if (renewed.principal !== identity.principal || renewed.canWrite !== identity.canWrite)
           throw new PermissionDenied("Credential changed");
         loadedPageValue(this.plain, "sync host").renew(conn, renewed);
@@ -10795,8 +10863,10 @@ export class Page {
       )
         this.projectLease.socketsGone();
       if (this.hibernated.size > 0) void this.scheduleNextAlarm();
-      this.activity?.prune();
-      this.broadcastProfiles();
+      if (presence) {
+        this.activity?.prune();
+        this.broadcastProfiles();
+      }
       const closeCode =
         !detail?.peer &&
         typeof detail?.code === "number" &&
@@ -10827,14 +10897,18 @@ export class Page {
       },
       this.env,
     );
-    this.broadcastProfiles();
-    this.broadcastActivity();
-    this.broadcastActorSnapshot();
+    // A socket outside presence starts no presence, activity or inbox work:
+    // it keeps only its lease and its usage session.
+    if (presence) {
+      this.broadcastProfiles();
+      this.broadcastActivity();
+      this.broadcastActorSnapshot();
+    }
     this.ctx.waitUntil(
       Promise.all([
         disconnected,
-        this.contentActivity?.serve(disconnected),
-        this.commentInbox?.serve(disconnected),
+        presence && this.contentActivity?.serve(disconnected),
+        presence && this.commentInbox?.serve(disconnected),
         projectLease.serve(disconnected),
         usageSession.serve(disconnected),
       ]),
