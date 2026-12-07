@@ -214,10 +214,31 @@ test("renderFailed ends the page failed even when a step of it throws", () => {
   const nothing = page();
   nothing.window.document.getElementById("root").replaceChildren = refuses;
   nothing.window.document.body.append = refuses;
-  nothing.window.document.documentElement.classList.add = refuses;
+  nothing.window.document.documentElement.classList.toggle = refuses;
   renderFailed(ROUTE, nothing.window, "boom", RENDER_TIMEOUT);
   assert.equal(nothing.root.dataset.renderState, "failed");
   assert.deepEqual(nothing.reports(), []);
+  // The theme alone can't be applied: the sentence and the report still are.
+  const noTheme = page();
+  noTheme.window.document.documentElement.classList.toggle = refuses;
+  renderFailed(ROUTE, noTheme.window, "boom");
+  assert.equal(noTheme.root.dataset.renderState, "failed");
+  assert.deepEqual(noTheme.reports(), [failure(RENDER_LOAD_FAILED, "boom")]);
+  assert.ok(noTheme.root.querySelector(".render-failure"));
+  // The colour preference can't be read: the page draws light and keeps its view.
+  const noPreference = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+    url: `https://pages.example/render/${PAGE}?view=v1`,
+  }).window;
+  noPreference.matchMedia = refuses;
+  renderFailed(ROUTE, noPreference, "boom");
+  assert.equal(noPreference.document.documentElement.dataset.renderState, "failed");
+  assert.deepEqual(
+    JSON.parse(noPreference.document.getElementById("pages-render-report").textContent),
+    {
+      ...failure(RENDER_LOAD_FAILED, "boom"),
+      theme: "light",
+    },
+  );
 });
 
 test("renderFailed leaves a page that already ended as it ended", () => {

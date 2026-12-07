@@ -124,7 +124,8 @@ const attempt = (step: () => void) => {
  * its theme, a sentence and a failed report (render-page.ts `RenderReport`)
  * whose error is `code` with `cause` as its message, unless the page
  * already ended. The root's state is written last and always, so the page
- * ends failed even when a step before it throws.
+ * ends failed even when a step before it throws. A page whose address or
+ * colour preference can't be read reports no view and draws light.
  */
 export function renderFailed(
   route: RenderRoute,
@@ -135,8 +136,13 @@ export function renderFailed(
   const { document, location } = window;
   const root = document.documentElement;
   if (root.dataset.renderState === "settled" || root.dataset.renderState === "failed") return;
-  const params = new URLSearchParams(location.search);
-  const theme = renderTheme(params.get("theme"), window.matchMedia?.bind(window));
+  let viewId: string | null = null;
+  let theme: ResolvedTheme = "light";
+  attempt(() => {
+    const params = new URLSearchParams(location.search);
+    viewId = params.get("view") || null;
+    theme = renderTheme(params.get("theme"), window.matchMedia?.bind(window));
+  });
   attempt(() => applyTheme({ mode: theme }, { document }));
   attempt(() => {
     const sentence = document.createElement("p");
@@ -154,7 +160,7 @@ export function renderFailed(
       version: 1,
       state: "failed",
       page_id: route.pageId,
-      view_id: params.get("view") || null,
+      view_id: viewId,
       theme,
       error: { code, message: String(cause) },
       widgets: [],

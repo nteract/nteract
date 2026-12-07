@@ -250,8 +250,9 @@ const IDLE_COMPOSER_STORE = new Store(
 // A render link (render-route.ts): its token leaves the address before
 // anything else runs, and the app never mounts. The render page loads with
 // the editor and its stylesheet (render-page.ts) under the load deadline
-// armed here, ahead of the rest of the shell: `editor` is read only once
-// this module has run, so a throw below ends the page failed too.
+// armed here, ahead of the rest of the shell. `editor` is read only once
+// this module has run, so a throw below still leaves the page an end state:
+// failed when `editor` was never built, and the render page's own otherwise.
 const render = takeRenderRoute(location, history);
 if (render)
   bootRenderPage(
