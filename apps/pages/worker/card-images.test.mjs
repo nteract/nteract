@@ -32,6 +32,8 @@ const bytes = (kind) => new Uint8Array(Buffer.from(fixtures[kind], "base64"));
 const recordOf = (assets, pageId) =>
   cardImageRecordOf(assets.objects.get(cardKey(pageId))?.customMetadata);
 const TYPES = { png: "image/png", webp: "image/webp", jpeg: "image/jpeg" };
+/** The uploader a direct store names: the owner. */
+const OWNER = { principal: "user:owner", owner: true };
 
 async function imagesWorld(t) {
   const w = await world(t);
@@ -165,6 +167,8 @@ test("writers upload; viewers, strangers and read-only keys are refused", async 
     false,
     "a refused upload stores nothing",
   );
+  await setRole(w, pageId, w.member, "commenter");
+  assert.equal((await upload("member", pageId)).status, 403, "a commenter doesn't write");
   await setRole(w, pageId, w.member, "editor");
   const editor = await upload("member", pageId);
   assert.equal(editor.status, 201, JSON.stringify(editor.body));
@@ -209,6 +213,35 @@ test("an editor's picture shows until the owner's capture replaces it; the owner
   assert.equal(kept.body.code, "card_image_owner_drawn");
   assert.equal(assets.objects.get(cardImageKey(pageId, hash, "light", "png")), before);
   assert.equal(recordOf(assets, pageId).uploaders.light.owner, true);
+});
+
+test("the owner's re-encode of an editor's picture keeps the editor as its uploader", async (t) => {
+  const { w, assets, hashOf, create, send, upload } = await imagesWorld(t);
+  const pageId = await create();
+  const hash = await hashOf(pageId);
+  await setRole(w, pageId, w.member, "editor");
+  for (const theme of ["light", "dark"])
+    assert.equal((await upload("member", pageId, { theme, kind: "png" })).status, 201);
+  const shrunk = await send(
+    "owner",
+    "PUT",
+    `/api/pages/${pageId}/card-image?hash=${hash}&theme=light&reencode=1`,
+    { body: bytes("webp"), type: "image/webp" },
+  );
+  assert.equal(shrunk.status, 201);
+  assert.equal((await shrunk.json()).owner_drew, false, "the owner's capture still draws over it");
+  assert.deepEqual(recordOf(assets, pageId).uploaders.light, { principal: w.member, owner: false });
+  assert.equal(recordOf(assets, pageId).themes.light, "webp");
+});
+
+test("one editor's uploads don't spend another editor's minute", async (t) => {
+  const { w, create, upload } = await imagesWorld(t);
+  const pageId = await create();
+  await setRole(w, pageId, w.member, "editor");
+  await setRole(w, pageId, "user:anaconda-fixture:stranger-user", "editor");
+  assert.equal((await upload("member", pageId)).status, 201);
+  assert.equal((await upload("member", pageId)).status, 429);
+  assert.equal((await upload("stranger", pageId)).status, 201);
 });
 
 test("the body must be a small WebP, PNG or JPEG, and the hash the host's current one", async (t) => {
@@ -450,7 +483,13 @@ test("a record swap refused by its fence reads again and keeps both themes", asy
   const assets = cardBucket();
   const pageId = "11111111-1111-4111-8111-111111111111";
   const hash = "a".repeat(64);
-  await storeCardImage(assets, { pageId, hash, theme: "light", bytes: bytes("webp") });
+  await storeCardImage(assets, {
+    uploader: OWNER,
+    pageId,
+    hash,
+    theme: "light",
+    bytes: bytes("webp"),
+  });
   // Another write to card.json lands between this upload's read and put.
   let raced = false;
   assets.beforePut = async (key) => {
@@ -464,6 +503,7 @@ test("a record swap refused by its fence reads again and keeps both themes", asy
     });
   };
   const stored = await storeCardImage(assets, {
+    uploader: OWNER,
     pageId,
     hash,
     theme: "dark",
@@ -575,7 +615,14 @@ test("a late upload for an older first screen never replaces a newer record", as
   const H1 = "1".repeat(64);
   const H2 = "2".repeat(64);
   const store = (hash, theme, revision) =>
-    storeCardImage(assets, { pageId, hash, theme, bytes: bytes("webp"), revision });
+    storeCardImage(assets, {
+      uploader: OWNER,
+      pageId,
+      hash,
+      theme,
+      bytes: bytes("webp"),
+      revision,
+    });
   // H1 was admitted (revision 1), then the Page moved on and H2 was
   // admitted twice (2, 3) and landed; H1's request reaches the bucket last.
   await store(H2, "light", 2);
@@ -601,7 +648,7 @@ test("a stale upload keeps a shared image key reused by newer accepted uploads",
   const H1 = "1".repeat(64);
   const H2 = "2".repeat(64);
   const store = (hash, theme, revision, image) =>
-    storeCardImage(assets, { pageId, hash, theme, revision, bytes: image });
+    storeCardImage(assets, { uploader: OWNER, pageId, hash, theme, revision, bytes: image });
   await store(H2, "light", 2, bytes("webp"));
   await store(H2, "dark", 3, bytes("webp"));
 
@@ -667,6 +714,7 @@ test("two first screens racing to the record: the older one loses even if its pu
     }
   };
   const older = storeCardImage(assets, {
+    uploader: OWNER,
     pageId,
     hash: H1,
     theme: "dark",
@@ -676,6 +724,7 @@ test("two first screens racing to the record: the older one loses even if its pu
   await reached.promise;
   try {
     await storeCardImage(assets, {
+      uploader: OWNER,
       pageId,
       hash: H2,
       theme: "light",
@@ -833,6 +882,7 @@ test("a card is one R2 read; a legacy card adds its pointer's and keeps its pict
   // An upload starts from the pointer's record and writes it into card.json:
   // the other theme and the higher revision carry over, the card body stays.
   const light = await storeCardImage(assets, {
+    uploader: OWNER,
     pageId,
     hash,
     theme: "light",
@@ -857,7 +907,14 @@ test("an upload's record for another card_hash never shows on the card", async (
   const hash = await hashOf(pageId);
   const other = "e".repeat(64);
   for (const theme of ["light", "dark"])
-    await storeCardImage(assets, { pageId, hash: other, theme, bytes: bytes("webp"), revision: 9 });
+    await storeCardImage(assets, {
+      uploader: OWNER,
+      pageId,
+      hash: other,
+      theme,
+      bytes: bytes("webp"),
+      revision: 9,
+    });
   assert.equal(recordOf(assets, pageId).card_hash, other);
   const answer = await w.call("owner", "page_cards", { page_ids: [pageId] });
   assert.equal(answer.body.cards[pageId].card_hash, hash);
@@ -869,7 +926,14 @@ test("an upload before any card object leaves one that reads as no card", async 
   const pageId = await create();
   await assets.delete(cardKey(pageId));
   const hash = await hashOf(pageId);
-  await storeCardImage(assets, { pageId, hash, theme: "light", bytes: bytes("webp"), revision: 1 });
+  await storeCardImage(assets, {
+    uploader: OWNER,
+    pageId,
+    hash,
+    theme: "light",
+    bytes: bytes("webp"),
+    revision: 1,
+  });
   assert.equal(assets.objects.get(cardKey(pageId)).text, "null");
   assert.equal(recordOf(assets, pageId).card_hash, hash);
   const answer = await w.call("owner", "page_cards", { page_ids: [pageId] });

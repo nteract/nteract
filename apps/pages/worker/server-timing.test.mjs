@@ -277,6 +277,7 @@ test("the library's three calls and a card image read carry their phases", async
   });
   const project = await w.createProject("Launch secrets");
   await storeCardImage(assets, {
+    uploader: { principal: null, owner: true },
     pageId: own.pageId,
     hash: own.card.card_hash,
     theme: "light",

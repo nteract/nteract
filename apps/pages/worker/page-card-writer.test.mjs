@@ -587,7 +587,14 @@ const WEBP = new Uint8Array(
 /** Both themes of an owner's capture of first screen `hash`. */
 async function capture(bucket, hash, revision = 1) {
   for (const theme of ["light", "dark"])
-    await storeCardImage(bucket, { pageId: PAGE, hash, theme, bytes: WEBP, revision });
+    await storeCardImage(bucket, {
+      pageId: PAGE,
+      hash,
+      theme,
+      bytes: WEBP,
+      revision,
+      uploader: { principal: null, owner: true },
+    });
 }
 /** What page_cards would answer: the card's hash and the hash of the image
  * it shows (null: none). */

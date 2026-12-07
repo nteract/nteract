@@ -41,7 +41,7 @@
 // editor's bytes under the owner's record. The
 // host also requires the upload's hash to be the `card_hash` of its loaded
 // document, so a capture of an older first screen is refused, and allows one
-// upload per theme per minute, the owner's apart from the editors'. Each admitted upload gets the host's next
+// upload per theme per minute for each writer. Each admitted upload gets the host's next
 // revision, and the record refuses a swap to an older one (storeCardImage).
 // The server can't check that the pixels match
 // the content: that is the same trust as an image a writer inserts into the
@@ -398,7 +398,8 @@ export async function storeCardImage(
     bytes,
     contentType,
     revision = 0,
-    uploader = { principal: null, owner: true },
+    uploader,
+    reencode = false,
   }: {
     pageId: string;
     hash: string;
@@ -406,7 +407,9 @@ export async function storeCardImage(
     bytes: Uint8Array;
     contentType?: string | null;
     revision?: number;
-    uploader?: CardImageUploader;
+    uploader: CardImageUploader;
+    /** A smaller copy of the stored image: the theme keeps its uploader. */
+    reencode?: boolean;
   },
 ): Promise<{
   etag: string | undefined;
@@ -424,8 +427,9 @@ export async function storeCardImage(
         "card_image_owner_drawn",
       );
   };
-  // Refused before the bytes are written, so an editor never overwrites the
-  // owner's image under the key the two share.
+  // Refused before the bytes are written, so an editor doesn't overwrite the
+  // owner's image under the key the two share, unless the owner's upload
+  // lands between this check and the write (see the module header).
   if (!uploader.owner) {
     const card = await bucket.head(cardKey(pageId));
     keepsOwner(await readCardImageRecord(bucket, pageId, card ? card.customMetadata : undefined));
@@ -454,7 +458,7 @@ export async function storeCardImage(
     };
     const uploaders: Partial<Record<CardImageTheme, CardImageUploader>> = {
       ...(same && previous ? previous.uploaders : {}),
-      [theme]: uploader,
+      [theme]: (reencode && same && previous?.uploaders[theme]) || uploader,
     };
     const kept = same && previous ? Math.max(previous.revision, revision) : revision;
 
@@ -522,7 +526,7 @@ export async function deleteCardObjects(bucket: CardR2Bucket, pageId: string): P
  * - `currentHash()` is the `card_hash` of the host's loaded document. An
  *   upload for any other hash is stale.
  * - `guard` admits one upload per theme per CARD_IMAGE_UPLOAD_GAP_MS, the
- *   owner's apart from the editors', so an editor never spends the owner's.
+ *   owner's apart from each editor's, so one writer never spends another's.
  */
 export async function authorizeCardImageUpload({
   args,
@@ -553,7 +557,7 @@ export async function authorizeCardImageUpload({
   const current = await currentHash();
   if (current !== args.hash)
     throw new HttpError(409, "This card image is for an older first screen", "card_image_stale");
-  const slot = isOwner ? args.theme : `${args.theme}/writer`;
+  const slot = isOwner ? args.theme : `${args.theme}/${principal}`;
   const wait = guard.wait(slot, now);
   if (wait > 0)
     throw Object.assign(
@@ -630,7 +634,9 @@ function cardImageHeaders(response: Response, cache: string = "private, no-store
  * The card image routes, at the Worker edge. Bytes never enter a Durable
  * Object.
  *
- * - `PUT /api/pages/:id/card-image?hash=&theme=`: a writer's upload.
+ * - `PUT /api/pages/:id/card-image?hash=&theme=[&reencode=1]`: a writer's
+ *   upload. `reencode=1` marks a smaller copy of the stored image (the
+ *   library's shrink pass): the theme keeps its uploader.
  *   `authorizeUpload({ hash, theme })` is the Page host's check; it answers
  *   `{ revision, principal, owner }` (see storeCardImage). After the write, `recheckUpload()`
  *   asks the host again: a Page purged meanwhile admits no one, and its card
@@ -675,6 +681,7 @@ export async function handleCardImage(
     const url = new URL(request.url);
     const hash = url.searchParams.get("hash");
     const theme = url.searchParams.get("theme");
+    const reencode = url.searchParams.get("reencode") === "1";
     if (upload && (!validCardHash(hash) || !validCardTheme(theme)))
       throw new HttpError(400, "Invalid card hash or theme", "invalid_card_image");
     const identity = await authenticate(request, env);
@@ -719,7 +726,8 @@ export async function handleCardImage(
         bytes: bytes as Uint8Array,
         contentType: request.headers.get("content-type"),
         revision,
-        uploader,
+        uploader: uploader as CardImageUploader,
+        reencode,
       });
       const current = await recheckUpload();
       if (!current.ok) {

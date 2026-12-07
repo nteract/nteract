@@ -5170,18 +5170,21 @@ document to check the hash.
 - **Admission & validation:** admits the Page's writers (the owner and its
   editors) under the Page host's policy. Body must be static WebP, PNG, or
   JPEG ≤ 300 KB (never SVG). `hash` must match the loaded document's
-  `card_hash`, rate-limited to one upload per theme per minute, the owner's
-  limit apart from the editors'. The host numbers each admitted upload from
+  `card_hash`, rate-limited to one upload per theme per minute for each
+  writer. The host numbers each admitted upload from
   durable storage.
 - **Uploader & owner precedence:** the record keeps each theme's uploader
   (`light_by`, `dark_by`) and role (`light_role`, `dark_role`: `owner` or
   `writer`; a record without a role is the owner's). For one hash, an editor's
-  upload of a theme the owner drew is refused with `409 card_image_owner_drawn`
-  before its bytes are written; the owner's upload replaces an editor's. The
+  upload of a theme the owner drew is refused with `409 card_image_owner_drawn`,
+  checked before its bytes are written; the owner's upload replaces an
+  editor's. A re-encode (`reencode=1`, the library's shrink pass) keeps the
+  theme's uploader. The
   stored-hash read and each upload answer `{ card_hash, owner_drew }`, and the
   owner's open-Page capture counts a picture with `owner_drew: false` as none,
-  so it draws over an editor's. An editor's upload racing the owner's for one
-  theme can still leave the editor's bytes under the owner's record.
+  so it draws over an editor's. An editor's upload whose check passes just
+  before the owner's upload of the same theme lands can still write its bytes
+  under the owner's record.
 - **Storage & etag fencing:** images live at
   `pages/<id>/card/<hash>-<theme>.<ext>`. The image record (`image_hash`,
   `image_revision`, `light`, `dark` extensions) lives in `card.json`'s
