@@ -4249,8 +4249,11 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   plain Automerge sync socket on the Page's own sync host
   ([`worker/plain-sync.ts`](worker/plain-sync.ts)), admitted by the cookie
   alone. A request without the upgrade answers 426. The gateway's hop
-  carries the session tokens and the `sync`, `formats`, `schema_features`
-  and `sender` parameters, and nothing else the browser sent. The client
+  carries the session tokens and the `sync`, `formats` and
+  `schema_features` parameters, and nothing else the browser sent. The
+  host gives the socket a fresh sender id and ignores any `sender` the
+  request names, so it never replaces another socket; a socket that asks
+  for a render socket's id gets a fresh one. The client
   must declare the Page document's format; it need not declare the
   comments format. The socket runs unqueued, as `/api/sync` does, after the
   host screens its session.
@@ -4264,12 +4267,13 @@ runs only when `PAGES_RENDER_LINKS` is `true`
     ephemeral frames are dropped. Opening or closing it sends no profile,
     activity or actor update and starts no content activity or comment
     inbox work.
-  - It writes nothing. Its identity has `canWrite: false`, so a change to
-    the Page document is stripped as any read-only reader's is, and a
-    change to a sources or view document is refused with
-    `request_rejected`.
-  - It renews every 15 seconds against its session capability: the host
-    verifies the hop's session again, checks the OAuth grant, and rebuilds
+  - It writes nothing. The host drops every change it sends, to any
+    document, before admission. No change is admitted, relayed to another
+    peer or answered with a `refused` frame, whatever actor id it claims.
+  - It renews every 15 seconds against the session it was admitted with,
+    and no other: another valid render cookie on the same request never
+    extends or replaces it. The host verifies that session again, checks
+    the OAuth grant, and rebuilds
     the identity with its domain and organization leases. It never calls
     `authenticate()`. The socket ends at the capability's `exp` at the
     latest, at the end of a domain grant its read rests on, at the next
