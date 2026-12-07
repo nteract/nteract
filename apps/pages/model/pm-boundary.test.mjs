@@ -54,6 +54,8 @@ test("complete worker and viewer dependency graphs contain no ProseMirror", asyn
       "*.wasm",
       "pages-sift-assets",
       "pages-sift-csv-assets",
+      // The build writes these; the graph check needs no frame text.
+      "../.output-dist/*",
     ],
     loader: { ".css": "empty", ".svg": "dataurl" },
     tsconfig: join(root, "tsconfig.runtime.json"),
