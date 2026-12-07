@@ -18,6 +18,7 @@ import {
   exchangeRenderLink,
   issueRenderLink,
   screenRenderLink,
+  screenRenderSession,
 } from "./render-links.ts";
 import {
   exchangeAuthorizationCode,
@@ -662,8 +663,52 @@ test("a render socket renews against its capability and closes at its expiry", a
   assert.equal(close.credential, RENDER_CREDENTIAL);
 });
 
-test("a render socket from an OAuth link closes within one renewal of the grant's revocation", async (t) => {
+test("a render socket renews the session it was admitted with and no other cookie", async (t) => {
   const h = await setup(t);
+  // S1 is minted first and ends in 30 s; S2 ends in 10 min.
+  const first = await renderCookie(h);
+  t.mock.timers.tick(RENDER_LINK_TTL_MS - 30_000);
+  const second = await renderCookie(h);
+  const render = await opened(await renderUpgrade(h, { cookie: `${first}; ${second}` }));
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.equal(render.socket.closed, null, "open while S1 is");
+  t.mock.timers.tick(14_999);
+  await settle();
+  assert.equal(render.socket.closed, null);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.ok(render.socket.closed, "closed at S1's exp, though S2 is still valid");
+  // S2 on its own still opens a socket.
+  await opened(await renderUpgrade(h, { cookie: second }));
+});
+
+test("a render socket's renewal verifies its pinned session, whatever else is valid", async (t) => {
+  // The expiry timer closes the socket at S1's exp before an asynchronous
+  // renewal can run, so this drives the renewal itself: past S1's exp, with
+  // S2 valid on the same request.
+  const h = await setup(t);
+  const first = await renderCookie(h);
+  t.mock.timers.tick(RENDER_LINK_TTL_MS - 30_000);
+  const second = await renderCookie(h);
+  const value = (cookie) => cookie.slice(cookie.indexOf("=") + 1);
+  const request = new Request("https://pages.internal/internal/render/sync", {
+    headers: { "x-pages-render": `${value(first)},${value(second)}` },
+  });
+  assert.throws(() => h.page.renderSocketTerms(request), { code: "render_session_invalid" });
+  const admitted = await screenRenderSession(h.storage, [value(first)], {
+    pageId,
+    now: Date.now(),
+  });
+  h.page.admitRenderSession(request, admitted);
+  const terms = h.page.renderSocketTerms(request);
+  assert.equal((await terms.renew()).expiresAt, admitted.exp);
+  t.mock.timers.tick(30_000);
+  await assert.rejects(terms.renew(), { code: "render_session_invalid" });
+});
+
+/** The owner's identity from a fresh OAuth access token, and that token. */
+async function ownerOAuth(h) {
   const clientId = "https://chatgpt.com/oauth/client.json";
   const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
   const verifier = "v".repeat(43);
@@ -687,12 +732,18 @@ test("a render socket from an OAuth link closes within one renewal of the grant'
     h.env,
   );
   assert.equal(identity.credentialKind, "oauth");
+  return { identity, token: tokens.access_token, clientId };
+}
+
+test("a render socket from an OAuth link closes within one renewal of the grant's revocation", async (t) => {
+  const h = await setup(t);
+  const { identity, token, clientId } = await ownerOAuth(h);
   const { url } = await issueRenderLink(h.storage, { pageId, identity, origin });
   const render = await opened(await renderUpgrade(h, { cookie: await exchange(h, url) }));
   t.mock.timers.tick(15_000);
   await settle();
   assert.equal(render.socket.closed, null);
-  await revokeOAuthToken(h.env, { token: tokens.access_token, clientId });
+  await revokeOAuthToken(h.env, { token, clientId });
   t.mock.timers.tick(15_000);
   await settle();
   assert.ok(render.socket.closed, "closed at the next renewal");

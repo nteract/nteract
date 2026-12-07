@@ -220,14 +220,16 @@ export async function screenRenderLink(
 
 /** The claims of the first candidate session token valid for this Page now,
  * or null. A sibling subdomain can set a cookie of the same name; it never
- * opens, so it can't hide the real one. */
+ * opens, so it can't hide the real one. With `jti`, only the session that
+ * carries that id counts. */
 export async function screenRenderSession(
   storage: PagesDurableObjectStorage,
   candidates: readonly string[],
-  { pageId, now }: { pageId?: string; now: number },
+  { pageId, now, jti }: { pageId?: string; now: number; jti?: string },
 ): Promise<RenderClaims | null> {
   for (const token of candidates.slice(0, RENDER_COOKIE_VALUES)) {
     const claims = await openCapability(storage, token, SESSION);
+    if (jti !== undefined && claims?.jti !== jti) continue;
     if (renderVerdict(claims, { pageId, now }) === "valid") return claims as RenderClaims;
   }
   return null;
@@ -258,17 +260,19 @@ export async function verifyRenderLink(
   return claims;
 }
 
-/** A render session's claims for a connect or asset read, its OAuth grant
- * rechecked. */
+/** A render session's claims for a connect, asset read or socket, its OAuth
+ * grant rechecked. With `jti`, only the session that carries that id counts
+ * (a socket's renewal). */
 export async function verifyRenderSession(
   storage: PagesDurableObjectStorage,
   candidates: readonly string[],
   pageId: string | undefined,
   grantActive: (grant: string) => Promise<boolean>,
   now = Date.now(),
+  jti?: string,
 ): Promise<RenderClaims> {
   const claims = await liveGrant(
-    await screenRenderSession(storage, candidates, { pageId, now }),
+    await screenRenderSession(storage, candidates, { pageId, now, jti }),
     grantActive,
   );
   if (!claims) throw renderSessionRefusal();

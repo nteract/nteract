@@ -125,6 +125,7 @@ import {
   renderLinksEnabled,
   renderSessionCandidates,
   renderSessionRefusal,
+  type RenderClaims,
   renderUnavailable,
   screenRenderLink,
   screenRenderSession,
@@ -5302,11 +5303,14 @@ export class Page {
                   this.metadata?.pageId,
                   grantActive,
                 )
-              : await verifyRenderSession(
-                  this.ctx.storage,
-                  renderSessionCandidates(request),
-                  this.metadata?.pageId,
-                  grantActive,
+              : this.admitRenderSession(
+                  request,
+                  await verifyRenderSession(
+                    this.ctx.storage,
+                    renderSessionCandidates(request),
+                    this.metadata?.pageId,
+                    grantActive,
+                  ),
                 ),
           ),
           this.env,
@@ -7882,6 +7886,13 @@ export class Page {
    * so the socket ends at the capability's `exp` at the latest.
    */
   renderSocketTerms(request: Request): SocketTerms {
+    // Renewal accepts the admitted session and no other. The pin is its
+    // `jti`, which is exact: the session carries its link's id, the host
+    // signs one session per link (the consumed id refuses a second exchange),
+    // and the signature binds the id to that session's `exp`. Another valid
+    // cookie on the request carries another id and never counts.
+    const jti = this.renderSessionPins.get(request);
+    if (jti === undefined) throw renderSessionRefusal();
     return {
       requiredTypes: [PAGE_MODULE.type],
       readableKinds: RENDER_READABLE_KINDS,
@@ -7894,11 +7905,25 @@ export class Page {
               renderSessionCandidates(request),
               this.metadata?.pageId,
               (grant) => oauthGrantActive(this.env, grant),
+              Date.now(),
+              jti,
             ),
           ),
           this.env,
         ),
     };
+  }
+
+  /** The session a render socket's request was admitted with, by `jti`, for
+   * renderSocketTerms. Weak: it lives as long as the request. */
+  renderSessionPins = new WeakMap<Request, string>();
+
+  /** Record `claims` as the session `request` was admitted with, when it is
+   * a socket's, and answer them. */
+  admitRenderSession(request: Request, claims: RenderClaims) {
+    if (new URL(request.url).pathname === RENDER_SYNC_PATH)
+      this.renderSessionPins.set(request, claims.jti);
+    return claims;
   }
 
   /**
