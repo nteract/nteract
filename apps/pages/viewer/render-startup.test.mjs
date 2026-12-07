@@ -190,6 +190,7 @@ test("a render page whose editor chunk fails to load ends failed and asks for no
   document.getElementById("pages-render-report")?.remove();
   document.querySelector(".render-failure")?.remove();
   const before = requests.length;
+  const renders = globalThis.__renders?.length ?? 0;
   await run(app);
   await until(() => root.dataset.renderState === "failed", "the page failed");
   const report = JSON.parse(document.getElementById("pages-render-report").textContent);
@@ -206,6 +207,6 @@ test("a render page whose editor chunk fails to load ends failed and asks for no
     [],
     `requests: ${sent}`,
   );
-  assert.equal(globalThis.__renders.length, 1, "the render page never ran");
+  assert.equal(globalThis.__renders?.length ?? 0, renders, "the render page never ran");
   assert.deepEqual(storage(), STORED);
 });
