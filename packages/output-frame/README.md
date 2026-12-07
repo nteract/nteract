@@ -235,7 +235,11 @@ Disposing the mount drops all waiting reads without a reply.
 ## Snapshots
 
 `handle.snapshot({ scale? })` requests a PNG raster from a mounted view that registered a `host.onSnapshot(fn)` handler inside the frame (used for chart Maximize, card exports, and link-preview captures).
-The host validates the returned PNG signature, IHDR dimensions (`<= 10,000` per axis and `<= 25,000,000` pixels), and byte limit (`<= 5 MiB`), copies the bytes out of any oversized backing buffer, and resolves to `{ bytes, width, height }` or `null` if the view is not ready, has no handler, fails, or times out.
+A view without a handler can still be drawn by a fallback the embedder supplies: `handle.snapshot({ scale?, rasterizer })`, where `rasterizer` is the source text of an ES module whose default export is `(root, { scale }) => Awaitable<OutputSnapshot | null>`.
+The host refuses a `rasterizer` that is not a string or exceeds 1 MiB with `null`, without asking the frame.
+The frame imports the text from a `blob:` URL, once per frame lifetime (a failed import is retried by the next request), and calls the default export with `document.body`.
+A handler the view registered always wins over the fallback, and the package ships no rasterizer of its own (`src/snapshot.ts`).
+The host validates the returned PNG signature, IHDR dimensions (`<= 10,000` per axis and `<= 25,000,000` pixels), and byte limit (`<= 5 MiB`), copies the bytes out of any oversized backing buffer, and resolves to `{ bytes, width, height }` or `null` if the view is not ready, neither a handler nor a rasterizer draws it, the drawing fails, or the request times out.
 
 ## Relationship to notebook outputs
 

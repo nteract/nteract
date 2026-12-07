@@ -236,11 +236,19 @@ export interface OutputHandle {
    */
   setData(name: string, value: DataInput): void;
   /**
-   * Request a bounded PNG raster snapshot from a ready output view. Resolves
-   * to null when the view registers no snapshot handler, fails, times out, or
+   * Request a bounded PNG raster snapshot from a ready output view. A view's
+   * own `host.onSnapshot` handler draws it. Without one, `rasterizer`, the
+   * source text of an ES module whose default export is
+   * `(root, { scale }) => Awaitable<OutputSnapshot | null>`, draws the frame's
+   * body (at most 1 MiB). Resolves to null when neither can draw, the
+   * drawing fails or is not a valid PNG, the request times out, or the view
    * is not ready.
    */
-  snapshot(options?: { scale?: number; timeoutMs?: number }): Promise<OutputSnapshot | null>;
+  snapshot(options?: {
+    scale?: number;
+    timeoutMs?: number;
+    rasterizer?: string;
+  }): Promise<OutputSnapshot | null>;
   destroy(): void;
 }
 

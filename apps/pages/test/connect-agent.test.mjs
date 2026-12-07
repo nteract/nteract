@@ -250,9 +250,17 @@ test("staging or unknown identity providers cannot direct people to create a pro
 });
 
 test("/connect carries link-preview tags that name the configured origin", async () => {
-  const response = await worker.fetch(new Request("https://attacker.invalid/connect"), env);
+  const response = await worker.fetch(
+    new Request("https://attacker.invalid/connect"),
+    Object.assign(Object.create(env), {
+      PAGES_SHARE_DESCRIPTION: "Deployment share text",
+      PAGES_SOCIAL_CARD_ALT: "A notebook on a desk",
+    }),
+  );
   const dom = new JSDOM(await response.text()).window.document;
   const meta = (selector) => dom.head.querySelector(selector)?.getAttribute("content");
+  assert.equal(meta('meta[property="og:image:alt"]'), "A notebook on a desk");
+  assert.notEqual(meta('meta[property="og:description"]'), "Deployment share text");
   assert.equal(meta('meta[property="og:title"]'), "Connect an agent");
   assert.equal(meta('meta[property="og:site_name"]'), "Pages");
   assert.equal(meta('meta[property="og:url"]'), `${origin}/connect`);

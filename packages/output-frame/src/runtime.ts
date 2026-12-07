@@ -4,6 +4,7 @@ import { applyHostContext, type NormalizedHostContext } from "./context.ts";
 import { frameImportMap } from "./import-map.ts";
 import { createWidgetSession, type WidgetSession } from "./anywidget.ts";
 import type { PreparedPayload } from "./payload.ts";
+import { snapshotAnswer } from "./snapshot.ts";
 import type { FileObject, OutputHostContext, OutputRuntimeHost, OutputState } from "./types.ts";
 
 // The frame runtime. The embedding page sends it as text in the boot message
@@ -27,6 +28,19 @@ lifetime.signal.addEventListener(
   },
   { once: true },
 );
+// A view's own snapshot handler answers a snapshot request; without one, the
+// rasterizer text the request carries does. Its module is imported from a
+// blob: URL, which the frame CSP's script-src allows. A snapshot is answered
+// only in "ready", after mount appended the import map, so this import never
+// precedes the map.
+const answerSnapshot = snapshotAnswer(async (text) => {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+  try {
+    return await import(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
 const stop = () => {
   state = outputTransition(state, "dispose");
   lifetime.abort();
@@ -36,7 +50,7 @@ window.addEventListener("pagehide", stop, { once: true });
 type HostMessage =
   | { type: "context"; context: OutputHostContext }
   | { type: "data"; name?: unknown; input?: unknown }
-  | { type: "snapshot"; id: number; scale: number }
+  | { type: "snapshot"; id: number; scale: number; rasterizer?: unknown }
   | {
       type: "mount";
       context?: OutputHostContext;
@@ -119,32 +133,16 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
     }
     if (data?.type === "snapshot") {
       if (state !== "ready" || typeof data.id !== "number") return;
-      if (!snapshotHandler) {
-        send({ type: "snapshot", id: data.id, snapshot: null });
-        return;
-      }
       try {
-        const scale = Number.isFinite(data.scale) && data.scale > 0 ? Math.min(data.scale, 4) : 2;
-        const result = await snapshotHandler({ scale });
+        const snapshot = await answerSnapshot({
+          handler: snapshotHandler,
+          rasterizer: data.rasterizer,
+          scale: data.scale,
+          root: document.body,
+        });
         if (lifetime.signal.aborted) return;
-        if (
-          result?.bytes instanceof Uint8Array &&
-          result.bytes.byteLength >= 8 &&
-          result.bytes.byteLength <= 5 * 1024 * 1024 &&
-          Number.isFinite(result.width) &&
-          result.width > 0 &&
-          Number.isFinite(result.height) &&
-          result.height > 0
-        ) {
-          const bytes = new Uint8Array(result.bytes);
-          port.postMessage(
-            {
-              type: "snapshot",
-              id: data.id,
-              snapshot: { bytes, width: result.width, height: result.height },
-            },
-            [bytes.buffer],
-          );
+        if (snapshot) {
+          port.postMessage({ type: "snapshot", id: data.id, snapshot }, [snapshot.bytes.buffer]);
           return;
         }
       } catch (error) {

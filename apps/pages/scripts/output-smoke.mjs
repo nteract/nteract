@@ -371,9 +371,35 @@ const moduleView = {
   greeting: "export const greet = (name) => 'hello ' + name;",
   file: "hello frame bytes",
 };
+// A module view with text, an inline SVG and a canvas it paints, for the
+// snapshot check. With its own handler it answers a 7x3 PNG.
+const snapshotEntry = (withHandler) => `export async function render({ el, host }) {
+  el.innerHTML = '<h2 style="font:24px sans-serif;color:#123456;margin:8px">Snapshot view</h2>' +
+    '<svg width="120" height="60"><rect width="120" height="60" fill="#cc3333"/></svg>';
+  const canvas = document.createElement('canvas');
+  canvas.width = 100;
+  canvas.height = 50;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#3366cc';
+  context.fillRect(0, 0, 100, 50);
+  el.append(canvas);
+  ${
+    withHandler
+      ? `host.onSnapshot(async () => {
+    const small = document.createElement('canvas');
+    small.width = 7;
+    small.height = 3;
+    small.getContext('2d').fillRect(0, 0, 7, 3);
+    const blob = await new Promise((resolve) => small.toBlob(resolve, 'image/png'));
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), width: 7, height: 3 };
+  });`
+      : ""
+  }
+}`;
 const fixture = `import { BehaviorSubject } from 'rxjs';
 import { mountModuleOutput } from '@nteract/output-frame';
 import { FRAME_RUNTIME } from './.output-dist/frame-runtime.mjs';
+import { FRAME_RASTERIZER } from './.output-dist/frame-rasterizer.mjs';
 import { Wordgard, Decoration } from 'wordgard/editor';
 import { rangeHighlights } from './viewer/range-highlights.ts';
 import { GardState, GardSelection } from 'wordgard/state';
@@ -462,6 +488,30 @@ window.fixture={editor(){
     onState:(state,error)=>{el.dataset.outputState=state;if(error)el.dataset.error=error},
   });
   window.fixture.endModule=()=>{output.destroy();el.remove()};
+},async snapshotView(withHandler){
+  // Without a handler of its own, the frame draws the view with the
+  // rasterizer the request carries.
+  const entry=withHandler?${JSON.stringify(snapshotEntry(true))}:${JSON.stringify(snapshotEntry(false))};
+  const el=document.createElement('div');el.id='snapshot-view';el.style.width='480px';document.body.append(el);
+  const ready=Promise.withResolvers();
+  const output=mountModuleOutput(el,{kind:'module',title:'Snapshot view',assets:{entry:{bytes:new TextEncoder().encode(entry),mediaType:'text/javascript'}}},{
+    frameUrl:${JSON.stringify(configuredFrameUrl)},runtime:FRAME_RUNTIME,hostContext:{theme:'light'},
+    onState:(state,error)=>{if(state==='ready')ready.resolve();if(state==='failed')ready.reject(Error(error))},
+  });
+  try{
+    await ready.promise;
+    const snapshot=await output.snapshot({scale:2,timeoutMs:15000,rasterizer:FRAME_RASTERIZER});
+    if(!snapshot)return null;
+    // Decode it here and count its distinct colours: a picture of the view
+    // is not one flat colour.
+    const bitmap=await createImageBitmap(new Blob([snapshot.bytes],{type:'image/png'}));
+    const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+    const context=canvas.getContext('2d');context.drawImage(bitmap,0,0);
+    const pixels=context.getImageData(0,0,canvas.width,canvas.height).data;
+    const colours=new Set();
+    for(let i=0;i<pixels.length&&colours.size<64;i+=4*7)colours.add(pixels[i]+','+pixels[i+1]+','+pixels[i+2]+','+pixels[i+3]);
+    return {width:snapshot.width,height:snapshot.height,pixelWidth:bitmap.width,colours:colours.size};
+  }finally{output.destroy();el.remove()}
 },bootFailure(){
   const el=document.createElement('div');el.id='boot-failure';document.body.append(el);
   const output=mountModuleOutput(el,{kind:'module',assets:{entry:{bytes:new TextEncoder().encode('export function render() {}'),mediaType:'text/javascript'}}},{
@@ -572,6 +622,11 @@ try {
   await page.emulateMedia({ colorScheme: "dark" });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  // Console errors from the page and its frames, reported when a check fails.
+  const consoleErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await expect(page.locator(".pages-anywidget-view")).toHaveAttribute("data-output-state", "ready");
   // A module view's entry imports a Page import, a data/ file and a library
@@ -693,6 +748,27 @@ try {
       "FROM THE PAGE ORIGIN",
     );
     await page.evaluate(() => window.fixture.endLibraryView());
+  }
+  // A view with no snapshot handler of its own is drawn by the rasterizer
+  // the request carries, inside the sandboxed frame under its real CSP. A
+  // view with a handler answers with its handler.
+  {
+    const drawn = await page.evaluate(() => window.fixture.snapshotView(false));
+    console.log(`${engine}: fallback snapshot ${JSON.stringify(drawn)}`);
+    assert.ok(
+      drawn,
+      `${engine}: the frame rasterizer drew nothing. Console errors:\n${consoleErrors.join("\n")}`,
+    );
+    assert.equal(drawn.width, 480, "the picture is the view's full CSS width");
+    assert.equal(drawn.pixelWidth, 960, "at scale 2");
+    assert.ok(drawn.height > 0 && drawn.height <= 960);
+    assert.ok(drawn.colours > 2, `${engine}: the picture is one flat colour`);
+    const handled = await page.evaluate(() => window.fixture.snapshotView(true));
+    assert.deepEqual(
+      handled && { width: handled.width, height: handled.height },
+      { width: 7, height: 3 },
+      "a view's own handler wins over the rasterizer",
+    );
   }
   // A runtime that throws: the bootstrap reports it at once, long before
   // either time limit, and the host says the frame did not start.

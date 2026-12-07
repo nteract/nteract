@@ -7,6 +7,10 @@ declare module "*/.output-dist/frame-runtime.mjs" {
   export const FRAME_RUNTIME: string;
 }
 
+declare module "*/.output-dist/frame-rasterizer.mjs" {
+  export const FRAME_RASTERIZER: string;
+}
+
 declare module "pages-sift-assets" {
   export const SIFT_WASM_URL: string;
   export const SIFT_CSS: string;

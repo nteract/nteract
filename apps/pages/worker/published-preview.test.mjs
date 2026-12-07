@@ -101,11 +101,15 @@ test("an unpublished Page link names the deployment's own card until a snapshot 
   const key = brandCardKey("0123456789ab");
   await w.env.PAGES_ASSETS.put(key, image);
   w.env.PAGES_SOCIAL_CARD = key;
+  w.env.PAGES_SHARE_DESCRIPTION = "Field notes";
+  w.env.PAGES_SOCIAL_CARD_ALT = "Contour lines";
   const card = socialCard(w.env);
   const url = socialCardUrl(origin, card);
   assert.equal(url, `${origin}/social-card.png?v=0123456789ab`);
-  for (const path of [`/p/${id}`, `/p/${id}/Some-slug`]) {
+  for (const path of ["/", `/p/${id}`, `/p/${id}/Some-slug`]) {
     const html = await (await send(path)).text();
+    assert.match(html, /property="og:description" content="Field notes"/);
+    assert.match(html, /property="og:image:alt" content="Contour lines"/);
     assert.ok(html.includes(`<meta property="og:image" content="${url}">`), path);
     assert.ok(html.includes(`<meta name="twitter:image" content="${url}">`), path);
     assert.ok(!html.includes(SOCIAL_CARD_VERSION), path);
@@ -118,7 +122,9 @@ test("an unpublished Page link names the deployment's own card until a snapshot 
   assert.equal((await manage(command())).status, 200);
   const published = await (await send(`/p/${id}`)).text();
   assert.match(published, new RegExp(`og:image" content="${origin}/p/${id}/preview\\.png\\?v=1"`));
-  assert.ok(!published.includes("social-card.png"));
+  assert.doesNotMatch(published, /social-card\.png|Field notes|Contour lines/);
+  assert.match(published, /property="og:image:alt" content="Approved title"/);
+  assert.match(published, /property="og:description" content="Approved description"/);
 });
 
 test("snapshot updates are fenced; replay is safe; unpublishing revokes old image URLs", async (t) => {

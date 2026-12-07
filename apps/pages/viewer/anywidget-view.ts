@@ -34,6 +34,7 @@ import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 import { embedDiscussion } from "./embed-discussion.ts";
 import { liveViewMaximize } from "./live-view-maximize.ts";
+import { pngDataUrl } from "./chart-snapshots.ts";
 import { themeStore } from "./theme.ts";
 
 export type AnywidgetOutput = import("@nteract/output-frame").AnywidgetOutput;
@@ -43,6 +44,7 @@ export type FileInput = import("@nteract/output-frame").FileInput;
 export type ModuleOutput = import("@nteract/output-frame").ModuleOutput;
 export type OutputAsset = import("@nteract/output-frame").OutputAsset;
 export type OutputHandle = import("@nteract/output-frame").OutputHandle;
+export type OutputSnapshot = import("@nteract/output-frame").OutputSnapshot;
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type ResolvedLibraryDecision = import("./library-catalog.ts").ResolvedLibraryDecision;
 export type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
@@ -58,9 +60,15 @@ export type AnywidgetPlan = {
   data: Record<string, AssetRef>;
   key: string;
   error?: undefined;
+  pending?: undefined;
+  title?: undefined;
 };
+// `pending`: the view is still being looked up, so the error is the loading
+// sentence. `title`: the title of a view whose plan failed.
 export type AnywidgetPlanError = {
   error: string;
+  pending?: true;
+  title?: string;
   view?: undefined;
   spec?: undefined;
   versions?: undefined;
@@ -87,6 +95,8 @@ export type AnywidgetMountOptions = {
   libraryOrigin?: string;
   libraryMap?: (pin: string | null | undefined) => Observable<ResolvedLibraryDecision>;
   comments?: EmbedComments | null;
+  card?: boolean;
+  snapshotRasterizer?: () => Promise<string>;
 };
 
 // How many of a view's inputs load at once while it mounts. This bounds the
@@ -116,6 +126,24 @@ const errorMessage = (error: unknown): string => {
   }
   return String(error);
 };
+
+// How long a card waits for its frame to answer a snapshot request: the
+// rasterizer settles the view (at most 2 s), then loads what the picture
+// needs (at most 2 s per resource) and draws.
+const CARD_SNAPSHOT_TIMEOUT_MS = 8_000;
+// How long a ready card view waits for its caller's rasterizer text. The text
+// started loading with the mount, so this is on top of the frame's own start.
+const CARD_RASTERIZER_WAIT_MS = 1_000;
+
+/** `promise`'s value, or undefined once `ms` have passed without it. */
+const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms, undefined);
+    void promise.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
+  });
 
 // The table decoder, in a chunk of its own: only a module view that calls
 // parquet() or csv() loads it.
@@ -221,6 +249,14 @@ export function planChange(previous: PlanOutcome, next: PlanOutcome): PlanChange
 // the old frame before rendering the new code. A data change loads the new
 // input and hands it to the mounted frame; a view with no listener for it is
 // mounted again. A title change relabels it.
+//
+// A card (`card`) is a raster image, and its rasterizer cannot read an opaque
+// frame. The view draws once per code identity in a frame outside the card,
+// the frame answers one snapshot request, and the card shows that PNG. The
+// request carries the frame rasterizer's text, which draws a view that
+// registered no snapshot handler of its own. A card has no Maximize, no Retry
+// and no data changes. When no picture comes, the card shows the view's title
+// as a caption instead.
 
 export function mount(
   container: HTMLElement,
@@ -253,10 +289,25 @@ export function mount(
         current: hostLibraryRevision(),
       }),
     comments = null,
+    card = false,
+    // Resolves with the frame rasterizer's text (scripts/build-output.mjs
+    // FRAME_RASTERIZER), which a card's snapshot request carries. The caller
+    // supplies it: the viewer bundle never imports it.
+    snapshotRasterizer,
   }: AnywidgetMountOptions,
 ): { destroy(): void } {
   const doc = container.ownerDocument;
-  const root = container.appendChild(doc.createElement("figure"));
+  // A card's view sits in a `.pages-view` element, as a chart embed's does
+  // (view-embed.ts), which says how far the picture got: `data-view-state`
+  // is "waiting" until the picture or the caption is in place, then "drawn",
+  // and `data-view-renderer` names which of the two it is: "snapshot" or
+  // "caption".
+  const cardView = card ? container.appendChild(doc.createElement("div")) : null;
+  if (cardView) {
+    cardView.className = "pages-view";
+    cardView.dataset.viewState = "waiting";
+  }
+  const root = (cardView ?? container).appendChild(doc.createElement("figure"));
   root.className = "pages-anywidget-view";
 
   const header = root.appendChild(doc.createElement("div"));
@@ -272,22 +323,77 @@ export function mount(
   actions.className = "wordgard-diagram-actions";
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "View actions");
-  if (comments) embedDiscussion(actions, "view", comments);
+  if (comments && !card) embedDiscussion(actions, "view", comments);
   const message = root.appendChild(doc.createElement("p"));
   // A pointer selection in the status line belongs to the browser, including Copy.
   message.tabIndex = -1;
+  // A card shell captures what is drawn at its deadline, so a card shows the
+  // title alone while its picture is pending, never a status line.
+  message.hidden = card;
   const button = root.appendChild(doc.createElement("button"));
   button.type = "button";
   button.textContent = "Retry interactive view";
   const output = root.appendChild(doc.createElement("div"));
   const expanded = liveViewMaximize(root, output, "Maximize view");
   const maximize = actions.appendChild(expanded.button);
+  // A card's frame takes the theme its card draws in: card-shell.ts sets it
+  // on the card document's root.
+  const resolvedTheme = (): "light" | "dark" =>
+    card
+      ? doc.documentElement.classList.contains("dark")
+        ? "dark"
+        : "light"
+      : theme.getSnapshot().resolved;
+
+  let caption: HTMLParagraphElement | null = null;
+  const cardWaiting = () => {
+    if (!cardView) return;
+    caption?.remove();
+    caption = null;
+    root.hidden = false;
+    cardView.dataset.viewState = "waiting";
+    delete cardView.dataset.viewRenderer;
+  };
+  // The picture stands where the frame would on the Page: the view's section
+  // keeps its header, and the status line is empty.
+  const cardSnapshot = (snapshot: OutputSnapshot) => {
+    if (!cardView) return;
+    const img = doc.createElement("img");
+    img.src = pngDataUrl(snapshot.bytes);
+    img.alt = title.textContent || "Interactive view";
+    img.width = snapshot.width;
+    img.height = snapshot.height;
+    img.style.cssText = "display:block;width:100%;height:auto";
+    output.replaceChildren(img);
+    message.textContent = "";
+    cardView.dataset.viewState = "drawn";
+    cardView.dataset.viewRenderer = "snapshot";
+  };
+  // The caption a card shows when no picture comes: the view's title, as a
+  // card draws every executable view when its caller supplies no frame
+  // rasterizer (view-output.ts). The view's section stays out of the picture.
+  const cardCaption = () => {
+    if (!cardView) return;
+    output.replaceChildren();
+    root.hidden = true;
+    delete root.dataset.outputState;
+    if (!caption) {
+      caption = cardView.appendChild(doc.createElement("p"));
+      caption.dataset.widgetCaption = "";
+    }
+    caption.textContent = title.textContent || "Interactive view";
+    cardView.dataset.viewState = "drawn";
+    cardView.dataset.viewRenderer = "caption";
+  };
 
   const plans$: Observable<PlanOutcome> = view$.pipe(
     switchMap((projection) => {
       if (projection.status !== "ready") {
-        const sentence = projection.status === "unavailable" ? projection.sentence : undefined;
-        return of({ error: sentence ?? "Loading view…" } as PlanOutcome);
+        return of(
+          (projection.status === "unavailable"
+            ? { error: projection.sentence }
+            : { error: "Loading view…", pending: true }) as PlanOutcome,
+        );
       }
       const view = projection.view;
 
@@ -295,14 +401,14 @@ export function mount(
       try {
         ids = [...new Set(viewDependencies(view).map(({ source }) => source.source_id))];
       } catch (error) {
-        return of({ error: errorMessage(error) } as PlanOutcome);
+        return of({ error: errorMessage(error), title: view.title } as PlanOutcome);
       }
       return combineLatest([sources.versions(ids), sourcesAnswer$ ?? of("known")]).pipe(
         map(() => {
           try {
             return anywidgetPlan(view, sources) as PlanOutcome;
           } catch (error) {
-            return { error: errorMessage(error) } as PlanOutcome;
+            return { error: errorMessage(error), title: view.title } as PlanOutcome;
           }
         }),
       );
@@ -317,13 +423,18 @@ export function mount(
           new Observable(() => {
             maximize.hidden = true;
             output.replaceChildren();
-            label(first.view?.title);
+            label(first.view?.title ?? first.title);
             button.hidden = true;
             button.disabled = false;
             root.dataset.outputState = first.error ? "unavailable" : "loading";
             message.textContent = first.error ?? "Loading view…";
             delete root.dataset.inputError;
-            if (first.error !== undefined) return;
+            if (first.error !== undefined) {
+              if (first.pending) cardWaiting();
+              else cardCaption();
+              return;
+            }
+            cardWaiting();
             // The newest plan with this code. A mount starts from it, and
             // later data and title changes are measured against it.
             const latest$ = new BehaviorSubject(first);
@@ -344,6 +455,7 @@ export function mount(
               )
               .subscribe((text) => {
                 label(text);
+                if (caption) caption.textContent = text || "Interactive view";
                 if (outputHandle) outputHandle.frame.title = text || "Interactive output";
               });
             // A mount starts on first render, on Retry, and when the frame
@@ -359,6 +471,10 @@ export function mount(
 
             const unavailable = (text: string) =>
               new Observable(() => {
+                if (card) {
+                  cardCaption();
+                  return;
+                }
                 root.dataset.outputState = "failed";
                 message.textContent = text;
                 button.disabled = false;
@@ -392,13 +508,71 @@ export function mount(
                               ? Object.fromEntries(filteredLibraries)
                               : undefined;
                             const controller = new AbortController();
+                            // A card's rasterizer text starts loading with the
+                            // mount, so it is here when the view is ready. It
+                            // never rejects. A snapshot without it is still
+                            // answered by a view's own handler.
+                            const rasterizer =
+                              card && snapshotRasterizer
+                                ? Promise.resolve()
+                                    .then(snapshotRasterizer)
+                                    .catch(() => undefined)
+                                : undefined;
+                            // A card's frame mounts outside the card, in the
+                            // caller's own document (see mountOutput below).
+                            let snapshotHost: HTMLDivElement | undefined;
+                            // Set once the frame has done its part: a card's
+                            // snapshot is requested, or the frame is let go.
+                            // The frame's later states are not this mount's.
+                            let done = false;
+
+                            const release = () => {
+                              done = true;
+                              outputHandle?.destroy();
+                              outputHandle = undefined;
+                              snapshotHost?.remove();
+                              snapshotHost = undefined;
+                            };
+                            // A card's one snapshot, then the frame goes. Reading
+                            // `outputHandle` waits a microtask, so a "ready"
+                            // reported while mountOutput() runs sees the handle.
+                            const picture = () => {
+                              done = true;
+                              void Promise.resolve()
+                                .then(async () => {
+                                  const handle = outputHandle;
+                                  if (!handle) return null;
+                                  // A rasterizer that never comes must not
+                                  // hold the card: the snapshot's own time
+                                  // limit starts only once it is requested.
+                                  const text =
+                                    rasterizer &&
+                                    (await within(rasterizer, CARD_RASTERIZER_WAIT_MS));
+                                  return handle.snapshot({
+                                    scale: 2,
+                                    timeoutMs: CARD_SNAPSHOT_TIMEOUT_MS,
+                                    ...(text !== undefined && { rasterizer: text }),
+                                  });
+                                })
+                                .then(
+                                  (snapshot) => {
+                                    if (controller.signal.aborted) return;
+                                    release();
+                                    if (snapshot) cardSnapshot(snapshot);
+                                    else cardCaption();
+                                  },
+                                  () => {
+                                    if (controller.signal.aborted) return;
+                                    release();
+                                    cardCaption();
+                                  },
+                                );
+                            };
 
                             let changes: import("rxjs").Subscription | undefined;
                             // Presentation changes do not change code/input identity.
                             const appearance = theme.subscribe(() =>
-                              outputHandle?.setHostContext(
-                                readHostContext(root, theme.getSnapshot().resolved),
-                              ),
+                              outputHandle?.setHostContext(readHostContext(root, resolvedTheme())),
                             );
                             button.disabled = true;
                             button.hidden = true;
@@ -626,15 +800,40 @@ export function mount(
                                       spec: plan.spec as AnywidgetSpec,
                                       assets,
                                     };
-                                outputHandle = mountOutput(output, payload, {
+                                // A card's frame mounts in the caller's own
+                                // document, not the card's: the card shell is a
+                                // same-origin child iframe, and the bootstrap
+                                // answers only its parent window. It sits inside
+                                // the viewport, transparent and under everything,
+                                // rather than offscreen, so the browser keeps
+                                // rendering the cross-origin frame while the view
+                                // draws. It is as wide as the card's output.
+                                if (card) {
+                                  const host = globalThis.document ?? doc;
+                                  const width = Math.max(
+                                    200,
+                                    Math.round(output.getBoundingClientRect().width || 580),
+                                  );
+                                  snapshotHost = host.createElement("div");
+                                  snapshotHost.inert = true;
+                                  snapshotHost.setAttribute("aria-hidden", "true");
+                                  snapshotHost.style.cssText = `position:fixed;left:0;top:0;width:${width}px;opacity:0;pointer-events:none;z-index:-2147483647`;
+                                  host.body.append(snapshotHost);
+                                }
+                                outputHandle = mountOutput(snapshotHost ?? output, payload, {
                                   files,
                                   frameUrl,
                                   libraryOrigin,
                                   runtime: frameRuntime,
-                                  hostContext: readHostContext(root, theme.getSnapshot().resolved),
+                                  hostContext: readHostContext(root, resolvedTheme()),
                                   onState(state, error) {
-                                    if (controller.signal.aborted) return;
-                                    maximize.hidden = state !== "ready";
+                                    if (controller.signal.aborted || done) return;
+                                    if (card && state === "failed") {
+                                      release();
+                                      cardCaption();
+                                      return;
+                                    }
+                                    maximize.hidden = card || state !== "ready";
                                     if (!maximize.hidden) expanded.maybeAutoOpen();
                                     root.dataset.outputState = state;
                                     message.textContent =
@@ -644,11 +843,15 @@ export function mount(
                                     button.disabled = state !== "failed";
                                     if (state === "ready") showFailures();
                                     else delete root.dataset.inputError;
+                                    if (card && state === "ready") picture();
                                   },
                                   onUnhandledData() {
                                     if (!controller.signal.aborted) remount$.next();
                                   },
                                 });
+                                // A card takes one picture and follows no data
+                                // change.
+                                if (card) return;
                                 // Each data name follows its newest asset. A newer
                                 // change cancels that name's load in progress.
 
@@ -679,6 +882,11 @@ export function mount(
                               } catch (error) {
                                 loads.abort();
                                 if (controller.signal.aborted) return;
+                                if (card) {
+                                  release();
+                                  cardCaption();
+                                  return;
+                                }
                                 root.dataset.outputState = "failed";
                                 message.textContent = errorMessage(error);
                                 button.disabled = false;
@@ -689,8 +897,7 @@ export function mount(
                               controller.abort();
                               changes?.unsubscribe();
                               appearance();
-                              outputHandle?.destroy();
-                              outputHandle = undefined;
+                              release();
                             };
                           }),
                     ),

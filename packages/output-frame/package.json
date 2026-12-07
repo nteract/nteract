@@ -21,7 +21,8 @@
     "./table": "./src/table.ts",
     "./file-object": "./src/file-object.ts",
     "./whole-file-total": "./src/whole-file-total.ts",
-    "./read-budget": "./src/read-budget.ts"
+    "./read-budget": "./src/read-budget.ts",
+    "./snapshot": "./src/snapshot.ts"
   },
   "dependencies": {
     "rxjs": "^7.8.2"

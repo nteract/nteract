@@ -112,6 +112,10 @@ headers as the committed card. Unset, or a value of any other shape, selects
 the committed card; a value of another shape is logged once per isolate. Any
 other `v`, a missing object or a failed read answers with the committed card
 and `max-age=300`, so a broken setting never leaves a link without an image.
+`PAGES_SHARE_DESCRIPTION` supplies the generic HTML, Open Graph and Twitter
+description. `PAGES_SOCIAL_CARD_ALT` describes the default image in both card
+formats. An explicit route description (such as `/connect`) takes precedence,
+and a published Page uses its approved preview fields.
 See [Brand card](DEPLOYMENT.md#brand-card).
 
 The optional single-workspace Slack adapter (`worker/slack-previews.ts`)
@@ -5124,6 +5128,25 @@ cancels it too, and the cancelled capture doesn't count against the
 two-minute rest. The tab
 learns the stored hash from one `GET /api/pages/:id/card-image` when the Page
 opens, then from each upload's answer.
+
+The rasterizer can't read a view's sandboxed output frame, so a view reaches
+the picture as a PNG the frame draws itself. A chart mounts its frame in the
+owner's own document, asks it for a snapshot (`OutputHandle.snapshot`), and
+shows the PNG as an `<img>` in the card. An executable view (a module or
+anywidget view) draws its title as a caption by default. A caller of
+`readOnlyPageConfig` opts in by passing `snapshotRasterizer`, a function that
+resolves with the frame rasterizer's text
+([frame-rasterizer.ts](viewer/frame-rasterizer.ts), built into
+`.output-dist/frame-rasterizer.mjs`; see
+[view-output.ts](viewer/view-output.ts)). The viewer itself never imports that
+text, so it adds no chunk of its own. The view then mounts once in a
+transparent frame host inside the owner's viewport, and its snapshot request
+carries the text. The frame imports that module when the view registered no
+snapshot handler of its own; it waits up to 2 s for the view to settle and
+draws at most the top 960 CSS px. The frame is destroyed once it answers. With
+no picture, the card shows the caption. The view's `.pages-view` element
+reports `data-view-state` (`waiting`, then `drawn`) and `data-view-renderer`
+(`snapshot` or `caption`).
 
 The owner's library also redraws stored images larger than 640×480, such as
 1280×960 ones drawn at 2x ([card-shrink.ts](viewer/card-shrink.ts)). A grid

@@ -84,6 +84,30 @@ test("a matching key selects its card, and every tag renderer names its version"
   assert.deepEqual(logged(), []);
 });
 
+test("deployments can set either share text independently of the image key", () => {
+  for (const value of [undefined, "", "  ", 42]) {
+    assert.equal(
+      socialCard({ PAGES_SHARE_DESCRIPTION: value, PAGES_SOCIAL_CARD_ALT: value }),
+      COMMITTED_CARD,
+    );
+  }
+  const description = siteTags(
+    origin,
+    socialCard({ PAGES_SHARE_DESCRIPTION: '  Maps & "notes"  ' }),
+  );
+  for (const name of [
+    'name="description"',
+    'property="og:description"',
+    'name="twitter:description"',
+  ])
+    assert.ok(description.includes(`${name} content="Maps &amp; &quot;notes&quot;"`));
+  assert.match(description, /property="og:image:alt" content="Pages"/);
+  const alt = siteTags(origin, socialCard({ PAGES_SOCIAL_CARD_ALT: "  A <map>  " }));
+  for (const name of ['property="og:image:alt"', 'name="twitter:image:alt"'])
+    assert.ok(alt.includes(`${name} content="A &lt;map&gt;"`));
+  assert.ok(alt.includes(socialCardUrl(origin, COMMITTED_CARD)));
+});
+
 test("a value that doesn't match selects the committed card and is logged once", async (t) => {
   const logged = warnings(t);
   for (const value of [
