@@ -8273,7 +8273,7 @@ export class Page {
         });
       }
       if (url.pathname === "/internal/card-image/authorize") {
-        // The owner's grid card image (card-images.ts): this host's policy
+        // A writer's grid card image (card-images.ts): this host's policy
         // and its loaded document decide, never D1.
         try {
           const accepted = await authorizeCardImageUpload({
