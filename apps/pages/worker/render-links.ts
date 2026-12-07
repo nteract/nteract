@@ -472,8 +472,9 @@ export function renderSessionCookie(
 /**
  * Every value of the render cookie in a `Cookie` header, in order, that can
  * be a render session token: at most `RENDER_COOKIE_VALUES` of them. A link
- * token or any other value never reaches a Page host. A duplicate name is expected (a sibling
- * subdomain can set one), so each is kept for the route to try.
+ * token or any other value never reaches a Page host. A duplicate name is
+ * expected (a sibling subdomain can set one), so each is kept for the route
+ * to try.
  */
 export function renderCookieValues(header: string | null): string[] {
   const values: string[] = [];
