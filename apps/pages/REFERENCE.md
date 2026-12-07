@@ -4943,12 +4943,15 @@ their `href`; a code block names its language, so Mermaid stays code.
 `truncated`, so an edit below the fold changes nothing, and bumping the version
 for a builder change rewrites each card on its Page's next flush. `rich` says
 the card holds Mermaid, a dataframe or an image, which the JSON can only stand
-in for; nothing reads it yet.
+in for. The library's picture backfill offers a rich card with no current
+picture ([card-backfill.ts](viewer/card-backfill.ts)).
 
-The card is written beside each content-activity flush and nowhere else
-([page-card-writer.ts](worker/page-card-writer.ts)). A flush runs from a live
-request on a booted host with its document loaded, at most once a minute, so
-cards cost no new trigger, timer or alarm. The host stores the last written
+The card is written beside each content-activity flush and after an
+accepted card image upload ([page-card-writer.ts](worker/page-card-writer.ts)).
+Each runs from a live request on a booted host with its document loaded, and
+a flush at most once a minute, so cards cost no new trigger, timer or alarm.
+Creating a Page is no content change, so a Page that is never edited after
+`create_page` has no card. The host stores the last written
 hash under `host/card` and puts `pages/<page_id>/card.json` in the Page assets
 bucket only when the hash changed; the stored hash follows the object, so a
 crash between them writes the same card again. A failed write is logged and
@@ -5135,8 +5138,11 @@ anywidget view) draws its title as a caption by default. A caller of
 resolves with the frame rasterizer's text
 ([frame-rasterizer.ts](viewer/frame-rasterizer.ts), built into
 `.output-dist/frame-rasterizer.mjs`; see
-[view-output.ts](viewer/view-output.ts)). The viewer itself never imports that
-text, so it adds no chunk of its own. The view then mounts once in a
+[view-output.ts](viewer/view-output.ts)). The card shell loads that text as
+its own chunk on the first snapshot (`frameSnapshotRasterizer` in
+[card-shell.ts](viewer/card-shell.ts)), and only the library backfill passes
+it: an owned Page's executable view gets a
+picture from backfill, while open-Page capture keeps the caption. The view then mounts once in a
 transparent frame host inside the owner's viewport, and its snapshot request
 carries the text. The frame imports that module when the view registered no
 snapshot handler of its own; it waits up to 2 s for the view to settle and

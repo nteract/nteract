@@ -6,7 +6,14 @@ import { mount } from "./view-output.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { JSDOM } from "jsdom";
 import { createPageData, initializePage } from "../model/page.ts";
-import { firstScreenSpans, shellBlocks, viewSettled } from "./card-shell.ts";
+import {
+  CardDrawDeclined,
+  firstScreenReport,
+  firstScreenSpans,
+  renderCardImages,
+  shellBlocks,
+  viewSettled,
+} from "./card-shell.ts";
 import { VIEW_EMBED_STATUS, VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 
 const page = (markdown) =>
@@ -96,6 +103,14 @@ test("a chart on the first screen holds the capture until Vega finishes or a sen
   assert.equal(viewSettled(embed({ state: "blocked" })), true);
   assert.equal(viewSettled(embed({ state: "failed" })), true);
   assert.equal(viewSettled(embed({ status: VIEW_EMBED_UNAVAILABLE })), true);
+  // An executable view's frame snapshot, once its image is in place.
+  const snapshot = (state) => {
+    const section = embed({ state });
+    section.querySelector(".pages-view").dataset.viewRenderer = "snapshot";
+    return section;
+  };
+  assert.equal(viewSettled(snapshot("drawn")), true);
+  assert.equal(viewSettled(snapshot("waiting")), false);
 });
 
 test("a card renders an interactive view as a live title without fetching its widget inputs", () => {
@@ -113,4 +128,70 @@ test("a card renders an interactive view as a live title without fetching its wi
     handle.destroy();
   }
   assert.equal(section.querySelector("[data-widget-caption]"), null);
+});
+
+test("the first-screen report names each widget's kind, state and renderer", () => {
+  const { document } = new JSDOM("<!doctype html><body></body>").window;
+  const shell = document.body.appendChild(document.createElement("main"));
+  const add = (section, viewId) => {
+    const adopted = shell.appendChild(document.importNode(section, true));
+    adopted.dataset.viewId = viewId;
+    return adopted;
+  };
+  add(embed({ state: "drawn", chart: "rendered" }), "chart");
+  add(embed({ state: "drawn", chart: "drawing" }), "slow");
+  add(embed({ state: "blocked" }), "blocked");
+  add(embed({ status: VIEW_EMBED_UNAVAILABLE }), "chunk");
+  const widget = add(embed(), "widget");
+  widget
+    .querySelector(".wordgard-view-canvas")
+    .append(Object.assign(document.createElement("p"), { textContent: "Daily activity" }));
+  widget.querySelector(".wordgard-view-canvas > p").dataset.widgetCaption = "";
+  const diagram = shell.appendChild(document.createElement("div"));
+  diagram.className = "wordgard-diagram";
+  diagram.innerHTML = '<div class="wordgard-diagram-canvas"><svg></svg></div>';
+  const table = shell.appendChild(document.createElement("div"));
+  table.className = "wordgard-dataframe-table";
+  table.innerHTML =
+    '<div class="wordgard-dataframe-body"><p>Data unavailable</p></div><div class="wordgard-dataframe-canvas"></div>';
+  // Sift's header row, a windowed placeholder row and skeleton cells are no data.
+  const loading = shell.appendChild(document.createElement("div"));
+  loading.className = "wordgard-dataframe-table";
+  loading.innerHTML =
+    '<div class="wordgard-dataframe-body"></div><div class="wordgard-dataframe-canvas">' +
+    '<div class="sift-header-row" role="row"></div>' +
+    '<div class="sift-row sift-row-placeholder" role="row"><div class="sift-cell"></div></div>' +
+    '<div class="sift-row" role="row"><div class="sift-cell sift-cell-skeleton"></div></div></div>';
+  const rows = shell.appendChild(document.createElement("div"));
+  rows.className = "wordgard-dataframe-table";
+  rows.innerHTML =
+    '<div class="wordgard-dataframe-body"></div><div class="wordgard-dataframe-canvas">' +
+    '<div class="sift-row" role="row"><div class="sift-cell">mcp</div></div></div>';
+
+  assert.deepEqual(
+    firstScreenReport(shell).map(({ kind, id, state, renderer }) => [kind, id, state, renderer]),
+    [
+      ["view", "chart", "drawn", "chart"],
+      ["view", "slow", "waiting", "chart"],
+      ["view", "blocked", "blocked", "chart"],
+      ["view", "chunk", "failed", "chart"],
+      ["view", "widget", "drawn", "caption"],
+      ["diagram", "0", "drawn", "mermaid"],
+      ["dataframe", "0", "failed", "sift"],
+      ["dataframe", "1", "waiting", "sift"],
+      ["dataframe", "2", "drawn", "sift"],
+    ],
+  );
+  assert.equal(firstScreenReport(shell)[4].message, "Daily activity");
+});
+
+test("a declined first screen stops before the raster with its reason and report", async () => {
+  const declined = new CardDrawDeclined("waiting", []);
+  assert.equal(declined.name, "CardDrawDeclined");
+  assert.equal(declined.reason, "waiting");
+  // An empty Page refuses before any frame or rasterizer loads.
+  await assert.rejects(
+    renderCardImages({ doc: page(""), pageId: "p", signal: new AbortController().signal }),
+    /no first screen/,
+  );
 });

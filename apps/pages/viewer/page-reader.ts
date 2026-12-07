@@ -1,0 +1,194 @@
+// The Page reader: one Page's document, view replicas and source store, read
+// over a sync connection and held only as long as its caller draws from
+// them. The card picture backfill uses it (card-backfill.ts,
+// docs/adr/pages-card-picture-backfill.md); it knows nothing about cards.
+//
+// It is not a Page session (session.ts). It keeps the document in memory
+// (a DocStore over a MemoryByteStore), writes nothing to browser storage,
+// takes no per-tab replica identity, and never sends a selection, so it
+// never appears in the Page's activity list. The host still sees an ordinary
+// sync socket: it counts toward the Page's connection limits and its usage
+// logs. The reader is read-only; nothing here changes the document.
+// It loads with the editor (page-editor.ts), whose Automerge runtime it uses.
+//
+// `openPageReader` resolves once the connect answer names the account (as
+// the Page's owner, when `owner` is set), the socket is admitted, and the
+// local document satisfies `until`. A document that doesn't within
+// `catchUpMs` rejects with `stale`.
+import { concatMap, filter, firstValueFrom, fromEventPattern, of, startWith, timeout } from "rxjs";
+import { SyncClient } from "../sync/client.ts";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
+import { socketTransport } from "../sync/wire.ts";
+import { BACKEND_LIMITS } from "../model/limits.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
+import { admissionCloseOutcome } from "../shared/admission.ts";
+import { HostDocReplica, evictUnavailable } from "./host-doc-replica.ts";
+import { PageSourceStore } from "./page-source-store.ts";
+import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
+import { connectUrl } from "./early-session.ts";
+import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
+import { request } from "./request.ts";
+
+export type PageReaderRefusal = "not_owner" | "busy" | "stale" | "unavailable";
+export type PageReader = {
+  doc: import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>;
+  views: ViewReplicas;
+  sources: PageSourceStore;
+  close: () => void;
+};
+
+/** How long the reader waits for the document to satisfy `until`. */
+export const PAGE_READER_CATCH_UP_MS = 10_000;
+
+/** A reason the reader could not open the Page. */
+export class PageReaderRefused extends Error {
+  declare reason: PageReaderRefusal;
+  constructor(reason: PageReaderRefusal, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "PageReaderRefused";
+    this.reason = reason;
+  }
+}
+
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+type PageReaderDoc = PageReader["doc"];
+
+/**
+ * Open `pageId` as `principal`.
+ *
+ * - `owner`: refuse with `not_owner` unless the account owns the Page.
+ * - `until(doc)`: whether the document has caught up; checked on load and
+ *   after each change, in order. Defaults to the first synchronized load.
+ *
+ * Close the result when done; an abort of `signal` closes it too.
+ */
+export async function openPageReader({
+  pageId,
+  principal,
+  owner = false,
+  until = () => true,
+  signal,
+  href = globalThis.location.href,
+  catchUpMs = PAGE_READER_CATCH_UP_MS,
+  connect = (url, init) => request(url, init),
+}: {
+  pageId: string;
+  principal: string;
+  owner?: boolean;
+  until?: (doc: PageReaderDoc) => boolean | Promise<boolean>;
+  signal: AbortSignal;
+  href?: string;
+  catchUpMs?: number;
+  connect?: (url: string, init: RequestInit) => Promise<unknown>;
+}): Promise<PageReader> {
+  const answer = await connect(connectUrl(pageId), { signal });
+  signal.throwIfAborted();
+  if (!plainObject(answer) || !plainObject(answer.identity))
+    throw new PageReaderRefused("unavailable", "The Page connection had no identity");
+  const access = connectionAccess(answer.access);
+  // The connect answer decides who the account is to the Page, whatever the
+  // caller's listing said.
+  if (answer.identity.principal !== principal || (owner && access.role !== "owner"))
+    throw new PageReaderRefused("not_owner", "This account doesn't own the Page");
+  if (typeof answer.serverSenderId !== "string" || typeof answer.documentId !== "string")
+    throw new PageReaderRefused("unavailable", "The Page connection named no document");
+
+  const peerId = `b-${crypto.randomUUID()}`;
+  const backend = await SyncClient.load({
+    store: new DocStore(new MemoryByteStore()),
+    ...BACKEND_LIMITS,
+    peerId,
+  });
+  const sockets: WebSocket[] = [];
+  const lookups: import("./host-doc-replica.ts").HostDocReplicaOptions = {
+    find: (id, options) => backend.find(id, options),
+    forget: (id, options) => evictUnavailable(backend, id, options),
+    claims: new Set<string>(),
+    link: () => 1,
+    linked: () => true,
+    stored: () => false,
+  };
+  const sources = new HostDocReplica({
+    ...lookups,
+    derive: async () => derivedDocumentId(await sourcesDocUuid(pageId)),
+  });
+  const views = new ViewReplicas({
+    ...lookups,
+    pageId,
+    viewDocumentId,
+    closeDelay: VIEW_CLOSE_DELAY_MS,
+  });
+  const store = new PageSourceStore({
+    pageId,
+    doc$: sources.doc$,
+    demand: () => sources.demand(),
+  });
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener("abort", close);
+    store.destroy();
+    views.close();
+    sources.close();
+    for (const socket of sockets) socket.close();
+    backend.shutdown();
+  };
+  signal.addEventListener("abort", close, { once: true });
+
+  try {
+    const address = pageSyncAddress(pageId, href, null, BUILD_FEATURES);
+    address.searchParams.set("sender", peerId);
+    const socket = new WebSocket(address);
+    socket.binaryType = "arraybuffer";
+    sockets.push(socket);
+    let refusal: ReturnType<typeof admissionCloseOutcome>;
+    socket.addEventListener("close", (event) => {
+      refusal ??= admissionCloseOutcome(event);
+    });
+    try {
+      await socketOpened(socket);
+    } catch (cause) {
+      throw new PageReaderRefused(
+        refusal?.code === "temporarily_unavailable" ? "busy" : "unavailable",
+        "The Page's sync connection didn't open",
+        { cause },
+      );
+    }
+    signal.throwIfAborted();
+    backend.addConnection(socketTransport(socket), { hostId: answer.serverSenderId });
+    const handle = await backend.find(answer.documentId, { signal });
+    sources.discovered(answer as Parameters<HostDocReplica["discovered"]>[0]);
+    views.connected();
+
+    const caughtUp = async () => {
+      const doc = handle.doc();
+      return doc ? await until(doc as PageReaderDoc) : false;
+    };
+    // The first find synchronized once; later changes may still bring the
+    // document up to what the caller waits for. Each change checks, in order.
+    const reached = await firstValueFrom(
+      fromEventPattern(
+        (listener) => handle.on("change", listener),
+        (listener) => handle.off("change", listener),
+      ).pipe(
+        startWith(null),
+        concatMap(() => caughtUp()),
+        filter(Boolean),
+        timeout({ first: catchUpMs, with: () => of(false) }),
+      ),
+    );
+    if (!reached)
+      throw new PageReaderRefused("stale", "The Page didn't reach the state the reader waited for");
+    signal.throwIfAborted();
+    const doc = handle.doc();
+    if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
+    return { doc: doc as PageReaderDoc, views, sources: store, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
