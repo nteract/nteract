@@ -180,7 +180,13 @@ the stale hash with 409, and the next visit offers the Page for its new hash.
 - Executable views still get no picture. Their path is the output frame's
   own raster: a `snapshotRasterizer` mount option on read-only views, which
   the card shell would pass. Running view code from the library tab is
-  approved (2026-12-06) for Pages the account owns, within this budget;
-  backfill passes the option once it lands. Shared Pages are not covered.
+  approved (2026-12-06) within this budget, per deployment: on draft.quill.pub
+  for every Page the library lists, on Kilo's deployment only for Pages the
+  account owns. That needs a deployment setting. Backfill passes the option
+  once it lands.
+- Backfill for Pages the account doesn't own. The upload route accepts the
+  owner only, so a picture drawn by anyone else needs the host to accept it
+  first: its own decision, since that picture is shown to the owner and every
+  member.
 - Tune `CARD_BACKFILL_PER_VISIT` and `CARD_BACKFILL_GAP_MS` from a
   measurement of connect plus draw time on a rich Page.
