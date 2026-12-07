@@ -102,6 +102,15 @@ const bundle = await build({
     {
       name: "test-shell",
       setup(build) {
+        // The card picture pass (card-backfill.ts) loads behind a rich card
+        // and reaches the Page sync stack; these tests never run it.
+        build.onResolve({ filter: /\/card-backfill\.ts$/ }, () => ({
+          path: "card-backfill",
+          namespace: "card-backfill-stub",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "card-backfill-stub" }, () => ({
+          contents: "export function startCardBackfill() { return { offer() {}, stop() {} }; }",
+        }));
         // The editor chunk loads the WASM runtimes; the landing never needs it.
         build.onResolve({ filter: /\/page-editor\.ts$/ }, () => ({
           path: "page-editor",

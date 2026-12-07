@@ -367,3 +367,137 @@ test("snapshot validates PNG magic bytes, dimensions, timeouts and disposal", as
   output.destroy();
   assert.equal(await output.snapshot(), null);
 });
+
+test("a snapshot request carries the rasterizer text, and invalid text answers null unsent", async (t) => {
+  const { JSDOM } = await import("jsdom");
+  const { mountModuleOutput } = await import("@nteract/output-frame");
+  const dom = new JSDOM("<main></main>", { url: "https://host.example/" });
+  t.after(() => dom.window.close());
+  let framePort;
+  const output = mountModuleOutput(
+    dom.window.document.querySelector("main"),
+    {
+      kind: "module",
+      assets: {
+        entry: {
+          bytes: new TextEncoder().encode("export function render(){}"),
+          mediaType: ESM_MEDIA_TYPE,
+        },
+      },
+    },
+    {
+      frameUrl: "https://outputs.example/frame/v2/",
+      runtime: "runtime text",
+      hostContext: { theme: "light" },
+    },
+  );
+  Object.defineProperty(output.frame, "contentWindow", {
+    value: {
+      postMessage(_data, _origin, ports) {
+        framePort = ports[0];
+        framePort.start();
+        framePort.postMessage({ type: "connected" });
+      },
+    },
+  });
+  output.frame.dispatchEvent(new dom.window.Event("load"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  for (const event of ["loaded", "initialized", "rendered"])
+    framePort.postMessage({ type: "phase", event });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(output.state, "ready");
+
+  const requests = [];
+  framePort.onmessage = ({ data }) => {
+    if (data.type !== "snapshot") return;
+    requests.push(data);
+    framePort.postMessage({ type: "snapshot", id: data.id, snapshot: null });
+  };
+  const rasterizer = "export default () => null;";
+  assert.equal(await output.snapshot({ scale: 2, rasterizer }), null);
+  assert.equal(await output.snapshot({ scale: 1 }), null);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].rasterizer, rasterizer);
+  assert.equal("rasterizer" in requests[1], false, "no rasterizer, no field");
+
+  assert.equal(await output.snapshot({ rasterizer: 42 }), null, "not text");
+  // 1 MiB of UTF-8 bytes is the bound: 2-byte characters reach it at half
+  // the string length.
+  assert.equal(await output.snapshot({ rasterizer: "é".repeat(512 * 1024 + 1) }), null);
+  assert.equal(requests.length, 2, "the frame is never asked");
+  output.destroy();
+});
+
+test("the frame answers a snapshot with the view's handler, else the rasterizer it was sent", async () => {
+  const { snapshotAnswer, snapshotScale } = await import("@nteract/output-frame/snapshot");
+  const root = { tagName: "BODY" };
+  const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0);
+  const imported = [];
+  const drawn = [];
+  const modules = {
+    draw: {
+      default: (element, options) => {
+        drawn.push([element, options]);
+        return { bytes: png, width: 320, height: 180 };
+      },
+    },
+    zero: { default: () => ({ bytes: png, width: 0, height: 180 }) },
+    huge: { default: () => ({ bytes: new Uint8Array(5 * 1024 * 1024 + 1), width: 1, height: 1 }) },
+    none: { default: "not a function" },
+  };
+  let failNext = false;
+  const answer = snapshotAnswer(async (text) => {
+    imported.push(text);
+    if (failNext) {
+      failNext = false;
+      throw Error("import failed");
+    }
+    return modules[text];
+  });
+
+  // No handler and no rasterizer: nothing draws.
+  assert.equal(await answer({ handler: null, rasterizer: undefined, scale: 2, root }), null);
+  for (const rasterizer of [42, "", null, {}])
+    assert.equal(await answer({ handler: null, rasterizer, scale: 2, root }), null);
+  assert.deepEqual(imported, []);
+
+  // The fallback draws the root at the bounded scale, and its module is
+  // imported once for two snapshots.
+  const first = await answer({ handler: null, rasterizer: "draw", scale: 9, root });
+  assert.deepEqual(first, { bytes: png, width: 320, height: 180 });
+  assert.notEqual(first.bytes.buffer, png.buffer, "the frame sends a copy");
+  assert.ok(await answer({ handler: null, rasterizer: "draw", scale: 1, root }));
+  assert.deepEqual(imported, ["draw"]);
+  assert.deepEqual(drawn, [
+    [root, { scale: 4 }],
+    [root, { scale: 1 }],
+  ]);
+  assert.equal(snapshotScale(-1), 2);
+  assert.equal(snapshotScale(Number.NaN), 2);
+
+  // A handler the view registered wins over the fallback.
+  const handled = [];
+  const handler = (options) => {
+    handled.push(options);
+    return { bytes: png, width: 10, height: 20 };
+  };
+  assert.deepEqual(await answer({ handler, rasterizer: "draw", scale: 2, root }), {
+    bytes: png,
+    width: 10,
+    height: 20,
+  });
+  assert.deepEqual(handled, [{ scale: 2 }]);
+  assert.equal(drawn.length, 2);
+
+  // The same checks apply to the fallback's result as to a handler's.
+  assert.equal(await answer({ handler: null, rasterizer: "zero", scale: 2, root }), null);
+  assert.equal(await answer({ handler: null, rasterizer: "huge", scale: 2, root }), null);
+  await assert.rejects(answer({ handler: null, rasterizer: "none", scale: 2, root }), /default/);
+
+  // A failed import is not kept: the next request imports again.
+  failNext = true;
+  imported.length = 0;
+  await assert.rejects(answer({ handler: null, rasterizer: "draw", scale: 2, root }), /import/);
+  assert.ok(await answer({ handler: null, rasterizer: "draw", scale: 2, root }));
+  assert.deepEqual(imported, ["draw", "draw"]);
+});

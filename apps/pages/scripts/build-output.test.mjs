@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import {
   bootstrapSha256,
   bundleOutputWorker,
+  frameRasterizerText,
   frameRuntimeText,
   writeFrameHtml,
 } from "./build-output.mjs";
@@ -154,6 +155,26 @@ test("the frame runtime the viewer sends is one strict classic script with its s
   assert.match(FRAME_RUNTIME, /\bimport\(/, "dynamic import() stays a real dynamic import");
   assert.ok(FRAME_RUNTIME.includes(RUNTIME_ENTRY), "it defines the bootstrap's entry point");
   assert.ok(FRAME_RUNTIME.includes("--background"), "it carries styles.css");
+});
+
+test("the frame rasterizer a card sends is one ES module with no imports", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pages-frame-rasterizer-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await writeFrameHtml(dir);
+  const { FRAME_RASTERIZER } = await import(
+    pathToFileURL(path.join(dir, ".output-dist/frame-rasterizer.mjs")).href
+  );
+  assert.equal(FRAME_RASTERIZER, await frameRasterizerText());
+  // The frame imports it from a blob: URL, where no specifier resolves.
+  // frameRasterizerText refuses a bundle with an import (its metafile check),
+  // so a text that was written has none.
+  assert.match(FRAME_RASTERIZER, /\bexport\s*\{[^}]*\bas default\b/);
+  // Imported as the frame imports it, its default export is the rasterizer.
+  const file = path.join(dir, "rasterizer.mjs");
+  writeFileSync(file, FRAME_RASTERIZER);
+  const rasterizer = await import(pathToFileURL(file).href);
+  assert.equal(typeof rasterizer.default, "function");
+  assert.equal(rasterizer.default.length, 2);
 });
 
 test("the output Worker run unbundled reports the bare version, with no build id", async () => {

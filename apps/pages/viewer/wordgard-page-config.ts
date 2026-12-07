@@ -36,6 +36,7 @@ import { codeHighlighting } from "./code-highlight.ts";
 
 export type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
 export type ViewReplicasLike = import("./wordgard-views.ts").ViewReplicasLike;
+export type SnapshotRasterizer = import("./view-output.ts").SnapshotRasterizer;
 
 /** The block and mark node types every Page editor holds. */
 export const pageNodes = () => [
@@ -63,18 +64,22 @@ export const pageNodes = () => [
  *
  * With `views` and `sources` (a session's view replicas and source store),
  * each view node draws its chart near the viewport, as the editor does.
- * Without them a view node draws its own inert figure.
+ * Without them a view node draws its own inert figure. An executable view
+ * draws its title, unless `snapshotRasterizer` supplies the frame
+ * rasterizer's text: then it draws a snapshot of its frame (view-output.ts).
  */
 export function readOnlyPageConfig({
   pageId,
   eagerDataframes = false,
   views = null,
   sources = null,
+  snapshotRasterizer = null,
 }: {
   pageId: string;
   eagerDataframes?: boolean;
   views?: ViewReplicasLike | null;
   sources?: PageSourceStore | null;
+  snapshotRasterizer?: SnapshotRasterizer | null;
 }) {
   return [
     ...pageNodes(),
@@ -85,7 +90,9 @@ export function readOnlyPageConfig({
     wordgardWidgets(),
     ...wordgardMathEditing(),
     wordgardDataframes({ pageId, eager: eagerDataframes, sources }),
-    ...(views && sources ? [wordgardViews({ views, sources, card: true })] : []),
+    ...(views && sources
+      ? [wordgardViews({ views, sources, card: true, snapshotRasterizer })]
+      : []),
     wordgardImages(),
     wordgardCodeNewlines,
     wordgardForeignMarks,

@@ -315,8 +315,11 @@ export const previewImageUrl = (
   revision: number | string,
 ): string => `${origin}/p/${pageId}/preview.png?v=${revision}`;
 
-export function previewDescription(preview: PublishedPreviewPublic | null | undefined): string {
-  if (!preview) return "Open this Page. Sign in to check your access.";
+export function previewDescription(
+  preview: PublishedPreviewPublic | null | undefined,
+  fallback = "Open this Page. Sign in to check your access.",
+): string {
+  if (!preview) return fallback;
   return publishedLinkDescription(preview);
 }
 
@@ -332,7 +335,7 @@ export function previewTags(
   brandName: string | null = null,
 ): string {
   const title = preview?.title ?? PRODUCT_NAME;
-  const description = previewDescription(preview);
+  const description = previewDescription(preview, card.description);
   const tags = {
     "og:type": "article",
     "og:site_name": brandName ?? (preview ? null : PRODUCT_NAME),

@@ -1,7 +1,6 @@
 import { browserSessionResponse, publicIdentity } from "./response-values.ts";
 import { exceptionMessage } from "./error-message.ts";
 import * as A from "@automerge/automerge";
-import { parseGrantGeneration } from "../shared/grant-generation.ts";
 import {
   BehaviorSubject,
   asapScheduler,
@@ -50,7 +49,6 @@ import { RecoveryCapture } from "./recovery-capture.ts";
 import { CatchUp } from "./catch-up.ts";
 import { CATCH_UP_LIMIT_MS } from "./catch-up-machine.ts";
 import { BACKEND_LIMITS } from "../model/limits.ts";
-import { BUILD_FORMATS } from "../model/document-types.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { isTransientFailure, isUnansweredFailure, request } from "./request.ts";
@@ -71,6 +69,8 @@ import {
 } from "./reconnect-machine.ts";
 import { commentsOpenMachine } from "./comments-open-machine.ts";
 import { HostDocReplica, evictUnavailable } from "./host-doc-replica.ts";
+import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
+export { pageSyncAddress } from "./page-connection.ts";
 import { PageSourceStore } from "./page-source-store.ts";
 import {
   derivedDocumentId,
@@ -219,29 +219,6 @@ type Connection = {
   actorProfiles?: unknown;
   attestedChanges?: unknown;
 };
-function connectionAccess(access: unknown): LocalAccessRecord & { revision: number } {
-  if (!plainObject(access)) throw Error("Invalid Page connection");
-  if (
-    [
-      access.canRead,
-      access.canWrite,
-      access.canComment,
-      access.canManageAccess,
-      access.trashed,
-    ].some((flag) => flag !== undefined && typeof flag !== "boolean")
-  )
-    throw Error("Invalid Page capabilities");
-  if (
-    typeof access.role !== "string" ||
-    !["owner", "editor", "commenter", "viewer", "none"].includes(access.role) ||
-    !parseGrantGeneration(access.generation) ||
-    typeof access.revision !== "number" ||
-    !Number.isSafeInteger(access.revision) ||
-    access.revision < 0
-  )
-    throw Error("Invalid Page access response");
-  return access as LocalAccessRecord & { revision: number };
-}
 // /api/connect publishes a public identity, not the account's server credential.
 // Discovery may omit document IDs on an older host. Require the ID at lookup.
 function connectionResponse(
@@ -507,41 +484,6 @@ export const signingKeyRefused = (admission?: AdmissionInfo, cause?: unknown) =>
     code: "SIGNING_KEY_REFUSED",
     admission,
   });
-/** Resolves when `socket` opens; rejects if it closes or errors first. */
-function socketOpened(socket: WebSocket) {
-  return new Promise<void>((resolve, reject) => {
-    if (socket.readyState === 1) return resolve();
-    const fail = () =>
-      reject(
-        Object.assign(Error("The sync connection closed."), {
-          code: "NETWORK_ERROR",
-        }),
-      );
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("close", fail, { once: true });
-    socket.addEventListener("error", fail, { once: true });
-  });
-}
-/** `features` is this build's schema features. The host refuses edits from a
- * tab whose build lacks an id the Page is stamped with; no parameter means the
- * baseline, as for builds from before the stamp. `formats` is the document
- * formats this build reads: the host refuses a socket whose client does not
- * read the formats it writes. */
-export function pageSyncAddress(
-  pageId: string,
-  href: string,
-  activityEpoch?: string | null,
-  features: readonly string[] = [],
-) {
-  const address = new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
-  address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
-  // Plain Automerge sync (sync/wire.ts), the only sync the host speaks.
-  address.searchParams.set("sync", "automerge");
-  address.searchParams.set("formats", BUILD_FORMATS);
-  if (activityEpoch) address.searchParams.set("activity_epoch", activityEpoch);
-  if (features.length) address.searchParams.set("schema_features", [...features].sort().join(","));
-  return address;
-}
 /** `fresh` starts a new replica instead of reopening this tab's. The
  * `pages-native:` names predate plain sync; they stay so open tabs keep their
  * replica. */

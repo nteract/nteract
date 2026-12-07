@@ -30,7 +30,7 @@ export const largerThanCapture = (width: number, height: number): boolean =>
   width > CARD_PIXEL_WIDTH || height > CARD_PIXEL_HEIGHT;
 
 /**
- * - `load()`: imports card-shrink.mjs.
+ * - `load()`: imports the card passes (card-passes.ts).
  * - `allowed()`: whether this device draws card images (captureAllowed).
  */
 export class CardShrinkOffers {
@@ -45,7 +45,7 @@ export class CardShrinkOffers {
   #visit: CardShrinkVisit | null = null;
 
   constructor({
-    load = () => import("./card-shrink.ts"),
+    load = () => import("./card-passes.ts"),
     allowed = () => captureAllowed(globalThis.navigator),
   }: {
     load?: () => Promise<CardShrinkModule>;

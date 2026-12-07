@@ -1,7 +1,8 @@
 // @ts-check
 // The output frame's build. writeFrameHtml writes the bootstrap document that
-// output/worker.ts imports and the frame runtime text the viewer imports;
-// bundleOutputWorker bundles that Worker into one self-contained module.
+// output/worker.ts imports, the frame runtime text the viewer imports, and
+// the frame rasterizer text a card snapshot sends; bundleOutputWorker bundles
+// that Worker into one self-contained module.
 // scripts/build.mjs runs both and writes the module to dist/output/worker.js.
 // Run directly, this script writes only .output-dist, for
 // scripts/output-smoke.mjs, which runs the Worker unbundled.
@@ -44,10 +45,37 @@ export async function frameRuntimeText() {
   return result.outputFiles[0].text;
 }
 
+/** The frame rasterizer (viewer/frame-rasterizer.ts) as the text of one ES
+ * module with no imports. A card snapshot sends it to an output frame whose
+ * view registered no snapshot handler; the frame imports it from a blob: URL,
+ * where no bare or relative import could resolve. */
+export async function frameRasterizerText() {
+  const result = await build({
+    entryPoints: [path.join(root, "viewer/frame-rasterizer.ts")],
+    absWorkingDir: root,
+    tsconfig: path.join(root, "tsconfig.runtime.json"),
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    target: "es2022",
+    legalComments: "none",
+    write: false,
+    metafile: true,
+    minify: true,
+  });
+  const imports = Object.values(result.metafile.outputs).flatMap((output) => output.imports);
+  if (imports.length)
+    throw new Error(
+      `The frame rasterizer must not import anything: ${imports.map((i) => i.path).join(", ")}`,
+    );
+  return result.outputFiles[0].text;
+}
+
 /** Write .output-dist: frame-html.mjs, the bootstrap document the output
  * Worker serves (FRAME_HTML) and the sha256 of its script
- * (FRAME_BOOTSTRAP_SHA256), and frame-runtime.mjs, the runtime text the viewer
- * imports (FRAME_RUNTIME). */
+ * (FRAME_BOOTSTRAP_SHA256); frame-runtime.mjs, the runtime text the viewer
+ * imports (FRAME_RUNTIME); and frame-rasterizer.mjs, the rasterizer text a
+ * card snapshot sends (FRAME_RASTERIZER). */
 export async function writeFrameHtml(app = root) {
   await mkdir(path.join(app, ".output-dist"), { recursive: true });
   await writeFile(
@@ -58,6 +86,10 @@ export async function writeFrameHtml(app = root) {
   await writeFile(
     path.join(app, ".output-dist/frame-runtime.mjs"),
     `export const FRAME_RUNTIME = ${JSON.stringify(await frameRuntimeText())};\n`,
+  );
+  await writeFile(
+    path.join(app, ".output-dist/frame-rasterizer.mjs"),
+    `export const FRAME_RASTERIZER = ${JSON.stringify(await frameRasterizerText())};\n`,
   );
 }
 

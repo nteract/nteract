@@ -100,6 +100,7 @@ export const SUITES = Object.freeze(
     { flag: "--cards", script: "scripts/cards-smoke.mjs" },
     { flag: "--card-images", script: "scripts/card-images-smoke.mjs" },
     { flag: "--card-alarm", script: "scripts/card-alarm-smoke.mjs" },
+    { flag: "--card-backfill", script: "scripts/card-backfill-smoke.mjs" },
     {
       flag: "--listing-bench",
       script: "scripts/listing-benchmark.mjs",

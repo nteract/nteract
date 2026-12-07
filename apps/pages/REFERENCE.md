@@ -112,6 +112,10 @@ headers as the committed card. Unset, or a value of any other shape, selects
 the committed card; a value of another shape is logged once per isolate. Any
 other `v`, a missing object or a failed read answers with the committed card
 and `max-age=300`, so a broken setting never leaves a link without an image.
+`PAGES_SHARE_DESCRIPTION` supplies the generic HTML, Open Graph and Twitter
+description. `PAGES_SOCIAL_CARD_ALT` describes the default image in both card
+formats. An explicit route description (such as `/connect`) takes precedence,
+and a published Page uses its approved preview fields.
 See [Brand card](DEPLOYMENT.md#brand-card).
 
 The optional single-workspace Slack adapter (`worker/slack-previews.ts`)
@@ -4939,18 +4943,19 @@ their `href`; a code block names its language, so Mermaid stays code.
 `truncated`, so an edit below the fold changes nothing, and bumping the version
 for a builder change rewrites each card on its Page's next flush. `rich` says
 the card holds Mermaid, a dataframe or an image, which the JSON can only stand
-in for; nothing reads it yet.
+in for. The library's picture backfill offers a rich card with no current
+picture ([card-backfill.ts](viewer/card-backfill.ts)).
 
-The card is written beside each content-activity flush
-([page-card-writer.ts](worker/page-card-writer.ts)), and from the Page's
-alarm. A flush runs from a live request on a booted host with its document
-loaded, at most once a minute. A content change or a creation also makes the
-card due one window later (`host/card-due`), and the Page's single alarm
-(`nextAlarmAt`) writes it then with no request or socket open. That covers a
-Page created in one `create_page` call, which is no content change, and the
-last edit of a burst whose request has ended. While a request or socket is
-open, its flush writes the card first and the alarm finds the hash
-unchanged. The host stores the last written
+The card is written beside each content-activity flush, after an accepted
+card image upload ([page-card-writer.ts](worker/page-card-writer.ts)), and
+from the Page's alarm. A flush runs from a live request on a booted host with
+its document loaded, at most once a minute. A content change or a creation
+also makes the card due one window later (`host/card-due`), and the Page's
+single alarm (`nextAlarmAt`) writes it then with no request or socket open.
+That covers a Page created in one `create_page` call, which is no content
+change, and the last edit of a burst whose request has ended. While a request
+or socket is open, its flush writes the card first and the alarm finds the
+hash unchanged. The host stores the last written
 hash under `host/card` and puts `pages/<page_id>/card.json` in the Page assets
 bucket only when the hash changed; the stored hash follows the object, so a
 crash between them writes the same card again. A failed write is logged and
@@ -5127,6 +5132,28 @@ cancels it too, and the cancelled capture doesn't count against the
 two-minute rest. The tab
 learns the stored hash from one `GET /api/pages/:id/card-image` when the Page
 opens, then from each upload's answer.
+
+The rasterizer can't read a view's sandboxed output frame, so a view reaches
+the picture as a PNG the frame draws itself. A chart mounts its frame in the
+owner's own document, asks it for a snapshot (`OutputHandle.snapshot`), and
+shows the PNG as an `<img>` in the card. An executable view (a module or
+anywidget view) draws its title as a caption by default. A caller of
+`readOnlyPageConfig` opts in by passing `snapshotRasterizer`, a function that
+resolves with the frame rasterizer's text
+([frame-rasterizer.ts](viewer/frame-rasterizer.ts), built into
+`.output-dist/frame-rasterizer.mjs`; see
+[view-output.ts](viewer/view-output.ts)). The card shell loads that text as
+its own chunk on the first snapshot (`frameSnapshotRasterizer` in
+[card-shell.ts](viewer/card-shell.ts)), and only the library backfill passes
+it: an owned Page's executable view gets a
+picture from backfill, while open-Page capture keeps the caption. The view then mounts once in a
+transparent frame host inside the owner's viewport, and its snapshot request
+carries the text. The frame imports that module when the view registered no
+snapshot handler of its own; it waits up to 2 s for the view to settle and
+draws at most the top 960 CSS px. The frame is destroyed once it answers. With
+no picture, the card shows the caption. The view's `.pages-view` element
+reports `data-view-state` (`waiting`, then `drawn`) and `data-view-renderer`
+(`snapshot` or `caption`).
 
 The owner's library also redraws stored images larger than 640×480, such as
 1280×960 ones drawn at 2x ([card-shrink.ts](viewer/card-shrink.ts)). A grid

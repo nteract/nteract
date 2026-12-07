@@ -10,6 +10,7 @@ import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { readView, setView, viewGenesis } from "../model/view-doc.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
 import { anywidgetPlan, mount, planChange } from "./anywidget-view.ts";
+import { mount as mountViewOutput } from "./view-output.ts";
 import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.ts";
 import { PageSourceStore } from "./page-source-store.ts";
 import { projectSourcesPanel } from "./sources-panel-store.ts";
@@ -1096,4 +1097,192 @@ test("user module views exclude the internal @nteract/vega-chart catalog entry",
   await until(() => vegaOnly.mounts.length === 1, "view with vega-only catalog never mounted");
   assert.equal(vegaOnly.mounts[0].payload.libraries, undefined);
   assert.equal(vegaOnly.mounts[0].payload.libraryIntegrity, undefined);
+});
+
+// A card draws an executable view as its title unless the caller supplies the
+// frame rasterizer for a snapshot of its frame (view-output.ts
+// `snapshotRasterizer`).
+const SNAPSHOT_PNG = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4);
+
+// The frame rasterizer's text a caller supplies.
+const RASTERIZER_TEXT = "export default () => null;";
+const snapshotRasterizer = async () => RASTERIZER_TEXT;
+
+// A card embed whose view mounts through view-output.ts with `options`.
+// `answer.snapshot` is what the fake frame answers a snapshot request with: a
+// snapshot, nothing (null), or a function that returns the answer's promise.
+function mountCard(t, { answer, ...options }) {
+  const { window } = new JSDOM(
+    '<!doctype html><body><section class="wordgard-view-embed"></section></body>',
+    { url: "https://pages.tailnet.example/" },
+  );
+  t.after(() => window.close());
+  const section = window.document.querySelector("section");
+  const sources = new PageSourceStore({
+    pageId: PAGE,
+    doc$: new BehaviorSubject(sourcesDoc),
+    request: async (url) => {
+      const asset = assets.get(url.split("/").at(-1));
+      return asset
+        ? new Response(asset.bytes, { headers: { "content-type": asset.media_type } })
+        : new Response(null, { status: 404 });
+    },
+  });
+  t.after(() => sources.destroy());
+  const frames = [];
+  const handle = mountViewOutput(section, {
+    view$: of({ status: "ready", view: viewRecord(null) }),
+    sources,
+    card: true,
+    frameUrl: FRAME,
+    theme: { subscribe: () => () => {}, getSnapshot: () => ({ resolved: "light" }) },
+    libraryMap: () => of({ kind: "none" }),
+    mountOutput(container, _payload, { onState }) {
+      const frame = {
+        container,
+        snapshots: [],
+        destroyed: false,
+        onState,
+        handle: {
+          frame: window.document.createElement("iframe"),
+          setHostContext() {},
+          setData() {},
+          snapshot(request) {
+            frame.snapshots.push(request);
+            return typeof answer.snapshot === "function"
+              ? answer.snapshot()
+              : Promise.resolve(answer.snapshot ?? null);
+          },
+          destroy() {
+            frame.destroyed = true;
+            onState("disposed");
+          },
+        },
+      };
+      frames.push(frame);
+      return frame.handle;
+    },
+    ...options,
+  });
+  t.after(() => handle.destroy());
+  return { window, section, frames, handle };
+}
+
+test("a card draws an executable view as its title unless it is given a rasterizer", async (t) => {
+  const { section, frames } = mountCard(t, { answer: {} });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(section.querySelector("[data-widget-caption]").textContent, "Daily");
+  assert.equal(section.querySelector(".pages-view"), null);
+  assert.equal(frames.length, 0, "no frame mounts");
+});
+
+test("a snapshot card mounts its frame outside the card and shows the picture", async (t) => {
+  const answer = { snapshot: { bytes: SNAPSHOT_PNG, width: 300, height: 120 } };
+  const { window, section, frames } = mountCard(t, { answer, snapshotRasterizer });
+  await until(() => frames.length === 1, "no frame mounted");
+  const view = section.querySelector(".pages-view");
+  assert.equal(view.dataset.viewState, "waiting");
+  assert.equal(view.dataset.viewRenderer, undefined);
+  // While it waits, a deadline capture shows the title and no status line.
+  assert.equal(view.querySelector(".pages-chart-header > h3").textContent, "Daily");
+  assert.equal(view.querySelector(".pages-anywidget-view > p").hidden, true);
+  const [frame] = frames;
+  // The frame's host sits in the caller's document, outside the card, in the
+  // viewport but transparent.
+  assert.equal(section.contains(frame.container), false);
+  assert.equal(frame.container.parentElement, window.document.body);
+  assert.equal(frame.container.getAttribute("aria-hidden"), "true");
+  assert.match(frame.container.style.cssText, /position: fixed/);
+  assert.match(frame.container.style.cssText, /opacity: 0/);
+  for (const state of ["booting", "loading", "importing", "initializing", "rendering"])
+    frame.onState(state);
+  assert.equal(view.dataset.viewState, "waiting");
+  frame.onState("ready");
+  await until(() => view.dataset.viewState === "drawn", "no picture");
+  assert.deepEqual(frame.snapshots, [{ scale: 2, timeoutMs: 8_000, rasterizer: RASTERIZER_TEXT }]);
+  assert.equal(view.dataset.viewRenderer, "snapshot");
+  const img = view.querySelector("img");
+  assert.equal(img.alt, "Daily");
+  assert.equal(img.width, 300);
+  assert.equal(img.height, 120);
+  assert.match(img.src, /^data:image\/png;base64,/);
+  assert.equal(section.querySelector("[data-widget-caption]"), null);
+  // One mount, one picture: the frame and its host are gone.
+  assert.equal(frame.destroyed, true);
+  assert.equal(frame.container.isConnected, false);
+  assert.equal(frames.length, 1);
+  assert.equal(view.querySelector("button:not([hidden])"), null, "no Retry");
+  assert.equal(view.querySelector(".wordgard-diagram-maximize:not([hidden])"), null);
+});
+
+test("a snapshot card with no picture, or a failed frame, shows the title caption", async (t) => {
+  for (const fail of [false, true]) {
+    const { section, frames } = mountCard(t, { answer: {}, snapshotRasterizer });
+    await until(() => frames.length === 1, "no frame mounted");
+    const view = section.querySelector(".pages-view");
+    assert.equal(view.dataset.viewState, "waiting");
+    frames[0].onState(fail ? "failed" : "ready");
+    await until(() => view.dataset.viewState === "drawn", "no caption");
+    assert.equal(view.dataset.viewRenderer, "caption");
+    assert.equal(view.querySelector("[data-widget-caption]").textContent, "Daily");
+    assert.equal(view.querySelector("img"), null);
+    assert.equal(view.querySelector(".pages-anywidget-view").hidden, true);
+    assert.equal(frames[0].destroyed, true);
+    assert.equal(frames[0].container.isConnected, false);
+    assert.equal(frames[0].snapshots.length, fail ? 0 : 1);
+  }
+});
+
+test("a snapshot card whose frame or rasterizer lets it down still shows the caption", async (t) => {
+  for (const [name, options, sent] of [
+    ["the snapshot request rejects", { answer: { snapshot: () => Promise.reject(Error("gone")) } }],
+    [
+      "the rasterizer cannot be loaded",
+      {
+        answer: {},
+        snapshotRasterizer: async () => {
+          throw Error("no chunk");
+        },
+      },
+      { scale: 2, timeoutMs: 8_000 },
+    ],
+    [
+      "the rasterizer never comes",
+      { answer: {}, snapshotRasterizer: () => new Promise(() => {}) },
+      { scale: 2, timeoutMs: 8_000 },
+    ],
+  ]) {
+    const { section, frames } = mountCard(t, { snapshotRasterizer, ...options });
+    await until(() => frames.length === 1, `${name}: no frame mounted`);
+    const view = section.querySelector(".pages-view");
+    frames[0].onState("ready");
+    // The wait for a rasterizer that never comes is 1 s.
+    for (let i = 0; i < 150 && view.dataset.viewState !== "drawn"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(view.dataset.viewRenderer, "caption", name);
+    assert.equal(view.querySelector("img"), null, name);
+    assert.equal(frames[0].destroyed, true, name);
+    assert.equal(frames[0].container.isConnected, false, name);
+    assert.equal(frames[0].snapshots.length, 1, name);
+    // Without the rasterizer the request still goes, for a view's own handler.
+    if (sent) assert.deepEqual(frames[0].snapshots[0], sent, name);
+  }
+});
+
+test("a card destroyed while its snapshot is pending writes nothing and lets its frame go", async (t) => {
+  const pending = Promise.withResolvers();
+  const { section, frames, handle } = mountCard(t, {
+    answer: { snapshot: () => pending.promise },
+    snapshotRasterizer,
+  });
+  await until(() => frames.length === 1, "no frame mounted");
+  frames[0].onState("ready");
+  await until(() => frames[0].snapshots.length === 1, "no snapshot requested");
+  handle.destroy();
+  assert.equal(frames[0].destroyed, true);
+  assert.equal(frames[0].container.isConnected, false);
+  pending.resolve({ bytes: SNAPSHOT_PNG, width: 300, height: 120 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(section.querySelector("img"), null);
+  assert.equal(section.querySelector("[data-widget-caption]"), null);
 });

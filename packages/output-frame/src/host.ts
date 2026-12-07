@@ -31,6 +31,8 @@ export type * from "./types.ts";
 
 const MAX_DATA_BYTES = 5 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
+// The largest rasterizer module text a snapshot request carries, in UTF-8 bytes.
+const MAX_RASTERIZER_BYTES = 1024 * 1024;
 const MAX_SNAPSHOT_DIM = 10_000;
 const MAX_SNAPSHOT_PIXELS = 25_000_000;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -425,8 +427,17 @@ export function mountModuleOutput(
       checkDataInput(value, module);
       deliver([name, value]);
     },
-    snapshot({ scale = 2, timeoutMs: snapshotTimeoutMs = 5000 } = {}) {
+    // `rasterizer` is the source text of an ES module the frame imports to
+    // draw a view that registered no snapshot handler (snapshot.ts). Text
+    // that is not a string or exceeds MAX_RASTERIZER_BYTES answers null
+    // without asking the frame.
+    snapshot({ scale = 2, timeoutMs: snapshotTimeoutMs = 5000, rasterizer } = {}) {
       if (state !== "ready") return Promise.resolve(null);
+      if (
+        rasterizer !== undefined &&
+        (typeof rasterizer !== "string" || new Blob([rasterizer]).size > MAX_RASTERIZER_BYTES)
+      )
+        return Promise.resolve(null);
       const id = ++snapshotIds;
       return new Promise((resolve) => {
         const timeout = timer(snapshotTimeoutMs, scheduler).subscribe(() => {
@@ -436,7 +447,12 @@ export function mountModuleOutput(
         subscriptions.add(timeout);
         pendingSnapshots.set(id, { resolve, timeout });
         try {
-          channel.port1.postMessage({ type: "snapshot", id, scale });
+          channel.port1.postMessage({
+            type: "snapshot",
+            id,
+            scale,
+            ...(rasterizer !== undefined && { rasterizer }),
+          });
         } catch {
           pendingSnapshots.delete(id);
           timeout.unsubscribe();
