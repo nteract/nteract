@@ -70,6 +70,10 @@ export type RenderReport = {
   theme: ResolvedTheme;
   error: RenderError | null;
   widgets: RenderWidget[];
+  /** The scrolling element's size in CSS pixels: the viewport a screenshot
+   * of the whole page wants, since a frame below the viewport may not
+   * paint. */
+  document: { width: number; height: number };
 };
 
 /** The id of the report's script element. */
@@ -316,6 +320,11 @@ function writeReport(document: Document, report: RenderReport) {
   document.body.append(script);
 }
 
+const documentSize = (document: Document) => {
+  const scroller = document.scrollingElement ?? document.documentElement;
+  return { width: scroller.scrollWidth, height: scroller.scrollHeight };
+};
+
 /** One animation frame, so the last layout lands before heights are read;
  * bounded for a page that draws no frames. */
 const nextFrame = (window: Window | null) =>
@@ -436,6 +445,7 @@ export function renderPage({
         theme,
         error,
         widgets: final.name === "settled" && drawn ? renderWidgets(drawn) : [],
+        document: documentSize(document),
       };
       writeReport(document, report);
       root.dataset.renderState = renderStateAttribute(final);
@@ -473,6 +483,7 @@ export function renderPage({
           theme,
           error,
           widgets: [],
+          document: documentSize(document),
         };
         try {
           reader?.close();

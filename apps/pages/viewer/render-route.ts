@@ -51,6 +51,8 @@ export function renderFailed(route: RenderRoute, window: Window, cause: unknown)
   sentence.className = "render-failure";
   sentence.setAttribute("role", "alert");
   sentence.textContent = "This Page couldn't be drawn. Ask the agent for a new link.";
+  (document.getElementById("root") ?? document.body).replaceChildren(sentence);
+  const scroller = document.scrollingElement ?? root;
   const script = document.createElement("script");
   script.type = "application/json";
   script.id = "pages-render-report";
@@ -62,8 +64,8 @@ export function renderFailed(route: RenderRoute, window: Window, cause: unknown)
     theme,
     error: { code: "render_load_failed", message: String(cause) },
     widgets: [],
+    document: { width: scroller.scrollWidth, height: scroller.scrollHeight },
   }).replace(/</g, "\\u003c");
-  (document.getElementById("root") ?? document.body).replaceChildren(sentence);
   document.body.append(script);
   root.dataset.renderState = "failed";
 }

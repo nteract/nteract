@@ -257,6 +257,7 @@ test("the whole Page draws read-only with its title, settles and closes its sock
     theme: "dark",
     error: null,
     widgets: [],
+    document: { width: 0, height: 0 },
   });
   assert.equal(root.dataset.renderState, "settled");
   assert.ok(root.classList.contains("dark"));

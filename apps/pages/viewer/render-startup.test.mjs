@@ -168,6 +168,7 @@ test("a render page that can't start ends failed, light as asked, with a report"
     theme: "light",
     error: { code: "render_load_failed", message: "Error: The render page failed to start" },
     widgets: [],
+    document: { width: 0, height: 0 },
   });
   const root = document.documentElement;
   assert.equal(root.dataset.theme, "light", "the stored dark theme doesn't decide it");
