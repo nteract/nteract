@@ -213,6 +213,16 @@ test("an editor's picture shows until the owner's capture replaces it; the owner
   assert.equal(kept.body.code, "card_image_owner_drawn");
   assert.equal(assets.objects.get(cardImageKey(pageId, hash, "light", "png")), before);
   assert.equal(recordOf(assets, pageId).uploaders.light.owner, true);
+  // A re-encode is no way around it.
+  const reencoded = await send(
+    "member",
+    "PUT",
+    `/api/pages/${pageId}/card-image?hash=${hash}&theme=dark&reencode=1`,
+    { body: bytes("png"), type: "image/png" },
+  );
+  assert.equal(reencoded.status, 409);
+  assert.equal((await reencoded.json()).code, "card_image_owner_drawn");
+  assert.equal(recordOf(assets, pageId).uploaders.dark.owner, true);
 });
 
 test("the owner's re-encode of an editor's picture keeps the editor as its uploader", async (t) => {

@@ -568,7 +568,8 @@ export async function authorizeCardImageUpload({
   return { page_id: pageId, card_hash: current, principal, owner: isOwner };
 }
 
-/** One Page's upload gap, per theme. It lives in the Page object's memory:
+/** One Page's upload gap, per slot: a theme for the owner, a theme and
+ * principal for each editor. It lives in the Page object's memory:
  * a restarted object admits one more upload, and the owner's scheduler
  * already waits two minutes between captures. */
 export class CardImageGuard {
