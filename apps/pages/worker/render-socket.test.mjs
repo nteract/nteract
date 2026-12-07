@@ -243,8 +243,10 @@ const query = (sender) =>
   `sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}` +
   `&sender=${sender}`;
 
+const freshSender = () => `b-${crypto.randomUUID()}`;
+
 /** The upgrade a render page's script makes, from this origin. */
-const renderUpgrade = (h, headers, { page = pageId, sender = crypto.randomUUID() } = {}) =>
+const renderUpgrade = (h, headers, { page = pageId, sender = freshSender() } = {}) =>
   worker.fetch(
     new Request(
       `${origin}/render/${page}/sync?${query(sender)}&page=${page}` +
@@ -255,12 +257,21 @@ const renderUpgrade = (h, headers, { page = pageId, sender = crypto.randomUUID()
   );
 
 /** A signed-in member's socket, with its bearer token. */
-const viewerUpgrade = (h, who = "member", sender = crypto.randomUUID()) =>
+const viewerUpgrade = (h, who = "member", sender = freshSender()) =>
   worker.fetch(
     new Request(`${origin}/api/sync?${query(sender)}&page=${pageId}`, {
       headers: { upgrade: "websocket", authorization: `Bearer ${h.tokens[who]}` },
     }),
     h.env,
+  );
+
+/** The gateway's sync hop, sent straight to the Page host with a `sender`
+ * the gateway would drop: the host's own decision, without the gateway's. */
+const hostUpgrade = (h, cookie, sender) =>
+  h.page.fetch(
+    new Request(`https://pages.internal/internal/render/sync?${query(sender)}`, {
+      headers: { upgrade: "websocket", "x-pages-render": cookie.slice(cookie.indexOf("=") + 1) },
+    }),
   );
 
 /** A client over one socket: the frames it received, and a sync of one
@@ -309,6 +320,8 @@ const eph = (documentId, sender) =>
   });
 
 const documentId = (h) => h.page.metadata.documentId;
+const openConnections = (h) =>
+  [...h.page.plain.host.connections()].filter((conn) => !conn.trusted && !conn.closed);
 const hostHeads = (h) => A.getHeads(h.page.handle.doc());
 
 test("a render cookie opens a socket that syncs the Page through the gateway", async (t) => {
@@ -333,7 +346,6 @@ test("a render cookie opens a socket that syncs the Page through the gateway", a
   assert.deepEqual([...new Set(url.searchParams.keys())].sort(), [
     "formats",
     "schema_features",
-    "sender",
     "sync",
   ]);
   assert.deepEqual([...hop.headers.keys()].sort(), ["upgrade", "x-pages-render"]);
@@ -344,6 +356,41 @@ test("a render cookie opens a socket that syncs the Page through the gateway", a
   assert.equal(conn.identity.credentialKind, RENDER_CREDENTIAL);
   assert.equal(conn.ephemeral, false);
   assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "view"]);
+});
+
+test("a render socket never takes a member's sender, and a member never takes its own", async (t) => {
+  const h = await setup(t);
+  const memberSender = freshSender();
+  const member = await opened(await viewerUpgrade(h, "member", memberSender));
+  // Both the member's socket and the render link authenticate with the
+  // member's API key, so they share principal and driver.
+  const cookie = await renderCookie(h, "member");
+  const viaGateway = await opened(await renderUpgrade(h, { cookie }, { sender: memberSender }));
+  const direct = await opened(await hostUpgrade(h, cookie, memberSender));
+  assert.equal(member.socket.closed, null, "the member's socket stays open");
+  const [memberConn] = openConnections(h).filter((conn) => conn.ephemeral !== false);
+  const renders = openConnections(h).filter((conn) => conn.ephemeral === false);
+  assert.equal(memberConn.senderId, memberSender);
+  assert.equal(renders.length, 2);
+  for (const conn of renders) {
+    assert.equal(conn.principal, memberConn.principal);
+    assert.equal(conn.driver, memberConn.driver);
+    assert.notEqual(conn.senderId, memberSender);
+  }
+  // A member socket asking for a render connection's id gets a fresh one and
+  // closes nothing. (Each is closed after, within the four sockets one
+  // account may hold.)
+  for (const held of renders.map((conn) => conn.senderId)) {
+    const asking = await opened(await viewerUpgrade(h, "member", held));
+    assert.equal(viaGateway.socket.closed, null);
+    assert.equal(direct.socket.closed, null);
+    const ids = openConnections(h).map((conn) => conn.senderId);
+    assert.equal(ids.length, 4);
+    assert.equal(ids.filter((id) => id === held).length, 1, "the id stays the render socket's");
+    asking.socket.close();
+    await settle();
+  }
+  assert.equal(member.socket.closed, null);
 });
 
 test("the render socket refuses another origin, no cookie, the wrong capability and a Page in Trash", async (t) => {

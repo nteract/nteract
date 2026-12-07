@@ -10596,7 +10596,13 @@ export class Page {
     // stale socket's slot is free for this one — up to the per-sender
     // replacement budget, so two processes sharing a sender ID can't thrash.
     const plainHost = loadedPageValue(this.plain, "sync host");
-    const sender = plainHost.sender(identity, new URL(request.url).searchParams.get("sender"));
+    // A socket outside presence never takes a requested id: it gets a fresh
+    // one and replaces nothing, so it cannot displace a member's tab that
+    // shares its principal and driver.
+    const sender =
+      terms.ephemeral === false
+        ? plainHost.sender(identity, null)
+        : plainHost.sender(identity, new URL(request.url).searchParams.get("sender"));
     if (sender.replaces && !plainHost.canReplace(identity, sender.senderId)) {
       return refuseSocket(
         withAdmissionReason(

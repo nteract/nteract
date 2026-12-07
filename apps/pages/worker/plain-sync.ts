@@ -189,7 +189,9 @@ const SENDER_ID = /^b-[0-9a-f-]{36}$/;
  * usually after its old socket died without the close reaching the host: the
  * new socket takes the id and the old one is replaced. A missing, malformed or foreign-held id is
  * replaced by a fresh one; ids are visible to every reader, so only the
- * holder's own principal and driver can claim one.
+ * holder's own principal and driver can claim one. A connection outside
+ * presence (`ephemeral: false`) is never replaced: a socket asking for its id
+ * gets a fresh one, so ids stay unique among open connections.
  */
 export function plainSender<
   TConn extends {
@@ -198,6 +200,7 @@ export function plainSender<
     senderId?: string;
     principal?: string;
     driver?: string;
+    ephemeral?: boolean;
   },
 >(
   connections: readonly TConn[],
@@ -211,7 +214,11 @@ export function plainSender<
     (conn) => !conn.trusted && !conn.closed && conn.senderId === requested,
   );
   if (!holder) return { senderId: requested, replaces: null };
-  if (holder.principal === identity.principal && holder.driver === identity.driver)
+  if (
+    holder.ephemeral !== false &&
+    holder.principal === identity.principal &&
+    holder.driver === identity.driver
+  )
     return { senderId: requested, replaces: holder };
   return { senderId: mint(), replaces: null };
 }
