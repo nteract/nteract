@@ -257,8 +257,8 @@ try {
 /**
  * A Page with every kind of widget, made by the owner's agent: text, a
  * heading, a list, code, math, a Mermaid diagram and a footnote in Markdown,
- * then an image, a CSV table, a Vega-Lite chart with inline values and a
- * module view.
+ * then an image, a pinned CSV table, a Vega-Lite chart with inline values,
+ * a module view, and a chart and a table that read the CSV source `sales`.
  */
 async function widgetPage(owner) {
   const created = await tool(owner, "create_page", {
@@ -303,6 +303,7 @@ async function widgetPage(owner) {
   };
   const image = await upload(png, "image/png");
   const csv = await upload(Buffer.from("region,total\neast,3\nwest,5\nnorth,2\n"), "text/csv");
+  const sales = await upload(Buffer.from("region,total\neast,4\nwest,1\nnorth,6\n"), "text/csv");
   const edit = async (operations) => {
     const read = await tool(owner, "read_page", { page_id: pageId, comments: "none" });
     assert.equal(read.status, 200, JSON.stringify(read.body));
@@ -325,28 +326,41 @@ async function widgetPage(owner) {
     },
   ]);
   await edit([
-    {
-      op: "set_view",
-      view_id: "chart",
-      title: "Totals by region",
-      media_type: "application/vnd.vegalite.v6+json",
-      spec: {
-        data: {
-          values: [
-            { region: "east", total: 3 },
-            { region: "west", total: 5 },
-            { region: "north", total: 2 },
-          ],
-        },
-        mark: "bar",
-        encoding: {
-          x: { field: "region", type: "nominal" },
-          y: { field: "total", type: "quantitative" },
-        },
-      },
-      view_revision: null,
-    },
+    { op: "set_source", source_id: "sales", name: "Sales", asset_id: sales, source_revision: null },
   ]);
+  const bars = (data) => ({
+    data,
+    mark: "bar",
+    encoding: {
+      x: { field: "region", type: "nominal" },
+      y: { field: "total", type: "quantitative" },
+    },
+  });
+  for (const [view_id, title, spec, data] of [
+    [
+      "chart",
+      "Totals by region",
+      bars({
+        values: [
+          { region: "east", total: 3 },
+          { region: "west", total: 5 },
+          { region: "north", total: 2 },
+        ],
+      }),
+    ],
+    ["sales-chart", "Sales by region", bars({ name: "sales" }), { sales: { source_id: "sales" } }],
+  ])
+    await edit([
+      {
+        op: "set_view",
+        view_id,
+        title,
+        media_type: "application/vnd.vegalite.v6+json",
+        spec,
+        ...(data && { data }),
+        view_revision: null,
+      },
+    ]);
   await edit([
     {
       op: "set_view",
@@ -366,15 +380,29 @@ async function widgetPage(owner) {
       type: "dataframe",
       attrs: { asset_id: csv, media_type: "text/csv", title: "Totals" },
     },
+    { op: "insert_node", type: "view", attrs: { view_id: "sales-chart" } },
+    {
+      op: "insert_node",
+      type: "dataframe",
+      attrs: { binding: { source_id: "sales" }, title: "Sales" },
+    },
   ]);
-  return { pageId, image, csv };
+  return { pageId, image, csv, sales };
 }
 
-/** Every request `page` makes, as URLs. */
-function watchRequests(page) {
-  const seen = [];
-  page.on("request", (request) => seen.push(request.url()));
-  return seen;
+/** Every request and WebSocket in `context`, as URLs, from now on. */
+function watchContext(context) {
+  const requests = [];
+  const sockets = [];
+  context.on("request", (request) => requests.push(request.url()));
+  context.on("page", (page) =>
+    page.on("websocket", (socket) => {
+      const entry = { url: socket.url(), closed: false };
+      socket.on("close", () => (entry.closed = true));
+      sockets.push(entry);
+    }),
+  );
+  return { requests, sockets };
 }
 /** Wait for a final state, then check it is `state`, with the report as the
  * message when it isn't. */
@@ -394,24 +422,30 @@ function readReport(page) {
     JSON.parse(document.getElementById("pages-render-report").textContent),
   );
 }
-/** What each widget shows: the chart's frame and status, the module view's
- * frame and output state, the table's first data cell, the image's pixels. */
+function widgetKeys(report) {
+  return report.widgets.map(({ kind, id, state }) => `${kind}:${id}:${state}`).sort();
+}
+/** What each widget shows: each chart's frame and status, the module view's
+ * frame and output state, each table's first data cell, the image's pixels. */
 function shown(page) {
   return page.evaluate(() => {
     const embed = (id) => document.querySelector(`.wordgard-view-embed[data-view-id="${id}"]`);
-    const chart = embed("chart")?.querySelector(".pages-chart");
+    const chart = (id) => embed(id)?.querySelector(".pages-chart");
     const widget = embed("widget")?.querySelector("figure.pages-anywidget-view");
     const image = document.querySelector(".pages-image img");
+    const cell = (table) =>
+      table?.querySelector(
+        ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.sift-cell-skeleton)",
+      )?.textContent ?? null;
+    const tables = [...document.querySelectorAll(".wordgard-dataframe-table")];
     return {
-      chart: chart?.dataset.chartStatus ?? null,
-      chartFrame: !!chart?.querySelector("iframe"),
+      chart: chart("chart")?.dataset.chartStatus ?? null,
+      chartFrame: !!chart("chart")?.querySelector("iframe"),
+      salesChart: chart("sales-chart")?.dataset.chartStatus ?? null,
       widget: widget?.dataset.outputState ?? null,
       widgetFrame: !!widget?.querySelector("iframe"),
       widgetMessage: widget?.querySelector(":scope > p")?.textContent ?? "",
-      table:
-        document.querySelector(
-          ".wordgard-dataframe-table .sift-row:not(.sift-row-placeholder) .sift-cell:not(.sift-cell-skeleton)",
-        )?.textContent ?? null,
+      tables: tables.map(cell),
       image: !!image?.complete && image.naturalWidth > 0,
       diagram: !!document.querySelector(".wordgard-diagram-canvas > svg"),
     };
@@ -431,11 +465,59 @@ function chrome() {
     '[contenteditable="true"]',
   ].join(", ");
 }
+/**
+ * Screenshot `page` with the viewport at the report's document height, so
+ * every frame on the page paints, and save it as `name`. Returns the PNG.
+ */
+async function tallShot(page, name) {
+  const { document: size } = await readReport(page);
+  await page.setViewportSize({ width: 1200, height: Math.max(size.height, 200) });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const png = await page.screenshot({ path: path.join(output, name) });
+  await page.setViewportSize({ width: 1200, height: 900 });
+  return png;
+}
+/** How many distinct colours `png` holds inside `box` (CSS pixels at scale
+ * 1), decoded in a page of its own so the render page requests nothing. */
+async function colours(decoder, png, box) {
+  return decoder.evaluate(
+    async ({ base64, box }) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      const { data } = ctx.getImageData(
+        Math.round(box.x),
+        Math.round(box.y),
+        Math.max(1, Math.round(box.width)),
+        Math.max(1, Math.round(box.height)),
+      );
+      const seen = new Set();
+      for (let i = 0; i < data.length; i += 4)
+        seen.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+      return seen.size;
+    },
+    { base64: png.toString("base64"), box },
+  );
+}
+/** The module view's frame, in document coordinates. */
+function widgetBox(page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector(
+      '.wordgard-view-embed[data-view-id="widget"] figure.pages-anywidget-view iframe',
+    );
+    const rect = frame.getBoundingClientRect();
+    return { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height };
+  });
+}
 
 async function renderPageSteps(owner) {
-  const { pageId, image, csv } = await widgetPage(owner);
+  const { pageId, image, csv, sales } = await widgetPage(owner);
   complete(
-    "The owner's agent wrote a Page with text, math, a diagram, a footnote and four widgets",
+    "The owner's agent wrote a Page with text, math, a diagram, a footnote and seven widgets, two of them reading a CSV source",
   );
   const mint = async () => {
     const minted = await callMcp("owner", "read_page", { page_id: pageId, render: "link" });
@@ -444,19 +526,63 @@ async function renderPageSteps(owner) {
   };
   const link = await mint();
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const watched = watchContext(context);
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(`render: ${error.stack}`));
-  const requests = watchRequests(page);
-  const sockets = [];
-  page.on("websocket", (socket) => {
-    const entry = { url: socket.url(), closed: false };
-    socket.on("close", () => (entry.closed = true));
-    sockets.push(entry);
-  });
+  const decoder = await browser.newPage();
+
+  // What the page may request: its render routes, the build's own files,
+  // the library catalog on its origin, and the output frame's host.
+  const BUILD_FILE =
+    /^\/(chunks\/[A-Z2-7]{8}\.(js|css)|(app|theme|mermaid)-[A-Z2-7]{8}\.(js|css)|(automerge|sift|sift-csv)-[A-Z2-7]{8}\.wasm)$/;
+  let frameOrigin = null;
+  let libraryOrigin = origin;
+  const allowed = (url) => {
+    const target = new URL(url);
+    if (target.protocol === "data:" || target.protocol === "blob:") return true;
+    if (frameOrigin && target.origin === frameOrigin) return true;
+    const { pathname } = target;
+    if (target.origin === libraryOrigin && pathname.startsWith("/catalog/")) return true;
+    if (target.origin !== origin) return false;
+    return (
+      pathname === `/render/${pageId}` ||
+      pathname.startsWith(`/render/${pageId}/`) ||
+      BUILD_FILE.test(pathname)
+    );
+  };
+  const checkRequests = ({ requests, sockets }, label) => {
+    assert.deepEqual(
+      requests.filter((url) => !allowed(url)),
+      [],
+      `${label}: outside the set`,
+    );
+    assert.ok(
+      !requests.some((url) => /^\/(api|p|mcp|health)(\/|$)/.test(new URL(url).pathname)),
+      `${label}: nothing under /api/, /p/, /mcp or /health`,
+    );
+    for (const { url } of sockets)
+      assert.equal(new URL(url).pathname, `/render/${pageId}/sync`, `${label}: socket ${url}`);
+  };
+  const noStorage = async (target) =>
+    assert.deepEqual(
+      await target.evaluate(async () => ({
+        local: localStorage.length,
+        session: sessionStorage.length,
+        databases: (await indexedDB.databases()).map((database) => database.name),
+      })),
+      { local: 0, session: 0, databases: [] },
+    );
+
   await page.goto(link);
   await settled(page);
-  assert.equal(new URL(page.url()).hash, "", "the token left the address");
-  assert.equal(page.url(), `${origin}/render/${pageId}`);
+  ({ frameOrigin, libraryOrigin } = await page.evaluate(() => {
+    const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content ?? null;
+    return {
+      frameOrigin: new URL(meta("pages-output-frame-url"), location.href).origin,
+      libraryOrigin: meta("pages-library-origin") ?? location.origin,
+    };
+  }));
+  assert.equal(page.url(), `${origin}/render/${pageId}`, "the token left the address");
   const rendered = await readReport(page);
   assert.equal(rendered.version, 1);
   assert.equal(rendered.state, "settled", JSON.stringify(rendered));
@@ -464,20 +590,25 @@ async function renderPageSteps(owner) {
   assert.equal(rendered.view_id, null);
   assert.equal(rendered.theme, "light");
   assert.equal(rendered.error, null);
-  const widgets = rendered.widgets.map(({ kind, id, state }) => `${kind}:${id}:${state}`).sort();
   assert.deepEqual(
-    widgets,
+    widgetKeys(rendered),
     [
-      `dataframe:0:drawn`,
-      `diagram:0:drawn`,
+      `dataframe:${csv}:drawn`,
+      "dataframe:sales:drawn",
+      "diagram:0:drawn",
       `image:${image}:drawn`,
       "view:chart:drawn",
+      "view:sales-chart:drawn",
       "view:widget:drawn",
     ].sort(),
     JSON.stringify(rendered.widgets),
   );
   for (const widget of rendered.widgets) assert.ok(widget.height > 0, JSON.stringify(widget));
-  assert.ok(csv);
+  assert.ok(
+    rendered.document.width > 1000 && rendered.document.width <= 1200,
+    JSON.stringify(rendered.document),
+  );
+  assert.ok(rendered.document.height > 900, JSON.stringify(rendered.document));
   await expect(page.locator("h1.document-title")).toHaveText("A rendered Page");
   assert.equal(await page.title(), "A rendered Page");
   await expect(page.getByText("a render link draws, with a note.")).toBeVisible();
@@ -488,61 +619,40 @@ async function renderPageSteps(owner) {
   await expect(page.locator(".katex").first()).toBeVisible();
   assert.equal(await page.locator(chrome()).count(), 0, "no editor or app chrome");
   assert.equal(await page.locator("a[href]").count(), 0, "links draw as text");
+  assert.equal(
+    await page.locator(".wordgard-diagram-actions:visible").count(),
+    0,
+    "no Maximize or Copy on any widget",
+  );
   complete("The render link settled with every widget drawn, its title, text and footnote");
 
-  // What the page requested: its render routes, the build's own files, the
-  // library catalog and the output frame's host. Nothing else.
-  const frameOrigin = new URL(
-    await page.evaluate(
-      () => document.querySelector('meta[name="pages-output-frame-url"]')?.content ?? "",
-    ),
-  ).origin;
-  const BUILD_FILE =
-    /^\/(chunks\/[A-Z2-7]{8}\.(js|css)|(app|theme|mermaid)-[A-Z2-7]{8}\.(js|css)|(automerge|sift|sift-csv)-[A-Z2-7]{8}\.wasm)$/;
-  const allowed = (url) => {
-    const target = new URL(url);
-    if (target.protocol === "data:" || target.protocol === "blob:") return true;
-    if (target.origin === frameOrigin && frameOrigin !== origin) return true;
-    if (target.origin !== origin) return false;
-    const { pathname } = target;
-    return (
-      pathname === `/render/${pageId}` ||
-      pathname.startsWith(`/render/${pageId}/`) ||
-      pathname.startsWith("/catalog/") ||
-      BUILD_FILE.test(pathname)
+  checkRequests(watched, "first open");
+  for (const asset of [image, csv, sales])
+    assert.ok(
+      watched.requests.some((url) => url === `${origin}/render/${pageId}/assets/${asset}`),
+      `${asset} came from the render route`,
     );
-  };
-  const outside = requests.filter((url) => !allowed(url));
-  assert.deepEqual(outside, [], "every request is in the allowed set");
-  assert.ok(
-    !requests.some((url) => /^\/(api|p|mcp)(\/|$)/.test(new URL(url).pathname)),
-    "nothing under /api/, /p/ or /mcp",
-  );
-  assert.ok(requests.some((url) => url.startsWith(`${origin}/render/${pageId}/assets/`)));
-  const storage = await page.evaluate(async () => ({
-    local: localStorage.length,
-    session: sessionStorage.length,
-    databases: (await indexedDB.databases()).map((database) => database.name),
-  }));
-  assert.deepEqual(storage, { local: 0, session: 0, databases: [] });
-  report.renderRequests = [...new Set(requests.map((url) => new URL(url).pathname))].sort();
+  await noStorage(page);
+  report.renderRequests = [
+    ...new Set(watched.requests.map((url) => `${new URL(url).origin}${new URL(url).pathname}`)),
+  ].sort();
   complete(
-    `The render page made ${requests.length} requests, all in the allowed set, and wrote no storage`,
+    `The render page made ${watched.requests.length} requests, all in the allowed set, the sources' bytes through its asset route, and wrote no storage`,
   );
 
   // A second after settling, the socket is closed and every widget still
   // shows what it drew.
   await page.waitForTimeout(1_000);
-  const socket = sockets.find((entry) => entry.url.includes(`/render/${pageId}/sync`));
-  assert.ok(socket, JSON.stringify(sockets));
-  assert.equal(socket.closed, true, "the reader closed its sync socket");
+  assert.equal(watched.sockets.length, 1, JSON.stringify(watched.sockets));
+  assert.equal(watched.sockets[0].closed, true, "the reader closed its sync socket");
   assert.deepEqual(await shown(page), {
     chart: "rendered",
     chartFrame: true,
+    salesChart: "rendered",
     widget: "ready",
     widgetFrame: true,
     widgetMessage: "",
-    table: "east",
+    tables: ["east", "east"],
     image: true,
     diagram: true,
   });
@@ -551,16 +661,63 @@ async function renderPageSteps(owner) {
       .frameLocator('.wordgard-view-embed[data-view-id="widget"] iframe')
       .getByText("A module view drew this."),
   ).toBeVisible();
-  await page.screenshot({ path: path.join(output, "render-light.png"), fullPage: true });
+  complete("After the socket closed, every chart, view, table, image and diagram stayed drawn");
+
+  // A frame below the viewport may not paint: a full-page capture against a
+  // viewport-high window, then one with the viewport at the document's
+  // height.
+  const box = await widgetBox(page);
+  const fullPage = await page.screenshot({ fullPage: true });
+  const tall = await tallShot(page, "render-light.png");
+  report.moduleViewColours = {
+    box,
+    fullPage: await colours(decoder, fullPage, box),
+    tallViewport: await colours(decoder, tall, box),
+  };
+  assert.ok(
+    report.moduleViewColours.tallViewport > 1,
+    `the module view painted in the tall screenshot: ${JSON.stringify(report.moduleViewColours)}`,
+  );
   complete(
-    "After the socket closed, the chart, module view, table, image and diagram stayed drawn",
+    `The module view painted at the report's document height (${report.moduleViewColours.tallViewport} colours; a full-page capture had ${report.moduleViewColours.fullPage})`,
+  );
+
+  // The same Page open in the owner's app, at the same width: the text
+  // column and each block that isn't a widget.
+  await owner.setViewportSize({ width: 1200, height: 900 });
+  await owner.goto(`${origin}/p/${pageId}`);
+  await owner.waitForSelector("section.page-block .katex", { timeout: 60_000 });
+  const measure = (target) =>
+    target.evaluate(() => {
+      const WIDGET =
+        ".wordgard-view-embed, .wordgard-dataframe-table, .pages-image, .wordgard-diagram";
+      const contents = [
+        ...document.querySelectorAll(
+          "main.workspace.document > article section.page-block wg-content",
+        ),
+      ];
+      return {
+        column: Math.round(contents[0]?.getBoundingClientRect().width ?? 0),
+        blocks: contents
+          .flatMap((content) => [...content.children])
+          .filter((child) => !child.matches(".wg-blockBuffer") && !child.querySelector(WIDGET))
+          .filter((child) => !child.matches(WIDGET))
+          .map((child) => [
+            `${child.tagName.toLowerCase()}${child.className ? `.${String(child.className).split(" ")[0]}` : ""}`,
+            Math.round(child.getBoundingClientRect().height),
+          ]),
+      };
+    });
+  report.layout = { render: await measure(page), open: await measure(owner) };
+  assert.deepEqual(report.layout.render, report.layout.open, JSON.stringify(report.layout));
+  complete(
+    `The text column (${report.layout.render.column}px) and each block that isn't a widget match the open Page`,
   );
 
   // A reload carries no token: the page reads with the session it holds.
   await page.goto(`${origin}/render/${pageId}?theme=dark`);
   await settled(page);
   const dark = await readReport(page);
-  assert.equal(dark.state, "settled", JSON.stringify(dark));
   assert.equal(dark.theme, "dark");
   assert.ok(
     dark.widgets.every((widget) => widget.state === "drawn"),
@@ -574,22 +731,28 @@ async function renderPageSteps(owner) {
     })),
     { dark: true, theme: "dark", scheme: "dark" },
   );
-  await page.screenshot({ path: path.join(output, "render-dark.png"), fullPage: true });
-  await page.goto(`${origin}/render/${pageId}?view=chart`);
-  await settled(page);
-  const single = await readReport(page);
-  assert.equal(single.view_id, "chart");
-  assert.deepEqual(
-    single.widgets.map(({ kind, id, state }) => `${kind}:${id}:${state}`),
-    ["view:chart:drawn"],
+  await tallShot(page, "render-dark.png");
+  checkRequests(watched, "dark reload");
+  await noStorage(page);
+  for (const viewId of ["chart", "widget", "sales-chart"]) {
+    await page.goto(`${origin}/render/${pageId}?view=${viewId}`);
+    await settled(page);
+    const single = await readReport(page);
+    assert.equal(single.view_id, viewId);
+    assert.deepEqual(widgetKeys(single), [`view:${viewId}:drawn`], JSON.stringify(single));
+    assert.equal(await page.locator("h1.document-title").count(), 0);
+    assert.equal(await page.locator("section.page-block").count(), 1);
+    if (viewId === "chart") await tallShot(page, "render-view.png");
+    checkRequests(watched, `?view=${viewId}`);
+  }
+  await noStorage(page);
+  complete(
+    "Reloads from the held session drew the Page dark, and the chart, the module view and the source-backed chart each alone",
   );
-  assert.equal(await page.locator("h1.document-title").count(), 0);
-  assert.equal(await page.locator("section.page-block").count(), 1);
-  await page.screenshot({ path: path.join(output, "render-view.png"), fullPage: true });
-  complete("Reloads from the held session drew the Page dark and the chart alone");
 
   // The same link, fragment and all, in a second fresh browser: spent.
   const second = await browser.newContext();
+  const lateWatch = watchContext(second);
   const late = await second.newPage();
   late.on("pageerror", (error) => report.errors.push(`late render: ${error.stack}`));
   await late.goto(link);
@@ -598,7 +761,10 @@ async function renderPageSteps(owner) {
   assert.equal(refused.state, "failed");
   assert.equal(refused.error.code, "render_session_invalid", JSON.stringify(refused));
   await expect(late.locator(".render-failure")).toContainText("Ask the agent for a new link");
+  checkRequests(lateWatch, "spent link");
+  await noStorage(late);
   await second.close();
+  await decoder.close();
   await context.close();
   complete("A second browser opening the spent link failed and said to ask for a new link");
 }
