@@ -588,7 +588,7 @@ export function toMarks(marks: Mark.Set) {
   const readable = new Set<string | undefined>(
     [...marks]
       .filter((mark) => mark.type !== PagesForeignMarks)
-      .map((mark) => markTypeName(mark))
+      .map((mark) => markTypeName(mark.type))
       .filter(Boolean),
   );
   for (const mark of [...marks].sort((a, b) => encodedRank(a) - encodedRank(b))) {
@@ -597,11 +597,7 @@ export function toMarks(marks: Mark.Set) {
         if (!readable.has(name)) result[name] = value;
       continue;
     }
-    const name = Object.keys(markTypes).find(
-      (key) =>
-        markTypes[key].type === mark.type ||
-        ("type" in markTypes[key].type && markTypes[key].type.type === mark.type),
-    );
+    const name = markTypeName(mark.type);
     if (!name) throw Error(`Unsupported Wordgard inline mark: ${mark.name}`);
     try {
       result[name] = markTypes[name].value(mark);
@@ -612,11 +608,11 @@ export function toMarks(marks: Mark.Set) {
   return result;
 }
 export const markNames = (mark: Mark) => Object.keys(toMarks([mark]));
-function markTypeName(mark: Mark) {
+export function markTypeName(type: Mark.Type): string | undefined {
   return Object.keys(markTypes).find(
     (key) =>
-      markTypes[key].type === mark.type ||
-      ("type" in markTypes[key].type && markTypes[key].type.type === mark.type),
+      markTypes[key].type === type ||
+      ("type" in markTypes[key].type && markTypes[key].type.type === type),
   );
 }
 const strings = (attrs: unknown = {}): Attributes =>

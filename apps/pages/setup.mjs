@@ -32,11 +32,15 @@ export function setup(
   // Materialize a local writable copy of wordgard before patching so pnpm's
   // hardlinked content-addressed store is never mutated, and link its .pnpm
   // sibling node_modules so wordgard's own transitive dependencies resolve.
+  // For a scoped package (…/node_modules/@scope/pkg), the parent directory is
+  // the scope directory and dependencies sit one level higher.
   if (lstatSync(installedWordgard).isSymbolicLink()) {
     const resolvedWordgard = realpathSync(installedWordgard);
+    const parentDir = path.dirname(resolvedWordgard);
+    const depsDir = path.basename(parentDir).startsWith("@") ? path.dirname(parentDir) : parentDir;
     rmSync(stagingWordgard, { recursive: true, force: true });
     cpSync(resolvedWordgard, stagingWordgard, { recursive: true });
-    symlinkSync(path.dirname(resolvedWordgard), path.join(stagingWordgard, "node_modules"), "dir");
+    symlinkSync(depsDir, path.join(stagingWordgard, "node_modules"), "dir");
     patchEditor(stagingWordgard);
     rmSync(installedWordgard, { recursive: true, force: true });
     renameSync(stagingWordgard, installedWordgard);

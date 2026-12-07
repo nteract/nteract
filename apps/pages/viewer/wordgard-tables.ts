@@ -56,7 +56,7 @@ export function insertTable(editor: Wordgard, columns: number = 3, rows: number 
       TableRow.create(Array.from({ length: columns }, () => (r ? Cell : HeaderCell).create([]))),
     ),
   );
-  const { from, to } = editor.state.selection.replacementRange;
+  const { from, to } = editor.state.selection;
   const changes = ChangeSet.create(editor.state.doc, { from, to, insert: [table], fit: true });
   const position = changes.findInserted((tag) => tag.type === Table.type);
   editor.dispatch({
