@@ -2,7 +2,7 @@ import * as A from "@automerge/automerge";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { NONCE_ERROR_MESSAGE } from "../model/nonce.ts";
-import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.ts";
+import { guardPassageEdits, PASSAGE_OPS, rebasePassageEdits } from "../model/passage-edits.ts";
 import { requireSupportedSchema } from "../model/schema-features.ts";
 import {
   INTERNAL_PREFIX,
@@ -24,6 +24,8 @@ export type PagesCompactIdentity = import("../types/pages.d.ts").PagesCompactIde
 export type PagesAgentAssertion = import("../types/pages.d.ts").PagesAgentAssertion;
 export type OperationEntry = import("./operation-journal.ts").OperationEntry;
 export type RevisionPlan = import("./revisions.ts").RevisionPlan;
+type PageDoc = import("../types/pages.d.ts").PageDoc;
+type GuardedPassages = ReturnType<typeof guardPassageEdits>;
 export type DocumentHandle = {
   doc: () => A.Doc<Record<string, unknown>>;
   update: (
@@ -135,11 +137,12 @@ function editWarnings(result: unknown): Array<Record<string, unknown>> {
   });
 }
 /**
- * Refuse unless `heads` are exactly `doc`'s heads. The refusal carries the
- * live heads in `details.current_heads`; the host names them as a revision
- * handle before the caller sees them.
+ * The stale_revision refusal for `heads` that aren't exactly `doc`'s heads,
+ * or undefined when they are. It carries the live heads in
+ * `details.current_heads`; the host names them as a revision handle before
+ * the caller sees them. Throws invalid_revision for heads no read gave.
  */
-export function requireHeads(doc: A.Doc<unknown>, heads: unknown) {
+function staleRevision(doc: A.Doc<unknown>, heads: unknown): Error | undefined {
   if (
     !Array.isArray(heads) ||
     !heads.length ||
@@ -148,17 +151,66 @@ export function requireHeads(doc: A.Doc<unknown>, heads: unknown) {
     reject(400, "A revision from read_page is required", "invalid_revision");
   const current = A.getHeads(doc).sort();
   if (
-    heads.length !== current.length ||
-    [...heads].sort().some((head, index) => head !== current[index])
+    heads.length === current.length &&
+    [...heads].sort().every((head, index) => head === current[index])
   )
-    reject(
-      409,
+    return undefined;
+  return Object.assign(
+    new Error(
       "Page changed since this revision, so the edit was not applied. The refusal carries current_revision: resend at it with a new nonce only if the edit doesn't depend on content that may have changed; otherwise read what you're replacing first",
-      "stale_revision",
-      {
-        current_heads: current,
-      },
-    );
+    ),
+    { status: 409, code: "stale_revision", details: { current_heads: current } },
+  );
+}
+/**
+ * Refuse unless `heads` are exactly `doc`'s heads (stale_revision).
+ */
+export function requireHeads(doc: A.Doc<unknown>, heads: unknown) {
+  const stale = staleRevision(doc, heads);
+  if (stale) throw stale;
+}
+/**
+ * conflict_scope as a new edit names it, or undefined for one that names
+ * none.
+ */
+function conflictScope(args: MutationArgs): "page" | "target" | undefined {
+  const scope = args.conflict_scope;
+  if (scope === undefined || scope === "page" || scope === "target") return scope;
+  throw Object.assign(Error("conflict_scope must be page or target"), {
+    status: 400,
+    code: "invalid_edit_selector",
+    editReason: "field_invalid",
+  });
+}
+/**
+ * Check a new Page edit, which read `baseHeads`, against `doc`, the Page as
+ * it is now. Returns the guarded batch for an edit that applies by its
+ * passages, and null for one that applies because it read `doc`'s own
+ * revision.
+ *
+ * - "target" proves each passage unchanged since the base revision
+ *   (guardPassageEdits), whether or not the Page moved.
+ * - "page" refuses every other revision (stale_revision).
+ * - With no scope, the current revision is admitted as "page" admits it, so
+ *   a batch whose later operation matches text an earlier one wrote applies.
+ *   A revision the Page has moved past is admitted when every operation is a
+ *   passage operation whose passage is unchanged (rebasePassageEdits). A
+ *   changed passage refuses edit_conflict, and any other batch
+ *   stale_revision.
+ */
+function admitPageEdit(
+  doc: A.Doc<unknown>,
+  baseHeads: unknown,
+  scope: "page" | "target" | undefined,
+  operations: unknown,
+): GuardedPassages | null {
+  const page = doc as A.Doc<PageDoc>;
+  if (scope === "target") return guardPassageEdits(page, baseHeads, operations);
+  const stale = staleRevision(doc, baseHeads);
+  if (!stale) return null;
+  const rebased = scope === undefined ? rebasePassageEdits(page, baseHeads, operations) : null;
+  if (!rebased) throw stale;
+  return rebased;
 }
 /**
  * edit_page's base revision: always required.
@@ -186,7 +238,8 @@ const requiredRevision = (args: MutationArgs): unknown => {
  * `doc`). `baseRevision(args)` returns the Page revision handle the intent
  * depends on, or undefined for one that depends on none; edit_page requires
  * one. A named revision is fenced by the journal's horizon (fencedHeads),
- * then checked: `guard(args, baseHeads)` replaces the exact-heads check for
+ * then checked by `args.conflict_scope` (admitPageEdit): `guard(args,
+ * baseHeads)` replaces that check for
  * a guarded intent (comments use model/comment-guard.ts). `receiptFields
  * (plan)` adds fields to a new intent's receipt, computed after the guard
  * and minting through `plan`; they're journaled, so an exact retry returns
@@ -279,18 +332,9 @@ export async function documentMutation({
         : undefined;
     // Check external prerequisites only for new intents. A retry must replay
     // its original bytes/receipt even if an external service is unavailable.
-    const targetScope = args.conflict_scope === "target";
+    const scope = conflictScope(args);
     if (
-      args.conflict_scope !== undefined &&
-      (typeof args.conflict_scope !== "string" || !["page", "target"].includes(args.conflict_scope))
-    )
-      throw Object.assign(Error("conflict_scope must be page or target"), {
-        status: 400,
-        code: "invalid_edit_selector",
-        editReason: "field_invalid",
-      });
-    if (
-      targetScope &&
+      scope === "target" &&
       (!Array.isArray(args.operations) ||
         !args.operations.length ||
         !args.operations.every(
@@ -328,25 +372,20 @@ export async function documentMutation({
               throw error;
             },
           );
+    // A guarded intent (a comment, a source or view write) checks its own
+    // preconditions in place of the Page revision: only a passage comment
+    // depends on text the caller read.
+    const ownGuard = scope === "target" ? undefined : guard;
     if (prepare) {
-      if (targetScope) {
-        const currentDoc = handle.doc() as unknown as A.Doc<import("../types/pages.d.ts").PageDoc>;
-        guardPassageEdits(currentDoc, baseHeads, args.operations);
-      } else if (guard) guard(args, baseHeads);
-      else requireHeads(handle.doc(), baseHeads);
+      if (ownGuard) ownGuard(args, baseHeads);
+      else admitPageEdit(handle.doc(), baseHeads, scope, args.operations);
       await prepare();
     }
     const before = handle.doc();
-    // Browser edits can land while prepare awaits; check the exact base again.
+    // Browser edits can land while prepare awaits; check the base again.
     requireSupportedSchema(before);
-    const beforePageDoc = before as unknown as A.Doc<import("../types/pages.d.ts").PageDoc>;
-    const guarded = targetScope
-      ? guardPassageEdits(beforePageDoc, baseHeads, args.operations)
-      : null;
-    // A guarded intent (a comment) checks its own preconditions: only a
-    // passage comment depends on text the caller read.
-    const guardedArgs = !targetScope && guard ? guard(args, baseHeads) : null;
-    if (!targetScope && !guard) requireHeads(before, baseHeads);
+    const guarded = ownGuard ? null : admitPageEdit(before, baseHeads, scope, args.operations);
+    const guardedArgs = ownGuard ? ownGuard(args, baseHeads) : null;
     const effectiveArgs = guarded
       ? { ...args, operations: guarded.operations }
       : (guardedArgs ?? args);

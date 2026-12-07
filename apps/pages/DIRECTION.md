@@ -59,9 +59,10 @@ Merge invariants every reader follows:
 ## Open work
 
 1. **Agent writes merge at older heads.** Today the host applies every edit at
-   current heads; `conflict_scope: "target"` only proves a passage unchanged
-   since the heads the agent read, and only for `replace_match`, `format_match`
-   and `set_node`. Needs its own design so moves, inserts, deletes,
+   current heads. A batch of only `replace_match`, `format_match` and
+   `set_node` applies past a changed revision by proving each passage unchanged
+   since the heads the agent read; every other batch needs the current
+   revision. Needs its own design so moves, inserts, deletes,
    `replace_nodes` and image changes apply at the heads the agent read, merge
    with newer work, and report the merged result for touched nodes. Because
    requests already name the revision handle, this changes no request shape.

@@ -502,7 +502,8 @@ export const tools: McpToolDescriptor[] = [
       ...guard,
       conflict_scope: {
         ...choice("page", "target"),
-        description: "target: older revision for replace/format_match, set_node.",
+        description:
+          "Omit: replace/format_match, set_node apply past unrelated changes. page: exact revision.",
       },
       operations: { type: "array", items: editOperation },
     },

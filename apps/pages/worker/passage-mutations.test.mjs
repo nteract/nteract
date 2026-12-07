@@ -197,14 +197,151 @@ for (const conflict of [
   });
 }
 
-test("legacy exact-head mode still rejects an unrelated stale revision", async (t) => {
+test("page scope rejects an unrelated stale revision", async (t) => {
   const f = fixture(t);
-  const args = await f.args();
-  delete args.conflict_scope;
+  const args = await f.args({ conflict_scope: "page" });
   f.replace("Alpha", "Human");
-  await assert.rejects(documentMutation(f.context(args)), (error) => error.status === 409);
+  await assert.rejects(
+    documentMutation(f.context(args)),
+    (error) => error.status === 409 && error.code === "stale_revision",
+  );
   assert.equal(f.applications(), 0);
   assert.equal(operationEntries(f).length, 0);
+});
+
+test("a batch with no scope applies past an unrelated native edit", async (t) => {
+  const f = fixture(t);
+  const args = await f.args({ conflict_scope: undefined });
+  f.replace("Alpha", "Human");
+  const observed = A.getHeads(f.handle.doc());
+  const receipt = await documentMutation(f.context(args));
+  assert.equal(f.markdown(), "Human first.\n\nAgent second.\n\nKeep the tail.");
+  assert.equal(receipt.concurrency.rebased, true);
+  assert.equal(receipt.concurrency.base_revision, args.revision);
+  assert.deepEqual(await f.heads(receipt.concurrency.observed_revision), observed);
+  // An exact retry returns the receipt it journaled, after later edits too.
+  f.replace("Human", "Later");
+  assert.deepEqual(await documentMutation(f.context(args)), receipt);
+  assert.equal(f.applications(), 1);
+});
+
+test("a batch with no scope at the current revision applies as page scope does", async (t) => {
+  const f = fixture(t);
+  // The second operation matches text the first one writes, which no
+  // target-scoped batch can do: its targets are found at the revision read.
+  const operations = [
+    { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
+    { op: "format_match", node_id: f.block, match_text: "Agent", add: { strong: true } },
+  ];
+  await assert.rejects(
+    documentMutation(f.context(await f.args({ operations }))),
+    (error) => error.status === 400 && error.code === "invalid_edit_selector",
+  );
+  const args = await f.args({ conflict_scope: undefined, operations });
+  const receipt = await documentMutation(f.context(args));
+  assert.equal(f.markdown(), "Alpha first.\n\n**Agent** second.\n\nKeep the tail.");
+  assert.equal(Object.hasOwn(receipt, "concurrency"), false);
+  assert.equal(f.applications(), 1);
+});
+
+test("a changed passage refuses a batch with no scope as edit_conflict", async (t) => {
+  const f = fixture(t);
+  const args = await f.args({ conflict_scope: undefined });
+  f.replace("Beta", "Human");
+  const before = A.save(f.handle.doc());
+  await assert.rejects(documentMutation(f.context(args)), (error) => {
+    assert.equal(error.status, 409);
+    assert.equal(error.code, "edit_conflict");
+    assert.deepEqual(error.details.conflicts, [
+      { node_id: f.block, reason: "target_text_changed" },
+    ]);
+    return true;
+  });
+  assert.deepEqual(A.save(f.handle.doc()), before);
+  assert.equal(f.applications(), 0);
+  assert.equal(operationEntries(f).length, 0);
+});
+
+// Each batch applies at the revision it read. Past it, the guard can't tell
+// whether its passages are the ones the caller meant, so the refusal is the
+// one page scope gives: the caller resends at the current revision.
+for (const [name, operations] of [
+  ["a title", () => [{ op: "set_title", title: "Agent title" }]],
+  ["an insert", () => [{ op: "insert_markdown", markdown: "Agent paragraph." }]],
+  [
+    "a passage operation beside an insert",
+    (f) => [
+      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
+      { op: "insert_markdown", markdown: "Agent paragraph." },
+    ],
+  ],
+  [
+    "format_match with all",
+    (f) => [
+      { op: "format_match", node_id: f.block, match_text: "second", all: true, add: { em: true } },
+    ],
+  ],
+  [
+    "an operation that depends on an earlier one",
+    (f) => [
+      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
+      { op: "format_match", node_id: f.block, match_text: "Agent", add: { strong: true } },
+    ],
+  ],
+  [
+    "overlapping targets",
+    (f) => [
+      {
+        op: "replace_match",
+        node_id: f.block,
+        match_text: "Beta second",
+        replacement: "Beta third",
+      },
+      { op: "format_match", node_id: f.block, match_text: "Beta", add: { strong: true } },
+    ],
+  ],
+]) {
+  test(`a batch with no scope holding ${name} keeps the exact-revision guard`, async (t) => {
+    const f = fixture(t);
+    const args = await f.args({ conflict_scope: undefined, operations: operations(f) });
+    f.replace("Alpha", "Human");
+    const before = A.save(f.handle.doc());
+    await assert.rejects(documentMutation(f.context(args)), (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, "stale_revision");
+      assert.deepEqual(error.details, { current_heads: A.getHeads(f.handle.doc()).sort() });
+      return true;
+    });
+    assert.deepEqual(A.save(f.handle.doc()), before);
+    assert.equal(f.applications(), 0);
+    assert.equal(operationEntries(f).length, 0);
+    // The same batch applies at the revision the refusal named.
+    await documentMutation(
+      f.context({ ...args, nonce: `resent-${crypto.randomUUID()}`, revision: await f.revision() }),
+    );
+    assert.equal(f.applications(), 1);
+  });
+}
+
+test("a batch with no scope is checked again after external preparation", async (t) => {
+  const f = fixture(t);
+  // An unrelated edit lands while the batch prepares: it applies past it.
+  const unrelated = await f.args({ conflict_scope: undefined });
+  const receipt = await documentMutation(
+    f.context(unrelated, { prepare: async () => f.replace("Alpha", "Human") }),
+  );
+  assert.equal(receipt.concurrency.rebased, true);
+  assert.equal(f.markdown(), "Human first.\n\nAgent second.\n\nKeep the tail.");
+  // An edit to the passage itself lands while the batch prepares.
+  const changed = await f.args({
+    conflict_scope: undefined,
+    operations: [{ op: "replace_match", node_id: f.block, match_text: "tail", replacement: "end" }],
+  });
+  await assert.rejects(
+    documentMutation(f.context(changed, { prepare: async () => f.replace("tail", "story") })),
+    (error) => error.status === 409 && error.code === "edit_conflict",
+  );
+  assert.equal(f.applications(), 1);
 });
 
 test("one changed passage rejects the complete target-scoped batch before either edit", async (t) => {

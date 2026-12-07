@@ -71,7 +71,7 @@ const stampable = (doc: A.Doc<PageDoc>) =>
 /** The longest match_text, context or replacement, in UTF-16 units. */
 const MAX_TEXT_LENGTH = 262144;
 /** The longest block a passage operation searches, in UTF-16 units. The
- * slower path is conflict_scope target: its guard reads the block at the
+ * slower path is the passage guard: it reads the block at the
  * base revision, the current one and a dry run (model/passage-edits.ts),
  * and views and clones the whole document. 20 target-scoped replace_match on
  * a block this long take about 2.5 s on a laptop, and 12.6 s at four times

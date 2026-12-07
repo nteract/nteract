@@ -11,7 +11,7 @@ import {
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { textPath, richDoc } from "./richtext.ts";
-import { guardPassageEdits } from "./passage-edits.ts";
+import { guardPassageEdits, rebasePassageEdits } from "./passage-edits.ts";
 import { blockAddress, nodeAddresses } from "./addresses.ts";
 import { projectReadContent } from "./read-content.ts";
 import { SHAPES, pageWithSpans } from "../test/address-inputs.mjs";
@@ -366,4 +366,67 @@ test("a node before unmarked text takes a target-scoped edit at the revision rea
   assert.match(projectReadContent(after, { node_ids: [code.node_id] }).nodes[0].markdown, /\nz\n/);
   // The live document changed only through the real change.
   assert.deepEqual(A.getHeads(doc), heads);
+});
+
+test("a batch with no scope rebases past a stale revision only on unchanged passages", () => {
+  const { doc, id, block, nodes, heads } = fixture();
+  // A peer edits another paragraph: the passage is the one the caller read.
+  const elsewhere = A.change(A.clone(doc), (draft) =>
+    A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("First"), 5, "Opening"),
+  );
+  const plan = rebasePassageEdits(elsewhere, heads, [op(nodes[1])]);
+  assert.equal(plan.rebased, true);
+  assert.deepEqual(plan.operations, [op(nodes[1])]);
+  // A peer edits the passage: the caller hears which node to read again.
+  const changed = A.change(A.clone(doc), (draft) =>
+    A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("target"), 6, "goal"),
+  );
+  assert.throws(
+    () => rebasePassageEdits(changed, heads, [op(nodes[1])]),
+    (error) =>
+      error.status === 409 &&
+      error.code === "edit_conflict" &&
+      error.details.conflicts[0].reason === "target_text_changed",
+  );
+  // A dataframe is set by its node id alone, which names no passage.
+  const framed = A.change(
+    A.from(createPageData({ pageId: "33333333-3333-4333-8333-333333333333" })),
+    (draft) => {
+      initializePage(draft, "Intro");
+      applyPageOperation(draft, {
+        operation: "edit_page",
+        arguments: {
+          operations: [
+            { op: "insert_node", type: "dataframe", attrs: { asset_id: "b".repeat(64) } },
+          ],
+        },
+      });
+    },
+  );
+  const dataframe = projectReadContent(framed, { include_content: false }).outline.find(
+    (node) => node.type === "dataframe",
+  );
+  assert.ok(dataframe);
+  const set = { op: "set_node", node_id: dataframe.node_id, attrs: { title: "Renamed" } };
+  const reframed = A.change(A.clone(framed), (draft) => {
+    draft.title = "Peer title";
+  });
+  // Page scope takes it at the revision read.
+  A.change(A.clone(reframed), (draft) =>
+    applyPageOperation(draft, { operation: "edit_page", arguments: { operations: [set] } }),
+  );
+  // Nothing the guard can't decide becomes a refusal of its own: null leaves
+  // the caller its exact-revision answer.
+  for (const [current, base, operations] of [
+    [elsewhere, heads, [{ op: "set_title", title: "No" }]],
+    [elsewhere, heads, [op(nodes[1]), { op: "insert_markdown", markdown: "More." }]],
+    [elsewhere, heads, [fmt(block, { all: true })]],
+    [elsewhere, heads, [op(nodes[1], { match_text: "absent" })]],
+    [elsewhere, heads, [op(nodes[1]), fmt(nodes[1], { match_text: "result" })]],
+    [elsewhere, heads, [op(nodes[1]), fmt(nodes[1])]],
+    [elsewhere, ["0".repeat(64)], [op(nodes[1])]],
+    [elsewhere, ["bad"], [op(nodes[1])]],
+    [reframed, A.getHeads(framed), [set]],
+  ])
+    assert.equal(rebasePassageEdits(current, base, operations), null, JSON.stringify(operations));
 });

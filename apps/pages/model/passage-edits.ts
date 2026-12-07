@@ -271,7 +271,7 @@ function remapTarget(
 }
 
 /**
- * Prepare an explicitly target-scoped batch of replace_match, format_match and set_node
+ * Prepare a target-scoped batch of replace_match, format_match and set_node
  * operations against a
  * captured current snapshot. Text identity, current formatting and structure
  * must still match the historical target. Toggled-back identical formatting is
@@ -633,5 +633,50 @@ export function guardPassageEdits(
     };
   } finally {
     A.free(ownedBase);
+  }
+}
+
+// Conflicts that describe the batch or the guard's own limit, not a change
+// to a passage since the read. The same request can still apply as sent at
+// the current revision.
+const BATCH_CONFLICTS = new Set([
+  "change_set_too_large",
+  "overlapping_batch_targets",
+  "batch_changes_target_resolution",
+]);
+
+/**
+ * guardPassageEdits for a batch that names no conflict_scope and read a
+ * revision the Page has moved past. Returns the guarded batch when every
+ * operation's passage is unchanged since that revision. Throws edit_conflict
+ * when one changed.
+ *
+ * Returns null when the guard can't decide either: the batch holds an
+ * operation or field only page scope takes (`all`, a dataframe's set_node),
+ * a selector finds nothing at the base revision, that revision is
+ * unavailable, or one operation depends on another's result. The caller
+ * refuses null as page scope refuses any stale revision, because the same
+ * request may apply as sent at the current one.
+ */
+export function rebasePassageEdits(
+  current: A.Doc<PageDoc>,
+  baseHeads: unknown,
+  operations: unknown,
+): ReturnType<typeof guardPassageEdits> | null {
+  try {
+    return guardPassageEdits(current, baseHeads, operations);
+  } catch (error) {
+    const refusal = error as {
+      code?: unknown;
+      details?: { conflicts?: { reason?: unknown }[] };
+    } | null;
+    // An error with no code is a defect in the guard, not a decision.
+    if (typeof refusal?.code !== "string") throw error;
+    if (
+      refusal.code === "edit_conflict" &&
+      !refusal.details?.conflicts?.some((conflict) => BATCH_CONFLICTS.has(String(conflict.reason)))
+    )
+      throw error;
+    return null;
   }
 }

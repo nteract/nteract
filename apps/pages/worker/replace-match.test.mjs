@@ -83,8 +83,24 @@ test("visible-text replacement uses the revision, nonce, and account/driver guar
   assert.equal(receipt.result.edits[0].matched, 1);
   assert.deepEqual(await documentMutation(f.context()), receipt);
   assert.deepEqual(A.getHeads(f.handle.doc()), heads);
+  // The same replacement as a new request names a passage the first one
+  // rewrote, so it conflicts on that passage.
   await assert.rejects(
-    documentMutation(f.context({ ...f.args, nonce: "new-key-stale-revision" })),
+    documentMutation(f.context({ ...f.args, nonce: "new-key-changed-passage" })),
+    (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, "edit_conflict");
+      assert.deepEqual(error.details, {
+        current_heads: heads,
+        conflicts: [{ node_id: f.args.operations[0].node_id, reason: "target_text_changed" }],
+      });
+      return true;
+    },
+  );
+  await assert.rejects(
+    documentMutation(
+      f.context({ ...f.args, nonce: "new-key-stale-revision", conflict_scope: "page" }),
+    ),
     (error) => {
       assert.equal(error.status, 409);
       assert.equal(error.code, "stale_revision");
@@ -96,14 +112,14 @@ test("visible-text replacement uses the revision, nonce, and account/driver guar
     },
   );
   // Another driver of the same account conflicts on the nonce. Another
-  // account's nonce is its own: that request is new, and stale here.
+  // account's nonce is its own: that request is new, and conflicts here.
   await assert.rejects(
     documentMutation({ ...f.context(), identity: { ...f.identity, driver: "Codex" } }),
     { code: "nonce_conflict" },
   );
   await assert.rejects(
     documentMutation({ ...f.context(), identity: { ...f.identity, principal: "user:other" } }),
-    { code: "stale_revision" },
+    { code: "edit_conflict" },
   );
   assert.deepEqual(A.getHeads(f.handle.doc()), heads);
 });

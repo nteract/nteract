@@ -17,16 +17,16 @@ test("guarded writes refuse a stale or malformed revision with a code, not just 
   // A revision this host named before the Page moved on.
   const stale = await f.revision();
   f.edit("Moved on");
+  const replace = {
+    op: "replace_match",
+    node_id: f.block,
+    match_text: "Friday",
+    replacement: "Monday",
+  };
   for (const [operation, args] of [
     ["edit_page", { operations: [{ op: "set_title", title: "Changed" }] }],
-    [
-      "edit_page",
-      {
-        operations: [
-          { op: "replace_match", node_id: f.block, match_text: "Friday", replacement: "Monday" },
-        ],
-      },
-    ],
+    // Page scope holds a passage edit to the revision it read.
+    ["edit_page", { conflict_scope: "page", operations: [replace] }],
   ]) {
     const refused = await f.tool("owner", operation, {
       ...args,
@@ -57,6 +57,21 @@ test("guarded writes refuse a stale or malformed revision with a code, not just 
     assert.equal(malformed.status, 400, operation);
     assert.equal(malformed.body.code, "invalid_revision", operation);
   }
+  // With no scope, the same passage edit applies past the change: the title
+  // moved, the passage didn't. Its receipt names the revision it met.
+  const observed = await f.revision();
+  const rebased = await f.tool("owner", "edit_page", {
+    revision: stale,
+    nonce: "stale-rebased",
+    operations: [replace],
+  });
+  assert.equal(rebased.status, 200, JSON.stringify(rebased.body));
+  assert.deepEqual(rebased.body.concurrency, {
+    rebased: true,
+    base_revision: stale,
+    observed_revision: observed,
+  });
+  assert.equal(f.doc().title, "Moved on");
   const badKey = await f.tool("owner", "edit_page", {
     revision: await f.revision(),
     nonce: "",
