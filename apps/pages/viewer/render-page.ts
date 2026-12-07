@@ -340,6 +340,15 @@ const nextFrame = (window: Window | null) =>
     setTimeout(done, 100);
   });
 
+/** Run one cleanup step; a step that throws leaves the ones after it to run. */
+const attempt = (step: () => void) => {
+  try {
+    step();
+  } catch {
+    // The page's failed report already names the first failure.
+  }
+};
+
 /**
  * Run the render page for `pageId` under `mount` (`#root`). Resolves with
  * the report once the page has settled or failed.
@@ -436,8 +445,10 @@ export function renderPage({
       );
     };
 
-    /** The report for the final state, written with the root's state; the
-     * reader's socket or the whole reader goes after. */
+    /** The report for the final state, measured while the page stands as
+     * drawn. The reader's socket, or the whole reader, goes next; the report
+     * and the root's state are written last, so nothing still looks a
+     * document up once the page reads as finished. */
     const conclude = async () => {
       const final = state as Extract<RenderState, { name: "settled" | "failed" }>;
       if (final.name === "settled") await nextFrame(document.defaultView);
@@ -453,8 +464,6 @@ export function renderPage({
         widgets: final.name === "settled" && drawn ? renderWidgets(drawn) : [],
         document: documentSize(document),
       };
-      writeReport(document, report);
-      root.dataset.renderState = renderStateAttribute(final);
       // What is drawn stays drawn: a live view reads its replica and the
       // source store for as long as it shows, so a settled page closes only
       // the socket.
@@ -463,6 +472,8 @@ export function renderPage({
         reader?.close();
         controller.abort();
       }
+      writeReport(document, report);
+      root.dataset.renderState = renderStateAttribute(final);
       return report;
     };
 
@@ -476,7 +487,8 @@ export function renderPage({
       try {
         report = await conclude();
       } catch (cause) {
-        // The page still ends failed, with a report and a sentence.
+        // The page still ends failed, with a report and a sentence: each
+        // step of the cleanup runs whether or not the one before it threw.
         const error = {
           code: "render_failed",
           message: cause instanceof Error ? cause.message : String(cause),
@@ -491,14 +503,12 @@ export function renderPage({
           widgets: [],
           document: documentSize(document),
         };
-        try {
-          reader?.close();
-          controller.abort();
-          drawFailure(document, mount, error);
-        } finally {
-          writeReport(document, report);
-          root.dataset.renderState = "failed";
-        }
+        const failed = report;
+        attempt(() => reader?.close());
+        attempt(() => controller.abort());
+        attempt(() => drawFailure(document, mount, error));
+        attempt(() => writeReport(document, failed));
+        root.dataset.renderState = "failed";
       }
       resolve(report);
     };

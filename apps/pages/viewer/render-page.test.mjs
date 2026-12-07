@@ -71,10 +71,12 @@ async function render({
   openReader,
   loadMs,
   hang = false,
+  watch,
 } = {}) {
   const document = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     pretendToBeVisual: true,
   }).window.document;
+  watch?.(document);
   const requests = [];
   const signals = [];
   const opened = [];
@@ -329,20 +331,71 @@ test("a load that outlasts its deadline fails with render_timeout and aborts its
   assert.ok(document.querySelector(".render-failure"));
 });
 
+/** Every value the root's `data-render-state` takes, in order. */
+function renderStates() {
+  const states = [];
+  let observer;
+  return {
+    states,
+    watch(document) {
+      observer = new document.defaultView.MutationObserver((records) => {
+        for (const record of records) states.push(record.target.getAttribute("data-render-state"));
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-render-state"],
+      });
+    },
+    stop() {
+      for (const record of observer.takeRecords())
+        states.push(record.target.getAttribute("data-render-state"));
+      observer.disconnect();
+    },
+  };
+}
+
 test("a throw while finishing still ends failed, with a report and a sentence", async () => {
   const opened = reader(pageDoc("Text."));
   opened.disconnect = () => {
     throw new Error("socket stuck");
   };
+  const seen = renderStates();
   const { report, root, document } = await render({
     token: null,
     routes: { [CONNECT]: ok(answer()) },
     openReader: () => opened,
+    watch: seen.watch,
   });
+  seen.stop();
   assert.equal(report.state, "failed");
   assert.deepEqual(report.error, { code: "render_failed", message: "socket stuck" });
   assert.equal(root.dataset.renderState, "failed");
+  assert.ok(!seen.states.includes("settled"), `the page never read settled: ${seen.states}`);
+  assert.equal(opened.closed, 1, "the reader closes after the socket threw");
   assert.ok(document.querySelector(".render-failure"));
+});
+
+test("a reader whose close throws as well still resolves failed, with a report", async () => {
+  const opened = reader(pageDoc("Text."));
+  opened.disconnect = () => {
+    throw new Error("socket stuck");
+  };
+  opened.close = () => {
+    throw new Error("replicas stuck");
+  };
+  const seen = renderStates();
+  const { report, root, document } = await render({
+    token: null,
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+    watch: seen.watch,
+  });
+  seen.stop();
+  assert.equal(report.state, "failed");
+  assert.equal(report.error.code, "render_failed");
+  assert.equal(root.dataset.renderState, "failed");
+  assert.ok(!seen.states.includes("settled"));
+  assert.ok(document.querySelector(".render-failure"), "the sentence draws after close threw");
 });
 
 test("a Page with math settles once KaTeX has drawn it", async () => {
