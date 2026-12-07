@@ -1,6 +1,6 @@
 // Render links on a real local host (worker/render-links.ts,
 // docs/adr/pages-render-links.md). The owner's agent saves a view over MCP
-// (`edit_page` `set_view`) and receives `preview: { url, expires_at }` in the
+// (`edit_page` `set_view`) and receives `preview: { url, expires_at, hint }` in the
 // receipt. A browser with no cookies spends it from page script on a
 // same-origin page that never reads the fragment, gets the scoped cookie, reads
 // connect, and holds the sync socket open. The link spends once, a signed-in
@@ -87,7 +87,7 @@ try {
     view_revision: null,
   });
   // A browser session saves the view with no preview; read_page refuses render;
-  // the owner's agent receives preview: { url, expires_at } from set_view.
+  // the owner's agent receives preview: { url, expires_at, hint } from set_view.
   const browserSaved = await tool(owner, "edit_page", {
     page_id: pageId,
     revision: baseRevision,
@@ -109,7 +109,7 @@ try {
   assert.equal(saved.body.page_id, pageId);
   assert.equal(saved.body.url, `${origin}/p/${pageId}`);
   assert.equal(Object.hasOwn(saved.body, "hint"), false);
-  assert.deepEqual(Object.keys(saved.body.preview).sort(), ["expires_at", "url"]);
+  assert.deepEqual(Object.keys(saved.body.preview).sort(), ["expires_at", "hint", "url"]);
   const url = new URL(saved.body.preview.url);
   assert.equal(url.origin, origin);
   assert.equal(url.pathname, `/render/${pageId}`);

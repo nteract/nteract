@@ -695,7 +695,11 @@ test("edit_page set_view answers a preview link over /mcp and /api/tools, replay
     assert.equal(answer.page_id, pageId);
     assert.equal(answer.url, `${origin}/p/${pageId}`);
     assert.equal(Object.hasOwn(answer, "hint"), false);
-    assert.deepEqual(Object.keys(answer.preview).sort(), ["expires_at", "url"]);
+    assert.deepEqual(Object.keys(answer.preview).sort(), ["expires_at", "hint", "url"]);
+    assert.equal(
+      answer.preview.hint,
+      "Open this one-time link in your own browser to check what the saved view drew.",
+    );
     const url = new URL(answer.preview.url);
     assert.equal(url.origin, origin);
     assert.equal(url.pathname, `/render/${pageId}`);

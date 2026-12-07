@@ -2431,7 +2431,7 @@ list host-provided library names):
   receipt returns `view_revision` and `result.edits` (`{ op, view_id,
   view_revision }`) with no view revision handle. With render links on and an
   eligible agent credential on an active Page, the answer also carries
-  `preview: { url, expires_at }` pointing at that saved view
+  `preview: { url, expires_at, hint }` pointing at that saved view
   ([Render links](#render-links)); the journal doesn't store it, so retries
   mint a fresh link and minting failures after commit preserve the save
   outcome. Project content addressed by `project_id` receives no `preview`.
@@ -4215,7 +4215,7 @@ runs only when `PAGES_RENDER_LINKS` is `true`
 ([deployment](DEPLOYMENT.md#render-links)).
 
 - **Minting.** `edit_page` with a single `set_view` operation on an active
-  Page adds `preview: { url, expires_at }` to the answer when
+  Page adds `preview: { url, expires_at, hint }` to the answer when
   `PAGES_RENDER_LINKS` is `true` and the caller holds an eligible agent
   credential. `url` is `<origin>/render/<page_id>?view=<view_id>#t=<token>`,
   aimed at the saved view even before it is placed on the Page. The token is
@@ -4311,7 +4311,7 @@ runs only when `PAGES_RENDER_LINKS` is `true`
 - **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
   answers 401 `render_link_invalid`.
 - **Agents.** A successful Page `set_view` answer carries
-  `preview: { url, expires_at }` by default when render links are on and the
+  `preview: { url, expires_at, hint }` by default when render links are on and the
   caller holds an eligible agent credential, aimed at the saved `view_id`
   whether or not it is placed on the Page. The Page host mints it when
   answering the write, first or replayed, from the flag at that moment; the

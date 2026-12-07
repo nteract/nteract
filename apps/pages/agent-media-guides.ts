@@ -379,7 +379,7 @@ Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the modul
 const renderSection = () => `
 ## See what a view draws
 
-check-view.mjs is the check before upload. A preview link is the check after: it draws the saved view alone in a browser, as a reader sees it, whether or not a block on the Page places it yet. When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at } by default—no extra argument and no follow-up read_page call. Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node. Project content addressed by project_id returns no preview, and ordinary reads carry no previews.
+check-view.mjs is the check before upload. A preview link is the check after: it draws the saved view alone in a browser, as a reader sees it, whether or not a block on the Page places it yet. When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call. Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node. Project content addressed by project_id returns no preview, and ordinary reads carry no previews.
 
 The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so retry the set_view edit (with the same nonce) or save a new revision for a fresh link. preview.url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
 

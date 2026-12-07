@@ -4,7 +4,7 @@
 
 **Authoring update, 2026-12-07.** The implemented link flow supersedes
 Decision 5 below. With render links enabled, an eligible agent receives
-`preview: { url, expires_at }` in the successful `edit_page` receipt for a
+`preview: { url, expires_at, hint }` in the successful `edit_page` receipt for a
 Page `set_view`. Opening the URL draws that saved view in the agent's browser.
 Ordinary reads keep their existing schema. The server-rendered image flow
 remains a proposal. See [the Pages reference](../../apps/pages/REFERENCE.md)

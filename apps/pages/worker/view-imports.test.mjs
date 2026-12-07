@@ -582,7 +582,7 @@ test("with render links on, a set_view answer of each view type carries preview,
       assert.equal(written.body.view_revision, "1");
       if (expectPreview) {
         const preview = written.body.preview;
-        assert.deepEqual(Object.keys(preview).sort(), ["expires_at", "url"]);
+        assert.deepEqual(Object.keys(preview).sort(), ["expires_at", "hint", "url"]);
         const url = new URL(preview.url);
         assert.equal(url.pathname, `/render/${pageId}`);
         assert.equal(url.search, `?view=${view.view_id}`);

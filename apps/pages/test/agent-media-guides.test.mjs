@@ -410,7 +410,7 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
 const RENDER_GUIDE_FACTS = [
   "## See what a view draws",
   "check-view.mjs is the check before upload. A preview link is the check after",
-  "When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at } by default—no extra argument and no follow-up read_page call.",
+  "When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call.",
   "Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node.",
   "Project content addressed by project_id returns no preview, and ordinary reads carry no previews.",
   "The link is read-only and needs no sign-in.",

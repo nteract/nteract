@@ -4,7 +4,7 @@
  *
  * When an eligible agent saves a Page view with `edit_page` `set_view`, the
  * Page host signs a link capability with its own key (operation-journal.ts
- * signCapability) and adds `preview: { url, expires_at }` to the response,
+ * signCapability) and adds `preview: { url, expires_at, hint }` to the response,
  * aiming at `/render/<page_id>?view=<view_id>#t=<token>`. The token is only
  * ever in the fragment, so no request carries it in a URL.
  *
@@ -380,6 +380,7 @@ export async function issueRenderLink(
   return {
     url: `${origin}/render/${pageId}${viewId === undefined ? "" : `?view=${encodeURIComponent(viewId)}`}#t=${token}`,
     expires_at: new Date(exp).toISOString(),
+    hint: "Open this one-time link in your own browser to check what the saved view drew.",
   };
 }
 

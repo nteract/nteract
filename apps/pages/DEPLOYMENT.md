@@ -171,7 +171,7 @@ Render links are off by default
   That includes a Page limited to an organization or a company domain. An
   operator who needs every reader signed in leaves the flag off.
 - **On.** `edit_page` `set_view` answers for eligible agent credentials on
-  Pages include `preview: { url, expires_at }`. The gateway serves
+  Pages include `preview: { url, expires_at, hint }`. The gateway serves
   `/render/<page_id>/session`, `/connect`, `/sync` and `/assets/<asset_id>`. Each
   exchange writes one `host/render-link/<jti>` record in the Page host, and
   the host deletes expired records as it writes new ones. The routes need
