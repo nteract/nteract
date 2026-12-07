@@ -116,6 +116,8 @@ import {
   RENDER_SESSION_HEADER,
   RENDER_SESSION_PATH,
   renderCookieValues,
+  renderLinkRefusal,
+  renderLinkShaped,
   renderLinksEnabled,
   renderOriginRefusal,
   renderSessionCookie,
@@ -493,8 +495,10 @@ async function invoke(
     return await withListedCards(response, env, timing);
   }
   // A render link is for one Page, and its arguments name nothing else
-  // (render-links.ts). The Page host decides whether the deployment makes one.
+  // (render-links.ts). With the feature off no Page host is asked; the host
+  // checks the flag again.
   const render = operation === "read_page" && Object.hasOwn(args, "render");
+  if (render && !renderLinksEnabled(env)) throw renderUnavailable();
   if (render && Object.hasOwn(args, "project_id"))
     throw new HttpError(400, "render applies to a Page. Pass page_id.", "invalid_arguments");
   if (render && Object.keys(args).some((key) => !["page_id", "view_id", "render"].includes(key)))
@@ -886,7 +890,9 @@ const renderHop = (
     }),
   );
 
-/** The link token in an exchange body, and nothing else. */
+/** The link token in an exchange body, and nothing else. A body that is not
+ * `{"token": <string>}` is malformed; a string that can't be a link token
+ * is a bad link, refused before any Page host is asked. */
 async function renderExchangeToken(request: Request): Promise<string> {
   const refused = () =>
     new HttpError(
@@ -903,6 +909,7 @@ async function renderExchangeToken(request: Request): Promise<string> {
   }
   if (!isMap(body) || Object.keys(body).length !== 1 || typeof body.token !== "string")
     throw refused();
+  if (!renderLinkShaped(body.token)) throw renderLinkRefusal();
   return body.token;
 }
 
@@ -1129,7 +1136,8 @@ async function failureDetail(response: Response, timing: Timing) {
 /** Records one usage event for a tool call (or, for MCP, a resource list or
  * read) on `surface` once its response is known. `seen` collects the identity
  * the caller authenticated. A create_page that created a Page also records
- * page.create with its id; a replayed receipt records only the call. */
+ * page.create with its id; a replayed receipt records only the call. A
+ * read_page that made a render link also records render.link. */
 function toolUsage(
   request: Request,
   surface: import("./usage.ts").UsageSurface,
@@ -1163,6 +1171,8 @@ function toolUsage(
           latencyMs: Date.now() - started,
         };
         logUsage({ action: "tool.call", ...common, ...failure, bytes: length || undefined }, env);
+        if (name === "read_page" && response.ok && isMap(args) && Object.hasOwn(args, "render"))
+          logUsage({ action: "render.link", ...common }, env);
         if (name === "create_page" && response.ok && !replayed) {
           const body: unknown = await response.clone().json();
           logUsage(

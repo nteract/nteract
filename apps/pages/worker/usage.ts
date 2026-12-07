@@ -40,7 +40,9 @@ export type UsageAction =
   | "page.read"
   | "page.visit"
   | "sync.open"
-  | "sync.close";
+  | "sync.close"
+  | "render.link"
+  | "render.open";
 export type UsageSurface = "mcp" | "http-tools" | "http-rest" | "browser-sync";
 export type UsageKind = "tool" | "resource";
 export type UsageLabels = { client?: string; mcp_client?: string; model?: string };

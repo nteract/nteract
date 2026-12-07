@@ -7781,7 +7781,8 @@ export class Page {
    * (render-links.ts). Each reads an active Page only. The exchange consumes
    * the link and answers the session token to the gateway, which sets it as
    * a cookie. Connect answers what a render page needs to read the Page and
-   * its views and sources: no comments document, profiles, activity or
+   * its views and sources, and nothing about who minted the link: no
+   * identity, role or grant, no comments document, profiles, activity or
    * presence, and no write access. It records no member name and caches no
    * title. The asset route authorizes a read of the Page's asset bytes.
    */
@@ -7790,7 +7791,7 @@ export class Page {
       throw new HttpError(410, "Page is in Trash", "page_trashed");
     const metadata = loadedPageValue(this.metadata, "metadata");
     const policy = loadedPageValue(this.policy, "access policy");
-    const access = policy.account(identity, false);
+    policy.account(identity, false);
     const path = new URL(request.url).pathname;
     if (path === RENDER_SESSION_PATH) {
       const claims = await screenRenderLink(
@@ -7799,9 +7800,19 @@ export class Page {
         { pageId: metadata.pageId, now: Date.now() },
       );
       if (!claims) throw renderLinkRefusal();
-      const { session, expires_at } = await exchangeRenderLink(this.ctx.storage, claims);
+      const { session, expires_at } = await exchangeRenderLink(
+        this.ctx.storage,
+        claims,
+        metadata.owner,
+      );
       logUsage(
-        { action: "render.open", surface: "browser-sync", identity, pageId: metadata.pageId },
+        {
+          action: "render.open",
+          surface: "browser-sync",
+          identity,
+          pageId: metadata.pageId,
+          outcome: "ok",
+        },
         this.env,
       );
       return json({ page_id: metadata.pageId, session, expires_at });
@@ -7826,9 +7837,8 @@ export class Page {
       ),
       recordStorage: "automerge",
       serverSenderId: this.serverSenderId,
-      identity: publicIdentity(identity),
       canWrite: false,
-      access: { ...access, canWrite: false, canComment: false },
+      access: { canRead: true, canWrite: false, canComment: false },
     });
   }
 
@@ -7838,7 +7848,7 @@ export class Page {
    * stores nothing, so a repeat makes another link. It records no member
    * name and publishes no presence: the link is read later, by a browser.
    */
-  async renderLink(request: Request, identity: PageIdentity, args: Record<string, unknown>) {
+  async renderLink(identity: PageIdentity, args: Record<string, unknown>) {
     if (!renderLinksEnabled(this.env)) throw renderUnavailable();
     if (args.render === "image") throw renderUnavailable(true);
     if (args.render !== "link")
@@ -7864,7 +7874,6 @@ export class Page {
         ),
       }),
     });
-    logUsage({ action: "render.link", identity, labels: requestClient(request), pageId }, this.env);
     return { kind: "render_link", page_id: pageId, ...link };
   }
 
@@ -8222,7 +8231,12 @@ export class Page {
       }
       const state = pageState(this.metadata);
       // claimInvitation ignores trashed records, so the ACL stays unchanged.
-      if (!["/api/sync", "/api/saved"].includes(url.pathname)) {
+      // A render route writes nothing but its consumed id, and its identity
+      // stands for a minter, never a person accepting an invitation.
+      if (
+        !["/api/sync", "/api/saved"].includes(url.pathname) &&
+        !RENDER_HOST_PATHS.includes(url.pathname)
+      ) {
         await this.repairIndex();
         const claimed = await claimInvitation(
           loadedPageValue(this.metadata, "metadata"),
@@ -8585,7 +8599,7 @@ export class Page {
           isMap(body.arguments) &&
           Object.hasOwn(body.arguments, "render")
         )
-          return json(await this.renderLink(request, identity, body.arguments));
+          return json(await this.renderLink(identity, body.arguments));
         if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
           this.cacheTitle(identity);
           const options: import("./tool-reads.ts").ReadToolOptions &

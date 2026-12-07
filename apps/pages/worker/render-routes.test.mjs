@@ -20,6 +20,7 @@ import {
   issueRenderLink,
 } from "./render-links.ts";
 import { imageAssetKey } from "./image-assets.ts";
+import { storedUsage } from "./usage-store.ts";
 import {
   exchangeAuthorizationCode,
   issueAuthorizationCode,
@@ -224,6 +225,21 @@ test("the exchange refuses a foreign, expired or malformed link and another orig
   await refused(await exchange(w, pageId, tokenOf(stale)), 401, "render_link_invalid");
   await refused(await exchange(w, pageId, "pr1.forged.token"), 401, "render_link_invalid");
   const fresh = tokenOf(await mint(w, pageId));
+  // A string that can't be a link token is a bad link, and no host is asked:
+  // padded, with a newline or a character a header can't carry, too long,
+  // or a session token.
+  hops.length = 0;
+  for (const token of [
+    ` ${fresh} `,
+    `${fresh}\n`,
+    `pr1.\u00e9.x`,
+    `pr1.\u2603.x`,
+    `pr1.${"a".repeat(4096)}`,
+    "",
+    "prs1.a.b",
+  ])
+    await refused(await exchange(w, pageId, token), 401, "render_link_invalid");
+  assert.deepEqual(hops, [], "a malformed token never reaches the host");
   hops.length = 0;
   for (const headers of [
     {},
@@ -316,6 +332,61 @@ test("a minter holds at most 64 live links; an expired one frees its slot", asyn
   assert.equal(await storage.get(`${RENDER_LINK_PREFIX}seed-0`), undefined);
 });
 
+test("readers share 448 live links and the owner's 64 stay reserved", async (t) => {
+  const { w, pageId } = await setup(t);
+  await setRole(w, pageId, "viewer", 0);
+  const storage = w.page(pageId).ctx.storage;
+  const shared = RENDER_LINK_LIMITS.page - RENDER_LINK_LIMITS.principal;
+  for (let index = 0; index < shared; index++)
+    await storage.put(`${RENDER_LINK_PREFIX}crowd-${index}`, {
+      principal: `reader-${index % 8}`,
+      exp: Date.now() + RENDER_LINK_TTL_MS,
+    });
+  const member = await exchange(w, pageId, tokenOf(await mint(w, pageId, "member")));
+  assert.equal(member.status, 429);
+  assert.equal((await body(member)).code, "render_link_limit");
+  assert.equal((await exchange(w, pageId, tokenOf(await mint(w, pageId)))).status, 200);
+});
+
+test("two exchanges of one link sent together open it once", async (t) => {
+  const { w, pageId } = await setup(t);
+  const token = tokenOf(await mint(w, pageId));
+  const responses = await Promise.all([exchange(w, pageId, token), exchange(w, pageId, token)]);
+  const statuses = responses.map((response) => response.status).sort();
+  assert.deepEqual(statuses, [200, 409]);
+  const used = responses.find((response) => response.status === 409);
+  assert.equal((await body(used)).code, "render_link_used");
+  assert.equal(responses.filter((response) => response.headers.get("set-cookie")).length, 1);
+});
+
+test("the viewer's routes ignore render headers a client sends", async (t) => {
+  const { w, pageId } = await setup(t);
+  const url = await mint(w, pageId);
+  const cookie = await opened(w, pageId, url);
+  const session = cookie.slice(`${RENDER_COOKIE}=`.length);
+  const link = tokenOf(await mint(w, pageId));
+  for (const path of [`/api/connect?page=${pageId}`, `/api/sync?page=${pageId}`]) {
+    const response = await worker.fetch(
+      new Request(`${origin}${path}`, {
+        headers: {
+          "x-pages-render": session,
+          "x-pages-render-link": link,
+          "sec-fetch-site": "same-origin",
+        },
+      }),
+      w.env,
+    );
+    assert.equal(response.status, 401, `${path} ${await response.clone().text()}`);
+  }
+  // Straight to the Page host, the headers are no credential either.
+  const direct = await w.page(pageId).fetch(
+    new Request(`${origin}/api/connect?page=${pageId}`, {
+      headers: { "x-pages-render": session, "x-pages-render-link": link },
+    }),
+  );
+  assert.equal(direct.status, 401);
+});
+
 test("a Page in Trash refuses the exchange and its reads; a purge forgets its link ids", async (t) => {
   const { w, pageId } = await setup(t);
   const cookie = await opened(w, pageId, await mint(w, pageId));
@@ -355,23 +426,20 @@ test("connect answers the minter's read-only view without comments, presence or 
   assert.equal(response.status, 200, await response.clone().text());
   assertRenderHeaders(response);
   const answer = await body(response);
+  // Nothing about the minter: no identity, role or grant.
+  assert.deepEqual(Object.keys(answer).sort(), [
+    "access",
+    "canWrite",
+    "documentId",
+    "documents",
+    "page_id",
+    "recordStorage",
+    "serverSenderId",
+  ]);
   assert.equal(answer.page_id, pageId);
-  assert.equal(answer.identity.principal, w.owner);
   assert.equal(answer.canWrite, false);
-  assert.equal(answer.access.canWrite, false);
-  assert.equal(answer.access.canComment, false);
-  assert.equal(answer.access.canRead, true);
+  assert.deepEqual(answer.access, { canRead: true, canWrite: false, canComment: false });
   assert.equal(answer.documents.page.id, answer.documentId);
-  for (const key of [
-    "commentsDocumentId",
-    "peerProfiles",
-    "activity",
-    "recovery",
-    "trash",
-    "preview",
-    "historyIncomplete",
-  ])
-    assert.equal(Object.hasOwn(answer, key), false, key);
   assert.equal(Object.hasOwn(answer.documents, "comments"), false);
   // The viewer's own connect, for the same owner, names its comments.
   const viewer = await w.page(pageId).fetch(
@@ -394,11 +462,9 @@ test("a render cookie reads as its minter, whatever other credential the request
   await setRole(w, pageId, "viewer", 0);
   const before = structuredClone(w.page(pageId).metadata.acl.members[w.member]);
   const member = await opened(w, pageId, await mint(w, pageId, "member"));
-  const both = await read(w, pageId, `other=1; ${member}`, {
-    headers: { authorization: `Bearer ${w.token("owner")}` },
-  });
+  const ownerBearer = { authorization: `Bearer ${w.token("owner")}` };
+  const both = await read(w, pageId, `other=1; ${member}`, { headers: ownerBearer });
   assert.equal(both.status, 200, await both.clone().text());
-  assert.equal((await body(both)).identity.principal, w.member);
   assert.deepEqual(w.page(pageId).metadata.acl.members[w.member], before, "no name recorded");
   // The member's own viewer connect records one.
   const own = await w.page(pageId).fetch(
@@ -409,9 +475,7 @@ test("a render cookie reads as its minter, whatever other credential the request
   assert.equal(own.status, 200);
   assert.notDeepEqual(w.page(pageId).metadata.acl.members[w.member], before);
   // The owner's bearer alone opens no render route.
-  const bearer = await read(w, pageId, null, {
-    headers: { authorization: `Bearer ${w.token("owner")}` },
-  });
+  const bearer = await read(w, pageId, null, { headers: ownerBearer });
   assert.equal(bearer.status, 401);
   assert.equal((await body(bearer)).code, "render_session_invalid");
   // A sibling's cookie of the same name doesn't hide the real one.
@@ -427,11 +491,16 @@ test("a render cookie reads as its minter, whatever other credential the request
   const foreign = await read(w, otherId, member);
   assert.equal(foreign.status, 401);
   assert.equal((await body(foreign)).code, "render_session_invalid");
-  // Removing the minter ends the render at the next read.
+  // Removing the minter ends the render at the next read, though the request
+  // also carries the owner's bearer: the cookie is the only credential read.
   await setRole(w, pageId, null, 1);
-  const removed = await read(w, pageId, member);
+  const removed = await read(w, pageId, member, { headers: ownerBearer });
   assert.equal(removed.status, 403);
-  assert.equal((await read(w, pageId, member, { path: `assets/${assetId}` })).status, 403);
+  const asset = await read(w, pageId, member, {
+    path: `assets/${assetId}`,
+    headers: ownerBearer,
+  });
+  assert.equal(asset.status, 403);
 });
 
 test("a render session ends at its expiry", async (t) => {
@@ -625,8 +694,15 @@ test("read_page with render: link answers a fragment link over /mcp and /api/too
   const usage = lines
     .filter((line) => typeof line === "string" && line.includes("pages.usage.v1"))
     .map((line) => JSON.parse(line));
-  assert.equal(usage.filter((line) => line.action === "render.link").length, 2);
-  assert.equal(usage.filter((line) => line.action === "render.open").length, 2);
+  const links = usage.filter((line) => line.action === "render.link");
+  const opens = usage.filter((line) => line.action === "render.open");
+  assert.deepEqual(links.map((line) => line.surface).sort(), ["http-tools", "mcp"]);
+  assert.equal(opens.length, 2);
+  // Both are rows the usage store keeps.
+  for (const line of [...links, ...opens]) {
+    assert.equal(line.outcome, "ok", JSON.stringify(line));
+    assert.notEqual(storedUsage(line), null, JSON.stringify(line));
+  }
   // A view link names the view in its query.
   w.page(pageId).viewReads = oneView;
   const view = await w.call("owner", "read_page", {
@@ -678,17 +754,23 @@ test("read_page refuses a render it can't make, and arguments render doesn't tak
   assert.equal(trashed.body.code, "page_trashed");
 });
 
-test("with the flag off read_page refuses render with render_unavailable", async (t) => {
-  const { w, pageId } = await setup(t, { renderLinks: null });
-  for (const render of ["link", "image"]) {
-    const api = await w.call("owner", "read_page", { page_id: pageId, render });
-    assert.equal(api.status, 404);
-    assert.equal(api.body.code, "render_unavailable");
-    assert.equal(
-      (await w.mcp("owner", "read_page", { page_id: pageId, render })).body.code,
-      "render_unavailable",
-    );
+test("with the flag off read_page refuses render with render_unavailable and asks no host", async (t) => {
+  const { w, pageId, hops } = await setup(t, { renderLinks: null });
+  const project = await w.createProject("Rendered project");
+  hops.length = 0;
+  for (const [who, args] of [
+    ["owner", { page_id: pageId, render: "link" }],
+    ["owner", { page_id: pageId, render: "image" }],
+    ["owner", { project_id: project.project_id, render: "link" }],
+    ["owner", { page_id: pageId, render: "link", include_content: false }],
+    ["stranger", { page_id: pageId, render: "link" }],
+  ]) {
+    const api = await w.call(who, "read_page", args);
+    assert.equal(api.status, 404, JSON.stringify(args));
+    assert.equal(api.body.code, "render_unavailable", JSON.stringify(args));
+    assert.equal((await w.mcp(who, "read_page", args)).body.code, "render_unavailable");
   }
+  assert.deepEqual(hops, []);
 });
 
 test("a browser session can't make a render link", async (t) => {

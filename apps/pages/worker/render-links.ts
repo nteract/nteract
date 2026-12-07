@@ -70,12 +70,15 @@ export const RENDER_SESSION_HEADER = "x-pages-render";
 export const RENDER_LINK_PREFIX = "host/render-link/";
 /** Live consumed ids one minting principal, and one Page, may hold. A Page
  * holds at most ten views, so an agent that opens each several times stays
- * inside them. */
+ * inside them. The owner's `principal` ids are reserved: everyone else
+ * shares `page - principal`, so readers can't lock the owner's agent out,
+ * as connectionCapacity keeps the owner's sockets (index.ts). */
 export const RENDER_LINK_LIMITS = Object.freeze({ principal: 64, page: 512 });
-/** The most cookie values a render route tries, and the longest it reads.
- * A capability is never longer (operation-journal.ts openCapability). */
+/** The most cookie values a render route tries. */
 export const RENDER_COOKIE_VALUES = 8;
-const RENDER_COOKIE_MAX = 4096;
+/** The longest token a render route reads. A capability is never longer
+ * (operation-journal.ts openCapability). */
+const RENDER_TOKEN_MAX = 4096;
 
 const LINK = Object.freeze({ purpose: "pages-render-link-v1", prefix: "pr1" });
 const SESSION = Object.freeze({ purpose: "pages-render-session-v1", prefix: "prs1" });
@@ -83,6 +86,18 @@ const SESSION = Object.freeze({ purpose: "pages-render-session-v1", prefix: "prs
 const JTI = /^[A-Za-z0-9_-]{22}$/;
 /** What a capability token can hold: `<prefix>.<payload>.<signature>`. */
 const TOKEN_CHARACTERS = /^[A-Za-z0-9._-]+$/;
+
+/** Whether `value` can be a token with `prefix`: the bound on what a render
+ * route reads, or sends a Page host, before any signature is checked. */
+const tokenShaped = (value: unknown, prefix: string): value is string =>
+  typeof value === "string" &&
+  value.length <= RENDER_TOKEN_MAX &&
+  value.startsWith(`${prefix}.`) &&
+  TOKEN_CHARACTERS.test(value);
+
+/** Whether `value` can be a render link token. */
+export const renderLinkShaped = (value: unknown): value is string =>
+  tokenShaped(value, LINK.prefix);
 
 /** The claims a render link and its session both carry. A session repeats
  * its link's claims, `jti` and `exp` included, under its own purpose. */
@@ -327,7 +342,7 @@ export async function issueRenderLink(
     throw new Error("OAuth identity has no grant");
   const lease = kind === "api-key" ? Infinity : identity.expiresAt;
   if (typeof lease !== "number") throw new Error("A leased credential has no expiry");
-  const exp = Math.min(now + RENDER_LINK_TTL_MS, lease);
+  const exp = Math.floor(Math.min(now + RENDER_LINK_TTL_MS, lease));
   if (!Number.isSafeInteger(exp) || exp <= now) throw renderLinkRefusal();
   const domain = identity.domainAccess;
   const deadline = kind === "api-key" ? identity.verifiedEmailUntil : domain?.expiresAt;
@@ -362,19 +377,22 @@ export async function issueRenderLink(
  * The decision on exchanging a link, from the consumed ids stored now
  * (`RENDER_LINK_PREFIX` keys and their values). Pure. An id still stored is
  * `used`, expired or not. Otherwise the live ids count against the limits:
- * the minter's own, then the Page's. `expired` lists the keys to delete,
- * whatever the verdict. A value this code did not write counts as live
- * against the Page and is never deleted.
+ * the minter's own, then, for a minter other than the Page's `owner`, the
+ * ids every principal but the owner holds, which share `page - principal`.
+ * The owner's ids count against its own limit only. `expired` lists the
+ * keys to delete, whatever the verdict. A value this code did not write
+ * counts as live against the shared limit and is never deleted.
  */
 export function consumeRenderLink(
   stored: Iterable<[string, unknown]>,
   claims: Pick<RenderClaims, "jti" | "principal" | "exp">,
+  owner: string,
   now: number,
 ): { verdict: ConsumeVerdict; expired: string[] } {
   const expired: string[] = [];
   let used = false,
     principal = 0,
-    page = 0;
+    others = 0;
   for (const [key, value] of stored) {
     if (key === RENDER_LINK_PREFIX + claims.jti) used = true;
     const entry = value as { principal?: unknown; exp?: unknown } | null | undefined;
@@ -388,14 +406,15 @@ export function consumeRenderLink(
       expired.push(key);
       continue;
     }
-    page++;
     if (readable && entry.principal === claims.principal) principal++;
+    if (!readable || entry.principal !== owner) others++;
   }
   const verdict: ConsumeVerdict = used
     ? "used"
     : principal >= RENDER_LINK_LIMITS.principal
       ? "principal_limit"
-      : page >= RENDER_LINK_LIMITS.page
+      : claims.principal !== owner &&
+          others >= RENDER_LINK_LIMITS.page - RENDER_LINK_LIMITS.principal
         ? "page_limit"
         : "consumed";
   return { verdict, expired };
@@ -413,11 +432,13 @@ const DELETE_BATCH = 128;
 export async function exchangeRenderLink(
   storage: PagesDurableObjectStorage,
   claims: RenderClaims,
+  owner: string,
   now = Date.now(),
 ): Promise<{ session: string; expires_at: string }> {
   const { verdict, expired } = consumeRenderLink(
     await storage.list({ prefix: RENDER_LINK_PREFIX }),
     claims,
+    owner,
     now,
   );
   for (let index = 0; index < expired.length; index += DELETE_BATCH)
@@ -450,8 +471,8 @@ export function renderSessionCookie(
 
 /**
  * Every value of the render cookie in a `Cookie` header, in order, that can
- * be a capability token: at most `RENDER_COOKIE_VALUES` of them, none longer
- * than a capability can be. A duplicate name is expected (a sibling
+ * be a render session token: at most `RENDER_COOKIE_VALUES` of them. A link
+ * token or any other value never reaches a Page host. A duplicate name is expected (a sibling
  * subdomain can set one), so each is kept for the route to try.
  */
 export function renderCookieValues(header: string | null): string[] {
@@ -460,7 +481,7 @@ export function renderCookieValues(header: string | null): string[] {
     const pair = part.trim();
     if (!pair.startsWith(`${RENDER_COOKIE}=`)) continue;
     const value = pair.slice(RENDER_COOKIE.length + 1);
-    if (!value || value.length > RENDER_COOKIE_MAX || !TOKEN_CHARACTERS.test(value)) continue;
+    if (!tokenShaped(value, SESSION.prefix)) continue;
     values.push(value);
     if (values.length === RENDER_COOKIE_VALUES) break;
   }
