@@ -136,7 +136,9 @@ const libraryFiles = (
 const catalogDefine = { __PAGES_LIBRARY_CATALOG__: JSON.stringify(libraryCatalog.revision) };
 
 // The viewer imports the frame runtime from .output-dist and sends it to each
-// output frame, so it is written before the viewer is built.
+// output frame, so it is written before the viewer is built. The frame
+// rasterizer's text is written beside it for a caller that passes
+// `snapshotRasterizer` (viewer/view-output.ts).
 await writeFrameHtml(app);
 const viewer = await build(
   viewerBuildOptions(

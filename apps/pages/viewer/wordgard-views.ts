@@ -36,6 +36,7 @@ export type ViewHeightsStore = import("./view-heights.ts").ViewHeightsStore;
 export type ViewportObserve = import("./wordgard-dataframes.ts").ViewportObserve;
 export type DataframeLifecycleHandle = import("./wordgard-dataframes.ts").DataframeLifecycleHandle;
 export type ViewOutputOptions = import("./view-output.ts").ViewOutputOptions;
+export type SnapshotRasterizer = import("./view-output.ts").SnapshotRasterizer;
 export type ViewReplicasLike = {
   hold(viewId: string): { view$: ViewProjectionStream; release(): void };
 };
@@ -55,6 +56,7 @@ export type ViewEmbedValue = {
   sourcesAnswer$: SourcesAnswerStream | null;
   eager: boolean;
   card: boolean;
+  snapshotRasterizer: SnapshotRasterizer | null;
   heights: ViewHeightsStore | null;
   comments: EmbedComments | null;
 };
@@ -148,6 +150,7 @@ export function viewLifecycle({
   onUnavailable = reportRendererUnavailable,
   comments = null,
   card = false,
+  snapshotRasterizer = null,
   ...options
 }: {
   viewId: string;
@@ -159,6 +162,7 @@ export function viewLifecycle({
   onUnavailable?: (() => void) | null;
   comments?: EmbedComments | null;
   card?: boolean;
+  snapshotRasterizer?: SnapshotRasterizer | null;
   delay?: number;
   park?: number;
   observe?: ViewportObserve;
@@ -195,6 +199,7 @@ export function viewLifecycle({
             chart = chunk.mount(canvas, {
               view$: held.view$,
               card,
+              ...(snapshotRasterizer && { snapshotRasterizer }),
               sources,
               ...(sourcesAnswer$ && { sourcesAnswer$ }),
               ...(comments && {
@@ -325,7 +330,8 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     a.eager === b.eager &&
     a.heights === b.heights &&
     a.comments === b.comments &&
-    a.card === b.card,
+    a.card === b.card &&
+    a.snapshotRasterizer === b.snapshotRasterizer,
   render(attrs) {
     const frame = viewFrame(attrs);
     mounted.set(frame.dom, {
@@ -336,6 +342,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
         sourcesAnswer$: attrs.sourcesAnswer$,
         comments: attrs.comments,
         card: attrs.card,
+        snapshotRasterizer: attrs.snapshotRasterizer,
         frame,
         ...((attrs.eager ||
           (!attrs.card &&
@@ -368,7 +375,10 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
  * on this Page. `sourcesAnswer$` says what the Page knows about its sources
  * document (page-source-store.ts `sourcesAnswer$`), so a chart waits for a
  * source the store hasn't read yet rather than drawing without it. `eager` draws each chart at once rather than near the
- * viewport. `heights` (view-heights.ts) remembers each chart's drawn height
+ * viewport. `card` draws each view for a card picture, where an executable
+ * view draws its title, unless `snapshotRasterizer` supplies the frame
+ * rasterizer's text for a snapshot of its frame (view-output.ts). `heights`
+ * (view-heights.ts) remembers each chart's drawn height
  * for the next render's reserve; without it every embed reserves the
  * default. An editor without this config draws
  * the node's own inert figure, as a card does.
@@ -379,6 +389,7 @@ export function wordgardViews({
   sourcesAnswer$ = null,
   eager = false,
   card = false,
+  snapshotRasterizer = null,
   heights = null,
   comments = null,
 }: {
@@ -387,6 +398,7 @@ export function wordgardViews({
   sourcesAnswer$?: SourcesAnswerStream | null;
   eager?: boolean;
   card?: boolean;
+  snapshotRasterizer?: SnapshotRasterizer | null;
   heights?: ViewHeightsStore | null;
   comments?: EmbedComments | null;
 } = {}) {
@@ -405,6 +417,7 @@ export function wordgardViews({
             sourcesAnswer$,
             eager,
             card,
+            snapshotRasterizer,
             heights,
             comments,
           }),
