@@ -7,8 +7,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import * as A from "@automerge/automerge";
 import { BUILD_FORMATS } from "../model/document-types.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { hostTreeOf } from "../sync/host-handle.ts";
+import { decodeFrame, encodeFrame } from "../sync/wire.ts";
 import {
   createMcpClient,
   createStepLogger,
@@ -100,12 +103,18 @@ try {
     return { status: response.status, body: await response.json() };
   }, pageId);
   assert.equal(connected.status, 200, JSON.stringify(connected.body));
-  assert.equal(typeof connected.body.documentId, "string");
+  const documentId = connected.body.documentId;
+  assert.equal(typeof documentId, "string");
+  // The Page document under `documents.page`, and no comments document under
+  // either name a member's /api/connect uses for it.
+  assert.equal(connected.body.documents?.page?.id, documentId, JSON.stringify(connected.body));
+  assert.equal(connected.body.documents.comments, undefined);
+  assert.equal(connected.body.commentsDocumentId, undefined);
   assert.equal(connected.body.identity, undefined);
   assert.equal(connected.body.canWrite, false);
-  complete("Connect answered the document ids and no identity");
+  complete("Connect named the Page document, no comments document and no identity");
 
-  // The sync socket opens on the cookie alone and stays open.
+  // The sync socket opens on the cookie alone and answers a sync round trip.
   const query = new URLSearchParams({
     sync: "automerge",
     formats: BUILD_FORMATS,
@@ -117,6 +126,10 @@ try {
         `${location.origin.replace(/^http/, "ws")}/render/${pageId}/sync?${query}`,
       );
       socket.binaryType = "arraybuffer";
+      globalThis.renderFrames = [];
+      socket.addEventListener("message", (event) =>
+        globalThis.renderFrames.push([...new Uint8Array(event.data)]),
+      );
       const state = await new Promise((resolve) => {
         socket.addEventListener("open", () => resolve("open"), { once: true });
         socket.addEventListener(
@@ -127,18 +140,44 @@ try {
           },
         );
       });
-      if (state !== "open") return { state };
-      globalThis.renderSocket = socket;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      return {
-        state,
-        later: socket.readyState === WebSocket.OPEN ? "open" : `state ${socket.readyState}`,
-      };
+      if (state === "open") globalThis.renderSocket = socket;
+      return state;
     },
     { pageId, query },
   );
-  assert.deepEqual(opened, { state: "open", later: "open" });
-  complete("The render sync socket opened on the cookie and was still open 2 s later");
+  assert.equal(opened, "open");
+  // One sync frame for the Page document, from an empty replica, encoded
+  // with the repository's own wire codec.
+  const tree = hostTreeOf(documentId);
+  const [, message] = A.generateSyncMessage(A.init(), A.initSyncState());
+  const request = encodeFrame({ t: "sync", doc: tree, m: message, r: 1 });
+  await reader.evaluate(
+    (bytes) => globalThis.renderSocket.send(new Uint8Array(bytes)),
+    [...request],
+  );
+  const SYNC_REPLY_MS = 10_000;
+  const deadline = Date.now() + SYNC_REPLY_MS;
+  let reply = null;
+  for (let seen = 0; !reply; ) {
+    assert.ok(
+      Date.now() < deadline,
+      `No sync answer for the Page document within ${SYNC_REPLY_MS} ms`,
+    );
+    const frames = await reader.evaluate(() => globalThis.renderFrames);
+    for (const bytes of frames.slice(seen)) {
+      const frame = decodeFrame(new Uint8Array(bytes));
+      if (frame?.t === "sync" && frame.doc === tree && frame.has === true) reply = frame;
+    }
+    seen = frames.length;
+    if (!reply) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(reply.doc, tree);
+  assert.ok(Array.isArray(reply.heads) && reply.heads.length > 0, JSON.stringify(reply.heads));
+  assert.equal(
+    await reader.evaluate(() => globalThis.renderSocket.readyState === WebSocket.OPEN),
+    true,
+  );
+  complete("The render sync socket opened on the cookie and answered a sync frame with heads");
 
   // The render cookie opens no signed-in route.
   const api = await reader.evaluate(async (pageId) => {
@@ -169,7 +208,13 @@ try {
   }, pageId);
   assert.equal(discovered.status, 200, JSON.stringify(discovered.body));
   // Only the host's own profile: no reader socket, the render one included.
-  const peers = Object.values(discovered.body.peerProfiles ?? {});
+  const profiles = discovered.body.peerProfiles;
+  assert.ok(profiles && typeof profiles === "object", JSON.stringify(discovered.body));
+  const peers = Object.values(profiles);
+  assert.ok(
+    peers.some((profile) => profile.principal === "service:pages"),
+    `the host's own profile: ${JSON.stringify(profiles)}`,
+  );
   assert.deepEqual(
     peers.filter((profile) => profile.principal !== "service:pages"),
     [],
