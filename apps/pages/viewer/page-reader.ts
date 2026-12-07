@@ -17,7 +17,18 @@
 // the Page's owner, when `owner` is set), the socket is admitted, and the
 // local document satisfies `until`. A document that doesn't within
 // `catchUpMs` rejects with `stale`.
-import { concatMap, filter, firstValueFrom, fromEventPattern, of, startWith, timeout } from "rxjs";
+import {
+  Observable,
+  asyncScheduler,
+  concatMap,
+  filter,
+  firstValueFrom,
+  fromEventPattern,
+  of,
+  race,
+  startWith,
+  timeout,
+} from "rxjs";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { socketTransport } from "../sync/wire.ts";
@@ -49,6 +60,15 @@ export type PageReader = {
 
 /** How long the reader waits for the document to satisfy `until`. */
 export const PAGE_READER_CATCH_UP_MS = 10_000;
+
+/** Errors with `signal`'s reason once it aborts, and emits nothing before. */
+const aborted$ = (signal: AbortSignal) =>
+  new Observable<never>((subscriber) => {
+    const fail = () => subscriber.error(signal.reason);
+    if (signal.aborted) return fail();
+    signal.addEventListener("abort", fail, { once: true });
+    return () => signal.removeEventListener("abort", fail);
+  });
 
 /** A reason the reader could not open the Page. */
 export class PageReaderRefused extends Error {
@@ -134,6 +154,9 @@ export async function openPageReader({
  * when absent). Resolves and rejects as `openPageReader` does once its
  * answer is checked: `busy` or `unavailable` when the socket doesn't open,
  * `stale` when the document doesn't satisfy `until` within `catchUpMs`.
+ * An abort of `signal` rejects every wait at once with its reason, and a
+ * load it interrupts opens no socket. `scheduler` runs the reader's
+ * timers: the catch-up bound and its replicas' lookups.
  *
  * With `awaitSources`, it also waits until the sources document's answer is
  * no longer `unknown` (page-source-store.ts `sourcesAnswer`): open, settled
@@ -151,6 +174,7 @@ export async function connectPageReader({
   awaitSources = false,
   signal,
   catchUpMs = PAGE_READER_CATCH_UP_MS,
+  scheduler = asyncScheduler,
 }: {
   pageId: string;
   answer: PageReaderAnswer;
@@ -160,13 +184,19 @@ export async function connectPageReader({
   awaitSources?: boolean;
   signal: AbortSignal;
   catchUpMs?: number;
+  scheduler?: import("rxjs").SchedulerLike;
 }): Promise<PageReader> {
+  signal.throwIfAborted();
   const peerId = `b-${crypto.randomUUID()}`;
   const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     ...BACKEND_LIMITS,
     peerId,
   });
+  if (signal.aborted) {
+    backend.shutdown();
+    signal.throwIfAborted();
+  }
   const sockets: WebSocket[] = [];
   // Whether the socket is up: lookups run only on it, and none starts once
   // it closes.
@@ -178,6 +208,7 @@ export async function connectPageReader({
     link: () => (linked ? 1 : undefined),
     linked: () => linked,
     stored: () => false,
+    scheduler,
   };
   const sources = new HostDocReplica({
     ...lookups,
@@ -226,8 +257,9 @@ export async function connectPageReader({
       refusal ??= admissionCloseOutcome(event);
     });
     try {
-      await socketOpened(socket);
+      await socketOpened(socket, signal);
     } catch (cause) {
+      signal.throwIfAborted();
       throw new PageReaderRefused(
         refusal?.code === "temporarily_unavailable" ? "busy" : "unavailable",
         "The Page's sync connection didn't open",
@@ -247,14 +279,17 @@ export async function connectPageReader({
     // The first find synchronized once; later changes may still bring the
     // document up to what the caller waits for. Each change checks, in order.
     const reached = await firstValueFrom(
-      fromEventPattern(
-        (listener) => handle.on("change", listener),
-        (listener) => handle.off("change", listener),
-      ).pipe(
-        startWith(null),
-        concatMap(() => caughtUp()),
-        filter(Boolean),
-        timeout({ first: catchUpMs, with: () => of(false) }),
+      race(
+        fromEventPattern(
+          (listener) => handle.on("change", listener),
+          (listener) => handle.off("change", listener),
+        ).pipe(
+          startWith(null),
+          concatMap(() => caughtUp()),
+          filter(Boolean),
+          timeout({ first: catchUpMs, with: () => of(false), scheduler }),
+        ),
+        aborted$(signal),
       ),
     );
     if (!reached)
@@ -264,9 +299,12 @@ export async function connectPageReader({
     if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
     if (awaitSources)
       await firstValueFrom(
-        answer$.pipe(
-          filter((state) => state !== "unknown"),
-          timeout({ first: catchUpMs, with: () => of("unknown") }),
+        race(
+          answer$.pipe(
+            filter((state) => state !== "unknown"),
+            timeout({ first: catchUpMs, with: () => of("unknown"), scheduler }),
+          ),
+          aborted$(signal),
         ),
       );
     signal.throwIfAborted();

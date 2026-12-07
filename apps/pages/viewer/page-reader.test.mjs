@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { VirtualTimeScheduler } from "rxjs";
 import * as A from "@automerge/automerge";
 import { interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
@@ -10,7 +11,7 @@ import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { readableFormats } from "../model/document-types.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
 import { until } from "../sync/test-helpers.mjs";
-import { pageSyncAddress } from "./page-connection.ts";
+import { pageSyncAddress, socketOpened } from "./page-connection.ts";
 import { PageReaderRefused, connectPageReader, openPageReader } from "./page-reader.ts";
 
 const P1 = "11111111-1111-4111-8111-111111111111";
@@ -106,6 +107,15 @@ async function renderHost(t, { sources = false } = {}) {
   }
   const opened = [];
   const sockets = [];
+  // Frames the reader sends for a document in `held` wait here until the
+  // test lets them through.
+  const held = new Set();
+  const queued = [];
+  let deliver;
+  const release = (id) => {
+    held.delete(id);
+    for (const frame of queued.splice(0)) deliver(frame);
+  };
   t.mock.method(globalThis, "WebSocket", function (url) {
     opened.push(String(url));
     sockets.push(this);
@@ -116,7 +126,11 @@ async function renderHost(t, { sources = false } = {}) {
     this.addEventListener = events.addEventListener.bind(events);
     this.removeEventListener = events.removeEventListener.bind(events);
     this.dispatchEvent = events.dispatchEvent.bind(events);
-    this.send = (bytes) => link.client.send(decodeFrame(bytes));
+    deliver = (frame) => {
+      if (held.has(frame.doc)) queued.push(frame);
+      else link.client.send(frame);
+    };
+    this.send = (bytes) => deliver(decodeFrame(bytes));
     this.close = () => {
       this.readyState = 3;
       link.client.close();
@@ -151,7 +165,7 @@ async function renderHost(t, { sources = false } = {}) {
       signal: new AbortController().signal,
       ...options,
     });
-  return { opened, sockets, connect };
+  return { opened, sockets, connect, documents, held, release };
 }
 /** The answer `answer$` holds now. */
 const current = (answer$) => {
@@ -231,4 +245,71 @@ test("after disconnect, nothing the reader holds looks a document up again", asy
   } finally {
     reader.close();
   }
+});
+
+/** Run `scheduler`'s virtual clock forward by `ms`. */
+const advance = (scheduler, ms) => {
+  const target = scheduler.frame + ms;
+  scheduler.maxFrames = target;
+  scheduler.flush();
+  scheduler.frame = target;
+  scheduler.maxFrames = Infinity;
+};
+/** Timers still armed on `scheduler`. */
+const armed = (scheduler) => scheduler.actions.filter((action) => !action.closed).length;
+/** How `promise` stands once pending callbacks have run. */
+const outcome = (promise) =>
+  Promise.race([
+    promise.then(
+      () => "resolved",
+      (error) => error,
+    ),
+    new Promise((resolve) => setImmediate(() => resolve("pending"))),
+  ]);
+
+test("an abort while the reader loads rejects at once and opens no socket", async (t) => {
+  const { opened, connect } = await renderHost(t);
+  const controller = new AbortController();
+  const reading = connect({ signal: controller.signal });
+  controller.abort(new Error("gone"));
+  await assert.rejects(reading, /gone/);
+  assert.equal(opened.length, 0);
+  // An abort before the call reads nothing either.
+  await assert.rejects(connect({ signal: AbortSignal.abort(new Error("early")) }), /early/);
+  assert.equal(opened.length, 0);
+});
+
+test("an abort during the sources wait rejects at once and leaves no timer armed", async (t) => {
+  const host = await renderHost(t, { sources: true });
+  host.held.add(host.documents.sources.id);
+  const scheduler = new VirtualTimeScheduler();
+  const controller = new AbortController();
+  let caughtUp = false;
+  const reading = host.connect({
+    awaitSources: true,
+    signal: controller.signal,
+    scheduler,
+    until: () => (caughtUp = true),
+  });
+  await until(() => caughtUp, { label: "the Page document catches up" });
+  assert.equal(await outcome(reading), "pending", "the sources lookup is held");
+  assert.ok(armed(scheduler) > 0, "the sources lookup's deadline is armed");
+  controller.abort(new Error("gone"));
+  const result = await outcome(reading);
+  assert.match(String(result), /gone/, "the wait rejects with the abort's reason");
+  assert.equal(armed(scheduler), 0, "no lookup, retry or catch-up timer is left");
+  assert.equal(host.sockets[0].readyState, 3);
+});
+
+test("socketOpened rejects at once when its signal aborts, and waits on without one", async () => {
+  const socket = Object.assign(new EventTarget(), { readyState: 0 });
+  const controller = new AbortController();
+  const watched = socketOpened(socket, controller.signal);
+  const unwatched = socketOpened(socket);
+  controller.abort(new Error("gone"));
+  assert.match(String(await outcome(watched)), /gone/);
+  assert.equal(await outcome(unwatched), "pending");
+  socket.dispatchEvent(new Event("open"));
+  assert.equal(await outcome(unwatched), "resolved");
+  await assert.rejects(socketOpened(socket, AbortSignal.abort(new Error("early"))), /early/);
 });

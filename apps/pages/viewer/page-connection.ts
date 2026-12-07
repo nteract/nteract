@@ -33,19 +33,33 @@ export function connectionAccess(access: unknown): LocalAccessRecord & { revisio
   return access as LocalAccessRecord & { revision: number };
 }
 
-/** Resolves when `socket` opens; rejects if it closes or errors first. */
-export function socketOpened(socket: WebSocket) {
+/** Resolves when `socket` opens; rejects if it closes or errors first, or
+ * with `signal`'s reason as soon as `signal` aborts. */
+export function socketOpened(socket: WebSocket, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     if (socket.readyState === 1) return resolve();
+    const settle = (outcome: () => void) => {
+      socket.removeEventListener("open", opened);
+      socket.removeEventListener("close", fail);
+      socket.removeEventListener("error", fail);
+      signal?.removeEventListener("abort", abort);
+      outcome();
+    };
+    const opened = () => settle(resolve);
     const fail = () =>
-      reject(
-        Object.assign(Error("The sync connection closed."), {
-          code: "NETWORK_ERROR",
-        }),
+      settle(() =>
+        reject(
+          Object.assign(Error("The sync connection closed."), {
+            code: "NETWORK_ERROR",
+          }),
+        ),
       );
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("close", fail, { once: true });
-    socket.addEventListener("error", fail, { once: true });
+    const abort = () => settle(() => reject(signal?.reason));
+    socket.addEventListener("open", opened);
+    socket.addEventListener("close", fail);
+    socket.addEventListener("error", fail);
+    signal?.addEventListener("abort", abort);
   });
 }
 
