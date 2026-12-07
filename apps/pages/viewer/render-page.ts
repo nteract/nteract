@@ -21,7 +21,9 @@
 // - draw: every block, read-only (wordgard-page-config.ts with `card:
 //   false`), views live in their frames, views, dataframes and images at
 //   once, every asset through render-assets.ts. `?view=<view_id>` draws that
-//   view alone.
+//   view alone, whether or not a block on the Page names it. A view the
+//   connect answer doesn't list ends the page `view_not_found` before the
+//   reader opens.
 // - watch: the widgets (widget-report.ts), and KaTeX when the draw holds
 //   math, until each has drawn or given up, or RENDER_DEADLINE_MS.
 // - finish: the report in `script#pages-render-report`, then
@@ -97,7 +99,7 @@ const SHOWN: Record<string, string> = {
   render_link_limit:
     "Too many render links are open for this Page. Ask the agent for a new link in a few minutes.",
   render_unavailable: "Render links are off on this deployment.",
-  view_not_found: "This view isn't on the Page.",
+  view_not_found: "No view with this id is saved on this Page.",
 };
 
 /** The sentence the page shows for a failure with `code`. */
@@ -195,8 +197,23 @@ export async function connectRender(
   };
 }
 
-/** The spans that draw `viewId` alone, or null when no block holds it. */
-function viewSpans(doc: A.Doc<PageDoc>, viewId: string): A.Span[] | null {
+/**
+ * Whether the connect answer's `documents` lists view `viewId`. The host
+ * lists every view it holds a write for, placed on the Page or not
+ * (worker/index.ts `viewDocumentIds`), and issues a link only for one of
+ * those.
+ */
+export function savedView(documents: unknown, viewId: string): boolean {
+  const views = plainObject(documents) ? documents.views : undefined;
+  return plainObject(views) && Object.hasOwn(views, viewId) && typeof views[viewId] === "string";
+}
+
+/**
+ * The spans that draw `viewId` alone: the first block on the Page that names
+ * it, with that block's attributes, or a view block that carries only
+ * `view_id` when none does.
+ */
+function viewSpans(doc: A.Doc<PageDoc>, viewId: string): A.Span[] {
   for (const id of orderedBlockIds(doc))
     for (const span of A.spans(doc, textPath(id))) {
       if (span.type !== "block" || String(span.value.type) !== VIEW_BLOCK) continue;
@@ -205,7 +222,12 @@ function viewSpans(doc: A.Doc<PageDoc>, viewId: string): A.Span[] | null {
       if (String(attrs?.view_id ?? "") === viewId)
         return [{ ...span, value: { ...span.value, parents: [] } }];
     }
-  return null;
+  return [
+    {
+      type: "block",
+      value: { type: VIEW_BLOCK, parents: [], attrs: { view_id: viewId }, isEmbed: false },
+    },
+  ];
 }
 
 /** A footnote's text, with its inline marks; a link draws as text. */
@@ -259,8 +281,7 @@ function drawFootnotes(document: Document, article: HTMLElement, doc: A.Doc<Page
 /**
  * Draw `doc` into `mount` as an open Page lays it out (main.tsx: `main.workspace.document >
  * article`), read-only: its title, every block and its footnotes, or the
- * view `viewId` alone. Returns the drawn `main`, or null when `viewId`
- * names no view on the Page.
+ * view `viewId` alone. Returns the drawn `main`.
  */
 function drawPage(
   document: Document,
@@ -270,13 +291,10 @@ function drawPage(
     viewId,
     config,
   }: { viewId: string | null; config: () => ReturnType<typeof readOnlyPageConfig> },
-): HTMLElement | null {
+): HTMLElement {
   const blocks: { id: string; spans: A.Span[] }[] = [];
-  if (viewId) {
-    const spans = viewSpans(doc, viewId);
-    if (!spans) return null;
-    blocks.push({ id: viewId, spans });
-  } else
+  if (viewId) blocks.push({ id: viewId, spans: viewSpans(doc, viewId) });
+  else
     for (const id of orderedBlockIds(doc)) blocks.push({ id, spans: A.spans(doc, textPath(id)) });
   const main = document.createElement("main");
   main.className = viewId
@@ -445,9 +463,7 @@ export function renderPage({
         const loaded = () => (mathReady = true);
         void loadMath().then(loaded, loaded);
       }
-      dispatch(
-        drawn ? { type: "drawn" } : refused("view_not_found", `No view ${viewId} on this Page.`),
-      );
+      dispatch({ type: "drawn" });
     };
 
     /** The report for the final state, measured while the page stands as
@@ -532,10 +548,13 @@ export function renderPage({
           return;
         case "connect":
           void connectRender(fetcher, pageId, controller.signal).then((outcome) => {
-            if ("answer" in outcome) {
+            if (!("answer" in outcome)) dispatch(outcome);
+            else if (viewId && !savedView(outcome.answer.documents, viewId))
+              dispatch(refused("view_not_found", `No view ${viewId} is saved on this Page.`));
+            else {
               answer = outcome.answer;
               dispatch({ type: "connected" });
-            } else dispatch(outcome);
+            }
           }, fail("render_failed"));
           return;
         case "read":

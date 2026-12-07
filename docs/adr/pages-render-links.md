@@ -193,7 +193,13 @@ free.
 - `?theme=light|dark` picks the theme, else the system preference. The
   stored preference never decides it and is never written; the shell may
   read it before the render page runs. `?view=<view_id>` draws that one view
-  alone, for a tight screenshot.
+  alone, for a tight screenshot, whether or not a block on the Page names
+  it. A saved view draws before it is placed: drawing one view needs only
+  its linkage and the frame that draws it, and an agent's loop is save,
+  look, fix, then place. A view no block names draws as a view block that
+  carries only `view_id`. `view_not_found` means the Page holds no saved
+  view with that id; the page reads that from the connect answer's
+  `documents.views` before it opens the reader.
 - It sets `data-render-state` on the root element to `loading`, then `settled`
   or `failed`. `failed` means the Page could not be read or drawn, including
   a load that outlasts its 20-second deadline (`render_timeout`); every
