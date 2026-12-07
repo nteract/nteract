@@ -389,7 +389,7 @@ Open the url once. Wait until data-render-state on the root element reads settle
 
 - drawn: it drew.
 - failed: it drew an error, its data couldn't be fetched, or its renderer didn't load.
-- blocked: the view can't be shown, and message says why. Most often a view node names an id the Page holds no view by; a view document that can't be read or isn't available, a spec the chart check refuses, or a Page past its view limit blocks it too.
+- blocked: the view can't be shown, and message says why: a view node names an id no saved view has, the view document can't be read or isn't available, the chart check refuses the spec, or the Page is past its view limit.
 - waiting: it hadn't finished when the page settled, 20 seconds after the draw.
 
 For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters. A table or diagram still waiting carries its loading status the same way when it shows one. message is empty for every other widget, except a view drawn as a caption, whose message is the caption's text.
@@ -577,7 +577,7 @@ A view runs in a sandboxed frame with an opaque origin.
 - Network: fetch and WebSocket may reach any host, but not a data: or blob: URL. A server sees Origin: null, so a cross-origin read needs a CORS answer that allows any origin. Images and media load from any host; fonts from https: or data:; stylesheets from https: or inline; workers only from a blob. Nested frames are refused.
 - Layout: the frame's base styles set a 14px system font and the Page's background. Buttons and range inputs have min-height: 44px, so a compact control sets its own min-height. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
 - Height: the frame grows to the body's height by itself, up to 100000 px. Don't set a height on the view or give the whole view an inner scroller.
-- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.${renderLinks ? " After saving and placing the view, a render link shows what it draws, described in See what a view draws below." : ""}
+- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.${renderLinks ? " After saving the view, a render link shows what it draws, described in See what a view draws below." : ""}
 
 ## Dry-run locally
 

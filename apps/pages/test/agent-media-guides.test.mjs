@@ -426,7 +426,7 @@ const RENDER_GUIDE_FACTS = [
   "script#pages-render-report",
   "document: { width, height }",
   "Each widget is { kind, id, state, message, height }",
-  "- blocked: the view can't be shown, and message says why. Most often a view node names an id the Page holds no view by;",
+  "- blocked: the view can't be shown, and message says why: a view node names an id no saved view has, the view document can't be read or isn't available, the chart check refuses the spec, or the Page is past its view limit.",
   "For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters.",
   "set the viewport height to the report's document.height",
   "view=<view_id>",
@@ -486,7 +486,7 @@ test("with render links on, the views guide says how to see a render, and the gu
   assert.ok(views.indexOf("## Dry-run locally") < views.indexOf("## See what a view draws"));
   assert.ok(
     views.includes(
-      "After saving and placing the view, a render link shows what it draws, described in See what a view draws below.",
+      "After saving the view, a render link shows what it draws, described in See what a view draws below.",
     ),
   );
   const pointer = `[See what a view draws](${origin}/llms/views.txt)`;
