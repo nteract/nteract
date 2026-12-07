@@ -748,3 +748,31 @@ test("a render socket from an OAuth link closes within one renewal of the grant'
   await settle();
   assert.ok(render.socket.closed, "closed at the next renewal");
 });
+
+test("a renewal that resolves after the socket closed changes nothing", async (t) => {
+  const h = await setup(t);
+  const terms = h.page.renderSocketTerms.bind(h.page);
+  let release;
+  h.page.renderSocketTerms = (request) => {
+    const base = terms(request);
+    return {
+      ...base,
+      renew: async () => {
+        await new Promise((resolve) => (release = resolve));
+        return base.renew();
+      },
+    };
+  };
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  const renewed = t.mock.method(h.page.plain, "renew");
+  const timeouts = t.mock.method(globalThis, "setTimeout");
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.ok(release, "a renewal is in flight");
+  render.socket.close();
+  await settle();
+  release();
+  await settle();
+  assert.equal(renewed.mock.callCount(), 0, "the closed connection is not renewed");
+  assert.equal(timeouts.mock.callCount(), 0, "and no expiry timer is armed for it");
+});

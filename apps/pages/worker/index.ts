@@ -10864,6 +10864,7 @@ export class Page {
     const renewal = setInterval(() => {
       void (async () => {
         const renewed = await renew();
+        if (conn.closed) return;
         if (renewed.principal !== identity.principal || renewed.canWrite !== identity.canWrite)
           throw new PermissionDenied("Credential changed");
         loadedPageValue(this.plain, "sync host").renew(conn, renewed);
