@@ -4698,12 +4698,17 @@ type SocketTerms = {
   requiredTypes?: readonly string[];
   /** The only document kinds the connection reads (PlainConnection). */
   readableKinds?: ReadonlySet<string>;
+  /** Every change the connection sends is stripped before admission
+   * (PlainConnection). */
+  readOnly?: true;
   /** `false` keeps the connection out of presence: no profile, no ephemeral
    * frame in or out (HostConnection), and opening or closing it starts no
    * presence, activity or comment inbox work. */
   ephemeral?: false;
   /** The renewed identity, every 15 seconds, in place of authenticating the
-   * upgrade request again. A socket with its own renewal never hibernates. */
+   * upgrade request again. A socket with its own renewal never hibernates,
+   * nor does one with any other term: a hibernated socket's attachment
+   * carries none of them. */
   renew?: () => Promise<PageIdentity>;
 };
 /** What a render socket reads: the Page and its sources and views, never
@@ -7880,7 +7885,7 @@ export class Page {
 
   /**
    * A render socket reads the Page and its sources and views and never its
-   * comments, takes no part in presence, and renews against its session
+   * comments, writes nothing, takes no part in presence, and renews against its session
    * capability: the hop's own header, verified again with its OAuth grant,
    * never authenticate(). The rebuilt identity's leases are derived again,
    * so the socket ends at the capability's `exp` at the latest.
@@ -7896,6 +7901,7 @@ export class Page {
     return {
       requiredTypes: [PAGE_MODULE.type],
       readableKinds: RENDER_READABLE_KINDS,
+      readOnly: true,
       ephemeral: false,
       renew: async () =>
         withDomainAccess(
@@ -10708,8 +10714,16 @@ export class Page {
       return socketUpgrade(client);
     }
     // A socket that renews its own credential stays resident: the
-    // hibernated path re-authenticates with an OIDC session check only.
-    const sessionCheck = terms.renew ? null : (this.oidcSessionChecks?.get(identity) ?? null);
+    // hibernated path re-authenticates with an OIDC session check only. So
+    // does a socket with any other term, which a hibernated socket's
+    // attachment does not carry.
+    const resident =
+      terms.renew !== undefined ||
+      terms.readOnly !== undefined ||
+      terms.readableKinds !== undefined ||
+      terms.ephemeral !== undefined ||
+      terms.requiredTypes !== undefined;
+    const sessionCheck = resident ? null : (this.oidcSessionChecks?.get(identity) ?? null);
     const reauthAt = started + OIDC_REAUTH_MS;
     const projectBound =
       Number.isFinite(admittedExpiresAt) &&
@@ -10817,6 +10831,7 @@ export class Page {
       formats,
       senderId: sender.senderId,
       readableKinds: terms.readableKinds,
+      readOnly: terms.readOnly,
       ephemeral: terms.ephemeral,
     });
     const wire = {

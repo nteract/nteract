@@ -578,10 +578,11 @@ test("a render socket takes no part in presence, in or out", async (t) => {
   assert.deepEqual(relayed, []);
 });
 
-test("a render socket writes nothing: a Page change is stripped and a sources change refused", async (t) => {
-  const h = await setup(t);
+/** Give the Page a JavaScript source and a Vega-Lite view, and answer the
+ * ids of the Page, sources and view documents. */
+async function sourcedAndViewed(h) {
   const read = await h.tool("member", "read_page", { include_content: false });
-  const sourced = await h.tool("member", "edit_page", {
+  const edited = await h.tool("member", "edit_page", {
     revision: read.body.revision,
     operations: [
       {
@@ -594,42 +595,114 @@ test("a render socket writes nothing: a Page change is stripped and a sources ch
       },
     ],
   });
-  assert.equal(sourced.status, 200, JSON.stringify(sourced.body));
-  const sourcesId = (await h.call("member", `/api/connect?page=${pageId}`)).body.documents.sources
-    .id;
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  const viewed = await h.tool("member", "edit_page", {
+    revision: (await h.tool("member", "read_page", { include_content: false })).body.revision,
+    operations: [
+      {
+        op: "set_view",
+        view_id: "daily",
+        title: "Daily",
+        media_type: "application/vnd.vegalite.v6+json",
+        spec: { data: { values: [{ a: 1 }] }, mark: "point" },
+        data: {},
+        view_revision: null,
+      },
+    ],
+  });
+  assert.equal(viewed.status, 200, JSON.stringify(viewed.body));
+  const { documents } = (await h.call("member", `/api/connect?page=${pageId}`)).body;
+  assert.ok(documents.views?.daily, JSON.stringify(documents));
+  return { page: documentId(h), sources: documents.sources.id, view: documents.views.daily };
+}
+
+const storedHeads = async (h, id) => A.getHeads(await h.page.plain.host.document(hostTreeOf(id)));
+
+test("a render socket writes nothing: every change it sends is dropped unrefused", async (t) => {
+  const h = await setup(t);
+  const ids = await sourcedAndViewed(h);
   const member = await opened(await viewerUpgrade(h));
-  await member.sync(documentId(h));
+  for (const id of Object.values(ids)) await member.sync(id);
   const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
-  const page = await render.sync(documentId(h));
-  const before = hostHeads(h);
-  const heard = member.of(documentId(h), "sync").length;
-  const changed = A.change(page.doc, (draft) => {
-    draft.title = "Changed by a render socket";
-  });
-  await render.sync(documentId(h), changed, page.state);
-  assert.deepEqual(hostHeads(h), before, "the Page document is unchanged");
+  const stripped = h.page.plain.host.stats.stripped;
+  for (const [kind, id] of Object.entries(ids)) {
+    const synced = await render.sync(id);
+    assert.notDeepEqual(A.getHeads(synced.doc), [], `${kind} is read`);
+    const before = await storedHeads(h, id);
+    const heard = member.of(id, "sync").length;
+    const changed = A.change(synced.doc, (draft) => {
+      draft.renderWrote = kind;
+    });
+    await render.sync(id, changed, synced.state);
+    assert.deepEqual(await storedHeads(h, id), before, `${kind} is unchanged`);
+    assert.deepEqual(
+      member
+        .of(id, "sync")
+        .slice(heard)
+        .filter((frame) => frame.m),
+      [],
+      `the member hears nothing of the ${kind} change`,
+    );
+    assert.deepEqual(render.of(id, "refused"), [], `the ${kind} change is not refused`);
+  }
+  assert.ok(h.page.plain.host.stats.stripped > stripped, "the changes were stripped");
   assert.equal(h.page.handle.doc().title, "Rendered");
-  assert.equal(
-    member
-      .of(documentId(h), "sync")
-      .slice(heard)
-      .filter((frame) => frame.m).length,
-    0,
-    "the member receives nothing",
-  );
-  // The sources document is read, and a change to it is refused by name.
-  const sources = await render.sync(sourcesId);
-  assert.notDeepEqual(A.getHeads(sources.doc), []);
-  const sourcesHeads = A.getHeads(h.page.sourcesHandle.doc());
-  const edited = A.change(sources.doc, (draft) => {
-    draft.extra = "render";
+  assert.equal(render.socket.closed, null);
+});
+
+test("a render socket's sources change gets one answer whatever actor id it claims", async (t) => {
+  const h = await setup(t);
+  const ids = await sourcedAndViewed(h);
+  // The member writes the Page from its own socket, so its actor id is
+  // claimed by the member.
+  const member = await opened(await viewerUpgrade(h));
+  const memberActor = "ab".repeat(16);
+  const page = await member.sync(ids.page);
+  const written = A.change(A.clone(page.doc, { actor: memberActor }), (draft) => {
+    draft.title = "Member title";
   });
-  await render.sync(sourcesId, edited, sources.state);
-  assert.deepEqual(A.getHeads(h.page.sourcesHandle.doc()), sourcesHeads);
-  assert.ok(
-    render.of(sourcesId, "refused").some((frame) => frame.code === "request_rejected"),
-    JSON.stringify(render.of(sourcesId, "refused")),
-  );
+  await member.sync(ids.page, written, page.state);
+  assert.equal(h.page.handle.doc().title, "Member title");
+  assert.equal(h.page.plain.host.actor(memberActor)?.principal, h.member);
+  await member.sync(ids.sources);
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  const actors = {
+    member: memberActor,
+    host: h.page.plain.hostActorPrefix + "cd".repeat(8),
+    fresh: "ef".repeat(16),
+  };
+  const answers = {};
+  for (const [name, actor] of Object.entries(actors)) {
+    const synced = await render.sync(ids.sources);
+    const before = await storedHeads(h, ids.sources);
+    const heard = member.of(ids.sources, "sync").length;
+    const frames = render.frames.length;
+    const changed = A.change(A.clone(synced.doc, { actor }), (draft) => {
+      draft.renderWrote = name;
+    });
+    await render.sync(ids.sources, changed, synced.state);
+    answers[name] = {
+      heads: JSON.stringify(await storedHeads(h, ids.sources)) === JSON.stringify(before),
+      heard: member
+        .of(ids.sources, "sync")
+        .slice(heard)
+        .filter((frame) => frame.m).length,
+      replies: render.frames
+        .slice(frames)
+        .map((frame) => frame.t)
+        .filter((type, index, all) => all.indexOf(type) === index)
+        .sort(),
+      open: render.socket.closed === null,
+    };
+  }
+  assert.deepEqual(answers.fresh, {
+    heads: true,
+    heard: 0,
+    replies: ["sync"],
+    open: true,
+  });
+  assert.deepEqual(answers.member, answers.fresh);
+  assert.deepEqual(answers.host, answers.fresh);
 });
 
 test("a render socket renews against its capability and closes at its expiry", async (t) => {

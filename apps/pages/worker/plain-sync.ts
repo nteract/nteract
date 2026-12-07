@@ -50,6 +50,12 @@ export type PlainConnection = HostConnection & {
    * declared and whatever id it asks for. Unset, `formats` alone decide.
    */
   readableKinds?: ReadonlySet<string>;
+  /**
+   * `true`: every change this connection sends is stripped before
+   * admission, for every document, whatever its access says. It is never
+   * refused by name and reaches no other peer.
+   */
+  readOnly?: true;
   access?: Pick<ConnectionAccessShape, "role"> & Partial<ConnectionAccessShape>;
   rounds?: RoundsState;
   refusals?: RefusalMap;
@@ -538,7 +544,8 @@ export class PlainSync {
    * Accept an authenticated browser socket. Returns the connection.
    *  `formats` are the `{ type, format }` pairs the client reads; a
    *  connection without them reads every served document. `readableKinds`
-   *  narrows that to the kinds listed (PlainConnection). `ephemeral: false`
+   *  narrows that to the kinds listed, and `readOnly` strips every change
+   *  it sends (PlainConnection). `ephemeral: false`
    *  keeps the connection out of presence: it is not in `profiles()`, and it
    *  neither sends nor receives an ephemeral frame (HostConnection). When
    *  `transport` is provided (hibernatable WebSocket), it is used directly
@@ -553,6 +560,7 @@ export class PlainSync {
       senderId,
       transport,
       readableKinds,
+      readOnly,
       ephemeral,
     }: {
       features?: string[];
@@ -560,6 +568,7 @@ export class PlainSync {
       senderId?: string;
       transport?: WireTransport;
       readableKinds?: ReadonlySet<string>;
+      readOnly?: boolean;
       ephemeral?: boolean;
     } = {},
   ): PlainConnection {
@@ -590,6 +599,7 @@ export class PlainSync {
       rounds: ROUNDS_EMPTY,
       refusals: new Map(),
       ...(readableKinds && { readableKinds }),
+      ...(readOnly === true && { readOnly }),
       ...(ephemeral === false && { ephemeral }),
     });
     return conn;
@@ -907,13 +917,15 @@ export class PlainSync {
   }
 
   /**
-   * The role gate. A write whose author lacks the access the document's
-   *  module says a write needs is stripped, unless the module refuses such
-   *  writes (`deniedWrites: "refuse"`): then it passes, and admission refuses
-   *  it by name. A document with no module passes too, so admission refuses
-   *  the write by name instead of stripping it.
+   * The role gate. A read-only connection's write is stripped. A write whose
+   *  author lacks the access the document's module says a write needs is
+   *  stripped, unless the module refuses such writes (`deniedWrites:
+   *  "refuse"`): then it passes, and admission refuses it by name. A document
+   *  with no module passes too, so admission refuses the write by name
+   *  instead of stripping it.
    */
   #canWrite(conn: PlainConnection, doc: HostDocument) {
+    if (conn.readOnly) return false;
     const module = this.#moduleOf(doc);
     if (!module || module.deniedWrites === "refuse") return true;
     return this.#mayWrite(conn, module);
