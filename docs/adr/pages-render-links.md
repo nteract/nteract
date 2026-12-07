@@ -2,6 +2,14 @@
 
 **Status:** Proposed, 2026-12-06.
 
+**Authoring update, 2026-12-07.** The implemented link flow supersedes
+Decision 5 below. With render links enabled, an eligible agent receives
+`preview: { url, expires_at }` in the successful `edit_page` receipt for a
+Page `set_view`. Opening the URL draws that saved view in the agent's browser.
+Ordinary reads keep their existing schema. The server-rendered image flow
+remains a proposal. See [the Pages reference](../../apps/pages/REFERENCE.md)
+for the current contract.
+
 ## Context
 
 An agent that writes a Page cannot see it. `set_view` checks a module's imports

@@ -9,7 +9,6 @@ import { world } from "./projects-fixture.mjs";
 import { headsFor } from "./revisions.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
 import { tools } from "../mcp.ts";
-import { RENDER_LINK_HINT } from "./render-links.ts";
 
 // The Projects fixture stubs native transport. Supply mutable document handles
 // for journal tests; record-admission behavior has its own integration suite.
@@ -271,12 +270,15 @@ test("alias edits replay the physical journal and keep the stale-revision fence"
   assert.equal(wrongDocument.body.code, "invalid_revision", JSON.stringify(wrongDocument.body));
 });
 
-test("a set_view on Project content answers without the render hint; the same call on a Page carries it", async (t) => {
+test("a set_view on Project content answers without preview; the same call on a Page carries preview", async (t) => {
   const w = await world(t);
+  w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = "https://pages.invalid";
   w.env.PAGES_RENDER_LINKS = "true";
   const project = await w.createProject();
   const page = await w.createPage({ title: "Charted" });
   assert.equal(page.status, 200, JSON.stringify(page.body));
+  const child = await w.createPage({ title: "Inside project", project_id: project.project_id });
+  assert.equal(child.status, 200, JSON.stringify(child.body));
   const view = {
     op: "set_view",
     view_id: "points",
@@ -300,10 +302,20 @@ test("a set_view on Project content answers without the render hint; the same ca
   assert.equal(content.status, 200, JSON.stringify(content.body));
   assert.equal(content.body.kind, "project");
   assert.equal(content.body.view_revision, "1");
+  assert.equal(Object.hasOwn(content.body, "preview"), false);
   assert.equal(Object.hasOwn(content.body, "hint"), false);
-  const onPage = await setView({ page_id: page.body.page_id });
-  assert.equal(onPage.status, 200, JSON.stringify(onPage.body));
-  assert.equal(onPage.body.hint, RENDER_LINK_HINT);
+  for (const pageId of [page.body.page_id, child.body.page_id]) {
+    const onPage = await setView({ page_id: pageId });
+    assert.equal(onPage.status, 200, JSON.stringify(onPage.body));
+    assert.equal(Object.hasOwn(onPage.body, "hint"), false);
+    const preview = onPage.body.preview;
+    assert.equal(typeof preview?.url, "string", JSON.stringify(onPage.body));
+    assert.equal(typeof preview?.expires_at, "string", JSON.stringify(onPage.body));
+    const url = new URL(preview.url);
+    assert.equal(url.pathname, `/render/${pageId}`);
+    assert.equal(url.search, "?view=points");
+    assert.match(url.hash, /^#t=pr1\./);
+  }
 });
 
 for (const damage of [

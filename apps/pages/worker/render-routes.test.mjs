@@ -612,7 +612,7 @@ async function oauthToken(w) {
     clientId,
     redirectUri,
     resource: `${origin}/mcp`,
-    scope: "pages:read offline_access",
+    scope: "pages:read pages:write offline_access",
     codeChallenge: await secretHash(verifier),
     identity: { principal: w.owner, namespace, displayName: "Fixture" },
   });
@@ -647,20 +647,24 @@ const mcpAs = async (w, authorization, name, args) => {
   return (await response.json()).result;
 };
 
-/** A one-view reader for a Page host: `chart`, a Vega-Lite view. */
-const oneView = () => ({
-  ids: () => ["chart"],
-  doc: () => ({
-    revision: "1",
-    title: "Chart",
-    media_type: "application/vnd.vegalite.v6+json",
-    data: { usage: { source_id: "usage" } },
-    spec: JSON.stringify({ mark: "bar" }),
-    producer: { kind: "agent", at: new Date().toISOString(), by: {} },
-  }),
+/** One Vega-Lite set_view operation with inline data, ready for edit_page. */
+const inlineChart = (view_id = "chart", value = 1, view_revision = null) => ({
+  op: "set_view",
+  view_id,
+  title: `Chart ${value}`,
+  media_type: "application/vnd.vegalite.v6+json",
+  spec: { data: { values: [{ a: value }] }, mark: "bar" },
+  data: {},
+  view_revision,
 });
 
-test("read_page with render: link answers a fragment link over /mcp and /api/tools", async (t) => {
+const pageRevision = async (w, pageId) => {
+  const read_ = await w.call("owner", "read_page", { page_id: pageId, include_content: false });
+  assert.equal(read_.status, 200, JSON.stringify(read_.body));
+  return read_.body.revision;
+};
+
+test("edit_page set_view answers a preview link over /mcp and /api/tools, replays safely, and ordinary reads carry no preview", async (t) => {
   const { w, pageId } = await setup(t);
   const lines = [];
   const info = console.info;
@@ -668,155 +672,208 @@ test("read_page with render: link answers a fragment link over /mcp and /api/too
     lines.push(line);
     info(line);
   });
-  const viaMcp = await w.mcp("owner", "read_page", { page_id: pageId, render: "link" });
+  const revision = await pageRevision(w, pageId);
+  const createArgs = {
+    page_id: pageId,
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart("chart", 1, null)],
+  };
+  const viaMcp = await w.mcp("owner", "edit_page", createArgs);
   assert.equal(viaMcp.isError, false, JSON.stringify(viaMcp));
-  const viaApi = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viaMcp.body.view_revision, "1");
+  const updateArgs = {
+    page_id: pageId,
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart("chart", 2, "1")],
+  };
+  const viaApi = await w.call("owner", "edit_page", updateArgs);
   assert.equal(viaApi.status, 200, JSON.stringify(viaApi.body));
+  assert.equal(viaApi.body.view_revision, "2");
   for (const answer of [viaMcp.body, viaApi.body]) {
-    assert.deepEqual(Object.keys(answer).sort(), ["expires_at", "kind", "page_id", "url"]);
-    assert.equal(answer.kind, "render_link");
     assert.equal(answer.page_id, pageId);
-    const url = new URL(answer.url);
+    assert.equal(answer.url, `${origin}/p/${pageId}`);
+    assert.equal(Object.hasOwn(answer, "hint"), false);
+    assert.deepEqual(Object.keys(answer.preview).sort(), ["expires_at", "url"]);
+    const url = new URL(answer.preview.url);
     assert.equal(url.origin, origin);
     assert.equal(url.pathname, `/render/${pageId}`);
-    assert.equal(url.search, "");
+    assert.equal(url.search, "?view=chart");
     assert.match(url.hash, /^#t=pr1\./);
-    assert.ok(Date.parse(answer.expires_at) <= Date.now() + RENDER_LINK_TTL_MS);
-    assert.equal(answer.url.split("pr1.").length, 2, "the token appears once, in the fragment");
+    assert.ok(Date.parse(answer.preview.expires_at) <= Date.now() + RENDER_LINK_TTL_MS);
+    assert.equal(
+      answer.preview.url.split("pr1.").length,
+      2,
+      "the token appears once, in the fragment",
+    );
   }
   // Minting stores nothing; each link opens once.
   assert.deepEqual(
     [...(await w.page(pageId).ctx.storage.list({ prefix: RENDER_LINK_PREFIX }))],
     [],
   );
-  assert.equal((await exchange(w, pageId, tokenOf(viaMcp.body.url))).status, 200);
-  assert.equal((await exchange(w, pageId, tokenOf(viaApi.body.url))).status, 200);
+  assert.equal((await exchange(w, pageId, tokenOf(viaMcp.body.preview.url))).status, 200);
+  assert.equal((await exchange(w, pageId, tokenOf(viaApi.body.preview.url))).status, 200);
+  // Retrying the same write after spending its preview link replays the edit
+  // without bumping view_revision and mints a fresh unspent preview URL.
+  const replayed = await w.mcp("owner", "edit_page", createArgs);
+  assert.equal(replayed.isError, false, JSON.stringify(replayed));
+  assert.equal(replayed.body.view_revision, "1");
+  assert.notEqual(replayed.body.preview.url, viaMcp.body.preview.url);
+  assert.equal((await exchange(w, pageId, tokenOf(replayed.body.preview.url))).status, 200);
   const usage = lines
     .filter((line) => typeof line === "string" && line.includes("pages.usage.v1"))
     .map((line) => JSON.parse(line));
   const links = usage.filter((line) => line.action === "render.link");
   const opens = usage.filter((line) => line.action === "render.open");
-  assert.deepEqual(links.map((line) => line.surface).sort(), ["http-tools", "mcp"]);
-  assert.equal(opens.length, 2);
+  assert.deepEqual(links.map((line) => line.surface).sort(), ["http-tools", "mcp", "mcp"]);
+  assert.equal(opens.length, 3);
   // Both are rows the usage store keeps.
   for (const line of [...links, ...opens]) {
     assert.equal(line.outcome, "ok", JSON.stringify(line));
     assert.notEqual(storedUsage(line), null, JSON.stringify(line));
   }
-  // A view link names the view in its query.
-  w.page(pageId).viewReads = oneView;
-  const view = await w.call("owner", "read_page", {
-    page_id: pageId,
-    view_id: "chart",
-    render: "link",
-  });
-  assert.equal(view.status, 200, JSON.stringify(view.body));
-  assert.equal(new URL(view.body.url).search, "?view=chart");
-  for (const [view_id, code] of [
-    ["missing", "view_not_found"],
-    ["not a view id!", "invalid_view"],
+  // Ordinary reads (including view reads) carry no previews.
+  for (const args of [
+    { page_id: pageId },
+    { page_id: pageId, include_content: false },
+    { page_id: pageId, views: true },
+    { page_id: pageId, view_id: "chart" },
   ]) {
-    const refused = await w.call("owner", "read_page", {
-      page_id: pageId,
-      view_id,
-      render: "link",
-    });
-    assert.equal(refused.body.code, code, view_id);
+    const read_ = await w.mcp("owner", "read_page", args);
+    assert.equal(read_.isError, false, JSON.stringify(read_));
+    assert.equal(Object.hasOwn(read_.body, "preview"), false, JSON.stringify(args));
   }
 });
 
-test("read_page refuses a render it can't make, and arguments render doesn't take", async (t) => {
+test("read_page refuses render and refused set_view writes carry no preview", async (t) => {
   const { w, pageId } = await setup(t);
   const project = await w.createProject("Rendered project");
-  for (const [args, status, code] of [
-    [{ page_id: pageId, render: "image" }, 404, "render_unavailable"],
-    [{ page_id: pageId, render: "pdf" }, 400, "invalid_arguments"],
-    [{ project_id: project.project_id, render: "link" }, 400, "invalid_arguments"],
-    [{ page_id: pageId, render: "link", include_content: false }, 400, "invalid_read_selector"],
-    [{ page_id: pageId, render: "link", comments: "none" }, 400, "invalid_read_selector"],
+  for (const args of [
+    { page_id: pageId, render: "link" },
+    { page_id: pageId, render: "image" },
+    { page_id: pageId, view_id: "chart", render: "link" },
+    { project_id: project.project_id, render: "link" },
   ]) {
     const api = await w.call("owner", "read_page", args);
-    assert.equal(api.status, status, JSON.stringify(args));
-    assert.equal(api.body.code, code, JSON.stringify(args));
+    assert.equal(api.status, 400, JSON.stringify(args));
+    assert.equal(api.body.code, "invalid_arguments", JSON.stringify(args));
     const mcp = await w.mcp("owner", "read_page", args);
     assert.equal(mcp.isError, true);
-    assert.equal(mcp.body.code, code, JSON.stringify(args));
+    assert.equal(mcp.body.code, "invalid_arguments", JSON.stringify(args));
   }
-  const image = await w.call("owner", "read_page", { page_id: pageId, render: "image" });
-  assert.match(image.body.error, /render: "link"/);
-  // A principal without access gets the usual refusal, and no link.
-  const stranger = await w.call("stranger", "read_page", { page_id: pageId, render: "link" });
+  const revision = await pageRevision(w, pageId);
+  // A principal without access gets the usual refusal, and no preview.
+  const stranger = await w.call("stranger", "edit_page", {
+    page_id: pageId,
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart()],
+  });
   assert.equal(stranger.status, 403, JSON.stringify(stranger.body));
-  assert.equal(stranger.body.url, undefined);
-  // A Page in Trash makes none.
+  assert.equal(Object.hasOwn(stranger.body, "preview"), false);
+  // A malformed view is refused with no preview.
+  const badView = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart("Bad View")],
+  });
+  assert.equal(badView.status, 400, JSON.stringify(badView.body));
+  assert.equal(Object.hasOwn(badView.body, "preview"), false);
+  // A Page in Trash refuses edits and returns no preview.
   await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
-  const trashed = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
-  assert.equal(trashed.body.code, "page_trashed");
+  const trashed = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart()],
+  });
+  assert.equal(trashed.status >= 400, true, JSON.stringify(trashed.body));
+  assert.equal(Object.hasOwn(trashed.body, "preview"), false);
 });
 
-test("with the flag off read_page refuses render with render_unavailable and asks no host", async (t) => {
-  const { w, pageId, hops } = await setup(t, { renderLinks: null });
-  const project = await w.createProject("Rendered project");
-  hops.length = 0;
-  for (const [who, args] of [
-    ["owner", { page_id: pageId, render: "link" }],
-    ["owner", { page_id: pageId, render: "image" }],
-    ["owner", { project_id: project.project_id, render: "link" }],
-    ["owner", { page_id: pageId, render: "link", include_content: false }],
-    ["stranger", { page_id: pageId, render: "link" }],
-  ]) {
-    const api = await w.call(who, "read_page", args);
-    assert.equal(api.status, 404, JSON.stringify(args));
-    assert.equal(api.body.code, "render_unavailable", JSON.stringify(args));
-    assert.equal((await w.mcp(who, "read_page", args)).body.code, "render_unavailable");
+test("with the flag off set_view succeeds without preview and logs no render.link", async (t) => {
+  for (const renderLinks of [null, "false"]) {
+    const { w, pageId } = await setup(t, { renderLinks });
+    const lines = [];
+    t.mock.method(console, "info", (line) => lines.push(line));
+    const revision = await pageRevision(w, pageId);
+    const saved = await w.mcp("owner", "edit_page", {
+      page_id: pageId,
+      revision,
+      nonce: w.key(),
+      operations: [inlineChart()],
+    });
+    assert.equal(saved.isError, false, JSON.stringify(saved));
+    assert.equal(saved.body.view_revision, "1");
+    assert.equal(Object.hasOwn(saved.body, "preview"), false);
+    assert.equal(Object.hasOwn(saved.body, "hint"), false);
+    const links = lines
+      .filter((line) => typeof line === "string" && line.includes("pages.usage.v1"))
+      .map((line) => JSON.parse(line))
+      .filter((line) => line.action === "render.link");
+    assert.deepEqual(links, []);
   }
-  assert.deepEqual(hops, []);
 });
 
-test("a browser session can't make a render link", async (t) => {
+test("a browser session saves a view without a preview link", async (t) => {
   const { w, pageId } = await setup(t);
   const cookie = await browserSession(w, w.owner);
+  const revision = await pageRevision(w, pageId);
   const response = await worker.fetch(
     new Request(`${origin}/api/tools`, {
       method: "POST",
       headers: { cookie, origin, "content-type": "application/json" },
       body: JSON.stringify({
-        operation: "read_page",
-        arguments: { page_id: pageId, render: "link" },
+        operation: "edit_page",
+        arguments: {
+          page_id: pageId,
+          revision,
+          nonce: w.key(),
+          operations: [inlineChart()],
+        },
       }),
     }),
     w.env,
   );
   const answer = await body(response);
-  assert.equal(response.status, 403, JSON.stringify(answer));
-  assert.equal(answer.code, "access_denied");
-  assert.match(answer.error, /browser session/);
+  assert.equal(response.status, 200, JSON.stringify(answer));
+  assert.equal(answer.view_revision, "1");
+  assert.equal(Object.hasOwn(answer, "preview"), false);
   // Nor does its cookie open a render route.
   const read_ = await read(w, pageId, cookie);
   assert.equal(read_.status, 401);
   assert.equal((await body(read_)).code, "render_session_invalid");
 });
 
-test("an OAuth link ends when its grant is revoked", async (t) => {
+test("an OAuth preview link ends when its grant is revoked", async (t) => {
   const { w, pageId } = await setup(t);
   const { token, clientId } = await oauthToken(w);
-  const minted = await mcpAs(w, `Bearer ${token}`, "read_page", {
+  const revision = await pageRevision(w, pageId);
+  const saved = await mcpAs(w, `Bearer ${token}`, "edit_page", {
     page_id: pageId,
-    render: "link",
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart("chart", 1, null)],
   });
-  assert.notEqual(minted.isError, true, JSON.stringify(minted));
-  const link = minted.structuredContent;
+  assert.notEqual(saved.isError, true, JSON.stringify(saved));
+  const link = saved.structuredContent.preview;
   const cookie = await opened(w, pageId, link.url);
   assert.equal((await read(w, pageId, cookie)).status, 200);
-  const unopened = await mcpAs(w, `Bearer ${token}`, "read_page", {
+  const updated = await mcpAs(w, `Bearer ${token}`, "edit_page", {
     page_id: pageId,
-    render: "link",
+    revision,
+    nonce: w.key(),
+    operations: [inlineChart("chart", 2, "1")],
   });
+  assert.notEqual(updated.isError, true, JSON.stringify(updated));
   await revokeOAuthToken(w.env, { token, clientId });
   const revoked = await read(w, pageId, cookie);
   assert.equal(revoked.status, 401);
   assert.equal((await body(revoked)).code, "render_session_invalid");
-  const exchanged = await exchange(w, pageId, tokenOf(unopened.structuredContent.url));
+  const exchanged = await exchange(w, pageId, tokenOf(updated.structuredContent.preview.url));
   assert.equal(exchanged.status, 401);
   assert.equal((await body(exchanged)).code, "render_link_invalid");
 });

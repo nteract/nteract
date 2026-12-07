@@ -217,16 +217,6 @@ export async function world(
   function pageHost(id) {
     if (pages.has(id)) return pages.get(id);
     const storage = new Storage();
-    let doc;
-    const handle = {
-      doc: () => doc,
-      async update(fn) {
-        doc = fn(doc);
-      },
-      broadcast() {},
-      on() {},
-      off() {},
-    };
     const page = Object.assign(Object.create(Page.prototype), {
       env,
       ready: Promise.resolve(),
@@ -236,8 +226,16 @@ export async function world(
       serverSenderId: "server-sender",
       repo: {
         async import(bytes) {
-          doc = A.load(bytes);
-          return handle;
+          let doc = A.load(bytes);
+          return {
+            doc: () => doc,
+            async update(fn) {
+              doc = fn(doc);
+            },
+            broadcast() {},
+            on() {},
+            off() {},
+          };
         },
         async flush() {},
         async delete() {},
