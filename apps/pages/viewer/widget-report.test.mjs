@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
-import { renderWidgets, widgetsSettled } from "./widget-report.ts";
+import { renderWidgets, viewWidget, widgetsSettled } from "./widget-report.ts";
 
 const ASSET = "b".repeat(64);
 
@@ -106,5 +106,65 @@ test("diagrams, dataframes and images, with their ids and heights", () => {
   assert.equal(
     widgetsSettled(renderWidgets(main).filter((widget) => widget.state !== "waiting")),
     true,
+  );
+});
+
+const embed = (id, inner) =>
+  `<section class="wordgard-view-embed" data-view-id="${id}" data-h="100"><div class="wordgard-view-canvas"${inner.attrs ?? ""}>${inner.html ?? inner}</div></section>`;
+const placeholder = (state, sentence) =>
+  `<figure class="pages-chart pages-view-placeholder" data-view-state="${state}"><figcaption class="pages-chart-header" hidden></figcaption><div class="pages-chart-frame"><p class="pages-chart-message">${sentence}</p></div></figure>`;
+
+test("a render page reads what a card's reading misses in a view", () => {
+  const main = page(
+    [
+      embed(
+        "chart-error",
+        `<div class="pages-view" data-view-state="drawn"><div class="pages-view-chart"><figure class="pages-chart" data-chart-status="error"><p class="pages-chart-message">Too many rows to draw.</p></figure></div></div>`,
+      ),
+      embed("not-on-page", placeholder("blocked", "This chart isn't on this Page.")),
+      embed("coming", placeholder("waiting", "Loading view…")),
+      embed(
+        "unreachable",
+        `<div class="pages-view" data-view-state="unreachable"><p>This chart's data isn't on this device yet.</p></div>`,
+      ),
+      embed("chunk", { attrs: ' data-view-load="failed"', html: "This view couldn't be loaded." }),
+      live("pending", "unavailable", "Loading view…").replace(
+        'data-output-state="unavailable"',
+        'data-output-state="unavailable" data-output-pending=""',
+      ),
+    ].join(""),
+  );
+  assert.deepEqual(
+    renderWidgets(main).map(({ id, state, message }) => [id, state, message]),
+    [
+      ["chart-error", "failed", "Too many rows to draw."],
+      ["not-on-page", "blocked", "This chart isn't on this Page."],
+      ["coming", "waiting", ""],
+      ["unreachable", "failed", "This chart's data isn't on this device yet."],
+      ["chunk", "failed", "This view couldn't be loaded."],
+      ["pending", "waiting", ""],
+    ],
+  );
+  // The card's own reading of the same embeds is unchanged.
+  const embeds = [...main.querySelectorAll(".wordgard-view-embed")];
+  assert.deepEqual(
+    embeds.slice(0, 5).map((element) => viewWidget(element).state),
+    ["drawn", "waiting", "waiting", "waiting", "waiting"],
+  );
+});
+
+test("a zero-row table has drawn; a pinned table reports its asset id", () => {
+  const main = page(
+    [
+      `<section class="wordgard-dataframe-table" data-h="120"><div class="wordgard-dataframe-body"><div class="wordgard-dataframe-canvas" data-asset-id="${ASSET}"><div class="sift-row-pool" style="display: none"></div><div class="sift-empty-state"><div class="sift-empty-text">No matching rows</div></div></div><p hidden></p></div></section>`,
+      `<section class="wordgard-dataframe-table" data-h="120"><div class="wordgard-dataframe-body"><div class="wordgard-dataframe-canvas" data-asset-id="${ASSET}"><div class="sift-empty-state" style="display: none"></div></div><p hidden></p></div></section>`,
+    ].join(""),
+  );
+  assert.deepEqual(
+    renderWidgets(main).map(({ id, state }) => [id, state]),
+    [
+      [ASSET, "drawn"],
+      [ASSET, "waiting"],
+    ],
   );
 });

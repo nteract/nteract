@@ -427,6 +427,11 @@ export function mount(
             button.hidden = true;
             button.disabled = false;
             root.dataset.outputState = first.error ? "unavailable" : "loading";
+            // A plan waiting for its view document reads `unavailable`, as
+            // the height reserve keys on (wordgard.css); `data-output-pending`
+            // says it is still coming.
+            if (first.pending) root.dataset.outputPending = "";
+            else delete root.dataset.outputPending;
             message.textContent = first.error ?? "Loading view…";
             delete root.dataset.inputError;
             if (first.error !== undefined) {

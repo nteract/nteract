@@ -37,7 +37,8 @@ export const SOURCE_MISSING = "This table's source isn't on this Page.";
  * draws that asset (the node's own pin fetches its `src` unchanged), and `{ source_id }` with the Page's `sources` store
  * follows the source: each new version replaces the table, and the
  * container's `data-source-id`, `data-asset-id` and `data-source-revision`
- * say which version it drew. Without a usable binding it draws `src`.
+ * say which version it drew. Without a usable binding it draws `src`; a
+ * pinned Page asset sets `data-asset-id`.
  * `request` reads a pinned asset's bytes (sift-dataset.ts `fetchDataset`);
  * by default, the global `fetch`.
  */
@@ -84,6 +85,7 @@ export function mount(
   const controller = new AbortController();
   const asset = assetPath(src, pageId, binding);
   const version = { media_type, asset_id: parseAssetPath(asset)?.assetId };
+  if (version.asset_id) container.dataset.assetId = version.asset_id;
 
   const source: { kind: "loader"; load: () => Promise<Awaited<ReturnType<typeof loadTableFile>>> } =
     {
