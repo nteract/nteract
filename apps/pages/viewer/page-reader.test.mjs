@@ -239,9 +239,13 @@ test("after disconnect, nothing the reader holds looks a document up again", asy
     looking.view$.subscribe((view) => (drawn = view)).unsubscribe();
     assert.equal(drawn.status, "pending");
     looking.release();
+    // A view first held after the disconnect opens nothing and reads closed.
     const held = reader.views.hold("chart");
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(reader.views.replica("chart")?.state$.snapshot().name, "closed");
+    assert.equal(reader.views.replica("chart"), undefined);
+    let chart;
+    held.view$.subscribe((view) => (chart = view)).unsubscribe();
+    assert.equal(chart.reason, "closed");
     assert.equal(current(reader.sourcesAnswer$), "known");
     held.release();
   } finally {

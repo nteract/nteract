@@ -481,16 +481,99 @@ test("a halt stops every view's lookup, retry and rest, and what each view reads
   assert.equal(before[0].reason, "missing");
   assert.deepEqual(emitted, [1, 1, 1, 1], "no holder sees a change after the halt");
 
-  // A view held after the halt opens a replica that looks nothing up, and
-  // a released view's close delay runs out without one.
+  // A view first held after the halt opens nothing and reads closed, and a
+  // released view's close delay runs out without a lookup.
   const later = f.views.hold("later");
   looking.release();
   f.advance(600_000);
   await tick();
   assert.equal(f.calls.length, lookups);
-  assert.equal(latest(later).status, "pending");
+  assert.equal(f.views.replica("later"), undefined);
+  assert.equal(latest(later).reason, "closed");
   for (const subscription of subscriptions) subscription.unsubscribe();
   for (const held of [absent, ready, retrying, later]) held.release();
+});
+
+/** Answer `viewId`'s lookups "none" until its replica rests. */
+async function missUntilRest(f, viewId) {
+  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
+    const call = f.pending().find((c) => c.id === `${PAGE}/${viewId}`);
+    call.reject(missing(call.id));
+    await tick();
+    if (attempt < MISSING_ATTEMPTS) f.advance(retryDelay(attempt));
+    await tick();
+  }
+  assert.equal(f.views.replica(viewId).state$.snapshot().cooling, true, `${viewId} rests`);
+}
+
+test("after a halt no view gets or gives up a slot, so a waiting missing view keeps its turn's answer", async () => {
+  const f = fixture({ limit: 2 });
+  const first = f.views.hold("gone-0");
+  await tick();
+  await missUntilRest(f, "gone-0");
+  const firstRest = f.scheduler.frame;
+  const second = f.views.hold("gone-1");
+  await tick();
+  await missUntilRest(f, "gone-1");
+  // A fresh view takes gone-0's slot; gone-0 waits ranked missing.
+  const third = f.views.hold("gone-2");
+  await tick();
+  assert.deepEqual(f.views.waiting, ["gone-0"]);
+  await missUntilRest(f, "gone-2");
+  // gone-0's window has ended, so its turn comes when a slot holder's rest
+  // ends; both slot holders, which rested later, still rest.
+  f.advance(firstRest + lookAgainDelay(1) + 500 - f.scheduler.frame);
+  await tick();
+  assert.ok(["gone-1", "gone-2"].every((id) => f.views.replica(id).state$.snapshot().cooling));
+  assert.equal(f.views.replica("gone-0").due, true);
+  assert.deepEqual(f.views.open, ["gone-1", "gone-2"]);
+  const holds = [first, second, third];
+  const before = holds.map(latest);
+  const emitted = holds.map(() => 0);
+  const subscriptions = holds.map((held, i) => held.view$.subscribe(() => emitted[i]++));
+  const lookups = f.calls.length;
+
+  f.halt();
+  await tick();
+  f.advance(600_000);
+  await tick();
+  assert.equal(f.calls.length, lookups, "no lookup runs");
+  assert.deepEqual(f.views.waiting, ["gone-0"]);
+  assert.deepEqual(f.views.open, ["gone-1", "gone-2"]);
+  assert.deepEqual(holds.map(latest), before, "each view reads what it read before the halt");
+  assert.deepEqual(emitted, [1, 1, 1], "no holder sees a change");
+  for (const subscription of subscriptions) subscription.unsubscribe();
+  for (const held of holds) held.release();
+});
+
+test("a view in its close delay at the halt closes when the delay ends, and nothing else moves", async () => {
+  const f = fixture();
+  const kept = f.views.hold("kept");
+  const leaving = f.views.hold("leaving");
+  await tick();
+  for (const call of f.pending()) call.resolve(handle(viewDoc(call.id)));
+  await tick();
+  leaving.release();
+  const replica = f.views.replica("leaving");
+  const before = latest(kept);
+  const lookups = f.calls.length;
+
+  f.halt();
+  f.advance(VIEW_CLOSE_DELAY_MS);
+  await tick();
+  assert.equal(f.views.replica("leaving"), undefined, "the close delay ran out");
+  assert.equal(replica.state$.snapshot().name, "closed");
+  f.advance(600_000);
+  await tick();
+  assert.equal(f.calls.length, lookups);
+  assert.deepEqual(f.views.open, ["kept"]);
+  assert.deepEqual(latest(kept), before);
+  // Held again after it closed, the view opens nothing and reads closed.
+  const again = f.views.hold("leaving");
+  assert.equal(latest(again).reason, "closed");
+  assert.equal(f.calls.length, lookups);
+  again.release();
+  kept.release();
 });
 
 test("a view held before a connection waits for one, and every view looks up on it", async () => {
