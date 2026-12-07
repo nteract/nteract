@@ -15,6 +15,7 @@ import { LOOKUP_TIMEOUT_MS } from "./host-doc-replica.ts";
 import { retryDelay } from "./host-doc-open-machine.ts";
 import { pageSyncAddress, socketOpened } from "./page-connection.ts";
 import { PageReaderRefused, connectPageReader, openPageReader } from "./page-reader.ts";
+import { SyncClient } from "../sync/client.ts";
 
 const P1 = "11111111-1111-4111-8111-111111111111";
 const access = (role) => ({
@@ -359,4 +360,21 @@ test("awaitSources waits past catchUpMs while the lookup retries, and ends when 
   controller.abort(new Error("deadline"));
   assert.match(String(await outcome(aborted.reading)), /deadline/);
   host.release(sourcesId);
+});
+
+test("an abort as the Page's find resolves starts no lookup after the reader closed", async (t) => {
+  const host = await renderHost(t, { sources: true });
+  const controller = new AbortController();
+  const found = [];
+  const find = SyncClient.prototype.find;
+  t.mock.method(SyncClient.prototype, "find", async function (id, options) {
+    found.push(id);
+    const handle = await find.call(this, id, options);
+    // The page's find has answered; the abort lands before the reader goes on.
+    if (found.length === 1) controller.abort(new Error("gone"));
+    return handle;
+  });
+  await assert.rejects(host.connect({ awaitSources: true, signal: controller.signal }), /gone/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(found.length, 1, `nothing looked up after the close: ${found}`);
 });

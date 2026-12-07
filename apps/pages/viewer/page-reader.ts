@@ -269,6 +269,7 @@ export async function connectPageReader({
     signal.throwIfAborted();
     backend.addConnection(socketTransport(socket), { hostId: answer.serverSenderId });
     const handle = await backend.find(answer.documentId, { signal });
+    signal.throwIfAborted();
     sources.discovered(answer as Parameters<HostDocReplica["discovered"]>[0]);
     views.connected();
 
