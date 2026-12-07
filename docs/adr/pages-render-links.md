@@ -230,10 +230,14 @@ No tool is added. `read_page` gains one optional argument.
   the gateway marks safe to repeat (`safeToRepeat`,
   `apps/pages/worker/gateway.ts`).
 - `render` applies to a Page. With `project_id` it is refused in this version.
-- The `set_view` receipt carries a hint naming both.
+- The `set_view` receipt carries a hint naming both. With no renderer the
+  hint names the link only, in the receipt's `hint` field, and only while
+  render links are on.
 
 The views guide says which to use: an agent with a browser takes the link, and
-one without takes the image. `check-view.mjs` stays as the check before upload.
+one without takes the image. With no renderer it teaches the link alone, and
+only while render links are on. `check-view.mjs` stays as the check before
+upload.
 
 ## Decision 6: The Renderer Is Optional and Deployment-Neutral
 

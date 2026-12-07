@@ -38,11 +38,13 @@ import {
 import { richContentGuide, typedReadFields } from "./model/rich-content-guide.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { searchIndexEnabled } from "./worker/search-gate.ts";
+import { renderLinksEnabled } from "./worker/render-links.ts";
 import { SEARCH_GUIDE_PATH, searchGuide, searchGuideIndex } from "./agent-search-guide.ts";
 
 type OnboardingEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
   IdentityProviderEnvironment &
-  NonNullable<Parameters<typeof searchIndexEnabled>[0]>;
+  NonNullable<Parameters<typeof searchIndexEnabled>[0]> &
+  NonNullable<Parameters<typeof renderLinksEnabled>[0]>;
 type GuideParts<P extends IdentityProvider = IdentityProvider> = {
   origin: string;
   provider: P;
@@ -1902,7 +1904,7 @@ export function agentGuideResponse(request: Request, env: OnboardingEnvironment)
         ? searchIndexEnabled(env)
           ? searchGuide(origin)
           : null
-        : mediaGuide(path, origin);
+        : mediaGuide(path, origin, { renderLinks: renderLinksEnabled(env) });
   if (body === null)
     return new Response(request.method === "HEAD" ? null : "Unknown guide. Start at /llms.txt.\n", {
       status: 404,

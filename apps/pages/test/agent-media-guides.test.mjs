@@ -18,7 +18,7 @@ import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 import { standardImports } from "../shared/widget-imports.ts";
-import { tools } from "../mcp.ts";
+import { listedTools, tools } from "../mcp.ts";
 
 const origin = "https://pages.example";
 const env = {
@@ -163,55 +163,70 @@ test("published tool examples pass current source and view validators", () => {
     inline = 0,
     views = 0,
     placements = 0;
-  for (const { path } of MEDIA_GUIDES) {
-    for (const [, snippet] of mediaGuide(path, origin).matchAll(/```json\n([\s\S]*?)\n```/g)) {
-      const { operation, arguments: args } = JSON.parse(snippet);
-      const tool = tools.find(({ name }) => name === operation);
-      assert.ok(tool, operation);
-      for (const key of tool.inputSchema.required)
-        assert.ok(Object.hasOwn(args, key), `${operation}.${key}`);
-      for (const op of args.operations ?? []) {
-        if (op.op === "set_source") {
-          // The gateway takes asset_from off the operation (dataset-copies.mjs);
-          // the host validates the rest.
-          const { asset_from, ...hostOp } = op;
-          if (asset_from !== undefined)
-            assert.ok(
-              Object.hasOwn(tool.inputSchema.properties.operations.items.properties, "asset_from"),
-            );
-          if (Object.hasOwn(hostOp, "text")) {
-            // Inline text: the host's checks, then the content check an
-            // upload of the same bytes gets.
-            validateSourceOperation(hostOp);
-            inspectOutputAsset(new TextEncoder().encode(hostOp.text), hostOp.media_type);
-            inline++;
-          } else validateSourceOperation({ ...hostOp, asset_id: "a".repeat(64) });
-          sources++;
-        } else if (op.op === "set_view") {
-          validateViewOperation(op);
-          views++;
-          if (op.view_type === "anywidget") {
-            const compiled = compileAnywidgetSpec(op.spec);
-            const assets = Object.fromEntries(
-              compiled.dependencies.map(({ name }) => [name, { bytes: new Uint8Array([1, 2, 3]) }]),
-            );
-            const state = widgetState(compiled.spec, assets);
-            if (op.view_id === "audio") assert.ok(state.audio.bytes instanceof DataView);
-            if (op.view_id === "counter") assert.equal(state.count, 0);
+  // Each example takes only arguments the deployment it is served on lists.
+  for (const [renderLinks, listed] of [
+    [false, listedTools({})],
+    [true, listedTools({ PAGES_RENDER_LINKS: "true" })],
+  ])
+    for (const { path } of MEDIA_GUIDES) {
+      for (const [, snippet] of mediaGuide(path, origin, { renderLinks }).matchAll(
+        /```json\n([\s\S]*?)\n```/g,
+      )) {
+        const { operation, arguments: args } = JSON.parse(snippet);
+        const tool = listed.find(({ name }) => name === operation);
+        assert.ok(tool, operation);
+        for (const key of tool.inputSchema.required)
+          assert.ok(Object.hasOwn(args, key), `${operation}.${key}`);
+        for (const key of Object.keys(args))
+          assert.ok(Object.hasOwn(tool.inputSchema.properties, key), `${operation}.${key} listed`);
+        for (const op of args.operations ?? []) {
+          if (op.op === "set_source") {
+            // The gateway takes asset_from off the operation (dataset-copies.mjs);
+            // the host validates the rest.
+            const { asset_from, ...hostOp } = op;
+            if (asset_from !== undefined)
+              assert.ok(
+                Object.hasOwn(
+                  tool.inputSchema.properties.operations.items.properties,
+                  "asset_from",
+                ),
+              );
+            if (Object.hasOwn(hostOp, "text")) {
+              // Inline text: the host's checks, then the content check an
+              // upload of the same bytes gets.
+              validateSourceOperation(hostOp);
+              inspectOutputAsset(new TextEncoder().encode(hostOp.text), hostOp.media_type);
+              inline++;
+            } else validateSourceOperation({ ...hostOp, asset_id: "a".repeat(64) });
+            sources++;
+          } else if (op.op === "set_view") {
+            validateViewOperation(op);
+            views++;
+            if (op.view_type === "anywidget") {
+              const compiled = compileAnywidgetSpec(op.spec);
+              const assets = Object.fromEntries(
+                compiled.dependencies.map(({ name }) => [
+                  name,
+                  { bytes: new Uint8Array([1, 2, 3]) },
+                ]),
+              );
+              const state = widgetState(compiled.spec, assets);
+              if (op.view_id === "audio") assert.ok(state.audio.bytes instanceof DataView);
+              if (op.view_id === "counter") assert.equal(state.count, 0);
+            }
+          } else if (op.op === "insert_markdown") {
+            // The new-Page recipe appends prose between views.
+            validateEditFields(op);
+          } else {
+            assert.equal(op.op, "insert_node");
+            validateNodeInsertion(op);
+            assert.equal(op.type, "view");
+            assert.ok(op.attrs.view_id);
+            placements++;
           }
-        } else if (op.op === "insert_markdown") {
-          // The new-Page recipe appends prose between views.
-          validateEditFields(op);
-        } else {
-          assert.equal(op.op, "insert_node");
-          validateNodeInsertion(op);
-          assert.equal(op.type, "view");
-          assert.ok(op.attrs.view_id);
-          placements++;
         }
       }
     }
-  }
   assert.ok(sources > 0 && inline >= 3 && views >= 3 && placements >= 3);
 });
 
@@ -390,4 +405,67 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
       'Plot.plot({\n    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],\n    style: "--plot-background: var(--card); color: var(--card-foreground)",\n  })',
     ),
   );
+});
+
+const RENDER_GUIDE_FACTS = [
+  "## See what a view draws",
+  "check-view.mjs is the check before upload. A render is the check after",
+  '"render": "link"',
+  "The answer carries url and expires_at.",
+  "The link is read-only, needs no sign-in and lasts ten minutes.",
+  "It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it",
+  "The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
+  "Wait until data-render-state on the root element reads settled or failed.",
+  "script#pages-render-report",
+  "document: { width, height }",
+  "Each widget is { kind, id, state, message, height }",
+  "set the viewport height to the report's document.height",
+  "view=<view_id>",
+  "theme=dark",
+];
+
+/** Every guide a deployment with `settings` serves, by path, /llms.txt first. */
+async function servedGuides(settings) {
+  // Copied by descriptor, so env's storage guards stay getters.
+  const config = Object.defineProperties({ ...settings }, Object.getOwnPropertyDescriptors(env));
+  const served = {};
+  for (const path of ["/llms.txt", ...MEDIA_GUIDES.map((guide) => guide.path)])
+    served[path] = await (await worker.fetch(new Request(origin + path), config)).text();
+  return served;
+}
+
+test("with render links on, the views guide says how to see a render, and the guides that check in a browser point to it", async () => {
+  const served = await servedGuides({ PAGES_RENDER_LINKS: "true" });
+  const views = served["/llms/views.txt"];
+  for (const fact of RENDER_GUIDE_FACTS) assert.ok(views.includes(fact), fact);
+  // The states are the report's own.
+  for (const state of ["drawn", "failed", "blocked", "waiting"])
+    assert.match(views, new RegExp(`^- ${state}: `, "m"), state);
+  assert.ok(views.indexOf("## Dry-run locally") < views.indexOf("## See what a view draws"));
+  assert.ok(
+    views.includes("After saving, a render link shows it: see See what a view draws, below."),
+  );
+  const pointer = `[See what a view draws](${origin}/llms/views.txt)`;
+  for (const path of ["/llms/anywidget.txt", "/llms/vega-lite.txt"])
+    assert.ok(served[path].includes(pointer), path);
+  assert.equal(views, mediaGuide("/llms/views.txt", origin, { renderLinks: true }));
+});
+
+test("with render links off, no guide names render or the render page", async () => {
+  for (const settings of [{}, { PAGES_RENDER_LINKS: "false" }, { PAGES_RENDER_LINKS: "yes" }]) {
+    const served = await servedGuides(settings);
+    for (const [path, text] of Object.entries(served)) {
+      assert.doesNotMatch(
+        text,
+        /render: "link"|"render":|See what a view draws|pages-render-report|data-render-state/,
+        path,
+      );
+    }
+    assert.equal(served["/llms/views.txt"], mediaGuide("/llms/views.txt", origin));
+    assert.ok(
+      served["/llms/anywidget.txt"].includes(
+        "That browser check establishes rendering; successful storage alone does not.\n",
+      ),
+    );
+  }
 });
