@@ -37,6 +37,8 @@ export type ViewportObserve = import("./wordgard-dataframes.ts").ViewportObserve
 export type DataframeLifecycleHandle = import("./wordgard-dataframes.ts").DataframeLifecycleHandle;
 export type ViewOutputOptions = import("./view-output.ts").ViewOutputOptions;
 export type SnapshotRasterizer = import("./view-output.ts").SnapshotRasterizer;
+/** The theme an executable view's frame follows (anywidget-view.ts `theme`). */
+export type ViewTheme = Pick<import("./theme.ts").ThemeStore, "getSnapshot" | "subscribe">;
 export type ViewReplicasLike = {
   hold(viewId: string): { view$: ViewProjectionStream; release(): void };
 };
@@ -59,6 +61,7 @@ export type ViewEmbedValue = {
   snapshotRasterizer: SnapshotRasterizer | null;
   heights: ViewHeightsStore | null;
   comments: EmbedComments | null;
+  theme: ViewTheme | null;
 };
 export type ViewEmbedMountState = {
   lifecycle: DataframeLifecycleHandle;
@@ -151,6 +154,7 @@ export function viewLifecycle({
   comments = null,
   card = false,
   snapshotRasterizer = null,
+  theme = null,
   ...options
 }: {
   viewId: string;
@@ -163,6 +167,7 @@ export function viewLifecycle({
   comments?: EmbedComments | null;
   card?: boolean;
   snapshotRasterizer?: SnapshotRasterizer | null;
+  theme?: ViewTheme | null;
   delay?: number;
   park?: number;
   observe?: ViewportObserve;
@@ -200,6 +205,7 @@ export function viewLifecycle({
               view$: held.view$,
               card,
               ...(snapshotRasterizer && { snapshotRasterizer }),
+              ...(theme && { theme }),
               sources,
               ...(sourcesAnswer$ && { sourcesAnswer$ }),
               ...(comments && {
@@ -331,7 +337,8 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     a.heights === b.heights &&
     a.comments === b.comments &&
     a.card === b.card &&
-    a.snapshotRasterizer === b.snapshotRasterizer,
+    a.snapshotRasterizer === b.snapshotRasterizer &&
+    a.theme === b.theme,
   render(attrs) {
     const frame = viewFrame(attrs);
     mounted.set(frame.dom, {
@@ -343,6 +350,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
         comments: attrs.comments,
         card: attrs.card,
         snapshotRasterizer: attrs.snapshotRasterizer,
+        theme: attrs.theme,
         frame,
         ...((attrs.eager ||
           (!attrs.card &&
@@ -380,7 +388,8 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
  * rasterizer's text for a snapshot of its frame (view-output.ts). `heights`
  * (view-heights.ts) remembers each chart's drawn height
  * for the next render's reserve; without it every embed reserves the
- * default. An editor without this config draws
+ * default. `theme` is the theme an executable view's frame follows; without
+ * it, the tab's (theme.ts `themeStore`). An editor without this config draws
  * the node's own inert figure, as a card does.
  */
 export function wordgardViews({
@@ -392,6 +401,7 @@ export function wordgardViews({
   snapshotRasterizer = null,
   heights = null,
   comments = null,
+  theme = null,
 }: {
   views?: ViewReplicasLike | null;
   sources?: PageSourceStore | null;
@@ -401,6 +411,7 @@ export function wordgardViews({
   snapshotRasterizer?: SnapshotRasterizer | null;
   heights?: ViewHeightsStore | null;
   comments?: EmbedComments | null;
+  theme?: ViewTheme | null;
 } = {}) {
   return [
     Decoration.Tag.shape(
@@ -420,6 +431,7 @@ export function wordgardViews({
             snapshotRasterizer,
             heights,
             comments,
+            theme,
           }),
         ]),
       { atom: true },

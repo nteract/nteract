@@ -111,3 +111,35 @@ test("a reconnect keeps the drawn image; a theme change while disconnected redra
   assert.equal(typeof listener, "function");
   dom.window.close();
 });
+
+test("eager loads at once; a mapped address loads, and one mapped to null is unavailable unrequested", () => {
+  const dom = new JSDOM("<span></span><span></span>");
+  const [mapped, refused] = dom.window.document.querySelectorAll("span");
+  const store = { getSnapshot: () => ({ resolved: "dark" }), subscribe: () => () => {} };
+  const address = (url) => (url === source.src ? "/render/p/assets/light" : null);
+  const lazy = imageLifecycle(mapped, { ...source, alt: "" }, { store });
+  lazy.connect();
+  assert.equal(mapped.firstChild.loading, "lazy", "lazy by default");
+  lazy.disconnect();
+  const eager = imageLifecycle(
+    mapped,
+    { ...source, alt: "Chart" },
+    { store, eager: true, address },
+  );
+  eager.connect();
+  // The dark variant maps to nothing, so the light one draws.
+  assert.equal(mapped.firstChild.loading, "eager");
+  assert.equal(mapped.firstChild.getAttribute("src"), "/render/p/assets/light");
+  const none = imageLifecycle(
+    refused,
+    { ...source, src: "https://example.com/x.png", alt: "Map" },
+    {
+      store,
+      address,
+    },
+  );
+  none.connect();
+  assert.equal(refused.querySelector("img"), null, "no img, so no request");
+  assert.equal(refused.dataset.imageState, "failed");
+  assert.equal(refused.textContent, "Image unavailable: Map");
+});
