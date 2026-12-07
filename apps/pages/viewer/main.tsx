@@ -248,8 +248,18 @@ const IDLE_COMPOSER_STORE = new Store(
 );
 
 // A render link (render-route.ts): its token leaves the address before
-// anything else runs, and the app never mounts.
+// anything else runs, and the app never mounts. The render page loads with
+// the editor and its stylesheet (render-page.ts) under the load deadline
+// armed here, ahead of the rest of the shell: `editor` is read only once
+// this module has run, so a throw below ends the page failed too.
 const render = takeRenderRoute(location, history);
+if (render)
+  bootRenderPage(
+    render,
+    window,
+    () => editor.readyWhile(() => true),
+    (module, loadMs) => module!.renderPage({ ...render, loadMs }),
+  );
 // Opening a Page rewrites the address to its canonical path, and the library
 // rewrites its own, both dropping the query, so read the opening settings
 // before anything routes. `?grid=1` asks for the grid, so it becomes the
@@ -3274,16 +3284,8 @@ function useDismissibleDisclosure() {
   return disclosure;
 }
 
-// The render page loads with the editor and its stylesheet (render-page.ts),
-// under the load deadline that starts here (render-route.ts).
-if (render)
-  bootRenderPage(
-    render,
-    window,
-    () => editor.readyWhile(() => true),
-    (module, loadMs) => module!.renderPage({ ...render, loadMs }),
-  );
-else
+// A render page never mounts the app (bootRenderPage, above).
+if (!render)
   createRoot(document.getElementById("root")!).render(
     <ScreenBoundary>
       <App />

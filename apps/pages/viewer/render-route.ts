@@ -6,16 +6,18 @@
 // under the page's load deadline. The deadline starts here because the code
 // being loaded arms every other one, so a load that stalls would leave the
 // page with no end state. `renderFailed` ends a page whose code didn't
-// load, didn't load in time, or threw.
+// load, didn't load in time, or threw. Nothing here bounds the shell's own
+// files: until main.tsx runs there is no deadline and no render state.
 import { timer, type SchedulerLike } from "rxjs";
 import { applyTheme, type ResolvedTheme } from "./theme.ts";
 
 export type RenderRoute = { pageId: string; token: string | null };
 
 /**
- * How long a render page has from its first script to its draw. Its code's
- * load spends from it first (`bootRenderPage`); the exchange, the connect
- * read, the socket and the draw get what is left (render-machine.ts).
+ * How long a render page has to draw, from the moment the shell takes its
+ * route. Its code's load spends from it first (`bootRenderPage`); the
+ * exchange, the connect read, the socket and the draw get what is left
+ * (render-machine.ts).
  */
 export const RENDER_LOAD_MS = 20_000;
 /** The failure when they take longer. */
@@ -110,11 +112,19 @@ export function bootRenderPage<Code>(
     });
 }
 
+/** Run one step; a step that throws leaves the ones after it to run. */
+const attempt = (step: () => void) => {
+  try {
+    step();
+  } catch {}
+};
+
 /**
  * End a render page whose code didn't load, didn't load in time, or threw:
  * its theme, a sentence and a failed report (render-page.ts `RenderReport`)
  * whose error is `code` with `cause` as its message, unless the page
- * already ended.
+ * already ended. The root's state is written last and always, so the page
+ * ends failed even when a step before it throws.
  */
 export function renderFailed(
   route: RenderRoute,
@@ -127,26 +137,30 @@ export function renderFailed(
   if (root.dataset.renderState === "settled" || root.dataset.renderState === "failed") return;
   const params = new URLSearchParams(location.search);
   const theme = renderTheme(params.get("theme"), window.matchMedia?.bind(window));
-  applyTheme({ mode: theme }, { document });
-  const sentence = document.createElement("p");
-  sentence.className = "render-failure";
-  sentence.setAttribute("role", "alert");
-  sentence.textContent = "This Page couldn't be drawn. Ask the agent for a new link.";
-  (document.getElementById("root") ?? document.body).replaceChildren(sentence);
-  const scroller = document.scrollingElement ?? root;
-  const script = document.createElement("script");
-  script.type = "application/json";
-  script.id = "pages-render-report";
-  script.textContent = JSON.stringify({
-    version: 1,
-    state: "failed",
-    page_id: route.pageId,
-    view_id: params.get("view") || null,
-    theme,
-    error: { code, message: String(cause) },
-    widgets: [],
-    document: { width: scroller.scrollWidth, height: scroller.scrollHeight },
-  }).replace(/</g, "\\u003c");
-  document.body.append(script);
+  attempt(() => applyTheme({ mode: theme }, { document }));
+  attempt(() => {
+    const sentence = document.createElement("p");
+    sentence.className = "render-failure";
+    sentence.setAttribute("role", "alert");
+    sentence.textContent = "This Page couldn't be drawn. Ask the agent for a new link.";
+    (document.getElementById("root") ?? document.body).replaceChildren(sentence);
+  });
+  attempt(() => {
+    const scroller = document.scrollingElement ?? root;
+    const script = document.createElement("script");
+    script.type = "application/json";
+    script.id = "pages-render-report";
+    script.textContent = JSON.stringify({
+      version: 1,
+      state: "failed",
+      page_id: route.pageId,
+      view_id: params.get("view") || null,
+      theme,
+      error: { code, message: String(cause) },
+      widgets: [],
+      document: { width: scroller.scrollWidth, height: scroller.scrollHeight },
+    }).replace(/</g, "\\u003c");
+    document.body.append(script);
+  });
   root.dataset.renderState = "failed";
 }

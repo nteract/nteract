@@ -10,6 +10,7 @@ import {
   RENDER_TIMEOUT,
   bootRenderPage,
   renderBootTransition,
+  renderFailed,
   takeRenderRoute,
 } from "./render-route.ts";
 
@@ -140,13 +141,23 @@ test("code that fails to load after the deadline leaves the timeout's report", a
 
 test("loaded code starts the page with the time left, and the deadline is disarmed", async () => {
   const { scheduler, root, reports, starts, answer } = boot();
+  assert.equal(scheduler.actions.length, 1, "the deadline is armed");
   advance(scheduler, 5_000);
   answer("code");
   await turn();
   assert.deepEqual(starts, [{ code: "code", loadMs: RENDER_LOAD_MS - 5_000 }]);
+  assert.equal(scheduler.actions.length, 0, "no timer is left");
   advance(scheduler, RENDER_LOAD_MS * 2);
   assert.equal(root.dataset.renderState, "loading", "the page's own deadlines end it now");
   assert.deepEqual(reports(), []);
+});
+
+test("code that loads a millisecond before the deadline starts the page with that millisecond", async () => {
+  const { scheduler, starts, answer } = boot();
+  advance(scheduler, RENDER_LOAD_MS - 1);
+  answer("code");
+  await turn();
+  assert.deepEqual(starts, [{ code: "code", loadMs: 1 }]);
 });
 
 test("code that fails to load ends the page render_load_failed", async () => {
@@ -155,8 +166,9 @@ test("code that fails to load ends the page render_load_failed", async () => {
   await turn();
   assert.equal(root.dataset.renderState, "failed");
   assert.deepEqual(reports(), [failure(RENDER_LOAD_FAILED, "Error: The editor didn't load")]);
+  assert.equal(scheduler.actions.length, 0, "no timer is left");
   advance(scheduler, RENDER_LOAD_MS);
-  assert.equal(reports().length, 1, "the deadline was disarmed");
+  assert.equal(reports().length, 1);
   assert.deepEqual(starts, []);
 });
 
@@ -186,4 +198,35 @@ test("a start that rejects after the page ended leaves the page as it ended", as
   await turn();
   assert.equal(at.root.dataset.renderState, "settled");
   assert.deepEqual(at.reports(), []);
+});
+
+test("renderFailed ends the page failed even when a step of it throws", () => {
+  const refuses = () => {
+    throw new Error("The document refuses");
+  };
+  // The sentence can't be drawn: the report and the state are still written.
+  const noSentence = page();
+  noSentence.window.document.getElementById("root").replaceChildren = refuses;
+  renderFailed(ROUTE, noSentence.window, "boom");
+  assert.equal(noSentence.root.dataset.renderState, "failed");
+  assert.deepEqual(noSentence.reports(), [failure(RENDER_LOAD_FAILED, "boom")]);
+  // Nothing can be drawn or written: the state is.
+  const nothing = page();
+  nothing.window.document.getElementById("root").replaceChildren = refuses;
+  nothing.window.document.body.append = refuses;
+  nothing.window.document.documentElement.classList.add = refuses;
+  renderFailed(ROUTE, nothing.window, "boom", RENDER_TIMEOUT);
+  assert.equal(nothing.root.dataset.renderState, "failed");
+  assert.deepEqual(nothing.reports(), []);
+});
+
+test("renderFailed leaves a page that already ended as it ended", () => {
+  for (const ended of ["settled", "failed"]) {
+    const { window, root, reports } = page();
+    root.dataset.renderState = ended;
+    renderFailed(ROUTE, window, "late");
+    assert.equal(root.dataset.renderState, ended);
+    assert.deepEqual(reports(), []);
+    assert.equal(root.querySelector(".render-failure"), null);
+  }
 });

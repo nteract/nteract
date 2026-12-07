@@ -246,3 +246,29 @@ test("a render page whose editor chunk stalls ends failed at the load deadline",
   assert.equal(globalThis.__renders?.length ?? 0, renders, "the render page never ran");
   assert.deepEqual(storage(), STORED);
 });
+
+test("a shell that throws after taking the render route still starts the render page", async () => {
+  globalThis.__editorStalls = false;
+  const root = document.documentElement;
+  root.removeAttribute("data-render-state");
+  document.getElementById("pages-render-report")?.remove();
+  document.querySelector(".render-failure")?.remove();
+  const renders = globalThis.__renders?.length ?? 0;
+  // The shell reads the whole address for its own routing after the render
+  // boot, which reads only the path, the query and the fragment: refuse it.
+  const address = globalThis.location;
+  globalThis.location = new Proxy(address, {
+    get(target, key) {
+      if (key === "href") throw new Error("The shell failed to start");
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  try {
+    await assert.rejects(run(app), /The shell failed to start/);
+  } finally {
+    globalThis.location = address;
+  }
+  assert.equal(root.dataset.renderState, "loading", "the boot ran before the throw");
+  await until(() => (globalThis.__renders?.length ?? 0) === renders + 1, "the render page ran");
+});
