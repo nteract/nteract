@@ -120,7 +120,7 @@ async function importsHost(t, settings = {}) {
       return code.delete(id);
     },
   };
-  return { code: mutableCode, tool, edit, revision, views };
+  return { code: mutableCode, tool, edit, revision, views, env, storage: host.ctx.storage };
 }
 
 const moduleView = (fields = {}) => ({
@@ -542,7 +542,7 @@ test("an anywidget view with an unresolved static import is written with a warni
   assert.equal((await h.views()).length, 1);
 });
 
-test("with render links on, a set_view receipt of each view type carries the render hint, and other edits don't", async (t) => {
+test("with render links on, a set_view answer of each view type carries the render hint, and other edits don't", async (t) => {
   const views = [
     moduleView(),
     {
@@ -580,7 +580,6 @@ test("with render links on, a set_view receipt of each view type carries the ren
       assert.equal(written.status, 200, JSON.stringify(written.body));
       assert.equal(written.body.hint, hint, `${view.view_type} ${JSON.stringify(settings)}`);
       assert.equal(written.body.view_revision, "1");
-      // The hint is part of the stored receipt, so a retry replays it.
       assert.deepEqual((await h.tool("edit_page", args)).body, written.body);
     }
     const source = await h.edit([
@@ -598,4 +597,41 @@ test("with render links on, a set_view receipt of each view type carries the ren
     for (const receipt of [source, body]) assert.equal(Object.hasOwn(receipt.body, "hint"), false);
   }
   assert.equal(RENDER_LINK_HINT.split(". ").length, 1, "one sentence");
+});
+
+test("the render hint follows the flag when the write is answered, and the journal never stores it", async (t) => {
+  const h = await importsHost(t, { PAGES_RENDER_LINKS: "true" });
+  h.code.set(ENTRY, render);
+  const call = async (view_id) => ({
+    revision: await h.revision(),
+    nonce: `follow-${view_id}`,
+    operations: [moduleView({ view_id })],
+  });
+  // Written with the flag on: the write and its retry carry the hint; a
+  // retry after the flag is turned off carries none.
+  const on = await call("on");
+  const first = await h.tool("edit_page", on);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.hint, RENDER_LINK_HINT);
+  assert.deepEqual((await h.tool("edit_page", on)).body, first.body);
+  h.env.PAGES_RENDER_LINKS = "false";
+  const { hint: _hint, ...withoutHint } = first.body;
+  assert.deepEqual((await h.tool("edit_page", on)).body, withoutHint);
+  // Written with the flag off: no hint; a retry once it is on carries it.
+  const off = await call("off");
+  const plain = await h.tool("edit_page", off);
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal(Object.hasOwn(plain.body, "hint"), false);
+  h.env.PAGES_RENDER_LINKS = "true";
+  assert.deepEqual((await h.tool("edit_page", off)).body, {
+    ...plain.body,
+    hint: RENDER_LINK_HINT,
+  });
+  // The journal holds each write's receipt, and no receipt holds the hint.
+  const receipts = [...(await h.storage.list()).values()]
+    .filter((entry) => entry && typeof entry === "object" && entry.receipt)
+    .map((entry) => entry.receipt);
+  const viewReceipts = receipts.filter((receipt) => receipt.view_revision);
+  assert.equal(viewReceipts.length, 2);
+  for (const receipt of receipts) assert.equal(Object.hasOwn(receipt, "hint"), false);
 });

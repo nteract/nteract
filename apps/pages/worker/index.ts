@@ -9795,7 +9795,7 @@ export class Page {
         loadedPageValue(this.views?.get(viewId)?.handle, "view handle").update(fn, options),
     };
     try {
-      return await documentMutation({
+      const receipt = await documentMutation({
         storage: this.ctx.storage,
         hostActorPrefix: loadedPageValue(this.plain, "sync host").hostActorPrefix,
         handle,
@@ -9842,12 +9842,15 @@ export class Page {
             throw viewRefusal(error);
           }
         },
-        receiptFields: async () => ({
-          view_revision: viewRevision,
-          ...(renderLinksEnabled(this.env) && { hint: RENDER_LINK_HINT }),
-        }),
+        receiptFields: async () => ({ view_revision: viewRevision }),
         flush: () => this.flush(),
       });
+      // The hint is the deployment's advice, not part of the write: it is
+      // added to the answer, a first write's or a replay's, from the flag as
+      // it stands now, and the journal never stores it.
+      return receipt && renderLinksEnabled(this.env)
+        ? { ...receipt, hint: RENDER_LINK_HINT }
+        : receipt;
     } finally {
       if (genesis) A.free(genesis);
     }

@@ -128,12 +128,16 @@ export function renderLinksEnabled(
   return typeof raw === "string" && raw.trim() === "true";
 }
 
-/** The `hint` a `set_view` receipt carries while render links are on, as a
+/** The `hint` a `set_view` answer carries while render links are on, as a
  * budget-cut `read_page` carries one: one sentence, since every `set_view`
- * pays for it. It names the link only, since `render: "image"` is refused
- * with `render_unavailable` until a renderer exists. */
+ * pays for it. The Page host adds it when it answers the write, first or
+ * replayed, and the journal never stores it; the gateway drops it from a
+ * Project content answer, where `read_page` refuses `render`. It names the
+ * link only, since `render: "image"` is refused with `render_unavailable`
+ * until a renderer exists, and it says the view must be placed, since the
+ * render page draws only a view on the Page. */
 export const RENDER_LINK_HINT =
-  'To see what this view draws, call read_page with render: "link" and this view_id.';
+  'To see what this view draws once it is placed on the Page, call read_page with render: "link" and this view_id.';
 
 export const renderUnavailable = (image = false) =>
   new HttpError(
