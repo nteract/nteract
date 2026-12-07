@@ -3,10 +3,18 @@
 // shell (card-shell.ts) reports its first screen's views with `viewWidget`;
 // the render page (render-page.ts) reports the whole Page with
 // `renderWidgets`. Both read only the DOM the widgets draw.
+import type { RenderWidget, WidgetKind, WidgetState } from "../shared/render-report.ts";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 
-export type WidgetKind = "view" | "dataframe" | "diagram" | "image";
-export type WidgetState = "drawn" | "failed" | "blocked" | "waiting";
+/** The most characters of a status or failure message read here: as many as
+ * the render report keeps (shared/render-report.ts
+ * RENDER_REPORT_LIMITS.widgetMessage). A caption's text is not cut here; for
+ * a render report, `reportWithinLimits` cuts it as it cuts every message. The
+ * card shell also loads this module, so importing that number would put the
+ * report module in a chunk of its own on the home route. Change both
+ * together; widget-report.test.mjs fails if they differ. */
+const MESSAGE_CHARACTERS = 200;
+
 /** One widget as a card reports it. `renderer` says what drew it. */
 export type MountedWidget = {
   kind: WidgetKind;
@@ -15,21 +23,13 @@ export type MountedWidget = {
   message: string;
   renderer: "chart" | "snapshot" | "caption" | "sift" | "mermaid" | "image";
 };
-/** One widget as a render page reports it: `height` in CSS pixels. */
-export type RenderWidget = {
-  kind: WidgetKind;
-  id: string;
-  state: WidgetState;
-  message: string;
-  height: number;
-};
 
 /** A dataframe has drawn when a cell holds data: Sift's header row and its
  * windowed placeholder rows and skeleton cells don't count. */
 export const DATA_CELL = ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.sift-cell-skeleton)";
 
 const text = (element: Element | null | undefined) =>
-  (element?.textContent ?? "").trim().slice(0, 200);
+  (element?.textContent ?? "").trim().slice(0, MESSAGE_CHARACTERS);
 
 /**
  * Whether a view embed (wordgard-views.ts) is done: its chart finished
@@ -75,7 +75,7 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
     ""
   )
     .trim()
-    .slice(0, 200);
+    .slice(0, MESSAGE_CHARACTERS);
   const renderer = view?.dataset.viewRenderer === "snapshot" ? "snapshot" : "chart";
   if (state === "blocked" || state === "failed")
     return { kind: "view", id, state, message, renderer };

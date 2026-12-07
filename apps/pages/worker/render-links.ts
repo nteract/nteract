@@ -468,6 +468,9 @@ export async function exchangeRenderLink(
   };
 }
 
+/** The path a render session cookie is set on: one Page's render routes. */
+export const renderCookiePath = (pageId: string): string => `/render/${pageId}/`;
+
 /** The `Set-Cookie` value for a render session on `pageId`, alive for the
  * whole seconds left before `expiresAt`, and at least one. */
 export function renderSessionCookie(
@@ -477,7 +480,7 @@ export function renderSessionCookie(
   now = Date.now(),
 ): string {
   const maxAge = Math.max(1, Math.floor((expiresAt - now) / 1000));
-  return `${RENDER_COOKIE}=${token}; Path=/render/${pageId}/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`;
+  return `${RENDER_COOKIE}=${token}; Path=${renderCookiePath(pageId)}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`;
 }
 
 /**

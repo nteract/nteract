@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { RENDER_ENDED_SELECTOR, renderReportIn } from "../shared/render-report.ts";
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
 const virtualConsole = new VirtualConsole();
@@ -174,6 +175,12 @@ test("a render page that can't start ends failed, light as asked, with a report"
     widgets: [],
     document: { width: 0, height: 0 },
   });
+  assert.deepEqual(
+    renderReportIn(document.documentElement.outerHTML),
+    report,
+    "the worker's reader takes the failed report back out of the serialized document",
+  );
+  assert.equal(document.querySelector(RENDER_ENDED_SELECTOR), document.documentElement);
   const root = document.documentElement;
   assert.equal(root.dataset.theme, "light", "the stored dark theme doesn't decide it");
   assert.ok(root.classList.contains("light") && !root.classList.contains("dark"));

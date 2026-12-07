@@ -9,6 +9,8 @@
 // load, didn't load in time, or threw. Nothing here bounds the shell's own
 // files: until main.tsx runs there is no deadline and no render state.
 import { timer, type SchedulerLike } from "rxjs";
+import { RENDER_REPORT_ID, RENDER_REPORT_LIMITS } from "../shared/render-report-limits.ts";
+import type { RenderReport } from "../shared/render-report.ts";
 import { applyTheme, type ResolvedTheme } from "./theme.ts";
 
 export type RenderRoute = { pageId: string; token: string | null };
@@ -121,7 +123,7 @@ const attempt = (step: () => void) => {
 
 /**
  * End a render page whose code didn't load, didn't load in time, or threw:
- * its theme, a sentence and a failed report (render-page.ts `RenderReport`)
+ * its theme, a sentence and a failed report (shared/render-report.ts)
  * whose error is `code` with `cause` as its message, unless the page
  * already ended. The root's state is written last and always, so the page
  * ends failed even when a step before it throws. A page whose address or
@@ -140,7 +142,7 @@ export function renderFailed(
   let theme: ResolvedTheme = "light";
   attempt(() => {
     const params = new URLSearchParams(location.search);
-    viewId = params.get("view") || null;
+    viewId = params.get("view")?.slice(0, RENDER_REPORT_LIMITS.id) || null;
     theme = renderTheme(params.get("theme"), window.matchMedia?.bind(window));
   });
   attempt(() => applyTheme({ mode: theme }, { document }));
@@ -154,18 +156,25 @@ export function renderFailed(
   attempt(() => {
     const scroller = document.scrollingElement ?? root;
     const script = document.createElement("script");
+    // The reader (shared/render-report.ts renderReportIn) takes the last start
+    // tag carrying exactly `type="application/json"` and the report id, so the
+    // report goes after everything a Page's content draws.
     script.type = "application/json";
-    script.id = "pages-render-report";
-    script.textContent = JSON.stringify({
+    script.id = RENDER_REPORT_ID;
+    // Each string is cut to the reader's limits; the code is a constant within
+    // them.
+    const { id, message } = RENDER_REPORT_LIMITS;
+    const report: RenderReport = {
       version: 1,
       state: "failed",
-      page_id: route.pageId,
+      page_id: route.pageId.slice(0, id),
       view_id: viewId,
       theme,
-      error: { code, message: String(cause) },
+      error: { code, message: String(cause).slice(0, message) },
       widgets: [],
       document: { width: scroller.scrollWidth, height: scroller.scrollHeight },
-    }).replace(/</g, "\\u003c");
+    };
+    script.textContent = JSON.stringify(report).replace(/</g, "\\u003c");
     document.body.append(script);
   });
   root.dataset.renderState = "failed";

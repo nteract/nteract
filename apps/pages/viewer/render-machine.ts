@@ -19,9 +19,9 @@
 // `settled` and `failed` are final. An event a state doesn't take changes
 // nothing.
 import { filter, interval, map, race, take, timer, type Observable } from "rxjs";
+import type { RenderError } from "../shared/render-report.ts";
 import { RENDER_LOAD_MS, RENDER_TIMEOUT } from "./render-route.ts";
 
-export type RenderError = { code: string; message: string };
 export type RenderState =
   | { name: "idle" }
   | { name: "exchanging" }

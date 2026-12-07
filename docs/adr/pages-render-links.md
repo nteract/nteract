@@ -282,7 +282,8 @@ still work.
 - The host never puts a token in the address it hands the renderer. It mints
   a render-session capability with a two-minute life and passes it in the
   request's `cookies`, with the path `/render/<page_id>/` set on it.
-- The request waits for `[data-render-state="settled"]`. It sets the
+- The request waits for the root's `data-render-state` to read `settled` or
+  `failed`, so a page that fails answers at once. It sets the
   renderer's own navigation and wait limits so that they sum to 30 seconds:
   dropping the call does not stop a browser that is already running. A
   failure is reported as one; no partial image is returned.

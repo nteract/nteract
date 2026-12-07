@@ -1,0 +1,226 @@
+// The render report (docs/adr/pages-render-links.md, Decision 4): the JSON the
+// render page writes into `script#pages-render-report` when it settles or
+// fails, and the worker reads back out of the page a server browser returns.
+// The render page (viewer/render-page.ts, viewer/render-route.ts) writes it;
+// the renderer client (worker/renderer.ts) reads it with `renderReportIn`.
+//
+// The reader trusts nothing it is handed: the document came back from a
+// browser that drew a Page, and a Page's content is not the host's. It takes
+// exactly the shape the writers write, within RENDER_REPORT_LIMITS.
+import { RENDER_REPORT_ID, RENDER_REPORT_LIMITS } from "./render-report-limits.ts";
+
+export { RENDER_REPORT_ID, RENDER_REPORT_LIMITS };
+
+export type RenderTheme = "light" | "dark";
+export type RenderError = { code: string; message: string };
+export type WidgetKind = "view" | "dataframe" | "diagram" | "image";
+export type WidgetState = "drawn" | "failed" | "blocked" | "waiting";
+/** One widget as a render page reports it: `height` in CSS pixels. */
+export type RenderWidget = {
+  kind: WidgetKind;
+  id: string;
+  state: WidgetState;
+  message: string;
+  height: number;
+};
+export type RenderReport = {
+  version: 1;
+  state: "settled" | "failed";
+  page_id: string;
+  view_id: string | null;
+  theme: RenderTheme;
+  error: RenderError | null;
+  widgets: RenderWidget[];
+  /** The scrolling element's size in CSS pixels: the viewport a screenshot
+   * of the whole page wants, since a frame below the viewport may not
+   * paint. */
+  document: { width: number; height: number };
+};
+
+/**
+ * Matches the root element once the render page has ended, settled or
+ * failed. Only the render page's own code sets the root's
+ * `data-render-state` (render-page.ts, and render-route.ts `renderFailed`),
+ * and it sets the final state after it writes the report, for a settled page
+ * and a failed one alike. An element id is no such signal: a Page's content
+ * can also put one in the document.
+ */
+export const RENDER_ENDED_SELECTOR =
+  'html[data-render-state="settled"], html[data-render-state="failed"]';
+
+const REPORT_KEYS = [
+  "version",
+  "state",
+  "page_id",
+  "view_id",
+  "theme",
+  "error",
+  "widgets",
+  "document",
+] as const;
+const WIDGET_KEYS = ["kind", "id", "state", "message", "height"] as const;
+const WIDGET_KINDS: readonly unknown[] = [
+  "view",
+  "dataframe",
+  "diagram",
+  "image",
+] satisfies WidgetKind[];
+const WIDGET_STATES: readonly unknown[] = [
+  "drawn",
+  "failed",
+  "blocked",
+  "waiting",
+] satisfies WidgetState[];
+
+type Fields = Record<string, unknown>;
+
+/** A plain object with exactly `keys`. */
+function exactly(value: unknown, keys: readonly string[]): value is Fields {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+const boundedString = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length <= max;
+
+const size = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+function widget(value: unknown): RenderWidget | null {
+  if (!exactly(value, WIDGET_KEYS)) return null;
+  const { kind, id, state, message, height } = value;
+  if (
+    !WIDGET_KINDS.includes(kind) ||
+    !boundedString(id, RENDER_REPORT_LIMITS.id) ||
+    !WIDGET_STATES.includes(state) ||
+    !boundedString(message, RENDER_REPORT_LIMITS.widgetMessage) ||
+    !size(height)
+  )
+    return null;
+  return { kind: kind as WidgetKind, id, state: state as WidgetState, message, height };
+}
+
+function renderError(value: unknown): RenderError | null | undefined {
+  if (value === null) return null;
+  if (!exactly(value, ["code", "message"])) return undefined;
+  const { code, message } = value;
+  if (
+    !boundedString(code, RENDER_REPORT_LIMITS.id) ||
+    !boundedString(message, RENDER_REPORT_LIMITS.message)
+  )
+    return undefined;
+  return { code, message };
+}
+
+/**
+ * `value` as a render report, or null unless it has exactly the shape the
+ * render page writes, within RENDER_REPORT_LIMITS. Returns a fresh object
+ * that shares nothing with `value`.
+ */
+export function parseRenderReport(value: unknown): RenderReport | null {
+  if (!exactly(value, REPORT_KEYS)) return null;
+  const { version, state, page_id, view_id, theme, document } = value;
+  if (version !== 1) return null;
+  if (state !== "settled" && state !== "failed") return null;
+  if (!boundedString(page_id, RENDER_REPORT_LIMITS.id)) return null;
+  if (view_id !== null && !boundedString(view_id, RENDER_REPORT_LIMITS.id)) return null;
+  if (theme !== "light" && theme !== "dark") return null;
+  const error = renderError(value.error);
+  // A failed report says why; a settled one carries no error.
+  if (error === undefined || (state === "failed") !== (error !== null)) return null;
+  if (!Array.isArray(value.widgets) || value.widgets.length > RENDER_REPORT_LIMITS.widgets)
+    return null;
+  const widgets: RenderWidget[] = [];
+  for (const entry of value.widgets) {
+    const read = widget(entry);
+    if (!read) return null;
+    widgets.push(read);
+  }
+  if (!exactly(document, ["width", "height"]) || !size(document.width) || !size(document.height))
+    return null;
+  return {
+    version,
+    state,
+    page_id,
+    view_id,
+    theme,
+    error,
+    widgets,
+    document: { width: document.width, height: document.height },
+  };
+}
+
+/**
+ * `report` cut to RENDER_REPORT_LIMITS: each string to its limit and the
+ * widgets to the first `widgets`. A report already within them comes back
+ * equal.
+ */
+export function reportWithinLimits(report: RenderReport): RenderReport {
+  const { id, message, widgetMessage, widgets } = RENDER_REPORT_LIMITS;
+  return {
+    ...report,
+    page_id: report.page_id.slice(0, id),
+    view_id: report.view_id === null ? null : report.view_id.slice(0, id),
+    error: report.error && {
+      code: report.error.code.slice(0, id),
+      message: report.error.message.slice(0, message),
+    },
+    widgets: report.widgets.slice(0, widgets).map((widget) => ({
+      ...widget,
+      id: widget.id.slice(0, id),
+      message: widget.message.slice(0, widgetMessage),
+    })),
+  };
+}
+
+/** The report's start tag in each attribute order a writer may produce. */
+const REPORT_TAGS = [
+  `<script type="application/json" id="${RENDER_REPORT_ID}">`,
+  `<script id="${RENDER_REPORT_ID}" type="application/json">`,
+];
+const REPORT_END = "</script>";
+
+/**
+ * The render report in `html`, a serialized document, or null.
+ *
+ * The render page appends the report as the body's last element, after
+ * everything a Page's content draws, with the start tag exactly
+ * `<script type="application/json" id="pages-render-report">`. A DOM
+ * serializer escapes text and attribute values, so that exact string in a
+ * serialized document is either a real start tag or sits in raw text: a
+ * style or script element's text, or a comment. The reader takes the last
+ * occurrence of the tag, in either attribute order, so it reads the page's
+ * own report even when a Page's content put the string earlier.
+ *
+ * The report's text runs to the next `</script>` and holds no `<`, since the
+ * writers escape it. Null when there is no tag, no end tag after it, a `<`
+ * in the text, text longer than RENDER_REPORT_LIMITS.text, or text that is
+ * not a report (`parseRenderReport`).
+ *
+ * Finding a report does not show that the page ended: a Page's content can
+ * forge an element the reader would take when the real one is missing. The
+ * renderer waits for RENDER_ENDED_SELECTOR, which only the render page sets,
+ * and that wait is what shows the page wrote its report.
+ */
+export function renderReportIn(html: string): RenderReport | null {
+  let start = -1;
+  let from = -1;
+  for (const tag of REPORT_TAGS) {
+    const at = html.lastIndexOf(tag);
+    if (at > start) {
+      start = at;
+      from = at + tag.length;
+    }
+  }
+  if (start === -1) return null;
+  const end = html.indexOf(REPORT_END, from);
+  if (end === -1 || end - from > RENDER_REPORT_LIMITS.text) return null;
+  const text = html.slice(from, end);
+  if (text.includes("<")) return null;
+  try {
+    return parseRenderReport(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}

@@ -5,6 +5,13 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { VirtualTimeScheduler } from "rxjs";
 import {
+  RENDER_ENDED_SELECTOR,
+  RENDER_REPORT_ID,
+  RENDER_REPORT_LIMITS,
+  parseRenderReport,
+  renderReportIn,
+} from "../shared/render-report.ts";
+import {
   RENDER_LOAD_FAILED,
   RENDER_LOAD_MS,
   RENDER_TIMEOUT,
@@ -47,6 +54,51 @@ test("other paths are not render routes and keep their address", () => {
     assert.equal(takeRenderRoute(location, history), null, path);
     assert.deepEqual(replaced, [], path);
   }
+});
+
+/** End a fresh render page at `path` with renderFailed; returns its document
+ * and the report it wrote. */
+function failedPage(path, pageId, cause) {
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+    url: `https://pages.example${path}`,
+  });
+  const { document } = dom.window;
+  document.documentElement.dataset.renderState = "loading";
+  assert.equal(document.querySelector(RENDER_ENDED_SELECTOR), null, "a loading page");
+  renderFailed({ pageId, token: null }, dom.window, cause);
+  const script = document.getElementById(RENDER_REPORT_ID);
+  assert.equal(document.body.lastElementChild, script, "the report is the body's last element");
+  return { document, report: JSON.parse(script.textContent) };
+}
+
+test("renderFailed ends the page failed, with a report the reader takes back", () => {
+  const { document, report } = failedPage(`/render/${PAGE}?view=v1&theme=dark`, PAGE, "boom <x>");
+  assert.deepEqual(report, {
+    version: 1,
+    state: "failed",
+    page_id: PAGE,
+    view_id: "v1",
+    theme: "dark",
+    error: { code: "render_load_failed", message: "boom <x>" },
+    widgets: [],
+    document: { width: 0, height: 0 },
+  });
+  assert.equal(document.querySelector(RENDER_ENDED_SELECTOR), document.documentElement);
+  assert.deepEqual(renderReportIn(document.documentElement.outerHTML), report);
+});
+
+test("renderFailed cuts a long cause, Page id and view id to the reader's limits", () => {
+  const longId = "p".repeat(400);
+  const { document, report } = failedPage(
+    `/render/${longId}?view=${"v".repeat(400)}`,
+    longId,
+    new Error("x".repeat(2500)),
+  );
+  assert.equal(report.page_id.length, RENDER_REPORT_LIMITS.id);
+  assert.equal(report.view_id.length, RENDER_REPORT_LIMITS.id);
+  assert.equal(report.error.message.length, RENDER_REPORT_LIMITS.message);
+  assert.deepEqual(parseRenderReport(report), report);
+  assert.deepEqual(renderReportIn(document.documentElement.outerHTML), report);
 });
 
 const ROUTE = { pageId: PAGE, token: null };
