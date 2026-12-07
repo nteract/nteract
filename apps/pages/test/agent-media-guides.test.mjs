@@ -18,7 +18,7 @@ import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 import { standardImports } from "../shared/widget-imports.ts";
-import { listedTools, tools } from "../mcp.ts";
+import { handleMcp, listedTools, tools } from "../mcp.ts";
 
 const origin = "https://pages.example";
 const env = {
@@ -410,27 +410,66 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
 const RENDER_GUIDE_FACTS = [
   "## See what a view draws",
   "check-view.mjs is the check before upload. A render is the check after",
+  "save and place the view, then ask read_page for a render link:",
   '"render": "link"',
+  "With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument",
+  "the view must be placed on the Page with insert_node: a saved view that isn't placed fails the render as view_not_found.",
   "The answer carries url and expires_at.",
-  "The link is read-only, needs no sign-in and lasts ten minutes.",
+  "The link is read-only and needs no sign-in.",
+  "It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends.",
   "It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it",
   "The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
   "Wait until data-render-state on the root element reads settled or failed.",
   "script#pages-render-report",
   "document: { width, height }",
   "Each widget is { kind, id, state, message, height }",
+  "- blocked: the view can't be shown, and message says why. Most often the Page holds no view by that id;",
+  "For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters.",
   "set the viewport height to the report's document.height",
   "view=<view_id>",
   "theme=dark",
 ];
 
-/** Every guide a deployment with `settings` serves, by path, /llms.txt first. */
+/** Every guide and the MCP server instructions a deployment with `settings`
+ * serves, by path (`mcp` for the instructions), /llms.txt first. */
 async function servedGuides(settings) {
   // Copied by descriptor, so env's storage guards stay getters.
   const config = Object.defineProperties({ ...settings }, Object.getOwnPropertyDescriptors(env));
   const served = {};
-  for (const path of ["/llms.txt", ...MEDIA_GUIDES.map((guide) => guide.path)])
-    served[path] = await (await worker.fetch(new Request(origin + path), config)).text();
+  for (const path of [
+    "/llms.txt",
+    "/llms/search.txt",
+    ...MEDIA_GUIDES.map((guide) => guide.path),
+  ]) {
+    const response = await worker.fetch(new Request(origin + path), config);
+    assert.equal(response.status, 200, path);
+    served[path] = await response.text();
+  }
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "guides", version: "1" },
+    },
+  });
+  const initialized = await handleMcp(
+    new Request(origin + "/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "Content-Length": String(body.length),
+      },
+      body,
+    }),
+    async () => assert.fail("initialize must not invoke a tool"),
+    config,
+  );
+  assert.equal(initialized.status, 200, await initialized.clone().text());
+  served.mcp = (await initialized.json()).result.instructions;
   return served;
 }
 
@@ -443,7 +482,9 @@ test("with render links on, the views guide says how to see a render, and the gu
     assert.match(views, new RegExp(`^- ${state}: `, "m"), state);
   assert.ok(views.indexOf("## Dry-run locally") < views.indexOf("## See what a view draws"));
   assert.ok(
-    views.includes("After saving, a render link shows it: see See what a view draws, below."),
+    views.includes(
+      "After saving and placing the view, a render link shows what it draws, described in See what a view draws below.",
+    ),
   );
   const pointer = `[See what a view draws](${origin}/llms/views.txt)`;
   for (const path of ["/llms/anywidget.txt", "/llms/vega-lite.txt"])
@@ -451,16 +492,28 @@ test("with render links on, the views guide says how to see a render, and the gu
   assert.equal(views, mediaGuide("/llms/views.txt", origin, { renderLinks: true }));
 });
 
-test("with render links off, no guide names render or the render page", async () => {
+/** Anything that teaches the render argument, the section or the hint. */
+const TEACHES_RENDER =
+  /render: "link"|"render":|render link|read_page\b[^.]{0,40}\brender\b|See what a view draws|pages-render-report|data-render-state|RENDER_LINK_HINT/i;
+
+test("with render links off, no media guide, search guide or server instruction teaches the render argument", async () => {
   for (const settings of [{}, { PAGES_RENDER_LINKS: "false" }, { PAGES_RENDER_LINKS: "yes" }]) {
     const served = await servedGuides(settings);
-    for (const [path, text] of Object.entries(served)) {
-      assert.doesNotMatch(
-        text,
-        /render: "link"|"render":|See what a view draws|pages-render-report|data-render-state/,
-        path,
-      );
-    }
+    // /llms.txt's refusal-code list names render_unavailable and the
+    // render_link_* codes on every deployment, so an agent that meets one
+    // can read it. Exactly those two bullets are left out of the sweep.
+    const index = served["/llms.txt"];
+    const start = index.indexOf("- render_unavailable (404):");
+    const end = index.indexOf("\n- dataset_not_found (404):", start);
+    assert.ok(start > 0 && end > start);
+    const codes = index.slice(start, end).split("\n");
+    assert.deepEqual(
+      codes.map((line) => (line.startsWith("- ") ? line.slice(0, line.indexOf(" (")) : "  …")),
+      ["- render_unavailable", "  …", "- render_link_invalid", "  …", "  …", "  …"],
+    );
+    served["/llms.txt"] = index.slice(0, start) + index.slice(end + 1);
+    for (const [path, text] of Object.entries(served))
+      assert.doesNotMatch(text, TEACHES_RENDER, path);
     assert.equal(served["/llms/views.txt"], mediaGuide("/llms/views.txt", origin));
     assert.ok(
       served["/llms/anywidget.txt"].includes(
@@ -468,4 +521,6 @@ test("with render links off, no guide names render or the render page", async ()
       ),
     );
   }
+  // The pattern catches what the flag-on guide teaches.
+  assert.match(mediaGuide("/llms/views.txt", origin, { renderLinks: true }), TEACHES_RENDER);
 });
