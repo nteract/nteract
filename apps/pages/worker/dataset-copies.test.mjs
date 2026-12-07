@@ -491,7 +491,7 @@ test("a retry with the same nonce replays without the source; a new nonce checks
   assert.equal(refused.body.code, "source_not_readable");
 });
 
-test("a stale revision is refused before anything is copied", async (t) => {
+test("a revision refusal comes before anything is copied", async (t) => {
   const { w, create, upload, revision, reached, hosts, bucket } = await setup(t);
   const a = await create("Source");
   const b = await create("Destination");
@@ -504,17 +504,47 @@ test("a stale revision is refused before anything is copied", async (t) => {
     operations: [{ op: "insert_markdown", markdown: "Moved on." }],
   });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  const anchor = moved.body.result.edits[0].nodes[0];
+  const deleted = await w.call("owner", "edit_page", {
+    page_id: b,
+    revision: moved.body.revision,
+    nonce: w.key(),
+    operations: [{ op: "delete_node", node_id: anchor }],
+  });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
   const from = hosts.length;
-  const stale = await w.call("owner", "edit_page", {
+  for (const [request, code] of [
+    // Page scope holds the insert to the revision it read.
+    [
+      { revision: old, conflict_scope: "page", operations: [dataframe(assetId, a)] },
+      "stale_revision",
+    ],
+    // With no scope, the node the insert follows was deleted since the read.
+    [
+      {
+        revision: moved.body.revision,
+        operations: [{ ...dataframe(assetId, a), after_node_id: anchor }],
+      },
+      "edit_conflict",
+    ],
+  ]) {
+    const refused = await w.call("owner", "edit_page", { page_id: b, nonce: w.key(), ...request });
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, code);
+    assert.deepEqual(reached([a], from), []);
+    assert.ok(!bucket.objects.has(imageAssetKey(b, assetId)));
+  }
+  // With no scope and no node to follow, the insert applies past the change,
+  // so its dataset is copied.
+  const rebased = await w.call("owner", "edit_page", {
     page_id: b,
     revision: old,
     nonce: w.key(),
     operations: [dataframe(assetId, a)],
   });
-  assert.equal(stale.status, 409, JSON.stringify(stale.body));
-  assert.equal(stale.body.code, "stale_revision");
-  assert.deepEqual(reached([a], from), []);
-  assert.ok(!bucket.objects.has(imageAssetKey(b, assetId)));
+  assert.equal(rebased.status, 200, JSON.stringify(rebased.body));
+  assert.equal(rebased.body.concurrency.rebased, true);
+  assert.ok(bucket.objects.has(imageAssetKey(b, assetId)));
 });
 
 test("a Project shelves datasets for its members' Pages, inside it and out", async (t) => {

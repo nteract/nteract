@@ -88,6 +88,22 @@ export const tokenizer = new MarkdownIt("commonmark", {
   linkify: false,
 }).enable(["table", "strikethrough"]);
 installMathRules(tokenizer);
+// A footnote definition, from the first character of its line that isn't a
+// space or a tab: `[^label]: body`.
+const NOTE_DEFINITION = /^\[\^([\w-]{1,64})\]:[ \t]+(.+)$/;
+/**
+ * The note ids `source` can give a body to: the label of each definition
+ * line whose label is a note id, which the definition keeps as the id it
+ * writes. This reads each line alone. The block rule also wants the line at
+ * the top level of the document, outside code and a paragraph, so the result
+ * holds every id a parse of `source` defines and can hold one the parse
+ * keeps as text.
+ */
+export const definableNoteIds = (source: string): string[] =>
+  source
+    .split(/\r\n?|\n/)
+    .map((line) => NOTE_DEFINITION.exec(line.replace(/^[ \t]+/, ""))?.[1])
+    .filter((label): label is string => label !== undefined && NOTE_ID.test(label));
 // Block rules finish before Markdown-it parses inline content, so a note can
 // use a descriptive label before its definition and repeat it in other nodes.
 tokenizer.block.ruler.before(
@@ -102,9 +118,7 @@ tokenizer.block.ruler.before(
     if (!state.env.defineFootnote || state.level !== 0 || state.sCount[line] >= 4) return false;
     const start = state.bMarks[line] + state.tShift[line];
     if (!state.src.startsWith("[^", start)) return false;
-    const match = /^\[\^([\w-]{1,64})\]:[ \t]+(.+)$/.exec(
-      state.src.slice(start, state.eMarks[line]),
-    );
+    const match = NOTE_DEFINITION.exec(state.src.slice(start, state.eMarks[line]));
     if (!match) return false;
     if (!silent) {
       const [, label, body] = match;

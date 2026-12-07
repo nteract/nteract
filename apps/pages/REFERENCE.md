@@ -504,6 +504,8 @@ line in the same Page Markdown input. A definition holds one line of inline
 Markdown, including links and formatting. Reads return the stable note UUID
 in the marker and the referenced definitions in `footnotes`. To revise a
 body, send `set_footnote` with its `note_id` and `markdown` to `edit_page`.
+A definition line whose label is a note id the Page holds replaces that note's
+body too. Past a changed revision both refuse `stale_revision`.
 
 Each reference is a selectable Wordgard inline leaf. Its body lives at
 `doc["footnote:" + note_id].richText` in the same Automerge document.
@@ -3863,11 +3865,12 @@ delete) take none. `delete_page` takes one as an optional guard.
 
 `edit_page` checks its revision by `conflict_scope` (`admitPageEdit` in
 [worker/mutations.ts](worker/mutations.ts)). A passage batch holds only
-`replace_match`, `format_match` and `set_node`.
+`replace_match`, `format_match` and `set_node`. An insert is `insert_markdown`,
+`insert_image` or `insert_node`.
 
 | `conflict_scope` | Revision is current | Page changed since the revision |
 | --- | --- | --- |
-| omitted | Any batch applies | A passage batch applies when each passage is unchanged, and refuses `409 edit_conflict` when one changed. Any other batch refuses `409 stale_revision` |
+| omitted | Any batch applies | A batch of passage operations and inserts applies when each passage is unchanged and each insert's anchor still stands, and refuses `409 edit_conflict` when one changed. Any other batch refuses `409 stale_revision` |
 | `"page"` | Any batch applies | `409 stale_revision` |
 | `"target"` | A passage batch applies through the guard; any other batch refuses `target_scope_ops` | The same |
 
@@ -3879,15 +3882,47 @@ it. Unrelated edits,
 even within the same block, survive. Deleted/reinserted text is a new target.
 Conflicts provide bounded addresses for focused rereading.
 
-With no scope, a passage batch the guard can't decide past a changed revision
-refuses `stale_revision` as any other batch does, never a refusal of the
-guard's own (`rebasePassageEdits`): `format_match` with `all`, `set_node` on a
+With no scope, an insert past a changed revision depends on its anchor alone
+(`rebaseEdits` in [model/rebase-edits.ts](model/rebase-edits.ts)). The Page's
+start (`after_node_id: null`) and end (omitted) name no node, so those inserts
+always pass. An id must name the same kind of thing at the revision read and
+now: a top-level node, an item of the same kind of list, a table row or a
+block. One that names nothing now refuses `edit_conflict` with the reason
+`anchor_deleted`, and one that names another kind `anchor_structure_changed`;
+a paragraph wrapped into a list item keeps its id and changes kind, and so does
+an item whose list became another kind of list. Text changed inside the anchor
+is no conflict. The insert then runs on the Page as it is now, and what it refuses
+at a current revision it refuses here (`nodes_would_join`,
+`table_column_mismatch`). Nothing compares the new content with what another
+writer added since the read.
+
+Passage operations and inserts share a batch in any order. An insert writes
+whole nodes at a node boundary, so it changes no stored run of text between two
+node markers, and a passage operation finds its match and context inside one
+such run. A blank edge block is the one place an insert writes over stored
+nodes, and it stays out of one that a later operation names a node in
+([model/flow-placement.ts](model/flow-placement.ts)). The passage the guard
+proved is still a match when its operation runs after an insert; when the
+batch's own new text matches too, the operation refuses `match_many` as it does
+at a current revision.
+
+With no scope, a batch the host can't decide past a changed revision refuses
+`stale_revision`, never a refusal of the guard's own: a batch holding any
+operation other than these, `format_match` with `all`, `set_node` on a
 dataframe, a selector that finds nothing at the revision read, overlapping
-targets, or an operation that matches text an earlier one wrote. The same
-request may apply as sent at the current revision, where it runs as page scope
-runs it. `"target"` refuses overlapping targets and dependent operations at
-every revision. `set_source`, `delete_source` and `set_view` write their own
-documents and never conflict with a Page change.
+targets, a passage operation that matches text an earlier operation wrote, an
+insert after an id the revision read didn't hold, or `insert_markdown` with a
+definition line for a note id the Page holds (`[^<note_id>]: body`), which
+replaces that note's body as `set_footnote` does. The same request may
+apply as sent at the current revision, where it runs as page scope runs it.
+A batch that holds another operation, or a footnote definition for a note the
+Page holds, refuses `stale_revision` before any passage is read. In the other
+cases a changed passage can refuse `edit_conflict` first: the passage guard
+reads the passage operations in order, and it runs before an insert's anchor
+is read. `"target"` refuses overlapping
+targets and dependent operations at every revision. `set_source`,
+`delete_source` and `set_view` write their own documents and never conflict
+with a Page change.
 Guards check the preparation snapshot; native changes can still merge during
 persistence. Tool mutations do not simulate typing or lock out peers.
 
@@ -4221,8 +4256,8 @@ the point of refusal:
 
 | HTTP & code | Condition |
 | --- | --- |
-| `409 stale_revision` | The Page changed since the revision and the batch needs the exact one: any batch under `conflict_scope: "page"`, and with no scope any batch the passage guard can't apply past the change (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
-| `409 edit_conflict` | A passage the batch addresses changed since the revision, under the passage guard; `conflicts` lists each `node_id` and `reason` |
+| `409 stale_revision` | The Page changed since the revision and the batch needs the exact one: any batch under `conflict_scope: "page"`, and with no scope any batch the host can't apply past the change (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
+| `409 edit_conflict` | Something the batch depends on changed since the revision: a passage, under the passage guard, or with no scope the node an insert follows (`anchor_deleted`, `anchor_structure_changed`); `conflicts` lists each `node_id` and `reason` |
 | `400 invalid_revision` | Malformed revision handle |
 | `400 invalid_edit_selector` | Missing `revision`, or unapplicable edit batch (zero/multiple matches, unknown block/op/mark/column, ragged row); carries `error_reason` (below) |
 | `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
@@ -4354,7 +4389,8 @@ still replay the recorded receipt; these guards run only for new intents.
   ([model/flow-placement.ts](model/flow-placement.ts)). The batch repairs
   that block's markers first, and the receipt reports `block` and `nodes`. A
   blank edge block (a new Page's empty paragraph) takes the content in place
-  of its empty paragraph. The insert makes a new block at that end instead
+  of its paragraphs, and the first of them keeps its id. The insert makes a new
+  block at that end instead
   when the Page has no block, the edge block would pass
   `MAX_PASSAGE_BLOCK_LENGTH` or the batch's in-place budget, it holds
   content this build reads lossily or nodes it can't name, or the new
@@ -4362,8 +4398,10 @@ still replay the recorded receipt; these guards run only for new intents.
   when a later operation in the batch names the edge block by its own id, in
   `node_id` or `after_node_id` (such as an insert after the block or a
   block-scoped passage edit), so no later operation places content before it or
-  matches across it unexpectedly, and for `null` when the first block opens with
-  unmarked text the batch didn't repair. The receipt then reports the new block's `node_id` and
+  matches across it unexpectedly, when the edge block is blank and a later
+  operation names a node in it, so that operation reads the node the caller
+  named and never the new content, and for `null` when the first block opens
+  with unmarked text the batch didn't repair. The receipt then reports the new block's `node_id` and
   `nodes`. The batch repairs the edge block's markers before any operation
   runs, whether or not the insert lands there. Concurrent writers that
   append at the same end share the last block: two lists of the same kind
@@ -4423,8 +4461,8 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
   order; every other node keeps its id. A delete that would join the lists
   around the run refuses with `nodes_would_join`. A source block the move
   empties, when the run lands in another block, is removed
-  (`removed_block: true`). A move needs the current revision, like every
-  structural edit; target conflict scope refuses it. Before it reads
+  (`removed_block: true`). A move needs the current revision; target conflict scope
+  refuses it. Before it reads
   anything, a move counts the block it leaves and the block it lands in once
   each against `MAX_BATCH_IN_PLACE_UNITS`, so twice for a move inside one
   block; over it, the batch refuses with the reason `in_place_budget`.
@@ -5289,8 +5327,8 @@ the letters come from the host's type modules. Results carry `revision`,
 `comment_revision` and, once the Page has sources, `sources_revision`;
 revision refusals (`stale_revision`, `edit_conflict`,
 `resync_required`) carry `current_revision` and `comment_revision`; an
-edit that passed the passage guard carries `concurrency`: `{rebased,
-base_revision, observed_revision}`. Arguments are `revision`, `since_revision` and
+edit that passed the passage guard, or applied past a changed revision,
+carries `concurrency`: `{rebased, base_revision, observed_revision}`. Arguments are `revision`, `since_revision` and
 `since_comment_revision`. A malformed handle, or one with the other document's
 letter, is `400 invalid_revision`; a well-formed handle the host doesn't hold is
 `409 resync_required`. Browsers, sync and host-to-host calls keep heads.

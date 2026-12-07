@@ -5,6 +5,7 @@ import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
 import { textPath } from "../model/richtext.ts";
 import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { footnoteDefinitions } from "../model/footnotes.ts";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 
@@ -83,6 +84,11 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
       assert.ok(start >= 0);
       A.splice(draft, textPath(id), start, match.length, replacement);
     });
+  /** Another writer's change, as page scope applies `operations` now. */
+  const edit = (operations) =>
+    native((draft) => {
+      applyPageOperation(draft, { operation: "edit_page", arguments: { operations } });
+    });
   const revision = (heads = A.getHeads(doc)) => readRevision(storage, "page", heads);
   const args = async (overrides = {}) => ({
     nonce: `passage-${crypto.randomUUID()}`,
@@ -100,9 +106,11 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
     context,
     native,
     replace,
+    edit,
     args,
     revision,
     heads: (handle) => headsFor(storage, "page", handle),
+    nodes: () => nodeAddresses(doc, id),
     key: (args) => operationKey(args, identity, "page"),
     appliedArguments,
     applications: () => applications,
@@ -267,12 +275,19 @@ test("a changed passage refuses a batch with no scope as edit_conflict", async (
 // one page scope gives: the caller resends at the current revision.
 for (const [name, operations] of [
   ["a title", () => [{ op: "set_title", title: "Agent title" }]],
-  ["an insert", () => [{ op: "insert_markdown", markdown: "Agent paragraph." }]],
+  ["a deletion", (f) => [{ op: "delete_node", node_id: f.nodes()[2] }]],
   [
-    "a passage operation beside an insert",
+    "an insert beside a deletion",
     (f) => [
-      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
       { op: "insert_markdown", markdown: "Agent paragraph." },
+      { op: "delete_node", node_id: f.nodes()[2] },
+    ],
+  ],
+  [
+    "a passage operation that matches what an insert wrote",
+    (f) => [
+      { op: "insert_markdown", markdown: "Agent paragraph.", after_node_id: f.nodes()[2] },
+      { op: "replace_match", node_id: f.block, match_text: "Agent", replacement: "Our" },
     ],
   ],
   [
@@ -322,6 +337,165 @@ for (const [name, operations] of [
     assert.equal(f.applications(), 1);
   });
 }
+
+test("an insert with no scope applies past an unrelated native edit", async (t) => {
+  const f = fixture(t);
+  const args = await f.args({
+    conflict_scope: undefined,
+    operations: [
+      { op: "insert_markdown", markdown: "After alpha.", after_node_id: f.nodes()[0] },
+      { op: "insert_markdown", markdown: "Appended." },
+    ],
+  });
+  f.replace("Beta", "Human");
+  const observed = A.getHeads(f.handle.doc());
+  const receipt = await documentMutation(f.context(args));
+  assert.equal(
+    f.markdown(),
+    "Alpha first.\n\nAfter alpha.\n\nHuman second.\n\nKeep the tail.\n\nAppended.",
+  );
+  assert.equal(receipt.concurrency.rebased, true);
+  assert.equal(receipt.concurrency.base_revision, args.revision);
+  assert.deepEqual(await f.heads(receipt.concurrency.observed_revision), observed);
+  assert.deepEqual(f.appliedArguments[0].operations, args.operations);
+  // An exact retry returns the receipt it journaled, after later edits too.
+  f.replace("Human", "Later");
+  assert.deepEqual(await documentMutation(f.context(args)), receipt);
+  assert.equal(f.applications(), 1);
+});
+
+test("passage operations and inserts with no scope apply together past a native edit", async (t) => {
+  const f = fixture(t);
+  const args = await f.args({
+    conflict_scope: undefined,
+    operations: [
+      { op: "insert_markdown", markdown: "After alpha.", after_node_id: f.nodes()[0] },
+      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
+      { op: "insert_markdown", markdown: "Appended." },
+    ],
+  });
+  f.replace("tail", "ending");
+  const receipt = await documentMutation(f.context(args));
+  assert.equal(
+    f.markdown(),
+    "Alpha first.\n\nAfter alpha.\n\nAgent second.\n\nKeep the ending.\n\nAppended.",
+  );
+  assert.equal(receipt.concurrency.rebased, true);
+  assert.equal(f.applications(), 1);
+});
+
+test("an insert after a node deleted since the read refuses edit_conflict", async (t) => {
+  const f = fixture(t);
+  const anchor = f.nodes()[1];
+  const args = await f.args({
+    conflict_scope: undefined,
+    operations: [{ op: "insert_markdown", markdown: "After beta.", after_node_id: anchor }],
+  });
+  f.edit([{ op: "delete_node", node_id: anchor }]);
+  const before = A.save(f.handle.doc());
+  await assert.rejects(documentMutation(f.context(args)), (error) => {
+    assert.equal(error.status, 409);
+    assert.equal(error.code, "edit_conflict");
+    assert.deepEqual(error.details, {
+      current_heads: A.getHeads(f.handle.doc()),
+      conflicts: [{ node_id: anchor, reason: "anchor_deleted" }],
+    });
+    return true;
+  });
+  assert.deepEqual(A.save(f.handle.doc()), before);
+  assert.equal(f.applications(), 0);
+  assert.equal(operationEntries(f).length, 0);
+  // Page scope refuses the same batch for its revision alone.
+  await assert.rejects(
+    documentMutation(
+      f.context({ ...args, nonce: `scoped-${crypto.randomUUID()}`, conflict_scope: "page" }),
+    ),
+    (error) => error.status === 409 && error.code === "stale_revision",
+  );
+});
+
+test("an insert that rewrites a footnote needs the exact revision", async (t) => {
+  const f = fixture(t);
+  const note = "11111111-1111-4111-8111-111111111111";
+  const body = () => footnoteDefinitions(f.handle.doc(), [note])[0].markdown;
+  f.edit([{ op: "insert_markdown", markdown: `Noted.[^${note}]\n\n[^${note}]: Initial note.` }]);
+  const args = await f.args({
+    conflict_scope: undefined,
+    operations: [
+      { op: "insert_markdown", markdown: `Again.[^${note}]\n\n[^${note}]: Agent note.` },
+    ],
+  });
+  // Another writer revises the note the insert defines again.
+  f.edit([{ op: "set_footnote", note_id: note, markdown: "Their revision." }]);
+  const before = A.save(f.handle.doc());
+  await assert.rejects(
+    documentMutation(f.context(args)),
+    (error) => error.status === 409 && error.code === "stale_revision",
+  );
+  assert.deepEqual(A.save(f.handle.doc()), before);
+  assert.equal(body(), "Their revision.");
+  assert.equal(f.applications(), 0);
+  assert.equal(operationEntries(f).length, 0);
+  // Read again, the same insert rewrites the note as it does at any current
+  // revision.
+  const receipt = await documentMutation(
+    f.context({ ...args, nonce: `current-${crypto.randomUUID()}`, revision: await f.revision() }),
+  );
+  assert.equal(receipt.concurrency, undefined);
+  assert.equal(body(), "Agent note.");
+});
+
+test("an insert past a changed revision refuses as it does at the current one", async (t) => {
+  const f = fixture(t);
+  const anchor = f.nodes()[0];
+  const args = await f.args({
+    conflict_scope: undefined,
+    operations: [{ op: "insert_markdown", markdown: "- mine", after_node_id: anchor }],
+  });
+  // Another writer puts a list directly after the same node.
+  f.edit([{ op: "insert_markdown", markdown: "- theirs", after_node_id: anchor }]);
+  const before = A.save(f.handle.doc());
+  const joins = (error) => error.status === 400 && error.code === "nodes_would_join";
+  await assert.rejects(documentMutation(f.context(args)), joins);
+  await assert.rejects(
+    documentMutation(
+      f.context({ ...args, nonce: `current-${crypto.randomUUID()}`, revision: await f.revision() }),
+    ),
+    joins,
+  );
+  assert.deepEqual(A.save(f.handle.doc()), before);
+  assert.equal(operationEntries(f).length, 0);
+});
+
+test("an insert with no scope is checked again after external preparation", async (t) => {
+  const f = fixture(t);
+  const [first, second] = f.nodes();
+  const after = (node, markdown) => ({ op: "insert_markdown", markdown, after_node_id: node });
+  // An unrelated edit lands while the batch prepares: the insert applies past it.
+  const unrelated = await f.args({
+    conflict_scope: undefined,
+    operations: [after(first, "After alpha.")],
+  });
+  const receipt = await documentMutation(
+    f.context(unrelated, { prepare: async () => f.replace("Beta", "Human") }),
+  );
+  assert.equal(receipt.concurrency.rebased, true);
+  assert.equal(f.markdown(), "Alpha first.\n\nAfter alpha.\n\nHuman second.\n\nKeep the tail.");
+  // The node it follows is deleted while the batch prepares.
+  const deleted = await f.args({
+    conflict_scope: undefined,
+    operations: [after(second, "After beta.")],
+  });
+  await assert.rejects(
+    documentMutation(
+      f.context(deleted, {
+        prepare: async () => f.edit([{ op: "delete_node", node_id: second }]),
+      }),
+    ),
+    (error) => error.status === 409 && error.code === "edit_conflict",
+  );
+  assert.equal(f.applications(), 1);
+});
 
 test("a batch with no scope is checked again after external preparation", async (t) => {
   const f = fixture(t);

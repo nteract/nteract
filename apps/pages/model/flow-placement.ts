@@ -18,7 +18,10 @@
 // - a later operation names the whole block. It could change the inserted
 //   content, or insert after the block and leave that content out of order.
 // A blank edge block (a new Page's empty paragraph) takes the content in
-// place of its empty paragraph.
+// place of its paragraphs, and the first of them keeps its id for the new
+// content. So a blank block that a later operation names a node in is left
+// as it is, and the content goes to a new block: that operation reads the
+// node the caller named, never what the batch wrote over it.
 import { isBlankBlock } from "./richtext-format.ts";
 import { nativeReadSpans, readKind } from "./native-read.ts";
 import { nodeIds } from "./node-ids.ts";
@@ -84,7 +87,9 @@ export function flowBlock(
  * anchor, at `edge` of the Page: `{ kind: "node", key, index, start, end }`
  * for insertInPlace (index -1 before the block's first node), `{ blank:
  * true, key }` for a blank edge block, or null for a new block.
- * `lastBlockUse` records the final operation naming each block by its own id.
+ * `lastBlockUse` records the final operation naming each block by its own
+ * id, and `lastNodeUse` the final one naming a node, row, item or image in
+ * it.
  */
 export function flowAnchor(
   doc: FlowDoc,
@@ -94,11 +99,13 @@ export function flowAnchor(
     budget,
     reads,
     lastBlockUse,
+    lastNodeUse,
     operationIndex,
   }: {
     budget?: { inPlace?: number };
     reads: BatchReads;
     lastBlockUse: ReadonlyMap<string, number>;
+    lastNodeUse: ReadonlyMap<string, number>;
     operationIndex: number;
   },
 ): FlowAnchor | null {
@@ -110,7 +117,8 @@ export function flowAnchor(
   const adding = spans.reduce((sum, span) => sum + width(span), 0);
   if (length + adding > MAX_PASSAGE_BLOCK_LENGTH) return null;
   if ((budget?.inPlace ?? 0) + length > MAX_BATCH_IN_PLACE_UNITS) return null;
-  if (isBlankBlock(block)) return { blank: true, key };
+  if (isBlankBlock(block))
+    return (lastNodeUse.get(key) ?? -1) > operationIndex ? null : { blank: true, key };
   let tree, nodes;
   try {
     if (reads.decoded(key).lossy) return null;

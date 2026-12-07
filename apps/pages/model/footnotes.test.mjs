@@ -8,6 +8,8 @@ import { pageMarkdown } from "./markdown-export.ts";
 import { FootnoteRef } from "./footnote-ref.ts";
 import { decode, encode } from "./wordgard-doc.ts";
 import { textPath } from "./richtext-format.ts";
+import { parseAgentMarkdown } from "./markdown-import.ts";
+import { definableNoteIds } from "./markdown-tokenizer.ts";
 
 function page() {
   return A.change(A.from(createPageData({ pageId: crypto.randomUUID(), title: "Results" })), (d) =>
@@ -106,4 +108,39 @@ test("decoded line breaks cannot split a footnote on Markdown export", () => {
     () => edit(page(), [{ op: "insert_markdown", markdown: "Time.[^a]\n\n[^a]: one&#10;two" }]),
     /one line/,
   );
+});
+
+test("definableNoteIds names every note a parse of the Markdown gives a body to", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  /** The note ids a parse of `source` defines under labels `source` holds. A
+   * label of the writer's own gets an id the source can't hold. */
+  const parsed = (source) => {
+    const ids = [];
+    parseAgentMarkdown(source, { defineFootnote: (note) => ids.push(note) });
+    return ids.filter((note) => source.includes(note));
+  };
+  for (const [source, defined] of [
+    [`Text.[^${id}]\n\n[^${id}]: Body.`, [id]],
+    [`   [^${id}]: Indented three columns.`, [id]],
+    [`[^${id}]:\tAfter a tab.`, [id]],
+    [`[^${id}]: One.\r\n[^${other}]: Two.`, [id, other]],
+    ["Text.[^mine]\n\n[^mine]: Under the writer's own label.", []],
+    [`A reference alone.[^${id}]`, []],
+    [`> [^${id}]: In a quote.`, []],
+    [`- [^${id}]: In a list item.`, []],
+  ]) {
+    assert.deepEqual(definableNoteIds(source), defined, source);
+    assert.deepEqual(parsed(source), defined, source);
+  }
+  // It reads each line alone, so it also names a note on a line the parse
+  // keeps as text.
+  for (const source of [
+    `    [^${id}]: Indented code.`,
+    "```\n[^" + id + "]: Fenced code.\n```",
+    `A paragraph\n[^${id}]: runs on.`,
+  ]) {
+    assert.deepEqual(definableNoteIds(source), [id], source);
+    assert.deepEqual(parsed(source), [], source);
+  }
 });

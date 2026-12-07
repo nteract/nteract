@@ -77,6 +77,7 @@ type EditContext = {
   comments?: MoveCommentsState | null;
   reads: BlockReads;
   lastBlockUse: ReadonlyMap<string, number>;
+  lastNodeUse: ReadonlyMap<string, number>;
   operationIndex: number;
 };
 type EditOptions = {
@@ -504,13 +505,16 @@ function insertAnchor(
   op: Input,
   at: Targets,
   spans: A.Span[],
-  context: Pick<EditContext, "budget" | "reads" | "lastBlockUse" | "operationIndex">,
+  context: Pick<
+    EditContext,
+    "budget" | "reads" | "lastBlockUse" | "lastNodeUse" | "operationIndex"
+  >,
 ) {
   if (inPlace(at.after_node_id)) return at.after_node_id;
   const edge = flowEdge(op);
   return edge ? flowAnchor(doc, spans, edge, context) : null;
 }
-/** Write into a blank edge block in place of its empty paragraph, with
+/** Write into a blank edge block in place of its paragraphs, with
  * `write(doc, key)`, reporting the block and its nodes as an in-place insert
  * does. */
 function writeBlank(
@@ -928,6 +932,16 @@ const nodeBlockOf = (index: AddressIndex, address: unknown) =>
     ? index.find(address)?.key
     : undefined;
 const INSERTS = new Set(["insert_markdown", "insert_image", "insert_node"]);
+/** Whether operation `name` is an insert: it writes new nodes at a node
+ * boundary and changes no node already stored. */
+export const isInsert = (name: unknown): boolean => INSERTS.has(name as string);
+/** What insert `op`'s after_node_id names in `index`'s document
+ * (resolveAddress), or the value itself when it is null or omitted: the
+ * Page's start or end, which names no node. Throws node_not_found or
+ * wrong_address_kind as the insert does. */
+export function resolveInsertAnchor(index: AddressIndex, doc: Doc, op: Input) {
+  return resolveOperation(index, doc, op).after_node_id;
+}
 
 function applyOperation(
   doc: Doc,
@@ -998,14 +1012,19 @@ function applyOperation(
     return forOperation(i, op, () => anchorOccurrence(doc, target.key, scoped(op, target), reads));
   });
   // An edge insert must stay out of a block that a later operation names
-  // by its own id. Capture the last such use before the batch starts writing.
+  // by its own id, and must not write over a blank block that a later
+  // operation names a node in (model/flow-placement.ts). Capture the last
+  // use of each kind before the batch starts writing.
   const lastBlockUse = new Map<string, number>();
-  const blockAddressFields = ["node_id", "after_node_id"] as const;
+  const lastNodeUse = new Map<string, number>();
+  const addressFields = ["node_id", "through_node_id", "after_node_id"] as const;
   for (const [i, op] of operations.entries()) {
-    for (const field of blockAddressFields) {
+    for (const field of addressFields) {
       const address = op[field];
-      const key = typeof address === "string" ? index.block(address) : undefined;
-      if (key !== undefined) lastBlockUse.set(key, i);
+      const named = typeof address === "string" ? index.block(address) : undefined;
+      if (named !== undefined) lastBlockUse.set(named, i);
+      const holding = nodeBlockOf(index, address);
+      if (holding !== undefined) lastNodeUse.set(holding, i);
     }
   }
   const budget = { writes: 0 };
@@ -1023,6 +1042,7 @@ function applyOperation(
         comments,
         reads,
         lastBlockUse,
+        lastNodeUse,
         operationIndex: i,
       }),
     );
