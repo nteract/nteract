@@ -84,9 +84,35 @@ function installWebSocketPair(t) {
   });
 }
 
+/** Event loop turns for work that needs no I/O: a frame relayed, a close
+ * handled. A wait on signing or D1 uses `until`. */
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise(setImmediate);
 };
+
+/** Turns the event loop until `done()` holds. The bound is on the real
+ * clock, which the mocked timers leave alone. */
+const until = async (done, what, ms = 10_000) => {
+  const deadline = performance.now() + ms;
+  while (!done()) {
+    assert.ok(performance.now() < deadline, `timed out waiting for ${what}`);
+    await new Promise(setImmediate);
+  }
+};
+
+/** Moves the mocked clock on, then waits for every renewal the move began
+ * to answer and for the host to act on the answer. A renewal verifies a
+ * signature and may read D1, so it takes real time. */
+const advance = async (t, h, ms) => {
+  t.mock.timers.tick(ms);
+  await until(
+    () => h.renewals.answered === h.renewals.started,
+    "the render sockets' renewals to answer",
+  );
+  await settle();
+};
+
+const closed = (render, what) => until(() => render.socket.closed, what);
 
 class Storage {
   values = new Map();
@@ -175,6 +201,24 @@ async function setup(t, { renderLinks = true } = {}) {
     await page.plain?.close();
     page.projectLease?.stop();
   });
+  // Counts each render socket renewal as it starts and as it answers, so a
+  // test can wait for the ones in flight (`advance`).
+  const renewals = { started: 0, answered: 0 };
+  const renderSocketTerms = page.renderSocketTerms.bind(page);
+  page.renderSocketTerms = (request) => {
+    const terms = renderSocketTerms(request);
+    return {
+      ...terms,
+      renew: async () => {
+        renewals.started++;
+        try {
+          return await terms.renew();
+        } finally {
+          renewals.answered++;
+        }
+      },
+    };
+  };
   let nonces = 0;
   const call = async (who, path, body) => {
     const response = await page.fetch(
@@ -205,7 +249,7 @@ async function setup(t, { renderLinks = true } = {}) {
     });
   const shared = await access({ principal: member, role: "editor", expected_revision: 0 });
   assert.equal(shared.status, 200, JSON.stringify(shared.body));
-  return { env, page, storage, owner, member, tokens, hops, sent, call, tool, access };
+  return { env, page, storage, owner, member, tokens, hops, sent, call, tool, access, renewals };
 }
 
 /** A render link `who` minted on the Page with an API key, signed as the
@@ -730,13 +774,11 @@ test("a render socket renews against its capability and closes at its expiry", a
   // The hop carries no credential authenticate() could read, so a renewal
   // that called it would close the socket. Each tick runs one.
   for (let step = 0; step < Math.floor(RENDER_LINK_TTL_MS / 15_000) - 1; step++) {
-    t.mock.timers.tick(15_000);
-    await settle();
+    await advance(t, h, 15_000);
     assert.equal(render.socket.closed, null, `open at ${(step + 1) * 15}s`);
   }
-  t.mock.timers.tick(15_000);
-  await settle();
-  assert.ok(render.socket.closed, "closed at the capability's expiry");
+  await advance(t, h, 15_000);
+  await closed(render, "the close at the capability's expiry");
   assert.ok(render.socket.closed.code >= 4000, JSON.stringify(render.socket.closed));
   // sync.open names the credential, and the usage store keeps it.
   const open = usage.find((line) => line.action === "sync.open" && line.admitted);
@@ -753,15 +795,12 @@ test("a render socket is admitted with the first valid cookie and closes at that
   t.mock.timers.tick(RENDER_LINK_TTL_MS - 30_000);
   const second = await renderCookie(h);
   const render = await opened(await renderUpgrade(h, { cookie: `${first}; ${second}` }));
-  t.mock.timers.tick(15_000);
-  await settle();
+  await advance(t, h, 15_000);
   assert.equal(render.socket.closed, null, "open while S1 is");
-  t.mock.timers.tick(14_999);
-  await settle();
+  await advance(t, h, 14_999);
   assert.equal(render.socket.closed, null);
-  t.mock.timers.tick(1);
-  await settle();
-  assert.ok(render.socket.closed, "closed at S1's exp, though S2 is still valid");
+  await advance(t, h, 1);
+  await closed(render, "the close at S1's exp, though S2 is still valid");
   // S2 on its own still opens a socket.
   await opened(await renderUpgrade(h, { cookie: second }));
 });
@@ -824,13 +863,13 @@ test("a render socket from an OAuth link closes within one renewal of the grant'
   const { identity, token, clientId } = await ownerOAuth(h);
   const { url } = await issueRenderLink(h.storage, { pageId, identity, origin });
   const render = await opened(await renderUpgrade(h, { cookie: await exchange(h, url) }));
-  t.mock.timers.tick(15_000);
-  await settle();
+  await advance(t, h, 15_000);
   assert.equal(render.socket.closed, null);
+  assert.equal(h.renewals.answered, 1, "one renewal passed with the grant active");
   await revokeOAuthToken(h.env, { token, clientId });
-  t.mock.timers.tick(15_000);
-  await settle();
-  assert.ok(render.socket.closed, "closed at the next renewal");
+  await advance(t, h, 15_000);
+  await closed(render, "the close at the next renewal");
+  assert.equal(h.renewals.answered, 2, "and the next one closed it");
 });
 
 test("a renewal that resolves after the socket closed changes nothing", async (t) => {
@@ -856,6 +895,7 @@ test("a renewal that resolves after the socket closed changes nothing", async (t
   render.socket.close();
   await settle();
   release();
+  await until(() => h.renewals.answered === 1, "the held renewal to answer");
   await settle();
   assert.equal(renewed.mock.callCount(), 0, "the closed connection is not renewed");
   assert.equal(timeouts.mock.callCount(), 0, "and no expiry timer is armed for it");
@@ -895,12 +935,10 @@ test("a render socket resting on a domain grant closes at domain_exp", async (t)
   const opensAt = Date.now();
   const render = await opened(await renderUpgrade(h, { cookie: await domainCookie(h) }));
   await render.sync(documentId(h));
-  t.mock.timers.tick(59_999 - (Date.now() - opensAt));
-  await settle();
+  await advance(t, h, 59_999 - (Date.now() - opensAt));
   assert.equal(render.socket.closed, null, "open before domain_exp");
-  t.mock.timers.tick(1);
-  await settle();
-  assert.ok(render.socket.closed, "closed at domain_exp, nine minutes before exp");
+  await advance(t, h, 1);
+  await closed(render, "the close at domain_exp, nine minutes before exp");
 });
 
 test("a Page in Trash refuses a grant-only reader's render socket as not found", async (t) => {
