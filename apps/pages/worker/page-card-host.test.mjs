@@ -79,6 +79,10 @@ test("a flush writes the card when its first screen changed", async (t) => {
     image_revision: "0",
     light: "",
     dark: "",
+    light_by: "",
+    dark_by: "",
+    light_role: "",
+    dark_role: "",
   });
 });
 

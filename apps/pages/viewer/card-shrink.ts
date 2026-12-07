@@ -15,8 +15,10 @@
 // is fetched past the cache again, so the next visit's grid loads the
 // smaller image and offers nothing.
 //
-// The Page host decides every upload: the owner only, the hash of its loaded
-// document, one upload per theme a minute. Any refusal or failure ends that
+// The Page host decides every upload: a writer, the hash of its loaded
+// document, one upload per theme a minute. The upload says it re-encodes
+// (`reencode=1`), so the theme keeps its uploader: shrinking an editor's
+// picture doesn't make it the owner's. Any refusal or failure ends that
 // Page's turn for this visit to the library; nothing retries on a timer.
 // Each upload wakes the Page's Durable Object, which loads its document to
 // check the hash.
@@ -501,12 +503,15 @@ export async function shrinkCard(
     const blob = await redraw(await stored.blob());
     if (!blob) continue;
     signal.throwIfAborted();
-    const upload = await fetch(`/api/pages/${pageId}/card-image?hash=${hash}&theme=${theme}`, {
-      method: "PUT",
-      headers: { "Content-Type": blob.type },
-      body: blob,
-      signal,
-    });
+    const upload = await fetch(
+      `/api/pages/${pageId}/card-image?hash=${hash}&theme=${theme}&reencode=1`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": blob.type },
+        body: blob,
+        signal,
+      },
+    );
     if (!upload.ok) return "refused";
     shrunk = true;
     // The record may name another extension now (a PNG redrawn as WebP).

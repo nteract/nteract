@@ -5115,12 +5115,16 @@ the card holds Mermaid, a dataframe or an image, which the JSON can only stand
 in for. The library's picture backfill offers a rich card with no current
 picture ([card-backfill.ts](viewer/card-backfill.ts)).
 
-The card is written beside each content-activity flush and after an
-accepted card image upload ([page-card-writer.ts](worker/page-card-writer.ts)).
-Each runs from a live request on a booted host with its document loaded, and
-a flush at most once a minute, so cards cost no new trigger, timer or alarm.
-Creating a Page is no content change, so a Page that is never edited after
-`create_page` has no card. The host stores the last written
+The card is written beside each content-activity flush, after an accepted
+card image upload ([page-card-writer.ts](worker/page-card-writer.ts)), and
+from the Page's alarm. A flush runs from a live request on a booted host with
+its document loaded, at most once a minute. A content change or a creation
+also makes the card due one window later (`host/card-due`), and the Page's
+single alarm (`nextAlarmAt`) writes it then with no request or socket open.
+That covers a Page created in one `create_page` call, which is no content
+change, and the last edit of a burst whose request has ended. While a request
+or socket is open, its flush writes the card first and the alarm finds the
+hash unchanged. The host stores the last written
 hash under `host/card` and puts `pages/<page_id>/card.json` in the Page assets
 bucket only when the hash changed; the stored hash follows the object, so a
 crash between them writes the same card again. A failed write is logged and
@@ -5342,10 +5346,24 @@ document to check the hash.
 `PUT /api/pages/:id/card-image?hash=&theme=` stores rasterized cards
 ([card-images.ts](worker/card-images.ts)):
 
-- **Admission & validation:** admits only the Page owner under the Page host's
-  policy. Body must be static WebP, PNG, or JPEG ≤ 300 KB (never SVG). `hash`
-  must match the loaded document's `card_hash`, rate-limited to one upload per
-  theme per minute. The host numbers each admitted upload from durable storage.
+- **Admission & validation:** admits the Page's writers (the owner and its
+  editors) under the Page host's policy. Body must be static WebP, PNG, or
+  JPEG ≤ 300 KB (never SVG). `hash` must match the loaded document's
+  `card_hash`, rate-limited to one upload per theme per minute for each
+  writer. The host numbers each admitted upload from
+  durable storage.
+- **Uploader & owner precedence:** the record keeps each theme's uploader
+  (`light_by`, `dark_by`) and role (`light_role`, `dark_role`: `owner` or
+  `writer`; a record without a role is the owner's). For one hash, an editor's
+  upload of a theme the owner drew is refused with `409 card_image_owner_drawn`,
+  checked before its bytes are written; the owner's upload replaces an
+  editor's. A re-encode (`reencode=1`, the library's shrink pass) keeps the
+  theme's uploader. The
+  stored-hash read and each upload answer `{ card_hash, owner_drew }`, and the
+  owner's open-Page capture counts a picture with `owner_drew: false` as none,
+  so it draws over an editor's. An editor's upload whose check passes just
+  before the owner's upload of the same theme lands can still write its bytes
+  under the owner's record.
 - **Storage & etag fencing:** images live at
   `pages/<id>/card/<hash>-<theme>.<ext>`. The image record (`image_hash`,
   `image_revision`, `light`, `dark` extensions) lives in `card.json`'s
@@ -5376,8 +5394,8 @@ Card image reads, fallback pointer, and deletion:
   host record-only check), booting no Page document and failing immediately on
   revocation. Responses carry `Cache-Control: private, immutable` and
   `X-Content-Type-Options: nosniff`. The server does not verify that pixels
-  match document content. Cards share the same owner-trust boundary as inserted
-  images and are visible only to Page readers.
+  match document content. Cards share the same writer-trust boundary as
+  inserted images and are visible only to Page readers.
 - **Purge & tombstone:** deletes `card.json`, `card/latest`, referenced images,
   and up to 4 prefix-listing pages of orphans (uploads whose post-check finds
   the Page purged delete the same set; orphans past 4 pages may remain).

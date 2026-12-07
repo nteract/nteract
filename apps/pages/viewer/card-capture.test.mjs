@@ -9,6 +9,7 @@ import {
   CardCapture,
   captureCards,
   cardCaptureMachine,
+  ownersHash,
 } from "./card-capture.ts";
 import { captureAllowed } from "./card-raster.ts";
 
@@ -551,4 +552,12 @@ test("captureCards: pagehide into the back/forward cache keeps the capture; a re
   assert.equal(u.drawn.length, 0, "an unloading page stops");
   t.stop();
   u.stop();
+});
+
+test("the owner's capture counts a picture an editor drew as none", () => {
+  const hash = "a".repeat(64);
+  assert.equal(ownersHash({ card_hash: hash, owner_drew: true }), hash);
+  assert.equal(ownersHash({ card_hash: hash, owner_drew: false }), null);
+  assert.equal(ownersHash({ card_hash: hash }), hash, "an older host's answer");
+  assert.equal(ownersHash({ card_hash: null, owner_drew: false }), null);
 });

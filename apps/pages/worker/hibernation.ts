@@ -265,11 +265,13 @@ export function parseSocketAttachment(rawValue: unknown): PagesSocketAttachment 
  * - Periodic OIDC session and organization re-checks (`reauthAt`)
  * - Fail-closed lease/credential deadlines (`expiresAt`)
  * - Armed Project safety-net lease renewals (`projectLeaseState.at`)
+ * - The JSON card due at a content window's end (`cardDueAt`)
  * Returns `null` when nothing needs a future wake (the host deletes its alarm).
  */
 export function nextAlarmAt({
   sockets = [],
   projectLeaseState = null,
+  cardDueAt = null,
   now,
 }: {
   sockets?: Array<{
@@ -280,6 +282,8 @@ export function nextAlarmAt({
     expiresAt?: number;
   }>;
   projectLeaseState?: { name?: string; at?: number } | null;
+  /** When the Page's JSON card is due (Page.cardDuePass). */
+  cardDueAt?: number | null;
   now: number;
 }): number | null {
   let earliest = Infinity;
@@ -299,6 +303,7 @@ export function nextAlarmAt({
     consider(socket.expiresAt);
   }
   if (projectLeaseState?.name === "armed") consider(projectLeaseState.at);
+  consider(cardDueAt ?? undefined);
   if (!Number.isFinite(earliest)) return null;
   return Math.max(now, earliest);
 }

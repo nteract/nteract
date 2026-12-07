@@ -394,11 +394,21 @@ test("a turn redraws each larger theme, uploads it, and refreshes the cache for 
   const route = `/api/pages/${P1}/card-image`;
   assert.deepEqual(calls, [
     { method: "GET", url: png.light, cache: "reload", type: undefined },
-    { method: "PUT", url: `${route}?hash=${A}&theme=light`, cache: undefined, type: "image/webp" },
+    {
+      method: "PUT",
+      url: `${route}?hash=${A}&theme=light&reencode=1`,
+      cache: undefined,
+      type: "image/webp",
+    },
     // A PNG redrawn as WebP: the record names the .webp URL now.
     { method: "GET", url: `${route}/${A}-light.webp`, cache: "reload", type: undefined },
     { method: "GET", url: png.dark, cache: "reload", type: undefined },
-    { method: "PUT", url: `${route}?hash=${A}&theme=dark`, cache: undefined, type: "image/webp" },
+    {
+      method: "PUT",
+      url: `${route}?hash=${A}&theme=dark&reencode=1`,
+      cache: undefined,
+      type: "image/webp",
+    },
     { method: "GET", url: `${route}/${A}-dark.webp`, cache: "reload", type: undefined },
   ]);
 });
@@ -430,16 +440,16 @@ test("an image already at the capture's size uploads nothing", async () => {
   );
   assert.deepEqual(
     mixed.calls.filter((call) => call.method === "PUT").map((call) => call.url),
-    [`/api/pages/${P1}/card-image?hash=${A}&theme=dark`],
+    [`/api/pages/${P1}/card-image?hash=${A}&theme=dark&reencode=1`],
   );
 });
 
 test("the host's refusal or a failed read ends the turn at once", async () => {
   const route = `/api/pages/${P1}/card-image`;
   for (const [key, status] of [
-    [`PUT ${route}?hash=${A}&theme=light`, 409],
-    [`PUT ${route}?hash=${A}&theme=light`, 429],
-    [`PUT ${route}?hash=${A}&theme=light`, 403],
+    [`PUT ${route}?hash=${A}&theme=light&reencode=1`, 409],
+    [`PUT ${route}?hash=${A}&theme=light&reencode=1`, 429],
+    [`PUT ${route}?hash=${A}&theme=light&reencode=1`, 403],
     [`GET ${c1.light}`, 404],
   ]) {
     const { calls, fetch } = host({ status: { [key]: status } });
@@ -456,7 +466,7 @@ test("the host's refusal or a failed read ends the turn at once", async () => {
     );
   }
   // A refusal after one theme landed still ends the turn.
-  const later = host({ status: { [`PUT ${route}?hash=${A}&theme=dark`]: 429 } });
+  const later = host({ status: { [`PUT ${route}?hash=${A}&theme=dark&reencode=1`]: 429 } });
   assert.equal(
     await shrinkCard(c1, {
       fetch: later.fetch,
