@@ -202,9 +202,11 @@ free.
   `documents.views` before it opens the reader.
 - It sets `data-render-state` on the root element to `loading`, then `settled`
   or `failed`. `failed` means the Page could not be read or drawn, including
-  a load that outlasts its 20-second deadline (`render_timeout`); every
-  failed page carries a report. `settled` means every widget has finished or
-  given up and any math has drawn, or 20 seconds have passed since the draw.
+  a load that outlasts its 20-second deadline (`render_timeout`). The
+  deadline starts with the page's first script, so it bounds the load of the
+  page's own code too. Every failed page carries a report. `settled` means
+  every widget has finished or given up and any math has drawn, or 20
+  seconds have passed since the draw.
 - The report also gives the document's size. A frame wholly below the
   viewport may not paint, so a screenshot of the whole page wants the
   viewport at that height, or `?view=`.

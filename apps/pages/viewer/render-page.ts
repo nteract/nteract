@@ -3,12 +3,14 @@
 // signed in, with live views, no editor chrome, and a JSON report of what
 // drew. main.tsx takes the route and the link's token (render-route.ts) and
 // never mounts the app here; this module loads with the editor chunk
-// (page-editor.ts) and its stylesheet. When it can't load or start,
-// render-route.ts `renderFailed` ends the page.
+// (page-editor.ts) and its stylesheet. render-route.ts `bootRenderPage`
+// waits for that load and ends the page when it fails or outlasts the load
+// deadline.
 //
 // The lifecycle is render-machine.ts. Its effects run here:
 //
-// - arm, disarm: the load deadline, from `start` until the draw.
+// - arm, disarm: the load deadline, from `start` until the draw. `loadMs`
+//   is what this code's load left of it.
 // - exchange: `POST /render/<page_id>/session` spends the link for the
 //   render cookie. A used link (409 `render_link_used`) goes on with the
 //   session the browser holds; with no token the page goes on the same way.

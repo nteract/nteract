@@ -111,6 +111,7 @@ const bundle = (entry) =>
           build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             contents:
               "if (globalThis.__editorFails) throw new Error('The editor chunk failed to load');\n" +
+              "if (globalThis.__editorStalls) await new Promise(() => {});\n" +
               "export function onRendererUnavailable() {}\n" +
               "export function renderPage(route) {\n" +
               "  if (globalThis.__renderThrows) throw new Error('The render page failed to start');\n" +
@@ -139,8 +140,10 @@ test("a render link mounts no app, requests no viewer route and leaves storage a
   await run(head);
   await run(app);
   await until(() => globalThis.__renders?.length === 1, "the render page started");
-  const [{ route, hash }] = globalThis.__renders;
+  const [{ route: given, hash }] = globalThis.__renders;
+  const { loadMs, ...route } = given;
   assert.deepEqual(route, { pageId: PAGE, token: "pr1.secret" });
+  assert.ok(loadMs > 0 && loadMs <= 20_000, `what is left of the load deadline: ${loadMs}`);
   assert.equal(hash, "", "the token left the address before the render page ran");
   assert.equal(location.href, `https://pages.example/render/${PAGE}?theme=light`);
   // The app never mounted: the root holds nothing, no header, no library.
@@ -207,6 +210,39 @@ test("a render page whose editor chunk fails to load ends failed and asks for no
     [],
     `requests: ${sent}`,
   );
+  assert.equal(globalThis.__renders?.length ?? 0, renders, "the render page never ran");
+  assert.deepEqual(storage(), STORED);
+});
+
+test("a render page whose editor chunk stalls ends failed at the load deadline", async () => {
+  globalThis.__editorFails = false;
+  globalThis.__editorStalls = true;
+  const root = document.documentElement;
+  root.removeAttribute("data-render-state");
+  document.getElementById("pages-render-report")?.remove();
+  document.querySelector(".render-failure")?.remove();
+  const renders = globalThis.__renders?.length ?? 0;
+  // The load deadline is the render shell's 20-second timer: run it at once.
+  const tracked = globalThis.setInterval;
+  let armed = 0;
+  globalThis.setInterval = (handler, ms, ...rest) => {
+    if (ms === 20_000) armed++;
+    return tracked(handler, ms === 20_000 ? 0 : ms, ...rest);
+  };
+  try {
+    await run(app);
+    await until(() => root.dataset.renderState === "failed", "the page failed");
+  } finally {
+    globalThis.setInterval = tracked;
+  }
+  assert.equal(armed, 1, "one load deadline, armed by the shell");
+  const report = JSON.parse(document.getElementById("pages-render-report").textContent);
+  assert.equal(report.state, "failed");
+  assert.deepEqual(report.error, {
+    code: "render_timeout",
+    message: "The Page didn't load in time.",
+  });
+  assert.ok(document.querySelector(".render-failure"), "the failure sentence draws");
   assert.equal(globalThis.__renders?.length ?? 0, renders, "the render page never ran");
   assert.deepEqual(storage(), STORED);
 });

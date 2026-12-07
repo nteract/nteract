@@ -11,12 +11,15 @@
 //   any step --refused--> failed
 //   exchanging, connecting, reading, drawing --timedOut--> failed
 //
-// `start` arms the load deadline (`arm`, RENDER_LOAD_MS) and `drawn`
-// disarms it (`disarm`): the exchange, the connect read, the socket and the
-// draw share it. When it fires first the page fails with `render_timeout`,
-// and `finish` aborts the requests and the reader. `settled` and `failed`
-// are final. An event a state doesn't take changes nothing.
+// `start` arms the load deadline (`arm`) and `drawn` disarms it (`disarm`):
+// the exchange, the connect read, the socket and the draw share it. Its
+// time is what the load of this code left of RENDER_LOAD_MS
+// (render-route.ts `bootRenderPage`). When it fires first the page fails
+// with `render_timeout`, and `finish` aborts the requests and the reader.
+// `settled` and `failed` are final. An event a state doesn't take changes
+// nothing.
 import { filter, interval, map, race, take, timer, type Observable } from "rxjs";
+import { RENDER_LOAD_MS, RENDER_TIMEOUT } from "./render-route.ts";
 
 export type RenderError = { code: string; message: string };
 export type RenderState =
@@ -51,10 +54,6 @@ export type RenderStep = { state: RenderState; effects: RenderEffect[] };
 
 /** How long the page waits for its widgets once it has drawn. */
 export const RENDER_DEADLINE_MS = 20_000;
-/** How long the exchange, connect, socket and draw may take together. */
-export const RENDER_LOAD_MS = 20_000;
-/** The failure when they take longer. */
-export const RENDER_TIMEOUT = "render_timeout";
 /** How often it looks at them meanwhile. */
 export const RENDER_POLL_MS = 50;
 /** The refusal of a link already opened: the page goes on with the session

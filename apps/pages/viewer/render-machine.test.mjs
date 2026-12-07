@@ -3,11 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler } from "rxjs";
+import { RENDER_LOAD_MS, RENDER_TIMEOUT } from "./render-route.ts";
 import {
   LINK_USED,
   RENDER_DEADLINE_MS,
-  RENDER_LOAD_MS,
-  RENDER_TIMEOUT,
   loadDeadline,
   RENDER_INITIAL,
   RENDER_POLL_MS,

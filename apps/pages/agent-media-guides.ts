@@ -385,7 +385,7 @@ With render, read_page takes page_id and an optional view_id, nothing else: proj
 
 The answer carries url and expires_at. The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so ask for a new link instead. The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
 
-Open the url once. Wait until data-render-state on the root element reads settled or failed. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
+Open the url once. Wait until data-render-state on the root element reads settled or failed. The page ends by itself: failed when it can't draw within 20 seconds of its script starting, and settled at most 20 seconds after the draw. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
 
 - drawn: it drew.
 - failed: it drew an error, its data couldn't be fetched, or its renderer didn't load.

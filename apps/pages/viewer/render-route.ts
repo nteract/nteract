@@ -2,11 +2,26 @@
 // (docs/adr/pages-render-links.md). main.tsx reads it before anything else
 // runs, so the render page never mounts the app, and the token leaves the
 // address before any request goes out. The rest of the render page loads
-// with the editor (render-page.ts); `renderFailed` ends the page when that
-// load fails.
+// with the editor (render-page.ts). `bootRenderPage` waits for that load
+// under the page's load deadline. The deadline starts here because the code
+// being loaded arms every other one, so a load that stalls would leave the
+// page with no end state. `renderFailed` ends a page whose code didn't
+// load, didn't load in time, or threw.
+import { timer, type SchedulerLike } from "rxjs";
 import { applyTheme, type ResolvedTheme } from "./theme.ts";
 
 export type RenderRoute = { pageId: string; token: string | null };
+
+/**
+ * How long a render page has from its first script to its draw. Its code's
+ * load spends from it first (`bootRenderPage`); the exchange, the connect
+ * read, the socket and the draw get what is left (render-machine.ts).
+ */
+export const RENDER_LOAD_MS = 20_000;
+/** The failure when they take longer. */
+export const RENDER_TIMEOUT = "render_timeout";
+/** The failure of a page whose code didn't load, or threw as it started. */
+export const RENDER_LOAD_FAILED = "render_load_failed";
 
 const RENDER_PATH = /^\/render\/([^/]+)\/?$/;
 
@@ -35,12 +50,78 @@ export function renderTheme(
   return matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+/** The wait for the render page's code. */
+export type RenderBootState = "loading" | "started" | "ended";
+export type RenderBootEvent = "loaded" | "failed" | "timedOut";
+
 /**
- * End a render page whose code didn't load or run: its theme, a sentence and
- * a failed report (render-page.ts `RenderReport`), unless the page already
- * ended.
+ * The state after `event`. A `loading` wait takes each event: `loaded`
+ * starts the page, and `failed` or `timedOut` ends it. A `started` page
+ * takes `failed`, for a start that throws. No other pair changes the state,
+ * so the load's late answer starts nothing on a page that already ended.
  */
-export function renderFailed(route: RenderRoute, window: Window, cause: unknown) {
+export function renderBootTransition(
+  state: RenderBootState,
+  event: RenderBootEvent,
+): RenderBootState {
+  if (state === "loading") return event === "loaded" ? "started" : "ended";
+  return state === "started" && event === "failed" ? "ended" : state;
+}
+
+/**
+ * Start the render page once `load` answers its code, within `loadMs` of
+ * this call. The root reads `loading` from here on. `start` gets the code
+ * and the time left of `loadMs`, which is the page's own load deadline. A
+ * load that takes longer ends the page failed `render_timeout`. A load that
+ * rejects, or a start that throws or rejects, ends it `render_load_failed`.
+ */
+export function bootRenderPage<Code>(
+  route: RenderRoute,
+  window: Window,
+  load: () => PromiseLike<Code>,
+  start: (code: Code, loadMs: number) => unknown,
+  { loadMs = RENDER_LOAD_MS, scheduler }: { loadMs?: number; scheduler?: SchedulerLike } = {},
+) {
+  const now = () => scheduler?.now() ?? Date.now();
+  const began = now();
+  let state: RenderBootState = "loading";
+  /** Whether the wait took `event`. */
+  const take = (event: RenderBootEvent) => {
+    const before = state;
+    state = renderBootTransition(state, event);
+    return state !== before;
+  };
+  window.document.documentElement.dataset.renderState = "loading";
+  const deadline = timer(loadMs, scheduler).subscribe(() => {
+    if (take("timedOut"))
+      renderFailed(route, window, "The Page didn't load in time.", RENDER_TIMEOUT);
+  });
+  void Promise.resolve()
+    .then(load)
+    .then((code) => {
+      if (!take("loaded")) return;
+      deadline.unsubscribe();
+      return start(code, Math.max(0, loadMs - (now() - began)));
+    })
+    .catch((cause) => {
+      if (!take("failed")) return;
+      deadline.unsubscribe();
+      renderFailed(route, window, cause);
+    });
+}
+
+/**
+ * End a render page whose code didn't load, didn't load in time, or threw:
+ * its theme, a sentence and a failed report (render-page.ts `RenderReport`)
+ * whose error is `code` with `cause` as its message, unless the page
+ * already ended.
+ */
+export function renderFailed(
+  route: RenderRoute,
+  window: Window,
+  cause: unknown,
+  code = RENDER_LOAD_FAILED,
+) {
   const { document, location } = window;
   const root = document.documentElement;
   if (root.dataset.renderState === "settled" || root.dataset.renderState === "failed") return;
@@ -62,7 +143,7 @@ export function renderFailed(route: RenderRoute, window: Window, cause: unknown)
     page_id: route.pageId,
     view_id: params.get("view") || null,
     theme,
-    error: { code: "render_load_failed", message: String(cause) },
+    error: { code, message: String(cause) },
     widgets: [],
     document: { width: scroller.scrollWidth, height: scroller.scrollHeight },
   }).replace(/</g, "\\u003c");

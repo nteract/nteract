@@ -121,7 +121,7 @@ import { timer } from "rxjs";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
-import { renderFailed, takeRenderRoute } from "./render-route.ts";
+import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -3274,12 +3274,15 @@ function useDismissibleDisclosure() {
   return disclosure;
 }
 
-// The render page loads with the editor and its stylesheet (render-page.ts).
+// The render page loads with the editor and its stylesheet (render-page.ts),
+// under the load deadline that starts here (render-route.ts).
 if (render)
-  void editor
-    .readyWhile(() => true)
-    .then((module) => module!.renderPage(render))
-    .catch((cause) => renderFailed(render, window, cause));
+  bootRenderPage(
+    render,
+    window,
+    () => editor.readyWhile(() => true),
+    (module, loadMs) => module!.renderPage({ ...render, loadMs }),
+  );
 else
   createRoot(document.getElementById("root")!).render(
     <ScreenBoundary>
