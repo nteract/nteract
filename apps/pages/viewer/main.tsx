@@ -121,6 +121,7 @@ import { timer } from "rxjs";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
+import { takeRenderRoute } from "./render-route.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -246,13 +247,16 @@ const IDLE_COMPOSER_STORE = new Store(
   Object.freeze({ state: Object.freeze({ name: "idle" }), composer: null, body: "" }),
 );
 
+// A render link (render-route.ts): its token leaves the address before
+// anything else runs, and the app never mounts.
+const render = takeRenderRoute(location, history);
 // Opening a Page rewrites the address to its canonical path, and the library
 // rewrites its own, both dropping the query, so read the opening settings
 // before anything routes. `?grid=1` asks for the grid, so it becomes the
 // remembered display that every library this tab mounts opens on.
 glideSettings();
 marginRequested();
-if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
+if (!render && gridRequested()) writeDisplayMode(globalThis.window, "grid");
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
 // boot on a Page, Project content and Home (/), Home at low priority; on the
@@ -3266,8 +3270,17 @@ function useDismissibleDisclosure() {
   return disclosure;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <ScreenBoundary>
-    <App />
-  </ScreenBoundary>,
-);
+// The render page loads with the editor and its stylesheet (render-page.ts).
+if (render)
+  void editor
+    .readyWhile(() => true)
+    .then(
+      (module) => module?.renderPage(render),
+      () => (document.documentElement.dataset.renderState = "failed"),
+    );
+else
+  createRoot(document.getElementById("root")!).render(
+    <ScreenBoundary>
+      <App />
+    </ScreenBoundary>,
+  );

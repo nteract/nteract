@@ -7,6 +7,7 @@ import * as A from "@automerge/automerge";
 
 export { PageSession } from "./session.ts";
 export { openPageReader } from "./page-reader.ts";
+export { renderPage } from "./render-page.ts";
 export { pageCard } from "../model/page-card.ts";
 export { orderedBlockIds } from "../model/order.ts";
 export { captureCommentDraft, sendCommentDraft } from "./comment-draft.ts";

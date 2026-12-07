@@ -1,0 +1,255 @@
+// The render page's runner: the exchange rules, the connect check, a whole
+// Page drawn read-only, and the report, with the network and the reader
+// replaced.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as A from "@automerge/automerge";
+import { JSDOM } from "jsdom";
+import { createPageData, initializePage } from "../model/page.ts";
+
+// Wordgard mounts real DOM: give it a jsdom window. jsdom has no layout.
+const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+  url: "https://pages.example/render/11111111-1111-4111-8111-111111111111",
+  pretendToBeVisual: true,
+});
+for (const name of [
+  "window",
+  "document",
+  "navigator",
+  "Node",
+  "Element",
+  "HTMLElement",
+  "Text",
+  "Range",
+  "Selection",
+  "DocumentFragment",
+  "ShadowRoot",
+  "MutationObserver",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "customElements",
+  "Event",
+  "CustomEvent",
+  "KeyboardEvent",
+  "InputEvent",
+  "FocusEvent",
+  "MouseEvent",
+])
+  globalThis[name] ??= dom.window[name];
+const empty = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0 });
+dom.window.Range.prototype.getClientRects = () => [];
+dom.window.Range.prototype.getBoundingClientRect = empty;
+
+const { PageReaderRefused } = await import("./page-reader.ts");
+const { ASK_FOR_A_NEW_LINK, RENDER_REPORT_ID, renderPage } = await import("./render-page.ts");
+
+const PAGE = "11111111-1111-4111-8111-111111111111";
+const answer = (fields = {}) => ({
+  page_id: PAGE,
+  documentId: "doc",
+  documents: { page: { id: "doc" } },
+  recordStorage: "automerge",
+  serverSenderId: "pages-host",
+  canWrite: false,
+  access: { canRead: true, canWrite: false, canComment: false },
+  ...fields,
+});
+const refusal = (status, code) => Response.json({ error: `${code} message`, code }, { status });
+
+/** Run the render page with `routes` answering by method and path. The
+ * reader refuses unless a test supplies one. */
+async function render({ token = "pr1.token", search = "", routes = {}, openReader } = {}) {
+  const document = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+    pretendToBeVisual: true,
+  }).window.document;
+  const requests = [];
+  const opened = [];
+  const fetcher = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    requests.push(`${method} ${url}`);
+    if (method === "POST") assert.deepEqual(JSON.parse(init.body), { token });
+    const answer = routes[`${method} ${url}`];
+    if (!answer) throw new TypeError("Failed to fetch");
+    return answer();
+  };
+  const report = await renderPage({
+    pageId: PAGE,
+    token,
+    document,
+    mount: document.getElementById("root"),
+    search,
+    href: `https://pages.example/render/${PAGE}${search}`,
+    fetcher,
+    matchMedia: () => ({ matches: false }),
+    openReader: async (options) => {
+      opened.push(options);
+      if (openReader) return openReader(options);
+      throw new PageReaderRefused("unavailable", "The Page's sync connection didn't open");
+    },
+    deadlineMs: 2_000,
+  });
+  const script = document.getElementById(RENDER_REPORT_ID);
+  assert.equal(script.type, "application/json");
+  assert.deepEqual(JSON.parse(script.textContent), report, "the report is in the document");
+  return { report, requests, opened, document, root: document.documentElement };
+}
+
+const SESSION = `POST /render/${PAGE}/session`;
+const CONNECT = `GET /render/${PAGE}/connect`;
+const ok = (body) => () => Response.json(body);
+
+test("a fresh link is spent, then connect and the reader follow over the render routes", async () => {
+  const { report, requests, opened, root } = await render({
+    routes: {
+      [SESSION]: ok({ page_id: PAGE, expires_at: "2026-12-06T00:10:00Z" }),
+      [CONNECT]: ok(answer()),
+    },
+  });
+  assert.deepEqual(requests, [SESSION, CONNECT]);
+  assert.equal(opened.length, 1);
+  const [options] = opened;
+  assert.deepEqual(options.answer, {
+    documentId: "doc",
+    serverSenderId: "pages-host",
+    documents: { page: { id: "doc" } },
+  });
+  const address = options.address("b-peer");
+  assert.equal(address.href.split("?")[0], `wss://pages.example/render/${PAGE}/sync`);
+  assert.equal(address.searchParams.get("page"), null);
+  assert.equal(address.searchParams.get("sender"), null);
+  await assert.rejects(options.request(`/api/pages/${"2".repeat(8)}/assets/x`), TypeError);
+  // The reader refused here: the page fails with the reader's reason.
+  assert.equal(report.state, "failed");
+  assert.equal(report.error.code, "reader_unavailable");
+  assert.equal(root.dataset.renderState, "failed");
+});
+
+test("a used link goes on with the session the browser holds", async () => {
+  const { requests, opened } = await render({
+    routes: { [SESSION]: () => refusal(409, "render_link_used"), [CONNECT]: ok(answer()) },
+  });
+  assert.deepEqual(requests, [SESSION, CONNECT]);
+  assert.equal(opened.length, 1);
+});
+
+test("a used link with no live session fails and says to ask for a new link", async () => {
+  const { report, requests, opened, document, root } = await render({
+    routes: {
+      [SESSION]: () => refusal(409, "render_link_used"),
+      [CONNECT]: () => refusal(401, "render_session_invalid"),
+    },
+  });
+  assert.deepEqual(requests, [SESSION, CONNECT]);
+  assert.equal(opened.length, 0);
+  assert.deepEqual(report.error, {
+    code: "render_session_invalid",
+    message: "render_session_invalid message",
+  });
+  assert.equal(report.state, "failed");
+  assert.deepEqual(report.widgets, []);
+  assert.equal(root.dataset.renderState, "failed");
+  assert.equal(document.querySelector(".render-failure").textContent, ASK_FOR_A_NEW_LINK);
+  // No sign-in prompt and no link into the app.
+  assert.equal(document.querySelector("a, button, form"), null);
+});
+
+test("any other refusal of the link fails with its code and reads nothing", async () => {
+  for (const [status, code] of [
+    [401, "render_link_invalid"],
+    [429, "render_link_limit"],
+    [404, "render_unavailable"],
+  ]) {
+    const { report, requests } = await render({
+      routes: { [SESSION]: () => refusal(status, code) },
+    });
+    assert.deepEqual(requests, [SESSION], code);
+    assert.equal(report.error.code, code);
+  }
+  const unreachable = await render({ routes: {} });
+  assert.equal(unreachable.report.error.code, "render_network");
+});
+
+test("with no token the page skips the exchange and reads with the session it holds", async () => {
+  const { requests, opened } = await render({ token: null, routes: { [CONNECT]: ok(answer()) } });
+  assert.deepEqual(requests, [CONNECT]);
+  assert.equal(opened.length, 1);
+});
+
+test("a connect answer for another Page, or one that grants a write, is refused", async () => {
+  for (const fields of [
+    { page_id: "22222222-2222-4222-8222-222222222222" },
+    { canWrite: true },
+    { documentId: undefined },
+    { serverSenderId: 7 },
+  ]) {
+    const { report, opened } = await render({
+      token: null,
+      routes: { [CONNECT]: ok(answer(fields)) },
+    });
+    assert.equal(report.error.code, "render_connect_invalid", JSON.stringify(fields));
+    assert.equal(opened.length, 0);
+  }
+});
+
+function pageDoc(markdown) {
+  let doc = A.from(createPageData({ pageId: PAGE, title: "Rendered Page" }));
+  doc = A.change(doc, (d) => initializePage(d, markdown));
+  return doc;
+}
+const reader = (doc) => {
+  let closed = 0;
+  return {
+    get closed() {
+      return closed;
+    },
+    doc,
+    views: { hold: () => ({ view$: { subscribe: () => ({ unsubscribe() {} }) }, release() {} }) },
+    sources: null,
+    close: () => closed++,
+  };
+};
+
+test("the whole Page draws read-only with its title, settles and closes its reader", async () => {
+  const opened = reader(pageDoc("## A heading\n\nSome text with a [link](https://example.com)."));
+  const { report, document, root } = await render({
+    token: null,
+    search: "?theme=dark",
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+  });
+  assert.equal(report.state, "settled");
+  assert.deepEqual(report, {
+    version: 1,
+    state: "settled",
+    page_id: PAGE,
+    view_id: null,
+    theme: "dark",
+    error: null,
+    widgets: [],
+  });
+  assert.equal(root.dataset.renderState, "settled");
+  assert.ok(root.classList.contains("dark"));
+  assert.equal(root.dataset.theme, "dark");
+  assert.equal(document.title, "Rendered Page");
+  const main = document.querySelector("#root > main.workspace.document");
+  assert.ok(main);
+  assert.equal(main.querySelector("article > h1.document-title").textContent, "Rendered Page");
+  assert.match(main.querySelector("article > section.page-block h2").textContent, /A heading/);
+  assert.equal(main.querySelector("a[href]"), null, "links draw as text");
+  assert.equal(main.querySelector("[contenteditable=true]"), null);
+  assert.equal(opened.closed, 1, "the reader closes once the page has settled");
+});
+
+test("?view= names a view the Page doesn't hold: view_not_found", async () => {
+  const opened = reader(pageDoc("Text only."));
+  const { report } = await render({
+    token: null,
+    search: "?view=v-missing",
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+  });
+  assert.equal(report.state, "failed");
+  assert.equal(report.error.code, "view_not_found");
+  assert.equal(report.view_id, "v-missing");
+  assert.equal(opened.closed, 1);
+});
