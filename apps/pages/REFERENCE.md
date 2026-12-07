@@ -4245,16 +4245,49 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   request is admitted by the cookie alone. A bearer token or a viewer cookie
   on the same request is ignored. Only cookie values shaped like a session
   token (`prs1.`) reach a Page host.
+- **Sync.** `GET /render/<page_id>/sync` with `Upgrade: websocket` opens a
+  plain Automerge sync socket on the Page's own sync host
+  ([`worker/plain-sync.ts`](worker/plain-sync.ts)), admitted by the cookie
+  alone. A request without the upgrade answers 426. The gateway's hop
+  carries the session tokens and the `sync`, `formats`, `schema_features`
+  and `sender` parameters, and nothing else the browser sent. The client
+  must declare the Page document's format; it need not declare the
+  comments format. The socket runs unqueued, as `/api/sync` does, after the
+  host screens its session.
+  - It reads the Page document, the sources document and the view
+    documents. It is never served the comments document, whatever formats
+    it declares and whatever document id it asks for: the host answers such
+    a frame with no data.
+  - It takes no part in presence. It is not in `peerProfiles` or an
+    `identity-profiles` message, receives no ephemeral frame (host messages,
+    activity, actor profiles or another reader's presence), and its own
+    ephemeral frames are dropped. Opening or closing it sends no profile,
+    activity or actor update and starts no content activity or comment
+    inbox work.
+  - It writes nothing. Its identity has `canWrite: false`, so a change to
+    the Page document is stripped as any read-only reader's is, and a
+    change to a sources or view document is refused with
+    `request_rejected`.
+  - It renews every 15 seconds against its session capability: the host
+    verifies the hop's session again, checks the OAuth grant, and rebuilds
+    the identity with its domain and organization leases. It never calls
+    `authenticate()`. The socket ends at the capability's `exp` at the
+    latest, at the end of a domain grant its read rests on, at the next
+    renewal after the OAuth grant is revoked, and when an access change
+    removes the minter's read.
+  - It never hibernates; it stays a resident socket. It counts against the
+    Page's and the minter's connection limits like any other, and its
+    `sync.open` and `sync.close` usage name credential `render-capability`.
 - **Each use is a fresh check.** The host rebuilds the minter's identity from
   the claims with `canWrite: false` and credential kind `render-capability`,
   then runs its usual access check. Removing the minter from the Page,
   revoking the OAuth grant, or the end of a domain grant ends the session at
-  its next request. A Page in Trash answers 410 `page_trashed`, and a purge
-  clears the spent ids.
+  its next request. A Page in Trash refuses its owner's session with 410
+  `page_trashed`, and anyone else's with 403. A purge clears the spent ids.
 - **Origin.** A render route refuses a request whose `Origin` is another
   origin or whose `Sec-Fetch-Site` is not `same-origin`, with 403. The
-  exchange needs an `Origin` header.
-- **Headers.** Every answer carries `X-Robots-Tag: noindex`,
+  exchange and the socket upgrade need an `Origin` header.
+- **Headers.** Every answer but a socket's 101 carries `X-Robots-Tag: noindex`,
   `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy:
   same-origin`. Exchange and connect answers are `no-store`.
 - **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
@@ -4264,7 +4297,7 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   `render.open` for each exchange, on `browser-sync`. A render route writes
   nothing else: it repairs no index and claims no invitation.
 
-The render page and its sync route are not part of this build. Bad or
+The render page is not part of this build. Bad or
 expired links answer 401 `render_link_invalid`, a missing or ended session
 answers 401 `render_session_invalid`, and a deployment with the flag off
 answers 404 `render_unavailable` on every render route.

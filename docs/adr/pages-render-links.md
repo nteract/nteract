@@ -147,7 +147,9 @@ in, and a signed-in browser's own session is never used or replaced.
   `Origin` and `Sec-Fetch-Site`. That includes the socket upgrade and a
   sibling subdomain: `SameSite` does not stop an origin on the same site.
 - A render connection gets the Page's document, its view documents and its
-  sources document, read-only. The host refuses any write frame. The
+  sources document, read-only. Its identity cannot write: the host strips
+  its changes to the Page document, as for any read-only reader, and
+  refuses its changes to the sources and view documents. The
   connection gets no comments document, peer profiles or activity, records no
   member name, and joins no presence.
 - The host rechecks an open render socket on its usual interval against the
