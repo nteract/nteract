@@ -33,9 +33,6 @@ import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
-// Static, so the frame rasterizer's text ships inside this chunk: a lazy
-// import would add a hashed file, and `_headers` has one rule left.
-import { FRAME_RASTERIZER } from "../.output-dist/frame-rasterizer.mjs";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
@@ -44,8 +41,8 @@ export type ShellBlock = { id: string; spans: A.Span[] };
 export type CardTheme = "light" | "dark";
 /** One widget on the first screen after mounting. `state` reuses the view
  * states (`data-view-state`, `viewSettled`): `waiting` means it had not
- * settled at the deadline. `renderer` is `caption` for an executable view
- * that card mode labels without running. */
+ * settled at the deadline. An executable view reports `snapshot` when it
+ * drew from its frame, or `caption` when it drew only its title. */
 export type FirstScreenWidget = {
   kind: "view" | "dataframe" | "diagram" | "image";
   id: string;
@@ -544,9 +541,14 @@ export async function mountFirstScreen(
 /**
  * Runs an executable view in its output frame and snapshots it. Only a
  * caller that may run the Page's view code passes it: the library backfill,
- * for Pages the account owns. Without it the view draws its title.
+ * for Pages the account owns. Without it the view draws its title. The text
+ * is its own chunk, fetched on the first snapshot.
  */
-export const frameSnapshotRasterizer: SnapshotRasterizer = async () => FRAME_RASTERIZER;
+let frameRasterizerText: Promise<string> | undefined;
+export const frameSnapshotRasterizer: SnapshotRasterizer = () =>
+  (frameRasterizerText ??= import("../.output-dist/frame-rasterizer.mjs").then(
+    (module) => module.FRAME_RASTERIZER,
+  ));
 
 /** A mounted shell drawn into one card-sized image. */
 export async function rasterizeFirstScreen(
