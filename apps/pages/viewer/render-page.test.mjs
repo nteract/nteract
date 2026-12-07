@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
+import { VirtualTimeScheduler } from "rxjs";
+import { until } from "../sync/test-helpers.mjs";
 import { blockAddress } from "../model/addresses.ts";
 import {
   applyPageOperation,
@@ -48,6 +50,7 @@ dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { PageReaderRefused } = await import("./page-reader.ts");
 const { ASK_FOR_A_NEW_LINK, RENDER_REPORT_ID, renderPage } = await import("./render-page.ts");
+const { RENDER_POLL_MS } = await import("./render-machine.ts");
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
 const answer = (fields = {}) => ({
@@ -72,6 +75,8 @@ async function render({
   loadMs,
   hang = false,
   watch,
+  scheduler,
+  loadMath,
 } = {}) {
   const document = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     pretendToBeVisual: true,
@@ -109,6 +114,8 @@ async function render({
     },
     deadlineMs: 2_000,
     ...(loadMs && { loadMs }),
+    ...(scheduler && { scheduler }),
+    ...(loadMath && { loadMath }),
   });
   const script = document.getElementById(RENDER_REPORT_ID);
   assert.equal(script.type, "application/json");
@@ -410,3 +417,39 @@ test("a Page with math settles once KaTeX has drawn it", async () => {
   assert.ok(math);
   assert.ok(math.querySelector(".katex"), "the math is drawn, not left as TeX");
 });
+
+for (const ending of ["loads", "fails to load"])
+  test(`a Page with math stays loading while KaTeX loads, and settles once it ${ending}`, async () => {
+    const scheduler = new VirtualTimeScheduler();
+    const step = async (ms) => {
+      const target = scheduler.frame + ms;
+      scheduler.maxFrames = target;
+      scheduler.flush();
+      scheduler.frame = target;
+      scheduler.maxFrames = Infinity;
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    let math;
+    let root;
+    const rendering = render({
+      token: null,
+      routes: { [CONNECT]: ok(answer()) },
+      openReader: () => reader(pageDoc("Inline $x^2 + y^2$ math.")),
+      scheduler,
+      loadMath: () => new Promise((resolve, reject) => (math = { resolve, reject })),
+      watch: (document) => (root = document.documentElement),
+    });
+    await until(() => math, { label: "the draw asks for KaTeX" });
+    for (let poll = 0; poll < 6; poll++) await step(RENDER_POLL_MS);
+    // Longer than the frame a settled page waits for before it writes its
+    // state (render-page.ts nextFrame).
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(root.dataset.renderState, "loading", "six polls wait for KaTeX");
+    if (ending === "loads") math.resolve();
+    else math.reject(new Error("offline"));
+    await new Promise((resolve) => setImmediate(resolve));
+    await step(RENDER_POLL_MS);
+    const { report } = await rendering;
+    assert.equal(report.state, "settled");
+    assert.equal(root.dataset.renderState, "settled");
+  });

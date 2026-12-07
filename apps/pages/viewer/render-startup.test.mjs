@@ -110,6 +110,7 @@ const bundle = (entry) =>
           }));
           build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             contents:
+              "if (globalThis.__editorFails) throw new Error('The editor chunk failed to load');\n" +
               "export function onRendererUnavailable() {}\n" +
               "export function renderPage(route) {\n" +
               "  if (globalThis.__renderThrows) throw new Error('The render page failed to start');\n" +
@@ -178,5 +179,33 @@ test("a render page that can't start ends failed, light as asked, with a report"
     /Ask the agent for a new link/,
   );
   for (const { path } of requests) assert.doesNotMatch(path, /^\/(api|p|mcp|health)(\/|$)/, path);
+  assert.deepEqual(storage(), STORED);
+});
+
+test("a render page whose editor chunk fails to load ends failed and asks for no build", async () => {
+  globalThis.__renderThrows = false;
+  globalThis.__editorFails = true;
+  const root = document.documentElement;
+  root.removeAttribute("data-render-state");
+  document.getElementById("pages-render-report")?.remove();
+  document.querySelector(".render-failure")?.remove();
+  const before = requests.length;
+  await run(app);
+  await until(() => root.dataset.renderState === "failed", "the page failed");
+  const report = JSON.parse(document.getElementById("pages-render-report").textContent);
+  assert.equal(report.state, "failed");
+  assert.equal(report.error.code, "render_load_failed");
+  assert.match(report.error.message, /The editor didn't load/);
+  assert.equal(report.theme, "light");
+  assert.ok(document.querySelector(".render-failure"), "the failure sentence draws");
+  // A build check would ask /health; give one time to go out.
+  await new Promise((resolve) => timers.setTimeout(resolve, 50));
+  const sent = requests.slice(before).map(({ path }) => path);
+  assert.deepEqual(
+    sent.filter((path) => /^\/(api|p|mcp|health)(\/|$)/.test(path)),
+    [],
+    `requests: ${sent}`,
+  );
+  assert.equal(globalThis.__renders.length, 1, "the render page never ran");
   assert.deepEqual(storage(), STORED);
 });

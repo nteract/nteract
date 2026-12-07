@@ -363,6 +363,7 @@ export function renderPage({
   fetcher = (input, init) => globalThis.fetch(input, init),
   matchMedia = globalThis.matchMedia?.bind(globalThis) ?? null,
   openReader = connectPageReader,
+  loadMath = preloadKatex,
   scheduler,
   deadlineMs,
   loadMs,
@@ -376,6 +377,7 @@ export function renderPage({
   fetcher?: typeof fetch;
   matchMedia?: ((query: string) => { matches: boolean }) | null;
   openReader?: typeof connectPageReader;
+  loadMath?: () => Promise<void>;
   scheduler?: import("rxjs").SchedulerLike;
   deadlineMs?: number;
   loadMs?: number;
@@ -401,8 +403,10 @@ export function renderPage({
   let drawn: HTMLElement | null = null;
   let watching: Subscription | null = null;
   let loading: Subscription | null = null;
-  // KaTeX loads on first use: a draw that holds math waits for it, and
-  // math draws as TeX until then (wordgard-math.ts renderMathPreview).
+  // KaTeX loads on first use (`loadMath`): a draw that holds math waits for
+  // it, and math draws as TeX until then (wordgard-math.ts
+  // renderMathPreview). A load that fails ends the wait too, and the math
+  // stays TeX.
   let mathReady = true;
   let finished = false;
   let state: RenderState = RENDER_INITIAL;
@@ -438,7 +442,8 @@ export function renderPage({
       });
       if (drawn?.querySelector(".pages-equation-rendered")) {
         mathReady = false;
-        void preloadKatex().then(() => (mathReady = true));
+        const loaded = () => (mathReady = true);
+        void loadMath().then(loaded, loaded);
       }
       dispatch(
         drawn ? { type: "drawn" } : refused("view_not_found", `No view ${viewId} on this Page.`),
