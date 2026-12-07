@@ -587,7 +587,14 @@ const WEBP = new Uint8Array(
 /** Both themes of an owner's capture of first screen `hash`. */
 async function capture(bucket, hash, revision = 1) {
   for (const theme of ["light", "dark"])
-    await storeCardImage(bucket, { pageId: PAGE, hash, theme, bytes: WEBP, revision });
+    await storeCardImage(bucket, {
+      pageId: PAGE,
+      hash,
+      theme,
+      bytes: WEBP,
+      revision,
+      uploader: { principal: null, owner: true },
+    });
 }
 /** What page_cards would answer: the card's hash and the hash of the image
  * it shows (null: none). */
@@ -656,7 +663,16 @@ test("a card write over a legacy object copies the legacy pointer's record", asy
   assert.deepEqual(metadata, {
     card_hash: H2,
     content_updated_at: "",
-    ...cardImageMetadata({ card_hash: H2, revision: 4, themes: { light: "webp", dark: "png" } }),
+    // The pointer predates uploaders, so its themes read as the owner's.
+    ...cardImageMetadata({
+      card_hash: H2,
+      revision: 4,
+      themes: { light: "webp", dark: "png" },
+      uploaders: {
+        light: { principal: null, owner: true },
+        dark: { principal: null, owner: true },
+      },
+    }),
   });
   assert.deepEqual(answer(h), { card: H2, image: H2 }, "the picture survives the rewrite");
   // The record now lives in card.json: the next write never reads the pointer.
