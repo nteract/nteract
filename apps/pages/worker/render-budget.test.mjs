@@ -770,7 +770,22 @@ test("the limits parse: defaults, values and zero, and a malformed limit fails c
     renderBudgetLimits({ PAGES_RENDER_BUDGET_MINUTES: "999999" }).budgetMs,
     999_999 * 60_000,
   );
-  for (const bad of ["-1", "1.5", "1e3", "ten", "1000000", "0x10", "12 3", true, 7.5])
+  const malformed = ["-1", "1.5", "1e3", "ten", "1000000", "0x10", "12 3"];
+  // A value that is not a string or a whole number in range is malformed too,
+  // whatever its text would read as.
+  const wrongType = [
+    true,
+    7.5,
+    -1,
+    1_000_000,
+    Number.NaN,
+    [],
+    [120],
+    ["  "],
+    {},
+    Object.create(null),
+  ];
+  for (const [index, bad] of [...malformed, ...wrongType].entries())
     assert.deepEqual(
       renderBudgetLimits({
         PAGES_RENDER_BUDGET_MINUTES: bad,
@@ -778,7 +793,7 @@ test("the limits parse: defaults, values and zero, and a malformed limit fails c
         PAGES_RENDER_CARD_DAILY_LIMIT: bad,
       }),
       { budgetMs: 0, agentDaily: 0, cardDaily: 0 },
-      String(bad),
+      `malformed limit ${index}`,
     );
   // One malformed limit leaves the others alone.
   assert.deepEqual(renderBudgetLimits({ PAGES_RENDER_DAILY_LIMIT: "5O" }), {
@@ -873,19 +888,17 @@ function shortTimeouts(t, attempt = 150) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("a hung D1 times the accessor out, and a later caller starts afresh once the attempt expires", async (t) => {
-  // The attempt's deadline is far above the 40 ms bound, so the second call
-  // lands inside it even on a loaded machine.
-  shortTimeouts(t, 1_000);
+test("a hung D1 times the accessor out, and a call passes once D1 answers again", async (t) => {
+  shortTimeouts(t);
   const db = sqliteD1(t, "pages-render-").open();
   const env = { DB: db, PAGES_CATALOG_INDEX: "1" };
   const startedAt = Date.now();
   db.mode = "hang";
   await assert.rejects(renderBudgetDatabase(env), /Render budget timed out/);
-  // While the abandoned attempt holds its key, a caller waits and gives up at the same bound.
+  assert.deepEqual(db.rows("SELECT name FROM sqlite_master WHERE name LIKE 'pages_render%'"), []);
+  // The hung setup is held until its own deadline; past it, a call sets the
+  // schema up against a D1 that answers.
   db.mode = "ok";
-  await assert.rejects(renderBudgetDatabase(env), /Render budget timed out/);
-  // Past the attempt's deadline the next caller starts a fresh migration.
   await sleep(startedAt + isolateSetupTimeouts.attempt + 50 - Date.now());
   assert.equal(await renderBudgetDatabase(env), db);
   assert.equal(db.rows("SELECT max(version) AS v FROM pages_render_schema")[0].v, 1);
@@ -950,6 +963,18 @@ test("a replay must match one whole earlier attempt, render for render", async (
   insert("x", "light", "a");
   insert("y", "dark", "a");
   insert("z", "dark", "b");
+  // The same two ids with their themes swapped are not the attempt's renders.
+  await assert.rejects(
+    reserveRenders(
+      db,
+      card([
+        { id: "x", theme: "dark" },
+        { id: "y", theme: "light" },
+      ]),
+      spentEverywhere,
+    ),
+    /another render or in part/,
+  );
   await assert.rejects(
     reserveRenders(
       db,

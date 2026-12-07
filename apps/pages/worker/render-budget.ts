@@ -174,12 +174,10 @@ const ledgerReady = isolateSetup((db: PagesD1Database) => migrateRenderBudget(db
  * null here means the caller starts no render. Throws when D1 doesn't answer
  * within the catalog read timeout.
  *
- * A caller that gives up here leaves the migration attempt running under
- * `isolateSetup`, which holds it until its own deadline
- * (`isolateSetupTimeouts.attempt`). Until then a later caller waits for it on
- * its own timer and gives up at this same timeout; once the attempt succeeds
- * every caller passes at once, and once it fails or reaches its deadline the
- * next caller starts a fresh one.
+ * The timeout ends this caller's wait and nothing else: `isolateSetup` keeps
+ * the schema setup it started or joined, and that setup is not cancelled. A
+ * later caller passes at once when the setup has finished, and otherwise
+ * waits within this same bound.
  */
 export async function renderBudgetDatabase(
   env: PagesEnv & { DB?: PagesD1Database },
@@ -190,9 +188,15 @@ export async function renderBudgetDatabase(
   return db;
 }
 
+/** The largest limit a variable may set: six digits. */
+const MAX_LIMIT = 999_999;
+
 function limitOf(raw: unknown, fallback: number): number {
   if (raw === undefined || raw === null) return fallback;
-  const text = String(raw).trim();
+  if (typeof raw === "number")
+    return Number.isInteger(raw) && raw >= 0 && raw <= MAX_LIMIT ? raw : 0;
+  if (typeof raw !== "string") return 0;
+  const text = raw.trim();
   if (text === "") return fallback;
   return /^\d{1,6}$/.test(text) ? Number(text) : 0;
 }
@@ -202,11 +206,12 @@ function limitOf(raw: unknown, fallback: number): number {
  * browser time (default 600, the ten hours the plan includes);
  * `PAGES_RENDER_DAILY_LIMIT` is each account's daily agent renders (default
  * 50); `PAGES_RENDER_CARD_DAILY_LIMIT` is each Page owner's daily card
- * pictures (default 40). Unset, null, empty or blank takes the default; one
- * to six digits, padded or not, is the value. Zero is a limit: it refuses
- * every reservation of that kind.
+ * pictures (default 40). Unset, null, empty or blank takes the default; a
+ * string of one to six digits, padded or not, or a whole number in that range
+ * is the value. Zero is a limit: it refuses every reservation of that kind.
  *
- * Any other value is 0. That fails closed where `defaultPageQuota` falls back
+ * Any other value, of any type, is 0. That fails closed where
+ * `defaultPageQuota` falls back
  * to its default, on purpose: these limits bound money, and a typo in one
  * must stop renders rather than spend the full default.
  */
@@ -222,7 +227,7 @@ export function renderBudgetLimits(env: PagesEnv | null | undefined): RenderBudg
  * result without the count is an error, not zero. */
 function changesOf(result: PagesD1Result | undefined): number {
   const changes = result?.meta?.changes;
-  if (typeof changes !== "number")
+  if (typeof changes !== "number" || !Number.isSafeInteger(changes) || changes < 0)
     throw new Error("A render ledger statement answered without its changed-row count");
   return changes;
 }
@@ -485,8 +490,8 @@ export async function reserveRenders(
  * One batch: the claim (`settled_by IS NULL`) and the month's change, which
  * applies only to a row carrying this attempt's `settled_by`. A claimed row
  * whose month has no budget row is a broken invariant, and throws. The batch
- * has committed by then: the reservation is settled and its month still holds
- * the full hold, which only a repair by hand corrects. Nothing in this module
+ * has committed by then: the reservation is marked settled and no month's
+ * charge moved, which only a repair by hand corrects. Nothing in this module
  * deletes a month row, so that needs a deletion from outside it.
  */
 export async function settleRender(
@@ -521,8 +526,8 @@ export async function settleRender(
     catalogIndexTimeouts.write,
     TIMED_OUT,
   );
-  const settled = changesOf(claimed) === 1;
-  if (changesOf(charged) !== (settled ? 1 : 0))
+  const claimedRows = changesOf(claimed);
+  if (claimedRows > 1 || changesOf(charged) !== claimedRows)
     throw new Error("A render settle changed rows its own claim did not predict");
-  return { settled };
+  return { settled: claimedRows === 1 };
 }
