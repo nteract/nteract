@@ -346,6 +346,11 @@ export async function issueRenderLink(
   if (!Number.isSafeInteger(exp) || exp <= now) throw renderLinkRefusal();
   const domain = identity.domainAccess;
   const deadline = kind === "api-key" ? identity.verifiedEmailUntil : domain?.expiresAt;
+  // Whole milliseconds, as `exp` is: renderVerdict takes integers only.
+  const domainExp =
+    typeof deadline === "number" && Number.isFinite(deadline)
+      ? Math.floor(Math.min(deadline, exp))
+      : NaN;
   const claims: RenderClaims = {
     page: pageId,
     principal: identity.principal,
@@ -359,11 +364,10 @@ export async function issueRenderLink(
       domain &&
       typeof domain.domain === "string" &&
       domain.namespace === identity.namespace &&
-      typeof deadline === "number" &&
-      Number.isSafeInteger(deadline) &&
-      deadline > now && {
+      Number.isSafeInteger(domainExp) &&
+      domainExp > now && {
         domain: domain.domain,
-        domain_exp: Math.min(deadline, exp),
+        domain_exp: domainExp,
       }),
   };
   const token = await signCapability(storage, { ...LINK, payload: claims });

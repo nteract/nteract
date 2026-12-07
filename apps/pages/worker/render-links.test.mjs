@@ -201,7 +201,21 @@ test("the domain claim follows the minter's lease, and an API key's verified ema
     verifiedEmailUntil: now + RENDER_LINK_TTL_MS * 2,
   });
   assert.equal(capped.domain_exp, capped.exp);
+  // A deadline with a fraction of a millisecond is floored, not dropped.
+  const keyedFraction = await issued({
+    ...apiKey,
+    domainAccess,
+    verifiedEmailUntil: now + 60_000.5,
+  });
+  assert.equal(keyedFraction.domain_exp, now + 60_000);
+  const leasedFraction = await issued({
+    ...oauth,
+    expiresAt: now + RENDER_LINK_TTL_MS,
+    domainAccess: { ...domainAccess, expiresAt: now + 30_000.25 },
+  });
+  assert.equal(leasedFraction.domain_exp, now + 30_000);
   for (const identity of [
+    { ...apiKey, domainAccess, verifiedEmailUntil: Infinity },
     { ...apiKey, domainAccess },
     { ...apiKey, domainAccess, verifiedEmailUntil: now },
     { ...oauth, domainAccess: { ...domainAccess, namespace: "user:other" } },

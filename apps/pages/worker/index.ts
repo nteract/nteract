@@ -8232,7 +8232,8 @@ export class Page {
       const state = pageState(this.metadata);
       // claimInvitation ignores trashed records, so the ACL stays unchanged.
       // A render route writes nothing but its consumed id, and its identity
-      // stands for a minter, never a person accepting an invitation.
+      // stands for a minter, never a person accepting an invitation. An
+      // index report still owed waits for the next request of another kind.
       if (
         !["/api/sync", "/api/saved"].includes(url.pathname) &&
         !RENDER_HOST_PATHS.includes(url.pathname)
