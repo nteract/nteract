@@ -92,6 +92,60 @@ try {
       { timeout: 30000, intervals: [500] },
     )
     .toEqual([true, false]);
+  // A second agent Page holds only a module view: card mode would caption
+  // it, so its picture is the output frame's own snapshot.
+  const MODULE_TITLE = "Agent module view";
+  const modulePage = await tool(owner, "create_page", {
+    title: MODULE_TITLE,
+    markdown: "Made by an agent.",
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(modulePage.status, 200, JSON.stringify(modulePage.body));
+  const moduleId = modulePage.body.page_id;
+  for (const operation of [
+    {
+      op: "set_source",
+      source_id: "tile",
+      name: "Tile",
+      media_type: "text/javascript",
+      text: [
+        "export function render({ el }) {",
+        "  el.style.cssText = 'height:200px;background:#2563eb;color:#fff;font:600 32px sans-serif;display:grid;place-items:center';",
+        "  el.textContent = 'Module tile';",
+        "}",
+      ].join("\n"),
+      source_revision: null,
+    },
+    {
+      op: "set_view",
+      view_id: "tile",
+      title: "Module tile",
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: "tile" } },
+      view_revision: null,
+    },
+    { op: "insert_node", type: "view", attrs: { view_id: "tile" } },
+  ]) {
+    const current = await tool(owner, "read_page", { page_id: moduleId, comments: "none" });
+    const result = await tool(owner, "edit_page", {
+      page_id: moduleId,
+      revision: current.body.revision,
+      nonce: crypto.randomUUID(),
+      operations: [operation],
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+  }
+  const moduleCard = async () =>
+    (await tool(owner, "page_cards", { page_ids: [moduleId] })).body.cards[moduleId] ?? null;
+  await expect
+    .poll(
+      async () => {
+        const listed = await moduleCard();
+        return listed ? [listed.rich, !!listed.image] : null;
+      },
+      { timeout: 90000, intervals: [1000] },
+    )
+    .toEqual([true, false]);
   const backfillUploads = uploads(owner);
   await owner.goto(`${origin}/`);
   await expect(card(owner, AGENT_TITLE)).toBeVisible({ timeout: 30000 });
@@ -102,10 +156,12 @@ try {
     })
     .toMatch(/^[0-9a-f]{64}$/);
   assert.equal(new URL(owner.url()).pathname, "/", "the owner never opened the Page");
-  assert.deepEqual(
-    backfillUploads.map((url) => new URL(url, origin).searchParams.get("theme")).sort(),
-    ["dark", "light"],
-  );
+  const themesFor = (id) =>
+    backfillUploads
+      .filter((url) => new URL(url, origin).pathname === `/api/pages/${id}/card-image`)
+      .map((url) => new URL(url, origin).searchParams.get("theme"))
+      .sort();
+  assert.deepEqual(themesFor(agentId), ["dark", "light"]);
   const recorded = await owner.evaluate(
     (agentId) =>
       Object.values(JSON.parse(localStorage.getItem("nteract.pages.card-backfill") ?? "{}"))
@@ -122,9 +178,24 @@ try {
   await card(owner, AGENT_TITLE).screenshot({
     path: path.join(shots, "card-backfill-light.png"),
   });
+  // The module view's Page gets its picture from the frame's snapshot.
+  await expect
+    .poll(async () => (await moduleCard())?.image?.card_hash ?? null, {
+      timeout: 90000,
+      intervals: [1000],
+    })
+    .toMatch(/^[0-9a-f]{64}$/);
+  assert.deepEqual(themesFor(moduleId), ["dark", "light"]);
+  await expect(card(owner, MODULE_TITLE).locator("img.page-card-image").first()).toBeVisible({
+    timeout: 30000,
+  });
+  await card(owner, MODULE_TITLE).screenshot({
+    path: path.join(shots, "card-backfill-module.png"),
+  });
   await owner.waitForTimeout(8000);
-  assert.equal(backfillUploads.length, 2, JSON.stringify(backfillUploads));
+  assert.equal(backfillUploads.length, 4, JSON.stringify(backfillUploads));
   complete("The owner's grid drew an agent Page's picture without opening it, once");
+  complete("A module view's Page got its picture from the output frame's snapshot");
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack ?? String(error);

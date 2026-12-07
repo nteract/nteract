@@ -587,6 +587,7 @@ export function startCardBackfill({
   }>;
   loadShell?: () => Promise<{
     renderCardImages: typeof import("./card-shell.ts").renderCardImages;
+    frameSnapshotRasterizer: typeof import("./card-shell.ts").frameSnapshotRasterizer;
   }>;
 }): {
   offer: (candidate: CardBackfillCandidate) => unknown;
@@ -609,10 +610,8 @@ export function startCardBackfill({
     idle,
     record,
     turn: async (candidate, signal, progress) => {
-      const [{ openPageReader, pageCard }, { renderCardImages }] = await Promise.all([
-        loadReader(),
-        loadShell(),
-      ]);
+      const [{ openPageReader, pageCard }, { renderCardImages, frameSnapshotRasterizer }] =
+        await Promise.all([loadReader(), loadShell()]);
       return backfillCard(candidate, {
         principal,
         signal,
@@ -624,7 +623,8 @@ export function startCardBackfill({
             owner: true,
             until: async (doc) => (await pageCard(doc as never)).card_hash === cardHash,
           }),
-        draw: renderCardImages,
+        draw: (options) =>
+          renderCardImages({ ...options, snapshotRasterizer: frameSnapshotRasterizer }),
       });
     },
     onError: (error) => {

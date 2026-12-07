@@ -9,6 +9,7 @@ import {
   acceptFirstScreen,
   backfillCard,
   cardBackfillMachine,
+  startCardBackfill,
   uploadRefusal,
 } from "./card-backfill.ts";
 import {
@@ -516,6 +517,48 @@ function memoryBrowser(initial = {}) {
     values,
   };
 }
+
+test("the pass draws with the frame rasterizer, so an owned Page's executable views can draw", async () => {
+  const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const scheduler = new VirtualTimeScheduler();
+  const rasterizer = async () => "rasterizer text";
+  const drawn = [];
+  const opened = [];
+  const recorded = [];
+  const pass = startCardBackfill({
+    principal: "user:alice",
+    record: (candidate, outcome) => recorded.push([candidate.page_id, outcome]),
+    browser: { document, navigator: {} },
+    fetch: async () => new Response("{}", { status: 200 }),
+    scheduler,
+    gapMs: 0,
+    idle: () => of(undefined),
+    loadReader: async () => ({
+      openPageReader: async (options) => {
+        opened.push(options);
+        return { doc: {}, views: null, sources: null, close() {} };
+      },
+      pageCard: async () => ({ card_hash: A }),
+    }),
+    loadShell: async () => ({
+      frameSnapshotRasterizer: rasterizer,
+      renderCardImages: async (options) => {
+        drawn.push(options);
+        return [{ theme: "light", blob: new Blob(["l"], { type: "image/webp" }), report: [] }];
+      },
+    }),
+  });
+  try {
+    pass.offer(c1);
+    scheduler.flush();
+    for (let i = 0; i < 10 && !recorded.length; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(opened[0].owner, true, "only an owned Page is opened");
+    assert.equal(drawn[0].snapshotRasterizer, rasterizer);
+    assert.deepEqual(recorded, [[P1, "uploaded"]]);
+  } finally {
+    pass.stop();
+  }
+});
 
 test("final outcomes skip a Page for its hash; transient ones skip it after two", () => {
   let account = {};

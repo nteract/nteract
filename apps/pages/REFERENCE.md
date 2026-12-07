@@ -5138,8 +5138,11 @@ anywidget view) draws its title as a caption by default. A caller of
 resolves with the frame rasterizer's text
 ([frame-rasterizer.ts](viewer/frame-rasterizer.ts), built into
 `.output-dist/frame-rasterizer.mjs`; see
-[view-output.ts](viewer/view-output.ts)). The viewer itself never imports that
-text, so it adds no chunk of its own. The view then mounts once in a
+[view-output.ts](viewer/view-output.ts)). The card shell imports that text
+statically (`frameSnapshotRasterizer` in
+[card-shell.ts](viewer/card-shell.ts)), so it adds no chunk of its own, and
+only the library backfill passes it: an owned Page's executable view gets a
+picture from backfill, while open-Page capture keeps the caption. The view then mounts once in a
 transparent frame host inside the owner's viewport, and its snapshot request
 carries the text. The frame imports that module when the view registered no
 snapshot handler of its own; it waits up to 2 s for the view to settle and

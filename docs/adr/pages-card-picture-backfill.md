@@ -29,10 +29,11 @@ get a picture. With Grid as the library default, this is the gap people see
 first.
 
 A picture beats the JSON card only for content the card shell can draw:
-Vega-Lite chart views, dataframes, Mermaid diagrams and images. The shell
-never runs an executable view (module or anywidget). In card mode it draws
-the view's title as a caption (`viewer/view-output.ts`), because the
-rasterizer cannot read an opaque widget frame. A view placeholder in the JSON
+Vega-Lite chart views, dataframes, Mermaid diagrams and images. By default
+the shell never runs an executable view (module or anywidget). In card mode
+it draws the view's title as a caption (`viewer/view-output.ts`), because the
+rasterizer cannot read an opaque widget frame. Backfill opts in to the
+frame's own snapshot (Decision 4). A view placeholder in the JSON
 card names only its `view_id`, so the library cannot tell a chart from a
 module view before it draws.
 
@@ -111,13 +112,16 @@ every hashed file costs one of the 100 rules `_headers` allows
   one entry per first-screen widget,
   `{ kind: "view" | "dataframe" | "diagram" | "image", id, state: "drawn" | "failed" | "blocked" | "waiting", message, renderer }`.
   The states reuse the names the code has (`data-view-state` and
-  `viewSettled`). `renderer: "caption"` marks an executable view that was
-  not run.
+  `viewSettled`). `renderer: "snapshot"` marks an executable view drawn
+  from its frame's snapshot; `renderer: "caption"` marks one that drew only
+  its title.
 - **rasterize** draws a mounted shell into a card-sized image.
 
 `renderCardImages` composes the two, so open-Page capture and backfill share
 one path. The report stays internal to the card shell. It covers only what
-card mode draws, so it cannot say whether an executable view mounts.
+card mode draws. Backfill passes `snapshotRasterizer`, so an executable
+view on an owned Page runs in its output frame and the card shell draws its
+snapshot. Open-Page capture does not pass it, so it keeps captions.
 
 ## Decision 5: Upload Only a Finished Picture That Adds Something
 
@@ -177,10 +181,10 @@ the stale hash with 409, and the next visit offers the Page for its new hash.
 
 ## Open Follow-ups
 
-- Executable views still get no picture. Their path is the output frame's
-  own raster: a `snapshotRasterizer` mount option on read-only views, which
-  the card shell would pass. Running view code from the library tab is
-  approved (2026-12-06) for Pages the account owns, within this budget;
-  backfill passes the option once it lands. Shared Pages are not covered.
+- Running view code from the library tab is approved (2026-12-06) for
+  Pages the account owns, within this budget, and backfill passes
+  `snapshotRasterizer`. Shared Pages are not covered.
+- Open-Page capture could pass `snapshotRasterizer` too; the owner's open
+  Page already runs the same views.
 - Tune `CARD_BACKFILL_PER_VISIT` and `CARD_BACKFILL_GAP_MS` from a
   measurement of connect plus draw time on a rich Page.

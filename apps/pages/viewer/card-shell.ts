@@ -18,8 +18,9 @@
 // (`FirstScreenWidget`). `rasterizeFirstScreen` turns a mounted shell into an
 // image. `renderCardImages` composes them for both themes; a caller that
 // must not store an unfinished picture passes `accept` to stop before the
-// raster (card-backfill.ts). The report covers what card mode draws: an
-// executable view (module or anywidget) is never run, only captioned.
+// raster (card-backfill.ts). An executable view (module or anywidget) draws
+// its title, unless the caller passes `snapshotRasterizer`: then it runs in
+// its output frame and draws a snapshot. Only the backfill passes it.
 //
 // The rasterizer (modern-screenshot) loads with this module, which loads on
 // the first capture, so neither grows the app's first download. Images are
@@ -31,7 +32,10 @@ import { filter, firstValueFrom, from, fromEvent, interval, race, take, timer } 
 import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
-import { readOnlyPageConfig } from "./wordgard-page-config.ts";
+import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
+// Static, so the frame rasterizer's text ships inside this chunk: a lazy
+// import would add a hashed file, and `_headers` has one rule left.
+import { FRAME_RASTERIZER } from "../.output-dist/frame-rasterizer.mjs";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
@@ -226,12 +230,14 @@ function mountShell(
     theme,
     views,
     sources,
+    snapshotRasterizer = null,
   }: {
     blocks: readonly ShellBlock[];
     pageId: string;
     theme: CardTheme;
     views: Parameters<typeof readOnlyPageConfig>[0]["views"];
     sources: Parameters<typeof readOnlyPageConfig>[0]["sources"];
+    snapshotRasterizer?: SnapshotRasterizer | null;
   },
 ): HTMLElement {
   const inner = frame.contentDocument;
@@ -254,7 +260,13 @@ function mountShell(
       parent: wrap,
       doc: decode(block.spans).doc,
       config: [
-        readOnlyPageConfig({ pageId, eagerDataframes: true, views, sources }),
+        readOnlyPageConfig({
+          pageId,
+          eagerDataframes: true,
+          views,
+          sources,
+          snapshotRasterizer,
+        }),
         Wordgard.editorAttributes.of({ class: "wordgard-document" }),
       ],
     });
@@ -504,6 +516,7 @@ export async function mountFirstScreen(
     signal,
     views = null,
     sources = null,
+    snapshotRasterizer = null,
   }: {
     doc: A.Doc<import("../types/pages.d.ts").PageDoc>;
     pageId: string;
@@ -511,14 +524,29 @@ export async function mountFirstScreen(
     signal: AbortSignal;
     views?: Parameters<typeof readOnlyPageConfig>[0]["views"];
     sources?: Parameters<typeof readOnlyPageConfig>[0]["sources"];
+    snapshotRasterizer?: SnapshotRasterizer | null;
   },
 ): Promise<{ shell: HTMLElement; report: FirstScreenWidget[] }> {
   const blocks = shellBlocks(doc);
   if (!blocks.length) throw Error("The Page has no first screen to draw");
-  const shell = mountShell(frame, { blocks, pageId, theme, views, sources });
+  const shell = mountShell(frame, {
+    blocks,
+    pageId,
+    theme,
+    views,
+    sources,
+    snapshotRasterizer,
+  });
   await widgetsReady(shell, signal);
   return { shell, report: firstScreenReport(shell) };
 }
+
+/**
+ * Runs an executable view in its output frame and snapshots it. Only a
+ * caller that may run the Page's view code passes it: the library backfill,
+ * for Pages the account owns. Without it the view draws its title.
+ */
+export const frameSnapshotRasterizer: SnapshotRasterizer = async () => FRAME_RASTERIZER;
 
 /** A mounted shell drawn into one card-sized image. */
 export async function rasterizeFirstScreen(
@@ -569,6 +597,7 @@ export async function renderCardImages({
   sources = null,
   themes = ["light", "dark"],
   accept = () => true,
+  snapshotRasterizer = null,
 }: {
   doc: A.Doc<import("../types/pages.d.ts").PageDoc>;
   pageId: string;
@@ -577,6 +606,7 @@ export async function renderCardImages({
   sources?: Parameters<typeof readOnlyPageConfig>[0]["sources"];
   themes?: readonly CardTheme[];
   accept?: (report: FirstScreenWidget[], theme: CardTheme) => true | string;
+  snapshotRasterizer?: SnapshotRasterizer | null;
 }): Promise<CardImage[]> {
   if (!shellBlocks(doc).length) throw Error("The Page has no first screen to draw");
   await import("modern-screenshot");
@@ -591,6 +621,7 @@ export async function renderCardImages({
         signal,
         views,
         sources,
+        snapshotRasterizer,
       });
       const verdict = accept(report, theme);
       if (verdict !== true) throw new CardDrawDeclined(verdict, report);
