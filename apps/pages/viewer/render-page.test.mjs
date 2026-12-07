@@ -441,10 +441,13 @@ for (const ending of ["loads", "fails to load"])
     });
     await until(() => math, { label: "the draw asks for KaTeX" });
     for (let poll = 0; poll < 6; poll++) await step(RENDER_POLL_MS);
-    // Longer than the frame a settled page waits for before it writes its
-    // state (render-page.ts nextFrame).
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.equal(root.dataset.renderState, "loading", "six polls wait for KaTeX");
+    // A page that settles unsubscribes its settle watch at once, before it
+    // waits a frame to write its state: a watch still armed is still waiting.
+    assert.ok(
+      scheduler.actions.some((action) => !action.closed),
+      "after six polls the settle watch still waits for KaTeX",
+    );
+    assert.equal(root.dataset.renderState, "loading");
     if (ending === "loads") math.resolve();
     else math.reject(new Error("offline"));
     await new Promise((resolve) => setImmediate(resolve));
