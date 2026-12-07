@@ -9,8 +9,8 @@
 
 export const DEFAULT_MINT_TIMEOUT_MS = 5_000;
 
-/** Kilo or its STS broker didn't answer, or answered 429 or 5xx. Trying again
- * may work. */
+/** Kilo or its STS broker didn't answer, answered 429 or 5xx, refused the
+ * mint, or returned an unreadable answer. */
 export class KiloUnavailable extends Error {
   declare name;
 
@@ -41,18 +41,22 @@ function logMintFailure(
   reason: string,
   extra?: { deniedReason?: string },
 ): void {
-  console.warn(
-    JSON.stringify({
-      service: "nteract-pages-native",
-      event: "pages.sts.v1",
-      action: "token_mint.failed",
-      audience,
-      scope,
-      reason,
-      ...(extra?.deniedReason ? { denied_reason: extra.deniedReason } : {}),
-      timestamp: new Date().toISOString(),
-    }),
-  );
+  try {
+    console.warn(
+      JSON.stringify({
+        service: "nteract-pages-native",
+        event: "pages.sts.v1",
+        action: "token_mint.failed",
+        audience,
+        scope,
+        reason,
+        ...(extra?.deniedReason ? { denied_reason: extra.deniedReason } : {}),
+        timestamp: new Date().toISOString(),
+      }),
+    );
+  } catch {
+    // Logging never blocks settling or disposing a mint attempt.
+  }
 }
 
 function asMintBinding(binding: unknown): MintBinding | null {
@@ -71,24 +75,31 @@ function withMintTimeout<T>(
 ): Promise<T> {
   const { promise: timeout, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => {
-    onTimeout();
     reject(new KiloUnavailable());
+    onTimeout();
   }, timeoutMs);
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Mints one service token for `{ audience, scope }`, or throws
- * `KiloUnavailable`. The RPC result is parsed and disposed in one promise, so
- * a result that settles after the deadline is still released. */
+/** Mints one service token for `{ audience, scope }` (fixed deployment
+ * constants, never request input), or throws `KiloUnavailable`. The RPC result
+ * is parsed and disposed in one promise, so a result that settles after the
+ * deadline is still released. */
 export async function mintServiceToken(
   binding: unknown,
   { audience, scope }: { audience: string; scope: string },
   timeoutMs = DEFAULT_MINT_TIMEOUT_MS,
 ): Promise<string> {
   const target = { audience, scope };
+  let logged = false;
+  const logOnce = (reason: string, extra?: { deniedReason?: string }) => {
+    if (logged) return;
+    logged = true;
+    logMintFailure(target, reason, extra);
+  };
   const mintBinding = asMintBinding(binding);
   if (!mintBinding) {
-    logMintFailure(target, "binding_missing");
+    logOnce("binding_missing");
     throw new KiloUnavailable();
   }
   const attempt = Promise.resolve()
@@ -97,7 +108,7 @@ export async function mintServiceToken(
       (result) => {
         try {
           if (!result || typeof result !== "object") {
-            logMintFailure(target, "invalid_response");
+            logOnce("invalid_response");
             throw new KiloUnavailable();
           }
           const status: unknown = Reflect.get(result, "status");
@@ -108,17 +119,17 @@ export async function mintServiceToken(
               status === "invalid_request"
                 ? `sts_${status}`
                 : "invalid_response";
-            logMintFailure(target, coded);
+            logOnce(coded);
             throw new KiloUnavailable();
           }
           const tokens: unknown = Reflect.get(result, "tokens");
           if (!Array.isArray(tokens) || tokens.length !== 1) {
-            logMintFailure(target, "invalid_response");
+            logOnce("invalid_response");
             throw new KiloUnavailable();
           }
           const entry: unknown = tokens[0];
           if (!entry || typeof entry !== "object") {
-            logMintFailure(target, "invalid_response");
+            logOnce("invalid_response");
             throw new KiloUnavailable();
           }
           const entryStatus: unknown = Reflect.get(entry, "status");
@@ -126,7 +137,7 @@ export async function mintServiceToken(
             const rawReason: unknown = Reflect.get(entry, "reason");
             const deniedReason =
               typeof rawReason === "string" && SAFE_REASON.test(rawReason) ? rawReason : undefined;
-            logMintFailure(target, "token_denied", { deniedReason });
+            logOnce("token_denied", { deniedReason });
             throw new KiloUnavailable();
           }
           const entryScope: unknown = Reflect.get(entry, "scope");
@@ -139,18 +150,22 @@ export async function mintServiceToken(
             typeof token !== "string" ||
             !/^[A-Za-z0-9._-]+$/.test(token)
           ) {
-            logMintFailure(target, "invalid_response");
+            logOnce("invalid_response");
             throw new KiloUnavailable();
           }
           return token;
+        } catch (error) {
+          if (error instanceof KiloUnavailable) throw error;
+          logOnce("invalid_response");
+          throw new KiloUnavailable();
         } finally {
           releaseRpc(result);
         }
       },
       () => {
-        logMintFailure(target, "rpc_rejected");
+        logOnce("rpc_rejected");
         throw new KiloUnavailable();
       },
     );
-  return withMintTimeout(attempt, timeoutMs, () => logMintFailure(target, "timeout"));
+  return withMintTimeout(attempt, timeoutMs, () => logOnce("timeout"));
 }
