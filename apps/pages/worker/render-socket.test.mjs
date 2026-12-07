@@ -653,21 +653,30 @@ test("a render socket writes nothing: every change it sends is dropped unrefused
 test("a render socket's sources change gets one answer whatever actor id it claims", async (t) => {
   const h = await setup(t);
   const ids = await sourcedAndViewed(h);
-  // The member writes the Page from its own socket, so its actor id is
-  // claimed by the member.
-  const member = await opened(await viewerUpgrade(h));
-  const memberActor = "ab".repeat(16);
-  const page = await member.sync(ids.page);
-  const written = A.change(A.clone(page.doc, { actor: memberActor }), (draft) => {
-    draft.title = "Member title";
-  });
-  await member.sync(ids.page, written, page.state);
-  assert.equal(h.page.handle.doc().title, "Member title");
-  assert.equal(h.page.plain.host.actor(memberActor)?.principal, h.member);
+  // The owner and the member each write the Page from their own socket, so
+  // each actor id is claimed by its writer.
+  const claim = async (who, actor, title) => {
+    const socket = await opened(await viewerUpgrade(h, who));
+    const page = await socket.sync(ids.page);
+    const written = A.change(A.clone(page.doc, { actor }), (draft) => {
+      draft.title = title;
+    });
+    await socket.sync(ids.page, written, page.state);
+    assert.equal(h.page.handle.doc().title, title);
+    assert.equal(h.page.plain.host.actor(actor)?.principal, h[who]);
+    return socket;
+  };
+  const ownActor = "ab".repeat(16);
+  const otherActor = "12".repeat(16);
+  await claim("owner", ownActor, "Owner title");
+  const member = await claim("member", otherActor, "Member title");
   await member.sync(ids.sources);
-  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  // The render socket is the owner's: one claimed actor is its minter's own,
+  // the other belongs to another principal.
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h, "owner") }));
   const actors = {
-    member: memberActor,
+    own: ownActor,
+    other: otherActor,
     host: h.page.plain.hostActorPrefix + "cd".repeat(8),
     fresh: "ef".repeat(16),
   };
@@ -701,7 +710,8 @@ test("a render socket's sources change gets one answer whatever actor id it clai
     replies: ["sync"],
     open: true,
   });
-  assert.deepEqual(answers.member, answers.fresh);
+  assert.deepEqual(answers.own, answers.fresh);
+  assert.deepEqual(answers.other, answers.fresh);
   assert.deepEqual(answers.host, answers.fresh);
 });
 
@@ -736,7 +746,7 @@ test("a render socket renews against its capability and closes at its expiry", a
   assert.equal(close.credential, RENDER_CREDENTIAL);
 });
 
-test("a render socket renews the session it was admitted with and no other cookie", async (t) => {
+test("a render socket is admitted with the first valid cookie and closes at that cookie's exp", async (t) => {
   const h = await setup(t);
   // S1 is minted first and ends in 30 s; S2 ends in 10 min.
   const first = await renderCookie(h);
@@ -758,8 +768,8 @@ test("a render socket renews the session it was admitted with and no other cooki
 
 test("a render socket's renewal verifies its pinned session, whatever else is valid", async (t) => {
   // The expiry timer closes the socket at S1's exp before an asynchronous
-  // renewal can run, so this drives the renewal itself: past S1's exp, with
-  // S2 valid on the same request.
+  // renewal can run, so this drives the chain itself: identify(), then the
+  // terms, then a renewal past S1's exp with S2 valid on the same request.
   const h = await setup(t);
   const first = await renderCookie(h);
   t.mock.timers.tick(RENDER_LINK_TTL_MS - 30_000);
@@ -769,11 +779,12 @@ test("a render socket's renewal verifies its pinned session, whatever else is va
     headers: { "x-pages-render": `${value(first)},${value(second)}` },
   });
   assert.throws(() => h.page.renderSocketTerms(request), { code: "render_session_invalid" });
+  // The host's own admission of the request records the session it took.
   const admitted = await screenRenderSession(h.storage, [value(first)], {
     pageId,
     now: Date.now(),
   });
-  h.page.admitRenderSession(request, admitted);
+  assert.equal((await h.page.identify(request)).expiresAt, admitted.exp);
   const terms = h.page.renderSocketTerms(request);
   assert.equal((await terms.renew()).expiresAt, admitted.exp);
   t.mock.timers.tick(30_000);
