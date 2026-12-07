@@ -405,22 +405,8 @@ try {
       );
       data.setData("text/plain", "Pasted right\tPasted center");
       // Exercise the actual paste handler without touching the host clipboard.
-      const range = getSelection().getRangeAt(0);
       element.dispatchEvent(
-        new InputEvent("beforeinput", {
-          inputType: "insertFromPaste",
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: data,
-          targetRanges: [
-            new StaticRange({
-              startContainer: range.startContainer,
-              startOffset: range.startOffset,
-              endContainer: range.endContainer,
-              endOffset: range.endOffset,
-            }),
-          ],
-        }),
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       );
     });
   for (const page of [a, b]) {

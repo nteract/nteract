@@ -174,22 +174,8 @@ async function paste(page, html, plain) {
       data.setData("text/html", html);
       data.setData("text/plain", plain);
       // The editor's own paste path, without the host clipboard.
-      const range = getSelection().getRangeAt(0);
       element.dispatchEvent(
-        new InputEvent("beforeinput", {
-          inputType: "insertFromPaste",
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: data,
-          targetRanges: [
-            new StaticRange({
-              startContainer: range.startContainer,
-              startOffset: range.startOffset,
-              endContainer: range.endContainer,
-              endOffset: range.endOffset,
-            }),
-          ],
-        }),
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       );
     },
     { html, plain },
