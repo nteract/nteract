@@ -272,6 +272,14 @@ export class ViewReplicas {
     for (const entry of Array.from(this.#entries.values())) this.#step(entry, { type: "retire" });
   }
 
+  /** The connection closed and no other follows: every view replica halts
+   * (host-doc-replica.ts `halt`), so a view keeps what it draws. Holds,
+   * slots and close delays stand. A replica opened later looks its view up
+   * only while `linked()` says a connection is admitted. */
+  halt() {
+    for (const entry of this.#entries.values()) entry.replica?.halt();
+  }
+
   /** The Page's replica closed or is being replaced: every view replica
    * closes, as the sources replica does. A view still held looks its
    * document up again on the next admitted connection. */

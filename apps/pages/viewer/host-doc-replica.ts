@@ -275,6 +275,21 @@ export class HostDocReplica {
     return this.step({ type: "retire" });
   }
 
+  /**
+   * The replica's connection closed and no other follows: nothing it holds
+   * looks the document up again. A lookup or retry in flight closes, which
+   * its holders read as still pending (view-store.ts); a derivation still
+   * settling steps nothing. A replica that holds its document keeps it, and
+   * one the host answered keeps that answer. An absent replica's look-again
+   * timer still ends its rest, and starts a lookup only if an ask landed
+   * before the halt (host-doc-open-machine.ts `cooled`).
+   */
+  halt() {
+    this.#epoch++;
+    const { name } = this.state$.snapshot();
+    if (name === "opening" || name === "retrying") this.step({ type: "close" });
+  }
+
   /** The replica closed or is being replaced. */
   close() {
     this.#epoch++;

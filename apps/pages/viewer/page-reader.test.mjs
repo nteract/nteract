@@ -9,6 +9,7 @@ import { PlainSync, treeOf } from "../worker/plain-sync.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { readableFormats } from "../model/document-types.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
+import { until } from "../sync/test-helpers.mjs";
 import { pageSyncAddress } from "./page-connection.ts";
 import { PageReaderRefused, connectPageReader, openPageReader } from "./page-reader.ts";
 
@@ -211,7 +212,17 @@ test("after disconnect, nothing the reader holds looks a document up again", asy
   const { connect } = await renderHost(t);
   const reader = await connect();
   try {
+    // A view whose lookup is in flight closes, and still reads as pending.
+    const looking = reader.views.hold("looking");
+    await until(() => reader.views.replica("looking")?.state$.snapshot().name === "opening", {
+      label: "the view's lookup starts",
+    });
     reader.disconnect();
+    assert.equal(reader.views.replica("looking")?.state$.snapshot().name, "closed");
+    let drawn;
+    looking.view$.subscribe((view) => (drawn = view)).unsubscribe();
+    assert.equal(drawn.status, "pending");
+    looking.release();
     const held = reader.views.hold("chart");
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(reader.views.replica("chart")?.state$.snapshot().name, "closed");

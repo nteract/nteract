@@ -17,16 +17,7 @@
 // the Page's owner, when `owner` is set), the socket is admitted, and the
 // local document satisfies `until`. A document that doesn't within
 // `catchUpMs` rejects with `stale`.
-import {
-  BehaviorSubject,
-  concatMap,
-  filter,
-  firstValueFrom,
-  fromEventPattern,
-  of,
-  startWith,
-  timeout,
-} from "rxjs";
+import { concatMap, filter, firstValueFrom, fromEventPattern, of, startWith, timeout } from "rxjs";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { socketTransport } from "../sync/wire.ts";
@@ -49,7 +40,8 @@ export type PageReader = {
   /** What the reader knows about the Page's sources document
    * (page-source-store.ts `sourcesAnswer$`), for views that draw from it. */
   sourcesAnswer$: import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>;
-  /** Close the sync socket only. The document, the view replicas and the
+  /** Close the sync socket and stop every lookup and retry
+   * (host-doc-replica.ts `halt`). The document, the view replicas and the
    * source store keep what they read, so what was drawn from them stays. */
   disconnect: () => void;
   close: () => void;
@@ -176,10 +168,9 @@ export async function connectPageReader({
     peerId,
   });
   const sockets: WebSocket[] = [];
-  // Whether the socket is up: lookups run only on it, and once it closes a
-  // replica's look-again timer starts nothing.
+  // Whether the socket is up: lookups run only on it, and none starts once
+  // it closes.
   let linked = true;
-  const link$ = new BehaviorSubject<{ link: string }>({ link: "online" });
   const lookups: import("./host-doc-replica.ts").HostDocReplicaOptions = {
     find: (id, options) => backend.find(id, options),
     forget: (id, options) => evictUnavailable(backend, id, options),
@@ -204,11 +195,14 @@ export async function connectPageReader({
     demand: () => sources.demand(),
     ...(assetRequest && { request: assetRequest }),
   });
-  const answer$ = sourcesAnswer$(sources.state$.state$, link$);
+  // The reader reads no stored copy, so its sources replica is never
+  // `checked` and the link never decides the answer.
+  const answer$ = sourcesAnswer$(sources.state$.state$, of(null));
   const disconnect = () => {
     linked = false;
     for (const socket of sockets) socket.close();
-    link$.next({ link: "offline" });
+    sources.halt();
+    views.halt();
   };
   let closed = false;
   const close = () => {

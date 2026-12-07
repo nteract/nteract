@@ -66,6 +66,11 @@ function fixture({ linked = true, stored = false, limit } = {}) {
       connected = true;
       views.connected();
     },
+    /** The connection closes for good, as the reader's disconnect does. */
+    halt() {
+      connected = false;
+      views.halt();
+    },
   };
 }
 
@@ -418,6 +423,60 @@ test("closing the Page's replica closes held views; the next connection reopens 
   await tick();
   assert.equal(f.calls.length, 3);
   held.release();
+});
+
+test("a halt stops every view's lookup and retry, and what each view reads stays", async () => {
+  const f = fixture();
+  const ready = f.views.hold("ready");
+  const looking = f.views.hold("looking");
+  const retrying = f.views.hold("retrying");
+  await tick();
+  const call = (viewId) => f.calls.find((c) => c.id === `${PAGE}/${viewId}`);
+  call("ready").resolve(handle(viewDoc("ready")));
+  call("retrying").reject(Error("network"));
+  await tick();
+  const replicas = ["ready", "looking", "retrying"].map((id) => f.views.replica(id));
+  assert.deepEqual(
+    replicas.map((replica) => replica.state$.snapshot().name),
+    ["ready", "opening", "retrying"],
+  );
+  const holds = [ready, looking, retrying];
+  const emitted = holds.map(() => 0);
+  const subscriptions = holds.map((held, i) => held.view$.subscribe(() => emitted[i]++));
+  const before = holds.map(latest);
+  const lookups = f.calls.length;
+
+  f.halt();
+  assert.equal(call("looking").signal.aborted, true);
+  assert.deepEqual(
+    replicas.map((replica) => replica.state$.snapshot().name),
+    ["ready", "closed", "closed"],
+  );
+  // Past every retry, lookup timeout and look-again window.
+  f.advance(600_000);
+  await tick();
+  assert.equal(f.calls.length, lookups);
+  assert.deepEqual(
+    replicas.map((replica) => replica.state$.snapshot().name),
+    ["ready", "closed", "closed"],
+  );
+  assert.deepEqual(holds.map(latest), before, "each view reads what it read before the halt");
+  assert.deepEqual(
+    before.map((view) => view.status),
+    ["ready", "pending", "pending"],
+  );
+  assert.deepEqual(emitted, [1, 1, 1], "no holder sees a change after the halt");
+
+  // A view held after the halt opens a replica that looks nothing up, and
+  // a released view's close delay runs out without one.
+  const later = f.views.hold("later");
+  looking.release();
+  f.advance(600_000);
+  await tick();
+  assert.equal(f.calls.length, lookups);
+  assert.equal(latest(later).status, "pending");
+  for (const subscription of subscriptions) subscription.unsubscribe();
+  for (const held of [ready, retrying, later]) held.release();
 });
 
 test("a view held before a connection waits for one, and every view looks up on it", async () => {
