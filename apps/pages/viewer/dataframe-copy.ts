@@ -157,9 +157,9 @@ export function pastedSlice(
     isOpen: fromWordgard
       ? (element) => {
           const open = element.getAttribute("wg-open") as "start" | "end" | "start end" | null;
-          return open || null;
+          return open || "";
         }
-      : undefined,
+      : (_element, tag) => (tag.type.isolating ? "" : "start end"),
   });
   for (const filter of filters) slice = filter(slice, state);
   return slice;
