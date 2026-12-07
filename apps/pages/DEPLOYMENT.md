@@ -34,6 +34,7 @@ state, find out which kind it is.
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Backup only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Projection, in a Catalog object's SQLite | `comment_inbox_threads` | Each account's comment inbox rows, one per thread, built from each Page's comments document. Written while the inbox is on, the default | Rebuild: a Page host pushes its rows again on its next comment change. Arrival order follows the rebuild |
 | Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written while the inbox is on, the default | Backup only. Read marks have no other copy, and an inbox refuses a lower revision |
+| Normative, in a Durable Object | `host/render-link/<jti>` in a Page host | The render links spent on the Page that have not expired, so each opens once. Written only while `PAGES_RENDER_LINKS` is `true` | Backup only. Losing a record lets its link open again until it expires, ten minutes at most |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Backup. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -154,6 +155,30 @@ The comment inbox push is on by default
   answers a push with 404. Rows and records stay where they
   are; comments, revocations and moves to Trash in that time reach no inbox
   until the inbox is on again and the Page's host loads.
+
+## Render links
+
+Render links are off by default
+([Render links](REFERENCE.md#render-links)).
+
+| `PAGES_RENDER_LINKS` | Render links |
+| --- | --- |
+| `true`, after trimming | On |
+| Unset, or anything else | Off |
+
+- **On.** `read_page` lists `render` and mints links. The gateway serves
+  `/render/<page_id>/session`, `/connect` and `/assets/<asset_id>`. Each
+  exchange writes one `host/render-link/<jti>` record in the Page host, and
+  the host deletes expired records as it writes new ones. The routes need
+  `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`: the link and the origin check both use it.
+- **Off.** `read_page` does not list `render`, and a call with it answers
+  404 `render_unavailable`, as does every render route. No Page host reads
+  or writes `host/render-link/` records. Records left from an on period stay
+  until they are replaced or the Page is purged.
+- **Turning it off ends every render.** The flag is checked on each request,
+  so open render sessions end at their next request. A link minted before
+  and not yet spent still opens once if the flag returns within its ten
+  minutes.
 
 ## Optional Slack Work Objects
 

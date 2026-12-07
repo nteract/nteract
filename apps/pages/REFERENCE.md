@@ -4195,6 +4195,66 @@ waits behind edits to that Page or membership changes to that Project, and
 the reverse. Each needs only its record; moving it out of the queue is a
 follow-up before viewport loading raises the request volume.
 
+### Render links
+
+A render link lets a browser with no session read one Page for up to ten
+minutes, read-only. The design is
+[Render links and server renders](../../docs/adr/pages-render-links.md). The
+code is [`worker/render-links.ts`](worker/render-links.ts). Everything here
+runs only when `PAGES_RENDER_LINKS` is `true`
+([deployment](DEPLOYMENT.md#render-links)).
+
+- **Minting.** `read_page` with `render: "link"` answers `{ kind:
+  "render_link", page_id, url, expires_at }`. `url` is
+  `<origin>/render/<page_id>#t=<token>`, with `?view=<view_id>` before the
+  fragment when the call names a view. The token is only in the fragment.
+  The call takes `page_id` and an optional `view_id`; any other selector is
+  `invalid_read_selector`, and `project_id` is `invalid_arguments`.
+  `render: "image"` answers 404 `render_unavailable`.
+- **Who mints.** An API key, an OAuth token or a Kilo agent token that can
+  read the Page. A browser session gets 403 `access_denied`. The Page host
+  signs the claims (purpose `pages-render-link-v1`, prefix `pr1`): Page,
+  principal, namespace, credential kind, OAuth grant, domain grant and its
+  expiry, `iat`, `exp` and a random `jti`. `exp` is ten minutes after
+  minting, or the end of an OAuth or Kilo token's lease when that comes
+  first.
+- **Exchange.** `POST /render/<page_id>/session` with the body
+  `{"token": "<token>"}` spends the link. The Page host records the `jti` at
+  `host/render-link/<jti>` and syncs storage before it answers. The answer is
+  `{ page_id, expires_at }` and the cookie
+  `__Secure-pages_render`, scoped to `Path=/render/<page_id>/`, `HttpOnly`,
+  `Secure` and `SameSite=Strict`. The cookie holds a session capability
+  (purpose `pages-render-session-v1`, prefix `prs1`) with the link's claims,
+  so it ends when the link would have. A spent link answers 409
+  `render_link_used`. A principal holds at most 64 unexpired spent links on
+  a Page, and a Page at most 512; the next answers 429 `render_link_limit`.
+- **Reads.** `GET /render/<page_id>/connect` answers the documents a
+  read-only viewer opens: the content, sources and view documents, never the
+  comments document. `GET` and `HEAD /render/<page_id>/assets/<asset_id>`
+  answer a private image as the asset route does, ranges included. Each
+  request is admitted by the cookie alone. A bearer token or a viewer cookie
+  on the same request is ignored.
+- **Each use is a fresh check.** The host rebuilds the minter's identity from
+  the claims with `canWrite: false` and credential kind `render-capability`,
+  then runs its usual access check. Removing the minter from the Page,
+  revoking the OAuth grant, or the end of a domain grant ends the session at
+  its next request. A Page in Trash answers 410 `page_trashed`, and a purge
+  clears the spent ids.
+- **Origin.** A render route refuses a request whose `Origin` is another
+  origin or whose `Sec-Fetch-Site` is not `same-origin`, with 403. The
+  exchange needs an `Origin` header.
+- **Headers.** Every answer carries `X-Robots-Tag: noindex`,
+  `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy:
+  same-origin`. Exchange and connect answers are `no-store`.
+- **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
+  answers 401 `render_link_invalid`.
+- **Usage.** Minting logs `render.link` and an exchange logs `render.open`.
+
+The render page and its sync route are not part of this build. Bad or
+expired links answer 401 `render_link_invalid`, a missing or ended session
+answers 401 `render_session_invalid`, and a deployment with the flag off
+answers 404 `render_unavailable` on every render route.
+
 ### Refusal codes and tool hints
 
 Every MCP refusal carries a stable `code` in both `structuredContent` and JSON

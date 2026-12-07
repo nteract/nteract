@@ -64,7 +64,9 @@ most ten minutes. It follows the download capability.
   verification (`apps/pages/worker/auth.ts`), which does not bound the link.
 - When the minter's read access rests on a domain grant or an organization
   lease, the claims carry that expiry, and the access check ends the render
-  there. A minter with a grant of its own on the Page is not cut short.
+  there. A minter with a grant of its own on the Page is not cut short. For
+  an API key, the domain grant's expiry is the end of its verified email
+  (`verifiedEmailUntil`).
 - Only an agent credential that can read the Page mints one: an API key, an
   OAuth token with `pages:read`, or a Kilo agent token. A browser session
   does not need one.
