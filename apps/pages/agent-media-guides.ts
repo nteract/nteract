@@ -116,10 +116,20 @@ export function mediaGuideIndex(origin: string) {
   ).join("\n");
 }
 
-export function mediaGuide(path: string, origin: string) {
+/** What a guide's text depends on beyond its origin: the deployment settings
+ * that decide which capabilities it may teach. `renderLinks` is
+ * `renderLinksEnabled(env)` (worker/render-links.ts); off, no media guide
+ * teaches `set_view`'s `preview` link. */
+export type MediaGuideSettings = { renderLinks: boolean };
+
+export function mediaGuide(
+  path: string,
+  origin: string,
+  settings: MediaGuideSettings = { renderLinks: false },
+) {
   const guide = MEDIA_GUIDES.find((entry) => entry.path === path);
   if (!guide) return null;
-  return `# Pages: ${guide.title}\n\nThese instructions describe the API supported by this deployment. Code examples use the HTTP tool envelope; in MCP, call the named tool with its arguments object. Replace angle-bracket placeholders with returned values. Do not send example placeholders literally.\n\n${guide.body(origin)}\n\n## Related guides\n\n${link(origin, "/llms.txt", "Pages entry point and authentication")}\n\n${mediaGuideIndex(origin)}\n`;
+  return `# Pages: ${guide.title}\n\nThese instructions describe the API supported by this deployment. Code examples use the HTTP tool envelope; in MCP, call the named tool with its arguments object. Replace angle-bracket placeholders with returned values. Do not send example placeholders literally.\n\n${guide.body(origin, settings)}\n\n## Related guides\n\n${link(origin, "/llms.txt", "Pages entry point and authentication")}\n\n${mediaGuideIndex(origin)}\n`;
 }
 
 function assetsGuide(origin: string) {
@@ -361,7 +371,31 @@ The controls load their styles in the frame and follow the Page theme. For custo
 Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the module before uploading it. See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving and placing the view, theme tokens and cleanup.`;
 }
 
-function viewsGuide(origin: string) {
+/** The views guide's section on render links (worker/render-links.ts,
+ * viewer/render-page.ts), for a deployment with them on. The widget states
+ * and what each widget's message holds are viewer/widget-report.ts's
+ * `renderWidgets`; a blocked view's causes are the unavailable projections
+ * of viewer/view-store.ts and the chart check of viewer/view-draw.ts. */
+const renderSection = () => `
+## See what a view draws
+
+check-view.mjs is the check before upload. A preview link is the check after: it draws the saved view alone in a browser, as a reader sees it, whether or not a block on the Page places it yet. When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call. Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node. Project content addressed by project_id returns no preview, and ordinary reads carry no previews.
+
+The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so retry the set_view edit (with the same nonce) or save a new revision for a fresh link. preview.url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
+
+Open preview.url once. Wait until data-render-state on the root element reads settled or failed. Once its script runs, the page ends by itself: failed when it can't draw within 20 seconds, and settled at most 20 seconds after the draw. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
+
+- drawn: it drew.
+- failed: it drew an error, its data couldn't be fetched, or its renderer didn't load.
+- blocked: the view can't be shown, and message says why: a view node names an id no saved view has, the view document can't be read or isn't available, the chart check refuses the spec, or the Page is past its view limit.
+- waiting: it hadn't finished when the page settled, 20 seconds after the draw.
+
+For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters. A table or diagram still waiting carries its loading status the same way when it shows one. message is empty for every other widget, except a view drawn as a caption, whose message is the caption's text.
+
+The report says whether the view loaded; a screenshot says whether it looks right. A frame wholly below the viewport may not paint, so before a screenshot set the viewport height to the report's document.height when the view is taller than the viewport. preview.url already targets the saved view with view=<view_id>. To fix the theme, add &theme=dark or &theme=light to the query, before the #, and load the url again: the session draws it, so the spent token does no harm.
+`;
+
+function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
   const example = {
     op: "set_view",
     view_id: "activity",
@@ -541,7 +575,7 @@ A view runs in a sandboxed frame with an opaque origin.
 - Network: fetch and WebSocket may reach any host, but not a data: or blob: URL. A server sees Origin: null, so a cross-origin read needs a CORS answer that allows any origin. Images and media load from any host; fonts from https: or data:; stylesheets from https: or inline; workers only from a blob. Nested frames are refused.
 - Layout: the frame's base styles set a 14px system font and the Page's background. Buttons and range inputs have min-height: 44px, so a compact control sets its own min-height. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
 - Height: the frame grows to the body's height by itself, up to 100000 px. Don't set a height on the view or give the whole view an inner scroller.
-- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.
+- Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.${renderLinks ? " After saving the view, the set_view receipt carries a preview link that shows what it draws, described in See what a view draws below." : ""}
 
 ## Dry-run locally
 
@@ -555,7 +589,7 @@ node check-view.mjs entry.js --data activity=activity.parquet --import activity-
 The runner enforces the frame's import-map and CSP rules, mounts \`render({ model, el, signal, host })\` against local \`--data\` files (supporting \`.arrayBuffer()\`, \`.text()\`, \`.json()\`, \`.csv()\`, \`.parquet()\`, and \`.slice()\`), steps \`requestAnimationFrame\`, fires a light/dark theme switch through \`host.onContextChange\`, and aborts \`signal\` to verify cleanup and flag leaked timers or listeners. Pass \`--anywidget\` and \`--state '{...}'\` to check an anywidget AFM export, or \`--json\` for machine-readable output. Upload the exact file you tested via \`create_page_asset_upload\` (rather than re-transcribing it inline) so stored bytes match what passed.
 
 The runner is not a sandbox. The view runs in your Node process with your user's file and network access; the import and \`fetch\` rules only mimic the frame. Dry-run views you wrote, not a module copied from someone else's Page.
-
+${renderLinks ? renderSection() : ""}
 ## Read part of a file
 
 For a large file, read only the bytes you need: \`await model.get("activity").slice(0, 4).arrayBuffer()\` reads those four bytes, and slice(start, end) counts as Blob.slice does. \`import activity from "data/activity"\` gives the same file, bound to the one the view mounted with; after a change its calls fail as aborted, so use model.get("activity") for the current file. Each range uses the Page's existing access checks. Read the Parquet source with read_page and source_id to discover its columns. To show part of a table, filter it in the view, for example table.toArray().slice(0, 28).
@@ -576,7 +610,7 @@ unknown_source means a binding names a source not registered on this Page. unkno
 `;
 }
 
-function anywidgetGuide(origin: string) {
+function anywidgetGuide(origin: string, { renderLinks }: MediaGuideSettings) {
   const counter = {
     op: "set_view",
     view_id: "counter",
@@ -625,7 +659,7 @@ Create or read your Page and write the module as source counter-module, with set
 ${edit("create-counter-001", [counter])}
 Place it in a new request, using the latest Page revision:
 ${edit("place-counter-001", [place("counter")])}
-Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.
+Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.${renderLinks ? ` To open the saved view in a browser with no sign-in, follow ${link(origin, "/llms/views.txt", "See what a view draws")}.` : ""}
 
 ## CSS and binary input
 
@@ -669,7 +703,7 @@ For pinning, updating and retrying, see ${link(origin, "/llms/views.txt", "Rende
 `;
 }
 
-function vegaGuide(origin: string) {
+function vegaGuide(origin: string, { renderLinks }: MediaGuideSettings) {
   const view = {
     op: "set_view",
     view_id: "daily-chart",
@@ -698,7 +732,7 @@ The spec's data.name is a chart-local name; the outer data map binds it to a Pag
 
 Data references may be named datasets ({"name":"usage"}, bound to a Page source in data) or small inline data.values (spec <= 64 KiB, data omitted or {}). Inline datasets maps and URL data loading are not supported. Charts support interactive params (point and interval selections, bind: "scales" pan/zoom, and bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms, and multi-view compositions.
 
-A spec is limited to ${VIEW_SPEC_MAX_BYTES / 1024} KiB and each dataset to ${CHART_MAX_ROWS.toLocaleString("en-US")} input rows. Data-dependent or Vega-Lite compile errors appear when drawing, so verify in a browser after reading back the saved view.
+A spec is limited to ${VIEW_SPEC_MAX_BYTES / 1024} KiB and each dataset to ${CHART_MAX_ROWS.toLocaleString("en-US")} input rows. Data-dependent or Vega-Lite compile errors appear when drawing, so verify in a browser after reading back the saved view${renderLinks ? `, as ${link(origin, "/llms/views.txt", "See what a view draws")} describes` : ""}.
 
 To refresh data, upload a replacement Parquet file and update source daily with its observed source_revision. The chart follows without a view edit. To change the chart configuration, read view_id:daily-chart and send the complete set_view using its revision as view_revision. Bind {source_id, revision} to pin a retained source version; history retention still applies.
 

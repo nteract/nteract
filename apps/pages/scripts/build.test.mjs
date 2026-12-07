@@ -653,6 +653,10 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // The backfill's Page reader shares the editor's runtime and loads with it.
   assert.equal(shell.includes("viewer/page-reader.ts"), false);
   assert.ok(inputsOf([...editorLoads(editor)]).includes("viewer/page-reader.ts"));
+  // The render page rides the editor chunk; the shell holds only its route.
+  assert.equal(shell.includes("viewer/render-page.ts"), false);
+  assert.ok(inputsOf([...editorLoads(editor)]).includes("viewer/render-page.ts"));
+  assert.ok(shell.includes("viewer/render-route.ts"));
   // Body search loads on the library's first listed query.
   const [bodySearch] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.ts",

@@ -2431,7 +2431,13 @@ list host-provided library names):
   update), and `view_revision` (`null` or omitted to create, or the view's
   current `revision`). The
   receipt returns `view_revision` and `result.edits` (`{ op, view_id,
-  view_revision }`) with no view revision handle. Nonces share `edit_page`'s
+  view_revision }`) with no view revision handle. With render links on and an
+  eligible agent credential on an active Page, the answer also carries
+  `preview: { url, expires_at, hint }` pointing at that saved view
+  ([Render links](#render-links)); the journal doesn't store it, so retries
+  mint a fresh link and minting failures after commit preserve the save
+  outcome. Project content addressed by `project_id` receives no `preview`.
+  Nonces share `edit_page`'s
   lane, and the writer records both in [Edit writers](#edit-writers) and as
   `producer.by`.
 
@@ -3784,8 +3790,12 @@ is the tool usage and authentication reference. Its media-authoring index links 
 not proposed schemas. They are served from `agent-media-guides.ts` before session
 lookup, as public plain text with GET/HEAD support; unknown `/llms/` paths return
 404 instead of the editor shell. Links use the configured public origin, not
-request headers. MCP server instructions and the upload/edit tool descriptions
-advertise the relevant guides. The guide tests validate the source/view examples
+request headers. With render links on, `/llms/views.txt` has a section on
+opening `preview.url` from a `set_view` receipt and reading its report, and the
+anywidget and Vega-Lite guides point to it where they say to check in a
+browser; with them off, no media guide teaches `set_view`'s preview link
+([Render links](#render-links)). MCP server instructions
+and the upload/edit tool descriptions advertise the relevant guides. The guide tests validate the source/view examples
 against the current admission validators and follow the documentation links.
 
 `/mcp` serves two protocol eras on the one endpoint, both statelessly
@@ -4247,6 +4257,218 @@ Both checks run in their host's serial request queue, so a burst of previews
 waits behind edits to that Page or membership changes to that Project, and
 the reverse. Each needs only its record; moving it out of the queue is a
 follow-up before viewport loading raises the request volume.
+
+### Render links
+
+A render link lets a browser with no session read one Page for up to ten
+minutes, read-only. The design is
+[Render links and server renders](../../docs/adr/pages-render-links.md). The
+code is [`worker/render-links.ts`](worker/render-links.ts). Everything here
+runs only when `PAGES_RENDER_LINKS` is `true`
+([deployment](DEPLOYMENT.md#render-links)).
+
+- **Minting.** `edit_page` with a single `set_view` operation on an active
+  Page adds `preview: { url, expires_at, hint }` to the answer when
+  `PAGES_RENDER_LINKS` is `true` and the caller holds an eligible agent
+  credential. `url` is `<origin>/render/<page_id>?view=<view_id>#t=<token>`,
+  aimed at the saved view even before it is placed on the Page. The token is
+  only in the fragment. The link is minted when forming the response, outside
+  the journaled receipt, so a retry of the same nonce never re-applies the
+  edit and never hands back a spent URL. If minting fails after commit, the
+  error is logged and the save still answers 200 without `preview`. Project
+  content addressed by `project_id` receives no `preview`. `read_page` takes
+  no `render` argument and ordinary reads carry no previews.
+- **Who mints.** An API key, an OAuth token or a Kilo agent token with write
+  access to the Page. An ineligible credential (such as a browser session)
+  still saves the view and receives no `preview`. The Page host signs the
+  claims (purpose `pages-render-link-v1`, prefix `pr1`): Page, principal,
+  namespace, credential kind, OAuth grant, domain grant and its expiry, `iat`,
+  `exp` and a random `jti`. `exp` is ten minutes after minting, or the end of
+  an OAuth or Kilo token's lease when that comes first.
+- **Exchange.** `POST /render/<page_id>/session` with the body
+  `{"token": "<token>"}` spends the link. The Page host records the `jti` at
+  `host/render-link/<jti>` and syncs storage before it answers. The answer is
+  `{ page_id, expires_at }` and the cookie
+  `__Secure-pages_render`, scoped to `Path=/render/<page_id>/`, `HttpOnly`,
+  `Secure` and `SameSite=Strict`. The cookie holds a session capability
+  (purpose `pages-render-session-v1`, prefix `prs1`) with the link's claims,
+  so it ends when the link would have. A spent link answers 409
+  `render_link_used`. A principal holds at most 64 unexpired spent links on
+  a Page. Principals other than the owner share 448 more; the owner's 64
+  are reserved, so readers can't lock the owner's agent out. An exchange
+  past either limit answers 429 `render_link_limit`. A body token that
+  can't be a link token (padded, too long, or with a character outside
+  base64url and `.`) answers 401 `render_link_invalid` before any Page host
+  is asked.
+- **Reads.** `GET /render/<page_id>/connect` answers exactly `page_id`,
+  `documentId`, `documents`, `recordStorage`, `serverSenderId`,
+  `canWrite: false` and `access: { canRead: true, canWrite: false,
+  canComment: false }`. `documents` names the content, sources and view
+  documents, never the comments document. Nothing names the minter: no
+  identity, role or grant. `GET` and `HEAD /render/<page_id>/assets/<asset_id>`
+  answer a private image as the asset route does, ranges included. Each
+  request is admitted by the cookie alone. A bearer token or a viewer cookie
+  on the same request is ignored. Only cookie values shaped like a session
+  token (`prs1.`) reach a Page host.
+- **Sync.** `GET /render/<page_id>/sync` with `Upgrade: websocket` opens a
+  plain Automerge sync socket on the Page's own sync host
+  ([`worker/plain-sync.ts`](worker/plain-sync.ts)), admitted by the cookie
+  alone. A request without the upgrade answers 426. The gateway's hop
+  carries the session tokens and the `sync`, `formats` and
+  `schema_features` parameters, and nothing else the browser sent. The
+  host gives the socket a fresh sender id and ignores any `sender` the
+  request names, so it never replaces another socket; a socket that asks
+  for a render socket's id gets a fresh one. The client
+  must declare the Page document's format; it need not declare the
+  comments format. The socket runs unqueued, as `/api/sync` does, after the
+  host screens its session.
+  - It reads the Page document, the sources document and the view
+    documents. It is never served the comments document, whatever formats
+    it declares and whatever document id it asks for: the host answers such
+    a frame with no data.
+  - It takes no part in presence. It is not in `peerProfiles` or an
+    `identity-profiles` message, receives no ephemeral frame (host messages,
+    activity, actor profiles or another reader's presence), and its own
+    ephemeral frames are dropped. Opening or closing it sends no profile,
+    activity or actor update and starts no content activity or comment
+    inbox work.
+  - It writes nothing. The host drops every change it sends, to any
+    document, before admission. No change is admitted, relayed to another
+    peer or answered with a `refused` frame, whatever actor id it claims.
+  - It renews every 15 seconds against the session it was admitted with,
+    and no other: another valid render cookie on the same request never
+    extends or replaces it. The host verifies that session again, checks
+    the OAuth grant, and rebuilds
+    the identity with its domain and organization leases. It never calls
+    `authenticate()`. The socket ends at the capability's `exp` at the
+    latest, at the end of a domain grant its read rests on, at the next
+    renewal after the OAuth grant is revoked, and when an access change
+    removes the minter's read.
+  - It never hibernates; it stays a resident socket. It counts against the
+    Page's and the minter's connection limits like any other, and its
+    `sync.open` and `sync.close` usage name credential `render-capability`.
+- **Each use is a fresh check.** The host rebuilds the minter's identity from
+  the claims with `canWrite: false` and credential kind `render-capability`,
+  then runs its usual access check. Removing the minter from the Page,
+  revoking the OAuth grant, or the end of a domain grant ends the session at
+  its next request. A Page in Trash refuses its owner's session with 410
+  `page_trashed` and a direct member's with 403. It refuses a reader with
+  no member row of their own (a domain, organization or Project grant) with
+  404 `page_not_found`, as for a missing Page. A purge clears the spent ids.
+- **Origin.** A render route refuses a request whose `Origin` is another
+  origin or whose `Sec-Fetch-Site` is not `same-origin`, with 403. The
+  exchange and the socket upgrade need an `Origin` header.
+- **Headers.** Every answer but a socket's 101 carries `X-Robots-Tag: noindex`,
+  `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy:
+  same-origin`. Exchange and connect answers are `no-store`.
+- **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
+  answers 401 `render_link_invalid`.
+- **Agents.** A successful Page `set_view` answer carries
+  `preview: { url, expires_at, hint }` by default when render links are on and the
+  caller holds an eligible agent credential, aimed at the saved `view_id`
+  whether or not it is placed on the Page. The Page host mints it when
+  answering the write, first or replayed, from the flag at that moment; the
+  journal never stores it. Project content receives no `preview`, and
+  `read_page` takes no `render` argument. `/llms/views.txt` has a "See what a
+  view draws" section ([`agent-media-guides.ts`](agent-media-guides.ts)).
+  `agentGuideResponse` passes the flag to the guides, so with the flag off
+  neither `preview` nor the section appears and no media guide teaches
+  preview links. `/llms.txt` lists the render refusal codes either way.
+- **Usage.** The gateway logs `render.link` when an `edit_page` `set_view`
+  answer includes `preview`, on the call's surface (`mcp` or `http-tools`).
+  The Page host logs `render.open` for each exchange, on `browser-sync`. A
+  render route writes nothing else: it repairs no index and claims no
+  invitation.
+
+Bad or expired links answer 401 `render_link_invalid`, a missing or ended
+session answers 401 `render_session_invalid`, and a deployment with the flag
+off answers 404 `render_unavailable` on every render route.
+
+#### The render page
+
+`/render/<page_id>` is the render page
+([`viewer/render-page.ts`](viewer/render-page.ts)). The shell
+([`viewer/render-route.ts`](viewer/render-route.ts)) takes the route and the
+token, removes the fragment from the address with `history.replaceState`
+before any request, and mounts no app. The page's code loads with the
+editor's chunk and adds no hashed file. Its lifecycle is
+[`viewer/render-machine.ts`](viewer/render-machine.ts).
+
+- **Exchange.** With a token, the page posts it to
+  `/render/<page_id>/session`. A 200 goes on. A 409 `render_link_used` goes
+  on with the session the browser already holds, so a reload of the link
+  still draws. Any other refusal ends the page as `failed` with the
+  refusal's code. With no token, the page skips the exchange. When no live
+  session is left, the page fails with `render_session_invalid` and says to
+  ask the agent for a new link. It shows no sign-in prompt and no link into
+  the app.
+- **Read.** The page reads `/render/<page_id>/connect` and checks that it
+  names this Page, a document and the host, and grants no write
+  (`render_connect_invalid` otherwise). It reads the Page through the Page
+  reader's socket half (`connectPageReader` in
+  [`viewer/page-reader.ts`](viewer/page-reader.ts)) over
+  `/render/<page_id>/sync`, with no `PageSession`. It draws once the Page is
+  read and its sources document is open, settled as none, or unreachable,
+  so a chart or table that reads a source draws from it. Only the load
+  deadline bounds that wait. A reader that can't open fails as
+  `reader_<reason>`.
+- **Load deadline.** The exchange, the connect read, the socket and the
+  draw share 20 seconds. Past that the page fails with `render_timeout` and
+  aborts its requests and its reader.
+- **Draw.** The page draws the whole Page read-only, as an open Page lays it
+  out (`main.workspace.document > article`), with its title and its
+  footnotes listed below the blocks. It draws no header, toolbar, comments
+  or editor chrome, no Maximize or Copy on its widgets, and links draw as
+  text. Views mount live in their frames. Views, tables and images load at
+  once. Every asset address maps to `/render/<page_id>/assets/<asset_id>`
+  ([`viewer/render-assets.ts`](viewer/render-assets.ts)); an address on
+  another Page or host is refused without a request. `document.title` is
+  the Page's title.
+- **Parameters.** `?theme=light|dark` picks the theme; without it the system
+  preference does. The page writes the theme to the root element (`dark`
+  class, `data-theme`, `color-scheme`). The shell's head script and theme
+  store may read the stored preference first; it never decides the render
+  page's theme and is never written. `?view=<view_id>` draws that one view
+  alone, with no title, whether or not a block on the Page names it. The
+  first block that names it draws with its attributes; for a view no block
+  names, the page draws a view block that carries only `view_id`.
+  `insert_node` writes no other attribute on a view block, so both draw the
+  same. Before it opens the reader, the page checks the id against the
+  views the connect answer lists in `documents.views`: every saved view
+  whose document the host serves, placed or not, the same set a link can be
+  issued for. A malformed id, or one no saved view has, fails as
+  `view_not_found`.
+- **States.** `data-render-state` on the root element reads `loading`, then
+  `settled` or `failed`. `settled` means every widget has drawn or given up,
+  and the Page's math has drawn, or 20 seconds have passed since the draw.
+  A settled page then closes its sync socket and keeps its replicas, so
+  every widget keeps what it drew. A failed page closes its reader. Every
+  `failed` page carries a report and a sentence, including one whose code
+  didn't load or start (`render_load_failed`) or that failed while
+  finishing (`render_failed`).
+- **Report.** `script#pages-render-report` (`application/json`) holds
+  `{ version: 1, state, page_id, view_id, theme, error, widgets, document }`.
+  `error` is `null` or `{ code, message }`. `document` is `{ width, height
+  }`, the scrolling element's size in CSS pixels. Each widget is `{ kind,
+  id, state, message, height }`: kind `view`, `dataframe`, `diagram` or
+  `image`; state `drawn`, `failed`, `blocked` or `waiting`; height in CSS
+  pixels. A view's id is its view id. A table's is its source id when it
+  reads a source, else the id of the asset it drew. An image's is its asset
+  id. Any other widget's is its index among its kind. A chart that drew its
+  error, data that can't be fetched (`unreachable`) and a renderer that
+  didn't load read `failed`. In a whole-Page render, a view block whose
+  view the host doesn't hold reads `blocked`; under `?view=` that id fails
+  the page as `view_not_found` first. A table with no rows reads `drawn`. The classifier is
+  [`viewer/widget-report.ts`](viewer/widget-report.ts).
+- **Screenshots.** A frame wholly below the viewport may not paint, so a
+  full-page capture of a viewport-high window can show a live view blank.
+  Set the viewport to the report's `document` height before the screenshot,
+  or draw one view with `?view=`.
+- **Requests.** The page requests its render routes, the build's own static
+  files, the library catalog under `/catalog/` on the deployment's library
+  origin (`pages-library-origin`, else the page's own) and the output
+  frame's host. It never requests `/api/`, `/p/`, `/mcp` or `/health`, and
+  writes nothing to `localStorage`, `sessionStorage` or IndexedDB.
 
 ### Refusal codes and tool hints
 

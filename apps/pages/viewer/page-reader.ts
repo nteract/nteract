@@ -2,6 +2,8 @@
 // over a sync connection and held only as long as its caller draws from
 // them. The card picture backfill uses it (card-backfill.ts,
 // docs/adr/pages-card-picture-backfill.md); it knows nothing about cards.
+// The render page (render-page.ts) checks its own connect answer and opens
+// the socket half, `connectPageReader`, over its render routes.
 //
 // It is not a Page session (session.ts). It keeps the document in memory
 // (a DocStore over a MemoryByteStore), writes nothing to browser storage,
@@ -15,7 +17,18 @@
 // the Page's owner, when `owner` is set), the socket is admitted, and the
 // local document satisfies `until`. A document that doesn't within
 // `catchUpMs` rejects with `stale`.
-import { concatMap, filter, firstValueFrom, fromEventPattern, of, startWith, timeout } from "rxjs";
+import {
+  Observable,
+  asyncScheduler,
+  concatMap,
+  filter,
+  firstValueFrom,
+  fromEventPattern,
+  of,
+  race,
+  startWith,
+  timeout,
+} from "rxjs";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { socketTransport } from "../sync/wire.ts";
@@ -24,7 +37,7 @@ import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { HostDocReplica, evictUnavailable } from "./host-doc-replica.ts";
-import { PageSourceStore } from "./page-source-store.ts";
+import { PageSourceStore, sourcesAnswer$ } from "./page-source-store.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { connectUrl } from "./early-session.ts";
 import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
@@ -35,11 +48,27 @@ export type PageReader = {
   doc: import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>;
   views: ViewReplicas;
   sources: PageSourceStore;
+  /** What the reader knows about the Page's sources document
+   * (page-source-store.ts `sourcesAnswer$`), for views that draw from it. */
+  sourcesAnswer$: import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>;
+  /** Close the sync socket and stop every lookup and retry
+   * (host-doc-replica.ts `halt`). The document, the view replicas and the
+   * source store keep what they read, so what was drawn from them stays. */
+  disconnect: () => void;
   close: () => void;
 };
 
 /** How long the reader waits for the document to satisfy `until`. */
 export const PAGE_READER_CATCH_UP_MS = 10_000;
+
+/** Errors with `signal`'s reason once it aborts, and emits nothing before. */
+const aborted$ = (signal: AbortSignal) =>
+  new Observable<never>((subscriber) => {
+    const fail = () => subscriber.error(signal.reason);
+    if (signal.aborted) return fail();
+    signal.addEventListener("abort", fail, { once: true });
+    return () => signal.removeEventListener("abort", fail);
+  });
 
 /** A reason the reader could not open the Page. */
 export class PageReaderRefused extends Error {
@@ -55,6 +84,15 @@ const plainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
 type PageReaderDoc = PageReader["doc"];
+
+/** The fields of a connect answer the reader's socket and replicas use,
+ * checked by the caller. `documents` names the sources document, when the
+ * Page has one. */
+export type PageReaderAnswer = {
+  serverSenderId: string;
+  documentId: string;
+  documents?: unknown;
+};
 
 /**
  * Open `pageId` as `principal`.
@@ -95,21 +133,82 @@ export async function openPageReader({
     throw new PageReaderRefused("not_owner", "This account doesn't own the Page");
   if (typeof answer.serverSenderId !== "string" || typeof answer.documentId !== "string")
     throw new PageReaderRefused("unavailable", "The Page connection named no document");
+  return connectPageReader({
+    pageId,
+    answer: answer as PageReaderAnswer,
+    address: (sender) => {
+      const address = pageSyncAddress(pageId, href, null, BUILD_FEATURES);
+      address.searchParams.set("sender", sender);
+      return address;
+    },
+    until,
+    signal,
+    catchUpMs,
+  });
+}
 
+/**
+ * The reader's socket and replicas, from a connect answer the caller has
+ * already checked. `address(peerId)` is the sync socket's address; `request`
+ * is the `fetch` the source store reads asset bytes with (global `fetch`
+ * when absent). Resolves and rejects as `openPageReader` does once its
+ * answer is checked: `busy` or `unavailable` when the socket doesn't open,
+ * `stale` when the document doesn't satisfy `until` within `catchUpMs`.
+ * An abort of `signal` rejects every wait at once with its reason, and a
+ * load it interrupts opens no socket. `scheduler` runs the reader's
+ * timers: the catch-up bound and its replicas' lookups.
+ *
+ * With `awaitSources`, it also waits until the sources document's answer is
+ * no longer `unknown` (page-source-store.ts `sourcesAnswer`): open, settled
+ * as none, or unreachable. Discovery that names the document starts its
+ * lookup; discovery that names none answers at once. Nothing but an abort
+ * bounds this wait: a lookup that keeps failing ends `failed`, which reads
+ * as unreachable, and the caller's own deadline aborts one that runs on.
+ */
+export async function connectPageReader({
+  pageId,
+  answer,
+  address,
+  request: assetRequest,
+  until = () => true,
+  awaitSources = false,
+  signal,
+  catchUpMs = PAGE_READER_CATCH_UP_MS,
+  scheduler = asyncScheduler,
+}: {
+  pageId: string;
+  answer: PageReaderAnswer;
+  address: (peerId: string) => URL;
+  request?: typeof fetch;
+  until?: (doc: PageReaderDoc) => boolean | Promise<boolean>;
+  awaitSources?: boolean;
+  signal: AbortSignal;
+  catchUpMs?: number;
+  scheduler?: import("rxjs").SchedulerLike;
+}): Promise<PageReader> {
+  signal.throwIfAborted();
   const peerId = `b-${crypto.randomUUID()}`;
   const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     ...BACKEND_LIMITS,
     peerId,
   });
+  if (signal.aborted) {
+    backend.shutdown();
+    signal.throwIfAborted();
+  }
   const sockets: WebSocket[] = [];
+  // Whether the socket is up: lookups run only on it, and none starts once
+  // it closes.
+  let linked = true;
   const lookups: import("./host-doc-replica.ts").HostDocReplicaOptions = {
     find: (id, options) => backend.find(id, options),
     forget: (id, options) => evictUnavailable(backend, id, options),
     claims: new Set<string>(),
-    link: () => 1,
-    linked: () => true,
+    link: () => (linked ? 1 : undefined),
+    linked: () => linked,
     stored: () => false,
+    scheduler,
   };
   const sources = new HostDocReplica({
     ...lookups,
@@ -125,7 +224,17 @@ export async function openPageReader({
     pageId,
     doc$: sources.doc$,
     demand: () => sources.demand(),
+    ...(assetRequest && { request: assetRequest }),
   });
+  // The reader reads no stored copy, so its sources replica is never
+  // `checked` and the link never decides the answer.
+  const answer$ = sourcesAnswer$(sources.state$.state$, of(null));
+  const disconnect = () => {
+    linked = false;
+    for (const socket of sockets) socket.close();
+    sources.halt();
+    views.halt();
+  };
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -134,15 +243,13 @@ export async function openPageReader({
     store.destroy();
     views.close();
     sources.close();
-    for (const socket of sockets) socket.close();
+    disconnect();
     backend.shutdown();
   };
   signal.addEventListener("abort", close, { once: true });
 
   try {
-    const address = pageSyncAddress(pageId, href, null, BUILD_FEATURES);
-    address.searchParams.set("sender", peerId);
-    const socket = new WebSocket(address);
+    const socket = new WebSocket(address(peerId));
     socket.binaryType = "arraybuffer";
     sockets.push(socket);
     let refusal: ReturnType<typeof admissionCloseOutcome>;
@@ -150,8 +257,9 @@ export async function openPageReader({
       refusal ??= admissionCloseOutcome(event);
     });
     try {
-      await socketOpened(socket);
+      await socketOpened(socket, signal);
     } catch (cause) {
+      signal.throwIfAborted();
       throw new PageReaderRefused(
         refusal?.code === "temporarily_unavailable" ? "busy" : "unavailable",
         "The Page's sync connection didn't open",
@@ -161,6 +269,7 @@ export async function openPageReader({
     signal.throwIfAborted();
     backend.addConnection(socketTransport(socket), { hostId: answer.serverSenderId });
     const handle = await backend.find(answer.documentId, { signal });
+    signal.throwIfAborted();
     sources.discovered(answer as Parameters<HostDocReplica["discovered"]>[0]);
     views.connected();
 
@@ -171,14 +280,17 @@ export async function openPageReader({
     // The first find synchronized once; later changes may still bring the
     // document up to what the caller waits for. Each change checks, in order.
     const reached = await firstValueFrom(
-      fromEventPattern(
-        (listener) => handle.on("change", listener),
-        (listener) => handle.off("change", listener),
-      ).pipe(
-        startWith(null),
-        concatMap(() => caughtUp()),
-        filter(Boolean),
-        timeout({ first: catchUpMs, with: () => of(false) }),
+      race(
+        fromEventPattern(
+          (listener) => handle.on("change", listener),
+          (listener) => handle.off("change", listener),
+        ).pipe(
+          startWith(null),
+          concatMap(() => caughtUp()),
+          filter(Boolean),
+          timeout({ first: catchUpMs, with: () => of(false), scheduler }),
+        ),
+        aborted$(signal),
       ),
     );
     if (!reached)
@@ -186,7 +298,19 @@ export async function openPageReader({
     signal.throwIfAborted();
     const doc = handle.doc();
     if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
-    return { doc: doc as PageReaderDoc, views, sources: store, close };
+    if (awaitSources)
+      await firstValueFrom(
+        race(answer$.pipe(filter((state) => state !== "unknown")), aborted$(signal)),
+      );
+    signal.throwIfAborted();
+    return {
+      doc: doc as PageReaderDoc,
+      views,
+      sources: store,
+      sourcesAnswer$: answer$,
+      disconnect,
+      close,
+    };
   } catch (error) {
     close();
     throw error;

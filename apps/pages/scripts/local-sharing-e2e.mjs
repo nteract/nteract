@@ -167,6 +167,7 @@ try {
       Object.entries({
         PAGES_E2E_ONLY: "true",
         ...(suite.domainView ? { PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" } : {}),
+        ...(suite.renderLinks ? { PAGES_RENDER_LINKS: "true" } : {}),
         PAGES_CATALOG_INDEX: "1",
         NOTEBOOK_CLOUD_APP_SESSION_SECRET: sessionSecret,
         NOTEBOOK_CLOUD_LOCAL_OIDC: "true",

@@ -111,6 +111,29 @@ import {
   downloadIdentity,
   issueAssetDownload,
 } from "./asset-downloads.ts";
+import {
+  RENDER_ASSET_PATH,
+  RENDER_HOST_PATHS,
+  RENDER_LINK_HEADER,
+  RENDER_LINK_PREFIX,
+  RENDER_SESSION_PATH,
+  RENDER_SYNC_PATH,
+  canIssueRenderLink,
+  exchangeRenderLink,
+  issueRenderLink,
+  renderIdentity,
+  renderLinkRefusal,
+  renderLinksEnabled,
+  renderSessionCandidates,
+  renderSessionRefusal,
+  type RenderClaims,
+  renderUnavailable,
+  screenRenderLink,
+  screenRenderSession,
+  verifyRenderLink,
+  verifyRenderSession,
+} from "./render-links.ts";
+import { validAssetId } from "../shared/image-assets.ts";
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
@@ -4554,6 +4577,7 @@ type HostEnv = ProjectContentEnv & {
     PAGES_AUTHSU_URL?: string;
     PAGES_E2E_ONLY?: string;
     PAGES_SEARCH_INDEX?: string;
+    PAGES_RENDER_LINKS?: string;
     PAGES_COMMENT_INBOX?: string;
     PAGES_AUDIT_LOG?: string;
   };
@@ -4579,6 +4603,7 @@ type PageToolCall = {
   operation: string;
   arguments?: Record<string, unknown>;
   asset_hints?: unknown;
+  project_content?: boolean;
   _owner?: unknown;
 };
 async function pageToolCall(request: Request): Promise<PageToolCall> {
@@ -4666,6 +4691,36 @@ function trashedMetadata(metadata: PageHostRecord | undefined) {
   return { ...metadata, trash: metadata.trash };
 }
 type PageIdentity = Awaited<ReturnType<Page["identify"]>>;
+/**
+ * How a socket differs from a signed-in reader's (`Page.connect`). Each is
+ * unset for a viewer's socket.
+ */
+type SocketTerms = {
+  /** The member types the client must declare it reads, in place of
+   * MEMBER_TYPES (host-support.ts requireReadableDocuments). */
+  requiredTypes?: readonly string[];
+  /** The only document kinds the connection reads (PlainConnection). */
+  readableKinds?: ReadonlySet<string>;
+  /** Every change the connection sends is stripped before admission
+   * (PlainConnection). */
+  readOnly?: true;
+  /** `false` keeps the connection out of presence: no profile, no ephemeral
+   * frame in or out (HostConnection), and opening or closing it starts no
+   * presence, activity or comment inbox work. */
+  ephemeral?: false;
+  /** The renewed identity, every 15 seconds, in place of authenticating the
+   * upgrade request again. A socket with its own renewal never hibernates,
+   * nor does one with any other term: a hibernated socket's attachment
+   * carries none of them. */
+  renew?: () => Promise<PageIdentity>;
+};
+/** What a render socket reads: the Page and its sources and views, never
+ * its comments. */
+const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
+  PAGE_MODULE.kind,
+  SOURCES_MODULE.kind,
+  VIEW_MODULE.kind,
+]);
 type PageHostRecord = import("./access.ts").AccessMetadata &
   import("./page-lifecycle.ts").LifecycleMetadata & {
     documentId: string;
@@ -5247,36 +5302,67 @@ export class Page {
   }
 
   /** Authenticate a request's caller with its own credentials. The asset
-   * authorization route alone also takes an upload capability, which this
-   * Page verifies with its own key (asset-uploads.ts); the identity it
+   * authorization route alone also takes an upload capability, the download
+   * route a download capability, and the render routes a render capability
+   * and nothing else. This Page verifies each with its own key
+   * (asset-uploads.ts, asset-downloads.ts, render-links.ts); the identity it
    * stands for then meets the same checks as any other. */
   async identify(request: Request) {
     const capability = hostUploadCapability(request);
-    const download = new URL(request.url).pathname === DOWNLOAD_AUTHORIZE_PATH;
-    const identity = download
+    const path = new URL(request.url).pathname;
+    const download = path === DOWNLOAD_AUTHORIZE_PATH;
+    const grantActive = (grant: string) => oauthGrantActive(this.env, grant);
+    // A render route's caller is the minter its capability names, and
+    // nothing else the request carries.
+    const render = RENDER_HOST_PATHS.includes(path)
       ? await withDomainAccess(
-          downloadIdentity(
-            await verifyAssetDownload(
-              this.ctx.storage,
-              request.headers.get("x-pages-download") ?? "",
-              this.metadata?.pageId,
-              request.headers.get("x-pages-download-asset"),
-              (grant) => oauthGrantActive(this.env, grant),
-            ),
+          renderIdentity(
+            path === RENDER_SESSION_PATH
+              ? await verifyRenderLink(
+                  this.ctx.storage,
+                  request.headers.get(RENDER_LINK_HEADER),
+                  this.metadata?.pageId,
+                  grantActive,
+                )
+              : this.admitRenderSession(
+                  request,
+                  await verifyRenderSession(
+                    this.ctx.storage,
+                    renderSessionCandidates(request),
+                    this.metadata?.pageId,
+                    grantActive,
+                  ),
+                ),
           ),
           this.env,
         )
-      : capability === undefined
-        ? await authenticate(request, this.env)
-        : await withDomainAccess(
-            uploadIdentity(
-              await verifyAssetUpload(this.ctx.storage, capability, {
-                pageId: this.metadata?.pageId,
-                grantActive: (grantId) => oauthGrantActive(this.env, grantId),
-              }),
+      : undefined;
+    const identity =
+      render ??
+      (download
+        ? await withDomainAccess(
+            downloadIdentity(
+              await verifyAssetDownload(
+                this.ctx.storage,
+                request.headers.get("x-pages-download") ?? "",
+                this.metadata?.pageId,
+                request.headers.get("x-pages-download-asset"),
+                (grant) => oauthGrantActive(this.env, grant),
+              ),
             ),
             this.env,
-          );
+          )
+        : capability === undefined
+          ? await authenticate(request, this.env)
+          : await withDomainAccess(
+              uploadIdentity(
+                await verifyAssetUpload(this.ctx.storage, capability, {
+                  pageId: this.metadata?.pageId,
+                  grantActive: (grantId) => oauthGrantActive(this.env, grantId),
+                }),
+              ),
+              this.env,
+            ));
     if (identity.principal !== this.metadata?.owner) {
       const metadata = this.metadata;
       const observed = this.projectAccessState ?? PROJECT_ACCESS_EMPTY;
@@ -7194,10 +7280,11 @@ export class Page {
       onActors: () => {},
       onWrite: (conn, doc) => this.browserWrite(conn, conn.identity, doc.kind),
       // A browser receives host messages once it has joined the document
-      // that carries them, the Page document (document-modules.ts).
+      // that carries them, the Page document (document-modules.ts). A
+      // connection outside presence joins without telling anyone.
       onJoined: (conn, doc, hostMessages) => {
         this.recordSocketJoined(conn, doc);
-        if (hostMessages) {
+        if (hostMessages && conn.ephemeral !== false) {
           this.broadcastProfiles();
           this.broadcastActivity();
           this.broadcastActorSnapshot();
@@ -7750,6 +7837,11 @@ export class Page {
       holdUntilSettled(this.ctx, work.then(noop, noop));
       return work;
     };
+    // A render route carries a render capability and no other credential.
+    // It is screened here, first. The render socket then runs unqueued, as
+    // /api/sync does; the other render routes queue.
+    if (RENDER_HOST_PATHS.includes(new URL(request.url).pathname))
+      return settle(this.screenRender(request));
     if (
       [
         "/api/sync",
@@ -7806,6 +7898,175 @@ export class Page {
       return errorResponse(error, "page");
     }
     return this.enqueue(request);
+  }
+
+  /** Reject a render route before it may queue or boot documents: the
+   * feature is off on this deployment, or its capability (the link on the
+   * exchange, a session on the reads) doesn't open for this Page now. The
+   * admitted request repeats verification and checks the OAuth grant and the
+   * Page's access (render-links.ts). */
+  async screenRender(request: Request) {
+    try {
+      if (!renderLinksEnabled(this.env)) throw renderUnavailable();
+      await this.ready;
+      const at = { pageId: this.metadata?.pageId, now: Date.now() };
+      if (new URL(request.url).pathname === RENDER_SESSION_PATH) {
+        if (
+          !(await screenRenderLink(this.ctx.storage, request.headers.get(RENDER_LINK_HEADER), at))
+        )
+          throw renderLinkRefusal();
+      } else if (
+        !(await screenRenderSession(this.ctx.storage, renderSessionCandidates(request), at))
+      )
+        throw renderSessionRefusal();
+    } catch (error) {
+      return errorResponse(error, "page");
+    }
+    return new URL(request.url).pathname === RENDER_SYNC_PATH
+      ? this.run(request).then(finishPageRequest)
+      : this.enqueue(request);
+  }
+
+  /**
+   * A render route, after admission has checked the minter's read access
+   * (render-links.ts). Each reads an active Page only. The exchange consumes
+   * the link and answers the session token to the gateway, which sets it as
+   * a cookie. Connect answers what a render page needs to read the Page and
+   * its views and sources, and nothing about who minted the link: no
+   * identity, role or grant, no comments document, profiles, activity or
+   * presence, and no write access. It records no member name and caches no
+   * title. The asset route authorizes a read of the Page's asset bytes. The
+   * socket is a viewer's socket on the render terms (renderSocketTerms).
+   */
+  async render(request: Request, identity: PageIdentity) {
+    if (pageState(this.metadata) !== "active")
+      throw new HttpError(410, "Page is in Trash", "page_trashed");
+    const metadata = loadedPageValue(this.metadata, "metadata");
+    const policy = loadedPageValue(this.policy, "access policy");
+    policy.account(identity, false);
+    const path = new URL(request.url).pathname;
+    if (path === RENDER_SYNC_PATH)
+      return this.connect(request, identity, this.renderSocketTerms(request));
+    if (path === RENDER_SESSION_PATH) {
+      const claims = await screenRenderLink(
+        this.ctx.storage,
+        request.headers.get(RENDER_LINK_HEADER),
+        { pageId: metadata.pageId, now: Date.now() },
+      );
+      if (!claims) throw renderLinkRefusal();
+      const { session, expires_at } = await exchangeRenderLink(
+        this.ctx.storage,
+        claims,
+        metadata.owner,
+      );
+      logUsage(
+        {
+          action: "render.open",
+          surface: "browser-sync",
+          identity,
+          pageId: metadata.pageId,
+          outcome: "ok",
+        },
+        this.env,
+      );
+      return json({ page_id: metadata.pageId, session, expires_at });
+    }
+    const args = await pageArguments(request);
+    if (args.page_id !== metadata.pageId) throw new HttpError(400, "Invalid render reference");
+    if (path === RENDER_ASSET_PATH) {
+      if (!validAssetId(args.asset_id)) throw new HttpError(400, "Invalid render reference");
+      return json({ page_id: metadata.pageId });
+    }
+    return json({
+      page_id: metadata.pageId,
+      documentId: metadata.documentId,
+      documents: pageDocuments(
+        loadedPageValue(recordDocumentFormats(metadata), "document formats"),
+        metadata.documentId,
+        undefined,
+        this.sourcesView()
+          ? derivedDocumentId(loadedPageValue(this.sourcesUuid, "sources UUID"))
+          : undefined,
+        this.viewDocumentIds(),
+      ),
+      recordStorage: "automerge",
+      serverSenderId: this.serverSenderId,
+      canWrite: false,
+      access: { canRead: true, canWrite: false, canComment: false },
+    });
+  }
+
+  /**
+   * A render socket reads the Page and its sources and views and never its
+   * comments, writes nothing, takes no part in presence, and renews against
+   * its session capability: the hop's own header, verified again with its
+   * OAuth grant, never authenticate(). The rebuilt identity's leases are
+   * derived again, so the socket ends at the capability's `exp` at the
+   * latest.
+   */
+  renderSocketTerms(request: Request): SocketTerms {
+    // Renewal accepts the admitted session and no other. The pin is its
+    // `jti`, which is exact: the session carries its link's id, the host
+    // signs one session per link (the consumed id refuses a second exchange),
+    // and the signature binds the id to that session's `exp`. Another valid
+    // cookie on the request carries another id and never counts.
+    const jti = this.renderSessionPins.get(request);
+    if (jti === undefined) throw renderSessionRefusal();
+    return {
+      requiredTypes: [PAGE_MODULE.type],
+      readableKinds: RENDER_READABLE_KINDS,
+      readOnly: true,
+      ephemeral: false,
+      renew: async () =>
+        withDomainAccess(
+          renderIdentity(
+            await verifyRenderSession(
+              this.ctx.storage,
+              renderSessionCandidates(request),
+              this.metadata?.pageId,
+              (grant) => oauthGrantActive(this.env, grant),
+              Date.now(),
+              jti,
+            ),
+          ),
+          this.env,
+        ),
+    };
+  }
+
+  /** The session a render socket's request was admitted with, by `jti`, for
+   * renderSocketTerms. Weak: it lives as long as the request. */
+  renderSessionPins = new WeakMap<Request, string>();
+
+  /** Record `claims` as the session `request` was admitted with, when it is
+   * a socket's, and answer them. */
+  admitRenderSession(request: Request, claims: RenderClaims) {
+    if (new URL(request.url).pathname === RENDER_SYNC_PATH)
+      this.renderSessionPins.set(request, claims.jti);
+    return claims;
+  }
+
+  /** Mint a one-time preview link for a saved view after the write commits
+   * (render-links.ts). Runs outside the persisted receipt so every retry gets
+   * a fresh link, and swallows minting failures so a committed write still
+   * reports success. */
+  async viewPreview(identity: PageIdentity, viewId: string) {
+    try {
+      return await issueRenderLink(this.ctx.storage, {
+        pageId: loadedPageValue(this.metadata, "metadata").pageId,
+        viewId,
+        identity,
+        origin: pagesPublicOrigin({
+          NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
+            this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
+            "public origin",
+          ),
+        }),
+      });
+    } catch (error) {
+      logFailure(error, "render-preview");
+      return undefined;
+    }
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -7982,11 +8243,11 @@ export class Page {
       admissionIdentity = identity;
       // An ambiguous storage failure retains the exact proposed ACL/receipt.
       // Normal HTTP work retries that barrier before reading or changing it.
-      if (this.pendingAccess && !["/api/sync", "/api/saved"].includes(url.pathname))
-        await this.installAccess(this.pendingAccess);
+      // The unqueued routes leave both barriers to queued work.
+      const unqueued = ["/api/sync", "/api/saved", RENDER_SYNC_PATH].includes(url.pathname);
+      if (this.pendingAccess && !unqueued) await this.installAccess(this.pendingAccess);
       // Likewise a lifecycle transition whose barrier failed completes first.
-      if (this.pendingLifecycle && !["/api/sync", "/api/saved"].includes(url.pathname))
-        await this.settleLifecycle();
+      if (this.pendingLifecycle && !unqueued) await this.settleLifecycle();
       if (url.pathname === "/internal/register") return await this.register(request, identity);
       if (url.pathname === "/internal/create") {
         requireWrite(identity);
@@ -8166,7 +8427,13 @@ export class Page {
       }
       const state = pageState(this.metadata);
       // claimInvitation ignores trashed records, so the ACL stays unchanged.
-      if (!["/api/sync", "/api/saved"].includes(url.pathname)) {
+      // A render route writes nothing but its consumed id, and its identity
+      // stands for a minter, never a person accepting an invitation. An
+      // index report still owed waits for the next request of another kind.
+      if (
+        !["/api/sync", "/api/saved"].includes(url.pathname) &&
+        !RENDER_HOST_PATHS.includes(url.pathname)
+      ) {
         await this.repairIndex();
         const claimed = await claimInvitation(
           loadedPageValue(this.metadata, "metadata"),
@@ -8223,6 +8490,7 @@ export class Page {
         loadedPageValue(this.policy, "access policy").account(identity, false);
         return json({ page_id: args.page_id });
       }
+      if (RENDER_HOST_PATHS.includes(url.pathname)) return await this.render(request, identity);
       if (url.pathname === ASSET_AUTHORIZE_PATH) {
         const args = await pageArguments(request);
         if (
@@ -9510,7 +9778,7 @@ export class Page {
         loadedPageValue(this.views?.get(viewId)?.handle, "view handle").update(fn, options),
     };
     try {
-      return await documentMutation({
+      const receipt = await documentMutation({
         storage: this.ctx.storage,
         hostActorPrefix: loadedPageValue(this.plain, "sync host").hostActorPrefix,
         handle,
@@ -9560,6 +9828,19 @@ export class Page {
         receiptFields: async () => ({ view_revision: viewRevision }),
         flush: () => this.flush(),
       });
+      // The preview link is minted when forming the authorized response,
+      // outside the persisted receipt: each retry gets a fresh unspent URL,
+      // flag changes take effect immediately, Project content and ineligible
+      // credentials get none, and a minting failure never fails the save.
+      const preview =
+        receipt &&
+        !body.project_content &&
+        renderLinksEnabled(this.env) &&
+        canIssueRenderLink(identity) &&
+        pageState(this.metadata) === "active"
+          ? await this.viewPreview(identity, viewId)
+          : undefined;
+      return preview ? { ...receipt, preview } : receipt;
     } finally {
       if (genesis) A.free(genesis);
     }
@@ -10047,7 +10328,7 @@ export class Page {
         );
         // After the documents: a restart that still finds the list repeats
         // the deletes above.
-        await clearPrefixes(this.ctx.storage, [VIEW_KEY_PREFIX]);
+        await clearPrefixes(this.ctx.storage, [VIEW_KEY_PREFIX, RENDER_LINK_PREFIX]);
         if (loadedPageValue(this.metadata, "metadata").recordStorageMigratedFrom)
           await this.purgeConvertedRecords();
         return;
@@ -10425,7 +10706,7 @@ export class Page {
     return undefined;
   }
 
-  connect(request: Request, identity: PageIdentity) {
+  connect(request: Request, identity: PageIdentity, terms: SocketTerms = {}) {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError(426, "WebSocket upgrade required");
     // A record in a format this build doesn't write serves no document.
@@ -10460,7 +10741,13 @@ export class Page {
     // stale socket's slot is free for this one — up to the per-sender
     // replacement budget, so two processes sharing a sender ID can't thrash.
     const plainHost = loadedPageValue(this.plain, "sync host");
-    const sender = plainHost.sender(identity, new URL(request.url).searchParams.get("sender"));
+    // A socket outside presence never takes a requested id: it gets a fresh
+    // one and replaces nothing, so it cannot displace a member's tab that
+    // shares its principal and driver.
+    const sender =
+      terms.ephemeral === false
+        ? plainHost.sender(identity, null)
+        : plainHost.sender(identity, new URL(request.url).searchParams.get("sender"));
     if (sender.replaces && !plainHost.canReplace(identity, sender.senderId)) {
       return refuseSocket(
         withAdmissionReason(
@@ -10480,25 +10767,29 @@ export class Page {
           recordDocumentFormats(loadedPageValue(this.metadata, "metadata")),
           "document format record",
         ),
+        terms.requiredTypes,
       );
     } catch (error) {
       return refuseSocket(error, identity);
     }
-    return this.connectPlain(request, identity, features, sender, readable);
+    return this.connectPlain(request, identity, features, sender, readable, terms);
   }
 
   /** connect()'s socket. HTTP authentication already named the
    * principal; the socket speaks plain Automerge sync (sync/wire.ts), and
    * PlainSync checks access on every frame. No handshake, no signing key.
-   * `sender` is PlainSync.sender's decision for this socket's presence id, and
-   * `formats` the document formats its client declared it reads. */
+   * `sender` is PlainSync.sender's decision for this socket's presence id,
+   * `formats` the document formats its client declared it reads, and
+   * `terms` how it differs from a signed-in reader's socket. */
   connectPlain(
     request: Request,
     identity: PageIdentity,
     features: string[],
     sender: ReturnType<import("./plain-sync.ts").PlainSync["sender"]>,
     formats: import("../model/document-types.ts").FormatPair[],
+    terms: SocketTerms = {},
   ) {
+    const presence = terms.ephemeral !== false;
     const pair = socketPair();
     const client = pair[0],
       socket = pair[1];
@@ -10536,7 +10827,17 @@ export class Page {
       }
       return socketUpgrade(client);
     }
-    const sessionCheck = this.oidcSessionChecks?.get(identity) ?? null;
+    // A socket that renews its own credential stays resident: the
+    // hibernated path re-authenticates with an OIDC session check only. So
+    // does a socket with any other term, which a hibernated socket's
+    // attachment does not carry.
+    const resident =
+      terms.renew !== undefined ||
+      terms.readOnly !== undefined ||
+      terms.readableKinds !== undefined ||
+      terms.ephemeral !== undefined ||
+      terms.requiredTypes !== undefined;
+    const sessionCheck = resident ? null : (this.oidcSessionChecks?.get(identity) ?? null);
     const reauthAt = started + OIDC_REAUTH_MS;
     const projectBound =
       Number.isFinite(admittedExpiresAt) &&
@@ -10643,6 +10944,9 @@ export class Page {
       features,
       formats,
       senderId: sender.senderId,
+      readableKinds: terms.readableKinds,
+      readOnly: terms.readOnly,
+      ephemeral: terms.ephemeral,
     });
     const wire = {
       disconnect: async (code?: number, reason?: string) =>
@@ -10685,9 +10989,11 @@ export class Page {
     const projectLease = this.ensureProjectLease();
     const projectDeadline = this.nextProjectLeaseDeadline();
     if (projectDeadline !== null) projectLease.leaseBound(projectDeadline);
+    const renew = terms.renew ?? (() => authenticate(request, this.env));
     const renewal = setInterval(() => {
       void (async () => {
-        const renewed = await authenticate(request, this.env);
+        const renewed = await renew();
+        if (conn.closed) return;
         if (renewed.principal !== identity.principal || renewed.canWrite !== identity.canWrite)
           throw new PermissionDenied("Credential changed");
         loadedPageValue(this.plain, "sync host").renew(conn, renewed);
@@ -10718,8 +11024,10 @@ export class Page {
       )
         this.projectLease.socketsGone();
       if (this.hibernated.size > 0) void this.scheduleNextAlarm();
-      this.activity?.prune();
-      this.broadcastProfiles();
+      if (presence) {
+        this.activity?.prune();
+        this.broadcastProfiles();
+      }
       const closeCode =
         !detail?.peer &&
         typeof detail?.code === "number" &&
@@ -10750,14 +11058,18 @@ export class Page {
       },
       this.env,
     );
-    this.broadcastProfiles();
-    this.broadcastActivity();
-    this.broadcastActorSnapshot();
+    // A socket outside presence starts no presence, activity or inbox work:
+    // it keeps only its lease and its usage session.
+    if (presence) {
+      this.broadcastProfiles();
+      this.broadcastActivity();
+      this.broadcastActorSnapshot();
+    }
     this.ctx.waitUntil(
       Promise.all([
         disconnected,
-        this.contentActivity?.serve(disconnected),
-        this.commentInbox?.serve(disconnected),
+        presence && this.contentActivity?.serve(disconnected),
+        presence && this.commentInbox?.serve(disconnected),
         projectLease.serve(disconnected),
         usageSession.serve(disconnected),
       ]),

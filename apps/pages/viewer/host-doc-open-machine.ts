@@ -92,6 +92,16 @@
  *   replica closes to a fresh `closed`: a replaced backend holds other bytes.
  *   A running stored lookup is cancelled and its answer forgotten, as for a
  *   discovery: a view replica closes and reopens on the same repo.
+ * - halt: the connection closed and no other follows. Whatever the state,
+ *   afterwards no lookup is in flight and no timer is armed, so a late
+ *   `cooled`, `timer`, `opened`, `lookupFailed` or `unknown` is rejected: a
+ *   lookup or a retry closes, as for `close`, and an absent replica that is
+ *   cooling stops its look-again timer and keeps its misses, dropping any
+ *   ask that waited for the window. Every other state holds no lookup or
+ *   timer and stays as it is; what the replica holds or was answered
+ *   stands. No state remembers the halt: a later `discovered`, `wanted` or
+ *   `stored` looks up as from any state, so the caller sends none, as its
+ *   closed link, unread stored copy and lack of a next connection ensure.
  *
  * Effects:
  * - lookup: find document `id` as `attempt`, with a timeout.
@@ -139,7 +149,8 @@ export type HostDocOpenEvent =
   | { type: "timer"; attempt: number }
   | { type: "cooled"; demanded?: true }
   | { type: "retire" }
-  | { type: "close" };
+  | { type: "close" }
+  | { type: "halt" };
 export type HostDocOpenEffect =
   | { type: "lookup"; attempt: number; id: string }
   | { type: "cancel"; attempt: number }
@@ -309,6 +320,7 @@ export const hostDocOpenSpec = Object.freeze({
     "cooled",
     "retire",
     "close",
+    "halt",
   ],
   cases: {
     ...Object.fromEntries(
@@ -331,6 +343,8 @@ export const hostDocOpenSpec = Object.freeze({
     "absent/cooled": ["look", "demanded", "rest", "stale"],
     "closed/close": ["closed", "checked"],
     "opening/close": ["lookup", "stored"],
+    "opening/halt": ["lookup", "stored"],
+    "absent/halt": ["cooling", "resting"],
   },
   validate: {
     states: {
@@ -360,6 +374,7 @@ export const hostDocOpenSpec = Object.freeze({
       ),
       retire: shape("type", []),
       close: shape("type", []),
+      halt: shape("type", []),
     },
     effects: {
       lookup: shape("type", ["attempt", "id"], attempt, id),
@@ -385,6 +400,7 @@ export const REJECT = Object.freeze({
   answered: "The host's answer stands until the next connection",
   missed: "The host answered it holds none; only a connection looks again",
   checked: "This tab's copy was read; only a connection looks again",
+  idle: "Nothing is looking the document up or waiting to",
 });
 
 const ok = (
@@ -596,6 +612,30 @@ const closedAfter = (state: HostDocOpenState): HostDocOpenState =>
     ? { name: "closed", id: state.id, misses: state.misses }
     : { name: "closed" };
 
+/**
+ * `state` once the connection closed for good: no lookup in flight and no
+ * timer armed. A lookup or retry closes as for `close`; a cooling absent
+ * replica rests with its misses. Nothing else holds a lookup or timer.
+ * Whether a lookup starts later is the caller's: it sends no event that
+ * starts one.
+ */
+function halted(
+  state: HostDocOpenState,
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+  if (state.name === "opening" || state.name === "retrying")
+    return ok(closedAfter(state), leaveLookup(state));
+  if (state.name === "absent" && state.cooling)
+    return ok(
+      {
+        name: "absent",
+        ...(state.id !== undefined && { id: state.id }),
+        ...(state.misses !== undefined && { misses: state.misses }),
+      },
+      [{ type: "clearTimer" }],
+    );
+  return reject(state, REJECT.idle);
+}
+
 function transition(
   state: HostDocOpenState,
   event: HostDocOpenEvent,
@@ -647,6 +687,8 @@ function transition(
       if (state.name === "closed")
         return state.checked ? ok({ name: "closed" }) : reject(state, REJECT.closed);
       return ok(closedAfter(state), leaveLookup(state));
+    case "halt":
+      return halted(state);
   }
   throw new Error(`unknown event ${(event as { type?: unknown }).type}`);
 }

@@ -401,7 +401,10 @@ export const tools: McpToolDescriptor[] = [
   tool(
     "read_page",
     "Read Page or Project content, outline (include_content:false), comments, sources, or views. Pass page_id or project_id, never both. /llms.txt.",
-    { page_id: page, ...readSelectors },
+    {
+      page_id: page,
+      ...readSelectors,
+    },
     ["page_id"],
     READ,
   ),
@@ -702,10 +705,10 @@ const isShareTool = (entry: McpToolDescriptor) =>
 /**
  * The tools a deployment lists and calls. With search off it is `tools`
  * itself. With search on, the default, SEARCH_TOOL follows list_pages, and
- * list_pages is a new descriptor whose `query` description points to it;
- * the shared `tools` entry is never changed. When `canShare` is false (an
- * OAuth token without `pages:share`), sharing tools are omitted from
- * `tools/list` while remaining callable so direct calls still receive the
+ * list_pages is a new descriptor whose `query` description points to it; the
+ * shared `tools` entry is never changed. When `canShare` is false (an OAuth
+ * token without `pages:share`), sharing tools are omitted from `tools/list`
+ * while remaining callable so direct calls still receive the
  * `WWW-Authenticate` `pages:share` scope challenge.
  */
 export function listedTools(

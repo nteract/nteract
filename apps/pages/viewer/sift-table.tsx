@@ -19,6 +19,7 @@ export type MountOptions = {
   binding?: DataframeBinding | null;
   sources?: import("./page-source-store.ts").PageSourceStore | null;
   media_type?: string;
+  request?: typeof fetch;
 };
 
 setWasmUrl(SIFT_WASM_URL);
@@ -36,11 +37,14 @@ export const SOURCE_MISSING = "This table's source isn't on this Page.";
  * draws that asset (the node's own pin fetches its `src` unchanged), and `{ source_id }` with the Page's `sources` store
  * follows the source: each new version replaces the table, and the
  * container's `data-source-id`, `data-asset-id` and `data-source-revision`
- * say which version it drew. Without a usable binding it draws `src`.
+ * say which version it drew. Without a usable binding it draws `src`; a
+ * pinned Page asset sets `data-asset-id`.
+ * `request` reads a pinned asset's bytes (sift-dataset.ts `fetchDataset`);
+ * by default, the global `fetch`.
  */
 export function mount(
   container: HTMLElement,
-  { src, pageId, binding, sources, media_type = PARQUET_MEDIA_TYPE }: MountOptions,
+  { src, pageId, binding, sources, media_type = PARQUET_MEDIA_TYPE, request }: MountOptions,
 ): { destroy: () => void } {
   ensureSiftStyles(container.ownerDocument, SIFT_CSS);
   const root = createRoot(container);
@@ -81,6 +85,7 @@ export function mount(
   const controller = new AbortController();
   const asset = assetPath(src, pageId, binding);
   const version = { media_type, asset_id: parseAssetPath(asset)?.assetId };
+  if (version.asset_id) container.dataset.assetId = version.asset_id;
 
   const source: { kind: "loader"; load: () => Promise<Awaited<ReturnType<typeof loadTableFile>>> } =
     {
@@ -89,7 +94,12 @@ export function mount(
         loadTableFile(
           await normalizedBytes(
             version,
-            await fetchDataset(asset, { pageId, signal: controller.signal, mediaType: media_type }),
+            await fetchDataset(asset, {
+              pageId,
+              signal: controller.signal,
+              mediaType: media_type,
+              ...(request && { request }),
+            }),
             DATAFRAME_LIMITS,
           ),
           DATAFRAME_LIMITS,

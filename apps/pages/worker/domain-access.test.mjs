@@ -24,6 +24,14 @@ import {
   verifyAssetUpload,
 } from "./asset-uploads.ts";
 import { proposeSharingMutation, sharingProjection } from "./sharing.ts";
+import {
+  RENDER_LINK_TTL_MS,
+  exchangeRenderLink,
+  issueRenderLink,
+  renderIdentity,
+  verifyRenderLink,
+  verifyRenderSession,
+} from "./render-links.ts";
 import { DocumentPolicy, leaseExpiryError } from "./policy.ts";
 import worker, { Page } from "./index.ts";
 import { authenticate, errorResponse, HttpError, withDomainAccess } from "./auth.ts";
@@ -1499,4 +1507,62 @@ test("signed downloads preserve company reader leases and lose access when withd
     );
     assert.equal(verified.domain, undefined);
   }
+});
+
+test("a render session resting on a domain grant ends at domain_exp, before its link's exp", async (t) => {
+  // The Page host's render admission: verify the session, rebuild the
+  // minter's identity, derive its domain lease, then decide read access on
+  // the record as it is now (index.ts identify).
+  let clock = now;
+  t.mock.method(Date, "now", () => clock);
+  const storage = new Storage();
+  const pageId = "domain-render-page";
+  const page = { ...sharedAt("viewer"), pageId };
+  const grantActive = () => assert.fail("an API-key capability names no grant");
+  const admit = async (session) => {
+    const identity = await withDomainAccess(
+      renderIdentity(await verifyRenderSession(storage, [session], pageId, grantActive, clock)),
+      env,
+    );
+    return new DocumentPolicy({ metadata: () => page, now: () => clock }).account(identity, false);
+  };
+  // An API key whose company email was verified a minute ago, and no grant
+  // of its own on the Page.
+  const minter = await withDomainAccess(
+    {
+      ...employee,
+      credentialKind: "api-key",
+      verifiedEmail: "person@anaconda.com",
+      verifiedEmailUntil: clock + 60_000,
+      expiresAt: clock + 60_000,
+    },
+    env,
+  );
+  assert.equal(page.acl.members[minter.principal], undefined);
+  const { url } = await issueRenderLink(storage, {
+    pageId,
+    identity: minter,
+    origin: "https://pages.invalid",
+    now: clock,
+  });
+  const claims = await verifyRenderLink(
+    storage,
+    new URL(url).hash.slice("#t=".length),
+    pageId,
+    grantActive,
+    clock,
+  );
+  assert.equal(claims.exp, now + RENDER_LINK_TTL_MS);
+  assert.equal(claims.domain, "anaconda.com");
+  assert.equal(claims.domain_exp, now + 60_000);
+  const { session } = await exchangeRenderLink(storage, claims, owner.principal, clock);
+  assert.equal((await admit(session)).canRead, true);
+  clock = now + 59_999;
+  assert.equal((await admit(session)).canRead, true);
+  // At domain_exp the session still verifies, but no lease is derived and
+  // the read is refused.
+  clock = now + 60_000;
+  assert.ok(clock < claims.exp);
+  await verifyRenderSession(storage, [session], pageId, grantActive, clock);
+  await assert.rejects(admit(session), /denied/i);
 });

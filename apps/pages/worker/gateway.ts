@@ -108,7 +108,25 @@ import {
   untilAborted,
   withinToolDeadline,
 } from "./tool-deadline.ts";
-import { isLoopbackHost } from "./http-safety.ts";
+import { BodyTooLargeError, isLoopbackHost, readBoundedText } from "./http-safety.ts";
+import {
+  RENDER_ASSET_PATH,
+  RENDER_CONNECT_PATH,
+  RENDER_LINK_HEADER,
+  RENDER_SESSION_HEADER,
+  RENDER_SESSION_PATH,
+  RENDER_SYNC_PATH,
+  renderCookieValues,
+  renderLinkRefusal,
+  renderLinkShaped,
+  renderLinksEnabled,
+  renderOriginRefusal,
+  renderSessionCookie,
+  renderSessionRefusal,
+  renderUnavailable,
+} from "./render-links.ts";
+import { setResponseHeaders } from "./response-headers.ts";
+import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
 import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
@@ -184,6 +202,7 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
     PAGES_CLOUDFLARE_WEB_ANALYTICS?: string;
+    PAGES_RENDER_LINKS?: string;
     PAGES_THEME_TOKENS?: string;
     PAGES_BRAND_NAME?: string;
     PAGES_BRAND_MARK_URL?: string;
@@ -583,7 +602,11 @@ async function invoke(
             typeof error.code === "string" ? error.code : undefined,
           );
         }
-        response = await forward(hints.size ? { asset_hints: [...hints.keys()] } : {});
+        const projectContent = projectId ? { project_content: true } : {};
+        response = await forward({
+          ...projectContent,
+          ...(hints.size ? { asset_hints: [...hints.keys()] } : {}),
+        });
         if (response.status === 409 && response.headers.get(COPY_REQUIRED_HEADER) === "required") {
           const { asset_ids } = responseRecord(await readResponseJson(response, signal));
           try {
@@ -602,7 +625,7 @@ async function invoke(
           }
           // Every asset is on this Page now, or the edit is refused as it
           // would be without asset_from. Edit access is checked again.
-          response = await forward({});
+          response = await forward(projectContent);
         }
       } else response = await forward({});
       if (!response.ok || (operation !== "read_page" && !projectId))
@@ -617,6 +640,8 @@ async function invoke(
         delete body._owner;
         body.kind = "project";
         body.project_id = projectId;
+        // Project content is excluded from render links.
+        delete body.preview;
       } else await locationView(request, env, body, signal);
       if (
         operation === "read_page" &&
@@ -826,6 +851,166 @@ async function commentInbox(
   );
 }
 
+/** Headers on every render answer, refusals included: no search index, no
+ * `Referer` from the render page, and no reader on another origin. */
+const RENDER_HEADERS: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ["X-Robots-Tag", "noindex"],
+  ["Referrer-Policy", "no-referrer"],
+  ["Cross-Origin-Resource-Policy", "same-origin"],
+]);
+/** The exchange body is `{ "token": "<link>" }`, and a link is at most 4096
+ * characters (operation-journal.ts openCapability). */
+const RENDER_EXCHANGE_BYTES = 8 * 1024;
+const RENDER_METHODS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  session: ["POST"],
+  connect: ["GET"],
+  sync: ["GET"],
+  assets: ["GET", "HEAD"],
+});
+/** The query parameters the Page host's sync reads (Page.connect,
+ * requirePlainSyncClient), and the only ones a sync hop carries. */
+const RENDER_SYNC_PARAMS = Object.freeze(["sync", "formats", "schema_features"]);
+
+/** The sync hop: an upgrade to the Page host's render socket carrying the
+ * candidate session tokens and the sync parameters, and nothing else the
+ * browser sent. */
+function renderSyncHop(env: GatewayEnv, pageId: string, request: Request, sessions: string) {
+  const url = new URL("https://pages.internal" + RENDER_SYNC_PATH);
+  const sent = new URL(request.url).searchParams;
+  for (const name of RENDER_SYNC_PARAMS)
+    for (const value of sent.getAll(name)) url.searchParams.append(name, value);
+  return env.PAGES.getByName(pageId).fetch(
+    new Request(url, {
+      headers: { upgrade: "websocket", [RENDER_SESSION_HEADER]: sessions },
+    }),
+  );
+}
+
+/** A hop to the Page host's render route: a new request carrying only the
+ * capability this code read, so no cookie, bearer or `Origin` reaches it. */
+const renderHop = (
+  env: GatewayEnv,
+  pageId: string,
+  path: string,
+  capability: [string, string],
+  body: Record<string, unknown>,
+) =>
+  env.PAGES.getByName(pageId).fetch(
+    new Request("https://pages.internal" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", [capability[0]]: capability[1] },
+      body: JSON.stringify(body),
+    }),
+  );
+
+/** The link token in an exchange body, and nothing else. A body that is not
+ * `{"token": <string>}` is malformed; a string that can't be a link token
+ * is a bad link, refused before any Page host is asked. */
+async function renderExchangeToken(request: Request): Promise<string> {
+  const refused = () =>
+    new HttpError(
+      400,
+      'Send the render link\'s token as {"token": "<token>"}',
+      "invalid_arguments",
+    );
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBoundedText(request.body, RENDER_EXCHANGE_BYTES));
+  } catch (error) {
+    if (error instanceof BodyTooLargeError || error instanceof SyntaxError) throw refused();
+    throw error;
+  }
+  if (!isMap(body) || Object.keys(body).length !== 1 || typeof body.token !== "string")
+    throw refused();
+  if (!renderLinkShaped(body.token)) throw renderLinkRefusal();
+  return body.token;
+}
+
+/**
+ * The render routes,
+ * `/render/<page_id>/{session,connect,sync,assets/<asset_id>}`
+ * (render-links.ts). They never call authenticate() and read no credential
+ * but a render capability: the link in the exchange's body, the render
+ * cookie on the reads and the socket. The Page host screens the capability,
+ * rebuilds the minter's identity from it and runs its usual access check. A
+ * socket's 101 passes back untouched, as on `/api/sync`.
+ */
+async function renderRoute(
+  request: Request,
+  env: GatewayEnv,
+  pageId: string,
+  route: "session" | "connect" | "sync" | "assets",
+  assetId: string | undefined,
+): Promise<Response> {
+  let response: Response;
+  try {
+    if (!renderLinksEnabled(env)) throw renderUnavailable();
+    const refusal = renderOriginRefusal(request, pagesPublicOrigin(env));
+    if (refusal) throw refusal;
+    if (!validPageId(pageId)) throw new HttpError(400, "Invalid page", "invalid_page_id");
+    if (!RENDER_METHODS[route].includes(request.method))
+      throw Object.assign(new HttpError(405, `Use ${RENDER_METHODS[route].join(" or ")}`), {
+        allow: RENDER_METHODS[route].join(", "),
+      });
+    if (route === "session") {
+      const token = await renderExchangeToken(request);
+      const answer = await renderHop(
+        env,
+        pageId,
+        RENDER_SESSION_PATH,
+        [RENDER_LINK_HEADER, token],
+        {
+          page_id: pageId,
+        },
+      );
+      if (!answer.ok) response = answer;
+      else {
+        const { session, expires_at } = responseRecord(await answer.json());
+        const expiresAt = typeof expires_at === "string" ? Date.parse(expires_at) : NaN;
+        if (typeof session !== "string" || !Number.isSafeInteger(expiresAt))
+          throw new HttpError(502, "The host returned an invalid response");
+        response = json({ page_id: pageId, expires_at });
+        response.headers.set("Set-Cookie", renderSessionCookie(pageId, session, expiresAt));
+      }
+    } else {
+      if (route === "sync" && request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+        throw new HttpError(426, "WebSocket upgrade required");
+      const candidates = renderCookieValues(request.headers.get("cookie"));
+      if (!candidates.length) throw renderSessionRefusal();
+      const capability: [string, string] = [RENDER_SESSION_HEADER, candidates.join(",")];
+      if (route === "sync") {
+        const upgraded = await renderSyncHop(env, pageId, request, capability[1]);
+        if (upgraded.status === 101) return upgraded;
+        response = upgraded;
+      } else
+        response =
+          route === "connect"
+            ? await renderHop(env, pageId, RENDER_CONNECT_PATH, capability, { page_id: pageId })
+            : privateImageResponse(
+                await handleImageAssets(request, env, {
+                  pageId,
+                  assetId,
+                  identify: () => undefined,
+                  authorize: () =>
+                    renderHop(env, pageId, RENDER_ASSET_PATH, capability, {
+                      page_id: pageId,
+                      asset_id: assetId,
+                    }),
+                }),
+              );
+    }
+  } catch (error) {
+    response = errorResponse(error, "render");
+    const allow = isMap(error) && typeof error.allow === "string" ? error.allow : undefined;
+    if (allow) response.headers.set("Allow", allow);
+  }
+  return setResponseHeaders(await withRefusalCode(response), [
+    // Asset bytes keep privateImageResponse's own `private, no-store`.
+    ...(route === "assets" ? [] : [["Cache-Control", "no-store"] as const]),
+    ...RENDER_HEADERS,
+  ]);
+}
+
 /**
  * Add what the caller may see of a read_page result's location. The Page
  * admitted the caller's read and names its owner. The owner's Catalog, the
@@ -973,7 +1158,9 @@ async function failureDetail(response: Response, timing: Timing) {
 /** Records one usage event for a tool call (or, for MCP, a resource list or
  * read) on `surface` once its response is known. `seen` collects the identity
  * the caller authenticated. A create_page that created a Page also records
- * page.create with its id; a replayed receipt records only the call. */
+ * page.create with its id; a replayed receipt records only the call. An
+ * edit_page set_view that answered with a preview link also records
+ * render.link. */
 function toolUsage(
   request: Request,
   surface: import("./usage.ts").UsageSurface,
@@ -1007,6 +1194,17 @@ function toolUsage(
           latencyMs: Date.now() - started,
         };
         logUsage({ action: "tool.call", ...common, ...failure, bytes: length || undefined }, env);
+        if (
+          name === "edit_page" &&
+          response.ok &&
+          isMap(args) &&
+          Array.isArray(args.operations) &&
+          args.operations.some((op) => isMap(op) && op.op === "set_view")
+        ) {
+          const body: unknown = await response.clone().json();
+          if (isMap(body) && isMap(body.preview) && typeof body.preview.url === "string")
+            logUsage({ action: "render.link", ...common }, env);
+        }
         if (name === "create_page" && response.ok && !replayed) {
           const body: unknown = await response.clone().json();
           logUsage(
@@ -1421,6 +1619,17 @@ const gateway = {
         }
         return await withRefusalCode(await usage.finish(response));
       }
+      const render = /^\/render\/([^/]+)\/(session|connect|sync|assets\/([^/]+))$/.exec(
+        url.pathname,
+      );
+      if (render)
+        return await renderRoute(
+          request,
+          env,
+          render[1],
+          render[3] === undefined ? (render[2] as "session" | "connect" | "sync") : "assets",
+          render[3],
+        );
       const imageRoute = url.pathname.match(
         /^\/api\/(pages|projects)\/([^/]+)\/assets(?:\/([^/]+))?$/,
       );

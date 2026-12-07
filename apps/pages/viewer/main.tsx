@@ -121,6 +121,7 @@ import { timer } from "rxjs";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
+import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -246,13 +247,30 @@ const IDLE_COMPOSER_STORE = new Store(
   Object.freeze({ state: Object.freeze({ name: "idle" }), composer: null, body: "" }),
 );
 
+// A render link (render-route.ts): its token leaves the address before
+// anything else runs, and the app never mounts. The render page loads with
+// the editor and its stylesheet (render-page.ts) under the load deadline
+// armed here, ahead of the rest of the shell. `editor` is read only once
+// this module has run, so a throw below still leaves the page an end state:
+// failed when `editor` was never built, and the render page's own otherwise.
+const render = takeRenderRoute(location, history);
+if (render)
+  bootRenderPage(
+    render,
+    window,
+    () => editor.readyWhile(() => true),
+    (module, loadMs) => module!.renderPage({ ...render, loadMs }),
+  );
 // Opening a Page rewrites the address to its canonical path, and the library
 // rewrites its own, both dropping the query, so read the opening settings
 // before anything routes. `?grid=1` asks for the grid, so it becomes the
-// remembered display that every library this tab mounts opens on.
-glideSettings();
-marginRequested();
-if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
+// remembered display that every library this tab mounts opens on. A render
+// page reads none of them.
+if (!render) {
+  glideSettings();
+  marginRequested();
+  if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
+}
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
 // boot on a Page, Project content and Home (/), Home at low priority; on the
@@ -260,19 +278,20 @@ if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
 // (wasm-preload.ts editorBoot, which theme.js reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
 // `editor.module` directly. A failed module or style import, or a Mermaid renderer that fails
-// to load later, asks the server for its build. Starting the import also
+// to load later, asks the server for its build, except on a render page,
+// which requests only its own routes. Starting the import also
 // preloads the WASM where theme.js didn't, so both download together.
 const editor = new EditorLoader({
   load: () => {
     preloadWasm(document);
     return import("./page-editor.ts").then((module) => {
-      module.onRendererUnavailable(() => void buildMonitor.check());
+      if (!render) module.onRendererUnavailable(() => void buildMonitor.check());
       return module;
     });
   },
   // Home warms the editor code. Only opening or creating a Page needs its styles.
   loadStyles: () => import("./wordgard.css"),
-  checkBuild: () => buildMonitor.check(),
+  checkBuild: () => render || buildMonitor.check(),
 });
 if (editorBoot(readPageRoute(location.href)).start) editor.start();
 // The routed Page's read-only preview from the head script's discovery
@@ -3266,8 +3285,10 @@ function useDismissibleDisclosure() {
   return disclosure;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <ScreenBoundary>
-    <App />
-  </ScreenBoundary>,
-);
+// A render page never mounts the app (bootRenderPage, above).
+if (!render)
+  createRoot(document.getElementById("root")!).render(
+    <ScreenBoundary>
+      <App />
+    </ScreenBoundary>,
+  );

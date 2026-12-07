@@ -64,7 +64,8 @@ const INSTRUCTIONS_BUDGET = 1_400;
 test("the tool catalog and instructions fit their budgets", async () => {
   for (const [label, catalog] of [
     ["default (search on)", listedTools({})],
-    ["search off", tools],
+    ["search off", listedTools({ PAGES_SEARCH_INDEX: "false" })],
+    ["render links on", listedTools({ PAGES_RENDER_LINKS: "true" })],
   ]) {
     const size = JSON.stringify(catalog).length;
     assert.ok(
@@ -271,9 +272,25 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
 });
 
+test("read_page does not list render regardless of PAGES_RENDER_LINKS", () => {
+  const renderOf = (list) =>
+    list.find((tool) => tool.name === "read_page").inputSchema.properties.render;
+  for (const settings of [
+    {},
+    { PAGES_RENDER_LINKS: "false" },
+    { PAGES_RENDER_LINKS: "yes" },
+    { PAGES_RENDER_LINKS: "true" },
+    { PAGES_RENDER_LINKS: "true", PAGES_SEARCH_INDEX: "false" },
+  ]) {
+    assert.equal(renderOf(listedTools(settings)), undefined, JSON.stringify(settings));
+  }
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "false" }), tools);
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" }), tools);
+});
+
 test("search_pages is listed and callable by default, and neither where search is off", async () => {
   // Search off: the tool list is `tools`, and a call names no tool.
-  const off = { ...env, PAGES_SEARCH_INDEX: "false" };
+  const off = { ...env, PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" };
   assert.equal(listedTools(off), tools);
   assert.equal(JSON.stringify(listedTools(off)), JSON.stringify(tools));
   const queryOf = (list) =>
@@ -297,7 +314,7 @@ test("search_pages is listed and callable by default, and neither where search i
   assert.match(queryOf(listedTools({})), /search_pages/);
   assert.deepEqual(listedTools({ PAGES_SEARCH_INDEX: "2" }), listedTools({}));
   // An invalid label is off, not the default.
-  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!" }), tools);
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!", PAGES_RENDER_LINKS: "true" }), tools);
 
   // Search on: listed after list_pages, read-only, and forwarded unchanged.
   const gated = env;

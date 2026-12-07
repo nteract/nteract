@@ -38,11 +38,13 @@ import {
 import { richContentGuide, typedReadFields } from "./model/rich-content-guide.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { searchIndexEnabled } from "./worker/search-gate.ts";
+import { renderLinksEnabled } from "./worker/render-links.ts";
 import { SEARCH_GUIDE_PATH, searchGuide, searchGuideIndex } from "./agent-search-guide.ts";
 
 type OnboardingEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
   IdentityProviderEnvironment &
-  NonNullable<Parameters<typeof searchIndexEnabled>[0]>;
+  NonNullable<Parameters<typeof searchIndexEnabled>[0]> &
+  NonNullable<Parameters<typeof renderLinksEnabled>[0]>;
 type GuideParts<P extends IdentityProvider = IdentityProvider> = {
   origin: string;
   provider: P;
@@ -336,6 +338,11 @@ ${part.authErrorItems}
 - asset_not_found (404): read_asset names bytes that aren't stored on this Page.
 - download_capability_invalid (401): the signed download URL is invalid, expired,
   or no longer authorized. Call read_asset again to request a fresh URL.
+- render_unavailable (404): render links are off on this deployment.
+- render_link_invalid (401), render_link_used (409), render_link_limit (429),
+  render_session_invalid (401): a render link is invalid, expired, already
+  opened, over its Page's open-link limit, or its session has ended. Save the
+  view or retry the set_view edit for a new preview link.
 - dataset_not_found (404): insert_node or set_source named an asset_id that
   isn't stored on this Page, or on the Page or Project its asset_from names.
 - source_not_readable (403): asset_from names a Page or Project you can't
@@ -1942,7 +1949,7 @@ export function agentGuideResponse(request: Request, env: OnboardingEnvironment)
         ? searchIndexEnabled(env)
           ? searchGuide(origin)
           : null
-        : mediaGuide(path, origin);
+        : mediaGuide(path, origin, { renderLinks: renderLinksEnabled(env) });
   if (body === null)
     return new Response(request.method === "HEAD" ? null : "Unknown guide. Start at /llms.txt.\n", {
       status: 404,

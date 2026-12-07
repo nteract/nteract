@@ -40,7 +40,9 @@ export type UsageAction =
   | "page.read"
   | "page.visit"
   | "sync.open"
-  | "sync.close";
+  | "sync.close"
+  | "render.link"
+  | "render.open";
 export type UsageSurface = "mcp" | "http-tools" | "http-rest" | "browser-sync";
 export type UsageKind = "tool" | "resource";
 export type UsageLabels = { client?: string; mcp_client?: string; model?: string };
@@ -113,6 +115,8 @@ export const USAGE_ACTIONS = Object.freeze([
   "page.visit",
   "sync.open",
   "sync.close",
+  "render.link",
+  "render.open",
 ]);
 export const USAGE_SURFACES = Object.freeze(["mcp", "http-tools", "http-rest", "browser-sync"]);
 /** What an MCP or HTTP call asked for: a tool, or an MCP resource list/read. */

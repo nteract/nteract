@@ -270,6 +270,54 @@ test("alias edits replay the physical journal and keep the stale-revision fence"
   assert.equal(wrongDocument.body.code, "invalid_revision", JSON.stringify(wrongDocument.body));
 });
 
+test("a set_view on Project content answers without preview; the same call on a Page carries preview", async (t) => {
+  const w = await world(t);
+  w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = "https://pages.invalid";
+  w.env.PAGES_RENDER_LINKS = "true";
+  const project = await w.createProject();
+  const page = await w.createPage({ title: "Charted" });
+  assert.equal(page.status, 200, JSON.stringify(page.body));
+  const child = await w.createPage({ title: "Inside project", project_id: project.project_id });
+  assert.equal(child.status, 200, JSON.stringify(child.body));
+  const view = {
+    op: "set_view",
+    view_id: "points",
+    title: "Points",
+    media_type: "application/vnd.vegalite.v6+json",
+    spec: { data: { values: [{ a: 1 }] }, mark: "point" },
+    data: {},
+    view_revision: null,
+  };
+  const setView = async (address) => {
+    const read = await w.call("owner", "read_page", address);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    return w.call("owner", "edit_page", {
+      ...address,
+      revision: read.body.revision,
+      nonce: crypto.randomUUID(),
+      operations: [view],
+    });
+  };
+  const content = await setView({ project_id: project.project_id });
+  assert.equal(content.status, 200, JSON.stringify(content.body));
+  assert.equal(content.body.kind, "project");
+  assert.equal(content.body.view_revision, "1");
+  assert.equal(Object.hasOwn(content.body, "preview"), false);
+  assert.equal(Object.hasOwn(content.body, "hint"), false);
+  for (const pageId of [page.body.page_id, child.body.page_id]) {
+    const onPage = await setView({ page_id: pageId });
+    assert.equal(onPage.status, 200, JSON.stringify(onPage.body));
+    assert.equal(Object.hasOwn(onPage.body, "hint"), false);
+    const preview = onPage.body.preview;
+    assert.equal(typeof preview?.url, "string", JSON.stringify(onPage.body));
+    assert.equal(typeof preview?.expires_at, "string", JSON.stringify(onPage.body));
+    const url = new URL(preview.url);
+    assert.equal(url.pathname, `/render/${pageId}`);
+    assert.equal(url.search, "?view=points");
+    assert.match(url.hash, /^#t=pr1\./);
+  }
+});
+
 for (const damage of [
   "missing-project",
   "missing-catalog",
