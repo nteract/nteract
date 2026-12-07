@@ -217,8 +217,8 @@ test("every mutation the lifecycle makes can reject before or after it applies, 
       // A restore commits the title and its delivery mark in the record
       // and receipt write. Every cut converges on the same title and listings.
       // Trash also converges when D1 or its acknowledgment fails.
-      cuts: 286,
-      runs: 1088,
+      cuts: 296,
+      runs: 1128,
       prune: 66,
       revisionTable: 9,
     },
@@ -268,6 +268,7 @@ test("a tombstone whose write or sync rejected repeats its barrier on retry, so 
     "delete host/title-projection",
     "delete host/title-projection/pending",
     "delete host/card",
+    "delete host/card-due",
     "put host/document",
     "sync",
   ]);

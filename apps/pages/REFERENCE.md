@@ -4946,12 +4946,16 @@ the card holds Mermaid, a dataframe or an image, which the JSON can only stand
 in for. The library's picture backfill offers a rich card with no current
 picture ([card-backfill.ts](viewer/card-backfill.ts)).
 
-The card is written beside each content-activity flush and after an
-accepted card image upload ([page-card-writer.ts](worker/page-card-writer.ts)).
-Each runs from a live request on a booted host with its document loaded, and
-a flush at most once a minute, so cards cost no new trigger, timer or alarm.
-Creating a Page is no content change, so a Page that is never edited after
-`create_page` has no card. The host stores the last written
+The card is written beside each content-activity flush, after an accepted
+card image upload ([page-card-writer.ts](worker/page-card-writer.ts)), and
+from the Page's alarm. A flush runs from a live request on a booted host with
+its document loaded, at most once a minute. A content change or a creation
+also makes the card due one window later (`host/card-due`), and the Page's
+single alarm (`nextAlarmAt`) writes it then with no request or socket open.
+That covers a Page created in one `create_page` call, which is no content
+change, and the last edit of a burst whose request has ended. While a request
+or socket is open, its flush writes the card first and the alarm finds the
+hash unchanged. The host stores the last written
 hash under `host/card` and puts `pages/<page_id>/card.json` in the Page assets
 bucket only when the hash changed; the stored hash follows the object, so a
 crash between them writes the same card again. A failed write is logged and
