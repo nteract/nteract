@@ -121,7 +121,7 @@ import { timer } from "rxjs";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
-import { takeRenderRoute } from "./render-route.ts";
+import { renderFailed, takeRenderRoute } from "./render-route.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -253,10 +253,13 @@ const render = takeRenderRoute(location, history);
 // Opening a Page rewrites the address to its canonical path, and the library
 // rewrites its own, both dropping the query, so read the opening settings
 // before anything routes. `?grid=1` asks for the grid, so it becomes the
-// remembered display that every library this tab mounts opens on.
-glideSettings();
-marginRequested();
-if (!render && gridRequested()) writeDisplayMode(globalThis.window, "grid");
+// remembered display that every library this tab mounts opens on. A render
+// page reads none of them.
+if (!render) {
+  glideSettings();
+  marginRequested();
+  if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
+}
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
 // boot on a Page, Project content and Home (/), Home at low priority; on the
@@ -264,19 +267,20 @@ if (!render && gridRequested()) writeDisplayMode(globalThis.window, "grid");
 // (wasm-preload.ts editorBoot, which theme.js reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
 // `editor.module` directly. A failed module or style import, or a Mermaid renderer that fails
-// to load later, asks the server for its build. Starting the import also
+// to load later, asks the server for its build, except on a render page,
+// which requests only its own routes. Starting the import also
 // preloads the WASM where theme.js didn't, so both download together.
 const editor = new EditorLoader({
   load: () => {
     preloadWasm(document);
     return import("./page-editor.ts").then((module) => {
-      module.onRendererUnavailable(() => void buildMonitor.check());
+      if (!render) module.onRendererUnavailable(() => void buildMonitor.check());
       return module;
     });
   },
   // Home warms the editor code. Only opening or creating a Page needs its styles.
   loadStyles: () => import("./wordgard.css"),
-  checkBuild: () => buildMonitor.check(),
+  checkBuild: () => render || buildMonitor.check(),
 });
 if (editorBoot(readPageRoute(location.href)).start) editor.start();
 // The routed Page's read-only preview from the head script's discovery
@@ -3274,10 +3278,8 @@ function useDismissibleDisclosure() {
 if (render)
   void editor
     .readyWhile(() => true)
-    .then(
-      (module) => module?.renderPage(render),
-      () => (document.documentElement.dataset.renderState = "failed"),
-    );
+    .then((module) => module!.renderPage(render))
+    .catch((cause) => renderFailed(render, window, cause));
 else
   createRoot(document.getElementById("root")!).render(
     <ScreenBoundary>

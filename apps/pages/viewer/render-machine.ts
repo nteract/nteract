@@ -9,9 +9,13 @@
 //   connecting --connected--> reading --read--> drawing --drawn--> settling
 //   settling --widgetsSettled | deadline--> settled
 //   any step --refused--> failed
+//   exchanging, connecting, reading, drawing --timedOut--> failed
 //
-// `settled` and `failed` are final. An event a state doesn't take changes
-// nothing.
+// `start` arms the load deadline (`arm`, RENDER_LOAD_MS) and `drawn`
+// disarms it (`disarm`): the exchange, the connect read, the socket and the
+// draw share it. When it fires first the page fails with `render_timeout`,
+// and `finish` aborts the requests and the reader. `settled` and `failed`
+// are final. An event a state doesn't take changes nothing.
 import { filter, interval, map, race, take, timer, type Observable } from "rxjs";
 
 export type RenderError = { code: string; message: string };
@@ -32,8 +36,11 @@ export type RenderEvent =
   | { type: "drawn" }
   | { type: "widgetsSettled" }
   | { type: "deadline" }
+  | { type: "timedOut" }
   | { type: "refused"; error: RenderError };
 export type RenderEffect =
+  | { type: "arm" }
+  | { type: "disarm" }
   | { type: "exchange" }
   | { type: "connect" }
   | { type: "read" }
@@ -44,6 +51,10 @@ export type RenderStep = { state: RenderState; effects: RenderEffect[] };
 
 /** How long the page waits for its widgets once it has drawn. */
 export const RENDER_DEADLINE_MS = 20_000;
+/** How long the exchange, connect, socket and draw may take together. */
+export const RENDER_LOAD_MS = 20_000;
+/** The failure when they take longer. */
+export const RENDER_TIMEOUT = "render_timeout";
 /** How often it looks at them meanwhile. */
 export const RENDER_POLL_MS = 50;
 /** The refusal of a link already opened: the page goes on with the session
@@ -63,12 +74,22 @@ export function renderTransition(state: RenderState, event: RenderEvent): Render
       return step({ name: "connecting" }, { type: "connect" });
     return step({ name: "failed", error: event.error }, { type: "finish" });
   }
+  if (event.type === "timedOut") {
+    if (state.name === "idle" || state.name === "settling") return unchanged;
+    return step(
+      {
+        name: "failed",
+        error: { code: RENDER_TIMEOUT, message: "The Page didn't load in time." },
+      },
+      { type: "finish" },
+    );
+  }
   switch (state.name) {
     case "idle":
       if (event.type !== "start") return unchanged;
       return event.token
-        ? step({ name: "exchanging" }, { type: "exchange" })
-        : step({ name: "connecting" }, { type: "connect" });
+        ? step({ name: "exchanging" }, { type: "arm" }, { type: "exchange" })
+        : step({ name: "connecting" }, { type: "arm" }, { type: "connect" });
     case "exchanging":
       return event.type === "exchanged"
         ? step({ name: "connecting" }, { type: "connect" })
@@ -78,7 +99,9 @@ export function renderTransition(state: RenderState, event: RenderEvent): Render
     case "reading":
       return event.type === "read" ? step({ name: "drawing" }, { type: "draw" }) : unchanged;
     case "drawing":
-      return event.type === "drawn" ? step({ name: "settling" }, { type: "watch" }) : unchanged;
+      return event.type === "drawn"
+        ? step({ name: "settling" }, { type: "disarm" }, { type: "watch" })
+        : unchanged;
     case "settling":
       if (event.type === "widgetsSettled")
         return step({ name: "settled", deadline: false }, { type: "finish" });
@@ -116,3 +139,11 @@ export function settleWatch(
     timer(deadlineMs, scheduler).pipe(map(() => ({ type: "deadline" as const }))),
   ).pipe(take(1));
 }
+
+/** The `timedOut` event, once `loadMs` has passed: the `arm` effect's timer. */
+export const loadDeadline = ({
+  scheduler,
+  loadMs = RENDER_LOAD_MS,
+}: { scheduler?: import("rxjs").SchedulerLike; loadMs?: number } = {}): Observable<
+  Extract<RenderEvent, { type: "timedOut" }>
+> => timer(loadMs, scheduler).pipe(map(() => ({ type: "timedOut" as const })));

@@ -44,10 +44,13 @@ import { readOnlyPageConfig } from "./wordgard-page-config.ts";
 import { PageReaderRefused, connectPageReader } from "./page-reader.ts";
 import { pageSyncAddress } from "./page-connection.ts";
 import { renderAssets } from "./render-assets.ts";
+import { renderTheme } from "./render-route.ts";
 import { applyTheme, type ResolvedTheme } from "./theme.ts";
 import { renderWidgets, widgetsSettled, type RenderWidget } from "./widget-report.ts";
+import { preloadKatex } from "./wordgard-math.ts";
 import {
   RENDER_INITIAL,
+  loadDeadline,
   renderStateAttribute,
   renderTransition,
   settleWatch,
@@ -93,15 +96,6 @@ export const failureSentence = (code: string): string =>
     ? ASK_FOR_A_NEW_LINK
     : (SHOWN[code] ?? "This Page couldn't be drawn. Ask the agent for a new link.");
 
-/** `?theme=light|dark`, else the system preference. */
-export function renderTheme(
-  asked: string | null,
-  matchMedia?: ((query: string) => { matches: boolean }) | null,
-): ResolvedTheme {
-  if (asked === "light" || asked === "dark") return asked;
-  return matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 const plainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -138,6 +132,7 @@ export async function exchangeLink(
   fetcher: typeof fetch,
   pageId: string,
   token: string,
+  signal?: AbortSignal,
 ): Promise<RenderEvent> {
   try {
     const response = await fetcher(`/render/${encodeURIComponent(pageId)}/session`, {
@@ -145,6 +140,7 @@ export async function exchangeLink(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),
       credentials: "same-origin",
+      ...(signal && { signal }),
     });
     return response.ok ? { type: "exchanged" } : await refusalOf(response);
   } catch (error) {
@@ -159,11 +155,13 @@ export async function exchangeLink(
 export async function connectRender(
   fetcher: typeof fetch,
   pageId: string,
+  signal?: AbortSignal,
 ): Promise<{ answer: PageReaderAnswer } | RenderEvent> {
   let response: Response;
   try {
     response = await fetcher(`/render/${encodeURIComponent(pageId)}/connect`, {
       credentials: "same-origin",
+      ...(signal && { signal }),
     });
   } catch (error) {
     return unreachable(error);
@@ -343,6 +341,7 @@ export function renderPage({
   openReader = connectPageReader,
   scheduler,
   deadlineMs,
+  loadMs,
 }: {
   pageId: string;
   token: string | null;
@@ -355,6 +354,7 @@ export function renderPage({
   openReader?: typeof connectPageReader;
   scheduler?: import("rxjs").SchedulerLike;
   deadlineMs?: number;
+  loadMs?: number;
 }): Promise<RenderReport> {
   const params = new URLSearchParams(search);
   const viewId = params.get("view") || null;
@@ -376,6 +376,11 @@ export function renderPage({
   let reader: PageReader | null = null;
   let drawn: HTMLElement | null = null;
   let watching: Subscription | null = null;
+  let loading: Subscription | null = null;
+  // KaTeX loads on first use: a draw that holds math waits for it, and
+  // math draws as TeX until then (wordgard-math.ts renderMathPreview).
+  let mathReady = true;
+  let finished = false;
   let state: RenderState = RENDER_INITIAL;
 
   return new Promise((resolve) => {
@@ -390,7 +395,7 @@ export function renderPage({
     const draw = () => {
       if (!reader) throw Error("The reader isn't open");
       const doc = reader.doc;
-      const { views, sources } = reader;
+      const { views, sources, sourcesAnswer$ } = reader;
       document.title = doc.title || "Untitled";
       drawn = drawPage(document, mount, doc, {
         viewId,
@@ -404,16 +409,21 @@ export function renderPage({
             eager: true,
             assets,
             theme: fixedTheme,
+            sourcesAnswer$,
           }),
       });
+      if (drawn?.querySelector(".pages-equation-rendered")) {
+        mathReady = false;
+        void preloadKatex().then(() => (mathReady = true));
+      }
       dispatch(
         drawn ? { type: "drawn" } : refused("view_not_found", `No view ${viewId} on this Page.`),
       );
     };
 
-    const finish = async () => {
-      watching?.unsubscribe();
-      watching = null;
+    /** The report for the final state, written with the root's state; the
+     * reader's socket or the whole reader goes after. */
+    const conclude = async () => {
       const final = state as Extract<RenderState, { name: "settled" | "failed" }>;
       if (final.name === "settled") await nextFrame(document.defaultView);
       const error = final.name === "failed" ? final.error : null;
@@ -437,16 +447,59 @@ export function renderPage({
         reader?.close();
         controller.abort();
       }
+      return report;
+    };
+
+    const finish = async () => {
+      if (finished) return;
+      finished = true;
+      watching?.unsubscribe();
+      loading?.unsubscribe();
+      watching = loading = null;
+      let report: RenderReport;
+      try {
+        report = await conclude();
+      } catch (cause) {
+        // The page still ends failed, with a report and a sentence.
+        const error = {
+          code: "render_failed",
+          message: cause instanceof Error ? cause.message : String(cause),
+        };
+        report = {
+          version: 1,
+          state: "failed",
+          page_id: pageId,
+          view_id: viewId,
+          theme,
+          error,
+          widgets: [],
+        };
+        try {
+          reader?.close();
+          controller.abort();
+          drawFailure(document, mount, error);
+        } finally {
+          writeReport(document, report);
+          root.dataset.renderState = "failed";
+        }
+      }
       resolve(report);
     };
 
     const run = (effect: import("./render-machine.ts").RenderEffect["type"]) => {
       switch (effect) {
+        case "arm":
+          loading = loadDeadline({ scheduler, loadMs }).subscribe(dispatch);
+          return;
+        case "disarm":
+          loading?.unsubscribe();
+          loading = null;
+          return;
         case "exchange":
-          void exchangeLink(fetcher, pageId, token ?? "").then(dispatch);
+          void exchangeLink(fetcher, pageId, token ?? "", controller.signal).then(dispatch);
           return;
         case "connect":
-          void connectRender(fetcher, pageId).then((outcome) => {
+          void connectRender(fetcher, pageId, controller.signal).then((outcome) => {
             if ("answer" in outcome) {
               answer = outcome.answer;
               dispatch({ type: "connected" });
@@ -466,6 +519,7 @@ export function renderPage({
                 `/render/${encodeURIComponent(pageId)}/sync`,
               ),
             request: assets.request,
+            awaitSources: true,
             signal: controller.signal,
           }).then(
             (opened) => {
@@ -486,10 +540,13 @@ export function renderPage({
           }
           return;
         case "watch":
-          watching = settleWatch(() => !!drawn && widgetsSettled(renderWidgets(drawn)), {
-            scheduler,
-            deadlineMs,
-          }).subscribe(dispatch);
+          watching = settleWatch(
+            () => mathReady && !!drawn && widgetsSettled(renderWidgets(drawn)),
+            {
+              scheduler,
+              deadlineMs,
+            },
+          ).subscribe(dispatch);
           return;
         case "finish":
           void finish();

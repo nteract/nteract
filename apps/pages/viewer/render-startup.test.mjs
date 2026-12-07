@@ -1,7 +1,8 @@
 // main.tsx and the head script (theme-bootstrap.ts) at a render link, mounted
 // in jsdom with the network and the editor chunk replaced: the token leaves
 // the address before any request, the app never mounts, nothing asks for
-// /api/, /p/ or /mcp, and browser storage stays empty.
+// /api/, /p/ or /mcp, and browser storage stays as it was. A stored dark
+// theme never decides the render page's theme: `?theme=light` does.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
@@ -13,7 +14,7 @@ const PAGE = "11111111-1111-4111-8111-111111111111";
 const virtualConsole = new VirtualConsole();
 virtualConsole.sendTo(console, { omitJSDOMErrors: true });
 const dom = new JSDOM('<!doctype html><head></head><body><div id="root"></div></body>', {
-  url: `https://pages.example/render/${PAGE}?theme=dark#t=pr1.secret`,
+  url: `https://pages.example/render/${PAGE}?theme=light#t=pr1.secret`,
   pretendToBeVisual: true,
   virtualConsole,
 });
@@ -46,6 +47,10 @@ for (const [key, value] of Object.entries({
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
 dom.window.indexedDB = globalThis.indexedDB;
+// A tab that chose the dark theme on an open Page.
+const STORED = { "nteract.pages.theme": "dark" };
+for (const [key, value] of Object.entries(STORED)) dom.window.localStorage.setItem(key, value);
+const storage = () => ({ ...dom.window.localStorage });
 const originalFetch = globalThis.fetch;
 const requests = [];
 const fetchStub = async (url) => {
@@ -106,7 +111,10 @@ const bundle = (entry) =>
           build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             contents:
               "export function onRendererUnavailable() {}\n" +
-              "export function renderPage(route) { (globalThis.__renders ??= []).push({ route, hash: location.hash }); }",
+              "export function renderPage(route) {\n" +
+              "  if (globalThis.__renderThrows) throw new Error('The render page failed to start');\n" +
+              "  (globalThis.__renders ??= []).push({ route, hash: location.hash });\n" +
+              "}",
             loader: "js",
           }));
           build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
@@ -125,7 +133,7 @@ const until = async (check, label) => {
   assert.ok(check(), label);
 };
 
-test("a render link mounts no app, requests no viewer route and writes no storage", async () => {
+test("a render link mounts no app, requests no viewer route and leaves storage alone", async () => {
   // The head script runs first, as theme.js does.
   await run(head);
   await run(app);
@@ -133,7 +141,7 @@ test("a render link mounts no app, requests no viewer route and writes no storag
   const [{ route, hash }] = globalThis.__renders;
   assert.deepEqual(route, { pageId: PAGE, token: "pr1.secret" });
   assert.equal(hash, "", "the token left the address before the render page ran");
-  assert.equal(location.href, `https://pages.example/render/${PAGE}?theme=dark`);
+  assert.equal(location.href, `https://pages.example/render/${PAGE}?theme=light`);
   // The app never mounted: the root holds nothing, no header, no library.
   assert.equal(document.getElementById("root").childElementCount, 0);
   assert.equal(document.querySelector("header, .app-header, nav"), null);
@@ -141,7 +149,33 @@ test("a render link mounts no app, requests no viewer route and writes no storag
     assert.doesNotMatch(path, /^\/(api|p|mcp)(\/|$)/, path);
     assert.equal(hash, "", `${path} went out with the fragment in the address`);
   }
-  assert.equal(window.localStorage.length, 0, "localStorage stays empty");
+  assert.deepEqual(storage(), STORED, "localStorage holds only what it held");
   assert.equal(window.sessionStorage.length, 0, "sessionStorage stays empty");
   assert.deepEqual(opened, [], "no IndexedDB database opened");
+});
+
+test("a render page that can't start ends failed, light as asked, with a report", async () => {
+  globalThis.__renderThrows = true;
+  document.documentElement.removeAttribute("data-render-state");
+  await run(app);
+  await until(() => document.documentElement.dataset.renderState === "failed", "the page failed");
+  const report = JSON.parse(document.getElementById("pages-render-report").textContent);
+  assert.deepEqual(report, {
+    version: 1,
+    state: "failed",
+    page_id: PAGE,
+    view_id: null,
+    theme: "light",
+    error: { code: "render_load_failed", message: "Error: The render page failed to start" },
+    widgets: [],
+  });
+  const root = document.documentElement;
+  assert.equal(root.dataset.theme, "light", "the stored dark theme doesn't decide it");
+  assert.ok(root.classList.contains("light") && !root.classList.contains("dark"));
+  assert.match(
+    document.querySelector(".render-failure").textContent,
+    /Ask the agent for a new link/,
+  );
+  for (const { path } of requests) assert.doesNotMatch(path, /^\/(api|p|mcp|health)(\/|$)/, path);
+  assert.deepEqual(storage(), STORED);
 });

@@ -64,15 +64,28 @@ const refusal = (status, code) => Response.json({ error: `${code} message`, code
 
 /** Run the render page with `routes` answering by method and path. The
  * reader refuses unless a test supplies one. */
-async function render({ token = "pr1.token", search = "", routes = {}, openReader } = {}) {
+async function render({
+  token = "pr1.token",
+  search = "",
+  routes = {},
+  openReader,
+  loadMs,
+  hang = false,
+} = {}) {
   const document = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     pretendToBeVisual: true,
   }).window.document;
   const requests = [];
+  const signals = [];
   const opened = [];
   const fetcher = async (url, init = {}) => {
     const method = init.method ?? "GET";
     requests.push(`${method} ${url}`);
+    signals.push(init.signal);
+    if (hang)
+      return new Promise((_, reject) =>
+        init.signal.addEventListener("abort", () => reject(init.signal.reason)),
+      );
     if (method === "POST") assert.deepEqual(JSON.parse(init.body), { token });
     const answer = routes[`${method} ${url}`];
     if (!answer) throw new TypeError("Failed to fetch");
@@ -93,11 +106,12 @@ async function render({ token = "pr1.token", search = "", routes = {}, openReade
       throw new PageReaderRefused("unavailable", "The Page's sync connection didn't open");
     },
     deadlineMs: 2_000,
+    ...(loadMs && { loadMs }),
   });
   const script = document.getElementById(RENDER_REPORT_ID);
   assert.equal(script.type, "application/json");
   assert.deepEqual(JSON.parse(script.textContent), report, "the report is in the document");
-  return { report, requests, opened, document, root: document.documentElement };
+  return { report, requests, signals, opened, document, root: document.documentElement };
 }
 
 const SESSION = `POST /render/${PAGE}/session`;
@@ -105,15 +119,21 @@ const CONNECT = `GET /render/${PAGE}/connect`;
 const ok = (body) => () => Response.json(body);
 
 test("a fresh link is spent, then connect and the reader follow over the render routes", async () => {
-  const { report, requests, opened, root } = await render({
+  const { report, requests, signals, opened, root } = await render({
     routes: {
       [SESSION]: ok({ page_id: PAGE, expires_at: "2026-12-06T00:10:00Z" }),
       [CONNECT]: ok(answer()),
     },
   });
   assert.deepEqual(requests, [SESSION, CONNECT]);
+  assert.ok(
+    signals.every((signal) => signal instanceof AbortSignal),
+    "both carry the page's signal",
+  );
   assert.equal(opened.length, 1);
   const [options] = opened;
+  assert.equal(options.awaitSources, true, "the reader waits for the sources document's answer");
+  assert.equal(options.signal, signals[0]);
   assert.deepEqual(options.answer, {
     documentId: "doc",
     serverSenderId: "pages-host",
@@ -296,4 +316,43 @@ test("?view= names a view the Page doesn't hold: view_not_found", async () => {
   assert.equal(report.error.code, "view_not_found");
   assert.equal(report.view_id, "v-missing");
   assert.equal(opened.closed, 1);
+});
+
+test("a load that outlasts its deadline fails with render_timeout and aborts its request", async () => {
+  const { report, signals, root, document } = await render({ hang: true, loadMs: 50 });
+  assert.equal(report.state, "failed");
+  assert.equal(report.error.code, "render_timeout");
+  assert.equal(root.dataset.renderState, "failed");
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, true, "the exchange was aborted");
+  assert.ok(document.querySelector(".render-failure"));
+});
+
+test("a throw while finishing still ends failed, with a report and a sentence", async () => {
+  const opened = reader(pageDoc("Text."));
+  opened.disconnect = () => {
+    throw new Error("socket stuck");
+  };
+  const { report, root, document } = await render({
+    token: null,
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+  });
+  assert.equal(report.state, "failed");
+  assert.deepEqual(report.error, { code: "render_failed", message: "socket stuck" });
+  assert.equal(root.dataset.renderState, "failed");
+  assert.ok(document.querySelector(".render-failure"));
+});
+
+test("a Page with math settles once KaTeX has drawn it", async () => {
+  const opened = reader(pageDoc("Inline $x^2 + y^2$ math."));
+  const { report, document } = await render({
+    token: null,
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+  });
+  assert.equal(report.state, "settled");
+  const math = document.querySelector(".pages-equation-rendered");
+  assert.ok(math);
+  assert.ok(math.querySelector(".katex"), "the math is drawn, not left as TeX");
 });
