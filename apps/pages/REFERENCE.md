@@ -3915,8 +3915,11 @@ insert after an id the revision read didn't hold, or `insert_markdown` with a
 definition line for a note id the Page holds (`[^<note_id>]: body`), which
 replaces that note's body as `set_footnote` does. The same request may
 apply as sent at the current revision, where it runs as page scope runs it.
-The passage guard reads a batch in order, so a changed passage ahead of such
-an operation refuses `edit_conflict` first. `"target"` refuses overlapping
+A batch that holds another operation, or a footnote definition for a note the
+Page holds, refuses `stale_revision` before any passage is read. In the other
+cases a changed passage can refuse `edit_conflict` first: the passage guard
+reads the passage operations in order, and it runs before an insert's anchor
+is read. `"target"` refuses overlapping
 targets and dependent operations at every revision. `set_source`,
 `delete_source` and `set_view` write their own documents and never conflict
 with a Page change.
