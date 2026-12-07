@@ -3,34 +3,40 @@
 // signed in, with live views, no editor chrome, and a JSON report of what
 // drew. main.tsx takes the route and the link's token (render-route.ts) and
 // never mounts the app here; this module loads with the editor chunk
-// (page-editor.ts) and its stylesheet.
+// (page-editor.ts) and its stylesheet. When it can't load or start,
+// render-route.ts `renderFailed` ends the page.
 //
 // The lifecycle is render-machine.ts. Its effects run here:
 //
+// - arm, disarm: the load deadline, from `start` until the draw.
 // - exchange: `POST /render/<page_id>/session` spends the link for the
 //   render cookie. A used link (409 `render_link_used`) goes on with the
 //   session the browser holds; with no token the page goes on the same way.
 // - connect: `GET /render/<page_id>/connect`, checked here: it names this
 //   Page, a document and the host, and grants no write.
 // - read: the Page reader's socket half (page-reader.ts `connectPageReader`)
-//   over `/render/<page_id>/sync`. No Page session, nothing in browser
+//   over `/render/<page_id>/sync`, until the Page and its sources
+//   document's answer are read. No Page session, nothing in browser
 //   storage.
 // - draw: every block, read-only (wordgard-page-config.ts with `card:
 //   false`), views live in their frames, views, dataframes and images at
 //   once, every asset through render-assets.ts. `?view=<view_id>` draws that
 //   view alone.
-// - watch: the widgets (widget-report.ts) until each has drawn or given up,
-//   or RENDER_DEADLINE_MS.
+// - watch: the widgets (widget-report.ts), and KaTeX when the draw holds
+//   math, until each has drawn or given up, or RENDER_DEADLINE_MS.
 // - finish: the report in `script#pages-render-report`, then
 //   `data-render-state` on the root element. A settled page closes the
 //   reader's socket and keeps its replicas, so every widget keeps what it
-//   drew; a failed page closes the reader.
+//   drew; a failed page closes the reader and aborts its requests. A throw
+//   here still ends the page failed, with a report.
 //
 // The page requests its render routes, the build's own files, the library
-// catalog and the output frame's host. It never requests `/api/`, `/p/` or
-// `/mcp`, and writes nothing to browser storage: `?theme=` or the system
-// preference picks the theme, and the stored preference is never read or
-// written here.
+// catalog (on the deployment's library origin when it names one) and the
+// output frame's host. It never requests `/api/`, `/p/` or `/mcp`, and
+// writes nothing to browser storage. `?theme=` or the system preference
+// decides the theme. The shell's head script and theme store may read the
+// stored preference before this module runs; it never decides the theme
+// here and is never written.
 import * as A from "@automerge/automerge/slim";
 import { Wordgard } from "wordgard/editor";
 import type { Subscription } from "rxjs";

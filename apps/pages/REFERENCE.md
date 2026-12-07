@@ -4330,39 +4330,59 @@ editor's chunk and adds no hashed file. Its lifecycle is
   (`render_connect_invalid` otherwise). It reads the Page through the Page
   reader's socket half (`connectPageReader` in
   [`viewer/page-reader.ts`](viewer/page-reader.ts)) over
-  `/render/<page_id>/sync`, with no `PageSession`. A reader that can't open
-  fails as `reader_<reason>`.
+  `/render/<page_id>/sync`, with no `PageSession`. It draws once the Page is
+  read and its sources document is open, settled as none, or unreachable,
+  so a chart or table that reads a source draws from it. A reader that
+  can't open fails as `reader_<reason>`.
+- **Load deadline.** The exchange, the connect read, the socket and the
+  draw share 20 seconds. Past that the page fails with `render_timeout` and
+  aborts its requests and its reader.
 - **Draw.** The page draws the whole Page read-only, as an open Page lays it
   out (`main.workspace.document > article`), with its title and its
   footnotes listed below the blocks. It draws no header, toolbar, comments
-  or editor chrome, and links draw as text. Views mount live in their
-  frames. Views, tables and images load at once. Every asset address maps to
-  `/render/<page_id>/assets/<asset_id>`
+  or editor chrome, no Maximize or Copy on its widgets, and links draw as
+  text. Views mount live in their frames. Views, tables and images load at
+  once. Every asset address maps to `/render/<page_id>/assets/<asset_id>`
   ([`viewer/render-assets.ts`](viewer/render-assets.ts)); an address on
   another Page or host is refused without a request. `document.title` is
   the Page's title.
 - **Parameters.** `?theme=light|dark` picks the theme; without it the system
   preference does. The page writes the theme to the root element (`dark`
-  class, `data-theme`, `color-scheme`) and never reads or writes the stored
-  preference. `?view=<view_id>` draws that one view alone, with no title. A
-  view the Page doesn't hold fails as `view_not_found`.
+  class, `data-theme`, `color-scheme`). The shell's head script and theme
+  store may read the stored preference first; it never decides the render
+  page's theme and is never written. `?view=<view_id>` draws that one view
+  alone, with no title. A view the Page doesn't hold fails as
+  `view_not_found`.
 - **States.** `data-render-state` on the root element reads `loading`, then
   `settled` or `failed`. `settled` means every widget has drawn or given up,
-  or 20 seconds have passed. A settled page then closes its sync socket and
-  keeps its replicas, so every widget keeps what it drew. A failed page
-  closes its reader.
+  and the Page's math has drawn, or 20 seconds have passed since the draw.
+  A settled page then closes its sync socket and keeps its replicas, so
+  every widget keeps what it drew. A failed page closes its reader. Every
+  `failed` page carries a report and a sentence, including one whose code
+  didn't load or start (`render_load_failed`) or that failed while
+  finishing (`render_failed`).
 - **Report.** `script#pages-render-report` (`application/json`) holds
-  `{ version: 1, state, page_id, view_id, theme, error, widgets }`. `error`
-  is `null` or `{ code, message }`. Each widget is `{ kind, id, state,
-  message, height }`: kind `view`, `dataframe`, `diagram` or `image`; state
-  `drawn`, `failed`, `blocked` or `waiting`; height in CSS pixels. A view's
-  id is its view id, an image's is its asset id, a table's is its source id,
-  and otherwise the widget's index among its kind. The classifier is
+  `{ version: 1, state, page_id, view_id, theme, error, widgets, document }`.
+  `error` is `null` or `{ code, message }`. `document` is `{ width, height
+  }`, the scrolling element's size in CSS pixels. Each widget is `{ kind,
+  id, state, message, height }`: kind `view`, `dataframe`, `diagram` or
+  `image`; state `drawn`, `failed`, `blocked` or `waiting`; height in CSS
+  pixels. A view's id is its view id. A table's is its source id when it
+  reads a source, else the id of the asset it drew. An image's is its asset
+  id. Any other widget's is its index among its kind. A chart that drew its
+  error, data that can't be fetched (`unreachable`) and a renderer that
+  didn't load read `failed`; a view the Page doesn't hold reads `blocked`; a
+  table with no rows reads `drawn`. The classifier is
   [`viewer/widget-report.ts`](viewer/widget-report.ts).
+- **Screenshots.** A frame wholly below the viewport may not paint, so a
+  full-page capture of a viewport-high window can show a live view blank.
+  Set the viewport to the report's `document` height before the screenshot,
+  or draw one view with `?view=`.
 - **Requests.** The page requests its render routes, the build's own static
-  files, the library catalog under `/catalog/` and the output frame's host.
-  It never requests `/api/`, `/p/` or `/mcp`, and writes nothing to
-  `localStorage`, `sessionStorage` or IndexedDB.
+  files, the library catalog under `/catalog/` on the deployment's library
+  origin (`pages-library-origin`, else the page's own) and the output
+  frame's host. It never requests `/api/`, `/p/`, `/mcp` or `/health`, and
+  writes nothing to `localStorage`, `sessionStorage` or IndexedDB.
 
 ### Refusal codes and tool hints
 

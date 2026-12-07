@@ -176,9 +176,10 @@ free.
   the render socket's address; `openPageReader`, which the card picture
   backfill uses, reads the viewer's connect route instead. It opens no
   `PageSession`, writes nothing to browser storage and shows no editor,
-  header, comments or toolbar. Once the page has settled it closes its sync
-  socket and keeps its replicas, since a live view reads its replica for as
-  long as it shows.
+  header, comments or toolbar. It draws once the Page and its sources
+  document's answer are read, so a widget that reads a source draws from
+  it. Once the page has settled it closes its sync socket and keeps its
+  replicas, since a live view reads its replica for as long as it shows.
 - It draws the whole Page with a read-only config that is not the card's.
   Views mount live in their sandboxed frames, as on an open Page; the card
   config draws a view's snapshot or its title. Views and images load at once,
@@ -186,13 +187,21 @@ free.
 - Every data address the page builds comes from one base, the render routes
   (`apps/pages/viewer/render-assets.ts`). A browser test asserts that the
   render page requests nothing outside `/render/<page_id>/`, the build's own
-  static files, the library catalog under `/catalog/` and the output frame's
-  host, and nothing under `/api/`, `/p/` or `/mcp`.
-- `?theme=light|dark` picks the theme. `?view=<view_id>` draws that one view
+  static files, the library catalog under `/catalog/` (on the deployment's
+  library origin when it names one) and the output frame's host, and
+  nothing under `/api/`, `/p/`, `/mcp` or `/health`.
+- `?theme=light|dark` picks the theme, else the system preference. The
+  stored preference never decides it and is never written; the shell may
+  read it before the render page runs. `?view=<view_id>` draws that one view
   alone, for a tight screenshot.
 - It sets `data-render-state` on the root element to `loading`, then `settled`
-  or `failed`. `failed` means the Page could not be read. `settled` means
-  every widget has finished or given up, or 20 seconds have passed.
+  or `failed`. `failed` means the Page could not be read or drawn, including
+  a load that outlasts its 20-second deadline (`render_timeout`); every
+  failed page carries a report. `settled` means every widget has finished or
+  given up and any math has drawn, or 20 seconds have passed since the draw.
+- The report also gives the document's size. A frame wholly below the
+  viewport may not paint, so a screenshot of the whole page wants the
+  viewport at that height, or `?view=`.
 - It writes a JSON report into the document: one entry per widget with its
   kind (`view`, `dataframe`, `diagram` or `image`), its id, its state
   (`drawn`, `failed`, `blocked` or `waiting`), the message it shows and its
