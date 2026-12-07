@@ -492,6 +492,17 @@ async function invoke(
     if (!includeCards || response.status !== 200 || catalogArgs.in_trash === true) return response;
     return await withListedCards(response, env, timing);
   }
+  // A render link is for one Page, and its arguments name nothing else
+  // (render-links.ts). The Page host decides whether the deployment makes one.
+  const render = operation === "read_page" && Object.hasOwn(args, "render");
+  if (render && Object.hasOwn(args, "project_id"))
+    throw new HttpError(400, "render applies to a Page. Pass page_id.", "invalid_arguments");
+  if (render && Object.keys(args).some((key) => !["page_id", "view_id", "render"].includes(key)))
+    throw new HttpError(
+      400,
+      "With render, read_page takes page_id and an optional view_id only",
+      "invalid_read_selector",
+    );
   const projectId = PROJECT_CONTENT_OPERATIONS.has(operation) ? contentSelector(args) : null;
   const directPageId = projectId ? undefined : requirePageIdArgument(args.page_id);
   // Mapping, Page admission and response projection share one deadline.
@@ -621,7 +632,7 @@ async function invoke(
           response = await forward({});
         }
       } else response = await forward({});
-      if (!response.ok || (operation !== "read_page" && !projectId))
+      if (!response.ok || render || (operation !== "read_page" && !projectId))
         return bufferedResponse(response, signal);
       const body = responseRecord(await readResponseJson(response, signal));
       // A project_id address answers only to a caller who can read the

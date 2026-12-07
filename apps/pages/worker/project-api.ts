@@ -163,6 +163,8 @@ export function withBrowserLinks(body: unknown, origin: string): unknown {
   if (!body || typeof body !== "object" || Array.isArray(body)) return body;
 
   const out: Record<string, unknown> = { ...body };
+  // A render link (render-links.ts) is its own address.
+  if (out.kind === "render_link") return out;
   if (out.kind === "project" && typeof out.project_id === "string" && out.project_id)
     out.url = new URL(projectPath(out.project_id), origin).href;
   else if (typeof out.page_id === "string" && out.page_id && !out.deleted)

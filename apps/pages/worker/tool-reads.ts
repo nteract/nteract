@@ -280,21 +280,28 @@ function authorView(record: Record<string, unknown> | null | undefined) {
   return { ...fields, view_type };
 }
 
+/**
+ * The stored view `view_id` names on this Page, or the refusal read_page
+ * gives for it: `invalid_view` for a malformed ID, `view_not_found` for one
+ * the Page doesn't hold.
+ */
+export function requireView(views: ViewReads | null | undefined, view_id: unknown) {
+  if (typeof view_id !== "string" || !validViewId(view_id))
+    throw Object.assign(Error("Invalid view ID"), { status: 400, code: "invalid_view" });
+  const found = views?.ids().includes(view_id) ? readView(views.doc(view_id), view_id) : null;
+  if (!found)
+    throw Object.assign(Error("No view with this ID on this Page"), {
+      status: 404,
+      code: "view_not_found",
+    });
+  return found;
+}
+
 function viewsRead(
   views: ViewReads | null | undefined,
   { views: list, view_id }: { views?: unknown; view_id?: unknown },
 ) {
-  const view = () => {
-    if (typeof view_id !== "string" || !validViewId(view_id))
-      throw Object.assign(Error("Invalid view ID"), { status: 400, code: "invalid_view" });
-    const found = views?.ids().includes(view_id) ? readView(views.doc(view_id), view_id) : null;
-    if (!found)
-      throw Object.assign(Error("No view with this ID on this Page"), {
-        status: 404,
-        code: "view_not_found",
-      });
-    return authorView(found);
-  };
+  const view = () => authorView(requireView(views, view_id));
   return {
     ...(list === true && {
       views: (views?.ids() ?? []).map((id) => authorView(viewSummary(views?.doc(id), id))),

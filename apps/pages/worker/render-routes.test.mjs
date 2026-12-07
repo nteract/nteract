@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import {
+  SERVER_SESSION_COOKIE,
+  createServerAppSession,
+  oidcDatabase,
+  randomSecret,
+  sealServerSecret,
+  secretHash,
+  serverSessionContext,
+  serverSessionId,
+} from "@nteract/session";
 import worker from "./index.ts";
 import { world } from "./projects-fixture.mjs";
 import {
@@ -10,6 +20,11 @@ import {
   issueRenderLink,
 } from "./render-links.ts";
 import { imageAssetKey } from "./image-assets.ts";
+import {
+  exchangeAuthorizationCode,
+  issueAuthorizationCode,
+  revokeOAuthToken,
+} from "./oauth-store.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 
 const origin = "https://pages.invalid";
@@ -469,4 +484,257 @@ test("render assets serve bytes, HEAD and ranges with the cookie, and nothing wi
   const post = await read(w, pageId, cookie, { path, method: "POST", headers: { origin } });
   assert.equal(post.status, 405);
   assert.deepEqual(bucket.calls, []);
+});
+
+// read_page with render ------------------------------------------------------
+
+/** A browser session for `principal`, as the server sign-in flow stores it
+ * (link-previews.test.mjs). */
+async function browserSession(w, principal) {
+  Object.assign(w.env, {
+    NOTEBOOK_CLOUD_OIDC_FLOW: "server",
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: "render-link-session-fixture-".repeat(2),
+  });
+  const env = w.env;
+  await oidcDatabase(env);
+  const now = Math.floor(Date.now() / 1000);
+  const token = randomSecret();
+  const id = await serverSessionId(env, token);
+  const context = serverSessionContext(env, origin);
+  const session = await createServerAppSession(
+    env,
+    {
+      principal,
+      metadata: {
+        provider: "oidc",
+        principalNamespace: namespace,
+        displayName: "Session Reader",
+        email: "reader@example.invalid",
+        emailVerified: true,
+      },
+    },
+    id,
+    now + 3600,
+    now,
+  );
+  await env.DB.prepare(
+    "INSERT INTO oidc_server_sessions (id,context,session_json,sealed,access_expires_at,idle_expires_at,absolute_expires_at) VALUES (?,?,?,?,?,?,?)",
+  )
+    .bind(
+      id,
+      context,
+      JSON.stringify(session),
+      await sealServerSecret(env, {}, `session:${id}:${context}`),
+      now + 3600,
+      now + 7200,
+      now + 86400,
+    )
+    .run();
+  return `${SERVER_SESSION_COOKIE}=${token}`;
+}
+
+/** A Pages OAuth access token for the owner, as a connected MCP client
+ * holds it, and its client id for revocation. */
+async function oauthToken(w) {
+  const clientId = "https://chatgpt.com/oauth/client.json";
+  const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const verifier = "v".repeat(43);
+  const { code } = await issueAuthorizationCode(w.env, {
+    clientId,
+    redirectUri,
+    resource: `${origin}/mcp`,
+    scope: "pages:read offline_access",
+    codeChallenge: await secretHash(verifier),
+    identity: { principal: w.owner, namespace, displayName: "Fixture" },
+  });
+  const tokens = await exchangeAuthorizationCode(w.env, {
+    code,
+    clientId,
+    redirectUri,
+    resource: `${origin}/mcp`,
+    codeVerifier: verifier,
+  });
+  return { token: tokens.access_token, clientId };
+}
+
+const mcpAs = async (w, authorization, name, args) => {
+  const response = await worker.fetch(
+    new Request(`${origin}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+    w.env,
+  );
+  return (await response.json()).result;
+};
+
+/** A one-view reader for a Page host: `chart`, a Vega-Lite view. */
+const oneView = () => ({
+  ids: () => ["chart"],
+  doc: () => ({
+    revision: "1",
+    title: "Chart",
+    media_type: "application/vnd.vegalite.v6+json",
+    data: { usage: { source_id: "usage" } },
+    spec: JSON.stringify({ mark: "bar" }),
+    producer: { kind: "agent", at: new Date().toISOString(), by: {} },
+  }),
+});
+
+test("read_page with render: link answers a fragment link over /mcp and /api/tools", async (t) => {
+  const { w, pageId } = await setup(t);
+  const lines = [];
+  const info = console.info;
+  t.mock.method(console, "info", (line) => {
+    lines.push(line);
+    info(line);
+  });
+  const viaMcp = await w.mcp("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viaMcp.isError, false, JSON.stringify(viaMcp));
+  const viaApi = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viaApi.status, 200, JSON.stringify(viaApi.body));
+  for (const answer of [viaMcp.body, viaApi.body]) {
+    assert.deepEqual(Object.keys(answer).sort(), ["expires_at", "kind", "page_id", "url"]);
+    assert.equal(answer.kind, "render_link");
+    assert.equal(answer.page_id, pageId);
+    const url = new URL(answer.url);
+    assert.equal(url.origin, origin);
+    assert.equal(url.pathname, `/render/${pageId}`);
+    assert.equal(url.search, "");
+    assert.match(url.hash, /^#t=pr1\./);
+    assert.ok(Date.parse(answer.expires_at) <= Date.now() + RENDER_LINK_TTL_MS);
+    assert.equal(answer.url.split("pr1.").length, 2, "the token appears once, in the fragment");
+  }
+  // Minting stores nothing; each link opens once.
+  assert.deepEqual(
+    [...(await w.page(pageId).ctx.storage.list({ prefix: RENDER_LINK_PREFIX }))],
+    [],
+  );
+  assert.equal((await exchange(w, pageId, tokenOf(viaMcp.body.url))).status, 200);
+  assert.equal((await exchange(w, pageId, tokenOf(viaApi.body.url))).status, 200);
+  const usage = lines
+    .filter((line) => typeof line === "string" && line.includes("pages.usage.v1"))
+    .map((line) => JSON.parse(line));
+  assert.equal(usage.filter((line) => line.action === "render.link").length, 2);
+  assert.equal(usage.filter((line) => line.action === "render.open").length, 2);
+  // A view link names the view in its query.
+  w.page(pageId).viewReads = oneView;
+  const view = await w.call("owner", "read_page", {
+    page_id: pageId,
+    view_id: "chart",
+    render: "link",
+  });
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  assert.equal(new URL(view.body.url).search, "?view=chart");
+  for (const [view_id, code] of [
+    ["missing", "view_not_found"],
+    ["not a view id!", "invalid_view"],
+  ]) {
+    const refused = await w.call("owner", "read_page", {
+      page_id: pageId,
+      view_id,
+      render: "link",
+    });
+    assert.equal(refused.body.code, code, view_id);
+  }
+});
+
+test("read_page refuses a render it can't make, and arguments render doesn't take", async (t) => {
+  const { w, pageId } = await setup(t);
+  const project = await w.createProject("Rendered project");
+  for (const [args, status, code] of [
+    [{ page_id: pageId, render: "image" }, 404, "render_unavailable"],
+    [{ page_id: pageId, render: "pdf" }, 400, "invalid_arguments"],
+    [{ project_id: project.project_id, render: "link" }, 400, "invalid_arguments"],
+    [{ page_id: pageId, render: "link", include_content: false }, 400, "invalid_read_selector"],
+    [{ page_id: pageId, render: "link", comments: "none" }, 400, "invalid_read_selector"],
+  ]) {
+    const api = await w.call("owner", "read_page", args);
+    assert.equal(api.status, status, JSON.stringify(args));
+    assert.equal(api.body.code, code, JSON.stringify(args));
+    const mcp = await w.mcp("owner", "read_page", args);
+    assert.equal(mcp.isError, true);
+    assert.equal(mcp.body.code, code, JSON.stringify(args));
+  }
+  const image = await w.call("owner", "read_page", { page_id: pageId, render: "image" });
+  assert.match(image.body.error, /render: "link"/);
+  // A principal without access gets the usual refusal, and no link.
+  const stranger = await w.call("stranger", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(stranger.status, 403, JSON.stringify(stranger.body));
+  assert.equal(stranger.body.url, undefined);
+  // A Page in Trash makes none.
+  await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
+  const trashed = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(trashed.body.code, "page_trashed");
+});
+
+test("with the flag off read_page refuses render with render_unavailable", async (t) => {
+  const { w, pageId } = await setup(t, { renderLinks: null });
+  for (const render of ["link", "image"]) {
+    const api = await w.call("owner", "read_page", { page_id: pageId, render });
+    assert.equal(api.status, 404);
+    assert.equal(api.body.code, "render_unavailable");
+    assert.equal(
+      (await w.mcp("owner", "read_page", { page_id: pageId, render })).body.code,
+      "render_unavailable",
+    );
+  }
+});
+
+test("a browser session can't make a render link", async (t) => {
+  const { w, pageId } = await setup(t);
+  const cookie = await browserSession(w, w.owner);
+  const response = await worker.fetch(
+    new Request(`${origin}/api/tools`, {
+      method: "POST",
+      headers: { cookie, origin, "content-type": "application/json" },
+      body: JSON.stringify({
+        operation: "read_page",
+        arguments: { page_id: pageId, render: "link" },
+      }),
+    }),
+    w.env,
+  );
+  const answer = await body(response);
+  assert.equal(response.status, 403, JSON.stringify(answer));
+  assert.equal(answer.code, "access_denied");
+  assert.match(answer.error, /browser session/);
+  // Nor does its cookie open a render route.
+  const read_ = await read(w, pageId, cookie);
+  assert.equal(read_.status, 401);
+  assert.equal((await body(read_)).code, "render_session_invalid");
+});
+
+test("an OAuth link ends when its grant is revoked", async (t) => {
+  const { w, pageId } = await setup(t);
+  const { token, clientId } = await oauthToken(w);
+  const minted = await mcpAs(w, `Bearer ${token}`, "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.notEqual(minted.isError, true, JSON.stringify(minted));
+  const link = minted.structuredContent;
+  const cookie = await opened(w, pageId, link.url);
+  assert.equal((await read(w, pageId, cookie)).status, 200);
+  const unopened = await mcpAs(w, `Bearer ${token}`, "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  await revokeOAuthToken(w.env, { token, clientId });
+  const revoked = await read(w, pageId, cookie);
+  assert.equal(revoked.status, 401);
+  assert.equal((await body(revoked)).code, "render_session_invalid");
+  const exchanged = await exchange(w, pageId, tokenOf(unopened.structuredContent.url));
+  assert.equal(exchanged.status, 401);
+  assert.equal((await body(exchanged)).code, "render_link_invalid");
 });

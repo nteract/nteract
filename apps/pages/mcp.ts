@@ -15,6 +15,7 @@ import { mcpSessionId, usageDropped } from "./worker/usage.ts";
 import { normalizeAgentAssertions } from "./shared/client-provenance.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.ts";
 import { searchIndexEnabled } from "./worker/search-gate.ts";
+import { renderLinksEnabled } from "./worker/render-links.ts";
 import { SEARCH_SORTS } from "./worker/search-text.ts";
 import { ASSET_UPLOAD_OPERATION, ASSET_UPLOAD_TYPES } from "./worker/asset-uploads.ts";
 import {
@@ -401,7 +402,12 @@ export const tools: McpToolDescriptor[] = [
   tool(
     "read_page",
     "Read Page or Project content, outline (include_content:false), comments, sources, or views. Pass page_id or project_id, never both. /llms.txt.",
-    { page_id: page, ...readSelectors },
+    {
+      page_id: page,
+      ...readSelectors,
+      // Listed only where render links are on (listedTools).
+      render: { ...choice("link"), description: "A one-time browser link to this Page." },
+    },
     ["page_id"],
     READ,
   ),
@@ -698,10 +704,22 @@ const SEARCHED_QUERY_DESCRIPTION = "Title substring (body: search_pages).";
 const isShareTool = (entry: McpToolDescriptor) =>
   entry.securitySchemes?.[0]?.scopes?.includes("pages:share") === true;
 
+/** `read_page` without its `render` argument, for a deployment with render
+ * links off. Every other descriptor is returned as it is. */
+function withoutRender(entry: McpToolDescriptor): McpToolDescriptor {
+  if (entry.name !== "read_page") return entry;
+  const { render: _render, ...properties } = entry.inputSchema.properties ?? {};
+  return { ...entry, inputSchema: { ...entry.inputSchema, properties } };
+}
+
+/** `tools` as a deployment with render links off lists them. */
+const linklessTools = tools.map(withoutRender);
+
 /**
- * The tools a deployment lists and calls. With search off it is `tools`
- * itself. With search on, the default, SEARCH_TOOL follows list_pages, and
- * list_pages is a new descriptor whose `query` description points to it;
+ * The tools a deployment lists and calls. With search off and render links
+ * on it is `tools` itself. With render links off, the default, read_page is
+ * listed without `render`. With search on, the default, SEARCH_TOOL follows
+ * list_pages, and list_pages is a new descriptor whose `query` description points to it;
  * the shared `tools` entry is never changed. When `canShare` is false (an
  * OAuth token without `pages:share`), sharing tools are omitted from
  * `tools/list` while remaining callable so direct calls still receive the
@@ -711,9 +729,10 @@ export function listedTools(
   env: Record<string, unknown> | undefined,
   { canShare = true }: { canShare?: boolean } = {},
 ): McpToolDescriptor[] {
+  const rendered = renderLinksEnabled(env) ? tools : linklessTools;
   const base = !searchIndexEnabled(env)
-    ? tools
-    : tools.flatMap((entry) => {
+    ? rendered
+    : rendered.flatMap((entry) => {
         if (entry.name !== "list_pages") return [entry];
         const { properties } = entry.inputSchema;
         const listPages = {

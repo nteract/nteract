@@ -118,6 +118,7 @@ import {
   RENDER_LINK_PREFIX,
   RENDER_SESSION_PATH,
   exchangeRenderLink,
+  issueRenderLink,
   renderIdentity,
   renderLinkRefusal,
   renderLinksEnabled,
@@ -438,7 +439,7 @@ import {
 import { locationScanMemo } from "./catalog-scan-memo.ts";
 import { accessBasis, projectReads } from "./project-read-memo.ts";
 import { boundedMap } from "./bounded-map.ts";
-import { readTool } from "./tool-reads.ts";
+import { readTool, requireView } from "./tool-reads.ts";
 import { RoomReadProjection } from "../model/room-read-projection.ts";
 import { DatasetSummaries } from "./dataset-summary.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
@@ -7831,6 +7832,42 @@ export class Page {
     });
   }
 
+  /**
+   * `read_page` with `render`: a render link to this Page, or to one of its
+   * views, for the caller admission has let read it (render-links.ts). It
+   * stores nothing, so a repeat makes another link. It records no member
+   * name and publishes no presence: the link is read later, by a browser.
+   */
+  async renderLink(request: Request, identity: PageIdentity, args: Record<string, unknown>) {
+    if (!renderLinksEnabled(this.env)) throw renderUnavailable();
+    if (args.render === "image") throw renderUnavailable(true);
+    if (args.render !== "link")
+      throw new HttpError(400, 'render takes "link"', "invalid_arguments");
+    if (Object.keys(args).some((key) => !["page_id", "view_id", "render"].includes(key)))
+      throw new HttpError(
+        400,
+        "With render, read_page takes page_id and an optional view_id only",
+        "invalid_read_selector",
+      );
+    if (pageState(this.metadata) !== "active")
+      throw new HttpError(410, "Page is in Trash", "page_trashed");
+    const pageId = loadedPageValue(this.metadata, "metadata").pageId;
+    if (args.view_id !== undefined) requireView(this.viewReads(), args.view_id);
+    const link = await issueRenderLink(this.ctx.storage, {
+      pageId,
+      viewId: args.view_id as string | undefined,
+      identity,
+      origin: pagesPublicOrigin({
+        NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
+          this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
+          "public origin",
+        ),
+      }),
+    });
+    logUsage({ action: "render.link", identity, labels: requestClient(request), pageId }, this.env);
+    return { kind: "render_link", page_id: pageId, ...link };
+  }
+
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
    * host record and this Page's key, never the queue or the document. A
    * forged, foreign or expired token is refused here; a valid one queues,
@@ -8543,6 +8580,12 @@ export class Page {
             ),
           );
         }
+        if (
+          body.operation === "read_page" &&
+          isMap(body.arguments) &&
+          Object.hasOwn(body.arguments, "render")
+        )
+          return json(await this.renderLink(request, identity, body.arguments));
         if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
           this.cacheTitle(identity);
           const options: import("./tool-reads.ts").ReadToolOptions &
