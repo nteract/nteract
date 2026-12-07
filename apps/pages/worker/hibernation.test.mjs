@@ -1316,6 +1316,29 @@ test("a change or a creation makes the JSON card due a window later, and the ala
   await Page.prototype.alarm.call(page);
   assert.equal(due(), undefined);
 
+  // A read that fails leaves scheduling best effort.
+  const get = storage.get;
+  storage.get = async () => {
+    throw new Error("read failed");
+  };
+  const fresh = host();
+  await fresh.scheduleNextAlarm();
+  storage.get = get;
+
+  // A delete that fails holds the due card a window and rethrows.
+  page = host();
+  page.cardDueWanted = true;
+  await page.armCardDue();
+  t.mock.timers.tick(60_000);
+  const del = storage.delete;
+  storage.delete = async () => {
+    throw new Error("delete failed");
+  };
+  await assert.rejects(page.cardDuePass(Date.now()), /delete failed/);
+  storage.delete = del;
+  assert.equal(page.cardDueAt, Date.now() + 60_000);
+  assert.equal(storage.alarmAt, Date.now() + 60_000);
+
   // A host without a card writer (no assets bucket) arms nothing.
   page.pageCard = null;
   page.cardDueWanted = true;

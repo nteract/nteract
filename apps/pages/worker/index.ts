@@ -5497,7 +5497,8 @@ export class Page {
   async loadCardDue() {
     if (this.cardDueAt === undefined) {
       const stored = await this.ctx.storage.get<CardDue>(CARD_DUE_KEY);
-      this.cardDueTries = stored?.tries ?? 0;
+      const tries = stored?.tries;
+      this.cardDueTries = typeof tries === "number" && Number.isFinite(tries) ? tries : 0;
       this.cardDueAt ??=
         typeof stored?.at === "number" && Number.isFinite(stored.at) ? stored.at : null;
     }
@@ -5543,13 +5544,24 @@ export class Page {
     // Null before the delete, so an arm that runs meanwhile stores the next
     // card after it rather than finding this one still due.
     this.cardDueAt = null;
-    await this.ctx.storage.delete(CARD_DUE_KEY);
+    try {
+      await this.ctx.storage.delete(CARD_DUE_KEY);
+    } catch (error) {
+      // The record stays; hold it a window, so a failing store isn't
+      // retried at once and the card isn't forgotten until eviction.
+      this.cardDueAt ??= now + CONTENT_ACTIVITY_INTERVAL_MS;
+      await this.scheduleNextAlarm();
+      throw error;
+    }
     if (this.metadata && pageState(this.metadata) !== "active") return;
     try {
       await this.documentReady();
     } catch (error) {
       if (tries + 1 < CARD_DUE_TRIES && this.cardDueAt === null)
-        await this.storeCardDue(now + CONTENT_ACTIVITY_INTERVAL_MS, tries + 1);
+        await this.storeCardDue(now + CONTENT_ACTIVITY_INTERVAL_MS, tries + 1).catch(() => {
+          // Left wanted, so the next request arms it again.
+          this.cardDueWanted = true;
+        });
       throw error;
     }
     if (pageState(this.metadata) !== "active") return;
@@ -5561,7 +5573,9 @@ export class Page {
     if (!this.supportsHibernation() || this.storageRefusal()) return;
     // An evicted host reads its due card back first, so the alarm it armed
     // before eviction isn't deleted as having nothing to wake for.
-    if (this.pageCard !== null) await this.loadCardDue();
+    // A failed read keeps the cached time: scheduling stays best effort.
+    if (this.pageCard !== null)
+      await this.loadCardDue().catch((error) => logFailure(error, "page-card"));
     if (this.alarmRetryAt !== undefined) {
       await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt), throwOnError);
       return;
@@ -6725,7 +6739,7 @@ export class Page {
   }
 
   /** Stop recording for good and forget the stored content time, title
-   * projection and card: the Page is being deleted. The search push record
+   * projection, card and due card: the Page is being deleted. The search push record
    * and the comment inbox push record stay for `retireIndex`, which deletes
    * each once every reader's index or inbox has answered its removal. A
    * flush already storing
@@ -6747,6 +6761,10 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
+    await this.ctx.storage.delete(CARD_DUE_KEY);
+    this.cardDueAt = null;
+    this.cardDueTries = undefined;
+    this.cardDueWanted = false;
     await clearPrefixes(this.ctx.storage, [SOCKET_JOINED_PREFIX]);
     await this.deleteCard();
   }
