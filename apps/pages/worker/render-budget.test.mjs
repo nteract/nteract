@@ -625,7 +625,7 @@ test("the limits parse like the page quota: defaults, values, zero and malformed
 
 test("bad input throws a TypeError and writes nothing", async (t) => {
   const { db } = await ledger(t);
-  const long = "x".repeat(257);
+  const long = "x".repeat(513);
   for (const fields of [
     { kind: "robot" },
     { account: "" },

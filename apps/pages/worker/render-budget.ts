@@ -82,7 +82,9 @@ export const RENDER_COUNT_KEEP_DAYS = 7;
 const DEFAULT_BUDGET_MINUTES = 600;
 const DEFAULT_AGENT_DAILY = 50;
 const DEFAULT_CARD_DAILY = 40;
-const MAX_KEY_LENGTH = 256;
+/** The longest account, Page id, target or render id. An account is a principal,
+ * which access.ts bounds at 512 characters. */
+const MAX_KEY_LENGTH = 512;
 const THEMES: ReadonlySet<string> = new Set(["light", "dark"]);
 
 /** The ledger's migrations, numbered from 1 in `pages_render_schema`.
