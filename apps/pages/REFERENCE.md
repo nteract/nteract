@@ -4303,10 +4303,66 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   `render.open` for each exchange, on `browser-sync`. A render route writes
   nothing else: it repairs no index and claims no invitation.
 
-The render page is not part of this build. Bad or
-expired links answer 401 `render_link_invalid`, a missing or ended session
-answers 401 `render_session_invalid`, and a deployment with the flag off
-answers 404 `render_unavailable` on every render route.
+Bad or expired links answer 401 `render_link_invalid`, a missing or ended
+session answers 401 `render_session_invalid`, and a deployment with the flag
+off answers 404 `render_unavailable` on every render route.
+
+#### The render page
+
+`/render/<page_id>` is the render page
+([`viewer/render-page.ts`](viewer/render-page.ts)). The shell
+([`viewer/render-route.ts`](viewer/render-route.ts)) takes the route and the
+token, removes the fragment from the address with `history.replaceState`
+before any request, and mounts no app. The page's code loads with the
+editor's chunk and adds no hashed file. Its lifecycle is
+[`viewer/render-machine.ts`](viewer/render-machine.ts).
+
+- **Exchange.** With a token, the page posts it to
+  `/render/<page_id>/session`. A 200 goes on. A 409 `render_link_used` goes
+  on with the session the browser already holds, so a reload of the link
+  still draws. Any other refusal ends the page as `failed` with the
+  refusal's code. With no token, the page skips the exchange. When no live
+  session is left, the page fails with `render_session_invalid` and says to
+  ask the agent for a new link. It shows no sign-in prompt and no link into
+  the app.
+- **Read.** The page reads `/render/<page_id>/connect` and checks that it
+  names this Page, a document and the host, and grants no write
+  (`render_connect_invalid` otherwise). It reads the Page through the Page
+  reader's socket half (`connectPageReader` in
+  [`viewer/page-reader.ts`](viewer/page-reader.ts)) over
+  `/render/<page_id>/sync`, with no `PageSession`. A reader that can't open
+  fails as `reader_<reason>`.
+- **Draw.** The page draws the whole Page read-only, as an open Page lays it
+  out (`main.workspace.document > article`), with its title and its
+  footnotes listed below the blocks. It draws no header, toolbar, comments
+  or editor chrome, and links draw as text. Views mount live in their
+  frames. Views, tables and images load at once. Every asset address maps to
+  `/render/<page_id>/assets/<asset_id>`
+  ([`viewer/render-assets.ts`](viewer/render-assets.ts)); an address on
+  another Page or host is refused without a request. `document.title` is
+  the Page's title.
+- **Parameters.** `?theme=light|dark` picks the theme; without it the system
+  preference does. The page writes the theme to the root element (`dark`
+  class, `data-theme`, `color-scheme`) and never reads or writes the stored
+  preference. `?view=<view_id>` draws that one view alone, with no title. A
+  view the Page doesn't hold fails as `view_not_found`.
+- **States.** `data-render-state` on the root element reads `loading`, then
+  `settled` or `failed`. `settled` means every widget has drawn or given up,
+  or 20 seconds have passed. A settled page then closes its sync socket and
+  keeps its replicas, so every widget keeps what it drew. A failed page
+  closes its reader.
+- **Report.** `script#pages-render-report` (`application/json`) holds
+  `{ version: 1, state, page_id, view_id, theme, error, widgets }`. `error`
+  is `null` or `{ code, message }`. Each widget is `{ kind, id, state,
+  message, height }`: kind `view`, `dataframe`, `diagram` or `image`; state
+  `drawn`, `failed`, `blocked` or `waiting`; height in CSS pixels. A view's
+  id is its view id, an image's is its asset id, a table's is its source id,
+  and otherwise the widget's index among its kind. The classifier is
+  [`viewer/widget-report.ts`](viewer/widget-report.ts).
+- **Requests.** The page requests its render routes, the build's own static
+  files, the library catalog under `/catalog/` and the output frame's host.
+  It never requests `/api/`, `/p/` or `/mcp`, and writes nothing to
+  `localStorage`, `sessionStorage` or IndexedDB.
 
 ### Refusal codes and tool hints
 

@@ -169,18 +169,25 @@ in a `_headers` file, and the build writes one rule per hashed viewer file
 (`headersFile`, `apps/pages/scripts/viewer-chunks.mjs`), so a new entry is not
 free.
 
-- It reads the Page through the in-memory Page reader that the card picture
-  backfill proposes (`openPageReader`): the document, view replicas and source
-  store over a memory byte store. It opens no `PageSession`, writes nothing to
-  browser storage and shows no editor, header, comments or toolbar. It closes
-  its connection once the page has settled.
+- It reads the Page through the in-memory Page reader's socket half
+  (`connectPageReader` in `apps/pages/viewer/page-reader.ts`): the document,
+  view replicas and source store over a memory byte store. The render page
+  reads and checks `/render/<page_id>/connect` itself and gives the reader
+  the render socket's address; `openPageReader`, which the card picture
+  backfill uses, reads the viewer's connect route instead. It opens no
+  `PageSession`, writes nothing to browser storage and shows no editor,
+  header, comments or toolbar. Once the page has settled it closes its sync
+  socket and keeps its replicas, since a live view reads its replica for as
+  long as it shows.
 - It draws the whole Page with a read-only config that is not the card's.
   Views mount live in their sandboxed frames, as on an open Page; the card
   config draws a view's snapshot or its title. Views and images load at once,
   since a headless screenshot never scrolls.
-- Every data address the page builds comes from one base, the render routes.
-  A test asserts that the render page makes no request outside
-  `/render/<page_id>/` and the output frame's host.
+- Every data address the page builds comes from one base, the render routes
+  (`apps/pages/viewer/render-assets.ts`). A browser test asserts that the
+  render page requests nothing outside `/render/<page_id>/`, the build's own
+  static files, the library catalog under `/catalog/` and the output frame's
+  host, and nothing under `/api/`, `/p/` or `/mcp`.
 - `?theme=light|dark` picks the theme. `?view=<view_id>` draws that one view
   alone, for a tight screenshot.
 - It sets `data-render-state` on the root element to `loading`, then `settled`
