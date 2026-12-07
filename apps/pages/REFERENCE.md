@@ -2429,9 +2429,10 @@ list host-provided library names):
   update), and `view_revision` (`null` or omitted to create, or the view's
   current `revision`). The
   receipt returns `view_revision` and `result.edits` (`{ op, view_id,
-  view_revision }`) with no view revision handle. With render links on, it
-  also carries `hint`, one sentence naming `read_page` with `render: "link"`
-  ([Render links](#render-links)). Nonces share `edit_page`'s
+  view_revision }`) with no view revision handle. With render links on, the
+  answer also carries `hint`, one sentence naming `read_page` with
+  `render: "link"` ([Render links](#render-links)); the journal doesn't
+  store it. Nonces share `edit_page`'s
   lane, and the writer records both in [Edit writers](#edit-writers) and as
   `producer.by`.
 
@@ -3787,7 +3788,8 @@ lookup, as public plain text with GET/HEAD support; unknown `/llms/` paths retur
 request headers. With render links on, `/llms/views.txt` has a section on
 opening a render link and reading its report, and the anywidget and Vega-Lite
 guides point to it where they say to check in a browser; with them off, no
-guide names `render` ([Render links](#render-links)). MCP server instructions
+media guide teaches `read_page`'s `render` argument
+([Render links](#render-links)). MCP server instructions
 and the upload/edit tool descriptions advertise the relevant guides. The guide tests validate the source/view examples
 against the current admission validators and follow the documentation links.
 
@@ -4303,11 +4305,16 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   same-origin`. Exchange and connect answers are `no-store`.
 - **Not API credentials.** A `pr1.` or `prs1.` value sent as a bearer token
   answers 401 `render_link_invalid`.
-- **Agents.** A `set_view` receipt carries `hint` (`RENDER_LINK_HINT`), which
-  names `read_page` with `render: "link"` and the view's id, and
-  `/llms/views.txt` has a "See what a view draws" section
+- **Agents.** A `set_view` answer carries `hint` (`RENDER_LINK_HINT`): call
+  `read_page` with `render: "link"` and the `view_id` argument once the view
+  is placed on the Page. The Page host adds it when it answers the write,
+  first or replayed, from the flag at that moment; the journal never stores
+  it. The gateway drops it from a Project content answer, where `read_page`
+  refuses `render`. `/llms/views.txt` has a "See what a view draws" section
   ([`agent-media-guides.ts`](agent-media-guides.ts)). `agentGuideResponse`
-  passes the flag to the guides, so neither appears with the flag off.
+  passes the flag to the guides, so with the flag off neither the hint nor
+  the section appears and no media guide teaches the `render` argument.
+  `/llms.txt` lists the render refusal codes either way.
 - **Usage.** The gateway logs `render.link` for each link it answers, on
   the call's surface (`mcp` or `http-tools`). The Page host logs
   `render.open` for each exchange, on `browser-sync`. A render route writes
