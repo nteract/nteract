@@ -4709,6 +4709,9 @@ function restoredUsage(
 const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
 /** When the Page's JSON card is next due from its alarm (cardDuePass). */
 const CARD_DUE_KEY = "host/card-due";
+/** Boots the alarm tries for one due card before it gives up. */
+const CARD_DUE_TRIES = 3;
+type CardDue = { at: number; tries: number };
 
 type HibernatedAttach = {
   ws: WorkerSocket;
@@ -4755,6 +4758,8 @@ export class Page {
   /** The stored CARD_DUE_KEY: undefined until read, null when nothing is
    * due. */
   declare cardDueAt?: number | null;
+  /** Boots already failed for the due card. */
+  declare cardDueTries?: number;
   /** A content change, or a creation, that no live request has armed a
    * card alarm for yet (armCardDue). */
   declare cardDueWanted?: boolean;
@@ -5491,10 +5496,20 @@ export class Page {
   /** Read CARD_DUE_KEY once. */
   async loadCardDue() {
     if (this.cardDueAt === undefined) {
-      const stored = await this.ctx.storage.get<number>(CARD_DUE_KEY);
-      this.cardDueAt ??= typeof stored === "number" && Number.isFinite(stored) ? stored : null;
+      const stored = await this.ctx.storage.get<CardDue>(CARD_DUE_KEY);
+      this.cardDueTries = stored?.tries ?? 0;
+      this.cardDueAt ??=
+        typeof stored?.at === "number" && Number.isFinite(stored.at) ? stored.at : null;
     }
     return this.cardDueAt;
+  }
+
+  /** Store the due card, `tries` boots already failed for it. */
+  async storeCardDue(at: number, tries: number) {
+    await this.ctx.storage.put(CARD_DUE_KEY, { at, tries } satisfies CardDue);
+    this.cardDueAt = at;
+    this.cardDueTries = tries;
+    await this.scheduleNextAlarm();
   }
 
   /** From a live request: when content changed or the Page was created
@@ -5504,30 +5519,49 @@ export class Page {
    * first, and the alarm finds the hash unchanged. */
   async armCardDue(now = Date.now()) {
     if (!this.cardDueWanted || !this.pageCard) return;
-    this.cardDueWanted = false;
     if (this.storageRefusal() || !this.supportsHibernation()) return;
-    if ((await this.loadCardDue()) !== null) return;
-    this.cardDueAt = now + CONTENT_ACTIVITY_INTERVAL_MS;
-    await this.ctx.storage.put(CARD_DUE_KEY, this.cardDueAt);
-    await this.scheduleNextAlarm();
+    this.cardDueWanted = false;
+    try {
+      if ((await this.loadCardDue()) !== null) return;
+      await this.storeCardDue(now + CONTENT_ACTIVITY_INTERVAL_MS, 0);
+    } catch (error) {
+      // Not armed: the next live request tries again.
+      this.cardDueWanted = true;
+      throw error;
+    }
   }
 
   /** From the alarm: write the JSON card if it is due. A change after this
-   * arms the next one. */
+   * arms the next one. A Page that isn't active is skipped without a boot. A
+   * boot that fails is tried again a window later, CARD_DUE_TRIES times in
+   * all, so a Page that can't boot (a format this build doesn't read) isn't
+   * woken on every alarm. */
   async cardDuePass(now: number) {
     const due = await this.loadCardDue();
     if (due === null || due > now) return;
-    // Cleared first: a Page that can't boot (deleted, a format this build
-    // doesn't read) is not tried again on every alarm.
+    const tries = this.cardDueTries ?? 0;
+    // Null before the delete, so an arm that runs meanwhile stores the next
+    // card after it rather than finding this one still due.
     this.cardDueAt = null;
     await this.ctx.storage.delete(CARD_DUE_KEY);
-    await this.documentReady();
+    if (this.metadata && pageState(this.metadata) !== "active") return;
+    try {
+      await this.documentReady();
+    } catch (error) {
+      if (tries + 1 < CARD_DUE_TRIES && this.cardDueAt === null)
+        await this.storeCardDue(now + CONTENT_ACTIVITY_INTERVAL_MS, tries + 1);
+      throw error;
+    }
+    if (pageState(this.metadata) !== "active") return;
     this.pageCard?.request();
     this.pageCard?.pump();
   }
 
   async scheduleNextAlarm({ throwOnError = false } = {}) {
     if (!this.supportsHibernation() || this.storageRefusal()) return;
+    // An evicted host reads its due card back first, so the alarm it armed
+    // before eviction isn't deleted as having nothing to wake for.
+    if (this.pageCard !== null) await this.loadCardDue();
     if (this.alarmRetryAt !== undefined) {
       await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt), throwOnError);
       return;
@@ -5839,7 +5873,6 @@ export class Page {
     if (ws.readyState !== WebSocket.OPEN) return;
     const frame = entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
-    await this.armCardDue();
     this.searchPush?.pump();
     // Starts a pass that waits from before this frame: a retry that is due,
     // or a request no live request has pumped. The pass this frame's own
@@ -5848,6 +5881,8 @@ export class Page {
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
     await this.pumpAfterSyncFrame(frame);
+    // The frame's change was observed once it settled, above.
+    await this.armCardDue().catch((error) => logFailure(error, "page-card"));
   }
 
   /** A hibernated socket has no resident serve loop. Its change listener
@@ -5988,6 +6023,7 @@ export class Page {
         /* Already closed. */
       }
     }
+    if (typeof this.cardDueAt === "number") nextAt = Math.min(nextAt, this.cardDueAt);
     return Math.max(now, nextAt);
   }
 
@@ -6006,6 +6042,12 @@ export class Page {
   async alarm() {
     this.scheduledAlarmAt = undefined;
     await this.ready;
+    // Before the socket work and its backoff: a due card needs neither.
+    try {
+      await this.cardDuePass(Date.now());
+    } catch (error) {
+      logFailure(error, "page-card");
+    }
     if (this.alarmRetryAt !== undefined) {
       const now = Date.now();
       if (now < this.alarmRetryAt) {
@@ -6014,11 +6056,6 @@ export class Page {
       }
       await this.ctx.storage.delete(PAGE_ALARM_BACKOFF_KEY);
       this.alarmRetryAt = undefined;
-    }
-    try {
-      await this.cardDuePass(Date.now());
-    } catch (error) {
-      logFailure(error, "page-card");
     }
     if (!this.hasOpenSyncSockets()) {
       this.alarmFailures = 0;

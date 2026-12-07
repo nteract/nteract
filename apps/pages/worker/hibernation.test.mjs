@@ -1225,23 +1225,28 @@ test("a change or a creation makes the JSON card due a window later, and the ala
   const storage = new HibernatingStorage();
   const writes = [];
   let booted = 0;
-  const page = Object.assign(Object.create(Page.prototype), {
-    ready: Promise.resolve(),
-    env: {},
-    ctx: { storage },
-    hibernated: new Map(),
-    projectLease: null,
-    storageRefusal: () => null,
-    supportsHibernation: () => true,
-    hasOpenSyncSockets: () => false,
-    documentReady: async () => {
-      booted++;
-    },
-    pageCard: {
-      request: () => writes.push("requested"),
-      pump: () => writes.push("pumped"),
-    },
-  });
+  const host = (fields = {}) =>
+    Object.assign(Object.create(Page.prototype), {
+      ready: Promise.resolve(),
+      env: {},
+      ctx: { storage },
+      hibernated: new Map(),
+      projectLease: null,
+      metadata: { deleted: false },
+      storageRefusal: () => null,
+      supportsHibernation: () => true,
+      hasOpenSyncSockets: () => false,
+      documentReady: async () => {
+        booted++;
+      },
+      pageCard: {
+        request: () => writes.push("requested"),
+        pump: () => writes.push("pumped"),
+      },
+      ...fields,
+    });
+  let page = host();
+  const due = () => storage.values.get("host/card-due");
 
   // Nothing changed: nothing is due and no alarm is armed.
   await page.armCardDue();
@@ -1250,7 +1255,7 @@ test("a change or a creation makes the JSON card due a window later, and the ala
   // A creation (or a change) arms one alarm, a content window out, durably.
   page.cardDueWanted = true;
   await page.armCardDue();
-  assert.equal(storage.values.get("host/card-due"), now + 60_000);
+  assert.deepEqual(due(), { at: now + 60_000, tries: 0 });
   assert.equal(storage.alarmAt, now + 60_000);
   // A later change in the window keeps the first time.
   t.mock.timers.tick(20_000);
@@ -1258,8 +1263,11 @@ test("a change or a creation makes the JSON card due a window later, and the ala
   await page.armCardDue();
   assert.equal(storage.alarmAt, now + 60_000);
 
-  // An evicted host reads the due time back; an early alarm writes nothing.
-  page.cardDueAt = undefined;
+  // Evicted: a new host that schedules for any other reason keeps the alarm.
+  page = host();
+  await page.scheduleNextAlarm();
+  assert.equal(storage.alarmAt, now + 60_000, "the due card keeps its wake");
+  // An early alarm writes nothing.
   await page.cardDuePass(Date.now());
   assert.deepEqual(writes, []);
 
@@ -1269,19 +1277,44 @@ test("a change or a creation makes the JSON card due a window later, and the ala
   await Page.prototype.alarm.call(page);
   assert.equal(booted, 1);
   assert.deepEqual(writes, ["requested", "pumped"]);
-  assert.equal(storage.values.has("host/card-due"), false);
+  assert.equal(due(), undefined);
   assert.equal(page.cardDueAt, null);
 
-  // A Page that can't boot isn't tried again on the next alarm.
+  // A failed write leaves the change wanted, for the next live request.
+  const put = storage.put;
+  storage.put = async () => {
+    throw new Error("storage unavailable");
+  };
+  page.cardDueWanted = true;
+  await assert.rejects(page.armCardDue(), /storage unavailable/);
+  assert.equal(page.cardDueWanted, true);
+  assert.equal(page.cardDueAt, null);
+  storage.put = put;
+  await page.armCardDue();
+  assert.deepEqual(due(), { at: Date.now() + 60_000, tries: 0 });
+
+  // A boot that fails is tried again a window later, three boots in all.
+  page.documentReady = async () => {
+    throw new Error("boot failed");
+  };
+  for (const tries of [1, 2]) {
+    t.mock.timers.tick(60_000);
+    await Page.prototype.alarm.call(page);
+    assert.deepEqual(due(), { at: Date.now() + 60_000, tries });
+  }
+  t.mock.timers.tick(60_000);
+  await Page.prototype.alarm.call(page);
+  assert.equal(due(), undefined, "the third failed boot gives up");
+  assert.equal(page.cardDueAt, null);
+
+  // A trashed Page's due card is dropped without a boot.
+  page.documentReady = async () => assert.fail("no boot for a trashed Page");
   page.cardDueWanted = true;
   await page.armCardDue();
+  page.metadata = { deleted: true, trash: { at: Date.now() } };
   t.mock.timers.tick(60_000);
-  page.documentReady = async () => {
-    throw new Error("Page deleted");
-  };
   await Page.prototype.alarm.call(page);
-  assert.equal(storage.values.has("host/card-due"), false);
-  assert.equal(page.cardDueAt, null);
+  assert.equal(due(), undefined);
 
   // A host without a card writer (no assets bucket) arms nothing.
   page.pageCard = null;
