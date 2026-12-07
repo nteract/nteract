@@ -5,6 +5,7 @@ import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
 import { textPath } from "../model/richtext.ts";
 import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { footnoteDefinitions } from "../model/footnotes.ts";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 
@@ -411,6 +412,37 @@ test("an insert after a node deleted since the read refuses edit_conflict", asyn
     ),
     (error) => error.status === 409 && error.code === "stale_revision",
   );
+});
+
+test("an insert that rewrites a footnote needs the exact revision", async (t) => {
+  const f = fixture(t);
+  const note = "11111111-1111-4111-8111-111111111111";
+  const body = () => footnoteDefinitions(f.handle.doc(), [note])[0].markdown;
+  f.edit([{ op: "insert_markdown", markdown: `Noted.[^${note}]\n\n[^${note}]: Initial note.` }]);
+  const args = await f.args({
+    conflict_scope: undefined,
+    operations: [
+      { op: "insert_markdown", markdown: `Again.[^${note}]\n\n[^${note}]: Agent note.` },
+    ],
+  });
+  // Another writer revises the note the insert defines again.
+  f.edit([{ op: "set_footnote", note_id: note, markdown: "Their revision." }]);
+  const before = A.save(f.handle.doc());
+  await assert.rejects(
+    documentMutation(f.context(args)),
+    (error) => error.status === 409 && error.code === "stale_revision",
+  );
+  assert.deepEqual(A.save(f.handle.doc()), before);
+  assert.equal(body(), "Their revision.");
+  assert.equal(f.applications(), 0);
+  assert.equal(operationEntries(f).length, 0);
+  // Read again, the same insert rewrites the note as it does at any current
+  // revision.
+  const receipt = await documentMutation(
+    f.context({ ...args, nonce: `current-${crypto.randomUUID()}`, revision: await f.revision() }),
+  );
+  assert.equal(receipt.concurrency, undefined);
+  assert.equal(body(), "Agent note.");
 });
 
 test("an insert past a changed revision refuses as it does at the current one", async (t) => {

@@ -1561,16 +1561,16 @@ nothing it depends on changed since your read:
   structure. Deleted/reinserted lookalike text does not count as the same
   target.
 - An insert depends on the node its after_node_id names. The id must still name
-  the same kind of thing: a top-level node, a list item, a table row or a
-  block. Text changed inside that node doesn't matter. An insert at the Page's
-  start (after_node_id null) or end (omitted) depends on nothing.
+  the same kind of thing: a top-level node, an item of the same kind of list, a
+  table row or a block. Text changed inside that node doesn't matter. An insert
+  at the Page's start (after_node_id null) or end (omitted) depends on nothing.
 
 Unrelated edits, including elsewhere in the same rich-text block, are preserved,
 so you can keep editing one paragraph, or adding sections, while a person types
 in another. A changed passage refuses the whole batch with edit_conflict. So
 does an insert whose node was deleted (reason anchor_deleted) or became another
-kind of node, such as a paragraph made a list item
-(anchor_structure_changed).
+kind of node, such as a paragraph made a list item or a bullet item made a task
+item (anchor_structure_changed).
 
 An insert that applies past a change lands directly after its node, ahead of
 anything another writer put there since your read. It is refused as it would be
@@ -1584,8 +1584,10 @@ Every other batch needs the exact current revision, and past it refuses
 stale_revision: delete_node, replace_nodes, move_nodes, set_title, set_image,
 set_footnote, format_match with all, set_node on a dataframe, any of these
 beside another operation, an insert after an id made later than your revision,
-and a batch whose passage targets overlap or whose passage operation matches
-text an earlier operation wrote. When a passage in such a batch changed, the
+insert_markdown that defines a footnote the Page already holds by its note id
+([^<note_id>]: body rewrites that note, as set_footnote does), and a batch
+whose passage targets overlap or whose passage operation matches text an
+earlier operation wrote. When a passage in such a batch changed, the
 refusal can be edit_conflict instead. Reconsider the batch against the current
 content, as stale_revision describes, then resend at current_revision.
 set_source, delete_source and set_view never conflict with a Page change: they

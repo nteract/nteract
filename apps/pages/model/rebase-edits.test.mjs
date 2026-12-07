@@ -5,6 +5,7 @@ import { createPageData, initializePage, orderedBlockIds, applyPageOperation } f
 import { textPath, updateSpansExactly } from "./richtext-format.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { footnoteDefinitions } from "./footnotes.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
 import { projectReadContent } from "./read-content.ts";
@@ -171,6 +172,40 @@ test("an insert after a node that became another kind of thing refuses edit_conf
   );
 });
 
+test("an insert after an item of a list that changed kind refuses edit_conflict", () => {
+  const { doc, key, items, heads } = fixture("- one\n- two");
+  const path = textPath(key);
+  // Another writer turns the bullet list into an ordered one in place. Each
+  // item's paragraph marker lives on, so the ids still name list items.
+  const retyped = (value) =>
+    String(value.type) === "unordered-list-item"
+      ? { ...value, type: "ordered-list-item" }
+      : { ...value, parents: value.parents.map(() => "ordered-list-item") };
+  const moved = A.change(A.clone(doc), (draft) => {
+    updateSpansExactly(
+      draft,
+      path,
+      A.spans(draft, path).map((span) =>
+        span.type === "block" ? { ...span, value: retyped(span.value) } : span,
+      ),
+      updateSpansConfig,
+    );
+  });
+  const list = listItemsInBlock(moved, key);
+  assert.deepEqual(
+    list.items.map((item) => [item.id, item.listKind]),
+    items.map((id) => [id, "ordered-list"]),
+  );
+  // Bullet items no longer fit the list, and the caller can't know that.
+  conflicts(
+    moved,
+    heads,
+    [insert("- three", { after_node_id: items[1] })],
+    items[1],
+    "anchor_structure_changed",
+  );
+});
+
 test("an insert after an id no read at that revision gave is left to page scope", () => {
   const { doc, key, nodes, items, heads } = fixture();
   const moved = write(doc, [insert("Later.", { after_node_id: nodes[0] })]);
@@ -223,6 +258,65 @@ test("passage operations and inserts share a batch in any order", () => {
       () => write(current, ambiguous),
       (error) => error.editReason === "match_many",
     );
+});
+
+test("an edge insert leaves a blank block alone when a later operation names a node in it", () => {
+  let doc = A.from(createPageData({ pageId: "rebase_blank", title: "Blank" }));
+  doc = A.change(doc, (draft) => initializePage(draft, ""));
+  const key = orderedBlockIds(doc)[0];
+  // A blank block: one paragraph that holds only spaces.
+  doc = A.change(doc, (draft) => A.splice(draft, textPath(key), 1, 0, "   "));
+  const [paragraph] = nodeAddresses(doc, key);
+  const heads = A.getHeads(doc);
+  const moved = write(doc, [{ op: "set_title", title: "Renamed" }]);
+  // Alone, the insert takes the place of the blank paragraph, id included.
+  const alone = rebased(moved, heads, [insert("alpha   omega")]);
+  assert.deepEqual(orderedBlockIds(alone), [key]);
+  assert.deepEqual(nodeAddresses(alone, key), [paragraph]);
+  // Ahead of an operation on that paragraph it goes to a block of its own,
+  // so the operation edits the spaces the guard proved, never the new text.
+  const batch = [insert("alpha   omega"), replace(paragraph, "   ", "kept")];
+  for (const current of [doc, moved]) {
+    const after = current === doc ? write(doc, batch) : rebased(moved, heads, batch);
+    assert.deepEqual(lines(after), ["kept", "alpha   omega"]);
+    assert.equal(orderedBlockIds(after).length, 2);
+    assert.deepEqual(nodeAddresses(after, key), [paragraph]);
+  }
+});
+
+test("Markdown that rewrites a footnote the Page holds is left to page scope", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const fresh = "22222222-2222-4222-8222-222222222222";
+  const base = write(fixture().doc, [insert(`Noted.[^${id}]\n\n[^${id}]: Initial note.`)]);
+  const heads = A.getHeads(base);
+  const moved = write(base, [{ op: "set_footnote", note_id: id, markdown: "Their revision." }]);
+  const body = (doc, note_id) => footnoteDefinitions(doc, [note_id])[0].markdown;
+  assert.equal(body(moved, id), "Their revision.");
+  for (const markdown of [
+    `Again.[^${id}]\n\n[^${id}]: Mine.`,
+    `[^${id}]: Mine.`,
+    `Indented.\n\n   [^${id}]: Mine.`,
+    `Windows line ends.\r\n\r\n[^${id}]: Mine.\r\n`,
+  ])
+    assert.equal(rebaseEdits(moved, heads, [insert(markdown)]), null, JSON.stringify(markdown));
+  // One such insert leaves the whole batch undecided.
+  assert.equal(
+    rebaseEdits(moved, heads, [
+      insert("Fine."),
+      insert(`[^${id}]: Mine.`, { after_node_id: null }),
+    ]),
+    null,
+  );
+  // A reference rewrites nothing. Neither does a definition under a label of
+  // the caller's own, or under an id the Page holds no note for: both make a
+  // new note.
+  const after = rebased(moved, heads, [
+    insert(`Cited again.[^${id}]`),
+    insert("Labelled.[^mine]\n\n[^mine]: A new note."),
+    insert(`Named.[^${fresh}]\n\n[^${fresh}]: Another new note.`),
+  ]);
+  assert.equal(body(after, id), "Their revision.");
+  assert.equal(body(after, fresh), "Another new note.");
 });
 
 test("a changed passage refuses a batch that also inserts", () => {

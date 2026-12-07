@@ -504,6 +504,8 @@ line in the same Page Markdown input. A definition holds one line of inline
 Markdown, including links and formatting. Reads return the stable note UUID
 in the marker and the referenced definitions in `footnotes`. To revise a
 body, send `set_footnote` with its `note_id` and `markdown` to `edit_page`.
+A definition line whose label is a note id the Page holds replaces that note's
+body too. Past a changed revision both refuse `stale_revision`.
 
 Each reference is a selectable Wordgard inline leaf. Its body lives at
 `doc["footnote:" + note_id].richText` in the same Automerge document.
@@ -3884,11 +3886,12 @@ With no scope, an insert past a changed revision depends on its anchor alone
 (`rebaseEdits` in [model/rebase-edits.ts](model/rebase-edits.ts)). The Page's
 start (`after_node_id: null`) and end (omitted) name no node, so those inserts
 always pass. An id must name the same kind of thing at the revision read and
-now: a top-level node, a list item, a table row or a block. One that names
-nothing now refuses `edit_conflict` with the reason `anchor_deleted`, and one
-that names another kind `anchor_structure_changed`; a paragraph wrapped into a
-list item keeps its id and changes kind. Text changed inside the anchor is no
-conflict. The insert then runs on the Page as it is now, and what it refuses
+now: a top-level node, an item of the same kind of list, a table row or a
+block. One that names nothing now refuses `edit_conflict` with the reason
+`anchor_deleted`, and one that names another kind `anchor_structure_changed`;
+a paragraph wrapped into a list item keeps its id and changes kind, and so does
+an item whose list became another kind of list. Text changed inside the anchor
+is no conflict. The insert then runs on the Page as it is now, and what it refuses
 at a current revision it refuses here (`nodes_would_join`,
 `table_column_mismatch`). Nothing compares the new content with what another
 writer added since the read.
@@ -3896,16 +3899,21 @@ writer added since the read.
 Passage operations and inserts share a batch in any order. An insert writes
 whole nodes at a node boundary, so it changes no stored run of text between two
 node markers, and a passage operation finds its match and context inside one
-such run. The passage the guard proved is still a match when its operation
-runs after an insert; when the batch's own new text matches too, the operation
-refuses `match_many` as it does at a current revision.
+such run. A blank edge block is the one place an insert writes over stored
+nodes, and it stays out of one that a later operation names a node in
+([model/flow-placement.ts](model/flow-placement.ts)). The passage the guard
+proved is still a match when its operation runs after an insert; when the
+batch's own new text matches too, the operation refuses `match_many` as it does
+at a current revision.
 
 With no scope, a batch the host can't decide past a changed revision refuses
 `stale_revision`, never a refusal of the guard's own: a batch holding any
 operation other than these, `format_match` with `all`, `set_node` on a
 dataframe, a selector that finds nothing at the revision read, overlapping
-targets, a passage operation that matches text an earlier operation wrote, or
-an insert after an id the revision read didn't hold. The same request may
+targets, a passage operation that matches text an earlier operation wrote, an
+insert after an id the revision read didn't hold, or `insert_markdown` with a
+definition line for a note id the Page holds (`[^<note_id>]: body`), which
+replaces that note's body as `set_footnote` does. The same request may
 apply as sent at the current revision, where it runs as page scope runs it.
 The passage guard reads a batch in order, so a changed passage ahead of such
 an operation refuses `edit_conflict` first. `"target"` refuses overlapping
@@ -4378,7 +4386,8 @@ still replay the recorded receipt; these guards run only for new intents.
   ([model/flow-placement.ts](model/flow-placement.ts)). The batch repairs
   that block's markers first, and the receipt reports `block` and `nodes`. A
   blank edge block (a new Page's empty paragraph) takes the content in place
-  of its empty paragraph. The insert makes a new block at that end instead
+  of its paragraphs, and the first of them keeps its id. The insert makes a new
+  block at that end instead
   when the Page has no block, the edge block would pass
   `MAX_PASSAGE_BLOCK_LENGTH` or the batch's in-place budget, it holds
   content this build reads lossily or nodes it can't name, or the new
@@ -4386,8 +4395,10 @@ still replay the recorded receipt; these guards run only for new intents.
   when a later operation in the batch names the edge block by its own id, in
   `node_id` or `after_node_id` (such as an insert after the block or a
   block-scoped passage edit), so no later operation places content before it or
-  matches across it unexpectedly, and for `null` when the first block opens with
-  unmarked text the batch didn't repair. The receipt then reports the new block's `node_id` and
+  matches across it unexpectedly, when the edge block is blank and a later
+  operation names a node in it, so that operation reads the node the caller
+  named and never the new content, and for `null` when the first block opens
+  with unmarked text the batch didn't repair. The receipt then reports the new block's `node_id` and
   `nodes`. The batch repairs the edge block's markers before any operation
   runs, whether or not the insert lands there. Concurrent writers that
   append at the same end share the last block: two lists of the same kind
