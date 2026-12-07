@@ -100,6 +100,8 @@ export class HostDocReplica {
   #onChange: (() => void) | undefined;
 
   #lookup: AbortController | undefined;
+  /** The running lookup's timeout; a cancelled lookup's goes with it. */
+  #deadline: Subscription | undefined;
 
   #timer: Subscription | undefined;
   /**
@@ -276,18 +278,17 @@ export class HostDocReplica {
   }
 
   /**
-   * The replica's connection closed and no other follows: nothing it holds
-   * looks the document up again. A lookup or retry in flight closes, which
-   * its holders read as still pending (view-store.ts); a derivation still
-   * settling steps nothing. A replica that holds its document keeps it, and
-   * one the host answered keeps that answer. An absent replica's look-again
-   * timer still ends its rest, and starts a lookup only if an ask landed
-   * before the halt (host-doc-open-machine.ts `cooled`).
+   * The replica's connection closed and no other follows
+   * (host-doc-open-machine.ts `halt`). After it no lookup is in flight and
+   * no timer is armed, and neither starts again: a lookup or retry closes,
+   * which its holders read as still pending (view-store.ts), and an absent
+   * replica's rest ends with its answer kept. A derivation still settling
+   * steps nothing. A replica that holds its document keeps it, and one the
+   * host answered keeps that answer.
    */
   halt() {
     this.#epoch++;
-    const { name } = this.state$.snapshot();
-    if (name === "opening" || name === "retrying") this.step({ type: "close" });
+    return this.step({ type: "halt" });
   }
 
   /** The replica closed or is being replaced. */
@@ -336,6 +337,8 @@ export class HostDocReplica {
       case "cancel":
         this.#lookup?.abort();
         this.#lookup = undefined;
+        this.#deadline?.unsubscribe();
+        this.#deadline = undefined;
         return;
       case "schedule":
         return this.#arm(effect.delay, () => ({ type: "timer", attempt: effect.attempt }));
@@ -407,12 +410,15 @@ export class HostDocReplica {
     const lookup = new AbortController();
     this.#lookup = lookup;
     const link = this.#link();
+    this.#deadline?.unsubscribe();
     const deadline = timer(this.#lookupTimeout, this.#scheduler).subscribe(() =>
       lookup.abort(Object.assign(Error("The lookup timed out"), { name: "TimeoutError" })),
     );
+    this.#deadline = deadline;
 
     const settle = (event: HostDocOpenEvent) => {
       deadline.unsubscribe();
+      if (this.#deadline === deadline) this.#deadline = undefined;
       if (this.#lookup === lookup) this.#lookup = undefined;
       const reason = lookup.signal.reason as { name?: unknown } | null | undefined;
       if (lookup.signal.aborted && reason?.name !== "TimeoutError") return;

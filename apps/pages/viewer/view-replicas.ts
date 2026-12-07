@@ -273,9 +273,10 @@ export class ViewReplicas {
   }
 
   /** The connection closed and no other follows: every view replica halts
-   * (host-doc-replica.ts `halt`), so a view keeps what it draws. Holds,
-   * slots and close delays stand. A replica opened later looks its view up
-   * only while `linked()` says a connection is admitted. */
+   * (host-doc-replica.ts `halt`), so no lookup is in flight and no lookup
+   * or look-again timer is armed, and each view reads what it read before.
+   * Holds, slots and close delays stand. A replica opened later looks its
+   * view up only while `linked()` says a connection is admitted. */
   halt() {
     for (const entry of this.#entries.values()) entry.replica?.halt();
   }

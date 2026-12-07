@@ -620,10 +620,15 @@ function linkedReplica(options = {}) {
   const r = replica({ linked: () => link.up, ignoreAbort: true, ...options });
   return {
     ...r,
-    /** Drop the link and halt, then run past every timer. */
+    /** Drop the link and halt. Right after it no timer is armed. */
     async halt() {
       link.up = false;
       r.sources.halt();
+      assert.equal(
+        r.scheduler.actions.filter((action) => !action.closed).length,
+        0,
+        "no timer is armed after the halt",
+      );
       await tick();
     },
     async runOut() {
@@ -677,7 +682,8 @@ test("a halt with a derivation pending steps nothing when it settles", async () 
   assert.equal(r.repo.calls.length, 0);
 });
 
-test("a halt while an absent replica rests keeps its answer and looks nothing up", async () => {
+/** A replica whose derived lookups missed until it rests, cooling. */
+async function resting() {
   const r = linkedReplica();
   r.sources.discovered(none);
   const stop = r.sources.demand();
@@ -689,11 +695,33 @@ test("a halt while an absent replica rests keeps its answer and looks nothing up
     await tick();
   }
   assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
+  return { r, stop };
+}
+
+test("a halt while an absent replica rests ends the rest, keeps its answer and looks nothing up", async () => {
+  const { r, stop } = await resting();
   await r.halt();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
-  // The standing demand no longer runs a lookup: the window ends the rest
-  // and nothing else. The replica reads absent, and its view missing, as
-  // before the halt.
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
+  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
+  stop();
+});
+
+test("a halt drops an ask that waited for the window, so no lookup runs when it would end", async () => {
+  const { r, stop } = await resting();
+  // A second widget asks during the rest.
+  r.sources.want();
+  await tick();
+  assert.deepEqual(r.state(), {
+    name: "absent",
+    id: DERIVED,
+    misses: 1,
+    cooling: true,
+    asked: true,
+  });
+  await r.halt();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
   await r.runOut();
   assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
   assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
