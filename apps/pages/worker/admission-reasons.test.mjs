@@ -90,6 +90,11 @@ test("admission logs are one JSON line with no principal, token, message or Page
   const second = JSON.parse(lines[1]);
   assert.equal(second.stage, "unknown");
   assert.equal(second.credential, "none");
+  logAdmissionDenied(Error("x"), {
+    stage: "page",
+    identity: { credentialKind: "render-capability" },
+  });
+  assert.equal(JSON.parse(lines[2]).credential, "render-capability");
 });
 
 test("client close interpretation accepts only matching code and reason pairs", () => {
