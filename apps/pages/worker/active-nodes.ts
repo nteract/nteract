@@ -156,16 +156,17 @@ export class ActiveNodes {
 
   /** A read's node lookup: `nodeIds` once per block, within READ_UNITS
    * characters of text. A block that is gone has no nodes. One that can't
-   * be read or is past the budget answers null: its activity is unknown,
-   * not absent. */
+   * be read, has no node ids or is past the budget answers null: its
+   * activity is unknown, not absent. */
   private nodeLookup(doc: A.Doc<PageDoc>) {
     let units = 0;
     const cache = new Map<string, NodeIdEntry[] | null>();
     const look = (block: string) => {
       const cost = doc.blocks[block]?.richText?.length;
+      if (cost === undefined) return [];
       // Automerge joins path segments with "/": such a key has no ids
       // (nativeNodes in model/read-changes.ts).
-      if (cost === undefined || block.includes("/")) return [];
+      if (block.includes("/")) return null;
       if (units + cost > READ_UNITS) return null;
       units += cost;
       try {

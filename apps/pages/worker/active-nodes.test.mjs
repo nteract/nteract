@@ -792,3 +792,60 @@ test("a commit is recorded by its heads, with no document", () => {
   assert.equal(f.activity.read(doc).active_nodes.length, 1);
   assert.equal(f.activity.changed.length, 4, "heads, beforeHeads, patches and the host prefix");
 });
+
+test("unread edits to a block's text go with the text a later commit replaces", () => {
+  const f = fixture();
+  f.change((d) => A.splice(d, f.path, 2, 0, "human"));
+  f.change(
+    (d) => {
+      d.blocks[f.block].richText = "";
+      setRichMarkdown(d, f.block, "One.\n\nTwo.");
+    },
+    { actor: prefix + "01", author: "aabb0011" },
+  );
+  const read = f.activity.read(f.doc());
+  assert.equal(read.active_nodes_truncated, undefined);
+  assert.deepEqual(
+    entries(read),
+    f
+      .ids()
+      .map(({ id }) => `agent:${id}`)
+      .sort(),
+  );
+});
+
+test("two concurrent text objects arriving in one commit mark the winner's nodes", () => {
+  const f = fixture();
+  const rewrite = (text) => (d) => {
+    d.blocks[f.block].richText = "";
+    setRichMarkdown(d, f.block, text);
+  };
+  const before = A.getHeads(f.doc());
+  const one = A.change(A.clone(f.doc(), { actor: "00000001" }), rewrite("One.\n\nTwo."));
+  const other = A.change(A.clone(f.doc(), { actor: "00000002" }), rewrite("Three.\n\nFour."));
+  const merged = A.merge(one, other);
+  f.activity.changed(
+    A.getHeads(merged),
+    before,
+    A.diff(merged, before, A.getHeads(merged)),
+    prefix,
+  );
+  f.adopt(merged);
+  const read = f.activity.read(merged);
+  assert.equal(read.active_nodes_truncated, undefined);
+  assert.deepEqual(
+    entries(read),
+    f
+      .ids()
+      .map(({ id }) => `human:${id}`)
+      .sort(),
+  );
+});
+
+test("an edit in a block whose key holds a slash is unknown, not absent", () => {
+  const f = fixture();
+  f.change((d) => {
+    d.blocks["a/b"] = { position: "a1", richText: "Slash." };
+  });
+  assert.deepEqual(f.activity.read(f.doc()), { active_nodes_truncated: true });
+});
