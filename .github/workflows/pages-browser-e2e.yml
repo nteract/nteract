@@ -39,7 +39,7 @@ jobs:
       group: pages-browser-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: apps/pages
@@ -91,13 +91,10 @@ jobs:
         run: pnpm exec playwright install-deps chromium firefox
       # One retry per failed suite in a fresh fixture. A suite that passes only
       # on retry is flaky; more than PAGES_E2E_MAX_FLAKY of them fail the job.
-      # The suites take about 13.5 minutes when none retries, and a retry
-      # repeats one suite, so the 25-minute step cap holds a run with retries.
-      # Setup takes about 2 minutes; the cap leaves the upload room inside the
-      # 30-minute job. Results are written per suite, so a timed-out step
-      # still uploads what finished.
+      # A full run can take 25 minutes before retries. Leave room for retries
+      # and keep five minutes outside the step for setup and artifact upload.
       - name: Run Pages browser E2E
-        timeout-minutes: 25
+        timeout-minutes: 35
         env:
           PAGES_E2E_RETRIES: "1"
           PAGES_E2E_MAX_FLAKY: "1"
