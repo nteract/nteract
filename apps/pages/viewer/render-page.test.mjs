@@ -7,13 +7,7 @@ import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
 import { NEVER, VirtualTimeScheduler } from "rxjs";
 import { until } from "../sync/test-helpers.mjs";
-import { blockAddress } from "../model/addresses.ts";
-import {
-  applyPageOperation,
-  createPageData,
-  initializePage,
-  orderedBlockIds,
-} from "../model/page.ts";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 
 // Wordgard mounts real DOM: give it a jsdom window. jsdom has no layout.
 const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
@@ -335,7 +329,6 @@ const placed = (markdown, viewId) =>
             op: "insert_node",
             type: "view",
             attrs: { view_id: viewId },
-            after_node_id: blockAddress(draft, orderedBlockIds(draft).at(-1)),
           },
         ],
       },
