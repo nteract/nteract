@@ -54,6 +54,7 @@ import {
 } from "./comment-nav.ts";
 import { PageExcerpt, PassageSnippet } from "./PageExcerpt.tsx";
 import { threadMark } from "./comment-thread-mark.ts";
+import { threadActivityLines } from "./activity.ts";
 import "./comments.css";
 
 export type CommentFilter = "open" | "mine" | "resolved";
@@ -107,6 +108,11 @@ export type CommentSession = {
   commentMessage: (threadId: string, messageId: string) => StoredCommentMessage | null | undefined;
   retryComments: () => void;
   watchCommentDrafts?: import("./session.ts").PageSession["watchCommentDrafts"];
+  now?: () => number;
+  threadActivity?: import("./activity.ts").ActivitySessionLike["threadActivity"];
+  commentTypingPeers?: import("./activity.ts").ActivitySessionLike["commentTypingPeers"];
+  watchPresence?: (fn: () => void) => () => void;
+  publishCommentTyping?: (threadId: string | null) => void;
 };
 export type CommentTarget = { id?: string | null; source?: string; request?: unknown };
 export type EditingMessageState = {
@@ -1337,10 +1343,16 @@ function ThreadView({
   // discarded. Reload counts it until then.
   const keptDraft = !canReply && hasDraft(value);
   const [replying, setReplying] = useState(() => hasDraft(value));
+  const [, bumpPresence] = useReducer((n: number) => n + 1, 0);
 
   const form: import("react").RefObject<HTMLDivElement | null> = useRef(null);
 
   const replyButton: import("react").RefObject<HTMLButtonElement | null> = useRef(null);
+  useEffect(() => session.watchPresence?.(bumpPresence), [session]);
+  useEffect(() => {
+    if (!replying || !canReply) session.publishCommentTyping?.(null);
+  }, [session, replying, canReply]);
+  useEffect(() => () => session.publishCommentTyping?.(null), [session, thread.id]);
   useEffect(() => {
     if (replyRequest && canReply) setReplying(true);
   }, [replyRequest, canReply]);
@@ -1353,6 +1365,7 @@ function ThreadView({
     });
     return () => cancelAnimationFrame(frame);
   }, [replying, replyRequest]);
+  const activityLines = threadActivityLines(session, thread.id);
   return (
     <div className="thread-view" data-thread-id={thread.id} tabIndex={-1}>
       <div className="thread-view-scroll">
@@ -1436,6 +1449,23 @@ function ThreadView({
           )}
         </div>
       </div>
+      {activityLines.length > 0 && (
+        <div className="thread-activity">
+          {activityLines.map((line) => (
+            <p
+              key={line.key}
+              className={
+                line.stale ? "thread-activity-line thread-activity-stale" : "thread-activity-line"
+              }
+              data-activity-kind={line.kind}
+              data-activity-stale={line.stale ? "true" : undefined}
+            >
+              <span className="thread-activity-dot" aria-hidden="true" />
+              <span>{line.text}</span>
+            </p>
+          ))}
+        </div>
+      )}
       {(canReply || keptDraft) && (
         <div className="thread-composer" ref={form}>
           {keptDraft && <p className="muted thread-kept-draft">Unsent reply</p>}
@@ -1444,10 +1474,14 @@ function ThreadView({
               label="Reply"
               compact
               value={value}
-              onChange={onChange}
+              onChange={(next) => {
+                onChange(next);
+                if (canReply) session.publishCommentTyping?.(hasDraft(next) ? thread.id : null);
+              }}
               disabled={!canReply}
               images={{ pageId: session.pageId, canUpload: session.canComment && session.canWrite }}
               onDiscard={() => {
+                session.publishCommentTyping?.(null);
                 onChange("");
                 if (!keptDraft) {
                   setReplying(false);
@@ -1455,6 +1489,7 @@ function ThreadView({
                 }
               }}
               submit={(draft) => {
+                session.publishCommentTyping?.(null);
                 const [content, spans] = draftComment(draft);
                 return session.comment(
                   { action: "reply", thread_id: thread.id, ...content },
@@ -1463,12 +1498,20 @@ function ThreadView({
               }}
               onBusyChange={onSending}
               onSuccess={() => {
+                session.publishCommentTyping?.(null);
                 const restore = form.current?.contains(document.activeElement);
                 setReplying(false);
                 if (restore)
                   requestAnimationFrame(() => replyButton.current?.focus({ preventScroll: true }));
               }}
-              onCancel={keptDraft ? undefined : () => setReplying(false)}
+              onCancel={
+                keptDraft
+                  ? undefined
+                  : () => {
+                      session.publishCommentTyping?.(null);
+                      setReplying(false);
+                    }
+              }
               cancelLabel="Hide reply"
             />
           ) : (

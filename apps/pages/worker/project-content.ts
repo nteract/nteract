@@ -20,6 +20,7 @@ export const PROJECT_CONTENT_OPERATIONS = new Set([
   "list_page_comments",
   "manage_page_comment",
   "read_page_presence",
+  "report_comment_activity",
   "report_page_progress",
   "create_page_asset_upload",
   "reply_page_comment",

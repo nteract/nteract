@@ -388,3 +388,103 @@ test("a caret fades and expires on the viewer's clock from the times the host pu
   assert.deepEqual(stateOf(5000 + 15_000), { a1: "idle" });
   assert.deepEqual(stateOf(5000 + 60_000), {});
 });
+
+test("thread_activity parses stale/expiry times and formats agent states, messages, stale note, and human typing", async () => {
+  const { activitySnapshot, threadActivityLines } = await import("./activity.ts");
+  const observed = "2026-10-31T00:00:00.000Z";
+  const snapshot = activitySnapshot(
+    {
+      kind: "page-activity",
+      epoch: "e1",
+      revision: 1,
+      observed_at: observed,
+      progress: [],
+      thread_activity: [
+        {
+          activity_id: "ta1",
+          thread_id: "t1",
+          principal: "user:kyle",
+          displayName: "Kyle",
+          driver: "Chalkie",
+          actor: { id: "agent:chalkie" },
+          agent: "spoofed-agent",
+          state: "computing",
+          message: "querying scc-rpttf-panel",
+          updated_at: observed,
+          stale_at: "2026-10-31T00:00:45.000Z",
+          expires_at: "2026-10-31T00:05:00.000Z",
+        },
+        {
+          activity_id: "ta2",
+          thread_id: "t1",
+          principal: "user:pat",
+          displayName: "Pat",
+          driver: "API",
+          agent: "self-asserted-name",
+          state: "searching",
+          updated_at: "2026-10-30T23:59:55.000Z",
+          stale_at: "2026-10-31T00:00:40.000Z",
+          expires_at: "2026-10-31T00:04:55.000Z",
+        },
+        // Malformed entry is dropped without affecting valid ones.
+        {
+          activity_id: "bad",
+          thread_id: "t1",
+          principal: "user:x",
+          displayName: "X",
+          driver: "API",
+          state: "invalid-state",
+          expires_at: "2026-10-31T00:05:00.000Z",
+        },
+      ],
+    },
+    10_000,
+  );
+  assert.equal(snapshot.threadActivity.size, 2);
+  const peers = new Map([
+    [
+      "p1",
+      {
+        thread_id: "t1",
+        at: 10_000,
+        until: 22_000,
+        displayName: "Alice",
+        profile: { principal: "user:alice", displayName: "Alice", driver: "Browser" },
+      },
+    ],
+    [
+      "p2",
+      {
+        thread_id: "t1",
+        at: 10_000,
+        until: 22_000,
+        displayName: "Bob",
+        profile: { principal: "user:bob", displayName: "Bob", driver: "Browser" },
+      },
+    ],
+  ]);
+  const session = { threadActivity: snapshot.threadActivity, commentTypingPeers: peers };
+  // Active: verified actor uses agentDisplayName; non-actor uses authenticated displayName (not self-asserted agent).
+  assert.deepEqual(
+    threadActivityLines(session, "t1", 10_000).map((line) => [line.kind, line.text, line.stale]),
+    [
+      ["agent", "Agent agent: — querying scc-rpttf-panel", false],
+      ["agent", "Pat is searching…", false],
+      ["peer", "Alice and Bob are typing…", false],
+    ],
+  );
+  // After 45s without update: both agents are stale, human typing expired at +12s.
+  assert.deepEqual(
+    threadActivityLines(session, "t1", 10_000 + 45_000).map((line) => [
+      line.kind,
+      line.text,
+      line.stale,
+    ]),
+    [
+      ["agent", "Agent agent: — querying scc-rpttf-panel (no recent update)", true],
+      ["agent", "Pat is searching… (no recent update)", true],
+    ],
+  );
+  // After 5 minutes: expired and cleared.
+  assert.deepEqual(threadActivityLines(session, "t1", 10_000 + 300_000), []);
+});

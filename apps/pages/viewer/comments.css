@@ -1551,6 +1551,59 @@ button.anchor-chip:hover {
 .comments .thread-view .message-run + .message-run {
   margin-top: 14px;
 }
+.thread-activity {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--muted-foreground);
+}
+.thread-activity-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  min-width: 0;
+}
+.thread-activity-line span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-activity-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  opacity: 0.75;
+  animation: thread-activity-pulse 1.6s ease-in-out infinite;
+}
+.thread-activity-stale {
+  opacity: 0.65;
+}
+.thread-activity-stale .thread-activity-dot {
+  background: var(--muted-foreground);
+  animation: none;
+}
+@keyframes thread-activity-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-activity-dot {
+    animation: none;
+  }
+}
 .thread-composer {
   flex: none;
   padding: 10px 12px 12px;

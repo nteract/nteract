@@ -56,6 +56,7 @@ import { connectUrl, requestConnect } from "./early-session.ts";
 import { PAGE_RECONNECTING, SAVE_UNCONFIRMED } from "./alerts.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { activitySnapshot, actorIdOf, agentDisplayName, presenceLabel } from "./activity.ts";
+import { COMMENT_ACTIVITY, validatePeerCommentTyping } from "../model/comment-activity.ts";
 import { Store } from "./store.ts";
 import { OutboundSync } from "./outbound-sync.ts";
 import { REJECT, isLive, pauseOf, retirementOf, viewerSessionMachine } from "./session-machine.ts";
@@ -624,8 +625,12 @@ export class PageSession {
   observers = new Set<(event: ChangeEvent) => void>();
   presenceObservers = new Set<() => void>();
   peers = new Map<string, PeerActivityRecord>();
+  commentTypingPeers = new Map<string, import("./activity.ts").PeerCommentTypingItem>();
   agentProgress: ActivitySnapshot["progress"] = new Map();
   agentPresence: ActivitySnapshot["agents"] = new Map();
+  threadActivity: ActivitySnapshot["threadActivity"] = new Map();
+  commentTypingThreadId: string | null = null;
+  commentTypingHeartbeatAt = -Infinity;
   activityEpoch: string | null = null;
   activityRevision = -1;
   // The clock reading at the last expiry pass, so a fade is announced once.
@@ -3389,12 +3394,52 @@ export class PageSession {
         this.emit();
       }
   }
+  publishCommentTyping(threadId: string | null) {
+    if (threadId === null) {
+      if (this.commentTypingThreadId === null) return;
+      this.commentTypingThreadId = null;
+      this.commentTypingHeartbeatAt = -Infinity;
+      this.#broadcastCommentTyping(null);
+      return;
+    }
+    if (!this.canComment) return;
+    const now = this.now();
+    if (
+      threadId === this.commentTypingThreadId &&
+      now - this.commentTypingHeartbeatAt < COMMENT_ACTIVITY.peerTypingHeartbeatMs
+    )
+      return;
+    this.commentTypingThreadId = threadId;
+    this.commentTypingHeartbeatAt = now;
+    this.#broadcastCommentTyping({ thread_id: threadId });
+  }
+  #broadcastCommentTyping(value: { thread_id: string } | null) {
+    if (
+      this.handle &&
+      this.alive &&
+      !this.authRequired &&
+      !this.presencePaused &&
+      !this.accessDenied &&
+      !this.accessReloadRequired
+    )
+      try {
+        this.handle.broadcast({ kind: "comment-typing", value });
+      } catch (error) {
+        const info = failureInfo(error);
+        this.problem = info.message;
+        this.emit();
+      }
+  }
   clearPresence() {
     this.presencePaused = true;
     this.peers.clear();
+    this.commentTypingPeers.clear();
+    this.commentTypingThreadId = null;
+    this.commentTypingHeartbeatAt = -Infinity;
     this.profiles = {};
     this.agentProgress.clear();
     this.agentPresence.clear();
+    this.threadActivity.clear();
     this.activityEpoch = null;
     this.activityRevision = -1;
     clearTimeout(this.activityTimer);
@@ -3421,6 +3466,7 @@ export class PageSession {
     this.activityRevision = snapshot.revision;
     this.agentProgress = snapshot.progress;
     this.agentPresence = snapshot.agents;
+    this.threadActivity = snapshot.threadActivity;
     this.expireActivity();
     this.notify(this.presenceObservers);
     return true;
@@ -3430,26 +3476,41 @@ export class PageSession {
     this.activityTimer = undefined;
     const now = this.now();
     let removed = false;
-    for (const items of [this.agentProgress, this.agentPresence])
+    for (const items of [
+      this.agentProgress,
+      this.agentPresence,
+      this.threadActivity,
+      this.commentTypingPeers,
+    ])
       for (const [id, item] of items) {
         if (item.until <= now) {
           items.delete(id);
           removed = true;
         }
       }
-    // A caret that has just faded changes how it renders, with nothing removed.
-    const faded = [...this.agentPresence.values()].some(
-      (item) => item.fadesAt !== null && item.fadesAt <= now && item.fadesAt > this.activityFadedAt,
-    );
+    // A caret that has just faded or thread activity that just went stale
+    // changes how it renders, with nothing removed.
+    const faded =
+      [...this.agentPresence.values()].some(
+        (item) =>
+          item.fadesAt !== null && item.fadesAt <= now && item.fadesAt > this.activityFadedAt,
+      ) ||
+      [...this.threadActivity.values()].some(
+        (item) => item.staleAt <= now && item.staleAt > this.activityFadedAt,
+      );
     this.activityFadedAt = now;
     if (removed || faded) this.notify(this.presenceObservers);
     // The host announces no time-based transitions; this timer applies each
-    // entry's fade and expiry on this session's clock.
+    // entry's fade, stale, and expiry transitions on this session's clock.
     const pending = [
       ...[...this.agentProgress.values()].map((item) => item.until),
       ...[...this.agentPresence.values()].flatMap((item) =>
         item.fadesAt !== null && item.fadesAt > now ? [item.until, item.fadesAt] : [item.until],
       ),
+      ...[...this.threadActivity.values()].flatMap((item) =>
+        item.staleAt > now ? [item.until, item.staleAt] : [item.until],
+      ),
+      ...[...this.commentTypingPeers.values()].map((item) => item.until),
     ];
     if (pending.length) {
       const next = Math.min(...pending);
@@ -3463,6 +3524,11 @@ export class PageSession {
     for (const peer of this.peers.keys())
       if (!Object.hasOwn(this.profiles, peer)) {
         this.peers.delete(peer);
+        removed = true;
+      }
+    for (const peer of this.commentTypingPeers.keys())
+      if (!Object.hasOwn(this.profiles, peer)) {
+        this.commentTypingPeers.delete(peer);
         removed = true;
       }
     if (removed) this.notify(this.presenceObservers);
@@ -3519,7 +3585,33 @@ export class PageSession {
         return;
       }
     }
-    if (message.kind !== "selection" || senderId === this.senderId) return;
+    if (senderId === this.senderId) return;
+    if (message.kind === "comment-typing") {
+      const profile = this.profiles[senderId];
+      if (!profile) return;
+      if (message.value === null) {
+        if (this.commentTypingPeers.delete(senderId)) this.notify(this.presenceObservers);
+        return;
+      }
+      const value = validatePeerCommentTyping(message.value);
+      if (!value) return;
+      const now = this.now();
+      this.commentTypingPeers.set(senderId, {
+        thread_id: value.thread_id,
+        at: now,
+        until: now + COMMENT_ACTIVITY.peerTypingTtlMs,
+        displayName: presenceLabel(profile),
+        profile: {
+          principal: profile.principal,
+          displayName: profile.displayName,
+          driver: profile.driver,
+        },
+      });
+      this.expireActivity();
+      this.notify(this.presenceObservers);
+      return;
+    }
+    if (message.kind !== "selection") return;
     const profile = this.profiles[senderId];
     if (!profile) return;
     const value = message.value;
