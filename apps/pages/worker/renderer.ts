@@ -268,11 +268,14 @@ const plainObject = (value: unknown): value is Record<string, unknown> =>
 /** The header's browser milliseconds, rounded up to a whole one, or null
  * unless it is a plain decimal number no larger than BROWSER_MS_MAX. The
  * service sends a fraction (`267.263671875`); a budget counts whole
- * milliseconds and never rounds a cost down. */
+ * milliseconds and never rounds a cost down. The rounding reads the digits,
+ * so a fraction finer than a double holds (`1.0000000000000001`) still
+ * rounds up. */
 export function browserMsFrom(headers: Headers): number | null {
   const raw = headers.get(BROWSER_RUN.browserMsHeader)?.trim() ?? "";
-  if (!/^\d{1,9}(\.\d{1,20})?$/.test(raw)) return null;
-  const ms = Math.ceil(Number(raw));
+  const decimal = /^(\d{1,9})(?:\.(\d{1,20}))?$/.exec(raw);
+  if (!decimal) return null;
+  const ms = Number(decimal[1]) + (/[1-9]/.test(decimal[2] ?? "") ? 1 : 0);
   return ms <= BROWSER_MS_MAX ? ms : null;
 }
 

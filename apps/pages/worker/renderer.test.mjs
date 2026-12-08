@@ -529,6 +529,10 @@ test("X-Browser-Ms-Used is believed only as a sane decimal, rounded up", () => {
   assert.equal(ms("12.0"), 12);
   assert.equal(ms("0.001"), 1, "a cost is never rounded down");
   assert.equal(ms("599999.5"), 600000);
+  // Finer than a double holds: Number() reads these as 1 and 600000. The
+  // first is the property test's counterexample (renderer-property.test.mjs).
+  assert.equal(ms("1.0000000000000001"), 2, "a cost is never rounded down");
+  assert.equal(ms("600000.0000000000000001"), null, "past the bound by a fraction");
   for (const value of [
     "600000.5",
     "12.",
