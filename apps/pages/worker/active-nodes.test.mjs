@@ -172,6 +172,33 @@ test("one repaired publication keeps concurrent human and tool edits on their ow
   );
 });
 
+test("an observation counts its own changes, not the ones committed after it", () => {
+  const f = fixture();
+  const [first, second] = f.ids().map(({ id }) => id);
+  f.change((d) => A.splice(d, f.path, 2, 0, "human"));
+  // One tool publication of more changes than a mixed-writer observation may
+  // project, all after the human's commit and all on the other paragraph.
+  const before = A.getHeads(f.doc());
+  let doc = f.doc();
+  const end = doc.blocks[f.block].richText.length - 2;
+  // An author is recorded with an actor's first change, so each tool change
+  // takes its own actor under the host's prefix.
+  for (let i = 0; i < ACTIVE_NODE_LIMIT + 1; i++)
+    doc = A.change(
+      A.clone(A.clone(doc, { author: "aabb0011" }), {
+        actor: prefix + i.toString(16).padStart(8, "0"),
+      }),
+      (d) => A.splice(d, f.path, end, 0, "y"),
+    );
+  f.activity.changed(doc, before, A.diff(doc, before, A.getHeads(doc)), prefix);
+  assert.deepEqual(f.activity.read(doc), {
+    active_nodes: [
+      { node_id: first, seconds_since_edit: 0, author_kind: "human" },
+      { node_id: second, seconds_since_edit: 0, author_kind: "agent" },
+    ].sort((a, b) => a.node_id.localeCompare(b.node_id)),
+  });
+});
+
 test("a validation budget miss omits a retained hint for this read without destroying it", () => {
   const f = fixture("x".repeat(300_000));
   f.change((d) => A.splice(d, f.path, 2, 0, "x"));
