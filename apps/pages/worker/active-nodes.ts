@@ -38,7 +38,7 @@ const changedBlocks = (patches: A.Patch[]) =>
  * `heads` reaches. `A.getChangesSince` answers up to the document's live tip,
  * on a view too, so changes committed after the observation are left out
  * here by walking dependencies back from `heads`. */
-function observedChanges(doc: A.Doc<PageDoc>, beforeHeads: string[], heads: string[]) {
+export function observedChanges(doc: A.Doc<PageDoc>, beforeHeads: string[], heads: string[]) {
   const since = new Map(
     A.getChangesSince(doc, beforeHeads).map((bytes) => {
       const change = A.decodeChange(bytes);
