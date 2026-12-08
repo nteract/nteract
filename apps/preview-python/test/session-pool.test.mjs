@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SessionPool } from "../src/session-pool.js";
+import { SessionPool } from "../src/session-pool.ts";
 
 function fixture(options = {}) {
   const runtimes = [];

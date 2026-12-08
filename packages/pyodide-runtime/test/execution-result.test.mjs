@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateExecutionResult } from "../src/execution-result.js";
+import { validateExecutionResult } from "../src/execution-result.ts";
 const result = (outputs) => ({
   execution_id: "accepted",
   execution_count: 1,

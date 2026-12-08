@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ensureHousekeepingAlarm, runHousekeepingAlarm } from "../src/housekeeping.js";
-import { SessionPool } from "../src/session-pool.js";
-import { PackageResolver } from "../src/package-resolver.js";
-import { createProviderService } from "../src/provider-service.js";
+import { ensureHousekeepingAlarm, runHousekeepingAlarm } from "../src/housekeeping.ts";
+import { SessionPool } from "../src/session-pool.ts";
+import { PackageResolver } from "../src/package-resolver.ts";
+import { createProviderService } from "../src/provider-service.ts";
 
 test("housekeeping preserves a warm planner across idle sweeps", async () => {
   let alarm = null;
@@ -213,7 +213,7 @@ test("continuous discovery preserves the sweep deadline and idle sessions expire
 
 test("provider retains idle compute through the room deadline and later reaps orphans", async () => {
   const { CLOUD_RUNTIME_IDLE_MS, PROVIDER_ORPHAN_IDLE_MS } =
-    await import("../src/lifecycle-policy.js");
+    await import("../src/lifecycle-policy.ts");
   let now = 0;
   let disposed = 0;
   const pool = new SessionPool({

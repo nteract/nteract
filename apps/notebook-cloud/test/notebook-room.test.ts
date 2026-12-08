@@ -47,7 +47,7 @@ import {
   RuntimeStatePeerHandle,
 } from "../src/runtimed-wasm.ts";
 import { ManagedPythonRoom } from "../src/managed-python-room.ts";
-import { PACKAGE_RUNTIME_VERSION } from "../../preview-python/src/package-service.js";
+import { PACKAGE_RUNTIME_VERSION } from "../../preview-python/src/package-service.ts";
 import { RoomMaterializer, type RoomHostFrameResult } from "../src/room-materializer.ts";
 import {
   createWorkstationAttachJob,
@@ -55,10 +55,8 @@ import {
   type NotebookRoomSummary,
 } from "../src/storage.ts";
 import { initializeTestRuntimedWasm } from "./runtimed-wasm-test-loader.ts";
-// @ts-expect-error The provider is plain JS; use its real pool for the cross-layer quota regression.
-import { SessionPool } from "../../preview-python/src/session-pool.js";
-// @ts-expect-error The private provider service does not ship TypeScript declarations.
-import { createProviderService } from "../../preview-python/src/provider-service.js";
+import { SessionPool } from "../../preview-python/src/session-pool.ts";
+import { createProviderService } from "../../preview-python/src/provider-service.ts";
 
 before(async () => {
   await initializeTestRuntimedWasm();
@@ -5238,7 +5236,7 @@ describe("NotebookRoom materialized sync routing", () => {
   ] as const) {
     it(`keeps a resumed interpreter through ${scenario}`, async (t) => {
       const manifest = {
-        version: 1,
+        version: 1 as const,
         pyodide: scenario === "already-installed" ? PACKAGE_RUNTIME_VERSION : "0.28.3",
         requirements: ["six"],
         wheels: [],
@@ -5314,7 +5312,7 @@ describe("NotebookRoom materialized sync routing", () => {
           scenario === "older-runtime-manifest" ? 1 : 0,
         );
         assert.equal(created, 1, "package reconciliation preserves the surviving interpreter");
-        assert.equal(pool.packageInventory(key).manifest.pyodide, PACKAGE_RUNTIME_VERSION);
+        assert.equal(pool.packageInventory(key).manifest?.pyodide, PACKAGE_RUNTIME_VERSION);
       } else {
         assert.equal(reconnected.runtimeState().workstation?.status, "disconnected");
         assert.equal(fixture.db.attachJobs[0].status, "running");

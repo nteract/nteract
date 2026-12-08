@@ -1,5 +1,5 @@
-import { PackageOperationError } from "./package-resolver.js";
-import { PACKAGE_MAX_WAITING, PACKAGE_QUEUE_WAIT_MS } from "./package-limits.js";
+import { PackageOperationError } from "./package-resolver.ts";
+import { PACKAGE_MAX_WAITING, PACKAGE_QUEUE_WAIT_MS } from "./package-limits.ts";
 
 // Acquisition has 120s and installation has a separate 30s wall deadline.
 // Keep FIFO positions through preceding turns and their cleanup allowance,
@@ -7,28 +7,37 @@ import { PACKAGE_MAX_WAITING, PACKAGE_QUEUE_WAIT_MS } from "./package-limits.js"
 // restores race new adds during their retry backoff. No artifact buffers are
 // acquired while waiting; abort removes a queued entry immediately.
 
+interface AdmissionEntry<T> {
+  owner: string;
+  signal: AbortSignal;
+  operation: () => Promise<T> | T;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  abort: (() => void) | undefined;
+}
+
 /** One acquisition/install buffer set for this provider, shared by adds and
  * restores. One outstanding request per owner and FIFO admission prevent an
  * owner with multiple notebooks from occupying every waiting slot.
  */
 export class PackageAdmission {
-  #active = null;
-  #queue = [];
-  #owners = new Set();
-  constructor() {}
+  #active: AdmissionEntry<unknown> | null = null;
+  #queue: AdmissionEntry<unknown>[] = [];
+  #owners = new Set<string>();
 
-  get status() {
+  get status(): { active: boolean; waiting: number } {
     return { active: !!this.#active, waiting: this.#queue.length };
   }
 
-  run(owner, signal, operation) {
+  run<T>(owner: string, signal: AbortSignal, operation: () => Promise<T> | T): Promise<T> {
     signal.throwIfAborted();
     if (this.#owners.has(owner) || this.#queue.length >= PACKAGE_MAX_WAITING) {
       throw new PackageOperationError("planner_busy");
     }
     this.#owners.add(owner);
-    return new Promise((resolve, reject) => {
-      const entry = {
+    return new Promise<T>((resolve, reject) => {
+      const entry: AdmissionEntry<T> = {
         owner,
         signal,
         operation,
@@ -37,20 +46,24 @@ export class PackageAdmission {
         timer: undefined,
         abort: undefined,
       };
-      const remove = (error) => {
-        const index = this.#queue.indexOf(entry);
+      const queued = entry as unknown as AdmissionEntry<unknown>;
+      const remove = (error: unknown) => {
+        const index = this.#queue.indexOf(queued);
         if (index < 0) return; // Active work is cancelled by its session signal.
         this.#queue.splice(index, 1);
         this.#owners.delete(owner);
         clearTimeout(entry.timer);
-        signal.removeEventListener("abort", entry.abort);
+        if (entry.abort) signal.removeEventListener("abort", entry.abort);
         reject(error);
       };
       const enqueue = () => {
-        if (signal.aborted) return remove(signal.reason);
+        if (signal.aborted) {
+          remove(signal.reason);
+          return;
+        }
         if (this.#queue.length >= PACKAGE_MAX_WAITING) {
           this.#owners.delete(owner);
-          signal.removeEventListener("abort", entry.abort);
+          if (entry.abort) signal.removeEventListener("abort", entry.abort);
           reject(new PackageOperationError("planner_busy"));
           return;
         }
@@ -58,7 +71,7 @@ export class PackageAdmission {
           () => remove(new PackageOperationError("planner_busy")),
           PACKAGE_QUEUE_WAIT_MS,
         );
-        this.#queue.push(entry);
+        this.#queue.push(queued);
         this.#pump();
       };
       entry.abort = () => remove(signal.reason);
@@ -67,13 +80,13 @@ export class PackageAdmission {
     });
   }
 
-  #pump() {
+  #pump(): void {
     if (this.#active) return;
     const entry = this.#queue.shift();
     if (!entry) return;
     this.#active = entry;
     clearTimeout(entry.timer);
-    entry.signal.removeEventListener("abort", entry.abort);
+    if (entry.abort) entry.signal.removeEventListener("abort", entry.abort);
     Promise.resolve()
       .then(() => {
         entry.signal.throwIfAborted();

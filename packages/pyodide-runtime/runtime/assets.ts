@@ -5,20 +5,25 @@ import interpreter from "./pyodide.asm.wasm";
 import sentinel from "./sentinel.wasm";
 import sentinelBytes from "preview-python:sentinel";
 import stdlib from "pyodide/python_stdlib.zip";
-const wasmResponses = new WeakSet();
-export function importScripts() {
+
+const wasmResponses = new WeakSet<Response>();
+
+export function importScripts(): never {
   throw new Error("Dynamic script loading is disabled");
 }
+
 export class WorkerGlobalScope {
-  static [Symbol.hasInstance](value) {
+  static [Symbol.hasInstance](value: unknown): boolean {
     return value === self;
   }
 }
-export const self = Object.create(globalThis);
+
+export const self: typeof globalThis = Object.create(globalThis);
 Object.defineProperty(self, "location", { value: { href: "https://python-runtime.invalid/" } });
-export async function fetch(input) {
+
+export async function fetch(input: RequestInfo | URL): Promise<Response> {
   if (String(input) === "https://python-runtime.invalid/python_stdlib.zip") {
-    return new Response(stdlib);
+    return new Response(new Uint8Array(stdlib));
   }
   if (String(input) === "https://python-runtime.invalid/pyodide.asm.wasm") {
     const response = new Response(null);
@@ -27,8 +32,8 @@ export async function fetch(input) {
   }
   throw new Error("Python runtime asset is not bundled");
 }
-export const WebAssembly = Object.create(globalThis.WebAssembly);
-WebAssembly.compile = async (input) => {
+
+const compileWasm = async (input: BufferSource): Promise<WebAssembly.Module> => {
   const bytes = ArrayBuffer.isView(input)
     ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
     : new Uint8Array(input);
@@ -45,14 +50,30 @@ WebAssembly.compile = async (input) => {
   }
   throw new globalThis.WebAssembly.CompileError("Unbundled Python Wasm module");
 };
-WebAssembly.instantiate = async (input, imports) => {
+
+function instantiateWasm(
+  input: BufferSource,
+  imports?: WebAssembly.Imports,
+): Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+function instantiateWasm(
+  input: WebAssembly.Module,
+  imports?: WebAssembly.Imports,
+): Promise<WebAssembly.Instance>;
+async function instantiateWasm(
+  input: BufferSource | WebAssembly.Module,
+  imports?: WebAssembly.Imports,
+): Promise<WebAssembly.Instance | WebAssembly.WebAssemblyInstantiatedSource> {
   if (input instanceof globalThis.WebAssembly.Module) {
     return globalThis.WebAssembly.instantiate(input, imports);
   }
-  const module = await WebAssembly.compile(input);
+  const module = await compileWasm(input);
   return { module, instance: await globalThis.WebAssembly.instantiate(module, imports) };
-};
-WebAssembly.instantiateStreaming = async (pending, imports) => {
+}
+
+const instantiateStreamingWasm = async (
+  pending: Response | PromiseLike<Response>,
+  imports?: WebAssembly.Imports,
+): Promise<WebAssembly.WebAssemblyInstantiatedSource> => {
   const response = await pending;
   if (wasmResponses.has(response)) {
     return {
@@ -60,5 +81,14 @@ WebAssembly.instantiateStreaming = async (pending, imports) => {
       instance: await globalThis.WebAssembly.instantiate(interpreter, imports),
     };
   }
-  return WebAssembly.instantiate(await response.arrayBuffer(), imports);
+  return instantiateWasm(await response.arrayBuffer(), imports);
 };
+
+export const WebAssembly: typeof globalThis.WebAssembly = Object.assign(
+  Object.create(globalThis.WebAssembly) as typeof globalThis.WebAssembly,
+  {
+    compile: compileWasm,
+    instantiate: instantiateWasm,
+    instantiateStreaming: instantiateStreamingWasm,
+  },
+);

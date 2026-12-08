@@ -1,6 +1,6 @@
-import { SessionPool } from "../src/session-pool.js";
+import { SessionPool } from "../src/session-pool.ts";
 import { createCelldRuntime } from "@nteract/pyodide-runtime/celld";
-import { createProviderService } from "../src/provider-service.js";
+import { createProviderService } from "../src/provider-service.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import packages from "@nteract/pyodide-runtime/assets/package-assets.js";
 import libraries from "@nteract/pyodide-runtime/assets/library-modules.js";

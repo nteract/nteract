@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPyodide } from "pyodide";
-import { validateExecutionResult } from "../src/execution-result.js";
+import { validateExecutionResult } from "../src/execution-result.ts";
 import { createHash } from "node:crypto";
 
 const root = new URL("../", import.meta.url);

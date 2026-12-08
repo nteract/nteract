@@ -3,12 +3,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./celld": "./src/celld-runtime.js",
+    "./celld": "./src/celld-runtime.ts",
     "./deployment": "./scripts/deployment.mjs",
     "./assets/*": "./dist/*"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
