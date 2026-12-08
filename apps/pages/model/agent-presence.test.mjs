@@ -5,6 +5,7 @@ import {
   AGENT_PRESENCE as P,
   expiry,
   idleAt,
+  markedNode,
   readTargets,
   stateAt,
   transition,
@@ -168,10 +169,34 @@ test("a deletion is a caret, format_match selects its range, block ops target th
     { op: "set_title", title: "Renamed" },
   ]));
   assert.equal(targets[0].kind, "text");
-  ({ targets } = edit(after, [
+  const deleted = edit(after, [
     { op: "delete_node", node_id: nodeAddresses(after, newBlockId)[0] },
-  ]));
-  assert.deepEqual(targets, [{ kind: "block", block_id: newBlockId }]);
+  ]);
+  // A block-kind target carries a cursor on the place the operation wrote,
+  // and an agent reads the node now standing there: the empty paragraph a
+  // block keeps once its last node is deleted.
+  assert.deepEqual(Object.keys(deleted.targets[0]).sort(), ["at", "block_id", "kind"]);
+  assert.equal(deleted.targets[0].block_id, newBlockId);
+  assert.equal(
+    markedNode(deleted.after, deleted.targets[0]),
+    nodeAddresses(deleted.after, newBlockId)[0],
+  );
+});
+
+test("a block-kind target names the node the operation wrote, not its block's first", () => {
+  const { doc, id } = fixture("First.\n\nSecond.\n\nThird.");
+  const [first, second, third] = nodeAddresses(doc, id);
+  const { after, targets } = edit(doc, [{ op: "delete_node", node_id: second }]);
+  assert.equal(targets[0].kind, "block");
+  // The deleted node is gone; the marker sits on the node that took its place.
+  assert.equal(markedNode(after, targets[0]), third);
+  assert.notEqual(markedNode(after, targets[0]), first);
+  // It follows that node through a later edit ahead of it.
+  const typed = A.change(after, (d) => A.splice(d, textPath(id), 1, 0, "Plan: "));
+  assert.equal(markedNode(typed, targets[0]), third);
+  // A target with no place, or whose block is gone, names nothing.
+  assert.equal(markedNode(after, { kind: "block", block_id: id }), null);
+  assert.equal(markedNode(after, { ...targets[0], block_id: "gone" }), null);
 });
 
 async function readBody(doc, args) {

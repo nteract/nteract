@@ -245,6 +245,57 @@ const blockTarget = (f) => [{ kind: "block", block_id: f.blockId }];
 // An API-key agent session.
 const agentIdentity = (extra = {}) => identity({ credentialKind: "api-key", ...extra });
 
+test("an agent reads a selection by its node and offsets from that node's marker", (t) => {
+  const f = fixture(t, "First paragraph.\n\nSecond paragraph.");
+  const profile = identity();
+  f.profiles({ browser: profile });
+  const path = ["blocks", f.blockId, "richText"];
+  const text = f.doc.blocks[f.blockId].richText;
+  const [first, second] = nodeAddresses(f.doc, f.blockId);
+  const send = (from, to) =>
+    f.activity.receive({
+      senderId: "browser",
+      message: {
+        kind: "selection",
+        value: {
+          block_id: f.blockId,
+          start: A.getCursor(f.doc, path, from),
+          end: A.getCursor(f.doc, path, to),
+          backward: false,
+          heads: A.getHeads(f.doc),
+        },
+      },
+    });
+  const selection = () => f.activity.read(f.doc).participants[0].selection;
+  // "Second" sits in the second node; its marker is that node's unit 0.
+  const at = text.indexOf("Second");
+  send(at, at + "Second".length);
+  assert.deepEqual(
+    [selection().node_id, selection().start_utf16, selection().end_utf16, selection().quote],
+    [second, 1, 1 + "Second".length, "Second"],
+  );
+  assert.equal("block_id" in selection(), false);
+  // A caret after the first node's last character is at that node's end,
+  // though the block offset is where the second node's marker stands.
+  const boundary = text.indexOf("Second") - 1;
+  send(boundary, boundary);
+  assert.deepEqual(
+    [selection().kind, selection().node_id, selection().caret_utf16],
+    ["caret", first, boundary],
+  );
+});
+
+test("an agent reads another agent's block-level write as the node it wrote", (t) => {
+  const f = fixture(t, "First paragraph.\n\nSecond paragraph.");
+  const [, second] = nodeAddresses(f.doc, f.blockId);
+  const path = ["blocks", f.blockId, "richText"];
+  const at = A.getCursor(f.doc, path, f.doc.blocks[f.blockId].richText.indexOf("Second") - 1);
+  f.activity.agentEvent(agentIdentity(), "write", [{ kind: "block", block_id: f.blockId, at }]);
+  assert.deepEqual(f.activity.read(f.doc).agents[0].targets, [{ kind: "node", node_id: second }]);
+  // Browsers still get the block key, and draw a dot on the block.
+  assert.equal(f.broadcasts.at(-1).agents[0].targets[0].block_id, f.blockId);
+});
+
 test("agent presence publishes its fade and expiry and follows them without a host timer", (t) => {
   const f = fixture(t);
   const timers = t.mock.method(globalThis, "setTimeout");

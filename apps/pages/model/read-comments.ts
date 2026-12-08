@@ -1,6 +1,6 @@
 import { selectionContext, threadsOf, validCommentId as validId } from "./comments.ts";
 import { commentBodyProjection } from "./comment-content.ts";
-import { addressIndex, nodeAddressAt, resolveAddressFor } from "./addresses.ts";
+import { addressIndex, nodeAddressAt, nodeAt, resolveAddressFor } from "./addresses.ts";
 import { blockReads, type BlockReads } from "./block-reads.ts";
 
 export type PageAutomergeDoc = import("@automerge/automerge/slim").Doc<
@@ -19,8 +19,8 @@ export type ReadSelectionContext =
   | {
       status: "attached";
       text: string;
-      start: { offsetUtf16: number };
-      end: { offsetUtf16: number };
+      start?: { offsetUtf16: number };
+      end?: { offsetUtf16: number };
     }
   | { status: "detached" };
 export type ReadCommentMessage = {
@@ -124,19 +124,29 @@ function blockId(thread: CommentThread): string | null {
   return typeof id === "string" ? id : null;
 }
 
+/**
+ * A thread's resolved selection as a read returns it. `base` is the block
+ * offset its node opens at (addresses.ts nodeAt), so the offsets count from
+ * the node's opening marker: the marker is unit 0 and each nested marker or
+ * embed is one unit. `end` passes the node's length when the passage runs on
+ * into the nodes after it. A passage in a block this build can't place has
+ * its text and no offsets.
+ */
 function selectionFromResolved(
   doc: PageAutomergeDoc | PageDoc,
   id: string | null,
   resolved: ReturnType<typeof selectionContext>,
+  base: number | undefined,
 ): ReadSelectionContext | null {
   if (!id || !Object.hasOwn(doc.blocks ?? {}, id)) return { status: "detached" };
   if (!resolved) return null;
   if (resolved.status !== "attached") return { status: resolved.status };
   const { start, end, ...rest } = resolved;
+  if (base === undefined) return rest;
   return {
     ...rest,
-    start: { offsetUtf16: start.offsetUtf16 },
-    end: { offsetUtf16: end.offsetUtf16 },
+    start: { offsetUtf16: start.offsetUtf16 - base },
+    end: { offsetUtf16: end.offsetUtf16 - base },
   };
 }
 
@@ -240,20 +250,25 @@ export function projectReadComments(
             ? resolvedByThread.get(thread)
             : selectionContext(doc, thread.target)
           : undefined;
-      const nodeId =
-        targetBlock && Object.hasOwn(doc.blocks ?? {}, targetBlock)
-          ? thread.target?.kind === "selection"
-            ? resolved?.status === "attached"
-              ? nodeAddressAt(doc as PageDoc, targetBlock, resolved.start.offsetUtf16, reads)
-              : null
-            : nodeAddressAt(doc as PageDoc, targetBlock, undefined, reads)
+      const live =
+        targetBlock !== null && Object.hasOwn(doc.blocks ?? {}, targetBlock) ? targetBlock : null;
+      // The node the passage starts in; its offsets count from that node.
+      const holder =
+        live !== null && resolved?.status === "attached"
+          ? nodeAt(doc as PageDoc, live, resolved.start.offsetUtf16, reads)
           : null;
+      const nodeId =
+        live === null
+          ? null
+          : thread.target?.kind === "selection"
+            ? (holder?.id ?? null)
+            : nodeAddressAt(doc as PageDoc, live, undefined, reads);
       return {
         id,
         state: typeof thread.status?.value === "string" ? thread.status.value : null,
         node_id: nodeId,
         ...strings(thread, ["createdAt"]),
-        selectionContext: selectionFromResolved(doc, targetBlock, resolved),
+        selectionContext: selectionFromResolved(doc, targetBlock, resolved, holder?.start),
         message_count: Object.keys(messages).length,
         ...(filter.messages
           ? {

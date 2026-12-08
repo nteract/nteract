@@ -4,6 +4,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
 import { applyComment, projectComments } from "../model/comments.ts";
+import { projectReadComments } from "../model/read-comments.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
 import { textPath } from "../model/richtext.ts";
@@ -316,20 +317,64 @@ test("a passage comment rejects an unknown, missing or malformed revision", asyn
   assert.equal(operationEntries(f).length, 0);
 });
 
-test("a block comment needs only its block to exist now", async (t) => {
+test("a comment without selected_text anchors to the node it names", async (t) => {
   const f = fixture(t);
   const stale = await f.revision();
   f.type("Alpha", " typed");
   await documentMutation(
-    f.context(
-      await f.args({ action: "add", node_id: f.node, body: "Block note", revision: stale }),
-    ),
+    f.context(await f.args({ action: "add", node_id: f.node, body: "Node note", revision: stale })),
   );
   // A node comment without selection takes no revision at all.
+  const [, second] = f.nodes();
   await documentMutation(
-    f.context({ nonce: `bare-${crypto.randomUUID()}`, node_id: f.node, body: "Bare" }),
+    f.context({ nonce: `bare-${crypto.randomUUID()}`, node_id: second, body: "Bare" }),
   );
-  assert.deepEqual(f.comments()[0].target, { kind: "block", blockId: f.id });
+  // Each thread covers its node as it stands now, from the node's marker,
+  // never the block.
+  assert.deepEqual(
+    f.comments().map(({ target }) => [target.kind, target.quote]),
+    [
+      ["selection", "\nAlpha typed first."],
+      ["selection", "\nBeta second."],
+    ],
+  );
+  const read = (options) =>
+    projectReadComments(f.page(), { state: "all", ...options }, f.handle.doc());
+  const byBody = Object.fromEntries(
+    read({ include_messages: true }).map((thread) => [thread.messages[0].body, thread]),
+  );
+  assert.equal(byBody["Node note"].node_id, f.node);
+  assert.equal(byBody.Bare.node_id, second);
+  // Offsets count from the node's opening marker, which is unit 0.
+  assert.deepEqual(byBody.Bare.selectionContext, {
+    status: "attached",
+    text: "\nBeta second.",
+    start: { offsetUtf16: 0 },
+    end: { offsetUtf16: 1 + "Beta second.".length },
+  });
+  // Clearing the node's text leaves its marker, and the thread stays on it.
+  f.native((draft) => {
+    const at = draft.blocks[f.id].richText.indexOf("Beta second.");
+    A.splice(draft, textPath(f.id), at, "Beta second.".length, "Rewritten.");
+  });
+  assert.equal(read({ node_id: f.nodes()[1] })[0]?.id, byBody.Bare.id);
+  assert.deepEqual(
+    read({ node_id: second }).map((thread) => thread.id),
+    [byBody.Bare.id],
+  );
+  // Deleting the node detaches its thread and leaves the other attached.
+  f.native((draft) => {
+    const text = draft.blocks[f.id].richText;
+    const at = text.indexOf("Rewritten.");
+    A.splice(draft, textPath(f.id), at - 1, "Rewritten.".length + 1);
+  });
+  assert.deepEqual(
+    read().map((thread) => [thread.node_id, thread.selectionContext.status]),
+    [
+      [f.node, "attached"],
+      [null, "detached"],
+    ],
+  );
   f.native((draft) => {
     delete draft.blocks[f.id];
   });

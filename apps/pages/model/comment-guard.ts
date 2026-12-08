@@ -1,5 +1,6 @@
 import * as A from "@automerge/automerge/slim";
 import {
+  captureNodeTarget,
   captureSelectionTarget,
   resolvedCommentTarget,
   selectionContext,
@@ -41,8 +42,8 @@ export const passageComment = (
 
 /**
  * Where a new comment's node_id points in `doc`: its block's key, and the
- * node's text range. A comment without selected_text attaches to the node's
- * block internally; a passage comment scopes selected_text to that node.
+ * node's text range. A comment without selected_text anchors to the node's
+ * whole range; a passage comment scopes selected_text to that node.
  */
 function commentTarget(
   doc: A.Doc<import("../types/pages.d.ts").PageDoc>,
@@ -77,8 +78,9 @@ function commentTarget(
  *
  * Replies, status changes, edits and deletions touch only the comments
  * document and name no revision; applyComment still requires the thread and
- * message to exist. A block comment needs only its block to exist, and names
- * none either. A passage comment (`add` with `selected_text`) is located at
+ * message to exist. A comment on a node needs only the node to exist, and
+ * names none either: it anchors to the node's range in the current snapshot.
+ * A passage comment (`add` with `selected_text`) is located at
  * `baseHeads`, the heads of the revision the caller read (the host resolves
  * its handle), and its cursors must still resolve in the current snapshot.
  *
@@ -96,8 +98,16 @@ export function guardCommentIntent(
   threadBatch(args, action);
   if (action !== "add") return args;
   const { node_id: _address, ...intent } = args;
-  if (!passageComment(operation, args))
-    return { ...intent, block_id: commentTarget(current, args).key };
+  if (!passageComment(operation, args)) {
+    const { key, within } = commentTarget(current, args);
+    let target;
+    try {
+      target = captureNodeTarget(current, key, within);
+    } catch (error) {
+      fail(400, error instanceof Error ? error.message : String(error), "invalid_comment_selector");
+    }
+    return { ...intent, block_id: key, [resolvedCommentTarget]: target };
+  }
   if (!headsShape(baseHeads))
     fail(400, "revision from read_page is required for a passage comment", "invalid_revision");
   const currentHeads = A.getHeads(current);

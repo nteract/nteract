@@ -5,8 +5,8 @@ import {
   resolvePeerSelection,
 } from "../model/presence.ts";
 import { HttpError } from "./auth.ts";
-import { nodeAddressAt } from "../model/addresses.ts";
-import { AGENT_PRESENCE, expiry, idleAt, transition } from "../model/agent-presence.ts";
+import { nodeAt } from "../model/addresses.ts";
+import { AGENT_PRESENCE, expiry, idleAt, markedNode, transition } from "../model/agent-presence.ts";
 import { requireActor } from "../model/author.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -69,23 +69,32 @@ export const ACTIVITY_LIMITS = Object.freeze({
 });
 
 const iso = (time: number): string => new Date(time).toISOString();
+const OFFSETS = ["start_utf16", "end_utf16", "caret_utf16"] as const;
 /**
- * A resolved presence target or selection as an agent reads it: named by the
- * top-level node's id (model/addresses.ts nodeAddressAt), null once gone or
- * detached. Browsers and the stored records keep the internal block key.
+ * A resolved presence target or selection as an agent reads it. Browsers and
+ * the stored records name a block by its key and a position by its offset
+ * in that block's text; an agent reads the top-level node that holds the
+ * passage's start (model/addresses.ts nodeAt) and offsets counted from that
+ * node's opening marker. A caret on the boundary between two nodes sits at
+ * the end of the first. `node_id` is null once the passage is gone or
+ * detached, and for a paragraph of unmarked text.
  */
 const agentView = (
   doc: PageDoc,
   { block_id, ...rest }: { block_id: string | undefined; [key: string]: unknown },
 ) => {
-  let node_id: string | null = null;
-  if (typeof block_id === "string" && Object.hasOwn(doc.blocks ?? {}, block_id)) {
-    if (rest.status === "attached" && typeof rest.start_utf16 === "number")
-      node_id = nodeAddressAt(doc, block_id, rest.start_utf16);
-    else if (rest.status !== "detached" && rest.status !== "pending")
-      node_id = nodeAddressAt(doc, block_id);
+  const start = rest.start_utf16;
+  const placed = rest.status === "attached" && typeof start === "number" && !!block_id;
+  const caret = placed && rest.end_utf16 === start && start > 0;
+  const holder = placed ? nodeAt(doc, block_id, caret ? start - 1 : start) : null;
+  const view: Record<string, unknown> = { node_id: holder?.id ?? null, ...rest };
+  for (const field of OFFSETS) {
+    const offset = view[field];
+    if (typeof offset !== "number") continue;
+    if (holder) view[field] = offset - holder.start;
+    else delete view[field];
   }
-  return { node_id, ...rest };
+  return view;
 };
 
 const agentTargets = (doc: PageDoc, targets: readonly ProgressAnchor[]) =>
@@ -590,13 +599,16 @@ export class PageActivity {
           ...publicAgent(entry),
           targets: entry.record.targets.map((target) =>
             target.kind === "block"
-              ? {
-                  kind: "block",
-                  ...agentView(doc, { block_id: target.block_id }),
-                }
+              ? { kind: "node", node_id: markedNode(doc, target) }
               : {
                   kind: target.kind,
-                  ...agentView(doc, resolvePeerSelection(doc, target) as ResolvedPeerSelection),
+                  ...agentView(
+                    doc,
+                    resolvePeerSelection(doc, target) ?? {
+                      block_id: target.block_id,
+                      status: "detached",
+                    },
+                  ),
                 },
           ),
         })),

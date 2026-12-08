@@ -50,14 +50,21 @@ type Entry =
 type AddressIndex = ReturnType<typeof addressIndex>;
 export { ADDRESS_PATTERN, MAX_ADDRESS };
 
-/** The top-level node id in block `key` (at UTF-16 `offset`, or the first
- * addressable node when omitted), or null when unavailable or unmarked. */
-export function nodeAddressAt(
+/** The top-level node of block `key` that holds UTF-16 `offset` of the
+ * block's text (the first addressable node when omitted): its id, null for
+ * a paragraph of unmarked text, and `start`, the block offset its range
+ * opens at. An offset at or past the block's end names the last node. Null
+ * when the block is gone or holds a node this build can't place.
+ *
+ * This is how the host turns a position it keeps by block, such as a
+ * comment anchor or a presence cursor, into what an agent reads: the node's
+ * id and `offset - start`, the offset from the node's opening marker. */
+export function nodeAt(
   doc: A.Doc<PageDoc> | PageDoc,
   key: string,
   offset?: number,
   reads?: BlockReads,
-): string | null {
+): { id: string | null; start: number } | null {
   if (
     !key ||
     !Object.hasOwn(doc.blocks ?? {}, key) ||
@@ -68,12 +75,29 @@ export function nodeAddressAt(
     const path = textPath(key);
     const spans = reads ? reads.spans(key) : A.spans(doc, path);
     const nodes = reads ? reads.nodeIds(key) : spanNodeIds(doc, path, spans);
-    if (offset === undefined) return nodes.find((entry) => entry.id !== null)?.id ?? null;
-    const entry = nodes.find((item) => offset < item.end) ?? nodes.at(-1);
-    return entry?.id ?? null;
+    let index =
+      offset === undefined
+        ? nodes.findIndex((entry) => entry.id !== null)
+        : nodes.findIndex((entry) => offset < entry.end);
+    if (index < 0 && offset !== undefined) index = nodes.length - 1;
+    if (index < 0) return null;
+    // A marked node opens at its marker; unmarked text opens where the node
+    // before it ends.
+    const { id, at } = nodes[index];
+    return { id, start: at ?? (index ? nodes[index - 1].end : 0) };
   } catch {
     return null;
   }
+}
+
+/** The id of the top-level node `nodeAt` finds, or null. */
+export function nodeAddressAt(
+  doc: A.Doc<PageDoc> | PageDoc,
+  key: string,
+  offset?: number,
+  reads?: BlockReads,
+): string | null {
+  return nodeAt(doc, key, offset, reads)?.id ?? null;
 }
 
 /** The node and image addresses in block `key`: `{ nodes, byId }`, `nodes`

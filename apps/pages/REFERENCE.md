@@ -4603,8 +4603,14 @@ selected text and detaches when the whole range is gone.
 `manage_page_comment` `add` with `selected_text` requires a known
 `revision`, finds the passage (and `occurrence`) at that revision, and anchors
 its cursors there. It returns `edit_conflict` only when the passage no longer
-resolves, and `resync_required` for a revision the host no longer knows. A
-comment without `selected_text` needs only its node to exist. Replies, status changes, message edits and
+resolves, and `resync_required` for a revision the host no longer knows. An
+`add` without `selected_text` is a comment on the node: it needs only the node
+to exist, and anchors to the node's whole range at the current revision, from
+its opening marker (`captureNodeTarget` in [model/comments.ts](model/comments.ts)).
+It is stored as a selection anchor, so it quotes the node, follows it through
+a move, stays attached while the marker stands and detaches when the node is
+deleted. The browser's own whole-block comments keep the `block` anchor; a
+read reports those with the block's first node. Replies, status changes, message edits and
 deletions touch only the thread, so `revision` is optional and never compared. `resolve` and `reopen`
 take `thread_id` or `thread_ids` (1–100 unique IDs), never both. A batch is one
 Automerge change, one journal entry and one receipt, and `result.threads` gives
@@ -6067,25 +6073,48 @@ wire bytes are bounded. The UI clears its quiet activity disclosure on
 connection/access loss.
 
 A browser selection, a progress target and an agent's passage marker each name
-their block (`node_id`) and `status`. An attached one also has UTF-16 offsets
-and can carry `quote`, up to 256 UTF-16 units of the passage's current text. An
-agent's block marker (`kind: "block"`, after an edit that inserts, moves or
-replaces a block) names its block alone. `quote` is Page content, so a
-`read_page` returns it only for a block that same read returns whole
-([`worker/read-presence.ts`](worker/read-presence.ts)).
-The block and status are on every read that has `presence`, and the offsets
-while the passage is attached.
+a top-level node (`node_id`) and `status`. An attached one also has UTF-16
+offsets and can carry `quote`, up to 256 UTF-16 units of the passage's current
+text. `quote` is Page content, so a `read_page` returns it only on a read of
+the whole Page ([`worker/read-presence.ts`](worker/read-presence.ts)). The node
+and status are on every read that has `presence`, and the offsets while the
+passage is attached.
+
+The host keeps each of these by block key and by offset into that block's
+Automerge text, and browsers exchange them in that form. An agent read converts
+them (`nodeAt` in [model/addresses.ts](model/addresses.ts), `agentView` in
+[worker/page-activity.ts](worker/page-activity.ts)):
+
+- A stored cursor resolves to a block offset at the revision being read.
+- `node_id` is the top-level node whose range holds the passage's start. A
+  node's range runs from its opening marker to the next node's marker.
+- Each offset is the block offset minus the block offset of that node's
+  marker. The marker is unit 0, so a paragraph's first character is at 1; a
+  nested marker (list item, table cell) or an embed is one unit, as it is in
+  the stored text. An end offset past the node's length means the passage
+  continues into the following nodes.
+- A caret on the boundary between two nodes reads as the end of the first.
+- A paragraph of unmarked text has `node_id: null` and offsets from where it
+  starts. A block this build can't place gives `node_id: null` and no offsets.
+
+`list_page_comments` reports a thread's `node_id` and its
+`selectionContext.start` and `end` offsets the same way
+([model/read-comments.ts](model/read-comments.ts)).
+
+An agent's write with no text range to show (a deleted node, a changed image or
+dataframe, content written into an empty Page) is kept as a cursor on the place
+it wrote. Browsers draw it as a dot on the block. An agent reads it as
+`{ kind: "node", node_id }`, the node now holding that place, or null once it
+is gone. After a delete that is the node that followed the deleted ones (`markedNode` in [model/agent-presence.ts](model/agent-presence.ts)).
 
 | Read | `quote` in `presence` |
 | --- | --- |
 | `read_page_presence` | Every attached passage |
 | `read_page` of the whole Page: `page_id` alone, or selectors that leave content on and name no `node_ids`, `section` or `search` | Every attached passage |
-| `read_page` with `node_ids` naming blocks | Passages in those blocks |
-| `read_page` with `node_ids` naming nodes, table rows or list items | None: they come back as `nodes`, with no block |
-| `read_page` with `section` or `search` | None: these return blocks in part (`partial: true`) |
+| `read_page` with `node_ids`, `section` or `search` | None: the read returns part of the Page |
 | `read_page` with `include_content: false` or of sources or views alone, a refused `read_page` (such as `read_budget_exceeded`), `list_page_comments`, `read_page_changes` | No `presence` |
 
-An agent that needs the text of a passage it was not given reads that block by
+An agent that needs the text of a passage it was not given reads that node by
 `node_ids`.
 
 

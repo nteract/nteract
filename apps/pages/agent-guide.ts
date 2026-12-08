@@ -1448,12 +1448,19 @@ client/driver labels identify the connection and are not verified vendor
 identities.
 
 A selection or passage target names its node (node_id) and status on every
-read, and its UTF-16 offsets while attached. A quote, the passage's text, comes
+read, and its UTF-16 offsets while attached. node_id is the top-level node the
+passage starts in. Offsets count from that node's start: its opening marker is
+unit 0, so a paragraph's first character is at 1, and each nested marker (a
+list item, a table cell) or image is one unit. An end offset past the node's
+length means the passage runs on into the next nodes. A caret between two
+nodes is at the end of the first. A quote, the passage's text, comes
 only on a whole-Page read, and is omitted on narrowed reads (section, search, or
 node_ids). To read a passage you were not given, read its node_id with node_ids.
 
 Each agents entry is an API agent's caret or reading marker with its state
-(reading, active or idle) and resolved targets. Browser last_seen is server
+(reading, active or idle) and resolved targets. A target of kind node is a
+write with no text range to show, such as a deleted node or a changed image:
+node_id is the node now at that place, or null. Browser last_seen is server
 receive time; selection positions are current UTF-16 offsets with
 attached/pending/detached status. A selection from a change this host hasn't
 seen yet is pending, never a guessed position.
@@ -1764,7 +1771,8 @@ the top-level node the new content follows, inside that node's block; null
 places it before the Page's first node and omission after its last, both inside
 an existing block where they can go. For move_nodes, after_node_id is required:
 a top-level node's id, or null for the start of the Page.
-For a comment, use action add with a node_id and body. Add
+For a comment, use action add with a node_id and body: the comment is on that
+node, and detaches when the node is deleted. Add
 selected_text to anchor it to a passage in that node. A unique match needs no occurrence. For repeated text, supply its one-based occurrence;
 an ambiguous selection returns invalid_comment_selector and match_count. Replies use thread_id and body;
 editing or deleting a message also uses message_id. Comment author labels are
@@ -1781,7 +1789,9 @@ Comments tolerate concurrent typing. add matches selected_text and occurrence at
 revision, the revision you read, and anchors native cursors there. It succeeds
 while the passage still exists, even if the Page changed since. A passage deleted
 since the read returns edit_conflict; a revision the host no longer knows returns
-resync_required. A non-passage comment needs only the addressed node's section to exist. reply, resolve,
+resync_required. A comment without selected_text needs only its node to exist. list_page_comments
+returns each thread's node_id, the node its passage starts in, and selectionContext
+offsets counted from that node's start, as presence offsets are. reply, resolve,
 reopen, edit and delete_message do not read Page text: revision is optional and
 never compared.
 If you send it, keep it unchanged on retries, because it is part of the payload.

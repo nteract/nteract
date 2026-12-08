@@ -528,7 +528,7 @@ function writeBlank(
 ) {
   write(doc, key);
   touched.push(key);
-  trace?.push({ type: "block", block_id: key });
+  trace?.push({ type: "block", block_id: key, at: 0 });
   return { nodes: nodeAddresses(doc, key) };
 }
 
@@ -609,7 +609,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
     write(doc, key);
     touched.push(key);
-    trace?.push({ type: "block", block_id: key });
+    trace?.push({ type: "block", block_id: key, at: 0 });
     return withListWarning(insertedBlock(doc, "insert_markdown", key), markdown);
   }
   if (op.op === "insert_image") {
@@ -635,7 +635,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
       doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
       setRichImage(doc, key, image);
       touched.push(key);
-      trace?.push({ type: "block", block_id: key });
+      trace?.push({ type: "block", block_id: key, at: 0 });
       placed = { ...insertedBlock(doc, "insert_image", key), image: imageIds(doc, key)[0].id };
     }
     return {
@@ -667,7 +667,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
       doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
       setRichNode(doc, key, node);
       touched.push(key);
-      trace?.push({ type: "block", block_id: key });
+      trace?.push({ type: "block", block_id: key, at: 0 });
       placed = insertedBlock(doc, "insert_node", key);
     }
     return {
@@ -743,7 +743,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     spans[index] = { ...marker, value: { ...marker.value, attrs } };
     updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
     stampSpans(doc, spans);
-    trace?.push({ type: "block", block_id: id });
+    trace?.push({ type: "block", block_id: id, at: target.start });
     return { op: "set_node", node_id: op.node_id, attrs: next };
   }
   if (op.op === "set_image") {
@@ -770,7 +770,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     spans[index] = { ...marker, value: { ...marker.value, attrs } };
     updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
     stampSpans(doc, spans);
-    trace?.push({ type: "block", block_id: id });
+    trace?.push({ type: "block", block_id: id, at: target.at });
     return { op: "set_image", node_id: op.node_id };
   }
   if (PASSAGE_OPS.has(op.op)) {
@@ -891,7 +891,7 @@ function deleteNode(
       { code: "nodes_would_join" },
     );
   }
-  trace?.push({ type: "block", block_id: id });
+  trace?.push({ type: "block", block_id: id, at: first.start });
   return {
     op: "delete_node",
     node_id: op.node_id,
