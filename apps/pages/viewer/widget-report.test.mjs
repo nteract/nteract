@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { RENDER_REPORT_LIMITS } from "../shared/render-report.ts";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 import { renderWidgets, viewWidget, widgetsSettled } from "./widget-report.ts";
 
@@ -52,13 +51,6 @@ test("views: charts by view state, live executable views by output state", () =>
       ["live-new", "waiting", "", 320],
     ],
   );
-});
-
-test("a failure message is cut to exactly the render report's widget message limit", () => {
-  const limit = RENDER_REPORT_LIMITS.widgetMessage;
-  const [widget] = renderWidgets(page(live("live-long", "failed", "x".repeat(limit + 50))));
-  assert.equal(widget.state, "failed");
-  assert.equal(widget.message.length, limit);
 });
 
 test("diagrams, dataframes and images, with their ids and heights", () => {

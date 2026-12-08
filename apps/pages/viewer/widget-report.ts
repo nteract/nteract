@@ -3,17 +3,14 @@
 // shell (card-shell.ts) reports its first screen's views with `viewWidget`;
 // the render page (render-page.ts) reports the whole Page with
 // `renderWidgets`. Both read only the DOM the widgets draw.
+import { RENDER_REPORT_LIMITS } from "../shared/render-report-limits.ts";
 import type { RenderWidget, WidgetKind, WidgetState } from "../shared/render-report.ts";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 
 /** The most characters of a status or failure message read here: as many as
- * the render report keeps (shared/render-report.ts
- * RENDER_REPORT_LIMITS.widgetMessage). A caption's text is not cut here; for
- * a render report, `reportWithinLimits` cuts it as it cuts every message. The
- * card shell also loads this module, so importing that number would put the
- * report module in a chunk of its own on the home route. Change both
- * together; widget-report.test.mjs fails if they differ. */
-const MESSAGE_CHARACTERS = 200;
+ * the render report keeps. A caption's text is not cut here; for a render
+ * report, `reportWithinLimits` cuts it as it cuts every message. */
+const MESSAGE_CHARACTERS = RENDER_REPORT_LIMITS.widgetMessage;
 
 /** One widget as a card reports it. `renderer` says what drew it. */
 export type MountedWidget = {
