@@ -1014,7 +1014,7 @@ test("delete_node with through_node_id deletes a run of nodes and reports the co
   assert.equal(emptied.result.edits[0].deleted, 5);
 });
 
-test("delete_node with through_node_id refuses joins, cross-block runs, and reversed runs", () => {
+test("delete_node with through_node_id refuses joins and reversed runs", () => {
   const { doc, id } = fixture("- a\n\nOne\n\nTwo\n\n- b");
   const [, one, two] = outline(doc, id).map((entry) => entry.node_id);
   refuses(
@@ -1030,17 +1030,6 @@ test("delete_node with through_node_id refuses joins, cross-block runs, and reve
   refuses(
     doc,
     [{ op: "delete_node", node_id: two, through_node_id: one }],
-    (error) => error.code === "invalid_delete" && error.status === 400,
-  );
-  // Cross-block range.
-  const twoBlocks = A.change(A.clone(doc), (draft) => {
-    appendBlock(draft, "Other");
-  });
-  const otherId = orderedBlockIds(twoBlocks)[1];
-  const otherNode = outline(twoBlocks, otherId)[0].node_id;
-  refuses(
-    twoBlocks,
-    [{ op: "delete_node", node_id: one, through_node_id: otherNode }],
     (error) => error.code === "invalid_delete" && error.status === 400,
   );
 });

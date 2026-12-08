@@ -17,6 +17,7 @@ import {
 import { insertInPlace, spendInPlaceRead } from "./insert-in-place.ts";
 import { moveNodes } from "./move-nodes.ts";
 import { replaceNodes } from "./replace-nodes.ts";
+import { rangeBlocks, rangeSegments, retireEmptied } from "./node-range.ts";
 import { flowAnchor, flowBlock, flowEdge } from "./flow-placement.ts";
 import { nodeIds } from "./node-ids.ts";
 import { imageIds, spanImageIds } from "./image-ids.ts";
@@ -812,7 +813,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     }
     if (target.kind !== "node" || last.kind !== "node")
       throw Error("Expected top-level node addresses");
-    return deleteNode(doc, op, { first: target, last }, trace, context.reads);
+    return deleteNode(doc, op, { first: target, last }, context);
   }
   if (op.op === "replace_nodes" || op.op === "move_nodes") {
     const last = at.through_node_id ?? target;
@@ -830,68 +831,97 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
   }
   throw refused("op_unknown", "Unsupported edit operation");
 }
-/** Delete the top-level node `first` through `last` (or `first` alone): from
- * `first`'s marker through `last`'s end, so their text, marks and children go
- * with them and their neighbours keep their identity. Refused when the block
- * ends up with fewer than `count` nodes less: a list has no marker of its own
- * to keep it apart, so two alike on either side of the deleted run would join
- * into one. Deleting all nodes of a block leaves the one empty paragraph a
- * block always has, with a marker of its own, and keeps the block: removing
- * the block's map entry would discard what a peer writes into it concurrently. */
+/** Delete the top-level nodes `first` through `last` (or `first` alone),
+ * one segment for each block the run reaches (model/node-range.ts): each
+ * segment goes from its first node's marker through its last node's end, so
+ * the nodes' text, marks and children go with them and their neighbours keep
+ * their identity. Refused when a block ends up with fewer nodes than the
+ * segment took from it: a list has no marker of its own to keep it apart, so
+ * two alike on either side of the deleted run would join into one. A run
+ * inside one block that takes all of its nodes leaves the one empty paragraph
+ * a block always has, with a marker of its own, and keeps the block:
+ * removing the block's map entry would discard what a peer writes into it
+ * concurrently. A run across blocks removes the blocks it empties
+ * (retireEmptied). */
 function deleteNode(
   doc: Doc,
   op: Input,
   { first, last }: { first: ResolvedTopNode; last: ResolvedTopNode },
-  trace: EditTraceEntry[] | undefined,
-  reads: BlockReads,
+  { trace, touched, reads }: Pick<EditContext, "trace" | "touched" | "reads">,
 ) {
-  if (first.key !== last.key)
-    throw Object.assign(
-      Error(
-        "delete_node deletes nodes of one block: node_id and through_node_id name nodes in different blocks",
-      ),
-      { status: 400, code: "invalid_delete", editField: "through_node_id" },
-    );
-  if (last.index < first.index)
-    throw Object.assign(
-      Error("delete_node needs through_node_id at or after node_id in the Page"),
-      { status: 400, code: "invalid_delete", editField: "through_node_id" },
-    );
-  const id = first.key;
-  const tree = reads.tree(id);
-  // The node's type comes from the readable tree, which must name the same
-  // nodes as the stored markers.
-  try {
-    nodeIds(doc, id, tree, reads.nodeIds(id));
-  } catch {
-    throw Object.assign(
-      Error(
-        "This block holds nodes this version of Pages reads differently from how they're stored, so delete_node can't remove one.",
-      ),
-      { code: "node_not_found" },
-    );
+  const segments = rangeSegments(doc, first, last, reads, "delete_node", (message, field) =>
+    Object.assign(Error(message), { status: 400, code: "invalid_delete", editField: field }),
+  );
+  const across = segments.length > 1;
+  const order = across ? orderedBlockIds(doc) : [];
+  // Every segment's nodes are read before any is written, so a run that
+  // reaches content this build can't name is refused whole.
+  const trees = segments.map(({ key }) => {
+    const tree = reads.tree(key);
+    // A node's type comes from the readable tree, which must name the same
+    // nodes as the stored markers.
+    try {
+      nodeIds(doc, key, tree, reads.nodeIds(key));
+    } catch {
+      throw Object.assign(
+        Error(
+          "These nodes sit beside content this version of Pages reads differently from how it's stored, so delete_node can't remove them.",
+        ),
+        { code: "node_not_found" },
+      );
+    }
+    return tree;
+  });
+  const type = readKind(trees[0].nodes[first.index]);
+  let count = 0;
+  const removed = new Set<string>();
+  for (const [i, segment] of segments.entries()) {
+    const { key } = segment;
+    const tree = trees[i];
+    A.splice(doc, textPath(key), segment.start, segment.end - segment.start);
+    count += segment.count;
+    touched.push(key);
+    if (!doc.blocks[key].richText.length) {
+      if (retireEmptied(doc, key, across)) removed.add(key);
+      reads.wrote(key);
+      continue;
+    }
+    reads.wrote(key);
+    // Removing whole top-level nodes keeps the tree valid; check it anyway,
+    // so a malformed result can never be committed.
+    const result = reads.tree(key);
+    if (result.nodes.length < tree.nodes.length - segment.count) {
+      const name = (index: number) => readKind(tree.nodes[index]);
+      const subject = segment.count === 1 ? "this node" : "these nodes";
+      const pronoun = segment.count === 1 ? "it" : "them";
+      // Throwing aborts the whole change, the splice included.
+      throw Object.assign(
+        Error(
+          `delete_node would join the ${name(segment.index - 1)} before ${subject} and the ${name(segment.through + 1)} after ${pronoun} into one. Delete one of them first, earlier in the same batch, or replace the spanning run with replace_nodes.`,
+        ),
+        { code: "nodes_would_join" },
+      );
+    }
   }
-  const type = readKind(tree.nodes[first.index]);
-  const count = last.index - first.index + 1;
-  A.splice(doc, textPath(id), first.start, last.end - first.start);
-  if (!doc.blocks[id].richText.length) setRichEmpty(doc, id);
-  reads.wrote(id);
-  // Removing whole top-level nodes keeps the tree valid; check it anyway, so
-  // a malformed result can never be committed.
-  const result = reads.tree(id);
-  if (count < tree.nodes.length && result.nodes.length < tree.nodes.length - count) {
-    const name = (index: number) => readKind(tree.nodes[index]);
-    const subject = count === 1 ? "this node" : "these nodes";
-    const pronoun = count === 1 ? "it" : "them";
-    // Throwing aborts the whole change, the splice included.
-    throw Object.assign(
-      Error(
-        `delete_node would join the ${name(first.index - 1)} before ${subject} and the ${name(last.index + 1)} after ${pronoun} into one. Delete one of them first, earlier in the same batch, or replace the spanning run with replace_nodes.`,
-      ),
-      { code: "nodes_would_join" },
-    );
-  }
-  trace?.push({ type: "block", block_id: id, at: first.start });
+  // Where the run was, in a block that is still there: the node that
+  // followed it, or the end of what came before.
+  const tail = segments[segments.length - 1];
+  const head = segments[0];
+  const place = !across
+    ? { block_id: head.key, at: head.start }
+    : !removed.has(tail.key)
+      ? { block_id: tail.key, at: 0 }
+      : !removed.has(head.key)
+        ? { block_id: head.key, at: head.start }
+        : (() => {
+            const next = order.slice(order.indexOf(tail.key) + 1).find((key) => !removed.has(key));
+            if (next !== undefined) return { block_id: next, at: 0 };
+            const prev = order.slice(0, order.indexOf(head.key)).at(-1);
+            return prev === undefined
+              ? undefined
+              : { block_id: prev, at: doc.blocks[prev].richText.length };
+          })();
+  if (place) trace?.push({ type: "block", ...place });
   return {
     op: "delete_node",
     node_id: op.node_id,
@@ -911,6 +941,14 @@ export function applyPageOperation(doc: Doc, options: EditOptions) {
 /** The block key an address names, or undefined, before any refusal. */
 const blockOf = (index: AddressIndex, address: unknown) =>
   typeof address === "string" ? index.find(address)?.key : undefined;
+/** The keys of the blocks that `op`'s run, node_id through through_node_id,
+ * reaches (model/node-range.ts), before any refusal: the block of node_id
+ * alone for an operation with no run. */
+function runBlocks(index: AddressIndex, doc: Doc, op: Input): (string | undefined)[] {
+  const first = blockOf(index, op.node_id);
+  const last = blockOf(index, op.through_node_id);
+  return first === undefined || last === undefined ? [first] : rangeBlocks(doc, first, last);
+}
 const INSERTS = new Set(["insert_markdown", "insert_image", "insert_node"]);
 /** Whether operation `name` is an insert: it writes new nodes at a node
  * boundary and changes no node already stored. */
@@ -947,21 +985,19 @@ function applyOperation(
   // An in-place insert's anchor block is repaired the same way, so no
   // unmarked text after the anchor is taken into the new nodes.
   for (const op of operations) {
-    const key = INSERTS.has(op.op)
-      ? (blockOf(index, op.after_node_id) ?? flowBlock(doc, op))
-      : blockOf(index, op.node_id);
     // An insert with no anchor has its edge block repaired here even when it
     // then falls back to a new block; the repair is the same normalization
-    // any edit to that block makes. A move writes into its anchor's block as
-    // well as its own. A null
-    // anchor is the start of the Page, in its first block.
-    const keys =
-      op.op === "move_nodes"
-        ? [
-            key,
-            op.after_node_id === null ? orderedBlockIds(doc)[0] : blockOf(index, op.after_node_id),
-          ]
-        : [key];
+    // any edit to that block makes. A run is repaired in every block it
+    // reaches, so each of its segments opens on a node marker. A move writes
+    // into its anchor's block as well. A null anchor is the start of the
+    // Page, in its first block.
+    const keys = INSERTS.has(op.op)
+      ? [blockOf(index, op.after_node_id) ?? flowBlock(doc, op)]
+      : runBlocks(index, doc, op);
+    if (op.op === "move_nodes")
+      keys.push(
+        op.after_node_id === null ? orderedBlockIds(doc)[0] : blockOf(index, op.after_node_id),
+      );
     for (const each of new Set(keys)) {
       if (each === undefined) continue;
       if (repairBlockMarkers(doc, each, reads)) reads.forget(each);
@@ -993,12 +1029,9 @@ function applyOperation(
   // names a node in (model/flow-placement.ts). Capture the last use before
   // the batch starts writing.
   const lastNodeUse = new Map<string, number>();
-  const addressFields = ["node_id", "through_node_id", "after_node_id"] as const;
   for (const [i, op] of operations.entries()) {
-    for (const field of addressFields) {
-      const holding = blockOf(index, op[field]);
+    for (const holding of [...runBlocks(index, doc, op), blockOf(index, op.after_node_id)])
       if (holding !== undefined) lastNodeUse.set(holding, i);
-    }
   }
   const budget = { writes: 0 };
   const edits = [];
