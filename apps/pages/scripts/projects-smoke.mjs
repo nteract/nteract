@@ -619,9 +619,8 @@ try {
   }
   complete("Switching to an empty tab and back moves no control, and the results stay put");
 
-  // /pages and /projects on a phone. They list from the shell: the only
-  // chunks a fresh load fetches are the ones index.html preloads for app.js,
-  // never the editor chunk, which waits until a Page opens.
+  // On a phone /pages lists from the shell. /projects also loads its index
+  // panel. Both routes defer the editor until a Page opens.
   const phoneContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 3,
@@ -645,7 +644,7 @@ try {
       /rel="modulepreload" href="(\/chunks\/[A-Z2-7]{8}\.js)"/g,
     ),
   ].map((match) => match[1]);
-  const editorChunks = () => chunks.filter((chunk) => !shellChunks.includes(chunk));
+  const nonShellChunks = () => chunks.filter((chunk) => !shellChunks.includes(chunk));
   // An agent edits the Page the phone opened from an index route; its caret
   // must show, with the editor chunk loaded on demand rather than at boot.
   const agentEdits = async (tab, pageId, matchText, replacement) => {
@@ -702,7 +701,7 @@ try {
   await expect(pageRow(title)).toHaveCount(0);
   await fitsScreen("/pages");
   await minimumRowHeight(allPages);
-  assert.deepEqual(editorChunks(), [], "loading /pages fetched the editor chunk");
+  assert.deepEqual(nonShellChunks(), [], "loading /pages fetched a non-shell chunk");
   await phone.screenshot({ path: `${output}/pages-mobile.png` });
   complete("/pages on a phone lists Pages by Name and Last activity, without the editor chunk");
 
@@ -719,7 +718,17 @@ try {
   await expect(phone.locator("wg-content").first()).toContainText("The fourth quarter.", {
     timeout: 30000,
   });
-  assert.ok(editorChunks().length > 0, "opening a Page loads the editor chunk");
+  // Identify the actual editor from the modules this Page requested. The
+  // Projects index also has a lazy module, so a non-shell URL alone is ambiguous.
+  let editorChunk;
+  for (const chunk of new Set(nonShellChunks())) {
+    const source = await (await phoneContext.request.get(origin + chunk)).text();
+    if (/export\s*\{[^}]*\bPageSession\b/.test(source)) {
+      editorChunk = chunk;
+      break;
+    }
+  }
+  assert.ok(editorChunk, "opening a Page loads the PageSession editor chunk");
   await agentEdits(phone, plan.page_id, "The fourth quarter.", "The fourth quarter, revised.");
   await phone.screenshot({ path: `${output}/agent-caret-from-pages-mobile.png` });
   await phone.goBack();
@@ -1532,11 +1541,7 @@ try {
   await expect(fresh.getByRole("link", { name: title, exact: true })).toBeVisible({
     timeout: 60000,
   });
-  assert.deepEqual(
-    freshChunks.filter((chunk) => !shellChunks.includes(chunk)),
-    [],
-    "loading /projects fetched the editor chunk",
-  );
+  assert.ok(!freshChunks.includes(editorChunk), "loading /projects fetched the editor chunk");
   // From that fresh /projects load, into the Project and one of its Pages: the
   // editor loads on demand there, and an agent's caret shows.
   await fresh.getByRole("link", { name: title, exact: true }).tap();
@@ -1548,7 +1553,7 @@ try {
     timeout: 30000,
   });
   assert.ok(
-    freshChunks.some((chunk) => !shellChunks.includes(chunk)),
+    freshChunks.includes(editorChunk),
     "opening a Page from /projects loads the editor chunk",
   );
   await agentEdits(fresh, roadmap.page_id, "What ships when.", "What ships when, and why.");
