@@ -239,7 +239,7 @@ test("replace_nodes refuses when new nodes would join an adjacent list", () => {
   assert.equal(markdown(after), "- a\n- x\n- b");
 });
 
-test("replace_nodes refuses cross-block, reversed, empty, and non-node addresses", () => {
+test("replace_nodes refuses reversed, empty, and non-node addresses", () => {
   const base = page("First\n\nSecond");
   const twoBlocks = A.change(base, (draft) => {
     appendBlock(draft, "Other");
@@ -248,11 +248,12 @@ test("replace_nodes refuses cross-block, reversed, empty, and non-node addresses
   const [first, second] = ids(twoBlocks, KEY);
   const [other] = ids(twoBlocks, otherKey);
 
+  // A run that ends in a block before the one it starts in.
   refused(
     twoBlocks,
-    [{ op: "replace_nodes", node_id: first, through_node_id: other, markdown: "X" }],
+    [{ op: "replace_nodes", node_id: other, through_node_id: first, markdown: "X" }],
     "invalid_replace",
-    /different blocks/,
+    /at or after node_id/,
   );
   refused(
     twoBlocks,

@@ -441,7 +441,7 @@ export function findUniqueVisibleRange(
     if (occurrence > matches.length)
       throw refused(
         "match_zero",
-        `${op} found ${matches.length} matches; occurrence ${occurrence} doesn't exist. Read the block again.`,
+        `${op} found ${matches.length} matches; occurrence ${occurrence} doesn't exist. Read the node again.`,
         "occurrence",
       );
     return matchRange(id, effective, matches[occurrence - 1]);

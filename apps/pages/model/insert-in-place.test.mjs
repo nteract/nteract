@@ -285,7 +285,7 @@ test("a batch's in-place inserts are bounded by the block text they read", () =>
   // Three inserts read under the bound; a fourth passes it and nothing is written.
   assert.throws(
     () => edit(big, [op, op, op, op]),
-    /inserts inside blocks too many times for their size/,
+    /inserts into large sections of the Page too many times/,
   );
   const small = page("One\n\nTwo");
   const many = Array.from({ length: 100 }, () => ({

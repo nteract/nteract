@@ -59,7 +59,6 @@ type WordgardImage = import("wordgard/doc").Leaf<Parameters<typeof PagesImage.of
 function isImageNode(node: WordgardNode): node is WordgardImage {
   return node.type === PagesImage && node.isLeaf;
 }
-type BodyRun = { block: string; nodes: Outline[] };
 function installedProject(state: ImportState): CreatedProject {
   if (!state.project) throw new TransferError("Target Project has not been created");
   return state.project;
@@ -81,7 +80,6 @@ type ReadImage = {
 };
 type Outline = {
   node_id?: string | null;
-  block?: string | null;
   type: string;
   attrs?: ToolArguments;
   summary?: { images?: ReadImage[]; images_truncated?: boolean };
@@ -1375,18 +1373,21 @@ export function bodyUnits(
   return units.length ? units : [{ markdown: "" }];
 }
 
-/** The edit_page operations that make a single-block target Page whose outline
- * holds `entries` hold `units`, in order, using only node-level operations
+/** The edit_page operations that make a target Page whose outline holds
+ * `entries` hold `units`, in order, using only node-level operations
  * (`replace_nodes`, `delete_node`, `insert_markdown`, `insert_node`).
  *
- * When there is a non-empty Markdown unit and the existing block run has no
- * markdownless nodes, that run is rewritten in place with one `replace_nodes`
- * (using `through_node_id` across multi-node blocks); leading units prepend
+ * The Page's nodes are one run, its first node through its last. When there
+ * is a non-empty Markdown unit and the run has no markdownless nodes, the run
+ * is rewritten in place with one `replace_nodes`; leading units prepend
  * (`after_node_id: null`, in reverse) and trailing units append. Otherwise
- * (only dataframes, empty target body, or the existing block holds a
- * dataframe/view/unknown/aside node), the entire block run is cleared with one
- * range `delete_node` — emptying the block to a single blank paragraph without
- * hitting `nodes_would_join` — and every non-empty unit appends in order. */
+ * (only dataframes, an empty target body, or a dataframe/view/unknown/aside
+ * node in the run), the run is cleared with one range `delete_node`, which
+ * leaves a single blank paragraph without hitting `nodes_would_join`, and
+ * every non-empty unit appends in order.
+ *
+ * A host that stores the Page in several blocks and predates runs across
+ * them refuses the batch whole (`invalid_replace` or `invalid_delete`). */
 export function bodyOperations(entries: Outline[], units: Unit[]): Operation[] {
   const write = (unit: Unit, after?: string | null) =>
     unit.dataframe
@@ -1405,34 +1406,21 @@ export function bodyOperations(entries: Outline[], units: Unit[]): Operation[] {
           markdown: unit.markdown,
           ...(after !== undefined && { after_node_id: after }),
         };
-  const rangeOf = (run: BodyRun) => ({
-    node_id: run.nodes[0].node_id,
-    ...(run.nodes.length > 1 && { through_node_id: run.nodes[run.nodes.length - 1].node_id }),
+  const rangeOf = (run: Outline[]) => ({
+    node_id: run[0].node_id,
+    ...(run.length > 1 && { through_node_id: run[run.length - 1].node_id }),
   });
-  const runs: BodyRun[] = [];
-  let current: BodyRun | null = null;
-  for (const entry of entries ?? []) {
+  for (const entry of entries ?? [])
     if (!entry?.node_id)
       throw new TransferError(
         "Target outline contains a node without a node_id; cannot rewrite with node operations",
       );
-    if (!current || (entry.block && entry.block !== current.block)) {
-      current = { block: entry.block ?? entry.node_id, nodes: [] };
-      runs.push(current);
-    }
-    current.nodes.push(entry);
-  }
-  if (runs.length > 1)
-    throw new TransferError(
-      `Target Page has ${runs.length} blocks; node-only edit_page operations cannot remove extra blocks on legacy multi-block Pages`,
-    );
-  const run = runs[0] ?? null;
+  const run = entries?.length ? entries : null;
   const hasContent = (unit: Unit) => unit.dataframe !== undefined || unit.markdown.trim() !== "";
   const first = units.findIndex(
     (unit) => unit.markdown !== undefined && unit.markdown.trim() !== "",
   );
-  const canReplace =
-    run !== null && !run.nodes.some((entry) => MARKDOWNLESS_NODE_TYPES.has(entry.type));
+  const canReplace = run !== null && !run.some((entry) => MARKDOWNLESS_NODE_TYPES.has(entry.type));
   const operations = [];
   if (first === -1 || !canReplace) {
     if (run) operations.push({ op: "delete_node", ...rangeOf(run) });

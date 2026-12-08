@@ -1,10 +1,13 @@
 // replace_nodes: replace a run of top-level nodes (node_id through
-// through_node_id, or node_id alone) in one block with Markdown, keeping
-// every node outside the run, its node_id and its comment anchors intact.
+// through_node_id, or node_id alone) with Markdown, keeping every node
+// outside the run, its node_id and its comment anchors intact. The run may
+// reach several blocks (model/node-range.ts); the new nodes are written in
+// its first.
 //
-// The write is targeted: one A.splice removes [first.start, last.end), then
-// one A.splitBlock per marker and one A.splice per text run writes the new
-// spans at first.start. Marks inherited across [start, end) are cleared with
+// The write is targeted: in the run's first block one A.splice removes the
+// run's segment [first.start, last.end), then one A.splitBlock per marker
+// and one A.splice per text run writes the new spans at first.start. One
+// A.splice removes the run's segment from each block after. Marks inherited across [start, end) are cleared with
 // expand: "after" and each run's marks are applied with markExpand(name), as
 // in model/insert-in-place.ts.
 //
@@ -30,6 +33,7 @@ import { listStartWarning } from "./list-start-warning.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 import type { BlockReads } from "./block-reads.ts";
 import type { ResolvedTopNode } from "./move-nodes.ts";
+import { rangeSegments, retireEmptied } from "./node-range.ts";
 const width = (span: A.Span) => (span.type === "text" ? span.value.length : 1);
 const article = (kind: string | null | undefined) =>
   quotableNodeType(kind)
@@ -55,7 +59,7 @@ const MARKDOWNLESS = new Set<string | undefined>([
 ]);
 const MARKDOWNLESS_MARKERS = new Set(["dataframe", "view", "aside"]);
 const REPLACE_BUDGET =
-  "This batch replaces nodes inside blocks too many times for their size. Send fewer replace_nodes per request.";
+  "This batch replaces nodes in large sections of the Page too many times. Send fewer replace_nodes per request.";
 
 const refuse = (message: string, code = "invalid_replace", field?: string) =>
   Object.assign(Error(message), { status: 400, code }, field && { editField: field });
@@ -98,7 +102,7 @@ function readBlock(key: string, doc: A.Doc<PageDoc>, reads: BlockReads) {
   } catch {
     throw Object.assign(
       Error(
-        "This block holds nodes this version of Pages reads differently from how they're stored, so replace_nodes can't write inside it.",
+        "These nodes sit beside content this version of Pages reads differently from how it's stored, so replace_nodes can't write here.",
       ),
       { code: "node_not_found", editField: "node_id" },
     );
@@ -111,24 +115,30 @@ const withListWarning = <T extends object>(result: T, markdown: string) => {
 };
 
 /**
- * Replace the top-level nodes `first` through `last` (resolved nodes of one
- * block: `{ key, index, start, end }`) with `op.markdown`, inside the caller's
+ * Replace the top-level nodes `first` through `last` (resolved nodes:
+ * `{ key, index, start, end }`) with `op.markdown`, inside the caller's
  * change. Untouched neighbours keep their node_ids and comment anchors.
  *
+ * A run that reaches more than one block (model/node-range.ts) is written
+ * where it starts: the new nodes take the place of the run's segment in its
+ * first block, and its segments in the blocks after are deleted. Blocks the
+ * run empties are removed and listed in `context.touched`.
+ *
  * `context.reads` are the batch's reads (model/block-reads.ts); the
- * replacement leaves a fresh read of the block there.
+ * replacement leaves a fresh read of each block it wrote there.
  */
 export function replaceNodes(
   doc: A.Doc<PageDoc>,
   op: { markdown?: unknown; node_id?: unknown; through_node_id?: unknown },
-  { first, last }: { first: ResolvedTopNode; last: ResolvedTopNode },
+  { first, last: through }: { first: ResolvedTopNode; last: ResolvedTopNode },
   context: {
     trace?: import("./agent-presence.ts").EditTraceEntry[];
+    touched?: string[];
     budget?: { inPlace?: number };
     reads?: BlockReads;
   } = {},
 ) {
-  const { trace, budget, reads = blockReads(doc) } = context;
+  const { trace, touched, budget, reads = blockReads(doc) } = context;
   if (typeof op.markdown !== "string")
     throw refused("field_invalid", "replace_nodes requires a markdown string", "markdown");
   if (!op.markdown.trim())
@@ -137,38 +147,35 @@ export function replaceNodes(
       "invalid_replace",
       "markdown",
     );
-  if (first.key !== last.key)
-    throw refuse(
-      "replace_nodes replaces nodes of one block: node_id and through_node_id name nodes in different blocks",
-      "invalid_replace",
-      "through_node_id",
-    );
-  if (last.index < first.index)
-    throw refuse(
-      "replace_nodes needs through_node_id at or after node_id in the Page",
-      "invalid_replace",
-      "through_node_id",
-    );
+  const segments = rangeSegments(doc, first, through, reads, "replace_nodes", (message, field) =>
+    refuse(message, "invalid_replace", field),
+  );
+  // The new nodes go where the run starts: `last` is the run's last node in
+  // that block.
+  const [head, ...rest] = segments;
+  const last = { index: head.through, end: head.end };
 
-  const id = first.key;
+  const id = head.key;
   const path = textPath(id);
-  const decoded = reads.decoded(id);
-  if (decoded.lossy && decoded.newer)
-    throw newerContent(
-      "This block holds content from a newer version of Pages that this version can't read, so replace_nodes can't write inside it.",
+  // Every segment is checked before any is written.
+  const befores = segments.map((segment) => {
+    const decoded = reads.decoded(segment.key);
+    if (decoded.lossy && decoded.newer)
+      throw newerContent(
+        "These nodes sit beside content from a newer version of Pages that this version can't read, so replace_nodes can't write here.",
+      );
+    const read = readBlock(segment.key, doc, reads);
+    const markerKind = markdownlessMarkerInRange(
+      reads.spans(segment.key),
+      segment.start,
+      segment.end,
     );
-
-  const before = readBlock(id, doc, reads);
-  const markerKind = markdownlessMarkerInRange(reads.spans(id), first.start, last.end);
-  if (markerKind)
-    throw Object.assign(
-      Error(
-        `replace_nodes would lose ${article(markerKind)}, which has no Markdown form. Remove it with delete_node first.`,
-      ),
-      { status: 400, code: "markdownless_node", editField: "node_id" },
-    );
-  for (const node of before.tree.nodes.slice(first.index, last.index + 1)) {
-    const kind = markdownlessIn(node);
+    const kind =
+      markerKind ??
+      read.tree.nodes
+        .slice(segment.index, segment.through + 1)
+        .map(markdownlessIn)
+        .find(Boolean);
     if (kind)
       throw Object.assign(
         Error(
@@ -176,9 +183,11 @@ export function replaceNodes(
         ),
         { status: 400, code: "markdownless_node", editField: "node_id" },
       );
-  }
-
-  spendInPlaceRead(budget, doc, id, REPLACE_BUDGET, "node_id");
+    return read;
+  });
+  const before = befores[0];
+  for (const segment of segments)
+    spendInPlaceRead(budget, doc, segment.key, REPLACE_BUDGET, "node_id");
 
   const spans = markdownSpans(op.markdown, doc);
   if (spans[0]?.type !== "block") throw Error("New content opens with a node marker");
@@ -256,6 +265,15 @@ export function replaceNodes(
       Error(`replace_nodes could not write ${article(readKind(expected.nodes[0]))} here as given.`),
       { status: 400, code: "nodes_would_join", editField: "node_id" },
     );
+
+  // The rest of the run goes after the new nodes are checked in place. A
+  // segment that opens a block has no node before it, so nothing joins.
+  for (const segment of rest) {
+    A.splice(doc, textPath(segment.key), segment.start, segment.end - segment.start);
+    if (!doc.blocks[segment.key].richText.length) retireEmptied(doc, segment.key, true);
+    reads.wrote(segment.key);
+    touched?.push(segment.key);
+  }
 
   trace?.push({ type: "text", block_id: id, start, end });
   return withListWarning(

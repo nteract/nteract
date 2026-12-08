@@ -46,7 +46,7 @@ const width = (span: A.Span) => (span.type === "text" ? span.value.length : 1);
  * (move-nodes.ts). */
 export const MAX_BATCH_IN_PLACE_UNITS = 3_000_000;
 const INSERT_BUDGET =
-  "This batch inserts inside blocks too many times for their size. Send fewer inserts per request, or put several nodes in one insert_markdown.";
+  "This batch inserts into large sections of the Page too many times. Send fewer inserts per request, or put several nodes in one insert_markdown.";
 /** Count block `key`'s length against the batch before an operation reads
  * it, refusing before anything is written. `message` is the refusal for an
  * operation other than an insert. */
