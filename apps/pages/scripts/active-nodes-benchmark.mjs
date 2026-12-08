@@ -19,13 +19,25 @@
 //   PAGES_ACTIVE_ONE_BLOCK_READ_MAX  largest one-block page whose reads run
 //                               (default 1000): a one-block read grows with
 //                               the square of the block's nodes
+//   PAGES_ACTIVE_MIXED_MAX      largest page whose mixed-writer reads run
+//                               (default 1000)
 //
 // Fixtures: N one-line paragraphs, in blocks of 100 paragraphs ("blocks")
-// and in one block ("one block"). Commits are a browser's: one splice in one
-// paragraph ("one node"), or one splice in each of min(N, 200) paragraphs
-// spread over the document ("wide"). A read meets the last
+// and in one block ("one block"). Commits:
+//   one node  a browser's splice in one paragraph, as typing makes
+//   wide      a browser's splice in each of min(N, 200) paragraphs spread
+//             over the document, as a bulk edit or paste makes
+//   mixed     one publication of two concurrent one-node splices, a
+//             browser's and a tool's (an actor under the host prefix, with
+//             an author), as a repaired publication carries them; the read
+//             attributes each change on its own
+// changed() is timed at the pending cap and under it. A read meets the last
 // ACTIVE_NODE_LIMIT commits pending, then a second read meets none and only
-// validates what the first retained.
+// validates what the first retained. The read budget (READ_UNITS in
+// worker/active-nodes.ts) ends the largest reads early with
+// active_nodes_truncated, so their time is not projection throughput: the
+// note after each read says how many entries it kept and whether it was cut
+// short.
 // Writes test-results/active-nodes-benchmark.json (every sample) and prints
 // median and p95 in microseconds.
 import assert from "node:assert/strict";
@@ -47,7 +59,15 @@ const COMMIT_SAMPLES = Number(process.env.PAGES_ACTIVE_COMMIT_SAMPLES || 1000);
 const READ_SAMPLES = Number(process.env.PAGES_ACTIVE_READ_SAMPLES || 5);
 const READ_SECONDS = Number(process.env.PAGES_ACTIVE_READ_SECONDS || 30);
 const ONE_BLOCK_READ_MAX = Number(process.env.PAGES_ACTIVE_ONE_BLOCK_READ_MAX || 1000);
-for (const n of [...SIZES, COMMIT_SAMPLES, READ_SAMPLES, READ_SECONDS, ONE_BLOCK_READ_MAX])
+const MIXED_MAX = Number(process.env.PAGES_ACTIVE_MIXED_MAX || 1000);
+for (const n of [
+  ...SIZES,
+  COMMIT_SAMPLES,
+  READ_SAMPLES,
+  READ_SECONDS,
+  ONE_BLOCK_READ_MAX,
+  MIXED_MAX,
+])
   assert.ok(Number.isInteger(n) && n >= 1, "sizes and sample counts must be positive integers");
 assert.equal(typeof globalThis.gc, "function", "run with node --expose-gc");
 
@@ -118,6 +138,55 @@ function commits(base, count, width) {
   return { doc, commits: out };
 }
 
+/** `count` publications, each the merge of a browser's splice and a tool's
+ * splice, made concurrently on the same document, in two paragraphs spread
+ * over it. A tool change takes its own actor under the host prefix after the
+ * tool's author is set, as the host writes it. */
+function mixedCommits(base, count) {
+  let doc = A.clone(base, { actor: "11223344" });
+  const total = paragraphs(doc).length;
+  const step = total / (2 * count);
+  const splice = (from, actor, k, author) => {
+    const { block, at } = paragraphs(from)[Math.floor(k * step) % total];
+    const writer = A.clone(author ? A.clone(from, { author }) : from, { actor });
+    return A.change(writer, (draft) => A.splice(draft, textPath(block), at + 1, 0, "x"));
+  };
+  const out = [];
+  for (let c = 0; c < count; c++) {
+    const before = A.getHeads(doc);
+    const human = splice(doc, `22${c.toString(16).padStart(6, "0")}`, 2 * c);
+    const tool = splice(doc, PREFIX + c.toString(16).padStart(8, "0"), 2 * c + 1, "aabb0011");
+    doc = A.merge(human, tool);
+    const heads = A.getHeads(doc);
+    out.push({ heads, before, patches: A.diff(doc, before, heads) });
+  }
+  return { doc, commits: out };
+}
+
+/** Time reads of `doc` with `window` pending, then again with none. */
+function timeReads(doc, window, now) {
+  const first = [];
+  const second = [];
+  let result;
+  const started = performance.now();
+  while (
+    first.length < READ_SAMPLES &&
+    (!first.length || performance.now() - started < READ_SECONDS * 1000)
+  ) {
+    const reader = new ActiveNodes(() => now);
+    for (const c of window) reader.changed(c.heads, c.before, c.patches, PREFIX);
+    let start = performance.now();
+    result = reader.read(doc);
+    first.push(performance.now() - start);
+    start = performance.now();
+    reader.read(doc);
+    second.push(performance.now() - start);
+  }
+  const kinds = new Set(result.active_nodes?.map((entry) => entry.author_kind));
+  const note = `${first.length} samples, ${result.active_nodes?.length ?? 0} entries (${[...kinds].join(", ") || "none"})${result.active_nodes_truncated ? ", truncated" : ""}`;
+  return { first, second, note };
+}
+
 const quantile = (values, q) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
@@ -161,9 +230,21 @@ for (const size of SIZES) {
       record({
         case: `changed, ${shape}`,
         fixture,
-        note: `${window[0].patches.length} patches`,
+        note: `${window[0].patches.length} patches, at the pending cap`,
         samples: commitSamples,
       });
+      // Under the cap: a new ActiveNodes every ACTIVE_NODE_LIMIT calls, so
+      // no call evicts a pending commit.
+      const underCap = [];
+      let fresh;
+      for (let i = 0; i < COMMIT_SAMPLES; i++) {
+        if (i % ACTIVE_NODE_LIMIT === 0) fresh = new ActiveNodes(() => now);
+        const c = window[i % window.length];
+        const start = performance.now();
+        fresh.changed(c.heads, c.before, c.patches, PREFIX);
+        underCap.push(performance.now() - start);
+      }
+      record({ case: `changed, ${shape}, under cap`, fixture, samples: underCap });
 
       // read(): a full window pending, then a read with nothing pending.
       if (layout === "one block" && size > ONE_BLOCK_READ_MAX) {
@@ -171,31 +252,21 @@ for (const size of SIZES) {
         A.free(doc);
         continue;
       }
-      const first = [];
-      const second = [];
-      let result;
-      const started = performance.now();
-      while (
-        first.length < READ_SAMPLES &&
-        (!first.length || performance.now() - started < READ_SECONDS * 1000)
-      ) {
-        const reader = new ActiveNodes(() => now);
-        for (const c of window) reader.changed(c.heads, c.before, c.patches, PREFIX);
-        let start = performance.now();
-        result = reader.read(doc);
-        first.push(performance.now() - start);
-        start = performance.now();
-        reader.read(doc);
-        second.push(performance.now() - start);
-      }
-      const summary = `${first.length} samples, ${result.active_nodes?.length ?? 0} entries${result.active_nodes_truncated ? ", truncated" : ""}`;
+      const { first, second, note } = timeReads(doc, window, now);
       record({
         case: `read, ${ACTIVE_NODE_LIMIT} ${shape} pending`,
         fixture,
-        note: summary,
+        note,
         samples: first,
       });
       record({ case: `read again, ${shape}`, fixture, samples: second });
+      A.free(doc);
+    }
+    if (layout === "blocks" && size <= MIXED_MAX) {
+      const { doc, commits: window } = mixedCommits(base, ACTIVE_NODE_LIMIT);
+      const { first, second, note } = timeReads(doc, window, 100_000);
+      record({ case: `read, ${ACTIVE_NODE_LIMIT} mixed pending`, fixture, note, samples: first });
+      record({ case: "read again, mixed", fixture, samples: second });
       A.free(doc);
     }
     A.free(base);

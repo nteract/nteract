@@ -254,7 +254,9 @@ test("the hint gives way to content: entries first, then the incomplete flag", (
 // The minimal case of the replaced-block property in
 // active-nodes.property.test.mjs: the view before the commit projects the
 // block as null, so the commit's new paragraph is dropped without the
-// incomplete flag.
+// incomplete flag. Remove the todo once ActiveNodes projects the earlier
+// heads on an owned copy, as `historical()` in model/read-changes.ts does,
+// and this passes.
 test(
   "replacing a block's map under the same key reports its new paragraph",
   { todo: "ActiveNodes projects views; a replaced block's history needs an owned fork" },

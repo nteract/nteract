@@ -66,6 +66,9 @@ const body = fc
   );
 
 test("fitActiveNodes keeps a prefix, flags exactly what it dropped and fits whenever the content does", () => {
+  // How many runs reached each outcome, so the test fails if the generator
+  // stops producing one.
+  const reached = { unchanged: 0, someKept: 0, flagKept: 0, flagDropped: 0 };
   fc.assert(
     fc.property(body, fc.nat(), (input, slack) => {
       const budget = slack % (bytes(input) + 64);
@@ -96,9 +99,15 @@ test("fitActiveNodes keeps a prefix, flags exactly what it dropped and fits when
         result.active_nodes_truncated === true,
         flagged && fits({ ...result, active_nodes_truncated: true }),
       );
+      if (fits(original)) reached.unchanged++;
+      else if (kept.length && dropped) reached.someKept++;
+      else if (!kept.length && result.active_nodes_truncated) reached.flagKept++;
+      else if (!kept.length && flagged) reached.flagDropped++;
     }),
     { ...parameters, numRuns: Math.max(parameters.numRuns, 300) },
   );
+  for (const [outcome, count] of Object.entries(reached))
+    assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
 });
 
 // observedChanges
@@ -121,6 +130,9 @@ const graphStep = fc.oneof(
 );
 
 test("observedChanges is the changes heads reaches and beforeHeads does not", () => {
+  // How many runs observed heads with a merge in their history, and a
+  // beforeHeads on a concurrent branch (not an ancestor of heads).
+  const reached = { merge: 0, concurrent: 0 };
   fc.assert(
     fc.property(
       fc.array(graphStep, { minLength: 1, maxLength: 24 }),
@@ -166,13 +178,19 @@ test("observedChanges is the changes heads reaches and beforeHeads does not", ()
           const doc = asView ? A.view(live, heads) : live;
           const actual = observedChanges(doc, beforeHeads, heads).map((change) => change.hash);
           const expected = reachable(graph, heads);
-          for (const hash of reachable(graph, beforeHeads)) expected.delete(hash);
+          const prior = reachable(graph, beforeHeads);
+          if (heads.length > 1 || [...expected].some((hash) => graph.get(hash).length > 1))
+            reached.merge++;
+          if ([...prior].some((hash) => !expected.has(hash))) reached.concurrent++;
+          for (const hash of prior) expected.delete(hash);
           assert.equal(new Set(actual).size, actual.length, "each change once");
           assert.deepEqual(new Set(actual), expected);
         }),
     ),
     parameters,
   );
+  for (const [outcome, count] of Object.entries(reached))
+    assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
 });
 
 // Pages for the ActiveNodes and projection properties.
@@ -289,7 +307,14 @@ function edited(before, after, targets) {
 }
 
 /** The reference: the latest edit time of each (kind, node), expired at
- * every call as ActiveNodes expires, reported for nodes still live. */
+ * every call as ActiveNodes expires, reported for nodes still live.
+ * It repeats ActiveNodes for the expiry boundary (`>=` the window), the
+ * floor and clamp of seconds_since_edit, the newest-first tie-break and the
+ * liveness source (nodeIds). It is independent in what each commit edited
+ * (the generated target and the ids new after the commit, not projection
+ * fingerprints), in which changes an observation owns, in attribution by
+ * writer, and in the latest-time rule under a clock that stalls or goes
+ * back. */
 class Model {
   entries = new Map();
   pending = [];
@@ -325,7 +350,26 @@ class Model {
   }
 }
 
+/** Assert one read equals the model's: its newest ACTIVE_NODE_LIMIT
+ * entries, flagged incomplete exactly when it has more. These generators
+ * reach no other omission: fewer commits than the pending cap, small
+ * publications, fewer edits than the retained cap and a small read budget. */
+function assertRead(activity, model, now, doc, reached) {
+  const expected = model.read(now, doc);
+  const actual = activity.read(doc);
+  const kinds = new Set(expected.map((e) => e.author_kind));
+  if (kinds.size > 1) reached.mixed++;
+  if (expected.length > ACTIVE_NODE_LIMIT) reached.truncated++;
+  assert.deepEqual(actual, {
+    ...(expected.length && { active_nodes: expected.slice(0, ACTIVE_NODE_LIMIT) }),
+    ...(expected.length > ACTIVE_NODE_LIMIT && { active_nodes_truncated: true }),
+  });
+}
+
 test("ActiveNodes reports what a reference model of commits, clocks and reads expects", () => {
+  // How many runs reached each case, so the test fails if the generator stops
+  // producing one.
+  const reached = { concurrent: 0, mixed: 0, backward: 0, maintenance: 0, truncated: 0 };
   fc.assert(
     fc.property(pageShape, fc.array(step, { minLength: 1, maxLength: 20 }), (shape, steps) =>
       owning((keep) => {
@@ -342,35 +386,17 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
           model.commit(now, edits);
           doc = after;
         };
-        const check = () => {
-          const expected = model.read(now, doc);
-          const actual = activity.read(doc);
-          assert.notEqual(actual.active_nodes?.length, 0, "no empty list");
-          const reported = actual.active_nodes ?? [];
-          const times = new Map(expected.map((e) => [`${e.author_kind}:${e.node_id}`, e]));
-          for (const e of reported) {
-            const model = times.get(`${e.author_kind}:${e.node_id}`);
-            assert.ok(model, `reported but not edited in the window: ${JSON.stringify(e)}`);
-            assert.ok(e.seconds_since_edit >= 0);
-            assert.equal(e.seconds_since_edit, model.seconds_since_edit);
-          }
-          // Newest first: reported entries keep the model's order.
-          const order = expected.map((e) => `${e.author_kind}:${e.node_id}`);
-          const positions = reported.map((e) => order.indexOf(`${e.author_kind}:${e.node_id}`));
-          assert.deepEqual(
-            positions,
-            positions.toSorted((a, b) => a - b),
-          );
-          if (!actual.active_nodes_truncated) assert.deepEqual(reported, expected);
-          else assert.ok(reported.length <= ACTIVE_NODE_LIMIT);
-        };
+        const check = () => assertRead(activity, model, now, doc, reached);
         for (const s of steps) {
-          if (s.op === "time") peak = Math.max(peak, (now += s.dt));
-          else if (s.op === "read") check();
+          if (s.op === "time") {
+            peak = Math.max(peak, (now += s.dt));
+            if (s.dt < 0) reached.backward++;
+          } else if (s.op === "read") check();
           else if (s.op === "concurrent") {
             const a = pick(doc, s.a);
             const b = pick(doc, s.b);
             if (!a || !b) continue;
+            reached.concurrent++;
             const left = A.change(next(doc, s.kinds[0]), (d) => apply(d, { op: "splice" }, a));
             const right = A.change(next(doc, s.kinds[1]), (d) => apply(d, { op: "splice" }, b));
             const merged = keep(A.merge(keep(A.clone(left)), right));
@@ -391,6 +417,7 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
             } catch {
               continue; // A refused edit commits nothing.
             }
+            if (s.kind === "maintenance") reached.maintenance++;
             const edits =
               s.kind === "maintenance"
                 ? []
@@ -404,11 +431,80 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
         check();
         // The window always closes.
         now = peak + ACTIVE_NODE_WINDOW_MS;
-        assert.deepEqual(activity.read(doc).active_nodes, undefined);
+        assert.deepEqual(activity.read(doc), {});
       }),
     ),
     { ...parameters, numRuns: Math.max(parameters.numRuns, 150) },
   );
+  // A run of these steps edits fewer nodes than ACTIVE_NODE_LIMIT; the
+  // burst property below reaches truncation.
+  const { truncated: _truncated, ...cases } = reached;
+  for (const [outcome, count] of Object.entries(cases))
+    assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
+});
+
+const burst = fc.record({
+  kind: fc.constantFrom("human", "agent"),
+  paragraphs: fc.integer({ min: 4, max: 12 }),
+  dt: fc.constantFrom(0, 0, 1_000, 4_000, 9_000),
+});
+
+test("a window with more edits than ACTIVE_NODE_LIMIT reports the newest ones, flagged, until it drains", () => {
+  const reached = { truncated: 0, mixed: 0, persisted: 0 };
+  fc.assert(
+    fc.property(
+      fc.array(burst, { minLength: 3, maxLength: 6 }),
+      fc.array(fc.constantFrom(1_000, 5_000, 10_000, 20_000), { minLength: 1, maxLength: 6 }),
+      (bursts, reads) =>
+        owning((keep) => {
+          let now = 100_000;
+          let doc = keep(pageOf([["Seed paragraph."]]));
+          const next = writer(keep);
+          const activity = new ActiveNodes(() => now);
+          const model = new Model();
+          for (const { kind, paragraphs, dt } of bursts) {
+            now += dt;
+            const ids = nodeIds(doc, "b0");
+            const markdown = Array.from({ length: paragraphs }, (_, i) => `Burst ${i}.`);
+            const before = A.getHeads(doc);
+            const after = A.change(next(doc, kind), (d) =>
+              applyPageOperation(d, {
+                operation: "edit_page",
+                arguments: {
+                  operations: [
+                    {
+                      op: "insert_markdown",
+                      after_node_id: ids.at(-1).id,
+                      markdown: markdown.join("\n\n"),
+                    },
+                  ],
+                },
+              }),
+            );
+            const heads = A.getHeads(after);
+            activity.changed(heads, before, A.diff(after, before, heads), PREFIX);
+            model.commit(
+              now,
+              edited(doc, after, []).map((e) => ({ ...e, kind })),
+            );
+            doc = after;
+          }
+          let flagged = 0;
+          for (const dt of [0, ...reads]) {
+            now += dt;
+            const before = reached.truncated;
+            assertRead(activity, model, now, doc, reached);
+            if (reached.truncated > before) flagged++;
+          }
+          if (flagged > 1) reached.persisted++;
+          now += ACTIVE_NODE_WINDOW_MS;
+          assert.deepEqual(activity.read(doc), {});
+        }),
+    ),
+    parameters,
+  );
+  for (const [outcome, count] of Object.entries(reached))
+    assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
 });
 
 // Historical projections: a view against a document loaded at the same heads
@@ -441,7 +537,7 @@ const projected = (doc, block) =>
  * projections the hint reads at the commit's heads and at the heads before
  * it, through views of the final document shaped as ActiveNodes shapes them,
  * against documents loaded at those heads. */
-function viewsMatchLoadedDocuments(shape, steps) {
+function viewsMatchLoadedDocuments(shape, steps, reached) {
   owning((keep) => {
     let doc = keep(pageOf(shape));
     const next = writer(keep);
@@ -456,6 +552,7 @@ function viewsMatchLoadedDocuments(shape, steps) {
         continue;
       }
       commits.push({ before, heads: A.getHeads(doc) });
+      reached[s.op] = (reached[s.op] ?? 0) + 1;
     }
     for (const { before, heads } of commits) {
       // ActiveNodes reads an observation through a view of the live document
@@ -479,12 +576,16 @@ const nodeEdit = fc.record({
 });
 
 test("a historical view projects node edits, inserts, deletes and replace_nodes as a loaded document does", () => {
+  // Committed steps by op, so the test fails if one is never reached.
+  const reached = {};
   fc.assert(
     fc.property(pageShape, fc.array(nodeEdit, { minLength: 1, maxLength: 8 }), (shape, steps) =>
-      viewsMatchLoadedDocuments(shape, steps),
+      viewsMatchLoadedDocuments(shape, steps, reached),
     ),
     parameters,
   );
+  for (const op of ["splice", "insert", "delete", "replace"])
+    assert.ok(reached[op] > 0, `${op}: ${JSON.stringify(reached)}`);
 });
 
 // In the pinned SDK a rich-text path on a view resolves its map keys against
@@ -492,10 +593,13 @@ test("a historical view projects node edits, inserts, deletes and replace_nodes 
 // `historical`). Once a block's map is replaced under the same key, a view at
 // heads before the replacement reads the new text object, which does not
 // exist there: nativeNodes answers null and ActiveNodes drops the edit.
+// Remove the todo once ActiveNodes projects the earlier heads on an owned
+// copy, as `historical()` in model/read-changes.ts does, and this passes.
 test(
   "a historical view projects a block replaced under the same key as a loaded document does",
   { todo: "ActiveNodes projects views; a replaced block's history needs an owned fork" },
   () => {
+    const reached = {};
     fc.assert(
       fc.property(
         pageShape,
@@ -503,9 +607,10 @@ test(
           minLength: 1,
           maxLength: 8,
         }),
-        (shape, steps) => viewsMatchLoadedDocuments(shape, steps),
+        (shape, steps) => viewsMatchLoadedDocuments(shape, steps, reached),
       ),
-      { ...parameters, endOnFailure: true },
+      parameters,
     );
+    assert.ok(reached.replace_block > 0, JSON.stringify(reached));
   },
 );
