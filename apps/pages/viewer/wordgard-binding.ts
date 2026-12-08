@@ -13,6 +13,7 @@ import {
   fromMarks,
   toMarks,
   markNames,
+  markTypeName,
   CodeBlock,
   LineBreak,
   OrderedList,
@@ -166,7 +167,7 @@ export const insertPlainLineBreak = (target: { state: GardState }): false | Tran
   const brk = state.doc.schema.lineBreak;
   if (!brk || !state.doc.schema.canContain(state.sel.from.parent.node.type, brk.type))
     return insertLineBreak(target, null);
-  const { from, to } = state.selection.replacementRange;
+  const { from, to } = state.selection;
   const changes = ChangeSet.create(state.doc, { from, to, insert: [brk], fit: true });
   const pos = changes.findInserted((node) => node.type === brk.type);
   return {
@@ -697,28 +698,20 @@ export function createWordgardBinding(
           // Formatting inside unmarked text, or a selection that reaches
           // into it, is written through encode too, which marks it.
           if (modifications?.length && !rangeMarked(base, fromA, toA)) structural = true;
-          // A readable mark that replaces a stored value of the same name
-          // (wordgardForeignMarks) removes the foreign mark in the same
-          // modification set: that name is written by the readable mark,
-          // so the foreign removal leaves it alone.
-          const added = new Set(
-            (modifications ?? []).flatMap((mod) =>
-              "add" in mod && mod.add.type !== PagesForeignMarks ? namesOf(mod.add) : [],
-            ),
-          );
           for (const mod of modifications ?? []) {
             try {
-              if ("add" in mod) {
-                const add = toMarks([mod.add]) as Record<string, A.MarkValue>;
+              // Foreign marks pack multiple native keys. A typed removal or
+              // replacement doesn't carry the old keys, which can differ
+              // across this range. Encode the resulting spans in that case.
+              if (mod.type === PagesForeignMarks || "plus" in mod) {
+                structural = true;
+              } else if ("mark" in mod) {
+                const add = toMarks([mod.mark]) as Record<string, A.MarkValue>;
                 formats.push({ from, to, add });
               } else {
-                formats.push({
-                  from,
-                  to,
-                  remove: markNames(mod.remove).filter(
-                    (name: string) => mod.remove.type !== PagesForeignMarks || !added.has(name),
-                  ),
-                });
+                const name = markTypeName(mod.type);
+                if (!name) structural = true;
+                else formats.push({ from, to, remove: [name] });
               }
             } catch {
               structural = true;

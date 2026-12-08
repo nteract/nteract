@@ -57,7 +57,7 @@ const parsed: WeakSet<Slice> = new WeakSet();
 export function bareUrlSlice(
   text: string,
   state: import("wordgard/state").GardState,
-  pos: number = state.selection.replacementRange.from,
+  pos: number = state.selection.from,
 ): Slice | null {
   const url = bareUrl(text);
   if (!url) return null;
@@ -84,7 +84,7 @@ export function pasteBareLink(wg: Wordgard, slice: Slice): boolean {
   if (!parsed.has(slice)) return false;
   parsed.delete(slice);
   const url = slice.textContent();
-  const { from, to } = wg.state.selection.replacementRange;
+  const { from, to } = wg.state.selection;
   const insert = wg.state.update({
     changes: { from, to, insert: slice, fit: true },
     selection: (cx, changes) => GardSelection.near(cx, changes.mapPos(to, 1), -1),

@@ -756,8 +756,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
           (event) =>
             acceptImages(uploadFiles(event.clipboardData)) ||
             acceptDataframes(event.clipboardData, {
-              from: editor.state.selection.replacementRange.from,
-              to: editor.state.selection.replacementRange.to,
+              from: editor.state.selection.from,
+              to: editor.state.selection.to,
               plain:
                 (editor as typeof editor & { inputState?: { shiftKey?: boolean } }).inputState
                   ?.shiftKey === true,

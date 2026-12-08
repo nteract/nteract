@@ -21,7 +21,7 @@ test("symlinked CLI executes setup validation instead of silently succeeding", (
   assert.match(result.stderr, /Usage: setup.mjs/);
 });
 
-function fixture({ installed = true, wordgardLinked = true } = {}) {
+function fixture({ installed = true, wordgardLinked = true, realpath } = {}) {
   const calls = [];
   const symlinks = [];
   const renames = [];
@@ -35,7 +35,7 @@ function fixture({ installed = true, wordgardLinked = true } = {}) {
       fs: {
         existsSync: (file) => file === path.join("node_modules", "wordgard") && installed,
         lstatSync: () => ({ isSymbolicLink: () => wordgardLinked }),
-        realpathSync: (file) => `/store/${file}`,
+        realpathSync: (file) => realpath ?? `/store/${file}`,
         cpSync() {},
         rmSync() {},
         renameSync: (from, to) => renames.push([from, to]),
@@ -59,6 +59,26 @@ test("setup materializes and patches wordgard without touching pnpm's store", ()
       path.dirname("/store/" + path.join("node_modules", "wordgard")),
       path.join("node_modules", ".wordgard-patched", "node_modules"),
     ],
+  ]);
+  assert.deepEqual(f.calls, [["patch-wordgard", path.join("node_modules", ".wordgard-patched")]]);
+});
+
+test("setup links sibling node_modules one level above a scoped wordgard package", () => {
+  const scopedNodeModules = path.join(
+    "/store",
+    ".pnpm",
+    "@nerd-bible+wordgard@0.7.0-1122-gf631d2e",
+    "node_modules",
+  );
+  const f = fixture({
+    realpath: path.join(scopedNodeModules, "@nerd-bible", "wordgard"),
+  });
+  setup([], f.options);
+  assert.deepEqual(f.renames, [
+    [path.join("node_modules", ".wordgard-patched"), path.join("node_modules", "wordgard")],
+  ]);
+  assert.deepEqual(f.symlinks, [
+    [scopedNodeModules, path.join("node_modules", ".wordgard-patched", "node_modules")],
   ]);
   assert.deepEqual(f.calls, [["patch-wordgard", path.join("node_modules", ".wordgard-patched")]]);
 });

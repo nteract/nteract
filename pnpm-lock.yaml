@@ -842,8 +842,8 @@ importers:
         specifier: 8.1.1
         version: 8.1.1
       wordgard:
-        specifier: 0.7.0
-        version: 0.7.0
+        specifier: npm:@nerd-bible/wordgard@0.7.0-1122-gf631d2e
+        version: '@nerd-bible/wordgard@0.7.0-1122-gf631d2e'
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261115.1
@@ -3259,6 +3259,10 @@ packages:
   '@napi-rs/wasm-tools@1.0.1':
     resolution: {integrity: sha512-enkZYyuCdo+9jneCPE/0fjIta4wWnvVN9hBo2HuiMpRF0q3lzv1J6b/cl7i0mxZUKhBrV3aCKDBQnCOhwKbPmQ==}
     engines: {node: '>= 10'}
+
+  '@nerd-bible/wordgard@0.7.0-1122-gf631d2e':
+    resolution: {integrity: sha512-usW4Wh34B5iTlOOjkf7aJSl+kj5QCa5oDx0Lbkm/87m/sQf2LoeuEQ0sbVepjQ9ocdsbbxunWmpWCQxRQ1ERzQ==}
+    engines: {node: '>=22'}
 
   '@next/env@16.2.6':
     resolution: {integrity: sha512-gd8HoHN4ufj73WmR3JmVolrpJR47ILK6LouP5xElPglaVxir6e1a7VzvTvDWkOoPXT9rkkTzyCxBu4yeZfZwcw==}
@@ -9382,10 +9386,6 @@ packages:
     engines: {node: ^16.13.0 || >=18.0.0}
     hasBin: true
 
-  wordgard@0.7.0:
-    resolution: {integrity: sha512-hibVW6PD5STci3QpMGgbbse/xbiUNhCuMznFwl8FoJKW7qJs3+ZISwU815B6Xs6KaJsNuC6v04k3RrqX7TuBxg==}
-    engines: {node: '>=22'}
-
   wordwrapjs@5.1.1:
     resolution: {integrity: sha512-0yweIbkINJodk27gX9LBGMzyQdBDan3s/dEAiwBOj+Mf0PPyWL6/rikalkv8EeD0E8jm4o5RXEOrFTP3NXbhJg==}
     engines: {node: '>=12.17'}
@@ -11566,6 +11566,14 @@ snapshots:
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
+
+  '@nerd-bible/wordgard@0.7.0-1122-gf631d2e':
+    dependencies:
+      '@codemirror/legacy-modes': 6.5.5
+      '@codemirror/streamparser': 6.0.0
+      '@marijn/find-cluster-break': 1.0.2
+      crelt: 1.0.6
+      style-mod: 4.1.3
 
   '@next/env@16.2.6': {}
 
@@ -19146,14 +19154,6 @@ snapshots:
   which@4.0.0:
     dependencies:
       isexe: 3.1.5
-
-  wordgard@0.7.0:
-    dependencies:
-      '@codemirror/legacy-modes': 6.5.5
-      '@codemirror/streamparser': 6.0.0
-      '@marijn/find-cluster-break': 1.0.2
-      crelt: 1.0.6
-      style-mod: 4.1.3
 
   wordwrapjs@5.1.1: {}
 

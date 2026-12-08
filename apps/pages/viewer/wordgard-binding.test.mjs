@@ -45,6 +45,7 @@ import {
   CodeBlockLanguage,
   PagesImage,
   PagesHighlight,
+  PagesForeignMarks,
   decode,
   encode,
 } from "./wordgard-model.ts";
@@ -1391,6 +1392,14 @@ function foreignFixture(marks) {
   return replica;
 }
 const storedMarks = (replica) => nativeSpans(replica, "one")[1].marks;
+
+test("replacing a foreign mark drops keys missing from its new value", () => {
+  const replica = foreignFixture({ future: "v1", oldKey: true });
+  const editor = editorFor(replica, "one");
+  editor.dispatch({ changes: { from: 1, to: 5, add: PagesForeignMarks.of({ future: "v2" }) } });
+  assert.deepEqual(storedMarks(replica), { future: "v2" });
+  editor.binding.destroy();
+});
 
 test("a readable mark applied over a stored value of the same name replaces it", () => {
   const link = { href: "https://example.org", title: null };

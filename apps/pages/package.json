@@ -60,7 +60,7 @@
     "vega-lite": "6.5.0",
     "vega-tooltip": "1.1.0",
     "wavesurfer.js": "8.1.1",
-    "wordgard": "0.7.0"
+    "wordgard": "npm:@nerd-bible/wordgard@0.7.0-1122-gf631d2e"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",
