@@ -73,27 +73,28 @@ export function textEdits(patch: A.Patch): TextEdit[] {
 
 const isGap = (mark: Mark) => mark.start === mark.end;
 
-/** `mark` after `length` characters are inserted at `at`. A range takes in
- * text inserted strictly inside it and moves with text inserted at or before
- * its start. A gap stays with the character before it, so text inserted
- * into the gap goes after it. */
-export function afterInsert(mark: Mark, at: number, length: number): Mark {
-  if (isGap(mark) ? at >= mark.start : at >= mark.end) return mark;
-  if (at <= mark.start) return { ...mark, start: mark.start + length, end: mark.end + length };
-  return { ...mark, end: mark.end + length };
+/** Move `mark`, in place, through `length` characters inserted at `at`.
+ * A range takes in text inserted strictly inside it and moves with text
+ * inserted at or before its start. A gap stays with the character before
+ * it, so text inserted into the gap goes after it. */
+export function afterInsert(mark: Mark, at: number, length: number): void {
+  if (isGap(mark) ? at >= mark.start : at >= mark.end) return;
+  if (at <= mark.start) mark.start += length;
+  mark.end += length;
 }
 
-/** `mark` after the `length` characters from `at` are deleted. A range
- * shrinks. One whose characters are all deleted, or a gap whose character
- * before it is deleted, collapses to the gap at `at`: what it edited is
- * gone, and it still counts only inside a node that survived. */
-export function afterDelete(mark: Mark, at: number, length: number): Mark {
+/** Move `mark`, in place, through the deletion of the `length` characters
+ * from `at`. A range shrinks. One whose characters are all deleted, or a
+ * gap whose character before it is deleted, collapses to the gap at `at`:
+ * what it edited is gone, and it still counts only inside a node that
+ * survived. */
+export function afterDelete(mark: Mark, at: number, length: number): void {
+  if (mark.end <= at) return;
   const move = (x: number) => (x <= at ? x : x >= at + length ? x - length : at);
-  const start = move(mark.start);
-  const end = move(mark.end);
-  if (start === mark.start && end === mark.end) return mark;
-  const lost = isGap(mark) ? mark.start <= at + length : start === end;
-  return lost ? { ...mark, start, end, collapsed: true } : { ...mark, start, end };
+  const lost = isGap(mark) ? mark.start <= at + length : move(mark.start) === move(mark.end);
+  mark.start = move(mark.start);
+  mark.end = move(mark.end);
+  if (lost) mark.collapsed = true;
 }
 
 /** Whether `gap` lies inside or at the end of `range`: the character
@@ -108,33 +109,30 @@ function touching(a: Mark, b: Mark): boolean {
   return a.start <= b.end && b.start <= a.end;
 }
 
-/** The span two touching marks cover. Two gaps at one place are a
- * deletion's own gap when either is. */
-const union = (a: Mark, b: Mark): Mark => ({
-  start: Math.min(a.start, b.start),
-  end: Math.max(a.end, b.end),
-  observation: a.observation,
-  ...(a.collapsed && b.collapsed && { collapsed: true }),
-});
-
-/** `marks` with `mark` added. The new mark absorbs the same observation's
- * marks it touches, so typing one character at a time holds one mark. */
-export function addMark(marks: Mark[], mark: Mark): Mark[] {
-  const own = (other: Mark) => other.observation === mark.observation;
-  let merged = mark;
-  let rest = marks;
-  for (let grew = true; grew; ) {
-    grew = false;
-    const next: Mark[] = [];
-    for (const other of rest) {
-      if (own(other) && touching(other, merged)) {
-        merged = union(other, merged);
-        grew = true;
-      } else next.push(other);
-    }
-    rest = next;
+/** Add `mark`, a patch's own and never collapsed, to `marks` in place. It
+ * absorbs the same observation's marks it touches, so typing one character
+ * at a time holds one mark. */
+function addMark(marks: Mark[], mark: Mark) {
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const other = marks[i];
+    if (other.observation !== mark.observation || !touching(other, mark)) continue;
+    mark.start = Math.min(mark.start, other.start);
+    mark.end = Math.max(mark.end, other.end);
+    marks.splice(i, 1);
+    // The grown mark may now touch one passed over.
+    i = marks.length;
   }
-  return [...rest, merged];
+  marks.push(mark);
+}
+
+/** Remove the oldest mark of `marks` and answer its observation. Marks
+ * are appended in commit order, so the first of the lowest observation is
+ * the oldest. */
+function dropOldest(marks: Mark[]): number {
+  let oldest = 0;
+  for (let i = 1; i < marks.length; i++)
+    if (marks[i].observation < marks[oldest].observation) oldest = i;
+  return marks.splice(oldest, 1)[0].observation;
 }
 
 export type MarkLimits = { block: number; total: number };
@@ -170,42 +168,46 @@ export class EditMarks {
     let dropped: number | undefined;
     for (const patch of patches)
       for (const edit of textEdits(patch)) {
-        edited ||= edit.type !== "replace";
+        if (edit.type === "replace") {
+          // Positions in the old text name nothing in the new one. Marking
+          // the whole block instead would credit this observation with
+          // nodes later commits add to it.
+          this.#size -= this.#blocks.get(edit.block)?.length ?? 0;
+          this.#blocks.delete(edit.block);
+          continue;
+        }
+        edited = true;
         const marks = this.#blocks.get(edit.block) ?? [];
-        let next = marks;
+        this.#blocks.set(edit.block, marks);
+        const before = marks.length;
         if (edit.type === "insert") {
-          next = marks.map((mark) => afterInsert(mark, edit.at, edit.length));
-          next = addMark(next, mark(edit.at, edit.at + edit.length, observation));
+          for (const held of marks) afterInsert(held, edit.at, edit.length);
+          addMark(marks, mark(edit.at, edit.at + edit.length, observation));
           // A marker inside a node splits it: the text before the marker
           // keeps the old node and loses its tail. From patches alone that
           // can't be told from a marker at a node's end, so either way the
           // gap before the marker counts too.
-          if (edit.opens) next = addMark(next, mark(edit.at, edit.at, observation));
+          if (edit.opens) addMark(marks, mark(edit.at, edit.at, observation));
         } else if (edit.type === "delete") {
-          next = marks.map((mark) => afterDelete(mark, edit.at, edit.length));
-          next = addMark(next, mark(edit.at, edit.at, observation));
-        } else if (edit.type === "touch") {
-          next = addMark(marks, mark(edit.start, edit.end, observation));
-        } else {
-          // Positions in the old text name nothing in the new one. Marking
-          // the whole block instead would credit this observation with nodes
-          // later commits add to it.
-          next = [];
+          for (const held of marks) afterDelete(held, edit.at, edit.length);
+          addMark(marks, mark(edit.at, edit.at, observation));
+        } else addMark(marks, mark(edit.start, edit.end, observation));
+        this.#size += marks.length - before;
+        while (marks.length > this.#limits.block) {
+          dropped = newest(dropped, dropOldest(marks));
+          this.#size--;
         }
-        this.#size += next.length - marks.length;
-        this.#blocks.set(edit.block, next);
-        if (next.length > this.#limits.block)
-          dropped = newest(dropped, this.#drop([edit.block], next.length - this.#limits.block));
       }
     if (this.#size > this.#limits.total)
-      dropped = newest(dropped, this.#drop(this.#blocks.keys(), this.#size - this.#limits.total));
+      dropped = newest(dropped, this.#dropOldest(this.#size - this.#limits.total));
     return { edited, dropped };
   }
 
   /** Drop every mark of an observation `keep` refuses. */
   forget(keep: (observation: number) => boolean) {
     for (const [block, marks] of this.#blocks) {
-      const kept = marks.filter((mark) => keep(mark.observation));
+      if (marks.every((held) => keep(held.observation))) continue;
+      const kept = marks.filter((held) => keep(held.observation));
       this.#size -= marks.length - kept.length;
       if (kept.length) this.#blocks.set(block, kept);
       else this.#blocks.delete(block);
@@ -220,21 +222,21 @@ export class EditMarks {
     return blocks;
   }
 
-  /** Drop the `count` oldest marks of `blocks`; answer the newest
-   * observation dropped. */
-  #drop(blocks: Iterable<string>, count: number): number | undefined {
-    const held = [...blocks].flatMap((block) =>
-      (this.#blocks.get(block) ?? []).map((mark) => ({ block, mark })),
-    );
-    const oldest = held.sort((a, b) => a.mark.observation - b.mark.observation).slice(0, count);
-    const gone = new Set(oldest.map(({ mark }) => mark));
-    for (const block of new Set(oldest.map(({ block }) => block))) {
-      const kept = this.#blocks.get(block)!.filter((mark) => !gone.has(mark));
+  /** Drop the `count` oldest marks across blocks, sorting once; answer the
+   * newest observation dropped. */
+  #dropOldest(count: number): number | undefined {
+    const oldest = [...this.#blocks.values()]
+      .flat()
+      .sort((a, b) => a.observation - b.observation)
+      .slice(0, count);
+    const gone = new Set(oldest);
+    for (const [block, marks] of this.#blocks) {
+      const kept = marks.filter((held) => !gone.has(held));
       if (kept.length) this.#blocks.set(block, kept);
       else this.#blocks.delete(block);
     }
     this.#size -= gone.size;
-    return oldest.at(-1)?.mark.observation;
+    return oldest.at(-1)?.observation;
   }
 }
 

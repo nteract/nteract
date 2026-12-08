@@ -223,19 +223,14 @@ function applyTextOp(draft, op) {
   A.mark(draft, TEXT, { start: at, end: at + span, expand: "none" }, "bold", true);
 }
 
-/** Move `mark` through one commit's patches, as EditMarks does. */
-const moved = (mark, patches) =>
-  patches
-    .flatMap(textEdits)
-    .reduce(
-      (current, edit) =>
-        edit.type === "insert"
-          ? afterInsert(current, edit.at, edit.length)
-          : edit.type === "delete"
-            ? afterDelete(current, edit.at, edit.length)
-            : current,
-      mark,
-    );
+/** `mark` moved through one commit's patches, as EditMarks moves it. */
+function moved(mark, patches) {
+  const next = { ...mark };
+  for (const edit of patches.flatMap(textEdits))
+    if (edit.type === "insert") afterInsert(next, edit.at, edit.length);
+    else if (edit.type === "delete") afterDelete(next, edit.at, edit.length);
+  return next;
+}
 
 /**
  * Each character of the text when a mark was made, as a cursor that

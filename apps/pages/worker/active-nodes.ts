@@ -68,11 +68,10 @@ export class ActiveNodes {
 
   /** Drop pending observations `keep` refuses, with their marks. */
   private dropPending(keep: (observation: Observation) => boolean) {
-    const kept = this.pending.filter(keep);
-    if (kept.length === this.pending.length) return;
-    const ids = new Set(kept.map(({ id }) => id));
-    this.pending = kept;
-    this.marks.forget((id) => ids.has(id));
+    if (this.pending.every(keep)) return;
+    const dropped = new Set(this.pending.filter((event) => !keep(event)).map(({ id }) => id));
+    this.pending = this.pending.filter(keep);
+    this.marks.forget((id) => !dropped.has(id));
   }
 
   private expire(now: number) {

@@ -12,20 +12,22 @@ export type AuthorKind = "human" | "agent";
 type Writer = AuthorKind | null;
 type DecodedOp = A.DecodedChange["ops"][number] & { elemId?: string; insert?: boolean };
 
+type Change = A.ChangeMetadata;
+
 /** A browser change is human. A change under the host's actor prefix is a
  * tool's when it names an author, and host maintenance (no kind) when it
  * does not. The host refuses its prefix on browser sync connections. */
-export const kindOf = (change: A.DecodedChange, hostPrefix: string): Writer =>
+export const kindOf = (change: Change, hostPrefix: string): Writer =>
   change.actor.startsWith(hostPrefix) ? (change.author ? "agent" : null) : "human";
 
-type Since = { changes: Map<string, A.DecodedChange>; order: Map<string, number> };
+type Since = { changes: Map<string, Change>; order: Map<string, number> };
 
-/** Every change after `heads`, decoded once and keyed by hash. */
-function decodeSince(doc: A.Doc<unknown>, heads: string[]): Since {
-  const changes = new Map<string, A.DecodedChange>();
+/** Every change after `heads`, keyed by hash: its metadata only, which
+ * names the writer and the dependencies without decoding ops. */
+function changesSince(doc: A.Doc<unknown>, heads: string[]): Since {
+  const changes = new Map<string, Change>();
   const order = new Map<string, number>();
-  for (const bytes of A.getChangesSince(doc, heads)) {
-    const change = A.decodeChange(bytes);
+  for (const change of A.getChangesMetaSince(doc, heads)) {
     order.set(change.hash, order.size);
     changes.set(change.hash, change);
   }
@@ -55,7 +57,7 @@ type Window = { heads: string[]; beforeHeads: string[] };
  * grow as one set across the window, and each change is walked once:
  * nothing here is quadratic in the number of observations.
  */
-function ownChanges(since: Since, windows: readonly Window[]): A.DecodedChange[][] {
+function ownChanges(since: Since, windows: readonly Window[]): Change[][] {
   const before = new Set<string>();
   return windows.map(({ heads, beforeHeads }) => {
     reach(since, beforeHeads, before);
@@ -67,11 +69,11 @@ function ownChanges(since: Since, windows: readonly Window[]): A.DecodedChange[]
   });
 }
 
-/** The changes one observation committed. `A.getChangesSince` answers up to
- * the document's live tip, on a view too, so the walk back from `heads`
- * leaves out changes committed after the observation. */
+/** The changes one observation committed. `A.getChangesMetaSince` answers
+ * up to the document's live tip, on a view too, so the walk back from
+ * `heads` leaves out changes committed after the observation. */
 export function observedChanges(doc: A.Doc<unknown>, beforeHeads: string[], heads: string[]) {
-  return ownChanges(decodeSince(doc, beforeHeads), [{ heads, beforeHeads }])[0];
+  return ownChanges(changesSince(doc, beforeHeads), [{ heads, beforeHeads }])[0];
 }
 
 export type Writers = {
@@ -87,8 +89,10 @@ const PLACED_OPS = 4096;
 
 /**
  * Who wrote each observation, or null for one whose heads are not in `doc`.
- * One `A.getChangesSince` from the oldest observation's `beforeHeads`, on
- * the live document. `nodesOf` answers a block's live nodes, or null.
+ * One `A.getChangesMetaSince` from the oldest observation's `beforeHeads`,
+ * on the live document, and one `A.getChangesSince` to decode ops when an
+ * observation holds several writers. `nodesOf` answers a block's live
+ * nodes, or null.
  *
  * An observation by one writer credits it with everything. One that holds
  * several (a repaired commit publishing a browser's and a tool's changes
@@ -102,24 +106,31 @@ export function writersOf(
   observations: readonly (Window & { prefix: string })[],
   nodesOf: (block: string) => NodeIdEntry[] | null,
 ): (Writers | null)[] {
-  const present = observations.map(
-    ({ heads, beforeHeads }) => A.hasHeads(doc, heads) && A.hasHeads(doc, beforeHeads),
-  );
-  const first = present.indexOf(true);
+  // The oldest observation whose `beforeHeads` the document holds opens the
+  // window. Every later head is then a change after it, or one of its own:
+  // presence comes from the metadata, not from A.hasHeads per observation,
+  // which costs about half a millisecond each on a large Page.
+  const first = observations.findIndex(({ beforeHeads }) => A.hasHeads(doc, beforeHeads));
   if (first < 0) return observations.map(() => null);
-  const since = decodeSince(doc, observations[first].beforeHeads);
+  const base = observations[first].beforeHeads;
+  const since = changesSince(doc, base);
+  const held = (heads: string[]) =>
+    heads.every((head) => since.changes.has(head) || base.includes(head));
+  const present = observations.map(
+    ({ heads, beforeHeads }, i) => i >= first && held(heads) && held(beforeHeads),
+  );
   const changes = ownChanges(
     since,
     observations.filter((_, i) => present[i]),
   );
-  const places = new Places(doc, since, nodesOf);
+  const places = new Places(doc, base, nodesOf);
   let next = 0;
   return observations.map((observation, i) => {
     if (!present[i]) return null;
     const own = changes[next++];
     const byWriter = Map.groupBy(own, (change) => kindOf(change, observation.prefix));
     const kinds = [...byWriter.keys()].filter((kind) => kind !== null);
-    const ops = own.reduce((total, change) => total + change.ops.length, 0);
+    const ops = own.reduce((total, change) => total + change.maxOp - change.startOp + 1, 0);
     if (byWriter.size < 2 || ops > PLACED_OPS) return { kinds, credit: () => kinds };
     const placed = places.place(byWriter);
     return {
@@ -137,23 +148,41 @@ export function writersOf(
  * once per read. */
 class Places {
   readonly #doc: A.Doc<PageDoc>;
-  readonly #since: Since;
+  readonly #base: string[];
   readonly #nodesOf: (block: string) => NodeIdEntry[] | null;
+  #decoded?: Map<string, A.DecodedChange>;
   #texts?: Map<string, string>;
   #markers?: Map<string, { text: string; element: string }>;
   #deleted?: Set<string>;
 
-  constructor(doc: A.Doc<PageDoc>, since: Since, nodesOf: (block: string) => NodeIdEntry[] | null) {
+  constructor(
+    doc: A.Doc<PageDoc>,
+    base: string[],
+    nodesOf: (block: string) => NodeIdEntry[] | null,
+  ) {
     this.#doc = doc;
-    this.#since = since;
+    this.#base = base;
     this.#nodesOf = nodesOf;
   }
 
+  /** Every change since the window opened, ops decoded, by hash. */
+  #changes() {
+    this.#decoded ??= new Map(
+      A.getChangesSince(this.#doc, this.#base).map((bytes) => {
+        const change = A.decodeChange(bytes);
+        return [change.hash, change] as const;
+      }),
+    );
+    return this.#decoded;
+  }
+
   /** Per block, per node index, the writers whose ops landed in it. */
-  place(byWriter: Map<Writer, A.DecodedChange[]>) {
+  place(byWriter: Map<Writer, Change[]>) {
     const placed = new Map<string, Map<number, Set<Writer>>>();
-    for (const [writer, changes] of byWriter)
-      for (const change of changes) {
+    for (const [writer, metadata] of byWriter)
+      for (const { hash } of metadata) {
+        const change = this.#changes().get(hash);
+        if (!change) continue;
         let markStart: number | null = null;
         for (const [index, op] of (change.ops as DecodedOp[]).entries()) {
           const at = this.#position(op, `${change.startOp + index}@${change.actor}`);
@@ -213,7 +242,7 @@ class Places {
   /** Elements deleted since the window opened. */
   #deletedElements() {
     this.#deleted ??= new Set(
-      [...this.#since.changes.values()].flatMap((change) =>
+      [...this.#changes().values()].flatMap((change) =>
         (change.ops as DecodedOp[]).flatMap((op) =>
           op.action === "del" && op.elemId ? [op.elemId] : [],
         ),
@@ -228,7 +257,7 @@ class Places {
     if (this.#markers) return this.#markers;
     const markers = new Map<string, { text: string; element: string }>();
     const texts = this.#textObjects();
-    for (const change of this.#since.changes.values())
+    for (const change of this.#changes().values())
       for (const [index, op] of (change.ops as DecodedOp[]).entries()) {
         if (!op.action.startsWith("make")) continue;
         const id = `${change.startOp + index}@${change.actor}`;
