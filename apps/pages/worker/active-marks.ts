@@ -215,9 +215,10 @@ export class EditMarks {
           continue;
         }
         if (edit.type === "replace") {
-          // Positions in the old text name nothing in the new one. Marking
-          // the whole block instead would credit this observation with
-          // nodes later commits add to it.
+          // Positions in the old text name nothing in the new one, and the
+          // nodes they stood for are gone, as deleted nodes are: no flag.
+          // Marking the whole block instead would credit this observation
+          // with nodes later commits add to it.
           this.#size -= this.#blocks.get(edit.block)?.length ?? 0;
           this.#blocks.delete(edit.block);
           continue;

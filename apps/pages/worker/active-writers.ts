@@ -227,13 +227,13 @@ class Places {
           unplaced.add(writer);
           continue;
         }
-        // A formatting span's start, until its end in the same block.
-        let markStart: { block: string; at: number } | null = null;
+        // Formatting spans open at this op, innermost last: an end closes
+        // the span opened last.
+        const markStarts: ({ block: string; at: number } | null)[] = [];
         for (const [index, op] of (change.ops as DecodedOp[]).entries()) {
           const at = this.#position(op, `${change.startOp + index}@${change.actor}`);
-          if (op.action === "markBegin") markStart = at ?? null;
-          const start = op.action === "markEnd" ? markStart : null;
-          if (op.action === "markEnd") markStart = null;
+          if (op.action === "markBegin") markStarts.push(at ?? null);
+          const start = op.action === "markEnd" ? (markStarts.pop() ?? null) : null;
           if (at === undefined) continue;
           if (!at) {
             unplaced.add(writer);

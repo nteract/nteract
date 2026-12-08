@@ -6017,10 +6017,12 @@ commit that does not start where the last one ended, or a read of a document
 the last commit did not leave, drops the held positions. The host holds 32
 unread commits, 128 positions per block, 1,024 in all, and 128 node/kind
 records; one commit records at most 256 edits per block. A read resolves at
-most 1,000,000 text units, decodes at most 65,536 ops of history and places at
-most 4,096. Overflow of any of these, a broken heads chain, a commit whose
-history the document no longer holds, or an unexpected read failure sets
-`active_nodes_truncated` until the omitted commit expires. Empty, complete
+most 1,000,000 text units. Overflow of any of these, a broken heads chain, a
+commit whose history the document no longer holds, a block the host can't
+address, or an unexpected read failure sets `active_nodes_truncated` until the
+omitted commit expires. A read also decodes at most 65,536 ops of history and
+places at most 4,096 to split a commit between its writers. Past either, the
+commit's nodes go to all of its writers, with no flag. Empty, complete
 summaries add no fields. Maintenance commits that edit text use commit slots
 too, since writers are resolved on read.
 
@@ -6032,11 +6034,13 @@ which also takes the unread edits of the node it absorbed. An edit to a node
 that is later deleted marks nothing. Retyping text unchanged is activity;
 formatting that changes nothing is not. An edit inside a list, table, quote or
 next to an inline embed marks the enclosing node. Replacing a block's text
-marks every node it now holds; a concurrent replacement that loses to the live
+marks every node it now holds, and unread edits to the text it replaced go with
+that text; a concurrent replacement that loses to the live
 text changes nothing. When one commit carries several writers, each node goes
 to the writers whose changes land in it. A writer with a change that can't be
 placed (a deletion, an edit to a block marker written before the window, or
-text deleted since) is credited with every node the commit edited. An
+text deleted since) is credited with every node the commit edited. A commit
+that formats text in several blocks may mark only one of them, with no flag. An
 incomplete summary with no entries means unknown, not idle. The activity
 window is independent of `since_revision`.
 Unlike presence, this carries no text or identity

@@ -5,8 +5,8 @@
 /**
  * Whether a Page host records and reports `active_nodes`. Off unless
  * PAGES_ACTIVE_NODES is `true`. With it on, a commit costs microseconds,
- * about 0.15 ms for one that edits hundreds of places and at most a few for
- * any. A read after a burst of commits resolves node ids once per edited
+ * about 0.15 ms for one that edits hundreds of places and, as measured, a
+ * few for the largest. A read after a burst of commits resolves node ids once per edited
  * block on the live document: about 4 ms per hundred paragraphs edited, near
  * 40 ms for edits across a thousand, and half a second across ten thousand,
  * all of it holding the Page host. A host reads the flag when it loads its
