@@ -31,6 +31,7 @@ import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { fetchOutputAsset } from "./output-assets.ts";
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
+import { createOutputTooltip } from "./output-tooltip.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 import { embedDiscussion } from "./embed-discussion.ts";
 import { liveViewMaximize } from "./live-view-maximize.ts";
@@ -531,8 +532,12 @@ export function mount(
                             // The frame's later states are not this mount's.
                             let done = false;
 
+                            const hostTooltip = card
+                              ? null
+                              : createOutputTooltip(doc, () => outputHandle?.frame ?? null);
                             const release = () => {
                               done = true;
+                              hostTooltip?.destroy();
                               outputHandle?.destroy();
                               outputHandle = undefined;
                               snapshotHost?.remove();
@@ -831,6 +836,12 @@ export function mount(
                                   libraryOrigin,
                                   runtime: frameRuntime,
                                   hostContext: readHostContext(root, resolvedTheme()),
+                                  ...(hostTooltip && {
+                                    onTooltip(tooltip) {
+                                      if (controller.signal.aborted || done) return;
+                                      hostTooltip.update(tooltip);
+                                    },
+                                  }),
                                   onState(state, error) {
                                     if (controller.signal.aborted || done) return;
                                     if (card && state === "failed") {

@@ -771,7 +771,7 @@ try {
   await chartOf(following).getByRole("button", { name: "Fit", exact: true }).click();
   await expect.poll(width).toBeCloseTo(fitted, 0);
   await marks(following).first().hover();
-  await expect(chartFrame(following).locator("#vg-tooltip-element")).toBeVisible();
+  await expect(dialog.locator("[data-output-tooltip]:not([hidden])")).toBeVisible();
   await reader.keyboard.press("Escape");
   await expect(maximize).toBeVisible();
   await expect(chartOf(following).locator(".pages-chart-title")).toBeHidden();

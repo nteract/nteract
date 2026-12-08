@@ -13,6 +13,7 @@ import {
   cleanItem,
   compileChart,
   deniedLoader,
+  buildTooltipContent,
   formatSafeTooltip,
   installCursorGuard,
   mountVegaChart,
@@ -393,6 +394,18 @@ test("formatSafeTooltip handles Date, BigInt, cyclic/null-proto objects, and cap
   const wideHtml = formatSafeTooltip(wide, esc);
   assert.match(wideHtml, /more fields/);
   assert.equal(wideHtml.includes("f49"), false);
+
+  assert.equal(buildTooltipContent(null), null);
+  assert.equal(buildTooltipContent(""), null);
+  assert.deepEqual(buildTooltipContent("plain"), { text: "plain" });
+  const structured = buildTooltipContent({ title: "Task", Errors: 2, Wall: "75.1s" });
+  assert.deepEqual(structured, {
+    title: "Task",
+    rows: [
+      { key: "Errors", value: "2" },
+      { key: "Wall", value: "75.1s" },
+    ],
+  });
 });
 
 test("cleanItem and PagesSVGRenderer strip CSS url(), unsafe cursors, and bad paint values", async (t) => {

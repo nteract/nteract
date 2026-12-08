@@ -192,9 +192,11 @@ try {
   // Only west (28) and south (19) have total >= 15.
   await expect(interactiveFrame.locator("path[role='graphics-symbol']")).toHaveCount(2);
 
-  // 3. Hovering a bar shows a Vega tooltip inside the iframe.
+  // 3. Hovering a bar shows a host-rendered Vega tooltip in the parent document
+  // so short iframes never clip it.
   await interactiveFrame.locator("path[role='graphics-symbol']").first().hover();
-  await expect(interactiveFrame.locator("#vg-tooltip-element")).toHaveClass(/visible/);
+  const hostTooltip = page.locator("[data-output-tooltip]:not([hidden])");
+  await expect(hostTooltip).toBeVisible();
 
   // 4. PNG snapshot works across the MessagePort and returns valid PNG bytes.
   const snap = await page.evaluate(async () => {
@@ -248,8 +250,8 @@ try {
   await expect(hostileFrame.locator('input[type="image"]')).toHaveCount(0);
   await expect(hostileFrame.locator("head style[data-pages-vega]")).toHaveCount(1);
   await hostileBars.first().hover();
-  const hostileTooltip = hostileFrame.locator("#vg-tooltip-element");
-  await expect(hostileTooltip).toHaveClass(/visible/);
+  const hostileTooltip = page.locator("[data-output-tooltip]:not([hidden])");
+  await expect(hostileTooltip).toBeVisible();
   await expect(hostileTooltip).toContainText("tooltip.png");
   await expect(hostileTooltip.locator("img")).toHaveCount(0);
   const hostileDom = await hostileFrame.locator("body").evaluate((body, origin) => {

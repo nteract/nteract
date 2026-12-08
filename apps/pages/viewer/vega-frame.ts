@@ -13,6 +13,8 @@ export type AnyModel = import("@nteract/output-frame").AnyModel;
 export type FileObject = import("@nteract/output-frame").FileObject;
 export type OutputHostContext = import("@nteract/output-frame").OutputHostContext;
 export type OutputRuntimeHost = import("@nteract/output-frame").OutputRuntimeHost;
+export type OutputTooltip = import("@nteract/output-frame").OutputTooltip;
+export type OutputTooltipRow = import("@nteract/output-frame").OutputTooltipRow;
 export type ChartTextLimits = {
   title?: { limit: number };
   axisX?: { titleLimit: { expr: string } };
@@ -453,29 +455,55 @@ function tooltipCellText(item: unknown): string {
   }
 }
 
+export type TooltipContent = Pick<OutputTooltip, "title" | "text" | "rows">;
+
+/**
+ * Extract bounded, plain-text tooltip content from a Vega datum/value.
+ * Returns `null` when nothing should be displayed.
+ */
+export function buildTooltipContent(value: unknown): TooltipContent | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "object" || value instanceof Date || Array.isArray(value)) {
+    const text = tooltipCellText(value);
+    return text ? { text } : null;
+  }
+  const record = value as Record<string, unknown>;
+  const entries = Object.entries(record);
+  if (!entries.length) return null;
+  const rawTitle = Object.hasOwn(record, "title") ? record.title : undefined;
+  const title = rawTitle != null ? tooltipCellText(rawTitle) : undefined;
+  const rawRows = entries.filter(([key, cell]) => key !== "title" && cell !== undefined);
+  const rows: OutputTooltipRow[] = [];
+  if (rawRows.length) {
+    const shown = Math.min(rawRows.length, TOOLTIP_ROWS_MAX);
+    for (let i = 0; i < shown; i++) {
+      const [key, cell] = rawRows[i];
+      rows.push({ key: clampTooltipText(key), value: tooltipCellText(cell) });
+    }
+    if (rawRows.length > TOOLTIP_ROWS_MAX) {
+      rows.push({ key: "…", value: "more fields" });
+    }
+  }
+  if (!title && !rows.length) return null;
+  return {
+    ...(title !== undefined && { title }),
+    ...(rows.length > 0 && { rows }),
+  };
+}
+
 /**
  * Text-only tooltip formatter: escapes all keys and values into a bounded
  * table and never emits `<img>` for an `image` field.
  */
 export function formatSafeTooltip(value: unknown, sanitize: (text: string) => string): string {
-  if (value == null) return "";
-  if (typeof value !== "object" || value instanceof Date || Array.isArray(value))
-    return sanitize(tooltipCellText(value));
-  const record = value as Record<string, unknown>;
-  const entries = Object.entries(record);
-  if (!entries.length) return "";
-  const title = Object.hasOwn(record, "title") ? record.title : undefined;
-  let html = title != null ? `<h2>${sanitize(tooltipCellText(title))}</h2>` : "";
-  const rows = entries.filter(([key, cell]) => key !== "title" && cell !== undefined);
-  if (rows.length) {
+  const content = buildTooltipContent(value);
+  if (!content) return "";
+  if (content.text !== undefined) return sanitize(content.text);
+  let html = content.title !== undefined ? `<h2>${sanitize(content.title)}</h2>` : "";
+  if (content.rows?.length) {
     html += "<table>";
-    const shown = Math.min(rows.length, TOOLTIP_ROWS_MAX);
-    for (let i = 0; i < shown; i++) {
-      const [key, cell] = rows[i];
-      html += `<tr><td class="key">${sanitize(clampTooltipText(key))}:</td><td class="value">${sanitize(tooltipCellText(cell))}</td></tr>`;
-    }
-    if (rows.length > TOOLTIP_ROWS_MAX) {
-      html += `<tr><td class="key">…</td><td class="value">more fields</td></tr>`;
+    for (const row of content.rows) {
+      html += `<tr><td class="key">${sanitize(row.key)}:</td><td class="value">${sanitize(row.value)}</td></tr>`;
     }
     html += "</table>";
   }
@@ -795,7 +823,13 @@ export function mountVegaChart(
     let currentContext = host.getContext();
     let generation = 0;
 
+    const clearHostTooltip = () => host.setTooltip?.(null);
+    if (typeof host.setTooltip === "function") {
+      root.addEventListener("pointerleave", clearHostTooltip, { signal });
+    }
+
     const disposeView = () => {
+      clearHostTooltip();
       if (!currentView) return;
       const closing = currentView;
       currentView = null;
@@ -835,11 +869,25 @@ export function mountVegaChart(
       const config = themeConfig(theme, textLimits(spec, currentWidth));
       const compiled = compileChart(spec, currentWidth, config);
       const runtime = vega.parse(compiled, undefined, { ast: true });
-      const tooltip = new Handler({
-        theme: "pages",
-        disableDefaultStyle: true,
-        formatTooltip: formatSafeTooltip,
-      });
+      const hostSetTooltip = typeof host.setTooltip === "function" ? host.setTooltip : null;
+      const tooltipHandler = hostSetTooltip
+        ? (_handler: unknown, event: MouseEvent, _item: unknown, value: unknown) => {
+            const content = buildTooltipContent(value);
+            if (!content) {
+              hostSetTooltip(null);
+              return;
+            }
+            hostSetTooltip({
+              x: event.clientX,
+              y: event.clientY,
+              ...content,
+            });
+          }
+        : new Handler({
+            theme: "pages",
+            disableDefaultStyle: true,
+            formatTooltip: formatSafeTooltip,
+          }).call;
       disposeView();
       root.replaceChildren();
       const view = new vega.View(runtime, {
@@ -849,7 +897,7 @@ export function mountVegaChart(
         renderer: PAGES_SVG_RENDERER as vega.Renderers,
         container: root,
         hover: true,
-        tooltip: tooltip.call,
+        tooltip: tooltipHandler,
       });
       installCursorGuard(view, root);
       // Track the mounted view immediately so supersede or abort finalizes it
