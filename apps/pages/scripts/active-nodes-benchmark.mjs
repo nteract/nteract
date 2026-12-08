@@ -1,12 +1,12 @@
 // The active_nodes hint (worker/active-nodes.ts) in Node: what the Page
 // host's change listener pays per commit in ActiveNodes.changed, what a
 // read_page or read_page_changes pays in ActiveNodes.read with a full window
-// of pending commits, one block's node projection on a historical view
-// against the live document, what fitting the hint into a full envelope
-// costs, and the heap ActiveNodes holds at its caps. No Durable Object,
-// storage or sync. Records timings on this machine, which is faster than the
-// Workers host; compare cases and revisions, not absolute times. Gates on
-// nothing.
+// of pending commits, one block's live node lookup (nodeIds, which a read
+// runs once per block with activity), what fitting the hint into a full
+// envelope costs, and the heap ActiveNodes holds at its caps. No Durable
+// Object, storage or sync. Records timings on this machine, which is faster
+// than the Workers host; compare cases and revisions, not absolute times.
+// Gates on nothing.
 //
 // Run from apps/pages:
 //   TSX_TSCONFIG_PATH=tsconfig.runtime.json node --expose-gc --import tsx scripts/active-nodes-benchmark.mjs
@@ -17,10 +17,9 @@
 //   PAGES_ACTIVE_READ_SECONDS   reads stop sampling a case after this many
 //                               seconds, after at least one (default 30)
 //   PAGES_ACTIVE_ONE_BLOCK_READ_MAX  largest one-block page whose reads run
-//                               (default 1000): a one-block read grows with
-//                               the square of the block's nodes
+//                               (default 10000)
 //   PAGES_ACTIVE_MIXED_MAX      largest page whose mixed-writer reads run
-//                               (default 1000)
+//                               (default 10000)
 //
 // Fixtures: N one-line paragraphs, in blocks of 100 paragraphs ("blocks")
 // and in one block ("one block"). Commits:
@@ -30,14 +29,14 @@
 //   mixed     one publication of two concurrent one-node splices, a
 //             browser's and a tool's (an actor under the host prefix, with
 //             an author), as a repaired publication carries them; the read
-//             attributes each change on its own
+//             places each writer's ops on the live document
 // changed() is timed at the pending cap and under it. A read meets the last
 // ACTIVE_NODE_LIMIT commits pending, then a second read meets none and only
 // validates what the first retained. The read budget (READ_UNITS in
-// worker/active-nodes.ts) ends the largest reads early with
-// active_nodes_truncated, so their time is not projection throughput: the
-// note after each read says how many entries it kept and whether it was cut
-// short.
+// worker/active-nodes.ts) and the mark caps (worker/active-marks.ts) can end
+// a read with active_nodes_truncated: the note after each read says how
+// many entries it kept and whether it was cut short. A wide window holds
+// more marks than the total cap, so it meets the caps.
 // Writes test-results/active-nodes-benchmark.json (every sample) and prints
 // median and p95 in microseconds.
 import assert from "node:assert/strict";
@@ -48,7 +47,6 @@ import { performance } from "node:perf_hooks";
 import * as A from "@automerge/automerge";
 import { createPageData } from "../model/page.ts";
 import { nodeIds } from "../model/node-ids.ts";
-import { nativeNodes } from "../model/read-changes.ts";
 import { textPath } from "../model/richtext.ts";
 import { setRichMarkdown } from "../model/richtext-page.ts";
 import { ActiveNodes, ACTIVE_NODE_LIMIT, fitActiveNodes } from "../worker/active-nodes.ts";
@@ -58,8 +56,8 @@ const SIZES = (process.env.PAGES_ACTIVE_SIZES || "100,1000,10000").split(",").ma
 const COMMIT_SAMPLES = Number(process.env.PAGES_ACTIVE_COMMIT_SAMPLES || 1000);
 const READ_SAMPLES = Number(process.env.PAGES_ACTIVE_READ_SAMPLES || 5);
 const READ_SECONDS = Number(process.env.PAGES_ACTIVE_READ_SECONDS || 30);
-const ONE_BLOCK_READ_MAX = Number(process.env.PAGES_ACTIVE_ONE_BLOCK_READ_MAX || 1000);
-const MIXED_MAX = Number(process.env.PAGES_ACTIVE_MIXED_MAX || 1000);
+const ONE_BLOCK_READ_MAX = Number(process.env.PAGES_ACTIVE_ONE_BLOCK_READ_MAX || 10000);
+const MIXED_MAX = Number(process.env.PAGES_ACTIVE_MIXED_MAX || 10000);
 for (const n of [
   ...SIZES,
   COMMIT_SAMPLES,
@@ -230,7 +228,7 @@ for (const size of SIZES) {
       record({
         case: `changed, ${shape}`,
         fixture,
-        note: `${window[0].patches.length} patches, at the pending cap`,
+        note: `${window[0].patches.length} patches, at the pending cap, ${activity.marks.size} marks held`,
         samples: commitSamples,
       });
       // Under the cap: a new ActiveNodes every ACTIVE_NODE_LIMIT calls, so
@@ -273,27 +271,19 @@ for (const size of SIZES) {
   }
 }
 
-// One block's node projection (nativeNodes, which the hint runs before and
-// after each pending commit) on a view at the heads before one splice, and
-// on the live document. One sample each, after one untimed warm-up.
-for (const size of [100, 300, 1000].filter((n) => n <= ONE_BLOCK_READ_MAX)) {
-  const base = pageOf(size, size);
-  const {
-    doc,
-    commits: [c],
-  } = commits(base, 1, 1);
+// One block's live node lookup (nodeIds), which a read runs once per block
+// with activity. Five samples each, after one untimed warm-up.
+for (const size of [100, 1000, 10000]) {
+  const doc = pageOf(size, size);
   const block = blockKey(0);
-  const time = (target) => {
-    nativeNodes(target, block, []);
+  nodeIds(doc, block);
+  const samples = Array.from({ length: 5 }, () => {
     const start = performance.now();
-    nativeNodes(target, block, []);
+    nodeIds(doc, block);
     return performance.now() - start;
-  };
-  const fixture = `${size} nodes, one block`;
-  record({ case: "project, historical view", fixture, samples: [time(A.view(doc, c.before))] });
-  record({ case: "project, live", fixture, samples: [time(doc)] });
+  });
+  record({ case: "nodeIds, live", fixture: `${size} nodes, one block`, samples });
   A.free(doc);
-  A.free(base);
 }
 
 // fitActiveNodes on an envelope at read_page's largest max_bytes, with the
@@ -330,11 +320,11 @@ for (const size of [100, 300, 1000].filter((n) => n <= ONE_BLOCK_READ_MAX)) {
   }
 }
 
-// Heap held by ActiveNodes: its pending observations at the pending cap,
-// and its retained edits at the retained cap after a read. Measured over
-// many copies, each with its own strings, so shared strings do not hide the
-// cost. ActiveNodes holds no Automerge document, so it holds no WebAssembly
-// memory.
+// Heap held by ActiveNodes: its pending observations and marks at the
+// pending and mark caps, and its retained edits at the retained cap after a
+// read. Measured over many copies, each with its own strings, so shared
+// strings do not hide the cost. ActiveNodes holds no Automerge document, so
+// it holds no WebAssembly memory.
 {
   const base = pageOf(WIDE, PER_BLOCK);
   const { doc, commits: window } = commits(base, ACTIVE_NODE_LIMIT, WIDE);
@@ -355,7 +345,10 @@ for (const size of [100, 300, 1000].filter((n) => n <= ONE_BLOCK_READ_MAX)) {
     for (const c of window) activity.changed(copy(c.heads), copy(c.before), c.patches, PREFIX);
     return activity;
   };
-  measure(`ActiveNodes, ${ACTIVE_NODE_LIMIT} wide commits pending`, pending);
+  measure(
+    `ActiveNodes, ${ACTIVE_NODE_LIMIT} wide commits pending (${pending().marks.size} marks)`,
+    pending,
+  );
   const reader = pending();
   reader.read(doc);
   // `edits` is ActiveNodes' private map of retained edits.
