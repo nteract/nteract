@@ -5382,6 +5382,16 @@ from a browser-local device cache
   reading width, scaled with `transform: scale()`, `aria-hidden`, and pointer
   events disabled (the card's link carries the title).
 
+The library, the Projects index and an open Project's Page tree list again
+when the tab returns to the foreground, reconnects, or comes back from the
+back/forward cache ([listing-return.ts](viewer/listing-return.ts)). Events
+within a second share one refresh, and a hidden tab does no work. A listing
+asks for as many pages as it showed, from fresh cursors, with its rows still
+on screen ([listing-machine.ts](viewer/listing-machine.ts) `rechecking`). A
+request that goes unanswered keeps the rows and their cursor; an answered
+failure lists nothing, as a first page does. The Page tree keeps its rows the
+same way and drops them for an answer naming another account.
+
 In-tab caches, picker walks, and `401` recovery:
 
 - **Shared `list_projects` & in-memory listing cache (`viewer/project-list.ts`, `viewer/listing-cache.ts`):**

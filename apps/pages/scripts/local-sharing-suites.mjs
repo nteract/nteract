@@ -86,6 +86,7 @@ export const SUITES = Object.freeze(
       worker: "local-unopened-worker.mjs",
       ipc: true,
     },
+    { flag: "--listing-return", script: "scripts/listing-return-smoke.mjs" },
     { flag: "--projects", script: "scripts/projects-smoke.mjs" },
     { flag: "--dashboard", script: "scripts/dashboard-smoke.ts" },
     { flag: "--revocation", script: "scripts/revocation-smoke.mjs" },

@@ -47,7 +47,7 @@ export type PageLocationEffect =
 export async function listProjectPages(
   call: ProjectToolCaller,
   projectId: string,
-  { maxRequests = 10 }: { maxRequests?: number } = {},
+  { maxRequests = 10, principal }: { maxRequests?: number; principal?: string } = {},
 ): Promise<ProjectPageRow[]> {
   const pages: Map<string, ProjectPageRow> = new Map();
 
@@ -60,8 +60,9 @@ export async function listProjectPages(
     });
     const result =
       raw !== null && typeof raw === "object"
-        ? (raw as { pages?: ProjectPageRow[]; next_cursor?: unknown })
+        ? (raw as { principal?: string; pages?: ProjectPageRow[]; next_cursor?: unknown })
         : {};
+    if (principal && result.principal !== principal) throw new Error("Your account changed.");
     for (const page of result.pages ?? [])
       if (!pages.has(page.page_id)) pages.set(page.page_id, page);
     const nextCursor = result.next_cursor;

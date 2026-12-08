@@ -27,10 +27,10 @@ const TABLE = new URL("../test/fixtures/machines/listing.json", import.meta.url)
 
 test("the listing table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(listingMachine, loadTable(TABLE)), {
-    rows: 74,
-    pairs: 60,
+    rows: 94,
+    pairs: 77,
     unreachable: 3,
-    cases: 21,
+    cases: 26,
   });
 });
 
@@ -95,6 +95,64 @@ test("the first page shows, Load more appends from its cursor, and the end stops
   assert.equal(view().canLoadMore, false);
   assert.equal(listing.more(), false);
   assert.equal(requests.length, 2);
+});
+
+test("return refresh replaces the loaded window using fresh cursors and retains the current filter", async () => {
+  const { listing, requests, ids } = harness();
+  listing.load({ query: "plan", projectId });
+  requests[0].resolve({ items: [{ id: "removed" }], cursor: "old" });
+  await settle();
+  listing.more();
+  requests[1].resolve({ items: [{ id: "second" }], cursor: null });
+  await settle();
+  listing.refresh();
+  listing.refresh();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].params, requests[0].params);
+  requests[2].resolve({ items: [{ id: "new" }], cursor: "fresh" });
+  await settle();
+  assert.deepEqual(ids(), ["removed", "second"]);
+  assert.equal(requests[3].cursor, "fresh");
+  requests[3].resolve({ items: [{ id: "second" }], cursor: "more" });
+  await settle();
+  assert.deepEqual(ids(), ["new", "second"]);
+  listing.more();
+  assert.equal(requests[4].cursor, "more");
+});
+
+test("a return refresh that goes unanswered keeps the rows and their cursor", async () => {
+  const { listing, requests, view, ids, reports } = harness();
+  listing.load();
+  requests[0].resolve({ items: [{ id: "first" }], cursor: "c1" });
+  await settle();
+  listing.more();
+  requests[1].resolve({ items: [{ id: "second" }], cursor: "c2" });
+  await settle();
+  listing.refresh();
+  assert.equal(view().refreshing, true, "the rows stay while they are asked for again");
+  requests[2].resolve({ items: [{ id: "first" }], cursor: "c1b" });
+  await settle();
+  // The replay's second page never gets an answer: the network is still down.
+  requests[3].reject(new TypeError("Failed to fetch"));
+  await settle();
+  assert.deepEqual(ids(), ["first", "second"]);
+  assert.equal(view().failed, false);
+  assert.deepEqual(reports, []);
+  assert.equal(listing.more(), true);
+  assert.equal(requests[4].cursor, "c2", "Load more continues where the rows ended");
+});
+
+test("a return refresh the server answers with an error lists nothing", async () => {
+  const { listing, requests, view, ids } = harness();
+  listing.load({ projectId });
+  requests[0].resolve({ items: [{ id: "child" }], cursor: null });
+  await settle();
+  listing.refresh();
+  requests[1].reject(Object.assign(new Error("Project not found"), { code: "project_not_found" }));
+  await settle();
+  assert.equal(view().failed, true);
+  assert.equal(view().failureCode, "project_not_found");
+  assert.deepEqual(ids(), ["child"], "the rows are hidden by the failed view, not erased");
 });
 
 test("a search supersedes the request in flight and its late rows never show", async () => {

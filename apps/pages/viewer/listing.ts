@@ -19,6 +19,7 @@
 // from the same `show` effect, so it follows the same rule.
 import { Subject, asyncScheduler, debounceTime } from "rxjs";
 import { failureMessage } from "./alerts.ts";
+import { isUnansweredFailure } from "./request.ts";
 import { listingMachine } from "./listing-machine.ts";
 import { Store } from "./store.ts";
 import { matchingPages } from "./page-list.ts";
@@ -83,6 +84,8 @@ export type ListingStoredAnswer<T> = {
   quota: unknown;
   cards?: Record<string, unknown>;
   revision: number | undefined;
+  firstItems?: readonly T[];
+  pageCount?: number;
 };
 
 export type ListingRecalledRecord<T> = {
@@ -187,6 +190,8 @@ export class Listing<T = Record<string, unknown>> {
    */
   #recalled: Map<string, ListingRecalledRecord<T>> = new Map();
 
+  #pagesShown = 0;
+
   #searches: Subject<string> = new Subject();
 
   #debounce: number;
@@ -289,6 +294,7 @@ export class Listing<T = Record<string, unknown>> {
    */
   load(params: LibraryViewInput = DEFAULT_PARAMS): boolean {
     if (!this.#connected) return false;
+    this.#pagesShown = 0;
     const next = libraryRequest(params);
 
     const type: "restore" | "recall" | "load" = this.#cache?.read(next)?.length
@@ -298,6 +304,20 @@ export class Listing<T = Record<string, unknown>> {
         : "load";
     return this.#dispatch({ type, key: this.#newKey(), params: next });
   }
+  /**
+   * Ask again for the pages shown, with the rows still on screen (the tab
+   * came back). A failed or kept first page loads again instead.
+   */
+  refresh() {
+    if (!this.#connected) return;
+    const state = this.snapshot().state;
+    const depth = Math.max(1, this.#pagesShown);
+    if (state.name === "ready" || state.name === "stalled")
+      this.#dispatch({ type: "recheck", key: this.#newKey() }, depth);
+    else if (state.name === "failed" || state.name === "kept")
+      this.#dispatch({ type: "load", key: this.#newKey(), params: state.params }, depth);
+  }
+
   /**
    * List `query`, with the other params unchanged, once typing pauses
    *  (while connected).
@@ -313,18 +333,18 @@ export class Listing<T = Record<string, unknown>> {
     return this.#dispatch({ type: "more", key: this.#newKey() });
   }
 
-  #dispatch(event: ListingEvent): boolean {
+  #dispatch(event: ListingEvent, depth = 1): boolean {
     const result = listingMachine.step(this.snapshot().state, event);
     if (result.rejected) return false;
     this.store.update((current) => ({ ...current, state: result.state }));
-    for (const effect of result.effects) this.#run(effect);
+    for (const effect of result.effects) this.#run(effect, depth);
     return true;
   }
 
-  #run(effect: ListingEffect) {
+  #run(effect: ListingEffect, depth: number) {
     switch (effect.type) {
       case "fetch":
-        return this.#request(effect);
+        return this.#request(effect, depth);
       case "paint": {
         const items = this.#cache?.read(effect.params) ?? [];
         this.store.update((current) => ({ ...current, items }));
@@ -342,21 +362,22 @@ export class Listing<T = Record<string, unknown>> {
       case "show": {
         const answer = this.#results.get(effect.key) ?? (EMPTY_ANSWER as ListingStoredAnswer<T>);
         this.#results.delete(effect.key);
-        const { items } = answer;
+        const { firstItems, pageCount, revision, ...shown } = answer;
+        const { items } = shown;
+        this.#pagesShown = effect.append ? this.#pagesShown + 1 : (pageCount ?? 1);
         if (!effect.append) {
           const state = this.snapshot().state;
           this.#cache?.write(
             state.name === "idle" ? undefined : state.params,
-            items,
+            firstItems ?? items,
             answer.principal,
-            answer.revision,
+            revision,
           );
         }
         this.store.update((current) => ({
           ...current,
           items: effect.append ? appendRows(current.items, items, this.#idOf) : items,
         }));
-        const { revision: _revision, ...shown } = answer;
         this.#onShown({ ...shown, append: effect.append });
         return;
       }
@@ -388,7 +409,10 @@ export class Listing<T = Record<string, unknown>> {
       );
   }
 
-  #request({ key, params, cursor }: { key: string; params: ListingParams; cursor: string | null }) {
+  #request(
+    { key, params, cursor }: { key: string; params: ListingParams; cursor: string | null },
+    depth: number,
+  ) {
     const connection = this.#connection;
     const revision = this.#cache?.revision?.();
     const current = () => connection === this.#connection;
@@ -399,7 +423,27 @@ export class Listing<T = Record<string, unknown>> {
     } catch (error) {
       pending = Promise.reject(error);
     }
-    Promise.resolve(pending).then(
+    let pageCount = 1;
+    let firstItems: readonly T[] | undefined;
+    const refill = async (page: ListingFetchResult<T>) => {
+      firstItems = Array.isArray(page.items) ? page.items : [];
+      let items = firstItems;
+      let cards = page.cards;
+      let next = page.cursor;
+      while (pageCount < depth && typeof next === "string" && next) {
+        const state = this.snapshot().state;
+        if (!current() || !("key" in state) || state.key !== key) break;
+        const part = await this.#fetch({ params, cursor: next });
+        if (part.principal !== page.principal) throw new Error("Your account changed.");
+        items = appendRows(items, Array.isArray(part.items) ? part.items : [], this.#idOf);
+        if (part.cards) cards = { ...cards, ...part.cards };
+        next = part.cursor;
+        pageCount++;
+      }
+      return { ...page, items, cards, cursor: next };
+    };
+    const result = depth > 1 ? Promise.resolve(pending).then(refill) : Promise.resolve(pending);
+    result.then(
       (page) => {
         if (!current()) return;
         const cards =
@@ -412,6 +456,8 @@ export class Listing<T = Record<string, unknown>> {
           quota: page?.quota ?? null,
           ...(cards ? { cards } : {}),
           revision,
+          firstItems,
+          pageCount,
         });
         const next = typeof page?.cursor === "string" && page.cursor ? page.cursor : null;
         if (!this.#dispatch({ type: "loaded", key, cursor: next })) this.#results.delete(key);
@@ -420,7 +466,13 @@ export class Listing<T = Record<string, unknown>> {
         if (!current()) return;
         const err = error as { code?: unknown } | null | undefined;
         const code = typeof err?.code === "string" && err.code ? err.code : null;
-        this.#dispatch({ type: "failed", key, message: failureMessage(error), code });
+        this.#dispatch({
+          type: "failed",
+          key,
+          message: failureMessage(error),
+          code,
+          unanswered: isUnansweredFailure(error),
+        });
       },
     );
   }
@@ -513,7 +565,11 @@ export const projectsRequest =
         ? await first()
         : await call("list_projects", { limit, ...(cursor ? { cursor } : {}) })
     ) as ListingToolResult;
-    return { items: result.projects ?? [], cursor: nextCursor(result) };
+    return {
+      items: result.projects ?? [],
+      cursor: nextCursor(result),
+      ...(typeof result.principal === "string" ? { principal: result.principal } : {}),
+    };
   };
 
 /**
@@ -643,10 +699,11 @@ export function listingView({ state, items }: { state: ListingState; items: read
     loading: busy && items.length === 0,
     // A new search runs while the previous rows still show.
     searching: busy && items.length > 0,
-    // Rows remembered from earlier in this tab, or kept on this device, show
-    // while their first page is fetched again. Nothing says so: they are the
-    // rows the account saw.
-    refreshing: state.name === "refreshing" || state.name === "revalidating",
+    // Rows remembered from earlier in this tab, kept on this device, or shown
+    // before the tab came back, show while their first page is fetched again.
+    // Nothing says so: they are the rows the account saw.
+    refreshing:
+      state.name === "refreshing" || state.name === "revalidating" || state.name === "rechecking",
     failed: state.name === "failed" || state.name === "kept",
     // The first page failed over device rows: the account's own rows stay.
     kept: state.name === "kept",
