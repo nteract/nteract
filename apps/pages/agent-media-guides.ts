@@ -339,7 +339,7 @@ Use PopoverTrigger with asChild around a Button that reports the selection count
 
 For keyboard search, compose CommandInput, CommandList, CommandEmpty and CommandItem inside a Command. Give each item a stable value and use onSelect to update the selected ID. Use Select for a fixed single-choice layer, Dialog with DialogTitle for details, and TooltipProvider around labeled toolbar buttons with TooltipTrigger asChild.
 
-Floating panels stay within the iframe. Give the chart or its container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
+Floating panels stay within the iframe. Prefer inline controls (\`RadioGroup\`, \`ToggleGroup\`, \`Tabs\`, \`Accordion\`, \`Collapsible\`, \`Textarea\`, \`Separator\`, \`Progress\`, \`Notice\`) when a compact view does not need a floating overlay. When a view does use \`Popover\`, \`Select\`, \`DropdownMenu\`, or \`Dialog\`, give the container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. For hover readouts on custom charts or compact views, call \`host.setTooltip({ x, y, title, rows })\` (or \`host.setTooltip(null)\` to hide) so the host document renders the tooltip above the iframe boundary without clipping. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
 
 ## A bookmark button
 
