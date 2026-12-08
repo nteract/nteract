@@ -1450,7 +1450,7 @@ function ThreadView({
         </div>
       </div>
       {activityLines.length > 0 && (
-        <div className="thread-activity" role="status" aria-live="polite">
+        <div className="thread-activity">
           {activityLines.map((line) => (
             <p
               key={line.key}

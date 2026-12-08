@@ -205,13 +205,15 @@ const commentActivityKey = (identity: ActivityIdentity, threadId: string): strin
 
 const commentActivityKeys = new Set(["page_id", "thread_id", "state", "message"]);
 
-const assertSize = (value: unknown, limit: number = ACTIVITY_LIMITS.snapshotBytes): void => {
+const assertSize = (
+  value: unknown,
+  limit: number = ACTIVITY_LIMITS.snapshotBytes,
+  code = "progress_budget_exceeded",
+): void => {
   if (byteSize(value) > limit)
     throw Object.assign(
       new HttpError(413, `Page activity exceeds its ${limit / 1024} KiB response budget`),
-      {
-        code: "progress_budget_exceeded",
-      },
+      { code },
     );
 };
 
@@ -740,7 +742,11 @@ export class PageActivity {
       expiresAt,
     };
     const candidate = new Map(this.threadActivity).set(key, record);
-    assertSize(this.snapshotOf(this.progress, this.revision + 1, now, this.agents, candidate));
+    assertSize(
+      this.snapshotOf(this.progress, this.revision + 1, now, this.agents, candidate),
+      ACTIVITY_LIMITS.snapshotBytes,
+      "comment_activity_budget_exceeded",
+    );
     this.threadActivity = candidate;
     this.revision++;
     this.onChange(this.snapshotOf());
