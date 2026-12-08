@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.ts";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { nodeIds } from "../model/node-ids.ts";
 import { textPath } from "../model/richtext.ts";
 import { setRichMarkdown } from "../model/richtext-page.ts";
@@ -108,11 +108,202 @@ test("large edits have a bounded summary with explicit truncation", () => {
   assert.equal(f.activity.read(f.doc()).active_nodes_truncated, true);
 });
 
-test("deleting one whole paragraph never marks its surviving neighbor active", () => {
+test("deleting a block's first paragraph marks nothing that survives", () => {
   const f = fixture();
   const end = f.ids()[0].end;
   f.change((d) => A.splice(d, f.path, 0, end, ""));
   assert.deepEqual(f.activity.read(f.doc()), {});
+});
+
+// A deletion leaves a gap, and the gap belongs to the character before it.
+// Deleting the tail of a paragraph and deleting the whole paragraph after it
+// leave the same gap at the same boundary, so both mark the paragraph before
+// the boundary. That over-reports a whole-node delete, which an agent told
+// to defer on recent edits can afford; the other choice would miss the tail
+// deletion.
+test("a deletion ending at a node boundary marks the node before the boundary", () => {
+  const f = fixture("First paragraph.\n\nSecond paragraph.\n\nThird paragraph.");
+  const [first, second, third] = f.ids();
+  f.change((d) => A.splice(d, f.path, second.at, third.at - second.at));
+  assert.deepEqual(
+    f.activity.read(f.doc()).active_nodes.map((n) => n.node_id),
+    [first.id],
+  );
+  const g = fixture("First paragraph.\n\nSecond paragraph.");
+  const [head, tail] = g.ids();
+  g.change((d) => A.splice(d, g.path, head.end - 4, 4));
+  assert.deepEqual(
+    g.activity.read(g.doc()).active_nodes.map((n) => n.node_id),
+    [head.id],
+    "a deleted tail counts against its own node, not the next",
+  );
+  assert.notEqual(tail.id, head.id);
+});
+
+test("retyping a paragraph's text unchanged is activity", () => {
+  const f = fixture();
+  const { at } = f.ids()[0];
+  f.change((d) => {
+    A.splice(d, f.path, at + 1, 5);
+    A.splice(d, f.path, at + 1, 0, "First");
+  });
+  assert.equal(f.doc().blocks[f.block].richText.slice(at + 1, at + 6), "First");
+  assert.deepEqual(
+    f.activity.read(f.doc()).active_nodes.map((n) => n.node_id),
+    [f.ids()[0].id],
+  );
+});
+
+test("splitting a paragraph marks both halves; joining two marks the one that remains", () => {
+  const f = fixture();
+  const [first] = f.ids();
+  f.change((d) =>
+    A.splitBlock(d, f.path, first.at + 6, { type: "paragraph", parents: [], attrs: {} }),
+  );
+  const ids = f.ids();
+  assert.equal(ids.length, 3);
+  assert.deepEqual(
+    f.activity
+      .read(f.doc())
+      .active_nodes.map((n) => n.node_id)
+      .sort(),
+    [ids[0].id, ids[1].id].sort(),
+  );
+  const g = fixture();
+  const [head, tail] = g.ids();
+  g.change((d) => A.joinBlock(d, g.path, tail.at));
+  assert.deepEqual(
+    g.activity.read(g.doc()).active_nodes.map((n) => n.node_id),
+    [head.id],
+  );
+});
+
+test("an edit inside a list, a table, a quote or next to an inline image marks the enclosing node", () => {
+  const markdown = [
+    "Intro.",
+    "- one\n- two",
+    "| a | b |\n| --- | --- |\n| c | d |",
+    "> quoted",
+    "Text ![pic](https://example.com/a.png) after.",
+  ].join("\n\n");
+  const edits = {
+    // The second item's text: a list's id is its first item's marker.
+    list: (doc, [, list]) =>
+      doc.blocks[Object.keys(doc.blocks)[0]].richText.indexOf("two", list.at),
+    table: (doc, [, , table]) =>
+      doc.blocks[Object.keys(doc.blocks)[0]].richText.indexOf("d", table.at),
+    quote: (doc, [, , , quote]) =>
+      doc.blocks[Object.keys(doc.blocks)[0]].richText.indexOf("quoted", quote.at),
+  };
+  for (const [name, at] of Object.entries(edits)) {
+    const f = fixture(markdown);
+    const ids = f.ids();
+    const index = { list: 1, table: 2, quote: 3 }[name];
+    f.change((d) => A.splice(d, f.path, at(f.doc(), ids), 0, "x"));
+    assert.deepEqual(
+      f.activity.read(f.doc()).active_nodes.map((n) => n.node_id),
+      [ids[index].id],
+      name,
+    );
+  }
+  // Deleting the image: an inline embed is a marker inside its paragraph.
+  const f = fixture(markdown);
+  const ids = f.ids();
+  let offset = 0;
+  let image = -1;
+  for (const span of A.spans(f.doc(), f.path)) {
+    if (span.type === "block" && span.value.isEmbed && offset > ids[4].at) image = offset;
+    offset += span.type === "text" ? span.value.length : 1;
+  }
+  assert.ok(image > ids[4].at);
+  f.change((d) => A.splice(d, f.path, image, 1));
+  assert.deepEqual(
+    f.activity.read(f.doc()).active_nodes.map((n) => n.node_id),
+    [ids[4].id],
+  );
+});
+
+test("changing a heading's level marks the heading", () => {
+  const f = fixture("# Title\n\nBody.");
+  const [heading] = f.ids();
+  f.change((d) =>
+    A.updateBlock(d, f.path, heading.at, { type: "heading", parents: [], attrs: { level: 2 } }),
+  );
+  assert.deepEqual(
+    f.activity.read(f.doc()).active_nodes.map((n) => n.node_id),
+    [f.ids()[0].id],
+  );
+});
+
+test("replacing a block's text object reports every node it now holds", () => {
+  const f = fixture();
+  f.change((d) => {
+    d.blocks[f.block].richText = "";
+    setRichMarkdown(d, f.block, "One.\n\nTwo.");
+  });
+  assert.deepEqual(
+    f.activity
+      .read(f.doc())
+      .active_nodes.map((n) => n.node_id)
+      .sort(),
+    f
+      .ids()
+      .map(({ id }) => id)
+      .sort(),
+  );
+});
+
+test("an edit's position moves with the commits after it until a read", () => {
+  const f = fixture();
+  const [, second] = f.ids();
+  f.change((d) => A.splice(d, f.path, second.at + 3, 0, "human"));
+  // A tool inserts a paragraph at the top, and deletes text before the
+  // human's edit, before any read.
+  f.change(
+    (d) =>
+      applyPageOperation(d, {
+        operation: "edit_page",
+        arguments: {
+          operations: [
+            { op: "insert_markdown", after_node_id: f.ids()[0].id, markdown: "Inserted." },
+          ],
+        },
+      }),
+    { actor: prefix + "11223344", author: "aabb0011" },
+  );
+  f.change((d) => A.splice(d, f.path, 2, 3), { actor: prefix + "11223345", author: "aabb0011" });
+  const summary = f.activity.read(f.doc()).active_nodes;
+  const human = summary.filter((n) => n.author_kind === "human").map((n) => n.node_id);
+  assert.deepEqual(human, [second.id]);
+});
+
+test("a mixed publication credits a node no writer can be placed in to every writer in it", () => {
+  // The tool rewrites the block's Markdown with a new heading level, which
+  // puts the level on the heading's marker in place: an op on a marker map
+  // written before the window, which the read can't tie to a position.
+  const f = fixture("# Title\n\nFirst paragraph.\n\nSecond paragraph.");
+  const base = f.doc();
+  const ids = f.ids();
+  const human = A.change(A.clone(base, { actor: "12345678" }), (d) =>
+    A.splice(d, f.path, ids[2].at + 2, 0, "human"),
+  );
+  const authored = A.clone(base, { author: "aabb0011" });
+  const agent = A.change(A.clone(authored, { actor: prefix + "12345678" }), (d) =>
+    setRichMarkdown(d, f.block, "## Title\n\nFirst paragraph.\n\nSecond paragraph."),
+  );
+  const merged = A.merge(human, agent);
+  f.activity.changed(
+    A.getHeads(merged),
+    A.getHeads(base),
+    A.diff(merged, A.getHeads(base), A.getHeads(merged)),
+    prefix,
+  );
+  const live = nodeIds(merged, f.block);
+  const actual = f.activity.read(merged).active_nodes.map((n) => `${n.author_kind}:${n.node_id}`);
+  assert.deepEqual(
+    actual.sort(),
+    [`human:${live[2].id}`, `agent:${live[0].id}`, `human:${live[0].id}`].sort(),
+  );
 });
 
 test("moving a storage block does not label all its paragraphs as edited", () => {
@@ -134,8 +325,21 @@ test("buffer overflow is explicit and expires; reads preserve edit time", () => 
   assert.deepEqual(f.activity.read(f.doc()), {});
 });
 
-test("oversized observations do no projection on commit and report an incomplete read", () => {
-  const f = fixture("x".repeat(600_000));
+test("a commit with more separate edits than the mark cap reports an incomplete read", () => {
+  const f = fixture(`${"word ".repeat(400)}\n\nSecond paragraph.`);
+  const { at } = f.ids()[0];
+  // Spaced inserts in one paragraph, back to front: each is its own mark.
+  f.change((d) => {
+    for (let i = 199; i >= 0; i--) A.splice(d, f.path, at + 1 + i * 5, 0, "x");
+  });
+  assert.deepEqual(f.activity.read(f.doc()), {
+    active_nodes: [{ node_id: f.ids()[0].id, seconds_since_edit: 0, author_kind: "human" }],
+    active_nodes_truncated: true,
+  });
+});
+
+test("a block past the read budget does no work on commit and reports an incomplete read", () => {
+  const f = fixture("x".repeat(1_000_001));
   f.change((d) => A.splice(d, f.path, 2, 0, "x"));
   assert.deepEqual(f.activity.read(f.doc()), { active_nodes_truncated: true });
   f.time(130_000);
@@ -215,10 +419,10 @@ test("a validation budget miss omits a retained hint for this read without destr
   assert.deepEqual(f.activity.read(f.doc()).active_nodes, original);
 });
 
-test("an unexpected history projection failure yields an incomplete hint for the rest of the window", (t) => {
+test("an unexpected read failure yields an incomplete hint for the rest of the window", (t) => {
   const f = fixture();
   f.change((d) => A.splice(d, f.path, 2, 0, "x"));
-  const projection = t.mock.method(f.activity, "project", () => {
+  const projection = t.mock.method(f.activity, "nodeLookup", () => {
     throw Error("history unavailable");
   });
   assert.deepEqual(f.activity.read(f.doc()), { active_nodes_truncated: true });
@@ -251,28 +455,18 @@ test("the hint gives way to content: entries first, then the incomplete flag", (
   assert.deepEqual(roomy, { ...content, active_nodes_truncated: true });
 });
 
-// The minimal case of the replaced-block property in
-// active-nodes.property.test.mjs: the view before the commit projects the
-// block as null, so the commit's new paragraph is dropped without the
-// incomplete flag. Remove the todo once ActiveNodes projects the earlier
-// heads on an owned copy, as `historical()` in model/read-changes.ts does,
-// and this passes.
-test(
-  "replacing a block's map under the same key reports its new paragraph",
-  { todo: "ActiveNodes projects views; a replaced block's history needs an owned fork" },
-  () => {
-    const f = fixture("Alpha 0 words.");
-    f.change((d) => {
-      const position = d.blocks[f.block].position;
-      delete d.blocks[f.block];
-      d.blocks[f.block] = { position, richText: "" };
-      setRichMarkdown(d, f.block, "Fresh block.");
-    });
-    assert.deepEqual(f.activity.read(f.doc()), {
-      active_nodes: [{ node_id: f.ids()[0].id, seconds_since_edit: 0, author_kind: "human" }],
-    });
-  },
-);
+test("replacing a block's map under the same key reports its new paragraph", () => {
+  const f = fixture("Alpha 0 words.");
+  f.change((d) => {
+    const position = d.blocks[f.block].position;
+    delete d.blocks[f.block];
+    d.blocks[f.block] = { position, richText: "" };
+    setRichMarkdown(d, f.block, "Fresh block.");
+  });
+  assert.deepEqual(f.activity.read(f.doc()), {
+    active_nodes: [{ node_id: f.ids()[0].id, seconds_since_edit: 0, author_kind: "human" }],
+  });
+});
 
 test("a commit is recorded by its heads, with no document", () => {
   const f = fixture();

@@ -1,6 +1,7 @@
 // Properties of the active_nodes hint: the envelope fit, the changes one
-// observation committed, and ActiveNodes against a reference model of
-// commits, clocks and reads. The example tests are in active-nodes.test.mjs.
+// observation committed, the position transform against Automerge cursors,
+// and ActiveNodes against a reference model of commits, clocks and reads.
+// The example tests are in active-nodes.test.mjs.
 // Replay a failure with --test-name-pattern plus PAGES_FUZZ_SEED and
 // PAGES_FUZZ_PATH.
 import assert from "node:assert/strict";
@@ -9,10 +10,10 @@ import fc from "fast-check";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData } from "../model/page.ts";
 import { nodeIds } from "../model/node-ids.ts";
-import { nativeNodes } from "../model/read-changes.ts";
 import { textPath } from "../model/richtext.ts";
 import { setRichMarkdown } from "../model/richtext-page.ts";
 import { fuzzParameters as parameters } from "../test/fuzz-parameters.mjs";
+import { afterDelete, afterInsert, textEdits } from "./active-marks.ts";
 import {
   ActiveNodes,
   ACTIVE_NODE_LIMIT,
@@ -193,7 +194,147 @@ test("observedChanges is the changes heads reaches and beforeHeads does not", ()
     assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
 });
 
-// Pages for the ActiveNodes and projection properties.
+// The position transform against Automerge cursors
+
+const TEXT = ["blocks", "b", "richText"];
+const textOp = fc.oneof(
+  fc.record({ op: fc.constant("insert"), at: fc.nat(), text: fc.constantFrom("x", "yz", "uvw") }),
+  fc.record({ op: fc.constant("delete"), at: fc.nat(), length: fc.integer({ min: 1, max: 6 }) }),
+  fc.record({ op: fc.constant("format"), at: fc.nat(), length: fc.integer({ min: 1, max: 6 }) }),
+  fc.record({ op: fc.constant("split"), at: fc.nat() }),
+);
+const markSpec = fc.record({
+  gap: fc.boolean(),
+  at: fc.nat(),
+  length: fc.integer({ min: 1, max: 8 }),
+});
+
+/** Apply one generated op inside the sentinels at either end of the text,
+ * which no op deletes, so every character has a surviving one on each side. */
+function applyTextOp(draft, op) {
+  const length = draft.blocks.b.richText.length;
+  const at = 1 + (op.at % (length - 1));
+  if (op.op === "insert") return A.splice(draft, TEXT, at, 0, op.text);
+  if (op.op === "split")
+    return A.splitBlock(draft, TEXT, at, { type: "paragraph", parents: [], attrs: {} });
+  const span = Math.min(op.length, length - 1 - at);
+  if (span < 1) return;
+  if (op.op === "delete") return A.splice(draft, TEXT, at, span);
+  A.mark(draft, TEXT, { start: at, end: at + span, expand: "none" }, "bold", true);
+}
+
+/** Move `mark` through one commit's patches, as EditMarks does. */
+const moved = (mark, patches) =>
+  patches
+    .flatMap(textEdits)
+    .reduce(
+      (current, edit) =>
+        edit.type === "insert"
+          ? afterInsert(current, edit.at, edit.length)
+          : edit.type === "delete"
+            ? afterDelete(current, edit.at, edit.length)
+            : current,
+      mark,
+    );
+
+/**
+ * Each character of the text when a mark was made, as a cursor that
+ * resolves to the previous and the next surviving character once it is
+ * deleted. A character survives while the two agree.
+ */
+function anchors(doc) {
+  return Array.from({ length: doc.blocks.b.richText.length }, (_, i) => ({
+    before: A.getCursor(doc, TEXT, i, "before"),
+    after: A.getCursor(doc, TEXT, i, "after"),
+  }));
+}
+const resolve = (doc, anchor) => ({
+  before: A.getCursorPosition(doc, TEXT, anchor.before),
+  after: A.getCursorPosition(doc, TEXT, anchor.after),
+});
+
+/** Where a mark boundary that follows the character `index` (its end, or a
+ * gap: `side` "before") or precedes it (its start: `side` "after") must be.
+ * Exactly beside the character while it survives. Once it is deleted,
+ * between the surviving characters that were on either side of it: the
+ * transform keeps a gap left of text inserted where the deletion was, while
+ * a cursor at a deleted character resolves right of it. */
+function expectedBoundary(doc, chars, index, side) {
+  const own = resolve(doc, chars[index]);
+  if (own.before === own.after) return { exact: own.before + (side === "before" ? 1 : 0) };
+  const survives = (i) => {
+    const at = resolve(doc, chars[i]);
+    return at.before === at.after ? at.before : null;
+  };
+  let low = index;
+  while (survives(low) === null) low--;
+  let high = index;
+  while (survives(high) === null) high++;
+  return { low: survives(low) + 1, high: survives(high) };
+}
+
+test("the position transform moves marks as Automerge cursors move", () => {
+  const reached = { exact: 0, deleted: 0, gap: 0, multiPatch: 0, split: 0 };
+  fc.assert(
+    fc.property(
+      fc.string({ minLength: 2, maxLength: 24, unit: fc.constantFrom("a", "b", "c", " ") }),
+      fc.array(markSpec, { minLength: 1, maxLength: 5 }),
+      fc.array(fc.array(textOp, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 8 }),
+      (text, specs, commits) =>
+        owning((keep) => {
+          let doc = keep(A.from({ blocks: { b: { richText: `<${text}>` } } }));
+          const chars = anchors(doc);
+          const length = doc.blocks.b.richText.length;
+          // Marks inside the sentinels: a range of characters, or a gap after
+          // a character.
+          let marks = specs.map(({ gap, at, length: span }) => {
+            const start = 1 + (at % (length - 2));
+            const end = gap ? start : Math.min(length - 1, start + span);
+            return { start, end, observation: 0 };
+          });
+          const origins = marks.map(({ start, end }) => ({ start, end }));
+          for (const ops of commits) {
+            const before = A.getHeads(doc);
+            doc = keep(A.change(doc, (draft) => ops.forEach((op) => applyTextOp(draft, op))));
+            const patches = A.diff(doc, before, A.getHeads(doc));
+            if (patches.length > 1) reached.multiPatch++;
+            if (ops.some((op) => op.op === "split")) reached.split++;
+            marks = marks.map((mark) => moved(mark, patches));
+            marks.forEach((mark, i) => {
+              const origin = origins[i];
+              const check = (actual, expected, what) => {
+                if ("exact" in expected) {
+                  reached.exact++;
+                  assert.equal(actual, expected.exact, what);
+                } else {
+                  reached.deleted++;
+                  assert.ok(
+                    expected.low <= actual && actual <= expected.high,
+                    `${what}: ${actual} outside [${expected.low}, ${expected.high}]`,
+                  );
+                }
+              };
+              if (origin.start === origin.end) {
+                reached.gap++;
+                const at = expectedBoundary(doc, chars, origin.start - 1, "before");
+                check(mark.start, at, "gap");
+                assert.equal(mark.start, mark.end, "a gap stays a gap");
+              } else {
+                check(mark.start, expectedBoundary(doc, chars, origin.start, "after"), "start");
+                check(mark.end, expectedBoundary(doc, chars, origin.end - 1, "before"), "end");
+                assert.ok(mark.start <= mark.end);
+              }
+            });
+          }
+        }),
+    ),
+    { ...parameters, numRuns: Math.max(parameters.numRuns, 200) },
+  );
+  for (const [outcome, count] of Object.entries(reached))
+    assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
+});
+
+// Pages for the ActiveNodes properties.
 
 const paragraph = fc
   .tuple(fc.constantFrom("", "## "), fc.constantFrom("Alpha", "Beta", "Gamma", "Delta"), fc.nat(99))
@@ -239,6 +380,7 @@ const edit = fc.oneof(
   fc.record({ op: fc.constant("insert"), kind, target }),
   fc.record({ op: fc.constant("delete"), kind, target }),
   fc.record({ op: fc.constant("replace"), kind, target }),
+  fc.record({ op: fc.constant("replace_block"), kind, target }),
 );
 
 /** The live node ids of every block, by block. */
@@ -294,6 +436,24 @@ const step = fc.oneof(
   { weight: 1, arbitrary: fc.record({ op: fc.constant("read") }) },
 );
 
+/** The node before `at` in its block at `doc`, or null. */
+function previous(doc, at) {
+  const nodes = nodeIds(doc, at.block);
+  const index = nodes.findIndex(({ id }) => id === at.id);
+  return index > 0 ? nodes[index - 1].id : null;
+}
+
+/** The node a step's gap lands on, as ActiveNodes reads positions: a
+ * deletion (delete, replace) leaves a gap where the node began, and an
+ * inserted marker (insert, replace) counts the gap before it, so the node
+ * before that boundary reads as edited too. For insert that is the target
+ * itself. Splices and block replacements leave no such gap. */
+function boundaryNode(doc, step, at) {
+  if (step.op === "insert") return at.id;
+  if (step.op === "delete" || step.op === "replace") return previous(doc, at);
+  return null;
+}
+
 /** The nodes one writer edited between two documents: those new at `after`,
  * plus the targets of in-place edits that survive. */
 function edited(before, after, targets) {
@@ -312,9 +472,14 @@ function edited(before, after, targets) {
  * floor and clamp of seconds_since_edit, the newest-first tie-break and the
  * liveness source (nodeIds). It is independent in what each commit edited
  * (the generated target and the ids new after the commit, not projection
- * fingerprints), in which changes an observation owns, in attribution by
+ * positions), in which changes an observation owns, in attribution by
  * writer, and in the latest-time rule under a clock that stalls or goes
- * back. */
+ * back.
+ *
+ * One rule follows ActiveNodes' position tracking on purpose, where a
+ * comparison of node contents would differ: a step that deletes a node or
+ * inserts one also marks the node before the boundary it leaves
+ * (boundaryNode). */
 class Model {
   entries = new Map();
   pending = [];
@@ -369,7 +534,18 @@ function assertRead(activity, model, now, doc, reached) {
 test("ActiveNodes reports what a reference model of commits, clocks and reads expects", () => {
   // How many runs reached each case, so the test fails if the generator stops
   // producing one.
-  const reached = { concurrent: 0, mixed: 0, backward: 0, maintenance: 0, truncated: 0 };
+  const reached = {
+    concurrent: 0,
+    mixed: 0,
+    backward: 0,
+    maintenance: 0,
+    truncated: 0,
+    splice: 0,
+    insert: 0,
+    delete: 0,
+    replace: 0,
+    replace_block: 0,
+  };
   fc.assert(
     fc.property(pageShape, fc.array(step, { minLength: 1, maxLength: 20 }), (shape, steps) =>
       owning((keep) => {
@@ -418,13 +594,15 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
               continue; // A refused edit commits nothing.
             }
             if (s.kind === "maintenance") reached.maintenance++;
+            reached[s.op]++;
+            const boundary = boundaryNode(doc, s, at);
             const edits =
               s.kind === "maintenance"
                 ? []
-                : edited(doc, after, s.op === "splice" ? [at] : []).map((e) => ({
-                    ...e,
-                    kind: s.kind,
-                  }));
+                : [
+                    ...edited(doc, after, s.op === "splice" ? [at] : []),
+                    ...(boundary ? [{ block: at.block, node_id: boundary }] : []),
+                  ].map((e) => ({ ...e, kind: s.kind }));
             observe(after, edits);
           }
         }
@@ -485,7 +663,10 @@ test("a window with more edits than ACTIVE_NODE_LIMIT reports the newest ones, f
             activity.changed(heads, before, A.diff(after, before, heads), PREFIX);
             model.commit(
               now,
-              edited(doc, after, []).map((e) => ({ ...e, kind })),
+              [...edited(doc, after, []), { block: "b0", node_id: ids.at(-1).id }].map((e) => ({
+                ...e,
+                kind,
+              })),
             );
             doc = after;
           }
@@ -506,111 +687,3 @@ test("a window with more edits than ACTIVE_NODE_LIMIT reports the newest ones, f
   for (const [outcome, count] of Object.entries(reached))
     assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
 });
-
-// Historical projections: a view against a document loaded at the same heads
-
-/** A document holding exactly the changes `heads` reaches in `doc`. */
-function loadAt(doc, heads) {
-  const changes = new Map(
-    A.getAllChanges(doc)
-      .map((bytes) => [A.decodeChange(bytes), bytes])
-      .map(([c, b]) => [c.hash, [c, b]]),
-  );
-  const graph = new Map([...changes].map(([hash, [change]]) => [hash, change.deps]));
-  const wanted = reachable(graph, heads);
-  const [loaded] = A.applyChanges(
-    A.init(),
-    [...changes.values()].filter(([change]) => wanted.has(change.hash)).map(([, bytes]) => bytes),
-  );
-  return loaded;
-}
-/** What the hint compares in a projection: each node's key, id and
- * fingerprint. */
-const projected = (doc, block) =>
-  nativeNodes(doc, block, [])?.map(({ key, node_id, fingerprint }) => ({
-    key,
-    node_id,
-    fingerprint,
-  })) ?? null;
-
-/** Commit `steps` to a generated page, then compare, for every commit, the
- * projections the hint reads at the commit's heads and at the heads before
- * it, through views of the final document shaped as ActiveNodes shapes them,
- * against documents loaded at those heads. */
-function viewsMatchLoadedDocuments(shape, steps, reached) {
-  owning((keep) => {
-    let doc = keep(pageOf(shape));
-    const next = writer(keep);
-    const commits = [];
-    for (const s of steps) {
-      const at = pick(doc, s.target);
-      if (!at) continue;
-      const before = A.getHeads(doc);
-      try {
-        doc = A.change(next(doc, "human"), (d) => apply(d, s, at));
-      } catch {
-        continue;
-      }
-      commits.push({ before, heads: A.getHeads(doc) });
-      reached[s.op] = (reached[s.op] ?? 0) + 1;
-    }
-    for (const { before, heads } of commits) {
-      // ActiveNodes reads an observation through a view of the live document
-      // at its heads, and the state before it through a view of that view.
-      const after = A.view(doc, heads);
-      for (const [view, at] of [
-        [after, heads],
-        [A.view(after, before), before],
-      ]) {
-        const loaded = keep(loadAt(doc, at));
-        assert.deepEqual(Object.keys(view.blocks).sort(), Object.keys(loaded.blocks).sort());
-        for (const block of Object.keys(loaded.blocks))
-          assert.deepEqual(projected(view, block), projected(loaded, block), block);
-      }
-    }
-  });
-}
-const nodeEdit = fc.record({
-  op: fc.constantFrom("splice", "insert", "delete", "replace"),
-  target,
-});
-
-test("a historical view projects node edits, inserts, deletes and replace_nodes as a loaded document does", () => {
-  // Committed steps by op, so the test fails if one is never reached.
-  const reached = {};
-  fc.assert(
-    fc.property(pageShape, fc.array(nodeEdit, { minLength: 1, maxLength: 8 }), (shape, steps) =>
-      viewsMatchLoadedDocuments(shape, steps, reached),
-    ),
-    parameters,
-  );
-  for (const op of ["splice", "insert", "delete", "replace"])
-    assert.ok(reached[op] > 0, `${op}: ${JSON.stringify(reached)}`);
-});
-
-// In the pinned SDK a rich-text path on a view resolves its map keys against
-// the live document before applying the view's heads (model/read-changes.ts,
-// `historical`). Once a block's map is replaced under the same key, a view at
-// heads before the replacement reads the new text object, which does not
-// exist there: nativeNodes answers null and ActiveNodes drops the edit.
-// Remove the todo once ActiveNodes projects the earlier heads on an owned
-// copy, as `historical()` in model/read-changes.ts does, and this passes.
-test(
-  "a historical view projects a block replaced under the same key as a loaded document does",
-  { todo: "ActiveNodes projects views; a replaced block's history needs an owned fork" },
-  () => {
-    const reached = {};
-    fc.assert(
-      fc.property(
-        pageShape,
-        fc.array(fc.oneof(nodeEdit, fc.record({ op: fc.constant("replace_block"), target })), {
-          minLength: 1,
-          maxLength: 8,
-        }),
-        (shape, steps) => viewsMatchLoadedDocuments(shape, steps, reached),
-      ),
-      parameters,
-    );
-    assert.ok(reached.replace_block > 0, JSON.stringify(reached));
-  },
-);

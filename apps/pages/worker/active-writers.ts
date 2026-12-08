@@ -1,0 +1,264 @@
+// Who wrote each pending observation of the active_nodes hint, read from the
+// live document's change history at read time. Positions come from
+// worker/active-marks.ts; this module answers which writer kinds those
+// positions belong to.
+import * as A from "@automerge/automerge";
+import type { NodeIdEntry } from "../model/node-ids.ts";
+import { textPath } from "../model/richtext-format.ts";
+import type { PageDoc } from "../types/pages.d.ts";
+
+export type AuthorKind = "human" | "agent";
+/** A writer: a kind, or null for host maintenance. */
+type Writer = AuthorKind | null;
+type DecodedOp = A.DecodedChange["ops"][number] & { elemId?: string; insert?: boolean };
+
+/** A browser change is human. A change under the host's actor prefix is a
+ * tool's when it names an author, and host maintenance (no kind) when it
+ * does not. The host refuses its prefix on browser sync connections. */
+export const kindOf = (change: A.DecodedChange, hostPrefix: string): Writer =>
+  change.actor.startsWith(hostPrefix) ? (change.author ? "agent" : null) : "human";
+
+type Since = { changes: Map<string, A.DecodedChange>; order: Map<string, number> };
+
+/** Every change after `heads`, decoded once and keyed by hash. */
+function decodeSince(doc: A.Doc<unknown>, heads: string[]): Since {
+  const changes = new Map<string, A.DecodedChange>();
+  const order = new Map<string, number>();
+  for (const bytes of A.getChangesSince(doc, heads)) {
+    const change = A.decodeChange(bytes);
+    order.set(change.hash, order.size);
+    changes.set(change.hash, change);
+  }
+  return { changes, order };
+}
+
+/** Add to `into` the changes of `since` that `from` reaches, stopping at
+ * those already in `into` or in `stop`. */
+function reach(since: Since, from: string[], into: Set<string>, stop: Set<string> = into) {
+  const queue = [...from];
+  while (queue.length) {
+    const hash = queue.pop()!;
+    const change = since.changes.get(hash);
+    if (!change || into.has(hash) || stop.has(hash)) continue;
+    into.add(hash);
+    queue.push(...change.deps);
+  }
+}
+
+type Window = { heads: string[]; beforeHeads: string[] };
+
+/**
+ * The changes each observation committed: those its `heads` reach and its
+ * `beforeHeads` do not, in history order. Observations are in commit order
+ * on the host's one document, so each one's `beforeHeads` reach every
+ * earlier observation. The changes reached from `beforeHeads` therefore
+ * grow as one set across the window, and each change is walked once:
+ * nothing here is quadratic in the number of observations.
+ */
+function ownChanges(since: Since, windows: readonly Window[]): A.DecodedChange[][] {
+  const before = new Set<string>();
+  return windows.map(({ heads, beforeHeads }) => {
+    reach(since, beforeHeads, before);
+    const own = new Set<string>();
+    reach(since, heads, own, before);
+    return [...own]
+      .sort((a, b) => since.order.get(a)! - since.order.get(b)!)
+      .map((hash) => since.changes.get(hash)!);
+  });
+}
+
+/** The changes one observation committed. `A.getChangesSince` answers up to
+ * the document's live tip, on a view too, so the walk back from `heads`
+ * leaves out changes committed after the observation. */
+export function observedChanges(doc: A.Doc<unknown>, beforeHeads: string[], heads: string[]) {
+  return ownChanges(decodeSince(doc, beforeHeads), [{ heads, beforeHeads }])[0];
+}
+
+export type Writers = {
+  /** The kinds with a change in the observation. */
+  kinds: AuthorKind[];
+  /** The kinds to credit with node `index` of `block`. */
+  credit(block: string, index: number): readonly AuthorKind[];
+};
+
+/** A mixed observation of more ops than this credits every node to all its
+ * kinds, unplaced. */
+const PLACED_OPS = 4096;
+
+/**
+ * Who wrote each observation, or null for one whose heads are not in `doc`.
+ * One `A.getChangesSince` from the oldest observation's `beforeHeads`, on
+ * the live document. `nodesOf` answers a block's live nodes, or null.
+ *
+ * An observation by one writer credits it with everything. One that holds
+ * several (a repaired commit publishing a browser's and a tool's changes
+ * together) credits each node to the writers whose changes land in it on
+ * the live document. A node none of them can be placed in (an op on a
+ * marker written before the window, or one past PLACED_OPS) goes to every
+ * kind in the observation: never to fewer writers than edited it.
+ */
+export function writersOf(
+  doc: A.Doc<PageDoc>,
+  observations: readonly (Window & { prefix: string })[],
+  nodesOf: (block: string) => NodeIdEntry[] | null,
+): (Writers | null)[] {
+  const present = observations.map(
+    ({ heads, beforeHeads }) => A.hasHeads(doc, heads) && A.hasHeads(doc, beforeHeads),
+  );
+  const first = present.indexOf(true);
+  if (first < 0) return observations.map(() => null);
+  const since = decodeSince(doc, observations[first].beforeHeads);
+  const changes = ownChanges(
+    since,
+    observations.filter((_, i) => present[i]),
+  );
+  const places = new Places(doc, since, nodesOf);
+  let next = 0;
+  return observations.map((observation, i) => {
+    if (!present[i]) return null;
+    const own = changes[next++];
+    const byWriter = Map.groupBy(own, (change) => kindOf(change, observation.prefix));
+    const kinds = [...byWriter.keys()].filter((kind) => kind !== null);
+    const ops = own.reduce((total, change) => total + change.ops.length, 0);
+    if (byWriter.size < 2 || ops > PLACED_OPS) return { kinds, credit: () => kinds };
+    const placed = places.place(byWriter);
+    return {
+      kinds,
+      credit(block, index) {
+        const writers = placed.get(block)?.get(index);
+        return writers ? kinds.filter((kind) => writers.has(kind)) : kinds;
+      },
+    };
+  });
+}
+
+/** Where ops landed in the live document, through the blocks' text objects
+ * and the block markers created since the window opened, each looked up
+ * once per read. */
+class Places {
+  readonly #doc: A.Doc<PageDoc>;
+  readonly #since: Since;
+  readonly #nodesOf: (block: string) => NodeIdEntry[] | null;
+  #texts?: Map<string, string>;
+  #markers?: Map<string, { text: string; element: string }>;
+  #deleted?: Set<string>;
+
+  constructor(doc: A.Doc<PageDoc>, since: Since, nodesOf: (block: string) => NodeIdEntry[] | null) {
+    this.#doc = doc;
+    this.#since = since;
+    this.#nodesOf = nodesOf;
+  }
+
+  /** Per block, per node index, the writers whose ops landed in it. */
+  place(byWriter: Map<Writer, A.DecodedChange[]>) {
+    const placed = new Map<string, Map<number, Set<Writer>>>();
+    for (const [writer, changes] of byWriter)
+      for (const change of changes) {
+        let markStart: number | null = null;
+        for (const [index, op] of (change.ops as DecodedOp[]).entries()) {
+          const at = this.#position(op, `${change.startOp + index}@${change.actor}`);
+          if (!at) continue;
+          const nodes = this.#nodesOf(at.block);
+          if (!nodes) continue;
+          if (op.action === "markBegin") markStart = at.at;
+          const from = op.action === "markEnd" && markStart !== null ? markStart : at.at;
+          const byNode = placed.get(at.block) ?? new Map<number, Set<Writer>>();
+          placed.set(at.block, byNode);
+          for (const node of nodesAround(nodes, Math.min(from, at.at), at.at)) {
+            const writers = byNode.get(node) ?? new Set<Writer>();
+            byNode.set(node, writers.add(writer));
+          }
+        }
+      }
+    return placed;
+  }
+
+  /** Where one op landed in a live block's text, or null. An inserted
+   * element is the op itself; a deletion, a formatting boundary or an
+   * overwrite names the element it acts on, and an op on a marker's fields
+   * lands on the marker. A deletion resolves to the gap it left. An element
+   * inserted and then deleted is not placed: it resolves to the next
+   * surviving character, which may be in any node after it. */
+  #position(op: DecodedOp, id: string): { block: string; at: number } | null {
+    const texts = this.#textObjects();
+    let block = texts.get(op.obj);
+    let element: string | undefined;
+    if (block !== undefined) element = op.insert && !op.action.startsWith("mark") ? id : op.elemId;
+    else {
+      const marker = this.#markerObjects().get(op.obj);
+      block = marker && texts.get(marker.text);
+      element = marker?.element;
+    }
+    if (block === undefined || !element) return null;
+    if (op.action !== "del" && this.#deletedElements().has(element)) return null;
+    if (element === "_head") return { block, at: 0 };
+    try {
+      return { block, at: A.getCursorPosition(this.#doc, textPath(block), element) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Live text object id → block key. */
+  #textObjects() {
+    this.#texts ??= new Map(
+      Object.keys(this.#doc.blocks).flatMap((block) => {
+        const id = A.getObjectId(this.#doc.blocks[block], "richText");
+        return id ? [[id, block] as const] : [];
+      }),
+    );
+    return this.#texts;
+  }
+
+  /** Elements deleted since the window opened. */
+  #deletedElements() {
+    this.#deleted ??= new Set(
+      [...this.#since.changes.values()].flatMap((change) =>
+        (change.ops as DecodedOp[]).flatMap((op) =>
+          op.action === "del" && op.elemId ? [op.elemId] : [],
+        ),
+      ),
+    );
+    return this.#deleted;
+  }
+
+  /** Objects created inside a text object since the window opened (a block
+   * marker and its fields) → the text and the marker's element. */
+  #markerObjects() {
+    if (this.#markers) return this.#markers;
+    const markers = new Map<string, { text: string; element: string }>();
+    const texts = this.#textObjects();
+    for (const change of this.#since.changes.values())
+      for (const [index, op] of (change.ops as DecodedOp[]).entries()) {
+        if (!op.action.startsWith("make")) continue;
+        const id = `${change.startOp + index}@${change.actor}`;
+        if (texts.has(op.obj) && op.insert) markers.set(id, { text: op.obj, element: id });
+        else if (markers.has(op.obj)) markers.set(id, markers.get(op.obj)!);
+      }
+    this.#markers = markers;
+    return markers;
+  }
+}
+
+/** The indexes of the nodes holding the characters on either side of the
+ * gaps from `from` to `to`: a position names a gap, and a deleted element
+ * resolves to one, which may be a boundary between two nodes. */
+function nodesAround(nodes: readonly NodeIdEntry[], from: number, to: number): number[] {
+  const first = Math.max(0, nodeAt(nodes, from - 1));
+  const last = nodeAt(nodes, to);
+  return Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i);
+}
+
+/** The index of the node holding character `at`, clamped to the block's
+ * last node; -1 before the first character or in a block with no nodes. */
+export function nodeAt(nodes: readonly NodeIdEntry[], at: number): number {
+  if (at < 0 || !nodes.length) return -1;
+  let low = 0;
+  let high = nodes.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (nodes[mid].end > at) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
