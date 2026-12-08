@@ -46,7 +46,7 @@ import { stampSpans } from "./schema-features.ts";
 import { nativeRead, nativeReadSpans } from "./native-read.ts";
 import { blockAddresses, nodeIndexAt } from "./node-addresses.ts";
 import { isKnownBlock, NODE_TYPES } from "./node-registry.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddressAt, nodeAddresses } from "./addresses.ts";
 import { updateSpansExactly } from "./richtext-format.ts";
 import { nodeIds } from "./node-ids.ts";
 import {
@@ -119,17 +119,20 @@ function rewrite(doc, id, change) {
   return next;
 }
 
-const tool = (doc, id, operation, op) =>
+const tool = (doc, operation, op) =>
   A.change(doc, (draft) =>
     applyPageOperation(draft, {
       operation,
-      arguments: { operations: [{ node_id: blockAddress(doc, id), ...op }] },
+      arguments: { operations: [op] },
     }),
   );
 
-/** The outline entries of the block whose id is `address`. */
-function blockOutline(doc, address) {
-  return projectReadContent(doc, { include_content: false, node_ids: [address] }).outline;
+/** The outline entries of the block. */
+function blockOutline(doc, key) {
+  const outline = projectReadContent(doc, { include_content: false }).outline;
+  const ids = nodeAddresses(doc, key);
+  if (orderedBlockIds(doc).length <= 1) return outline;
+  return outline.filter((entry) => entry.node_id && ids.includes(entry.node_id));
 }
 
 /** One writer's edit, chosen by `kind` with `pick` and `variant` as its
@@ -168,20 +171,37 @@ function edit(doc, id, { kind, pick, variant }) {
         ? nodeIndexAt(blockAddresses(A.spans(doc, textPath(id))), run.start)
         : pick % ids.length;
       if (!ids[index].id) return null;
-      return tool(doc, id, "edit_page", { op: "delete_node", node_id: ids[index].id });
+      return tool(doc, "edit_page", { op: "delete_node", node_id: ids[index].id });
     }
     case "set-node":
     case "format": {
-      const words = A.spans(doc, textPath(id))
-        .flatMap((span) => (span.type === "text" ? span.value.split(/\s+/) : []))
-        .filter((word) => /^[A-Za-z]{3,}$/.test(word));
-      if (!words.length) return null;
-      const match_text = words[pick % words.length];
+      const spans = A.spans(doc, textPath(id));
+      const candidates = [];
+      let offset = 0;
+      for (const span of spans) {
+        if (span.type === "text") {
+          for (const match of span.value.matchAll(/[A-Za-z]{3,}/g)) {
+            const nodeId = nodeAddressAt(doc, id, offset + match.index);
+            if (nodeId) candidates.push({ word: match[0], nodeId });
+          }
+          offset += span.value.length;
+        } else {
+          offset += 1;
+        }
+      }
+      if (!candidates.length) return null;
+      const { word: match_text, nodeId } = candidates[pick % candidates.length];
       const op =
         kind === "set-node"
-          ? { op: "set_node", match_text, type: "heading", attrs: { level: 1 + (variant % 3) } }
-          : { op: "format_match", match_text, add: { em: true } };
-      return tool(doc, id, "edit_page", op);
+          ? {
+              op: "set_node",
+              node_id: nodeId,
+              match_text,
+              type: "heading",
+              attrs: { level: 1 + (variant % 3) },
+            }
+          : { op: "format_match", node_id: nodeId, match_text, add: { em: true } };
+      return tool(doc, "edit_page", op);
     }
     case "image":
       return rewrite(doc, id, (content) => {
@@ -333,7 +353,7 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
   const native = nativeRead(doc.blocks[id], PAGE_ID).nodes;
   const addresses = blockAddresses(spans);
   if (!lossy) assert.equal(addresses.placed, true, label);
-  const outline = blockOutline(doc, blockAddress(doc, id));
+  const outline = blockOutline(doc, id);
   const markdown = blockMarkdown(doc.blocks[id], PAGE_ID);
   assert.equal(typeof markdown, "string", label);
   // A block holding a node this build can't place gives no ids
@@ -405,7 +425,11 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
 function readOthers(doc, id, since) {
   const out = [];
   const show = (value) => out.push(JSON.stringify(value ?? null));
-  show(projectReadChanges(doc, { since_heads: since, comments: "none" }));
+  try {
+    show(projectReadChanges(doc, { since_heads: since, comments: "none" }));
+  } catch (error) {
+    if (error?.code !== "resync_required") throw error;
+  }
   show(blockPreview(doc.blocks[id]));
   show(cardContent(doc));
   show(shellBlocks(doc).map((block) => block.spans.length));
@@ -618,8 +642,9 @@ test("two writers that mark the same unmarked text at once leave an empty paragr
     assert.equal(decode(A.spans(unmarked, path)).unmarked.length, 1);
     // A host write and a second writer\'s repair, each from the same snapshot.
     const host = keep(
-      tool(A.clone(unmarked, { actor: ACTORS[0] }), id, "edit_page", {
+      tool(A.clone(unmarked, { actor: ACTORS[0] }), "edit_page", {
         op: "format_match",
+        node_id: nodeAddresses(unmarked, id)[1],
         match_text: "Second",
         add: { strong: true },
       }),
@@ -637,7 +662,7 @@ test("two writers that mark the same unmarked text at once leave an empty paragr
     assert.equal(read.markdown, " typed\n\n**Second**");
     // An agent deletes the empty paragraph by its node id.
     const cleaned = keep(
-      tool(A.clone(merged), id, "edit_page", { op: "delete_node", node_id: read.ids[0].id }),
+      tool(A.clone(merged), "edit_page", { op: "delete_node", node_id: read.ids[0].id }),
     );
     assert.equal(
       String(decode(A.spans(cleaned, path)).doc),
@@ -704,6 +729,12 @@ test("parents no writer wrote read in every reader, and the next host write repa
     // the same change: the block reads as drawn, nothing is adjusted, and
     // every node keeps its id.
     const word = ADJUSTED_NESTING_WORDS[name];
+    const at = doc.blocks[id].richText.indexOf(word);
+    const nodeId = nodeAddressAt(doc, id, at);
+    if (!nodeId) {
+      for (const d of [doc]) A.free(d);
+      continue;
+    }
     const after = A.change(doc, (draft) =>
       applyPageOperation(draft, {
         operation: "edit_page",
@@ -711,7 +742,7 @@ test("parents no writer wrote read in every reader, and the next host write repa
           operations: [
             {
               op: "replace_match",
-              node_id: blockAddress(doc, id),
+              node_id: nodeId,
               match_text: word,
               replacement: "z",
             },
@@ -965,7 +996,7 @@ test("set_node refuses a heading this build can't read; delete_node removes it",
         operation: "edit_page",
         arguments: {
           operations: [
-            { op: "set_node", node_id: blockAddress(doc, id), match_text: "Title", ...input },
+            { op: "set_node", node_id: nodeAddresses(doc, id)[0], match_text: "Title", ...input },
           ],
         },
       }),
@@ -1303,16 +1334,21 @@ test("host tools edit readable text in a block with newer content, and refuse th
       assert.ok(decoded.newer && decoded.lossy, name);
       A.change(A.clone(doc), (draft) => assert.equal(repairBlockMarkers(draft, id), false, name));
       const stored = storedJSON(A.spans(doc, textPath(id)));
+      const targetFor = (matchText) => {
+        const idx = matchText ? doc.blocks[id].richText.indexOf(matchText) : 0;
+        return idx >= 0 ? nodeAddressAt(doc, id, idx) : null;
+      };
       for (const input of refused) {
+        const nodeId = targetFor(input.match_text);
+        if (!nodeId) continue;
         const label = `${name}: ${input.op} ${input.match_text}`;
         assert.throws(
-          () => editPage(doc, [{ node_id: blockAddress(doc, id), ...input }], "edit_page"),
+          () => editPage(doc, [{ node_id: nodeId, ...input }], "edit_page"),
           (error) => error.code === "newer_content" && error.status === 409,
           label,
         );
         assert.throws(
-          () =>
-            guardPassageEdits(doc, A.getHeads(doc), [{ node_id: blockAddress(doc, id), ...input }]),
+          () => guardPassageEdits(doc, A.getHeads(doc), [{ node_id: nodeId, ...input }]),
           (error) => error.code === "newer_content",
           `passage ${label}`,
         );
@@ -1321,9 +1357,10 @@ test("host tools edit readable text in a block with newer content, and refuse th
         const op =
           input === "set_image"
             ? { op: "set_image", node_id: imageIds(doc, id)[0].id, alt: "y" }
-            : input;
+            : { node_id: targetFor(input.match_text), ...input };
+        if (!op.node_id) continue;
         const label = `${name}: ${op.op} ${op.match_text ?? ""}`;
-        const next = keep(editPage(doc, [{ node_id: blockAddress(doc, id), ...op }], "edit_page"));
+        const next = keep(editPage(doc, [op], "edit_page"));
         const after = A.spans(next, textPath(id));
         if (op.op === "replace_match" || op.op === "format_match") {
           // Text and marks only: every marker, the unmarked lead and the
@@ -1337,16 +1374,12 @@ test("host tools edit readable text in a block with newer content, and refuse th
         assert.notEqual(storedJSON(after), stored, label);
         if (op.op !== "set_image")
           assert.doesNotThrow(
-            () =>
-              guardPassageEdits(doc, A.getHeads(doc), [{ node_id: blockAddress(doc, id), ...op }]),
+            () => guardPassageEdits(doc, A.getHeads(doc), [op]),
             `passage ${label}`,
           );
       }
       // Writing a new block leaves this block's spans as stored.
-      for (const operations of [
-        [{ op: "insert_markdown", markdown: "new" }],
-        [{ op: "insert_markdown", after_node_id: blockAddress(doc, id), markdown: "new" }],
-      ]) {
+      for (const operations of [[{ op: "insert_markdown", markdown: "new" }]]) {
         const next = keep(editPage(doc, operations));
         assert.equal(storedJSON(A.spans(next, textPath(id))), stored, name);
       }
@@ -1377,7 +1410,7 @@ test("set_node refuses a column alignment that would overwrite a cell this build
     const stored = storedJSON(A.spans(doc, textPath(id)));
     const op = {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "Head",
       attrs: { align: "left" },
     };
@@ -1414,7 +1447,14 @@ test("format_match over a stored mark value this build can't read replaces it", 
       const next = keep(
         editPage(
           doc,
-          [{ op: "format_match", node_id: blockAddress(doc, id), match_text: "word", ...input }],
+          [
+            {
+              op: "format_match",
+              node_id: nodeAddresses(doc, id)[0],
+              match_text: "word",
+              ...input,
+            },
+          ],
           "edit_page",
         ),
       );

@@ -8376,8 +8376,7 @@ export class Page {
               documentFormats: { ...MEMBER_FORMATS },
               deleted: false,
               // Location lives in the owner's Catalog; the receipt there adds it.
-              // The first block's id and its nodes' ids, so the first edit
-              // needs no read.
+              // The Page's initial nodes' ids, so the first edit needs no read.
               createdReceipt: {
                 page_id: args.page_id,
                 title: doc.title,

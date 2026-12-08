@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import {
   CARD_BLOCKS_MAX_BYTES,
   CARD_BUILDER_VERSION,
@@ -217,7 +217,7 @@ test("an edit below the fold leaves the hash alone; one above it changes the has
         operations: [
           {
             op: "replace_match",
-            node_id: blockAddress(doc, orderedBlockIds(doc)[0]),
+            node_id: nodeAddresses(doc, orderedBlockIds(doc)[0]).at(-1),
             match_text: "Paragraph 119",
             replacement: "The last paragraph",
           },

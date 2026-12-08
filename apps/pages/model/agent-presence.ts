@@ -4,13 +4,15 @@
 import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.ts";
 import { textSegments } from "./replace-match.ts";
-import { addressIndex, resolveAddress } from "./addresses.ts";
+import { addressIndex, nodeAt, resolveAddress } from "./addresses.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type AgentPresenceDoc = A.Doc<PageDoc> | PageDoc;
 export type AgentPresenceState = "reading" | "active" | "idle";
 export type AgentPresenceTarget =
-  | { kind: "block"; block_id: string }
+  // A write with no text range to show. `at` is a cursor on the place it
+  // wrote, absent when the write left the block empty.
+  | { kind: "block"; block_id: string; at?: A.Cursor }
   | { kind: "text" | "hit" | "passage"; block_id: string; start: A.Cursor; end: A.Cursor };
 export type AgentPresenceRecord = {
   state: AgentPresenceState;
@@ -24,7 +26,9 @@ export type AgentPresenceEvent =
   | { type: "write"; at: number; targets?: AgentPresenceTarget[] }
   | { type: "tick"; at: number };
 export type EditTraceEntry =
-  | { type: "block"; block_id: string }
+  // `at` is the block offset of the node the operation wrote, or of where
+  // the nodes it deleted stood.
+  | { type: "block"; block_id: string; at: number }
   | { type: "text"; block_id: string; start: number; end: number };
 
 export const AGENT_PRESENCE = Object.freeze({
@@ -152,9 +156,38 @@ export function writeTargets(
 ): AgentPresenceTarget[] {
   const last = trace?.at(-1);
   if (!last || !Object.hasOwn(doc.blocks ?? {}, last.block_id)) return [];
-  if (last.type === "block") return [{ kind: "block", block_id: last.block_id }];
+  if (last.type === "block") {
+    const length = doc.blocks[last.block_id].richText.length;
+    if (!length) return [{ kind: "block", block_id: last.block_id }];
+    const at = Math.max(0, Math.min(last.at, length - 1));
+    return [
+      {
+        kind: "block",
+        block_id: last.block_id,
+        at: A.getCursor(doc, textPath(last.block_id), at),
+      },
+    ];
+  }
   if (last.type !== "text") return [];
   return [textTarget(doc, "text", last.block_id, last.start, last.end)];
+}
+
+/**
+ * The top-level node a block-kind target marks, as an agent reads it: the
+ * node now holding the place the write named, or null when the block or the
+ * place is gone. Browsers draw the same target as a dot on its block.
+ */
+export function markedNode(
+  doc: AgentPresenceDoc,
+  target: Extract<AgentPresenceTarget, { kind: "block" }>,
+): string | null {
+  if (!target.at || !Object.hasOwn(doc.blocks ?? {}, target.block_id)) return null;
+  try {
+    const offset = A.getCursorPosition(doc, textPath(target.block_id), target.at);
+    return nodeAt(doc as PageDoc, target.block_id, offset)?.id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -168,7 +201,7 @@ export function readTargets(
   args: { include_content?: boolean; search?: unknown; section?: unknown; node_ids?: unknown } = {},
   body: {
     include_content?: boolean;
-    blocks?: Array<{ node_id?: unknown; position?: unknown; partial?: boolean; nodes?: unknown }>;
+    blocks?: Array<{ position?: unknown; partial?: boolean; nodes?: unknown }>;
     nodes?: Array<{ node_id?: unknown }>;
   } = {},
 ): AgentPresenceTarget[] {
@@ -187,13 +220,10 @@ export function readTargets(
     }
   };
   const blockKeyOf = (block: {
-    node_id?: unknown;
     position?: unknown;
     partial?: boolean;
     nodes?: unknown;
   }): string | undefined => {
-    const direct = range(block?.node_id)?.key;
-    if (typeof direct === "string") return direct;
     if (Array.isArray(block?.nodes)) {
       for (const id of block.nodes) {
         const hit = range(id)?.key;
@@ -212,7 +242,7 @@ export function readTargets(
       (
         item,
       ): item is {
-        block: { node_id?: unknown; position?: unknown; partial?: boolean; nodes?: unknown };
+        block: { position?: unknown; partial?: boolean; nodes?: unknown };
         key: string;
       } => item.key !== undefined,
     );

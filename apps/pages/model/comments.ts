@@ -242,6 +242,37 @@ export function captureSelectionTarget(
   };
 }
 
+/**
+ * A selection target over one top-level node, for a comment that names the
+ * node and no passage. `within` is the node's range in block `id`: its
+ * opening marker, then its content. The target covers both, so the thread
+ * stays attached while the marker stands, whatever happens to the content,
+ * and detaches when the node is deleted. Its quote opens with the marker's
+ * line break.
+ */
+export function captureNodeTarget(
+  doc: CommentPageDoc,
+  id: string,
+  within: { start: number; end: number },
+): SelectionAnchor {
+  const page = doc as PageDoc;
+  const block = page.blocks[id];
+  if (!Object.hasOwn(page.blocks, id) || !block) throw Error("Comment block not found");
+  const source = block.richText;
+  const { start } = within;
+  if (start < 0 || within.end > source.length || within.end <= start)
+    throw Error("Comment node not found");
+  // The head names the last character, as captureSelectionTarget's does.
+  const low = source.charCodeAt(within.end - 1);
+  const last = within.end - (low >= 0xdc00 && low <= 0xdfff && within.end - start > 1 ? 2 : 1);
+  const endpoint = (offset: number): CommentEndpoint => ({
+    blockId: id,
+    textObjectId: A.getObjectId(block, "richText") as string,
+    relativePositionBase64: btoa(A.getCursor(doc, ["blocks", id, "richText"], offset)),
+  });
+  return { kind: "selection", anchor: endpoint(start), head: endpoint(last) };
+}
+
 const encoder = new TextEncoder();
 /**
  * A caller-supplied thread or block ID: nonempty, at most 256 UTF-8 bytes,

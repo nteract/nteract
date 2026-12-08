@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { stampFeatures } from "../model/schema-features.ts";
 import { commentsDocumentId } from "./comments-store.ts";
 import { imageAssetKey } from "./image-assets.ts";
@@ -467,7 +467,7 @@ async function comment(w, project, body) {
   const added = await w.call("owner", "manage_page_comment", {
     page_id: project.document_id,
     action: "add",
-    node_id: blockAddress(doc, Object.keys(doc.blocks)[0]),
+    node_id: nodeAddresses(doc, Object.keys(doc.blocks)[0])[0],
     body,
     nonce: w.key(),
   });

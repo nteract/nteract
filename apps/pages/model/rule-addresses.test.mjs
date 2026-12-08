@@ -7,7 +7,7 @@ import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { guardPassageEdits } from "./passage-edits.ts";
 import { visibleRangeAddress } from "./replace-match.ts";
-import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.ts";
+import { addressIndex, nodeAddresses, resolveAddress } from "./addresses.ts";
 import { readableNodeIds } from "./node-ids.ts";
 import { nativeRead } from "./native-read.ts";
 import { encode } from "./wordgard-doc.ts";
@@ -35,13 +35,13 @@ const ranges = (doc, id) => {
 };
 /** Node `n` of block `id`'s id. */
 const nodeId = (doc, id, n) => nodeAddresses(doc, id)[n];
-/** A replace_match that names block `id` unless the input names a node. */
+/** A replace_match that names block `id`'s first node unless the input names a node. */
 function replace(doc, id, input) {
   return A.change(A.clone(doc), (draft) =>
     applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
-        operations: [{ op: "replace_match", node_id: blockAddress(doc, id), ...input }],
+        operations: [{ op: "replace_match", node_id: nodeId(doc, id, 0), ...input }],
       },
     }),
   );
@@ -49,7 +49,7 @@ function replace(doc, id, input) {
 /** A target-scoped replace_match at the current heads, applied. */
 function guarded(doc, id, input) {
   const plan = guardPassageEdits(doc, A.getHeads(doc), [
-    { op: "replace_match", node_id: blockAddress(doc, id), ...input },
+    { op: "replace_match", node_id: nodeId(doc, id, 0), ...input },
   ]);
   return { plan, after: replace(doc, id, plan.operations[0]) };
 }
@@ -112,7 +112,11 @@ test("text after adjacent dataframes is addressable", () => {
     node_id: nodeId(doc, id, 2),
   });
   assert.match(scoped.blocks[id].richText, /later$/);
-  const { after } = guarded(doc, id, { match_text: "after", replacement: "later" });
+  const { after } = guarded(doc, id, {
+    match_text: "after",
+    replacement: "later",
+    node_id: nodeId(doc, id, 2),
+  });
   assert.match(after.blocks[id].richText, /later$/);
 });
 
@@ -179,7 +183,7 @@ function targetScoped(base, current, id, extra = {}) {
   const plan = guardPassageEdits(current, A.getHeads(base), [
     {
       op: "replace_match",
-      node_id: blockAddress(base, id),
+      node_id: nodeId(base, id, 0),
       match_text: "target",
       replacement: "result",
       ...extra,
@@ -187,16 +191,6 @@ function targetScoped(base, current, id, extra = {}) {
   ]);
   return { plan, after: replace(current, id, plan.operations[0]) };
 }
-
-test("a heading inserted before unmarked text leaves a target-scoped edit valid", () => {
-  // Unmarked text has no node id, so the edit names the block.
-  const { doc: base, id } = pageWithSpans([text("the target here"), block("paragraph"), text("x")]);
-  assert.equal(nodeId(base, id, 0), null);
-  const current = headingAbove(base, id, 0, true);
-  const { plan, after } = targetScoped(base, current, id);
-  assert.equal(plan.operations[0].node_id, blockAddress(base, id));
-  assert.match(after.blocks[id].richText, /the result here/);
-});
 
 test("a heading inserted above a list or a quote leaves a target-scoped edit valid", () => {
   for (const container of ["unordered-list-item", "blockquote"]) {
@@ -258,13 +252,6 @@ test("read_page gives no node ids for a block whose stored and readable node cou
   assert.deepEqual(
     readableNodeIds(doc, id, tree).map(({ id: address }) => address),
     tree.nodes.map(() => null),
-  );
-  // The block's id still matches text this build reads.
-  assert.match(replace(doc, id, { match_text: "a", replacement: "b" }).blocks[id].richText, /^b/);
-  // "d" is the text of a node this build doesn't know.
-  assert.throws(
-    () => replace(doc, id, { match_text: "d", replacement: "e" }),
-    (error) => error.code === "newer_content",
   );
 });
 

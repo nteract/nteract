@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import {
+  appendBlock,
   createPageData,
   initializePage,
   projectPage,
@@ -11,7 +12,7 @@ import {
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { richDoc } from "./richtext.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { refusalReason } from "./edit-refusals.ts";
 import { PagesLink, PagesImage } from "./wordgard-doc.ts";
 function page(markdown = "Hello 🌊 people") {
@@ -22,17 +23,15 @@ test("a stored block holds exactly position and richText, and its key is its id"
   let doc = page();
   const [first] = orderedBlockIds(doc);
   assert.deepEqual(Object.keys(doc.blocks[first]).sort(), ["position", "richText"]);
-  doc = A.change(doc, (d) =>
+  doc = A.change(doc, (d) => {
+    appendBlock(d, "Inserted.");
     applyPageOperation(d, {
       operation: "edit_page",
       arguments: {
-        operations: [
-          { op: "insert_markdown", after_node_id: blockAddress(doc, first), markdown: "Inserted." },
-          { op: "insert_markdown", markdown: "Appended." },
-        ],
+        operations: [{ op: "insert_markdown", markdown: "Appended." }],
       },
-    }),
-  );
+    });
+  });
   // The block's id makes a block; the insert with no anchor writes into it.
   const ids = orderedBlockIds(doc);
   assert.equal(ids.length, 2);
@@ -60,7 +59,7 @@ test("targeted text edits preserve unknown document fields and rich text identit
         operations: [
           {
             op: "replace_match",
-            node_id: blockAddress(doc, id),
+            node_id: nodeAddresses(doc, id)[0],
             match_text: "people",
             replacement: "collaborators",
           },
@@ -86,7 +85,7 @@ test("ambiguous literal patch rejects atomically with no partially applied sibli
               { op: "set_title", title: "Changed" },
               {
                 op: "replace_match",
-                node_id: blockAddress(doc, id),
+                node_id: nodeAddresses(doc, id)[0],
                 match_text: "one",
                 replacement: "two",
               },
@@ -102,6 +101,7 @@ test("ambiguous literal patch rejects atomically with no partially applied sibli
 test("anchored Unicode comments follow concurrent text and detach after the selected text is removed", () => {
   let doc = page("Before 🌊 passage after");
   const id = orderedBlockIds(doc)[0];
+  const [nodeId] = nodeAddresses(doc, id);
   let { comments } = comment(
     doc,
     newCommentsDoc(),
@@ -127,7 +127,7 @@ test("anchored Unicode comments follow concurrent text and detach after the sele
         operations: [
           {
             op: "replace_match",
-            node_id: blockAddress(doc, id),
+            node_id: nodeId,
             match_text: "🌊 passage",
             replacement: "",
           },
@@ -178,7 +178,7 @@ test("replace_match keeps an empty paragraph Markdown can't represent", () => {
   const matched = edit(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[1],
       match_text: "edit",
       replacement: "change",
     },
@@ -204,7 +204,7 @@ test("replace_nodes replaces the nodes with exactly the Markdown it is given", (
 test("retired block operations are refused with op_unknown", () => {
   const doc = page();
   const id = orderedBlockIds(doc)[0];
-  const node_id = blockAddress(doc, id);
+  const node_id = nodeAddresses(doc, id)[0];
   for (const op of [
     { op: "replace_block_markdown", node_id, markdown: "Rewritten" },
     { op: "delete_block", node_id },

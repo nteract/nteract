@@ -9,7 +9,7 @@ import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, orderedBlockIds } from "./page.ts";
 import { setRichMarkdown } from "./richtext-page.ts";
 import { textPath } from "./richtext-format.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { spliceRuns, textRuns } from "./block-reads.ts";
 import { guardPassageEdits } from "./passage-edits.ts";
 import { fuzzParameters as parameters } from "../test/fuzz-parameters.mjs";
@@ -53,10 +53,7 @@ const addresses = Array.from({ length: SECTIONS }, (_, i) => {
   const key = blockOf(i);
   const ids = nodeAddresses(base, key);
   const first = (i % (key === "one" ? 4 : 2)) * KINDS.length;
-  return {
-    block: blockAddress(base, key),
-    ...Object.fromEntries(KINDS.map((kind, k) => [kind, ids[first + k]])),
-  };
+  return Object.fromEntries(KINDS.map((kind, k) => [kind, ids[first + k]]));
 });
 
 /** One batch of `operations` on `doc`: the next document and the result, or
@@ -142,7 +139,7 @@ const ops = {
   }),
   highlightAll: (i) => ({
     op: "format_match",
-    node_id: addresses[i].block,
+    node_id: addresses[i].paragraph,
     match_text: tag(i),
     all: true,
     add: { highlight: "yellow" },
@@ -161,26 +158,26 @@ const ops = {
   }),
   replaceMarkdown: (i) => ({
     op: "replace_match",
-    node_id: addresses[i].block,
+    node_id: addresses[i].paragraph,
     match_text: `gamma ${tag(i)}`,
     replacement_markdown: `**gamma** ${tag(i)}`,
   }),
   // Text in the nodes a move takes.
   emphasizeQuote: (i) => ({
     op: "format_match",
-    node_id: addresses[i].block,
+    node_id: addresses[i].quote,
     match_text: `Quote ${tag(i)}`,
     add: { em: true },
   }),
   renameQuote: (i) => ({
     op: "replace_match",
-    node_id: addresses[i].block,
+    node_id: addresses[i].quote,
     match_text: `Quote ${tag(i)}`,
     replacement: `Remark ${tag(i)}`,
   }),
   codeLanguage: (i) => ({
     op: "set_node",
-    node_id: addresses[i].block,
+    node_id: addresses[i].code,
     match_text: `"${tag(i)}"`,
     attrs: { language: "ts" },
   }),
@@ -204,7 +201,7 @@ const ops = {
   deleteList: (i) => ({ op: "delete_node", node_id: addresses[i].bullets }),
   retitle: (i) => ({
     op: "set_node",
-    node_id: addresses[i].block,
+    node_id: addresses[i].heading,
     match_text: `Section ${tag(i)}`,
     type: "heading",
     attrs: { level: 3 },
@@ -215,17 +212,17 @@ test("mixed operations on one block give what one batch each gives", () =>
   freeing((keep) =>
     assertSameAsOneEach(
       [
-        ops.bold(1, "block"),
-        ops.lengthen(1, "block"),
+        ops.bold(1, "paragraph"),
+        ops.lengthen(1, "paragraph"),
         ops.replace(2, "paragraph"),
         ops.insert(2),
         ops.bold(3, "paragraph"),
         ops.highlightAll(0),
         ops.move(0, null, 3),
-        ops.replace(0, "block"),
+        ops.replace(0, "paragraph"),
         ops.replaceMarkdown(3),
         ops.deleteList(1),
-        ops.unbold(2, "block"),
+        ops.unbold(2, "paragraph"),
         ops.retitle(3),
         ops.bold(0, "paragraph"),
       ],
@@ -238,10 +235,10 @@ test("moves between blocks give what one batch each gives", () =>
     assertSameAsOneEach(
       [
         ops.move(4, null, 1),
-        ops.bold(4, "block"),
+        ops.bold(4, "paragraph"),
         ops.move(1, null, 5),
         ops.insert(5),
-        ops.replace(1, "block"),
+        ops.replace(1, "paragraph"),
       ],
       keep,
     ),
@@ -250,7 +247,12 @@ test("moves between blocks give what one batch each gives", () =>
 test("a refusal mid-batch writes nothing and names the operation one batch each refuses at", () =>
   freeing((keep) => {
     const refusal = assertSameAsOneEach(
-      [ops.bold(1, "block"), ops.lengthen(1, "block"), ops.joinList(1), ops.replace(2, "block")],
+      [
+        ops.bold(1, "paragraph"),
+        ops.lengthen(1, "paragraph"),
+        ops.joinList(1),
+        ops.replace(2, "paragraph"),
+      ],
       keep,
     );
     assert.equal(refusal.reason, "nodes_would_join");
@@ -261,7 +263,7 @@ test("a refusal mid-batch writes nothing and names the operation one batch each 
 test("an operation on text an earlier operation in the batch replaced is refused as it is alone", () =>
   freeing((keep) => {
     const refusal = assertSameAsOneEach(
-      [ops.replace(2, "block"), ops.bold(1, "block"), ops.replace(2, "block")],
+      [ops.replace(2, "paragraph"), ops.bold(1, "paragraph"), ops.replace(2, "paragraph")],
       keep,
     );
     assert.equal(refusal.index, 2);
@@ -278,7 +280,7 @@ test("any batch of edits gives what one batch each gives", () => {
       // the first block and one in the second.
       i: fc.constantFrom(0, 1, 4),
       j: fc.nat(SECTIONS - 1),
-      scope: fc.constantFrom("block", "paragraph"),
+      scope: fc.constant("paragraph"),
     })
     .filter(({ name, i, j }) => name !== "move" || i !== j)
     .map(({ name, i, j, scope }) => ops[name](i, scope, j));
@@ -341,17 +343,17 @@ test("every operation's writes reach the next operation on the blocks it wrote",
     after_node_id: addresses[3].paragraph,
   };
   const cases = [
-    ["insert_markdown after a node", [ops.insert(0), ops.replace(3, "block")]],
-    ["insert_image after a node", [image, ops.replace(3, "block")]],
-    ["replace_match", [ops.lengthen(0, "block"), ops.replace(3, "block")]],
-    ["format_match", [ops.bold(0, "block"), ops.replace(3, "block")]],
-    ["set_node", [ops.retitle(0), ops.replace(3, "block")]],
-    ["delete_node", [ops.deleteList(0), ops.replace(3, "block")]],
+    ["insert_markdown after a node", [ops.insert(0), ops.replace(3, "paragraph")]],
+    ["insert_image after a node", [image, ops.replace(3, "paragraph")]],
+    ["replace_match", [ops.lengthen(0, "paragraph"), ops.replace(3, "paragraph")]],
+    ["format_match", [ops.bold(0, "paragraph"), ops.replace(3, "paragraph")]],
+    ["set_node", [ops.retitle(0), ops.replace(3, "paragraph")]],
+    ["delete_node", [ops.deleteList(0), ops.replace(3, "paragraph")]],
     [
       "move_nodes, both blocks",
-      [ops.move(4, null, 1), ops.replace(3, "block"), ops.replace(5, "block")],
+      [ops.move(4, null, 1), ops.replace(3, "paragraph"), ops.replace(5, "paragraph")],
     ],
-    ["replace_nodes", [rewrite, ops.replace(5, "block")]],
+    ["replace_nodes", [rewrite, ops.replace(5, "paragraph")]],
     ["set_node, then a move of its node", [ops.retitle(1), moveHeading]],
   ];
   for (const [name, operations] of cases)
@@ -368,19 +370,19 @@ const peerEdits = {
   // Text before the target moves it.
   prefix: (p) => ({
     op: "replace_match",
-    node_id: addresses[p].block,
+    node_id: addresses[p].paragraph,
     match_text: `Paragraph ${tag(p)} has`,
     replacement: `Paragraph ${tag(p)} now opens with a peer's words and has`,
   }),
   retext: (p) => ({
     op: "replace_match",
-    node_id: addresses[p].block,
+    node_id: addresses[p].paragraph,
     match_text: `alpha ${tag(p)}`,
     replacement: `alfa ${tag(p)}`,
   }),
   bold: (p) => ({
     op: "format_match",
-    node_id: addresses[p].block,
+    node_id: addresses[p].paragraph,
     match_text: `beta ${tag(p)}`,
     add: { strong: true },
   }),
@@ -431,7 +433,7 @@ test("a target-scoped batch gives what one target-scoped batch each gives, acros
     fc.record({
       name: fc.constantFrom(...TARGETED),
       i: fc.nat(SECTIONS - 1),
-      scope: fc.constantFrom("block", "paragraph"),
+      scope: fc.constant("paragraph"),
     }),
     { minLength: 1, maxLength: 6, selector: ({ i }) => i },
   );

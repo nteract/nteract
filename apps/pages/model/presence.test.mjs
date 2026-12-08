@@ -9,7 +9,7 @@ import {
   resolvePeerSelection,
   validatePeerSelection,
 } from "./presence.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 function fixture(markdown = "Before **🌊 passage** and after.") {
   return A.change(A.from({ blocks: {}, comments: {} }), (doc) => {
@@ -22,7 +22,7 @@ function fixture(markdown = "Before **🌊 passage** and after.") {
 const targets = (doc, match_text = "🌊 passage", extra = {}) =>
   createProgressTargets(
     doc,
-    [{ node_id: blockAddress(doc, "one"), match_text, ...extra }],
+    [{ node_id: nodeAddresses(doc, "one")[0], match_text, ...extra }],
     A.getHeads(doc),
   );
 const expectedError = (status, code) => (error) => error.status === status && error.code === code;
@@ -65,14 +65,11 @@ test("progress captures visible text across marks without changing document stat
 test("targets from an older known read attach after concurrent edits elsewhere", () => {
   let doc = fixture();
   const read = A.getHeads(doc);
+  const [one] = nodeAddresses(doc, "one");
   for (const char of "typed ")
     doc = A.change(doc, (draft) => A.splice(draft, textPath("one"), 0, 0, char));
   doc = A.change(doc, (draft) => A.splice(draft, textPath("two"), 0, 0, "Edited "));
-  const anchors = createProgressTargets(
-    doc,
-    [{ node_id: blockAddress(doc, "one"), match_text: "🌊 passage" }],
-    read,
-  );
+  const anchors = createProgressTargets(doc, [{ node_id: one, match_text: "🌊 passage" }], read);
   const text = doc.blocks.one.richText;
   assert.deepEqual(resolveProgressTargets(doc, anchors), [
     {
@@ -88,9 +85,9 @@ test("targets from an older known read attach after concurrent edits elsewhere",
 test("targets resolve uniqueness at the read revision and reject passages gone since", () => {
   let doc = fixture("One apple here.");
   const read = A.getHeads(doc);
+  const [one] = nodeAddresses(doc, "one");
   // A second copy now would make the match ambiguous at the current revision.
   doc = A.change(doc, (draft) => A.splice(draft, textPath("one"), 0, 0, "Another apple. "));
-  const one = blockAddress(doc, "one");
   const [anchor] = createProgressTargets(doc, [{ node_id: one, match_text: "apple" }], read);
   assert.equal(
     resolveProgressTargets(doc, [anchor])[0].start_utf16,
@@ -105,6 +102,7 @@ test("targets resolve uniqueness at the read revision and reject passages gone s
     expectedError(409, "presence_revision_changed"),
   );
   const base = fixture(),
+    baseOne = nodeAddresses(base, "one")[0],
     deleted = A.change(base, (draft) => {
       delete draft.blocks.one;
     });
@@ -112,7 +110,7 @@ test("targets resolve uniqueness at the read revision and reject passages gone s
     () =>
       createProgressTargets(
         deleted,
-        [{ node_id: blockAddress(base, "one"), match_text: "🌊 passage" }],
+        [{ node_id: baseOne, match_text: "🌊 passage" }],
         A.getHeads(base),
       ),
     expectedError(409, "presence_revision_changed"),
@@ -121,7 +119,7 @@ test("targets resolve uniqueness at the read revision and reject passages gone s
 
 test("targets require known heads and bounded distinct passages", () => {
   const doc = fixture(),
-    one = blockAddress(doc, "one");
+    one = nodeAddresses(doc, "one")[0];
   assert.deepEqual(createProgressTargets(doc, undefined), []);
   assert.deepEqual(createProgressTargets(doc, []), []);
   for (const expected of [undefined, [], ["bad"], [...A.getHeads(doc), ...A.getHeads(doc)]])

@@ -6,9 +6,9 @@ import { secretHash, createServerAppSession } from "@nteract/session";
 import worker, { Page, Catalog } from "./index.ts";
 import { authenticate } from "./auth.ts";
 import { DocumentPolicy } from "./policy.ts";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { appendBlock, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import {
   exchangeAuthorizationCode,
   issueAuthorizationCode,
@@ -536,18 +536,7 @@ function readPageFixture(t, f, role) {
   let threadId;
   const doc = A.change(initial, (draft) => {
     initializePage(draft, "## Selected section\n\nVisible selected passage.");
-    applyPageOperation(draft, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          {
-            op: "insert_markdown",
-            after_node_id: blockAddress(draft, blockId),
-            markdown: "Unselected body sentinel.",
-          },
-        ],
-      },
-    });
+    appendBlock(draft, "Unselected body sentinel.");
   });
   const commented = comment(
     doc,
@@ -588,24 +577,25 @@ function readPageFixture(t, f, role) {
       return page;
     },
   };
-  return { page, doc, block: blockAddress(doc, blockId), threadId };
+  const nodes = nodeAddresses(doc, blockId);
+  return { page, doc, node: nodes[1], firstNode: nodes[0], threadId };
 }
 
 for (const scope of ["pages:read pages:write offline_access", "pages:read offline_access"]) {
   for (const role of ["owner", "editor", "viewer"]) {
     test(`selective and comment reads enforce current ${role} access with ${scope}`, async (t) => {
       const f = await fixture(t, scope);
-      const { page, doc, block, threadId } = readPageFixture(t, f, role);
+      const { page, doc, node, firstNode, threadId } = readPageFixture(t, f, role);
       const heads = A.getHeads(doc);
       let authority;
       for (const [name, args, check] of [
         [
           "read_page",
-          { node_ids: [block], comments: "none" },
+          { node_ids: [node], comments: "none" },
           (body) => {
-            assert.equal(body.blocks.length, 1);
-            assert.equal(body.blocks[0].node_id, undefined);
-            assert.match(body.blocks[0].markdown, /Visible selected passage/);
+            assert.equal(body.blocks.length, 0);
+            assert.equal(body.nodes.length, 1);
+            assert.match(body.nodes[0].markdown, /Visible selected passage/);
             assert.doesNotMatch(
               JSON.stringify(body),
               /Unselected body sentinel|Private comment sentinel/,
@@ -635,7 +625,7 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
               body.comments.map((thread) => thread.id),
               [threadId],
             );
-            assert.equal(body.comments[0].node_id, block);
+            assert.equal(body.comments[0].node_id, firstNode);
             assert.equal(body.comments[0].messages, undefined);
             assert.doesNotMatch(
               JSON.stringify(body),

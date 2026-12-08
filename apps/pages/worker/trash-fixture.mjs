@@ -6,7 +6,7 @@ import { readRevision } from "./operation-journal.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage } from "../model/page.ts";
 import { applyComment } from "../model/comments.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 import { Catalog, Page } from "./index.ts";
@@ -100,7 +100,7 @@ export async function fixture(
     );
   }
   const blockId = Object.keys(doc.blocks)[0];
-  const block = blockAddress(doc, blockId);
+  const node = nodeAddresses(doc, blockId)[0];
   t.after(() => A.free(doc));
   const base = {
     pageId,
@@ -301,8 +301,8 @@ export async function fixture(
     tasks,
     /** The first block's key, as internal APIs (comments, the browser) name it. */
     blockId,
-    /** The first block's address, as agents name it. */
-    block,
+    /** The first top-level node's address, as agents name it. */
+    node,
     catalogOf,
     catalogCall,
     pageCall,

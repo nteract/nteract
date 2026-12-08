@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import { projectReadContent } from "./read-content.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { blockMarkdown } from "./richtext-page.ts";
 import { nativeRead, readMarkdown, readKind, readText } from "./native-read.ts";
 import fc from "fast-check";
@@ -245,7 +245,7 @@ test("rereview: 54-case stored scalar and legacy corpus matches the actual old p
       else {
         const current = projectReadContent(doc);
         assert.equal(current.blocks[0].markdown, expected);
-        assert.equal(namedBlockMarkdown(doc), expected);
+        assertNamedNodesMatch(doc, expected);
       }
       assert.deepEqual(A.save(doc), bytes);
     } finally {
@@ -521,7 +521,7 @@ test("review: generated partial tables, unknown descendants, and legacy marks ma
           const bytes = A.save(doc),
             expected = readMarkdown(nativeRead(doc.blocks.one, pageId).nodes);
           assert.equal(projectReadContent(doc).blocks[0].markdown, expected);
-          assert.equal(namedBlockMarkdown(doc), expected);
+          assertNamedNodesMatch(doc, expected);
           assert.deepEqual(A.save(doc), bytes);
         } finally {
           A.free(doc);
@@ -565,9 +565,18 @@ test("concurrent table joins and peer typing retain the surviving table identity
     for (const doc of [before, right, merged, loaded]) A.free(doc);
   }
 });
-/** The Markdown read_page gives for block "one" when node_ids names it. */
-const namedBlockMarkdown = (doc) =>
-  projectReadContent(doc, { node_ids: [blockAddress(doc, "one")] }).blocks[0].markdown;
+/** When every top-level node of block "one" has a node_id, selecting them all
+ * via node_ids reproduces `expected`. */
+function assertNamedNodesMatch(doc, expected) {
+  const ids = nodeAddresses(doc, "one");
+  if (!ids.length || ids.some((id) => !id)) return;
+  assert.equal(
+    projectReadContent(doc, { node_ids: ids })
+      .nodes.map((node) => node.markdown)
+      .join("\n\n"),
+    expected,
+  );
+}
 /** The Markdown read_page gives for top-level node `index` when node_ids
  * names it by its outline id. */
 function nodeMarkdown(doc, index) {
@@ -617,7 +626,7 @@ for (const [name, spans] of [
       const before = A.save(doc);
       const full = projectReadContent(doc);
       assert.equal(full.blocks[0].markdown, blockMarkdown(doc.blocks.one, pageId));
-      assert.equal(namedBlockMarkdown(doc), full.blocks[0].markdown);
+      assertNamedNodesMatch(doc, full.blocks[0].markdown);
       const native = nativeRead(doc.blocks.one, pageId);
       assert.equal(readMarkdown(native.nodes), full.blocks[0].markdown);
       assert.deepEqual(

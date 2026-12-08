@@ -20,7 +20,7 @@ import { replaceNodes } from "./replace-nodes.ts";
 import { flowAnchor, flowBlock, flowEdge } from "./flow-placement.ts";
 import { nodeIds } from "./node-ids.ts";
 import { imageIds, spanImageIds } from "./image-ids.ts";
-import { addressIndex, blockAddress, nodeAddresses, resolveAddressFor } from "./addresses.ts";
+import { addressIndex, nodeAddresses, resolveAddressFor } from "./addresses.ts";
 import { blockReads } from "./block-reads.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { stampFeatures, stampSpans } from "./schema-features.ts";
@@ -76,7 +76,6 @@ type EditContext = {
   budget: MarkBudget & { inPlace?: number };
   comments?: MoveCommentsState | null;
   reads: BlockReads;
-  lastBlockUse: ReadonlyMap<string, number>;
   lastNodeUse: ReadonlyMap<string, number>;
   operationIndex: number;
 };
@@ -115,6 +114,16 @@ export function initializePage(doc: Doc, markdown = "", blockId: string = crypto
   if (id === undefined) doc.blocks[(id = blockId)] = block();
   setRichMarkdown(doc, id, String(markdown));
   stampFeatures(doc, [COMMENTS_FEATURE]);
+}
+/** Append a new storage block holding `markdown` (an empty paragraph when
+ * omitted or empty) after the Page's last block. Internal helper for the
+ * viewer and test fixtures; never exposed as an agent operation. */
+export function appendBlock(doc: Doc, markdown = "", blockId: string = crypto.randomUUID()) {
+  doc.blocks[blockId] = block(positionForInsertion(doc));
+  if (markdown === "") setRichEmpty(doc, blockId);
+  else setRichMarkdown(doc, blockId, String(markdown));
+  stampFeatures(doc);
+  return blockId;
 }
 /** The Page as the viewer draws it: blocks in order without their Markdown.
  * The editor decodes each block's spans itself, so nothing here runs the
@@ -249,7 +258,7 @@ function nodeInsertionProblem(op: unknown) {
   if (typeof op.type !== "string" || !types.includes(op.type))
     return `insert_node type must be ${types.join(" or ")}, not ${quoted(op.type)}`;
   if (!afterAnchor(op.after_node_id))
-    return "after_node_id must be a block's or a top-level node's id, or null to insert first";
+    return "after_node_id must be a top-level node's id, or null to insert first";
   if (op.attrs === undefined) return "insert_node requires attrs";
   return NODE_INSERTIONS[op.type as keyof typeof NODE_INSERTIONS].problem(op.attrs);
 }
@@ -391,17 +400,15 @@ export function validateEditFields(op: PassageInput) {
     throw refused("field_invalid", `${op.op} requires a markdown string`, "markdown");
 }
 // The addresses each operation names, by field, and the kinds each field
-// takes (model/addresses.ts). Kinds are strict: no operation acts on the
-// block that holds a node it was given. An insert's after_node_id takes a
-// block's id, which puts the new content in a block of its own after it, or a
-// top-level node's id, which writes it into that node's block directly after
-// the node (model/insert-in-place.ts). Omitted writes after the Page's last
-// node and null before its first, inside the edge block where they can go
-// (model/flow-placement.ts).
-const PLACE = ["block", "node"] as const;
+// takes (model/addresses.ts). Kinds are strict: an insert's after_node_id
+// takes a top-level node's id, which writes new content into that node's
+// block directly after the node (model/insert-in-place.ts). Omitted writes
+// after the Page's last node and null before its first, inside the edge
+// block where they can go (model/flow-placement.ts).
+const PLACE = ["node"] as const;
 const ADDRESSES = new Map<string, readonly (readonly [AddressField, readonly Address["kind"][]])[]>(
   [
-    ["insert_markdown", [["after_node_id", ["block", "node", "table-row", "list-item"]]]],
+    ["insert_markdown", [["after_node_id", ["node", "table-row", "list-item"]]]],
     ["insert_image", [["after_node_id", PLACE]]],
     ["insert_node", [["after_node_id", PLACE]]],
     [
@@ -427,9 +434,9 @@ const ADDRESSES = new Map<string, readonly (readonly [AddressField, readonly Add
       ],
     ],
     ["set_image", [["node_id", ["image"]]]],
-    ["replace_match", [["node_id", ["block", "node", "table-row", "list-item"]]]],
-    ["format_match", [["node_id", ["block", "node", "table-row", "list-item"]]]],
-    ["set_node", [["node_id", ["block", "node", "list-item"]]]],
+    ["replace_match", [["node_id", ["node", "table-row", "list-item"]]]],
+    ["format_match", [["node_id", ["node", "table-row", "list-item"]]]],
+    ["set_node", [["node_id", ["node", "list-item"]]]],
   ],
 );
 const anchorField = (field: AddressField, value: unknown) =>
@@ -446,36 +453,36 @@ function resolveOperation(index: AddressIndex, doc: Doc, op: Input): Targets {
       : resolveAddressFor(index, doc, op[field], { op: op.op, field, kinds });
   return resolved;
 }
-/** A passage operation's input for the matcher: scoped to its node when its
- * node_id names one, and to the whole block when it names a block. */
-const scoped = (op: Input, target: Address) =>
-  target.kind === "table-row"
-    ? {
-        ...op,
-        [withinNode]: { start: target.start, end: target.end },
-        [withinRow]: {
-          tableIndex: target.tableIndex,
-          rowIndex: target.rowIndex,
-          start: target.start,
-          end: target.end,
-        },
-      }
-    : target.kind === "list-item"
-      ? {
-          ...op,
-          [withinNode]: { start: target.start, end: target.end },
-          [withinListItem]: {
-            listIndex: target.listIndex,
-            itemIndex: target.itemIndex,
-            listKind: target.listKind,
-            start: target.start,
-            end: target.end,
-            outerAt: target.outerAt,
-          },
-        }
-      : target.kind === "node"
-        ? { ...op, [withinNode]: { start: target.start, end: target.end } }
-        : op;
+/** A passage operation's input for the matcher, scoped to its addressed
+ * node, row, or list item. */
+const scoped = (op: Input, target: Address): PassageInput => {
+  if (target.kind === "image") throw Error("Expected a node, row, or list-item address");
+  if (target.kind === "table-row")
+    return {
+      ...op,
+      [withinNode]: { start: target.start, end: target.end },
+      [withinRow]: {
+        tableIndex: target.tableIndex,
+        rowIndex: target.rowIndex,
+        start: target.start,
+        end: target.end,
+      },
+    };
+  if (target.kind === "list-item")
+    return {
+      ...op,
+      [withinNode]: { start: target.start, end: target.end },
+      [withinListItem]: {
+        listIndex: target.listIndex,
+        itemIndex: target.itemIndex,
+        listKind: target.listKind,
+        start: target.start,
+        end: target.end,
+        outerAt: target.outerAt,
+      },
+    };
+  return { ...op, [withinNode]: { start: target.start, end: target.end } };
+};
 const afterKey = (anchor: Address | null | undefined) =>
   anchor && typeof anchor === "object" ? anchor.key : anchor;
 /** Whether a resolved after_node_id names a top-level node, so the insert
@@ -505,18 +512,14 @@ function insertAnchor(
   op: Input,
   at: Targets,
   spans: A.Span[],
-  context: Pick<
-    EditContext,
-    "budget" | "reads" | "lastBlockUse" | "lastNodeUse" | "operationIndex"
-  >,
+  context: Pick<EditContext, "budget" | "reads" | "lastNodeUse" | "operationIndex">,
 ) {
   if (inPlace(at.after_node_id)) return at.after_node_id;
   const edge = flowEdge(op);
   return edge ? flowAnchor(doc, spans, edge, context) : null;
 }
 /** Write into a blank edge block in place of its paragraphs, with
- * `write(doc, key)`, reporting the block and its nodes as an in-place insert
- * does. */
+ * `write(doc, key)`, reporting its nodes as an in-place insert does. */
 function writeBlank(
   doc: Doc,
   key: string,
@@ -525,15 +528,14 @@ function writeBlank(
 ) {
   write(doc, key);
   touched.push(key);
-  trace?.push({ type: "block", block_id: key });
-  return { block: blockAddress(doc, key), nodes: nodeAddresses(doc, key) };
+  trace?.push({ type: "block", block_id: key, at: 0 });
+  return { nodes: nodeAddresses(doc, key) };
 }
 
-/** A new block's addresses, as an insert reports them so the next request
- * can name the block and its nodes without a read. */
+/** A new block's node addresses, as an insert reports them so the next
+ * request can name its nodes without a read. */
 const insertedBlock = (doc: Doc, op: string, key: string) => ({
   op,
-  node_id: blockAddress(doc, key),
   nodes: nodeAddresses(doc, key),
 });
 // A Markdown write whose ordered lists restart at 1 says so in its entry; the
@@ -577,7 +579,6 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
       const { nodes } = insertTableRows(doc, at.after_node_id, markdown, context);
       return {
         op: "insert_markdown",
-        block: blockAddress(doc, at.after_node_id.key),
         ...(at.after_node_id.tableId && { table: at.after_node_id.tableId }),
         nodes,
       };
@@ -586,7 +587,6 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
       const { nodes } = insertListItems(doc, at.after_node_id, markdown, context);
       return {
         op: "insert_markdown",
-        block: blockAddress(doc, at.after_node_id.key),
         ...(at.after_node_id.listId && { list: at.after_node_id.listId }),
         nodes,
       };
@@ -602,14 +602,14 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
       return withListWarning({ op: "insert_markdown", ...placed }, markdown);
     }
     if (anchor) {
-      const { block, nodes } = writeInPlace(doc, anchor, spans, op.op, context);
-      return withListWarning({ op: "insert_markdown", block, nodes }, markdown);
+      const { nodes } = writeInPlace(doc, anchor, spans, op.op, context);
+      return withListWarning({ op: "insert_markdown", nodes }, markdown);
     }
     const key = crypto.randomUUID();
     doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
     write(doc, key);
     touched.push(key);
-    trace?.push({ type: "block", block_id: key });
+    trace?.push({ type: "block", block_id: key, at: 0 });
     return withListWarning(insertedBlock(doc, "insert_markdown", key), markdown);
   }
   if (op.op === "insert_image") {
@@ -621,26 +621,21 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     const spans = imageSpans(image);
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
-      const { block, nodes } = writeBlank(
-        doc,
-        anchor.key,
-        (d, k) => setRichImage(d, k, image),
-        context,
-      );
-      placed = { op: "insert_image", block, nodes, image: imageIds(doc, anchor.key)[0].id };
+      const { nodes } = writeBlank(doc, anchor.key, (d, k) => setRichImage(d, k, image), context);
+      placed = { op: "insert_image", nodes, image: imageIds(doc, anchor.key)[0].id };
     } else if (anchor) {
-      const { block, nodes, start, end } = writeInPlace(doc, anchor, spans, op.op, context);
+      const { nodes, start, end } = writeInPlace(doc, anchor, spans, op.op, context);
       const key = anchor.key;
       const id = spanImageIds(doc, textPath(key), context.reads.spans(key)).find(
         (entry) => entry.at >= start && entry.at < end,
       )!.id;
-      placed = { op: "insert_image", block, nodes, image: id };
+      placed = { op: "insert_image", nodes, image: id };
     } else {
       const key = crypto.randomUUID();
       doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
       setRichImage(doc, key, image);
       touched.push(key);
-      trace?.push({ type: "block", block_id: key });
+      trace?.push({ type: "block", block_id: key, at: 0 });
       placed = { ...insertedBlock(doc, "insert_image", key), image: imageIds(doc, key)[0].id };
     }
     return {
@@ -662,22 +657,17 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     const spans = nodeSpans(node);
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
-      const { block, nodes } = writeBlank(
-        doc,
-        anchor.key,
-        (d, k) => setRichNode(d, k, node),
-        context,
-      );
-      placed = { op: "insert_node", block, nodes };
+      const { nodes } = writeBlank(doc, anchor.key, (d, k) => setRichNode(d, k, node), context);
+      placed = { op: "insert_node", nodes };
     } else if (anchor) {
-      const { block, nodes } = writeInPlace(doc, anchor, spans, op.op, context);
-      placed = { op: "insert_node", block, nodes };
+      const { nodes } = writeInPlace(doc, anchor, spans, op.op, context);
+      placed = { op: "insert_node", nodes };
     } else {
       const key = crypto.randomUUID();
       doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
       setRichNode(doc, key, node);
       touched.push(key);
-      trace?.push({ type: "block", block_id: key });
+      trace?.push({ type: "block", block_id: key, at: 0 });
       placed = insertedBlock(doc, "insert_node", key);
     }
     return {
@@ -753,7 +743,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     spans[index] = { ...marker, value: { ...marker.value, attrs } };
     updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
     stampSpans(doc, spans);
-    trace?.push({ type: "block", block_id: id });
+    trace?.push({ type: "block", block_id: id, at: target.start });
     return { op: "set_node", node_id: op.node_id, attrs: next };
   }
   if (op.op === "set_image") {
@@ -780,8 +770,8 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     spans[index] = { ...marker, value: { ...marker.value, attrs } };
     updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
     stampSpans(doc, spans);
-    trace?.push({ type: "block", block_id: id });
-    return { op: "set_image", node_id: op.node_id, block: blockAddress(doc, id) };
+    trace?.push({ type: "block", block_id: id, at: target.at });
+    return { op: "set_image", node_id: op.node_id };
   }
   if (PASSAGE_OPS.has(op.op)) {
     const input = scoped(op, target);
@@ -805,7 +795,6 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
           through_node_id: op.through_node_id,
           deleted: count,
         }),
-        block: blockAddress(doc, target.key),
         type: "table-row",
       };
     }
@@ -818,7 +807,6 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
           through_node_id: op.through_node_id,
           deleted: count,
         }),
-        block: blockAddress(doc, target.key),
         type: "list-item",
       };
     }
@@ -903,7 +891,7 @@ function deleteNode(
       { code: "nodes_would_join" },
     );
   }
-  trace?.push({ type: "block", block_id: id });
+  trace?.push({ type: "block", block_id: id, at: first.start });
   return {
     op: "delete_node",
     node_id: op.node_id,
@@ -911,7 +899,6 @@ function deleteNode(
       through_node_id: op.through_node_id,
       deleted: count,
     }),
-    block: blockAddress(doc, id),
     type,
   };
 }
@@ -921,16 +908,9 @@ export function applyPageOperation(doc: Doc, options: EditOptions) {
   stampFeatures(doc);
   return result;
 }
-/** The block key an address names, or undefined, before any refusal: the
- * block itself, or the block holding the node or image. */
+/** The block key an address names, or undefined, before any refusal. */
 const blockOf = (index: AddressIndex, address: unknown) =>
-  typeof address === "string" ? (index.block(address) ?? index.find(address)?.key) : undefined;
-/** The block key a node address names, or undefined for a block's address
- * or anything else. */
-const nodeBlockOf = (index: AddressIndex, address: unknown) =>
-  typeof address === "string" && index.block(address) === undefined
-    ? index.find(address)?.key
-    : undefined;
+  typeof address === "string" ? index.find(address)?.key : undefined;
 const INSERTS = new Set(["insert_markdown", "insert_image", "insert_node"]);
 /** Whether operation `name` is an insert: it writes new nodes at a node
  * boundary and changes no node already stored. */
@@ -968,7 +948,7 @@ function applyOperation(
   // unmarked text after the anchor is taken into the new nodes.
   for (const op of operations) {
     const key = INSERTS.has(op.op)
-      ? (nodeBlockOf(index, op.after_node_id) ?? flowBlock(doc, op))
+      ? (blockOf(index, op.after_node_id) ?? flowBlock(doc, op))
       : blockOf(index, op.node_id);
     // An insert with no anchor has its edge block repaired here even when it
     // then falls back to a new block; the repair is the same normalization
@@ -979,9 +959,7 @@ function applyOperation(
       op.op === "move_nodes"
         ? [
             key,
-            op.after_node_id === null
-              ? orderedBlockIds(doc)[0]
-              : nodeBlockOf(index, op.after_node_id),
+            op.after_node_id === null ? orderedBlockIds(doc)[0] : blockOf(index, op.after_node_id),
           ]
         : [key];
     for (const each of new Set(keys)) {
@@ -1011,19 +989,14 @@ function applyOperation(
     const target = starts[i].node_id!;
     return forOperation(i, op, () => anchorOccurrence(doc, target.key, scoped(op, target), reads));
   });
-  // An edge insert must stay out of a block that a later operation names
-  // by its own id, and must not write over a blank block that a later
-  // operation names a node in (model/flow-placement.ts). Capture the last
-  // use of each kind before the batch starts writing.
-  const lastBlockUse = new Map<string, number>();
+  // An edge insert must not write over a blank block that a later operation
+  // names a node in (model/flow-placement.ts). Capture the last use before
+  // the batch starts writing.
   const lastNodeUse = new Map<string, number>();
   const addressFields = ["node_id", "through_node_id", "after_node_id"] as const;
   for (const [i, op] of operations.entries()) {
     for (const field of addressFields) {
-      const address = op[field];
-      const named = typeof address === "string" ? index.block(address) : undefined;
-      if (named !== undefined) lastBlockUse.set(named, i);
-      const holding = nodeBlockOf(index, address);
+      const holding = blockOf(index, op[field]);
       if (holding !== undefined) lastNodeUse.set(holding, i);
     }
   }
@@ -1041,7 +1014,6 @@ function applyOperation(
         budget,
         comments,
         reads,
-        lastBlockUse,
         lastNodeUse,
         operationIndex: i,
       }),

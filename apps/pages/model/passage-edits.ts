@@ -85,10 +85,10 @@ function passageTarget(
   doc: A.Doc<PageDoc>,
   input: PassageInput,
 ): { key: string; target: ResolvedAddress; scoped: PassageInput } {
-  const kinds: ResolvedAddress["kind"][] =
+  const kinds =
     input.op === "set_node"
-      ? ["block", "node", "list-item"]
-      : ["block", "node", "table-row", "list-item"];
+      ? (["node", "list-item"] as const)
+      : (["node", "table-row", "list-item"] as const);
   const target = resolveAddressFor(index, doc, input.node_id, {
     op: input.op ?? "",
     field: "node_id",
@@ -120,9 +120,7 @@ function passageTarget(
               outerAt: target.outerAt,
             },
           }
-        : target.kind === "node"
-          ? { ...input, [withinNode]: { start: target.start, end: target.end } }
-          : input;
+        : { ...input, [withinNode]: { start: target.start, end: target.end } };
   return {
     key: target.key,
     target,

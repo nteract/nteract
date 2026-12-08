@@ -326,31 +326,35 @@ async function insertAfter(page, anchor, text, block = 0) {
   await selectText(page, anchor, true, block);
   await page.keyboard.insertText(text);
 }
-async function previewDiagram(page, block = 0) {
-  const preview = content(page)
-    .nth(block)
-    .getByRole("button", { name: "Preview diagram", exact: true });
+async function previewDiagram(page, index = 0) {
+  const editor = content(page).first();
+  const box = editor.locator(".wordgard-diagram, pre").nth(index);
+  const preview = box.getByRole("button", { name: "Preview diagram", exact: true });
   if (await preview.isVisible()) await preview.click();
-  await expect(content(page).nth(block).locator(".wordgard-diagram svg.pele")).toBeVisible({
+  await expect(box.locator("svg.pele")).toBeVisible({
     timeout: 30000,
   });
-  await expect(content(page).nth(block).locator("pre:visible")).toHaveCount(0);
+  await expect(editor.locator("pre:visible")).toHaveCount(0);
 }
-async function editDiagram(page, block = 0) {
-  await content(page).nth(block).getByRole("button", { name: "Edit diagram", exact: true }).click();
-  await expect(content(page).nth(block).locator("pre")).toBeVisible();
-  await expect(content(page).nth(block).locator(".wordgard-diagram")).toHaveCount(0);
+async function editDiagram(page, index = 0) {
+  const editor = content(page).first();
+  await editor
+    .locator(".wordgard-diagram, pre")
+    .nth(index)
+    .getByRole("button", { name: "Edit diagram", exact: true })
+    .click();
+  const box = editor.locator(".wordgard-diagram, pre").nth(index);
+  await expect(box.getByRole("button", { name: "Preview diagram", exact: true })).toBeVisible();
+  await expect(box.locator(".wordgard-diagram")).toHaveCount(0);
 }
-async function diagramControls(page, mode, block = 0) {
-  const editor = content(page).nth(block);
-  const toggle = editor.getByRole("button", {
+async function diagramControls(page, mode, index = 0) {
+  const box = content(page).first().locator(".wordgard-diagram, pre").nth(index);
+  const toggle = box.getByRole("button", {
     name: mode === "source" ? "Preview diagram" : "Edit diagram",
     exact: true,
   });
   await expect(toggle).toBeVisible();
-  await expect(
-    editor.getByRole("button", { name: "Copy diagram code", exact: true }),
-  ).toBeVisible();
+  await expect(box.getByRole("button", { name: "Copy diagram code", exact: true })).toBeVisible();
   const geometry = await toggle.evaluate((button) => {
     const host = button.closest("pre,.wordgard-diagram");
     const actions = button.closest(".wordgard-diagram-actions");
@@ -392,12 +396,14 @@ function sameDiagramCorner(preview, source) {
     "preview and source keep the same right offset",
   );
 }
-async function copyDiagram(page, expected, block = 0) {
+async function copyDiagram(page, expected, index = 0) {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.bringToFront();
   await page.evaluate(() => navigator.clipboard.writeText("not copied yet"));
   const copy = content(page)
-    .nth(block)
+    .first()
+    .locator(".wordgard-diagram, pre")
+    .nth(index)
     .getByRole("button", { name: "Copy diagram code", exact: true });
   await copy.click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
@@ -448,6 +454,16 @@ async function deniedDiagramCopy(page, block = 0, delayed = false) {
       delete window.finishDiagramCopy;
     });
   }
+}
+async function codeTextOf(locator) {
+  return locator.evaluate((el) => {
+    const clone = el.cloneNode(true);
+    clone
+      .querySelectorAll(".peer-caret,.wordgard-widget,.wordgard-diagram-actions,select,button")
+      .forEach((n) => n.remove());
+    clone.querySelectorAll("br").forEach((node) => node.replaceWith("\n"));
+    return clone.textContent;
+  });
 }
 async function textOf(page, block) {
   const editors = block === undefined ? content(page) : content(page).nth(block);
@@ -1283,48 +1299,32 @@ try {
 
   stage = "empty-code clipboard paste, inactive Mermaid, and native table with strikethrough";
   let current = await call(a, "read_page", { page_id: code.page_id });
-  const probe = await call(a, "edit_page", {
+  await call(a, "edit_page", {
     page_id: code.page_id,
     revision: current.revision,
     nonce: crypto.randomUUID(),
     operations: [
-      {
-        op: "insert_markdown",
-        after_node_id: current.outline.entries[0].node_id,
-        markdown: "probe",
-      },
+      { op: "insert_markdown", markdown: table },
+      { op: "insert_markdown", markdown: "" },
     ],
   });
-  const block0 = probe.result.edits[0].block;
-  const probeNode = probe.result.edits[0].nodes[0];
-  await call(a, "edit_page", {
-    page_id: code.page_id,
-    revision: probe.revision,
-    nonce: crypto.randomUUID(),
-    operations: [
-      { op: "delete_node", node_id: probeNode },
-      { op: "insert_markdown", after_node_id: block0, markdown: "" },
-      { op: "insert_markdown", after_node_id: block0, markdown: table },
-    ],
-  });
-  for (const page of [a, b]) await expect(content(page)).toHaveCount(3);
-  current = await call(a, "read_page", { page_id: code.page_id });
-  const pastedIndex = current.blocks.findIndex((block) => block.markdown.trim() === "");
-  assert.ok(pastedIndex >= 0, "fresh code-paste block exists");
-  const pastedEditor = content(a).nth(pastedIndex);
-  await pastedEditor.click();
+  for (const page of [a, b]) await expect(content(page)).toHaveCount(1);
+  const pastedParagraph = content(a).first().locator("p").last();
+  await pastedParagraph.click();
   await a.keyboard.type("```");
   await a.keyboard.press("Enter");
-  await expect(pastedEditor.locator("pre")).toBeVisible();
-  // Native paste into an empty block must reach Wordgard, not its language widget.
-  await expect(pastedEditor.locator("select.wg-code-language:visible")).toHaveCount(0);
+  const pastedCode = content(a).first().locator("pre").last();
+  const pastedCodeOf = (page) => codeTextOf(content(page).first().locator("pre").last());
+  await expect(pastedCode).toBeVisible();
+  // Native paste into an empty code block must reach Wordgard, not its language widget.
+  await expect(pastedCode.locator("select.wg-code-language:visible")).toHaveCount(0);
   await a.keyboard.press("ControlOrMeta+Shift+l");
   await expect(a.locator(".app-error")).toHaveCount(0);
   assert.deepEqual(errors, [], "empty-code language shortcut does not call a hidden picker");
   const pastedDiagram = "graph LR\n X[Other block] --> Y[Still renders]";
   await a.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await a.bringToFront();
-  await pastedEditor.focus();
+  await pastedCode.click();
   assert.equal(
     await a.evaluate(async (text) => {
       await navigator.clipboard.writeText(text);
@@ -1333,8 +1333,8 @@ try {
     pastedDiagram,
   );
   await a.keyboard.press("ControlOrMeta+v");
-  for (const page of [a, b]) await expect.poll(() => textOf(page, pastedIndex)).toBe(pastedDiagram);
-  await expect(pastedEditor.locator("select.wg-code-language")).toHaveCount(1);
+  for (const page of [a, b]) await expect.poll(() => pastedCodeOf(page)).toBe(pastedDiagram);
+  await expect(pastedCode.locator("select.wg-code-language")).toHaveCount(1);
   // A paste on a new, empty last line lands in the text. A control drawn at
   // the end of the code would take the paste event there and drop it.
   // Shift-Tab removes the indentation Enter carried down, so the line is empty.
@@ -1344,7 +1344,7 @@ try {
   await a.evaluate((text) => navigator.clipboard.writeText(text), pastedLine);
   await a.keyboard.press("ControlOrMeta+v");
   for (const page of [a, b])
-    await expect.poll(() => textOf(page, pastedIndex)).toBe(pastedDiagram + "\n" + pastedLine);
+    await expect.poll(() => pastedCodeOf(page)).toBe(pastedDiagram + "\n" + pastedLine);
   // In code, Enter keeps the line's indentation, Tab adds to it and Shift-Tab
   // takes a level back. The keys stay in the editor.
   await a.keyboard.press("Enter");
@@ -1353,12 +1353,14 @@ try {
   await a.keyboard.press("Tab");
   await a.keyboard.type("A --> B");
   const indented = pastedDiagram + "\n" + pastedLine + "\n Z --> A\n  A --> B";
-  for (const page of [a, b]) await expect.poll(() => textOf(page, pastedIndex)).toBe(indented);
+  for (const page of [a, b]) await expect.poll(() => pastedCodeOf(page)).toBe(indented);
   await a.keyboard.press("Shift+Tab");
   const dedented = indented.replace("\n  A --> B", "\nA --> B");
-  for (const page of [a, b]) await expect.poll(() => textOf(page, pastedIndex)).toBe(dedented);
+  for (const page of [a, b]) await expect.poll(() => pastedCodeOf(page)).toBe(dedented);
   assert.equal(
-    await pastedEditor.evaluate((element) => element.contains(document.activeElement)),
+    await content(a)
+      .first()
+      .evaluate((element) => element.contains(document.activeElement)),
     true,
     "Tab and Shift-Tab keep focus in the code block",
   );
@@ -1366,7 +1368,7 @@ try {
   // and word deletion removes it whole.
   await a.keyboard.press("Enter");
   await a.keyboard.type("pages_catalog_tags");
-  const inIdentifier = await pastedEditor.locator("pre").evaluate((pre) => {
+  const inIdentifier = await pastedCode.evaluate((pre) => {
     const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
     for (let node; (node = walker.nextNode()); ) {
       const index = node.data.indexOf("catalog");
@@ -1385,10 +1387,9 @@ try {
   await a.keyboard.press(process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace");
   // The emptied last line draws a filler break after its own, so the text
   // ends in two newlines until Backspace removes the line.
-  for (const page of [a, b])
-    await expect.poll(() => textOf(page, pastedIndex)).toBe(dedented + "\n\n");
+  for (const page of [a, b]) await expect.poll(() => pastedCodeOf(page)).toBe(dedented + "\n\n");
   await a.keyboard.press("Backspace");
-  for (const page of [a, b]) await expect.poll(() => textOf(page, pastedIndex)).toBe(dedented);
+  for (const page of [a, b]) await expect.poll(() => pastedCodeOf(page)).toBe(dedented);
   // A selection in code gets the code block's toolbar: no marks, and placed
   // outside the block so it covers neither the code nor the language menu.
   await a.keyboard.press("Shift+ArrowLeft");
@@ -1397,21 +1398,27 @@ try {
   await expect(codeBar.getByRole("combobox", { name: "Text style" })).toBeVisible();
   await expect(codeBar.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0);
   const barBox = await codeBar.boundingBox(),
-    codeBox = await pastedEditor.locator("pre").boundingBox();
+    codeBox = await pastedCode.boundingBox();
   assert.ok(
     barBox.y + barBox.height <= codeBox.y || barBox.y >= codeBox.y + codeBox.height,
     "the code block's toolbar sits outside the block",
   );
   await a.keyboard.press("ArrowRight");
-  await pastedEditor.locator("select.wg-code-language").selectOption("mermaid");
+  await pastedCode.locator("select.wg-code-language").selectOption("mermaid");
   for (const page of [a, b]) {
-    await expect(content(page).nth(pastedIndex).locator(".wordgard-diagram svg.pele")).toBeVisible({
+    await expect(
+      content(page).first().locator(".wordgard-diagram").nth(1).locator("svg.pele"),
+    ).toBeVisible({
       timeout: 30000,
     });
-    await expect(content(page).nth(pastedIndex).locator("pre:visible")).toHaveCount(0);
+    await expect(content(page).first().locator("pre:visible")).toHaveCount(0);
   }
-  // Moving between blocks keeps inactive diagrams rendered, with no raw source.
-  await content(a).first().getByRole("button", { name: "Edit diagram", exact: true }).focus();
+  // Moving between diagrams keeps inactive diagrams rendered, with no raw source.
+  await content(a)
+    .first()
+    .getByRole("button", { name: "Edit diagram", exact: true })
+    .first()
+    .focus();
   for (const page of [a, b]) {
     await expect(page.locator(".wordgard-diagram svg.pele")).toHaveCount(2, {
       timeout: 30000,
@@ -1436,7 +1443,7 @@ try {
   const beforePreviewFocus = await call(a, "read_page", {
     page_id: code.page_id,
   });
-  await content(a).first().locator(".wordgard-diagram-canvas").click();
+  await content(a).first().locator(".wordgard-diagram-canvas").first().click();
   await expect(a.locator("wg-cursor.wg-cursor-h:visible")).toHaveCount(0);
   assert.equal(
     await a.evaluate(() => !!document.activeElement.closest(".wordgard-diagram")),
@@ -1470,7 +1477,7 @@ try {
   });
   const mobilePreview = await diagramControls(a, "preview");
   await copyDiagram(a, diagram);
-  await content(a).first().locator(".wordgard-diagram-canvas").click();
+  await content(a).first().locator(".wordgard-diagram-canvas").first().click();
   await expect(a.locator("wg-cursor.wg-cursor-h:visible")).toHaveCount(0);
   await editDiagram(a);
   const mobileSource = await diagramControls(a, "source");
@@ -1480,7 +1487,7 @@ try {
     path: output + "/diagram-source-mobile.png",
     fullPage: true,
   });
-  await expect.poll(() => textOf(a, 0)).toBe(diagram);
+  await expect.poll(() => codeTextOf(content(a).first().locator("pre").first())).toBe(diagram);
   await expect(content(b).first().locator("pre:visible")).toHaveCount(0);
   await previewDiagram(a);
   const afterMobileControls = await call(a, "read_page", {
@@ -1531,8 +1538,8 @@ try {
   });
   await expect(content(a).last()).not.toContainText("Disposable inactive paragraph.");
   await expect(content(b).last()).not.toContainText("Disposable inactive paragraph.");
-  await expect(content(a)).toHaveCount(3);
-  await expect(content(b)).toHaveCount(3);
+  await expect(content(a)).toHaveCount(1);
+  await expect(content(b)).toHaveCount(1);
   await expect(b.locator(".peer-caret > span")).toHaveCount(1);
   await expect(b.locator(".peer-caret > span")).toBeVisible();
   checkpoint(stage);

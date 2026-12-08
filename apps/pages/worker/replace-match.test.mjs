@@ -11,7 +11,7 @@ import {
 } from "../model/page.ts";
 import { documentMutation, recoverDocumentMutations } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 
 async function fixture() {
   let doc = A.from(createPageData({ pageId: "page_test", title: "Test" }));
@@ -47,7 +47,7 @@ async function fixture() {
     operations: [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: nodeAddresses(doc, id)[0],
         match_text: "word",
         replacement: "phrase",
         context_after: "end",

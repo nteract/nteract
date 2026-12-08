@@ -13,7 +13,7 @@ import { blockMarkdown, parseAgentMarkdown, textPath } from "./richtext.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { stampSpans } from "./schema-features.ts";
 import { textSegments } from "./replace-match.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddressAt, nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { decode, encode, Paragraph, schema } from "../viewer/wordgard-model.ts";
@@ -46,11 +46,11 @@ const withProtected = (description) =>
     Paragraph.create([Leaf.text(PROTECTED, Mark.none)]),
   ]);
 
-/** The one-based occurrence replace_match counts for `text` at `offset`:
- * matches in document order across text segments, overlapping ones included. */
-function occurrence(segments, text, offset) {
+/** The one-based occurrence replace_match counts for `text` at `offset` within
+ * `nodeSegments`: matches in node order across text segments, overlapping ones included. */
+function occurrence(nodeSegments, text, offset) {
   let count = 0;
-  for (const segment of segments)
+  for (const segment of nodeSegments)
     for (let i = segment.text.indexOf(text); i >= 0; i = segment.text.indexOf(text, i + 1)) {
       if (segment.offset + i > offset) return count;
       count++;
@@ -58,20 +58,31 @@ function occurrence(segments, text, offset) {
   return count;
 }
 /** Every word of visible text outside the protected paragraph, with its
- * occurrence. */
+ * enclosing node_id and occurrence within that node. */
 function words(doc, id) {
   const segments = textSegments(doc.blocks[id]);
-  const out = [];
+  const byNode = new Map();
+  const tagged = [];
   for (const segment of segments) {
     if (segment.text.includes(PROTECTED)) continue;
+    const nodeId = nodeAddressAt(doc, id, segment.offset);
+    if (!nodeId) continue;
+    if (!byNode.has(nodeId)) byNode.set(nodeId, []);
+    byNode.get(nodeId).push(segment);
+    tagged.push({ segment, nodeId });
+  }
+  const out = [];
+  for (const { segment, nodeId } of tagged) {
+    const nodeSegments = byNode.get(nodeId);
     let at = 0;
     for (const word of segment.text.split(" ")) {
       if (word)
         out.push({
           word,
+          nodeId,
           code: segment.code,
           segment,
-          occurrence: occurrence(segments, word, segment.offset + at),
+          occurrence: occurrence(nodeSegments, word, segment.offset + at),
         });
       at += word.length + 1;
     }
@@ -110,8 +121,8 @@ function resolve(doc, id, { kind, pick, variant }) {
   }
   const targets = words(doc, id).filter((word) => kind === "replace_match" || !word.code);
   if (!targets.length) return null;
-  const { word, occurrence } = targets[pick % targets.length];
-  const op = { op: kind, match_text: word, occurrence };
+  const { word, nodeId, occurrence } = targets[pick % targets.length];
+  const op = { op: kind, node_id: nodeId, match_text: word, occurrence };
   if (kind === "replace_match") op.replacement = REPLACEMENTS[variant % REPLACEMENTS.length];
   if (kind === "format_match") Object.assign(op, FORMATS[variant % FORMATS.length]);
   if (kind === "set_node") Object.assign(op, NODES[variant % NODES.length]);
@@ -129,8 +140,8 @@ function edit(doc, id, list) {
   for (const entry of list) {
     const next = resolve(doc, id, entry);
     if (!next) continue;
-    // A delete_node intent names its node; the others match anywhere in the block.
-    const op = { node_id: blockAddress(doc, id), ...next.op };
+    // A delete_node intent names its node; the others match within their node.
+    const op = next.op;
     try {
       doc = A.change(doc, (draft) =>
         applyPageOperation(draft, { operation: next.operation, arguments: { operations: [op] } }),
@@ -230,6 +241,7 @@ test("an edit in another paragraph preserves a peer's unmark and the comment anc
       body: "Keep this anchor",
     });
     keep(comments);
+    const [firstNode, protectedNode] = nodeAddresses(doc, id);
     const edited = keep(
       A.change(A.clone(doc, { actor: ACTORS[0] }), (draft) =>
         applyPageOperation(draft, {
@@ -238,7 +250,7 @@ test("an edit in another paragraph preserves a peer's unmark and the comment anc
             operations: [
               {
                 op: "replace_match",
-                node_id: blockAddress(doc, id),
+                node_id: protectedNode,
                 match_text: "passage",
                 replacement: "paragraph",
               },
@@ -255,7 +267,7 @@ test("an edit in another paragraph preserves a peer's unmark and the comment anc
             operations: [
               {
                 op: "format_match",
-                node_id: blockAddress(doc, id),
+                node_id: firstNode,
                 match_text: "ab",
                 remove: ["strong"],
               },

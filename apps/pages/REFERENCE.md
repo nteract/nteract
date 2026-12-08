@@ -2968,15 +2968,13 @@ For agents, importing bytes and inserting content are separate operations:
 2. Read the current Page, then call guarded `edit_page` with that `insert`
    operation: for an image, `insert_image`, `asset_id`, alt text, and optional
    `after_node_id`. The host verifies the asset belongs to this Page and writes a
-   paragraph holding the image: inside a node's block directly after it when
-   `after_node_id` is a top-level node's id, after the Page's last node when
-   it is omitted, before its first when it is `null`, or in a new block after
-   a block whose id it names. Its `result.edits` entry returns the new block's
-   `node_id` and its `nodes` (or, inside an existing block, that block as
-   `block` and the new node in `nodes`),
-   the image's id as `image`, and the asset reference; the receipt adds
-   updated heads and the Page URL. Exact retries reuse that result.
-3. Read back the block. Upload success alone is not insertion or proof of rendering.
+   paragraph holding the image: directly after the node when `after_node_id`
+   is a top-level node's id, after the Page's last node when it is omitted,
+   or before its first when it is `null`. Its `result.edits` entry returns
+   the new node in `nodes`, the image's id as `image`, and the asset
+   reference; the receipt adds updated heads and the Page URL. Exact retries
+   reuse that result.
+3. Read back the node. Upload success alone is not insertion or proof of rendering.
 
 The MCP schema declares `_meta["openai/fileParams"]` for the client handoff. No
 base64 argument or extra API key is needed for that route. Client catalog refresh
@@ -3832,47 +3830,46 @@ and `/project/<project_id>/meta.json` and `card.json`
 and revocation use `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke`.
 
 Every address an agent reads or sends is a `node_id`: the Automerge op id,
-`<counter>@<actor hex>`, of a block's map object, a top-level node's opening
-marker, or an image's embed ([model/addresses.ts](model/addresses.ts)). Op
-ids are unique in the document, so an id names its block too. The host resolves
-one by comparing it against the ids minted from the live document; it never
-hands a caller's id to Automerge. Each operation field takes the kinds it acts
-on and refuses another with `wrong_address_kind` (400); an id that names
-nothing live is `node_not_found`. A block's key in `doc.blocks` stays internal
-to the browser, sync, presence wire and comments document.
+`<counter>@<actor hex>`, of a top-level node's opening marker, a table row's
+or list item's marker, or an image's embed ([model/addresses.ts](model/addresses.ts)).
+Op ids are unique in the document, so an id identifies one item across the Page.
+The host resolves one by comparing it against the ids minted from the live
+document; it never hands a caller's id to Automerge. Each operation field takes
+the kinds it acts on and refuses another with `wrong_address_kind` (400); an id
+that names nothing live is `node_not_found`. Blocks and their keys in
+`doc.blocks` stay internal to storage, the browser, sync, presence wire and
+comments document.
 
-Reads capture content and heads together. Agents can select blocks or nodes by
+Reads capture content and heads together. Agents can select nodes by
 `node_ids`, exact heading sections, or literal hits with neighboring nodes. A
 table row's or list item's id in `node_ids` returns that row or item alone in
 `nodes`, with its table or list in the outline; an image's id is
 `wrong_address_kind`.
 `include_content:false` provides a paginated outline; explicit read projections
 use bounded response budgets and never silently truncate content. Partial slices
-are suitable for literal edits, not whole-block replacement. `list_page_comments`
+are suitable for literal edits, not whole-range replacement. `list_page_comments`
 reads filtered threads separately. Legacy `read_page({page_id})` remains unbounded
 for cached clients.
 
 `read_page_changes({page_id,since_revision})` returns a complete net delta at one
 captured revision: changed native nodes, address-only deletions, title changes,
 and compact comment changes. Stable native identity avoids treating later
-paragraphs as changed when an earlier one is inserted. An inserted or moved
-block carries `before_node_id`, the block after it at the current revision
-(null when last). An inserted, moved or deleted node carries
-`before_node_id`, the next node that has an id: at the current revision for
-an inserted or moved node, at the baseline for a deleted one, null when none
-follows. Two nodes that have ids never name the same successor, so a caller
-rebuilds the order of a block's nodes that have ids from its baseline and the
-delta. A paragraph of unmarked text has no id and isn't placed among them; it
-is reached through its block. Each change names its block's writers since the
-baseline ([Edit writers](#edit-writers)). It is not an event/audit log and
-does not supply deleted message bodies. A revision the host no longer knows returns `resync_required`; oversized
-deltas return `changes_budget_exceeded`, never partial success. Advance a saved
-revision only after consuming a successful response or resynchronizing with
-focused reads.
+paragraphs as changed when an earlier one is inserted. An inserted, moved or
+deleted node carries `before_node_id`, the next node that has an id: at the
+current revision for an inserted or moved node, at the baseline for a deleted
+one, null when none follows. Two nodes that have ids never name the same
+successor, so a caller rebuilds the order of the Page's nodes that have ids from
+its baseline and the delta. A paragraph of unmarked text has no id and isn't
+placed among them. Each change names its block's writers since the baseline
+([Edit writers](#edit-writers)). It is not an event/audit log and does not
+supply deleted message bodies. A revision the host no longer knows returns
+`resync_required`; oversized deltas return `changes_budget_exceeded`, never
+partial success. Advance a saved revision only after consuming a successful
+response or resynchronizing with focused reads.
 
 Mutations require a `nonce`. Content edits also require the observed
 `revision`, and so does a comment on selected text, which is located at it.
-Other comment writes (a block comment, a reply, resolve, reopen, edit and
+Other comment writes (a comment without `selected_text`, a reply, resolve, reopen, edit and
 delete) take none. `delete_page` takes one as an optional guard.
 
 `edit_page` checks its revision by `conflict_scope` (`admitPageEdit` in
@@ -3889,9 +3886,8 @@ delete) take none. `delete_page` takes one as an optional guard.
 The guard ([model/passage-edits.ts](model/passage-edits.ts)) maps historical
 literal ranges into current text by native identity, checking text, marks, and
 structure.
-A node's `node_id` narrows the match to that node; a block's matches anywhere in
-it. Unrelated edits,
-even within the same block, survive. Deleted/reinserted text is a new target.
+The operation's `node_id` narrows the match to that node, table row or list
+item. Unrelated edits, even within the same node, survive. Deleted/reinserted text is a new target.
 Conflicts provide bounded addresses for focused rereading.
 
 With no scope, an insert past a changed revision depends on its anchor alone
@@ -4073,7 +4069,7 @@ the readable mark brings nothing back.
     `src` is never rendered or written as a URL) and encode writes markers back
     unchanged. Unknown containers render nothing in the editor and a notice in
     agent reads (where top-level nodes diverge from stored nodes, `read_page`
-    omits `node_id` so only the block ID addresses them). The editor blocks
+    omits `node_id`, so no agent operation addresses them). The editor blocks
     edits to partially drawn blocks (`"This block holds content from a newer
     version of Pages"`).
   - *Recovery & edits:* owners remove such nodes via `delete_node` when
@@ -4607,8 +4603,14 @@ selected text and detaches when the whole range is gone.
 `manage_page_comment` `add` with `selected_text` requires a known
 `revision`, finds the passage (and `occurrence`) at that revision, and anchors
 its cursors there. It returns `edit_conflict` only when the passage no longer
-resolves, and `resync_required` for a revision the host no longer knows. A block
-comment needs only its block. Replies, status changes, message edits and
+resolves, and `resync_required` for a revision the host no longer knows. An
+`add` without `selected_text` is a comment on the node: it needs only the node
+to exist, and anchors to the node's whole range at the current revision, from
+its opening marker (`captureNodeTarget` in [model/comments.ts](model/comments.ts)).
+It is stored as a selection anchor, so it quotes the node, follows it through
+a move, stays attached while the marker stands and detaches when the node is
+deleted. The browser's own whole-block comments keep the `block` anchor; a
+read reports those with the block's first node. Replies, status changes, message edits and
 deletions touch only the thread, so `revision` is optional and never compared. `resolve` and `reopen`
 take `thread_id` or `thread_ids` (1–100 unique IDs), never both. A batch is one
 Automerge change, one journal entry and one receipt, and `result.threads` gives
@@ -4626,18 +4628,17 @@ still replay the recorded receipt; these guards run only for new intents.
 `insert_image`, `insert_node`, `delete_node`, `replace_nodes`, and
 `move_nodes`:
 
-- **Block vs. in-place placement:** `after_node_id` accepts a block's
-  `node_id`, which puts the content in a new block after that block, `null`,
-  or omission; fractional positions are internal. `insert_markdown`,
-  `insert_image`, and `insert_node` also accept a top-level node's `node_id`
-  to insert directly after it inside the same block (after a list's or
-  quote's last item) without creating a new block
-  ([model/insert-in-place.ts](model/insert-in-place.ts)).
+- **In-place placement:** `after_node_id` accepts a top-level node's
+  `node_id`, `null`, or omission. `insert_markdown`, `insert_image`, and
+  `insert_node` write directly after the named node inside its block (after
+  a list's or quote's last item)
+  ([model/insert-in-place.ts](model/insert-in-place.ts)). Blocks and their
+  fractional positions are internal.
 - **Inserts at the ends of the Page:** an omitted `after_node_id` writes after
   the last top-level node of the last block, and `null` before the first node
   of the first block, in place
   ([model/flow-placement.ts](model/flow-placement.ts)). The batch repairs
-  that block's markers first, and the receipt reports `block` and `nodes`. A
+  that block's markers first, and the receipt reports `nodes`. A
   blank edge block (a new Page's empty paragraph) takes the content in place
   of its paragraphs, and the first of them keeps its id. The insert makes a new
   block at that end instead
@@ -4645,14 +4646,11 @@ still replay the recorded receipt; these guards run only for new intents.
   `MAX_PASSAGE_BLOCK_LENGTH` or the batch's in-place budget, it holds
   content this build reads lossily or nodes it can't name, or the new
   content would join a list of the same kind at that end. It does the same
-  when a later operation in the batch names the edge block by its own id, in
-  `node_id` or `after_node_id` (such as an insert after the block or a
-  block-scoped passage edit), so no later operation places content before it or
-  matches across it unexpectedly, when the edge block is blank and a later
+  when the edge block is blank and a later
   operation names a node in it, so that operation reads the node the caller
   named and never the new content, and for `null` when the first block opens
-  with unmarked text the batch didn't repair. The receipt then reports the new block's `node_id` and
-  `nodes`. The batch repairs the edge block's markers before any operation
+  with unmarked text the batch didn't repair. The receipt reports `nodes`
+  either way. The batch repairs the edge block's markers before any operation
   runs, whether or not the insert lands there. Concurrent writers that
   append at the same end share the last block: two lists of the same kind
   appended at once merge into one, and text a person types at the end of the
@@ -4709,10 +4707,9 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
   anchor with `insertInPlace`, so characters, marks and attributes come back
   as stored. The moved nodes get new ids, which the edit's `nodes` lists in
   order; every other node keeps its id. A delete that would join the lists
-  around the run refuses with `nodes_would_join`. A source block the move
-  empties, when the run lands in another block, is removed
-  (`removed_block: true`). A move needs the current revision; target conflict scope
-  refuses it. Before it reads
+  around the run refuses with `nodes_would_join`. An emptied source block,
+  when the run lands in another block, is removed internally. A move needs the
+  current revision; target conflict scope refuses it. Before it reads
   anything, a move counts the block it leaves and the block it lands in once
   each against `MAX_BATCH_IN_PLACE_UNITS`, so twice for a move inside one
   block; over it, the batch refuses with the reason `in_place_budget`.
@@ -4729,11 +4726,10 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
   anchor move: it keeps each anchor on the same text, so the author-only
   `move_anchor` rule doesn't apply. A peer anchor move made between the
   host's read of the threads and the rewrite is overwritten.
-- **Receipt:** the edit entry has `op`, `block`, `nodes`, `comments_moved` and
-  `removed_block` when it applies. When the batch rewrote or detached a
-  thread, the receipt adds `comments: { reanchored, detached }`, thread ids
-  each, and `comment_revision` when it rewrote one; a retry returns the same
-  receipt.
+- **Receipt:** the edit entry has `op`, `nodes`, and `comments_moved` when it
+  applies. When the batch rewrote or detached a thread, the receipt adds
+  `comments: { reanchored, detached }`, thread ids each, and
+  `comment_revision` when it rewrote one; a retry returns the same receipt.
 - **Concurrency:** text a peer types into a moved node while the move lands
   is kept at the end of the node before the run's old place, as for
   `delete_node`. A comment a client anchors on the moved text concurrently
@@ -6077,25 +6073,48 @@ wire bytes are bounded. The UI clears its quiet activity disclosure on
 connection/access loss.
 
 A browser selection, a progress target and an agent's passage marker each name
-their block (`node_id`) and `status`. An attached one also has UTF-16 offsets
-and can carry `quote`, up to 256 UTF-16 units of the passage's current text. An
-agent's block marker (`kind: "block"`, after an edit that inserts, moves or
-replaces a block) names its block alone. `quote` is Page content, so a
-`read_page` returns it only for a block that same read returns whole
-([`worker/read-presence.ts`](worker/read-presence.ts)).
-The block and status are on every read that has `presence`, and the offsets
-while the passage is attached.
+a top-level node (`node_id`) and `status`. An attached one also has UTF-16
+offsets and can carry `quote`, up to 256 UTF-16 units of the passage's current
+text. `quote` is Page content, so a `read_page` returns it only on a read of
+the whole Page ([`worker/read-presence.ts`](worker/read-presence.ts)). The node
+and status are on every read that has `presence`, and the offsets while the
+passage is attached.
+
+The host keeps each of these by block key and by offset into that block's
+Automerge text, and browsers exchange them in that form. An agent read converts
+them (`nodeAt` in [model/addresses.ts](model/addresses.ts), `agentView` in
+[worker/page-activity.ts](worker/page-activity.ts)):
+
+- A stored cursor resolves to a block offset at the revision being read.
+- `node_id` is the top-level node whose range holds the passage's start. A
+  node's range runs from its opening marker to the next node's marker.
+- Each offset is the block offset minus the block offset of that node's
+  marker. The marker is unit 0, so a paragraph's first character is at 1; a
+  nested marker (list item, table cell) or an embed is one unit, as it is in
+  the stored text. An end offset past the node's length means the passage
+  continues into the following nodes.
+- A caret on the boundary between two nodes reads as the end of the first.
+- A paragraph of unmarked text has `node_id: null` and offsets from where it
+  starts. A block this build can't place gives `node_id: null` and no offsets.
+
+`list_page_comments` reports a thread's `node_id` and its
+`selectionContext.start` and `end` offsets the same way
+([model/read-comments.ts](model/read-comments.ts)).
+
+An agent's write with no text range to show (a deleted node, a changed image or
+dataframe, content written into an empty Page) is kept as a cursor on the place
+it wrote. Browsers draw it as a dot on the block. An agent reads it as
+`{ kind: "node", node_id }`, the node now holding that place, or null once it
+is gone. After a delete that is the node that followed the deleted ones (`markedNode` in [model/agent-presence.ts](model/agent-presence.ts)).
 
 | Read | `quote` in `presence` |
 | --- | --- |
 | `read_page_presence` | Every attached passage |
 | `read_page` of the whole Page: `page_id` alone, or selectors that leave content on and name no `node_ids`, `section` or `search` | Every attached passage |
-| `read_page` with `node_ids` naming blocks | Passages in those blocks |
-| `read_page` with `node_ids` naming nodes, table rows or list items | None: they come back as `nodes`, with no block |
-| `read_page` with `section` or `search` | None: these return blocks in part (`partial: true`) |
+| `read_page` with `node_ids`, `section` or `search` | None: the read returns part of the Page |
 | `read_page` with `include_content: false` or of sources or views alone, a refused `read_page` (such as `read_budget_exceeded`), `list_page_comments`, `read_page_changes` | No `presence` |
 
-An agent that needs the text of a passage it was not given reads that block by
+An agent that needs the text of a passage it was not given reads that node by
 `node_ids`.
 
 

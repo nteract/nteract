@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { appendBlock, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { positionForInsertion } from "./order.ts";
-import { blockAddress } from "./addresses.ts";
 
-function edit(doc, operations) {
-  return A.change(doc, (draft) =>
-    applyPageOperation(draft, { operation: "edit_page", arguments: { operations } }),
-  );
+function insertBlock(doc, afterBlockId, markdown) {
+  return A.change(doc, (draft) => {
+    const id = appendBlock(draft, markdown);
+    draft.blocks[id].position = positionForInsertion(draft, afterBlockId, id);
+  });
 }
 function moveBlock(doc, id, afterBlockId) {
   return A.change(doc, (draft) => {
@@ -26,13 +26,9 @@ function fixture(count = 3) {
   doc = A.change(doc, (draft) => initializePage(draft, "Original passage"));
   // Each block goes after the last one, by its id.
   for (let i = 2; i <= count; i++)
-    doc = edit(doc, [
-      {
-        op: "insert_markdown",
-        markdown: `Block ${i}`,
-        after_node_id: blockAddress(doc, orderedBlockIds(doc).at(-1)),
-      },
-    ]);
+    doc = A.change(doc, (draft) => {
+      appendBlock(draft, `Block ${i}`);
+    });
   return doc;
 }
 const positions = (doc) =>
@@ -49,12 +45,8 @@ function assertConverged(left, right) {
 function collidingInsertions() {
   const base = fixture(2),
     [anchor] = orderedBlockIds(base);
-  const left = edit(A.clone(base), [
-    { op: "insert_markdown", after_node_id: blockAddress(base, anchor), markdown: "Left" },
-  ]);
-  const right = edit(A.clone(base), [
-    { op: "insert_markdown", after_node_id: blockAddress(base, anchor), markdown: "Right" },
-  ]);
+  const left = insertBlock(A.clone(base), anchor, "Left");
+  const right = insertBlock(A.clone(base), anchor, "Right");
   const doc = assertConverged(left, right);
   return {
     base,
@@ -94,13 +86,7 @@ test("insertion inside a collided group repairs only that group and honors the a
   const { doc, inserted } = collidingInsertions();
   const before = orderedBlockIds(doc),
     originalPositions = positions(doc);
-  const next = edit(doc, [
-    {
-      op: "insert_markdown",
-      after_node_id: blockAddress(doc, inserted[0]),
-      markdown: "Between ties",
-    },
-  ]);
+  const next = insertBlock(doc, inserted[0], "Between ties");
   const newId = orderedBlockIds(next).find((id) => !Object.hasOwn(doc.blocks, id));
   assert.deepEqual(orderedBlockIds(next), [before[0], inserted[0], newId, inserted[1], before[3]]);
   assert.equal(String(next.blocks[inserted[0]].position), originalPositions[inserted[0]]);
@@ -112,20 +98,8 @@ test("insertion inside a collided group repairs only that group and honors the a
 
 test("concurrent collision repairs retain every inserted block and still converge", () => {
   const { doc, inserted } = collidingInsertions();
-  const left = edit(A.clone(doc), [
-    {
-      op: "insert_markdown",
-      after_node_id: blockAddress(doc, inserted[0]),
-      markdown: "Left repair",
-    },
-  ]);
-  const right = edit(A.clone(doc), [
-    {
-      op: "insert_markdown",
-      after_node_id: blockAddress(doc, inserted[0]),
-      markdown: "Right repair",
-    },
-  ]);
+  const left = insertBlock(A.clone(doc), inserted[0], "Left repair");
+  const right = insertBlock(A.clone(doc), inserted[0], "Right repair");
   const merged = assertConverged(left, right);
   assert.equal(Object.keys(merged.blocks).length, 6);
   for (const id of orderedBlockIds(doc)) assert.ok(Object.hasOwn(merged.blocks, id));
@@ -189,14 +163,8 @@ test("delete wins over a concurrent move while inserts after the deleted anchor 
   const removed = deleteBlock(A.clone(doc), second);
   const changed = A.change(A.clone(doc), (draft) => {
     draft.blocks[second].position = positionForInsertion(draft, third, second);
-    applyPageOperation(draft, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          { op: "insert_markdown", after_node_id: blockAddress(doc, second), markdown: "Survives" },
-        ],
-      },
-    });
+    const id = appendBlock(draft, "Survives");
+    draft.blocks[id].position = positionForInsertion(draft, second, id);
   });
   const merged = assertConverged(removed, changed);
   assert.equal(Object.hasOwn(merged.blocks, second), false);

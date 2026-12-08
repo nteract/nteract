@@ -39,7 +39,7 @@ async function session(t) {
   return { f, call };
 }
 
-test("an insert after a node lands in its block; receipts chain the next request", async (t) => {
+test("an insert after a node lands directly after it; receipts chain the next request", async (t) => {
   const { f, call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const [entry] = read.outline.entries;
@@ -54,7 +54,6 @@ test("an insert after a node lands in its block; receipts chain the next request
       },
     ],
   });
-  const block = { node_id: written.result.edits[0].block };
   const [first, last] = written.result.edits[0].nodes;
 
   // One batch: two inserts after different nodes, applied in order.
@@ -67,8 +66,7 @@ test("an insert after a node lands in its block; receipts chain the next request
     ],
   });
   for (const edit of batch.result.edits) {
-    assert.deepEqual(Object.keys(edit).sort(), ["block", "nodes", "op"]);
-    assert.equal(edit.block, block.node_id);
+    assert.deepEqual(Object.keys(edit).sort(), ["nodes", "op"]);
     for (const id of edit.nodes) assert.match(id, ADDRESS_PATTERN);
   }
   const middle = batch.result.edits[0].nodes[0];

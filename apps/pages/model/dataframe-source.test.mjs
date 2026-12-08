@@ -1,12 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  createPageData,
+  initializePage,
+  applyPageOperation,
+  orderedBlockIds,
+} from "./page.ts";
 import { blockMarkdown, textPath } from "./richtext.ts";
 import { projectReadContent } from "./read-content.ts";
 import { validateRichSpans } from "./richtext-spans.ts";
 import { decode, encode } from "./wordgard-doc.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { readDataframe, dataframeFor, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
@@ -27,9 +33,19 @@ const insert = (attrs) => ({ op: "insert_node", type: "dataframe", attrs });
 /** The fixture with a dataframe in a block of its own after the prose. */
 function withFrame(attrs) {
   const doc = fixture();
-  return edit(doc, [
-    { ...insert(attrs), after_node_id: blockAddress(doc, orderedBlockIds(doc)[0]) },
-  ]);
+  return A.change(A.clone(doc), (d) => {
+    const key = appendBlock(d, "placeholder");
+    const [placeholder] = nodeAddresses(d, key);
+    applyPageOperation(d, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          { ...insert(attrs), after_node_id: placeholder },
+          { op: "delete_node", node_id: placeholder },
+        ],
+      },
+    });
+  });
 }
 
 test("follow and pin survive storage, decode, admission and Markdown read-back without a resolved asset", () => {

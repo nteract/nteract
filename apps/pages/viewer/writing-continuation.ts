@@ -1,7 +1,6 @@
 import { GardState } from "wordgard/state";
-import { applyPageOperation } from "../model/page.ts";
+import { appendBlock } from "../model/page.ts";
 import { orderedBlockIds } from "../model/order.ts";
-import { blockAddress } from "../model/addresses.ts";
 import { isBlankBlock } from "../model/richtext-format.ts";
 import { elements } from "./wordgard-model.ts";
 import { createWordgardBinding } from "./wordgard-binding.ts";
@@ -32,26 +31,12 @@ export function isEmptyPage(doc: PageDoc | null | undefined): boolean {
 }
 
 /**
- * A new empty block after the last one. An insert with no anchor writes
- * into the last block, so this names the last block's id.
+ * A new empty block after the last one.
  */
 function newBlock(session: ContinuationSessionLike): string | null {
   let id: string | undefined;
   session.change((doc) => {
-    const last = orderedBlockIds(doc).at(-1);
-    applyPageOperation(doc, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          {
-            op: "insert_markdown",
-            markdown: "",
-            ...(last && { after_node_id: blockAddress(doc, last) }),
-          },
-        ],
-      },
-    });
-    id = orderedBlockIds(doc).at(-1);
+    id = appendBlock(doc);
   });
   return id ?? null;
 }

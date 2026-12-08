@@ -10,7 +10,7 @@ import {
   recordDocumentFormats,
   recordFormatsWritten,
 } from "../model/document-types.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { HttpError, logFailure } from "./auth.ts";
 import { SOURCES_MODULE } from "./document-modules.ts";
 import {
@@ -371,11 +371,11 @@ export function commentHeadsCheck(commentsDoc: A.Doc<unknown> | undefined | null
   if (!Array.isArray(heads) || heads.some((head) => typeof head !== "string")) return "invalid";
   return sameHeads(commentsDoc ? A.getHeads(commentsDoc) : [], heads) ? "match" : "mismatch";
 }
-/** A new Page's first block, as create_page reports it: the block's id and
- * its nodes' ids (model/addresses.ts). */
+/** A new Page's initial nodes, as create_page reports them: its nodes'
+ * ids (model/addresses.ts). */
 export const firstBlockAddresses = (doc: import("../types/pages.d.ts").PageDoc) => {
   const key = orderedBlockIds(doc)[0];
-  return { node_id: blockAddress(doc, key), nodes: nodeAddresses(doc, key) };
+  return { nodes: nodeAddresses(doc, key) };
 };
 
 /** The Catalog's side of askCatalogPhases: `response` with this request's

@@ -197,9 +197,11 @@ export function moveNodes(
 
   A.splice(doc, textPath(src), start, length);
   reads.wrote(src);
-  const emptied = !doc.blocks[src].richText.length;
-  if (emptied) setRichEmpty(doc, src);
-  else {
+  let emptied = false;
+  if (!doc.blocks[src].richText.length) {
+    setRichEmpty(doc, src);
+    emptied = true;
+  } else {
     const left = reads.tree(src);
     if (left.nodes.length < before.nodes.length - count) {
       const name = (index: number) => readKind(before.nodes[index]);
@@ -227,11 +229,9 @@ export function moveNodes(
   // An emptied source block in another place than the destination holds only
   // the empty paragraph setRichEmpty wrote. It goes. Its whole-block
   // comments named exactly the moved text, so they become selections over it.
-  let removed = false;
   if (emptied && dst !== src) {
     delete doc.blocks[src];
     reads.wrote(src);
-    removed = true;
     if (comments)
       for (const [id, threadTarget] of Object.entries(comments.threads))
         if (threadTarget?.kind === "block" && threadTarget.blockId === src) {
@@ -264,9 +264,7 @@ export function moveNodes(
   trace?.push({ type: "text", block_id: dst, start: placed.start, end: placed.end });
   return {
     op: "move_nodes",
-    block: placed.block,
     nodes: placed.nodes,
-    ...(removed && { removed_block: true }),
     ...(comments && { comments_moved: moving.length }),
   };
 }

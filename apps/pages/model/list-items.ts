@@ -304,6 +304,6 @@ export function deleteListItems(
         { status: 400, code: "nodes_would_join", editField: "node_id" },
       );
   }
-  trace?.push({ type: "block", block_id: key });
+  trace?.push({ type: "block", block_id: key, at: beforeItems[first.itemIndex].start });
   return { count };
 }

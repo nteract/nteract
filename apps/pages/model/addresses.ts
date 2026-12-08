@@ -3,9 +3,9 @@
 // An address is the id of the Automerge op that made the thing,
 // `<counter>@<actor hex>`:
 //
-// - a block: its map object, `A.getObjectId(doc.blocks[key])`
 // - a top-level node: the cursor on its opening marker (node-ids.ts)
 // - an image: the cursor on its embed (image-ids.ts)
+// - a table row or list item: the cursor on its opening marker
 //
 // Op ids are unique across the whole document, so one id names one thing
 // and its block, with no block key beside it. A character never moves
@@ -18,8 +18,8 @@
 // comparison against the ids minted from the live document.
 //
 // A paragraph of unmarked text has no address. A block holding a node this
-// build can't place has its block's address and its images', and none for
-// its nodes (node-ids.ts readableNodeIds).
+// build can't place has its images' addresses, and none for its nodes
+// (node-ids.ts readableNodeIds).
 import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.ts";
 import { orderedBlockIds } from "./order.ts";
@@ -50,9 +50,54 @@ type Entry =
 type AddressIndex = ReturnType<typeof addressIndex>;
 export { ADDRESS_PATTERN, MAX_ADDRESS };
 
-/** The address of block `key`: the id of its map object. */
-export function blockAddress(doc: A.Doc<PageDoc>, key: string) {
-  return A.getObjectId(doc.blocks[key]);
+/** The top-level node of block `key` that holds UTF-16 `offset` of the
+ * block's text (the first addressable node when omitted): its id, null for
+ * a paragraph of unmarked text, and `start`, the block offset its range
+ * opens at. An offset at or past the block's end names the last node. Null
+ * when the block is gone or holds a node this build can't place.
+ *
+ * This is how the host turns a position it keeps by block, such as a
+ * comment anchor or a presence cursor, into what an agent reads: the node's
+ * id and `offset - start`, the offset from the node's opening marker. */
+export function nodeAt(
+  doc: A.Doc<PageDoc> | PageDoc,
+  key: string,
+  offset?: number,
+  reads?: BlockReads,
+): { id: string | null; start: number } | null {
+  if (
+    !key ||
+    !Object.hasOwn(doc.blocks ?? {}, key) ||
+    typeof doc.blocks[key]?.richText !== "string"
+  )
+    return null;
+  try {
+    const path = textPath(key);
+    const spans = reads ? reads.spans(key) : A.spans(doc, path);
+    const nodes = reads ? reads.nodeIds(key) : spanNodeIds(doc, path, spans);
+    let index =
+      offset === undefined
+        ? nodes.findIndex((entry) => entry.id !== null)
+        : nodes.findIndex((entry) => offset < entry.end);
+    if (index < 0 && offset !== undefined) index = nodes.length - 1;
+    if (index < 0) return null;
+    // A marked node opens at its marker; unmarked text opens where the node
+    // before it ends.
+    const { id, at } = nodes[index];
+    return { id, start: at ?? (index ? nodes[index - 1].end : 0) };
+  } catch {
+    return null;
+  }
+}
+
+/** The id of the top-level node `nodeAt` finds, or null. */
+export function nodeAddressAt(
+  doc: A.Doc<PageDoc> | PageDoc,
+  key: string,
+  offset?: number,
+  reads?: BlockReads,
+): string | null {
+  return nodeAt(doc, key, offset, reads)?.id ?? null;
 }
 
 /** The node and image addresses in block `key`: `{ nodes, byId }`, `nodes`
@@ -115,9 +160,9 @@ function indexBlock(doc: A.Doc<PageDoc>, key: string, reads?: BlockReads) {
 }
 
 /** A lookup from address to the thing it names, over one captured document
- * or a draft inside `A.change`. It reads lazily: every block's address on
- * the first lookup, then each block's node and image addresses in document
- * order, once per block, only as far as the address it is looking for.
+ * or a draft inside `A.change`. It reads lazily: each block's node and
+ * image addresses in document order, once per block, only as far as the
+ * address it is looking for.
  *
  * After a write to block `key` (or one that adds, deletes or moves it)
  * inside the same change, call `forget(key)` before the next lookup. Inside
@@ -125,25 +170,14 @@ function indexBlock(doc: A.Doc<PageDoc>, key: string, reads?: BlockReads) {
  * (model/block-reads.ts), so a block the batch already read isn't read
  * again. */
 export function addressIndex(doc: A.Doc<PageDoc>, reads?: BlockReads) {
-  let blocks: { order: string[]; keys: Map<string, string> } | null = null;
+  let order: string[] | null = null;
   const indexed = new Map<string, ReturnType<typeof indexBlock>>();
   return {
-    /** The key of the block `address` names, or undefined. */
-    block(address: string) {
-      if (!blocks) {
-        blocks = { order: orderedBlockIds(doc), keys: new Map() };
-        for (const key of blocks.order) {
-          const id = blockAddress(doc, key);
-          if (id) blocks.keys.set(id, key);
-        }
-      }
-      return blocks.keys.get(address);
-    },
     /** The node or image `address` names, as `{ key, entry, nodes }`, or
      * undefined. */
     find(address: string) {
-      this.block(address);
-      for (const key of blocks!.order) {
+      order ??= orderedBlockIds(doc);
+      for (const key of order) {
         if (!indexed.has(key)) indexed.set(key, indexBlock(doc, key, reads));
         const { byId, nodes } = indexed.get(key)!;
         const entry = byId.get(address);
@@ -155,10 +189,10 @@ export function addressIndex(doc: A.Doc<PageDoc>, reads?: BlockReads) {
     isIndexed(key: string) {
       return indexed.has(key);
     },
-    /** Drop what the index read from block `key`, and the block list. */
+    /** Drop what the index read from block `key`, and the block order. */
     forget(key: string) {
       indexed.delete(key);
-      blocks = null;
+      order = null;
     },
   };
 }
@@ -190,18 +224,16 @@ export function addressKind(index: AddressIndex, address: unknown, field = "node
       `${field} must be an id from read_page: <counter>@<actor hex>, up to ${MAX_ADDRESS} characters`,
       field,
     );
-  const key = index.block(address);
-  if (key !== undefined) return { kind: "block" as const, key };
   const found = index.find(address);
   if (!found)
     throw notFound(
-      `${field} doesn't name a block, node or image in this Page: it was deleted, or it is not an id read_page gave. Read the Page again for current ids. A node read_page reports with node_id null is reached through its block's id.`,
+      `${field} doesn't name a node or image in this Page: it was deleted, or it is not an id read_page gave. Read the Page again for current ids.`,
       field,
     );
   return { kind: found.entry.kind, key: found.key, found };
 }
 
-/** What `address` names in `index`'s document: `{ kind: "block", key }`,
+/** What `address` names in `index`'s document:
  * `{ kind: "node", key, index, start, end }` with the node's index among its
  * block's top-level nodes and its text range, from its marker to where the
  * reader ends it (the next node's start, unmarked text included), or
@@ -209,8 +241,7 @@ export function addressKind(index: AddressIndex, address: unknown, field = "node
  * index. Throws `node_not_found` when the address names nothing live, and
  * a plain Error when it isn't an address. */
 export function resolveAddress(index: AddressIndex, address: unknown, field?: string) {
-  const { kind, key, found } = addressKind(index, address, field);
-  if (kind === "block") return { kind, key };
+  const { key, found } = addressKind(index, address, field);
   const { entry, nodes } = found;
   if (entry.kind === "image") return { kind: entry.kind, key, at: entry.at, index: entry.index };
   if (entry.kind === "table-row")
@@ -241,7 +272,6 @@ export function resolveAddress(index: AddressIndex, address: unknown, field?: st
 
 // What each kind of address is for, in a wrong_address_kind refusal.
 const KIND_USES = {
-  block: "replace_match, format_match, set_node, and an insert's after_node_id take it",
   node: "delete_node removes it, replace_nodes rewrites it, move_nodes moves it, and an insert's after_node_id puts new content after it",
   image: "set_image changes it; to insert after it, name the node that holds it",
   "table-row":
@@ -250,19 +280,18 @@ const KIND_USES = {
     "replace_match, format_match, set_node, delete_node, and insert_markdown's after_node_id take it",
 };
 const WANTED = {
-  block: "a block's id: the block field of the block's first outline entry",
   node: "a node's id from the outline",
   image: "an image's id from summary.images",
   "table-row": "a table row's id from a table's rows field",
   "list-item": "a list item's id from a list's items field",
 };
 
-/** What `resolved` (resolveAddress) names, as a refusal says it: "a block",
- * "an image", "a table row", "a list item", or the node's type with its article. */
+/** What `resolved` (resolveAddress) names, as a refusal says it: "an image",
+ * "a table row", "a list item", or the node's type with its article. */
 function addressLabel(doc: A.Doc<PageDoc>, resolved: ReturnType<typeof resolveAddress>) {
   if (resolved.kind === "table-row") return "a table row";
   if (resolved.kind === "list-item") return "a list item";
-  if (resolved.kind !== "node") return `${resolved.kind === "image" ? "an" : "a"} ${resolved.kind}`;
+  if (resolved.kind === "image") return "an image";
   let type = "node";
   try {
     type =
@@ -285,15 +314,11 @@ export function resolveAddressFor<K extends keyof typeof KIND_USES>(
   const resolved = resolveAddress(index, address, field);
   if (kinds.some((kind) => kind === resolved.kind))
     return resolved as Extract<typeof resolved, { kind: K }>;
-  const hint =
-    resolved.kind === "block" && kinds.some((kind) => kind === "node")
-      ? " Use an id from outline.entries[].node_id instead of blocks[].node_id."
-      : "";
   throw Object.assign(
     Error(
       `This id names ${addressLabel(doc, resolved)}; ${KIND_USES[resolved.kind]}. ${op} takes ${kinds
         .map((kind) => WANTED[kind])
-        .join(", or ")} as ${field}.${hint}`,
+        .join(", or ")} as ${field}.`,
     ),
     { status: 400, code: "wrong_address_kind", editField: field },
   );

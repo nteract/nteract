@@ -3,9 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "./page.ts";
 import { blockMarkdown, textPath } from "./richtext.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 
@@ -74,7 +80,6 @@ test("replace_nodes rewrites a single node and preserves neighbour ids and comme
     {
       op: "replace_nodes",
       node_id: beta,
-      block: blockAddress(doc, KEY),
       nodes: [now[1], now[2]],
     },
   ]);
@@ -101,7 +106,6 @@ test("replace_nodes rewrites a multi-node range, including first, last, and all 
       op: "replace_nodes",
       node_id: beta,
       through_node_id: gamma,
-      block: blockAddress(doc, KEY),
       nodes: [midIds[1]],
     },
   ]);
@@ -237,9 +241,9 @@ test("replace_nodes refuses when new nodes would join an adjacent list", () => {
 
 test("replace_nodes refuses cross-block, reversed, empty, and non-node addresses", () => {
   const base = page("First\n\nSecond");
-  const twoBlocks = edit(base, [
-    { op: "insert_markdown", markdown: "Other", after_node_id: blockAddress(base, KEY) },
-  ]).doc;
+  const twoBlocks = A.change(base, (draft) => {
+    appendBlock(draft, "Other");
+  });
   const otherKey = orderedBlockIds(twoBlocks)[1];
   const [first, second] = ids(twoBlocks, KEY);
   const [other] = ids(twoBlocks, otherKey);
@@ -269,8 +273,8 @@ test("replace_nodes refuses cross-block, reversed, empty, and non-node addresses
   );
   refused(
     base,
-    [{ op: "replace_nodes", node_id: blockAddress(base, KEY), markdown: "X" }],
-    "wrong_address_kind",
+    [{ op: "replace_nodes", node_id: A.getObjectId(base.blocks[KEY]), markdown: "X" }],
+    "node_not_found",
   );
 });
 

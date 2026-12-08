@@ -3,9 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "./page.ts";
 import { blockMarkdown } from "./richtext.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.ts";
@@ -37,7 +43,6 @@ test("an omitted after_node_id appends after the last node, in the last block", 
   assert.deepEqual(orderedBlockIds(after), [KEY]);
   assert.equal(all(after), "Alpha\n\nBeta\n\nGamma\n\nDelta");
   const [entry] = result.edits;
-  assert.equal(entry.block, blockAddress(doc, KEY));
   assert.equal(entry.node_id, undefined);
   assert.deepEqual(nodeAddresses(after, KEY), [...before, ...entry.nodes]);
 });
@@ -79,7 +84,6 @@ test("a new Page's blank block takes the first insert in place of its empty para
   const { doc: after, result } = edit(doc, [{ op: "insert_markdown", markdown: "First words." }]);
   assert.deepEqual(orderedBlockIds(after), [KEY]);
   assert.equal(all(after), "First words.");
-  assert.equal(result.edits[0].block, blockAddress(after, KEY));
   assert.deepEqual(result.edits[0].nodes, nodeAddresses(after, KEY));
 });
 
@@ -97,13 +101,19 @@ test("comments on the last block stay attached through an append", () => {
   assert.equal(thread.selectionContext.text, "Beta line");
 });
 
-test("a block's id still puts the content in a block of its own", () => {
+test("a block's Automerge object id is refused as an anchor", () => {
   const doc = page("Alpha");
-  const { doc: after, result } = edit(doc, [
-    { op: "insert_markdown", markdown: "Own block", after_node_id: blockAddress(doc, KEY) },
-  ]);
-  assert.equal(orderedBlockIds(after).length, 2);
-  assert.ok(result.edits[0].node_id);
+  assert.throws(
+    () =>
+      edit(doc, [
+        {
+          op: "insert_markdown",
+          markdown: "Own block",
+          after_node_id: A.getObjectId(doc.blocks[KEY]),
+        },
+      ]),
+    (error) => error.code === "node_not_found",
+  );
 });
 
 test("content that would join a list at the edge goes in a new block instead", () => {
@@ -112,7 +122,7 @@ test("content that would join a list at the edge goes in a new block instead", (
   const keys = orderedBlockIds(after);
   assert.equal(keys.length, 2);
   assert.equal(keys[0], KEY);
-  assert.ok(result.edits[0].node_id);
+  assert.ok(result.edits[0].nodes.length > 0);
   assert.equal(blockMarkdown(after.blocks[KEY], PAGE), "Intro\n\n- one\n- two");
   // A list of another kind joins nothing and goes in place.
   const ordered = edit(doc, [{ op: "insert_markdown", markdown: "1. first" }]).doc;
@@ -124,7 +134,7 @@ test("a last block too long to search with a passage operation is left as it is"
   const doc = page(long);
   const { doc: after, result } = edit(doc, [{ op: "insert_markdown", markdown: "Tail." }]);
   assert.equal(orderedBlockIds(after).length, 2);
-  assert.ok(result.edits[0].node_id);
+  assert.ok(result.edits[0].nodes.length > 0);
 });
 
 test("with no blocks, a batch's appends make one new block and fill it", () => {
@@ -142,22 +152,22 @@ test("with no blocks, a batch's appends make one new block and fill it", () => {
 
 test("an append stays out of a block a later operation inserts after", () => {
   // The Page holds two blocks: KEY, then `last`.
-  let doc = page("First");
-  doc = edit(doc, [
-    { op: "insert_markdown", markdown: "> Quote", after_node_id: blockAddress(doc, KEY) },
-  ]).doc;
+  const doc = A.change(page("First"), (draft) => {
+    appendBlock(draft, "> Quote");
+  });
   const last = orderedBlockIds(doc).at(-1);
-  // A later insert after the last block's id goes after it, then the append.
+  const [quote] = nodeAddresses(doc, last);
+  // A later insert after the last block's node goes after it, then the append.
   const after = edit(doc, [
     { op: "insert_markdown", markdown: "Appended" },
-    { op: "insert_markdown", markdown: "After the block", after_node_id: blockAddress(doc, last) },
+    { op: "insert_markdown", markdown: "After the node", after_node_id: quote },
   ]).doc;
-  assert.equal(all(after), "First\n\n> Quote\n\nAfter the block\n\nAppended");
+  assert.equal(all(after), "First\n\n> Quote\n\nAfter the node\n\nAppended");
 });
 
-test("a block stays reserved until its last whole-block edit in a batch", () => {
+test("multiple node edits in a batch keep flow appends in the same block", () => {
   const doc = page("Alpha");
-  const id = blockAddress(doc, KEY);
+  const id = nodeAddresses(doc, KEY)[0];
   const { doc: after } = edit(doc, [
     { op: "replace_match", node_id: id, match_text: "Alpha", replacement: "Beta" },
     { op: "insert_markdown", after_node_id: null, markdown: "Before" },
@@ -165,10 +175,8 @@ test("a block stays reserved until its last whole-block edit in a batch", () => 
     { op: "insert_markdown", markdown: "After" },
   ]);
   const keys = orderedBlockIds(after);
-  assert.equal(keys.length, 2);
-  assert.equal(keys[1], KEY);
-  assert.equal(blockMarkdown(after.blocks[keys[0]], PAGE), "Before");
-  assert.equal(blockMarkdown(after.blocks[KEY], PAGE), "Gamma\n\nAfter");
+  assert.deepEqual(keys, [KEY]);
+  assert.equal(blockMarkdown(after.blocks[KEY], PAGE), "Before\n\nGamma\n\nAfter");
 });
 
 test("an agent's first append and a person's first keystrokes in a blank Page both survive", () => {

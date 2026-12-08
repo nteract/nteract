@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge";
 import { applyComment as applyCommentTo } from "./comments.ts";
 import { projectReadComments as projectReadCommentsOf } from "./read-comments.ts";
 import { currentForm } from "./richtext-test-support.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 // One document plays both roles here: it holds the blocks anchors resolve
 // against and the comments document's `threads`.
@@ -67,7 +67,7 @@ test("compact threads preserve Unicode quotes/coordinates and allowlist document
     "selectionContext",
     "state",
   ]);
-  assert.equal(thread.node_id, blockAddress(doc, "first"));
+  assert.equal(thread.node_id, nodeAddresses(doc, "first")[0]);
   assert.equal(thread.message_count, 2);
   // The thread names its block, so the endpoints carry only their offsets.
   assert.deepEqual(thread.selectionContext, {
@@ -94,7 +94,7 @@ test("state, block and thread selectors intersect without resolving unrelated th
     projectReadComments(doc, { state: "resolved" }).map((value) => value.id),
     [ids.resolved.thread_id],
   );
-  const first = blockAddress(doc, "first");
+  const first = nodeAddresses(doc, "first")[0];
   assert.deepEqual(
     projectReadComments(doc, { state: "open", node_id: first }).map((value) => value.id),
     [ids.first.thread_id],
@@ -104,22 +104,23 @@ test("state, block and thread selectors intersect without resolving unrelated th
     [ids.first.thread_id, ids.resolved.thread_id],
   );
   assert.deepEqual(
-    projectReadComments(doc, { node_id: blockAddress(doc, "second") }).map(
+    projectReadComments(doc, { node_id: nodeAddresses(doc, "second")[0] }).map(
       (value) => value.node_id,
     ),
-    [blockAddress(doc, "second")],
+    [nodeAddresses(doc, "second")[0]],
   );
   assert.deepEqual(
     projectReadComments(doc, { state: "resolved", thread_ids: [ids.first.thread_id] }),
     [],
   );
-  // node_id takes a block's id or a top-level node's id (scoping to passage
-  // threads inside that node); a block's key or unknown id is refused.
+  // node_id takes a top-level node's id (matching whole-block threads mapped to
+  // the block's first node as well as passage threads inside that node); a
+  // block's key or unknown id is refused.
   const [nodeId] = nodeAddresses(doc, "first");
   assert.ok(nodeId);
   assert.deepEqual(
     projectReadComments(doc, { node_id: nodeId }).map((value) => value.id),
-    [ids.first.thread_id],
+    [ids.first.thread_id, ids.resolved.thread_id],
   );
   for (const node_id of ["first", "999999@abcdef"])
     assert.throws(() => projectReadComments(doc, { node_id }), {
@@ -187,7 +188,7 @@ test("deleted messages are body-free tombstones and still count toward the threa
 
 test("deleted blocks remain addressable and removed selections report detached", () => {
   let { doc, ids } = fixture();
-  const second = blockAddress(doc, "second");
+  const second = nodeAddresses(doc, "second")[0];
   doc = A.change(doc, (draft) => {
     delete draft.blocks.second;
     A.splice(draft, ["blocks", "first", "richText"], 8, 10, "");
@@ -222,7 +223,7 @@ test("all selectors are strict and bounded, including UTF-8 identifier bytes", (
     { node_id: "🌊".repeat(65) },
     { node_id: "🌊".repeat(64) },
     { node_id: 3 },
-    { block_id: blockAddress(doc, "first") },
+    { block_id: nodeAddresses(doc, "first")[0] },
     { thread_ids: [] },
     { thread_ids: Array(1) },
     { thread_ids: "thread" },
@@ -249,7 +250,7 @@ test("unknown requested threads fail explicitly before other filters can hide th
   for (const options of [
     { thread_ids: ["missing"] },
     { thread_ids: [ids.first.thread_id, "missing"], state: "resolved" },
-    { thread_ids: ["missing"], node_id: blockAddress(doc, "second") },
+    { thread_ids: ["missing"], node_id: nodeAddresses(doc, "second")[0] },
     { thread_ids: ["__proto__"] },
   ])
     assert.throws(() => projectReadComments(doc, options), {

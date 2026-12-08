@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import {
+  appendBlock,
   applyPageOperation,
   createPageData,
   initializePage,
@@ -15,7 +16,6 @@ import {
 import { textPath, validateRich } from "./richtext.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { decode, encode, PagesView } from "./wordgard-doc.ts";
-import { blockAddress } from "./addresses.ts";
 import { projectReadContent } from "./read-content.ts";
 import { validateCommentSpans } from "./comment-content.ts";
 import { pageCard } from "./page-card.ts";
@@ -38,12 +38,10 @@ const edit = (doc, operations) => {
 };
 // A new Page with `operations` in a block of their own after "Intro".
 const ownBlock = (operations) => {
-  const doc = fresh();
-  const after_node_id = blockAddress(doc, orderedBlockIds(doc)[0]);
-  return edit(
-    doc,
-    operations.map((operation) => ({ ...operation, after_node_id })),
-  );
+  const doc = A.change(fresh(), (draft) => {
+    appendBlock(draft, "");
+  });
+  return edit(doc, operations);
 };
 const view = (view_id = "daily") => ({
   op: "insert_node",
@@ -82,28 +80,20 @@ test("a view lands between two passages: after a node in its block, or appended 
   // A new Page: appends apply in order, into its one block.
   const built = edit(fresh(), [view(), { op: "insert_markdown", markdown: "After" }]);
   assert.deepEqual(markdowns(built.doc), [`Intro\n\n${line("daily")}\n\nAfter`]);
-  const [only] = orderedBlockIds(built.doc);
   assert.deepEqual(
     built.result.edits.map((entry) => entry.block),
-    [blockAddress(built.doc, only), blockAddress(built.doc, only)],
+    [undefined, undefined],
   );
   // One block holding all the prose: one insert after the paragraph the view
   // follows writes it into that block, and a later block stays after it.
-  const start = A.change(A.from(createPageData({ pageId })), (draft) =>
-    initializePage(draft, "Intro\n\nAfter"),
-  );
-  const { doc } = edit(start, [
-    {
-      op: "insert_markdown",
-      markdown: "Tail",
-      after_node_id: blockAddress(start, orderedBlockIds(start)[0]),
-    },
-  ]);
-  const [first] = orderedBlockIds(doc);
-  const intro = projectReadContent(doc, {}).outline[0].node_id;
-  const placed = edit(doc, [{ ...view(), after_node_id: intro }]);
+  const start = A.change(A.from(createPageData({ pageId })), (draft) => {
+    initializePage(draft, "Intro\n\nAfter");
+    appendBlock(draft, "Tail");
+  });
+  const intro = projectReadContent(start, {}).outline[0].node_id;
+  const placed = edit(start, [{ ...view(), after_node_id: intro }]);
   assert.deepEqual(markdowns(placed.doc), [`Intro\n\n${line("daily")}\n\nAfter`, "Tail"]);
-  assert.equal(placed.result.edits[0].block, blockAddress(doc, first));
+  assert.equal(placed.result.edits[0].block, undefined);
 });
 
 test("insert_node refuses a malformed view node, naming the attr and its rule", () => {
@@ -145,7 +135,7 @@ test("insert_node refuses a malformed view node, naming the attr and its rule", 
     ],
     [
       { op: "insert_node", type: "view", attrs: { view_id: "a" }, after_node_id: 7 },
-      /: after_node_id must be a block's or a top-level node's id, or null to insert first$/,
+      /: after_node_id must be a top-level node's id, or null to insert first$/,
     ],
   ])
     assert.throws(() => validateNodeInsertion(op), message, JSON.stringify(op));

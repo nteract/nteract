@@ -9,7 +9,7 @@ import {
   pageActivity,
 } from "./activity.ts";
 import { createProgressTargets } from "../model/presence.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 
@@ -106,7 +106,7 @@ test("progress ranges follow edits, detach on deletion, and never mutate the doc
   doc = A.change(doc, (d) => richFromSource(d, "first"));
   const targets = createProgressTargets(
     doc,
-    [{ node_id: blockAddress(doc, "first"), match_text: "world" }],
+    [{ node_id: nodeAddresses(doc, "first")[0], match_text: "world" }],
     A.getHeads(doc),
   );
   const progress = { ...message().progress[0], targets, until: 2000 };

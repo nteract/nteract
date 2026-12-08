@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, projectPage, applyPageOperation } from "../model/page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  projectPage,
+} from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { projectReadComments } from "../model/read-comments.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { readTargets } from "../model/agent-presence.ts";
 import { PageActivity } from "./page-activity.ts";
 import { readTool } from "./tool-reads.ts";
@@ -216,23 +222,13 @@ test("presence quotes a passage only where the same read returns its block whole
   );
   const firstKey = Object.keys(initial.blocks)[0];
   const doc = A.change(initial, (draft) => {
-    applyPageOperation(draft, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          {
-            op: "insert_markdown",
-            after_node_id: blockAddress(draft, firstKey),
-            markdown: "Other content.",
-          },
-        ],
-      },
-    });
+    appendBlock(draft, "Other content.");
   });
   t.after(() => A.free(doc));
   const heads = A.getHeads(doc);
   const secondKey = Object.keys(doc.blocks).find((key) => key !== firstKey);
-  const [first, second] = [firstKey, secondKey].map((key) => blockAddress(doc, key));
+  const first = nodeAddresses(doc, firstKey)[1];
+  const second = nodeAddresses(doc, secondKey)[0];
 
   const person = { principal: "user:one", displayName: "One", driver: "Browser" };
   const agent = {
@@ -309,7 +305,7 @@ test("presence quotes a passage only where the same read returns its block whole
   const [selection, target, reading] = roster.map((passage) => passage.quote);
   assert.deepEqual(
     [selection, target, reading],
-    ["Keep this passage", "Other content", "First\nKeep this passage."],
+    ["Keep this passage", "Other content", "Keep this passage."],
   );
 
   // A read of the whole Page returns every block, so every quote.
@@ -321,21 +317,21 @@ test("presence quotes a passage only where the same read returns its block whole
   assert.equal(outline.presence, undefined);
   assert.doesNotMatch(JSON.stringify(outline), /Keep this passage|Other content/);
 
-  // A read of some blocks quotes the passages in those blocks. The others
-  // keep where they are and lose only their text.
-  assert.deepEqual(quotes(await body({ node_ids: [first] })), [selection, undefined, reading]);
-  const other = await body({ node_ids: [second] });
-  assert.deepEqual(quotes(other), [undefined, target, undefined]);
+  // Narrowed reads omit quotes for every passage and keep where each sits.
   const located = ({ quote: _quote, ...passage }) => passage;
-  assert.deepEqual(passages(other.presence), [located(roster[0]), roster[1], located(roster[2])]);
-  assert.deepEqual(
-    passages(other.presence).map(({ node_id, status }) => [node_id, status]),
-    [
-      [first, "attached"],
-      [second, "attached"],
-      [first, "attached"],
-    ],
-  );
+  for (const node_id of [first, second]) {
+    const narrowed = await body({ node_ids: [node_id] });
+    assert.deepEqual(quotes(narrowed), [undefined, undefined, undefined]);
+    assert.deepEqual(passages(narrowed.presence), roster.map(located));
+    assert.deepEqual(
+      passages(narrowed.presence).map(({ node_id: id, status }) => [id, status]),
+      [
+        [first, "attached"],
+        [second, "attached"],
+        [first, "attached"],
+      ],
+    );
+  }
 
   // A section or search read returns its blocks in part, so it quotes nothing.
   for (const selector of [{ section: "First" }, { search: ["Keep this"] }]) {
@@ -346,8 +342,7 @@ test("presence quotes a passage only where the same read returns its block whole
     assert.deepEqual(quotes(partial), [undefined, undefined, undefined]);
   }
 
-  // A node is read as `nodes`, never as a whole block, so naming one quotes
-  // nothing; beside a named block, only that block's passages are quoted.
+  // A node is read as `nodes`, and narrowed reads omit quotes.
   const [heading] = nodeAddresses(doc, firstKey);
   const node = await body({ node_ids: [heading] });
   assert.deepEqual(node.blocks, []);
@@ -358,7 +353,7 @@ test("presence quotes a passage only where the same read returns its block whole
   assert.deepEqual(quotes(node), [undefined, undefined, undefined]);
   assert.deepEqual(quotes(await body({ node_ids: [heading, second] })), [
     undefined,
-    target,
+    undefined,
     undefined,
   ]);
 
@@ -404,7 +399,7 @@ test("a read with only page_id returns every block and thread by id; explicit bo
   });
   assert.ok(legacy.body.outline.entries.length > 0);
   assert.ok(legacy.body.outline.entries.every((entry) => entry.block === undefined));
-  assert.equal(legacy.body.comments[0].node_id, blockAddress(doc, blockId));
+  assert.equal(legacy.body.comments[0].node_id, nodeAddresses(doc, blockId)[1]);
   assert.doesNotMatch(JSON.stringify(legacy.body), new RegExp(blockId));
   const body = await read(doc, { comments: "none" });
   assert.equal(body.status, 200);

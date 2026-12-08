@@ -20,9 +20,15 @@ async function eventually(check, timeout = 4000) {
     }
   }
 }
-import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  projectPage,
+} from "../model/page.ts";
 import { orderedBlockIds } from "../model/order.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { Leaf, Slice } from "wordgard/doc";
 import { textPath, blockMarkdown } from "../model/richtext.ts";
 import {
@@ -767,7 +773,10 @@ test("deleting an insert_image block by hand leaves an empty, exportable block",
       initializePage(d, "With image!"),
     );
     let result;
+    let id;
     doc = A.change(doc, (d) => {
+      id = appendBlock(d, "placeholder");
+      const [placeholder] = nodeAddresses(d, id);
       result = applyPageOperation(d, {
         operation: "edit_page",
         arguments: {
@@ -776,25 +785,23 @@ test("deleting an insert_image block by hand leaves an empty, exportable block",
               op: "insert_image",
               asset_id: "a".repeat(64),
               alt: "cat",
-              after_node_id: blockAddress(d, orderedBlockIds(d)[0]),
+              after_node_id: placeholder,
             },
+            { op: "delete_node", node_id: placeholder },
           ],
         },
       });
     });
-    // The viewer names blocks by key; the result names the new block by id.
-    const id = orderedBlockIds(doc).find(
-        (key) => blockAddress(doc, key) === result.edits[0].node_id,
-      ),
-      replica = {
-        get doc() {
-          return doc;
-        },
-        change(fn) {
-          doc = A.change(doc, fn);
-        },
-        observeChange: () => () => {},
-      };
+    assert.equal(nodeAddresses(doc, id)[0], result.edits[0].nodes[0]);
+    const replica = {
+      get doc() {
+        return doc;
+      },
+      change(fn) {
+        doc = A.change(doc, fn);
+      },
+      observeChange: () => () => {},
+    };
     const editor = editorFor(replica, id),
       [pos] = imagePositions(editor.state.doc);
     remove(editor, pos);

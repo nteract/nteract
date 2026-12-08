@@ -53,12 +53,11 @@ test("a section move keeps its comments attached; a retry replays the receipt", 
       },
     ],
   });
-  const block = { node_id: written.result.edits[0].block };
   const [one, firstBody, two, secondBody] = written.result.edits[0].nodes;
   const commented = await call("manage_page_comment", {
     nonce: nonce(),
     action: "add",
-    node_id: block.node_id,
+    node_id: secondBody,
     selected_text: "Second body",
     revision: written.revision,
     body: "Check this",
@@ -73,7 +72,7 @@ test("a section move keeps its comments attached; a retry replays the receipt", 
   const moved = await call("edit_page", request);
   const [edit] = moved.result.edits;
   assert.equal(edit.op, "move_nodes");
-  assert.equal(edit.block, block.node_id);
+  assert.equal(edit.block, undefined);
   assert.equal(edit.nodes.length, 2);
   assert.equal(edit.comments_moved, 1);
   assert.deepEqual(moved.comments, {
@@ -120,13 +119,12 @@ test("a move and a comment call may carry the same nonce", async (t) => {
       },
     ],
   });
-  const block = { node_id: written.result.edits[0].block };
   const [, beta, gamma] = written.result.edits[0].nodes;
   const shared = nonce();
   const commented = await call("manage_page_comment", {
     nonce: shared,
     action: "add",
-    node_id: block.node_id,
+    node_id: beta,
     selected_text: "note",
     revision: written.revision,
     body: "Keep",
@@ -225,12 +223,11 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
       },
     ],
   });
-  const block = { node_id: written.result.edits[0].block };
   const [, beta, gamma] = written.result.edits[0].nodes;
   const commented = await call("manage_page_comment", {
     nonce: nonce(),
     action: "add",
-    node_id: block.node_id,
+    node_id: beta,
     selected_text: "note",
     revision: written.revision,
     body: "Keep",

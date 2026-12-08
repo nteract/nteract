@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { BUILD_FORMATS } from "../model/document-types.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { cbor } from "../shared/cbor.ts";
 import { hostTreeOf } from "../sync/host-handle.ts";
 import { decodeFrame, encodeFrame } from "../sync/wire.ts";
@@ -554,10 +554,10 @@ test("a render socket reads as its minter: removing the member closes it and ref
 test("a render socket is never served the comments document; a member's socket is", async (t) => {
   const h = await setup(t);
   const live = h.page.handle.doc();
-  const block = blockAddress(live, Object.keys(live.blocks)[0]);
+  const [node] = nodeAddresses(live, Object.keys(live.blocks)[0]);
   const commented = await h.tool("member", "manage_page_comment", {
     action: "add",
-    node_id: block,
+    node_id: node,
     body: "Looks good",
   });
   assert.equal(commented.status, 200, JSON.stringify(commented.body));

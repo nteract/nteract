@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { world } from "./projects-fixture.mjs";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import worker from "./index.ts";
 import { ServerSessionGrantRejected } from "@nteract/session";
@@ -1477,7 +1477,7 @@ test("comment pictures are limited to readable Pages and their visible human aut
     broadcast() {},
   };
   const doc = host.handle.doc();
-  const node_id = blockAddress(doc, Object.keys(doc.blocks)[0]);
+  const node_id = nodeAddresses(doc, Object.keys(doc.blocks)[0])[0];
   const comment = (args, headers) =>
     tool(owner, "manage_page_comment", { page_id: page, nonce: w.key(), ...args }, headers);
   const add = { action: "add", node_id, body: "Hello" };

@@ -5,7 +5,7 @@ import featureFile from "./features.json" with { type: "json" };
 import { MARK_REGISTRY } from "./marks.ts";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { applyComment } from "./comments.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { newCommentsDoc } from "./comments-test-support.mjs";
 import {
   BUILD_FEATURES,
@@ -136,7 +136,7 @@ test("strikethrough and horizontal rules stamp their features in the same change
             operations: [
               {
                 op: "format_match",
-                node_id: blockAddress(draft, orderedBlockIds(draft)[0]),
+                node_id: nodeAddresses(draft, orderedBlockIds(draft)[0])[0],
                 match_text: "Friday",
                 add: { strike: true },
               },
@@ -277,7 +277,12 @@ test("baseline content never writes a stamp", (t) => {
   let doc = page("Some **bold** and *em* text with [a link](https://example.org).");
   const id = orderedBlockIds(doc)[0];
   doc = patch(doc, [
-    { op: "format_match", node_id: blockAddress(doc, id), match_text: "text", add: { code: true } },
+    {
+      op: "format_match",
+      node_id: nodeAddresses(doc, id)[0],
+      match_text: "text",
+      add: { code: true },
+    },
   ]);
   const comments = A.change(
     newCommentsDoc(),
@@ -322,7 +327,7 @@ test("a writer stamps a feature in the same change as the content needing it", (
             operations: [
               {
                 op: "format_match",
-                node_id: blockAddress(draft, orderedBlockIds(draft)[0]),
+                node_id: nodeAddresses(draft, orderedBlockIds(draft)[0])[0],
                 match_text: "Friday",
                 add: { highlight: "green" },
               },
@@ -367,7 +372,7 @@ test("replace_match carries a shared non-baseline mark and its stamp", (t) => {
   doc = patch(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "flagged",
       replacement: "noted",
     },

@@ -7,14 +7,21 @@ import { Leaf } from "wordgard/doc";
 import { Blockquote, HorizontalRule, Paragraph } from "wordgard/types";
 import { decode, encode, PagesDataframe, schema } from "./wordgard-doc.ts";
 import { blockAddresses } from "./node-addresses.ts";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "./page.ts";
 import { positionForInsertion } from "./order.ts";
 import { blockMarkdown, parseMarkdown, richDoc, textPath } from "./richtext.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { projectReadContent } from "./read-content.ts";
 import { projectReadChanges } from "./read-changes.ts";
 import { MAX_NODE_ID, nodeIds } from "./node-ids.ts";
-import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.ts";
+import { addressIndex, nodeAddresses, resolveAddress } from "./addresses.ts";
+import { imageIds } from "./image-ids.ts";
 import { SHAPES, pageWithSpans } from "../test/address-inputs.mjs";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
@@ -51,8 +58,16 @@ const projected = (markdown) => {
 const edit = (doc, operations) => run(doc, "edit_page", operations);
 const patch = (doc, operations) => run(doc, "edit_page", operations).doc;
 /** The outline entries of block `id`. */
-const outline = (doc, id) =>
-  projectReadContent(doc, { include_content: false, node_ids: [blockAddress(doc, id)] }).outline;
+const outline = (doc, id) => {
+  const all = projectReadContent(doc, { include_content: false }).outline;
+  let offset = 0;
+  for (const key of orderedBlockIds(doc)) {
+    const count = nodeAddresses(doc, key).length;
+    if (key === id) return all.slice(offset, offset + count);
+    offset += count;
+  }
+  return [];
+};
 const resolve = (doc, address) => resolveAddress(addressIndex(doc), address);
 const idOf = (doc, id, type) => outline(doc, id).find((entry) => entry.type === type).node_id;
 const refuses = (doc, operations, check) => assert.throws(() => edit(doc, operations), check);
@@ -127,26 +142,26 @@ test("a node keeps its id through text, mark and attribute edits and edits aroun
   let after = patch(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: before[1],
       match_text: "Plan",
       replacement: "Plan for Q4",
     },
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: before[3],
       match_text: "quoted",
       add: { strong: true },
     },
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: before[1],
       match_text: "Plan for Q4",
       attrs: { level: 3 },
     },
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "2", attrs: { align: "right" } },
+    { op: "set_node", node_id: before[4], match_text: "2", attrs: { align: "right" } },
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: before[0],
       match_text: "Intro",
       replacement: "Opening",
     },
@@ -159,7 +174,7 @@ test("a node keeps its id through text, mark and attribute edits and edits aroun
   after = patch(after, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: before[6],
       match_text: "Closing",
       type: "heading",
       attrs: { level: 2 },
@@ -189,13 +204,12 @@ test("a node keeps its id through text, mark and attribute edits and edits aroun
     );
 });
 
-test("a block's id and its nodes' ids hold through rewrites, moves, save and load, and merges", () => {
+test("a block's nodes' ids hold through rewrites, moves, save and load, and merges", () => {
   const { doc: base, id } = fixture("## Plan\n\nFirst words\n\n---\n\nClosing words");
-  const doc = edit(base, [
-    { op: "insert_markdown", markdown: "Second block", after_node_id: blockAddress(base, id) },
-  ]).doc;
+  const doc = A.change(A.clone(base), (draft) => {
+    appendBlock(draft, "Second block");
+  });
   const [, second] = orderedBlockIds(doc);
-  const block = blockAddress(doc, id);
   const nodes = nodeAddresses(doc, id);
   const peer = A.change(A.clone(doc, { actor: "cd".repeat(16) }), (draft) =>
     A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("First") + 5, 0, " typed"),
@@ -208,19 +222,18 @@ test("a block's id and its nodes' ids hold through rewrites, moves, save and loa
       markdown: "## New\n\nText",
     },
   ]);
-  // A rewrite reports the block's id and its new nodes' ids.
+  // A rewrite reports its new nodes' ids and omits internal block ids.
   assert.deepEqual(rewrite.result.edits, [
     {
       op: "replace_nodes",
       node_id: nodes[0],
       through_node_id: nodes.at(-1),
-      block,
       nodes: nodeAddresses(rewrite.doc, id),
     },
   ]);
   // Each row: what happened, the document after it, and whether the block's
-  // nodes keep their ids. A Markdown rewrite keeps the block's id; its nodes
-  // get fresh ids where the rewrite replaces them.
+  // nodes keep their ids. A Markdown rewrite's nodes get fresh ids where
+  // replaced, while moves, save/load, and concurrent edits keep node ids.
   const rows = [
     ["replace_nodes", rewrite.doc, false],
     [
@@ -242,8 +255,6 @@ test("a block's id and its nodes' ids hold through rewrites, moves, save and loa
   ];
   for (const [label, after, keepsNodes] of rows) {
     assert.ok(Object.hasOwn(after.blocks, id), label);
-    assert.equal(blockAddress(after, id), block, label);
-    assert.deepEqual(resolve(after, block), { kind: "block", key: id }, label);
     assert.equal(outline(after, id)[0].block, undefined, label);
     if (keepsNodes) assert.deepEqual(nodeAddresses(after, id), nodes, label);
   }
@@ -257,9 +268,7 @@ test("delete_node removes one node and leaves its neighbours and their ids alone
   const ids = outline(doc, id).map((entry) => entry.node_id);
   const table = idOf(doc, id, "table");
   const { doc: after, result } = edit(doc, [{ op: "delete_node", node_id: table }]);
-  assert.deepEqual(result.edits, [
-    { op: "delete_node", node_id: table, block: blockAddress(doc, id), type: "table" },
-  ]);
+  assert.deepEqual(result.edits, [{ op: "delete_node", node_id: table, type: "table" }]);
   assert.equal(
     blockMarkdown(after.blocks[id]),
     projected(SOURCE.replace("| a | b |\n| --- | --- |\n| 1 | 2 |\n\n", "")),
@@ -316,7 +325,7 @@ test("delete_node on a block's only node, set_node on its first paragraph, and a
   const heading = patch(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: only.node_id,
       match_text: "Only",
       type: "heading",
       attrs: { level: 2 },
@@ -344,12 +353,14 @@ test("delete_node on a block's only node, set_node on its first paragraph, and a
 
 test("delete_node removes a dataframe and an unknown node, which have no text", () => {
   let { doc } = fixture("Intro");
+  doc = A.change(A.clone(doc), (draft) => {
+    appendBlock(draft, "");
+  });
   doc = edit(doc, [
     {
       op: "insert_node",
       type: "dataframe",
       attrs: { asset_id: assetId, title: "T" },
-      after_node_id: blockAddress(doc, orderedBlockIds(doc)[0]),
     },
   ]).doc;
   const block = orderedBlockIds(doc)[1];
@@ -442,13 +453,9 @@ test("delete_node refuses an id that doesn't name a live node", () => {
     error.code === "node_not_found" && /read the Page again/i.test(error.message);
   refuses(gone, [{ op: "delete_node", node_id: table }], notFound);
   // An id names its node in whichever block holds it, with no block beside it.
-  const other = edit(doc, [
-    {
-      op: "insert_markdown",
-      markdown: "## Elsewhere\n\nStays",
-      after_node_id: blockAddress(doc, id),
-    },
-  ]).doc;
+  const other = A.change(A.clone(doc), (draft) => {
+    appendBlock(draft, "## Elsewhere\n\nStays");
+  });
   const otherId = orderedBlockIds(other)[1];
   const elsewhere = edit(other, [
     { op: "delete_node", node_id: outline(other, otherId)[0].node_id },
@@ -468,12 +475,15 @@ test("delete_node refuses an id that doesn't name a live node", () => {
   refuses(
     doc,
     [{ op: "insert_markdown", markdown: "x", after_node_id: "1@ab" }],
-    /^Error: after_node_id doesn't name a block, node or image in this Page/,
+    /^Error: after_node_id doesn't name a node or image in this Page/,
   );
-  // A block's id names a block, which delete_node doesn't take.
+  // Internal block object ids are not part of the agent address space.
+  refuses(doc, [{ op: "delete_node", node_id: A.getObjectId(doc.blocks[id]) }], notFound);
+  // An image address is wrong_address_kind for delete_node.
+  const imageId = imageIds(doc, id)[0].id;
   refuses(
     doc,
-    [{ op: "delete_node", node_id: blockAddress(doc, id) }],
+    [{ op: "delete_node", node_id: imageId }],
     (error) => error.code === "wrong_address_kind" && error.status === 400,
   );
   // block_id is not a field of the operation.
@@ -519,7 +529,7 @@ test("concurrent deletes of the same node, or a delete beside a text edit, merge
   const typed = patch(A.clone(doc, { actor: "03".repeat(16) }), [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: outline(doc, id).at(-1).node_id,
       match_text: "Closing",
       replacement: "Final",
     },
@@ -538,7 +548,7 @@ test("read_page_changes names the node it reports by id, deleted ones included",
   after = patch(after, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: heading,
       match_text: "Plan",
       replacement: "Roadmap",
     },
@@ -737,7 +747,7 @@ test("delete_node beside a peer typing into the same node merges into a valid tr
   const typed = patch(A.clone(doc, { actor: "05".repeat(16) }), [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: quote,
       match_text: "quoted",
       replacement: "quoted text",
     },
@@ -781,7 +791,7 @@ test("text a peer typed into a node deleted after a rule or dataframe reads as a
     const typed = patch(A.clone(doc, { actor: "05".repeat(16) }), [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: last,
         match_text: "doomed",
         replacement: "kept",
       },
@@ -816,7 +826,7 @@ function expectMarkedByNextWrite(doc, id, markdown) {
   const written = patch(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: entries[0].node_id,
       match_text: "Intro",
       replacement: "Opening",
     },
@@ -840,7 +850,7 @@ test("text a merge leaves with no marker reads, has no id, and the next write ma
     const typed = patch(A.clone(doc, { actor: "0b".repeat(16) }), [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: outline(doc, id)[0].node_id,
         match_text: "words",
         replacement: "words typed",
       },
@@ -859,7 +869,7 @@ test("text a merge leaves with no marker reads, has no id, and the next write ma
     const written = patch(merged, [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: outline(merged, id)[1].node_id,
         match_text: "Second",
         replacement: "Last",
       },
@@ -876,7 +886,7 @@ test("text a merge leaves with no marker reads, has no id, and the next write ma
     const typed = patch(A.clone(doc, { actor: "0b".repeat(16) }), [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: outline(doc, id)[2].node_id,
         match_text: "Doomed",
         replacement: "Kept",
       },
@@ -908,7 +918,7 @@ test("a list's id is its first item's marker, and goes when that marker does", (
   const edited = patch(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: list,
       match_text: "three",
       replacement: "third",
     },
@@ -931,7 +941,7 @@ test("a list's id is its first item's marker, and goes when that marker does", (
   );
 });
 
-test("read_page_changes reports a block without node ids as a whole block", () => {
+test("read_page_changes requires resync when a block lacks node ids", () => {
   const { doc: base, id } = fixture("| a | b |\n| --- | --- |\n| After | 2 |\n\n## Heading");
   const since = A.getHeads(base);
   const doc = A.change(base, (draft) =>
@@ -942,12 +952,10 @@ test("read_page_changes reports a block without node ids as a whole block", () =
       isEmbed: false,
     }),
   );
-  const { changes } = projectReadChanges(doc, { since_heads: since });
-  assert.deepEqual(
-    changes.map((change) => [change.scope, change.change]),
-    [["block", "updated"]],
+  assert.throws(
+    () => projectReadChanges(doc, { since_heads: since }),
+    (error) => error.status === 409 && error.code === "resync_required",
   );
-  assert.match(changes[0].markdown, /Unsupported node: future-chart/);
 });
 
 test("a task list keeps its id when an item is checked", () => {
@@ -957,7 +965,7 @@ test("a task list keeps its id when an item is checked", () => {
     const checked = patch(doc, [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: list,
         match_text: target,
         attrs: { checked: true },
       },
@@ -985,7 +993,6 @@ test("delete_node with through_node_id deletes a run of nodes and reports the co
       node_id: heading,
       through_node_id: quote,
       deleted: 3,
-      block: blockAddress(doc, id),
       type: "heading",
     },
   ]);
@@ -1026,9 +1033,9 @@ test("delete_node with through_node_id refuses joins, cross-block runs, and reve
     (error) => error.code === "invalid_delete" && error.status === 400,
   );
   // Cross-block range.
-  const twoBlocks = edit(doc, [
-    { op: "insert_markdown", markdown: "Other", after_node_id: blockAddress(doc, id) },
-  ]).doc;
+  const twoBlocks = A.change(A.clone(doc), (draft) => {
+    appendBlock(draft, "Other");
+  });
   const otherId = orderedBlockIds(twoBlocks)[1];
   const otherNode = outline(twoBlocks, otherId)[0].node_id;
   refuses(

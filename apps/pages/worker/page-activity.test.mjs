@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { PageActivity, ACTIVITY_LIMITS } from "./page-activity.ts";
 import { pageAccess } from "./access.ts";
 
@@ -42,7 +42,7 @@ function fixture(t, markdown = "A visible selected passage. Another useful passa
     options,
     doc,
     blockId: Object.keys(doc.blocks)[0],
-    block: blockAddress(doc, Object.keys(doc.blocks)[0]),
+    node: nodeAddresses(doc, Object.keys(doc.blocks)[0])[0],
     profiles(value) {
       profiles = value;
     },
@@ -64,7 +64,7 @@ test("progress leases separate two agents on one account without changing docume
     heads = A.getHeads(f.doc);
   const one = report(
     f,
-    { targets: [{ node_id: f.block, match_text: "selected passage" }], revision: "r1" },
+    { targets: [{ node_id: f.node, match_text: "selected passage" }], revision: "r1" },
     identity(),
     heads,
   );
@@ -170,7 +170,8 @@ test("bounded progress count and aggregate UTF-8 budget reject before changing e
   for (let i = 0; i < ACTIVITY_LIMITS.perPrincipal; i++) report(f);
   assert.throws(() => report(f), { status: 429 });
   f.activity.close();
-  const targets = passages.map((match_text) => ({ node_id: f.block, match_text }));
+  const nodes = nodeAddresses(f.doc, f.blockId);
+  const targets = passages.map((match_text, index) => ({ node_id: nodes[index], match_text }));
   let rejected = false;
   for (let i = 0; i < ACTIVITY_LIMITS.progress; i++) {
     const person = identity({ principal: `user:${i}` });
@@ -243,6 +244,57 @@ test("reverse selections trust live native peers and expire on server time or di
 const blockTarget = (f) => [{ kind: "block", block_id: f.blockId }];
 // An API-key agent session.
 const agentIdentity = (extra = {}) => identity({ credentialKind: "api-key", ...extra });
+
+test("an agent reads a selection by its node and offsets from that node's marker", (t) => {
+  const f = fixture(t, "First paragraph.\n\nSecond paragraph.");
+  const profile = identity();
+  f.profiles({ browser: profile });
+  const path = ["blocks", f.blockId, "richText"];
+  const text = f.doc.blocks[f.blockId].richText;
+  const [first, second] = nodeAddresses(f.doc, f.blockId);
+  const send = (from, to) =>
+    f.activity.receive({
+      senderId: "browser",
+      message: {
+        kind: "selection",
+        value: {
+          block_id: f.blockId,
+          start: A.getCursor(f.doc, path, from),
+          end: A.getCursor(f.doc, path, to),
+          backward: false,
+          heads: A.getHeads(f.doc),
+        },
+      },
+    });
+  const selection = () => f.activity.read(f.doc).participants[0].selection;
+  // "Second" sits in the second node; its marker is that node's unit 0.
+  const at = text.indexOf("Second");
+  send(at, at + "Second".length);
+  assert.deepEqual(
+    [selection().node_id, selection().start_utf16, selection().end_utf16, selection().quote],
+    [second, 1, 1 + "Second".length, "Second"],
+  );
+  assert.equal("block_id" in selection(), false);
+  // A caret after the first node's last character is at that node's end,
+  // though the block offset is where the second node's marker stands.
+  const boundary = text.indexOf("Second") - 1;
+  send(boundary, boundary);
+  assert.deepEqual(
+    [selection().kind, selection().node_id, selection().caret_utf16],
+    ["caret", first, boundary],
+  );
+});
+
+test("an agent reads another agent's block-level write as the node it wrote", (t) => {
+  const f = fixture(t, "First paragraph.\n\nSecond paragraph.");
+  const [, second] = nodeAddresses(f.doc, f.blockId);
+  const path = ["blocks", f.blockId, "richText"];
+  const at = A.getCursor(f.doc, path, f.doc.blocks[f.blockId].richText.indexOf("Second") - 1);
+  f.activity.agentEvent(agentIdentity(), "write", [{ kind: "block", block_id: f.blockId, at }]);
+  assert.deepEqual(f.activity.read(f.doc).agents[0].targets, [{ kind: "node", node_id: second }]);
+  // Browsers still get the block key, and draw a dot on the block.
+  assert.equal(f.broadcasts.at(-1).agents[0].targets[0].block_id, f.blockId);
+});
 
 test("agent presence publishes its fade and expiry and follows them without a host timer", (t) => {
   const f = fixture(t);

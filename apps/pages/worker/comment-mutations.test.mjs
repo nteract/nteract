@@ -4,10 +4,11 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
 import { applyComment, projectComments } from "../model/comments.ts";
+import { projectReadComments } from "../model/read-comments.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
 import { textPath } from "../model/richtext.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { COMMENTS_DOC, documentMutation, PAGE_DOC } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 
@@ -48,7 +49,8 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
   );
   let comments = A.clone(commentsGenesis(crypto.randomUUID()));
   const id = Object.keys(doc.blocks)[0];
-  const block = blockAddress(doc, id);
+  const nodes = () => nodeAddresses(doc, id);
+  const node = nodes()[0];
   const identity = { principal: "user:comment-fixture", displayName: "Agent", driver: "Codex" };
   const handle = {
     doc: () => comments,
@@ -120,7 +122,8 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
     handle,
     page: () => doc,
     id,
-    block,
+    node,
+    nodes,
     context,
     native,
     nativeComments: (fn) => {
@@ -145,7 +148,7 @@ test("thread actions succeed after browser typing in the same block", async (t) 
   const f = fixture(t);
   const added = await documentMutation(
     f.context(
-      await f.args({ action: "add", node_id: f.block, selected_text: "Beta", body: "Why?" }),
+      await f.args({ action: "add", node_id: f.nodes()[1], selected_text: "Beta", body: "Why?" }),
     ),
   );
   const { thread_id, message_id } = added.result;
@@ -217,7 +220,7 @@ test("a passage comment from an older read anchors the passage the caller saw", 
   const f = fixture(t);
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: f.nodes()[1],
     selected_text: "Beta",
     body: "Look",
   });
@@ -240,7 +243,7 @@ test("occurrence counts copies at the read revision, not the current one", async
   const f = fixture(t, "apple one, apple two.");
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     selected_text: "apple",
     occurrence: 2,
     body: "This one",
@@ -270,9 +273,10 @@ test("omitted occurrence must be unique inside the node at the read revision", a
 
 test("a passage deleted after the read returns edit_conflict without recording", async (t) => {
   const f = fixture(t);
+  const betaNode = f.nodes()[1];
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: betaNode,
     selected_text: "Beta",
     body: "Gone",
   });
@@ -284,7 +288,7 @@ test("a passage deleted after the read returns edit_conflict without recording",
   await assert.rejects(documentMutation(f.context(args)), (error) => {
     assert.equal(error.status, 409);
     assert.equal(error.code, "edit_conflict");
-    assert.deepEqual(error.details.conflicts, [{ node_id: f.block, reason: "target_detached" }]);
+    assert.deepEqual(error.details.conflicts, [{ node_id: betaNode, reason: "target_detached" }]);
     assert.deepEqual(error.details.current_heads, A.getHeads(f.page()));
     return true;
   });
@@ -295,7 +299,7 @@ test("a passage deleted after the read returns edit_conflict without recording",
 
 test("a passage comment rejects an unknown, missing or malformed revision", async (t) => {
   const f = fixture(t);
-  const add = { action: "add", node_id: f.block, selected_text: "Beta", body: "Hi" };
+  const add = { action: "add", node_id: f.nodes()[1], selected_text: "Beta", body: "Hi" };
   await assert.rejects(
     documentMutation(f.context(await f.args({ ...add, revision: "r999" }))),
     rejectsWith(409, "resync_required"),
@@ -313,26 +317,70 @@ test("a passage comment rejects an unknown, missing or malformed revision", asyn
   assert.equal(operationEntries(f).length, 0);
 });
 
-test("a block comment needs only its block to exist now", async (t) => {
+test("a comment without selected_text anchors to the node it names", async (t) => {
   const f = fixture(t);
   const stale = await f.revision();
   f.type("Alpha", " typed");
   await documentMutation(
-    f.context(
-      await f.args({ action: "add", node_id: f.block, body: "Block note", revision: stale }),
-    ),
+    f.context(await f.args({ action: "add", node_id: f.node, body: "Node note", revision: stale })),
   );
-  // A block comment takes no revision at all.
+  // A node comment without selection takes no revision at all.
+  const [, second] = f.nodes();
   await documentMutation(
-    f.context({ nonce: `bare-${crypto.randomUUID()}`, node_id: f.block, body: "Bare" }),
+    f.context({ nonce: `bare-${crypto.randomUUID()}`, node_id: second, body: "Bare" }),
   );
-  assert.deepEqual(f.comments()[0].target, { kind: "block", blockId: f.id });
+  // Each thread covers its node as it stands now, from the node's marker,
+  // never the block.
+  assert.deepEqual(
+    f.comments().map(({ target }) => [target.kind, target.quote]),
+    [
+      ["selection", "\nAlpha typed first."],
+      ["selection", "\nBeta second."],
+    ],
+  );
+  const read = (options) =>
+    projectReadComments(f.page(), { state: "all", ...options }, f.handle.doc());
+  const byBody = Object.fromEntries(
+    read({ include_messages: true }).map((thread) => [thread.messages[0].body, thread]),
+  );
+  assert.equal(byBody["Node note"].node_id, f.node);
+  assert.equal(byBody.Bare.node_id, second);
+  // Offsets count from the node's opening marker, which is unit 0.
+  assert.deepEqual(byBody.Bare.selectionContext, {
+    status: "attached",
+    text: "\nBeta second.",
+    start: { offsetUtf16: 0 },
+    end: { offsetUtf16: 1 + "Beta second.".length },
+  });
+  // Clearing the node's text leaves its marker, and the thread stays on it.
+  f.native((draft) => {
+    const at = draft.blocks[f.id].richText.indexOf("Beta second.");
+    A.splice(draft, textPath(f.id), at, "Beta second.".length, "Rewritten.");
+  });
+  assert.equal(read({ node_id: f.nodes()[1] })[0]?.id, byBody.Bare.id);
+  assert.deepEqual(
+    read({ node_id: second }).map((thread) => thread.id),
+    [byBody.Bare.id],
+  );
+  // Deleting the node detaches its thread and leaves the other attached.
+  f.native((draft) => {
+    const text = draft.blocks[f.id].richText;
+    const at = text.indexOf("Rewritten.");
+    A.splice(draft, textPath(f.id), at - 1, "Rewritten.".length + 1);
+  });
+  assert.deepEqual(
+    read().map((thread) => [thread.node_id, thread.selectionContext.status]),
+    [
+      [f.node, "attached"],
+      [null, "detached"],
+    ],
+  );
   f.native((draft) => {
     delete draft.blocks[f.id];
   });
   await assert.rejects(
     documentMutation(
-      f.context(await f.args({ action: "add", node_id: f.block, body: "Late", revision: stale })),
+      f.context(await f.args({ action: "add", node_id: f.node, body: "Late", revision: stale })),
     ),
     rejectsWith(400),
   );
@@ -342,7 +390,7 @@ test("an exact retry replays its receipt after the passage is later deleted", as
   const f = fixture(t);
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: f.nodes()[1],
     selected_text: "Beta",
     body: "Once",
   });

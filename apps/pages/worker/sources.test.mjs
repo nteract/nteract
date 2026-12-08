@@ -854,11 +854,9 @@ test("stored usage tables follow or pin in place; deletion is fenced, durable an
     { op: "insert_node", type: "dataframe", attrs: { asset_id: first, title: "Usage" } },
   ]);
   const node_id = inserted.result.edits[0].nodes[0];
-  // The table goes into the Page's last block; the receipt names that block.
-  const block_id = inserted.result.edits[0].block;
   const comment = await h.tool(h.host, "manage_page_comment", {
     action: "add",
-    node_id: block_id,
+    node_id,
     body: "Keep this table",
     nonce: "table-comment",
   });
@@ -867,7 +865,8 @@ test("stored usage tables follow or pin in place; deletion is fenced, durable an
   const table = async (host) => {
     const read = await h.tool(host, "read_page", { comments: "all", include_content: false });
     assert.equal(read.status, 200, JSON.stringify(read.body));
-    assert.equal(read.body.comments[0].node_id, block_id);
+    // The comment stays on the table it names through each change to it.
+    assert.equal(read.body.comments[0].node_id, node_id);
     return read.body.outline.entries.find((n) => n.type === "dataframe");
   };
   assert.deepEqual((await table(h.host)).attrs.binding, { source_id: "usage" });

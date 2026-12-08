@@ -39,8 +39,14 @@ live in their own document (`pages.comments` format 2) and anchor to the Page
 with cursors.
 
 To people and agents, a Page is one flow of nodes: paragraphs, headings,
-lists, images, views and dataframes in order. Blocks are a storage detail. A
-Page made in the browser or built by agent appends already stays in one block.
+lists, images, views and dataframes in order. Blocks are an internal storage
+detail that keeps per-block work bounded: resolving 1,000 paragraphs costs 3 ms
+in blocks of 100 versus 33 ms in one block (3 ms versus 350 ms at 10,000), and
+in the editor a line break costs 17 ms at 16 KB versus 199 ms at 115 KB. Blocks
+are hidden from the agent contract (no block IDs are addressed or returned). A
+Page made in the browser or built by agent appends stays in one block until it
+grows large, when a new block starts on append only; existing text is never
+split automatically, and multi-block Pages need no migration.
 
 Merge invariants every reader follows:
 
@@ -67,17 +73,17 @@ Merge invariants every reader follows:
    agent read, merge with newer work, and report the merged result for touched
    nodes. Because requests already name the revision handle, this changes no
    request shape.
-2. **Editor tree-carry on large single-block Pages.** The host reads each block
+2. **Editor tree-carry and bounded block storage.** The host reads each block
    once per batch ([model/block-reads.ts](model/block-reads.ts)), but the
    editor still re-reads the whole block for every structural or formatting
    write ([viewer/wordgard-binding.ts](viewer/wordgard-binding.ts)): one
    block of ~115 KB costs ~199 ms per line break (17 ms at 16 KB), with
    `A.spans` alone costing ~80 ms on 100,000 units and called twice per
    structural write. Carry the editor's tree through structural and formatting
-   writes as it already does for typing, then re-measure. If a measured Page
-   still needs it, start a new block on append only; never split existing text
-   automatically (splitting detaches comments on the moved tail and drops
-   in-flight edits).
+   writes as it already does for typing, then re-measure. Keep blocks as the
+   bounded storage unit and start a new block on append only when a block gets
+   large; never split existing text automatically (splitting detaches comments
+   on the moved tail and drops in-flight edits).
    - **Per-Page passage limits:** Passage operations cap block size at 262,144
      UTF-16 units ([model/replace-match.ts](model/replace-match.ts)). Raising
      that waits on a target-scope guard
@@ -85,18 +91,18 @@ Merge invariants every reader follows:
      the whole document. In-place inserts, `replace_nodes` and `move_nodes`
      share a 3,000,000-unit per-batch read budget
      ([model/insert-in-place.ts](model/insert-in-place.ts)).
-3. **Explicit multi-block join.** Writing later blocks into the first deletes
-   their text objects, so in-flight edits to them are lost, offline comments
-   detach, and their nodes get new ids. The host never joins on its own. Add an
-   explicit join action (a content edit inside format 3, not a format change)
-   that refuses at a stale revision, rewrites visible comment anchors as a host
-   write, and returns the new ids. Multi-block Pages nobody joins stay readable
-   and editable node by node.
-4. **Finish retiring block-ID agent addressing and harden `move_nodes`.** With
-   in-place inserts, `replace_nodes`, range `delete_node`, and `move_nodes`
-   replacing the legacy block operations, finish removing remaining block-ID
-   addressing from the agent contract so the block key stays internal to
-   storage, sync, presence, and the comments document.
+3. **Cross-block seams.** Blocks are hidden from the agent contract, so multi-block
+   Pages need no migration and the host never joins blocks on its own. Fix the
+   seams that still stop at an internal block edge:
+   - Allow `delete_node`, `replace_nodes`, and `move_nodes` ranges (`node_id`
+     through `through_node_id`) to span across internal block boundaries.
+   - Allow browser selections and comment selections to cross an internal block
+     edge.
+   - Start a new block on append only when a block grows large, keeping existing
+     nodes and comment anchors untouched.
+4. **Harden `move_nodes`.** Block-ID agent addressing is retired from the agent
+   contract so the block key stays internal to storage, sync, presence wire,
+   and the comments document.
    - **Open details on `move_nodes`:** (a) Journal Page and comment-anchor
      rewrites in one entry to close the restart window between the two writes;
      (b) run a concurrent-writer eval alongside typing into moved nodes;
@@ -121,7 +127,6 @@ Merge invariants every reader follows:
 | --- | --- | --- |
 | Any time | A snapshot file with no regenerate command, or a test that compares against a fixed commit | It pins code that no longer exists and cannot follow an intended change |
 | Once no deployed target binds it | The `PageRecords` declaration and binding, `recordStorage` stamps and guards, `model/stored-form.ts` | Legacy format-1 guards. `PageRecords` already has an empty body and nothing calls it; removing it takes a `deleted_classes` migration |
-| With step 4 above | Remaining block-ID agent addressing | Replaced by top-level node IDs with `replace_nodes`, range `delete_node`, `move_nodes`, and in-place inserts |
 
 Keep tests that state behavior: concurrent edits, comment anchors, access
 decisions, receipts, persistence and recovery, and the property tests.
@@ -155,7 +160,7 @@ records the node addresses agents use.
   document from opening says so in its PR.
 - **Re-anchoring is a host write.** A peer may move a thread's anchor only if
   it wrote the thread ([model/comment-authority.ts](model/comment-authority.ts)).
-  A move or join puts the anchor on the same text at its new place as a host
+  A move puts the anchor on the same text at its new place as a host
   write for the same request.
 - **A request carries nothing the host already knows.** Count a tool call's
   envelope as part of its cost; never send signed copies of account, document

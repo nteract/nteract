@@ -16,7 +16,7 @@ import { ancestryAt, blockAddresses, nodeIndexAt } from "./node-addresses.ts";
 import { nodeIds, readableNodeIds } from "./node-ids.ts";
 import { projectReadContent } from "./read-content.ts";
 import { visibleRangeAddress } from "./replace-match.ts";
-import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.ts";
+import { addressIndex, nodeAddresses, resolveAddress } from "./addresses.ts";
 import { textPath } from "./richtext-format.ts";
 import { nativeRead } from "./native-read.ts";
 import { blockMarkdown, repairBlockMarkers } from "./richtext-page.ts";
@@ -292,6 +292,7 @@ test("an inline node continues the node before it when that node can hold it, an
     const markdown = blockMarkdown(doc.blocks[id], PAGE_ID);
     // A tool write to the block reads it, marks it and edits it.
     const match = shape === "image-in-cell-after-merge" ? "c" : "x";
+    const [firstNode] = nodeAddresses(doc, id);
     const written = A.change(A.clone(doc), (draft) =>
       applyPageOperation(draft, {
         operation: "edit_page",
@@ -299,7 +300,7 @@ test("an inline node continues the node before it when that node can hold it, an
           operations: [
             {
               op: "replace_match",
-              node_id: blockAddress(doc, id),
+              node_id: firstNode,
               match_text: match,
               replacement: "w",
             },

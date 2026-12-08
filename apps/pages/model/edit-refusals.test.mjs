@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage } from "./page.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
+import { imageIds } from "./image-ids.ts";
 import { guardPassageEdits } from "./passage-edits.ts";
 import { EDIT_REFUSAL_REASONS, refusalReason } from "./edit-refusals.ts";
 import { MAX_ADDRESS } from "./address-shape.ts";
@@ -46,24 +47,23 @@ const lead = { op: "set_title", title: "Changed" };
 
 test("each reason names the operation that refused, at its index in the batch", () => {
   const doc = page(SOURCE);
-  const block = blockAddress(doc, KEY);
-  const [alpha, , code] = nodeAddresses(doc, KEY);
+  const [alpha, cafe, code] = nodeAddresses(doc, KEY);
   const replace = (fields) => ({
     op: "replace_match",
-    node_id: block,
+    node_id: alpha,
     replacement: "x",
     ...fields,
   });
   const cases = [
     ["match_zero", [lead, replace({ match_text: "zzz" })], "match_text"],
     ["match_many", [lead, replace({ match_text: "beta" })], "match_text"],
-    ["match_boundary", [lead, replace({ match_text: "Cafe" })], "match_text"],
+    ["match_boundary", [lead, replace({ node_id: cafe, match_text: "Cafe" })], "match_text"],
     ["field_unexpected", [lead, replace({ match_text: "Alpha", bogus: 1 })], "bogus"],
     ["field_invalid", [lead, { op: "insert_markdown" }], "markdown"],
     ["set_node_needs_match", [lead, { op: "set_node", node_id: alpha }], "match_text"],
     [
       "node_type_mismatch",
-      [lead, { op: "set_node", node_id: block, match_text: "Alpha", attrs: { checked: true } }],
+      [lead, { op: "set_node", node_id: alpha, match_text: "Alpha", attrs: { checked: true } }],
       "attrs",
     ],
     ["address_malformed", [lead, { op: "delete_node", node_id: "no-such-block" }], "node_id"],
@@ -89,7 +89,7 @@ test("each reason names the operation that refused, at its index in the batch", 
       ],
       "occurrence",
     ],
-    ["op_unknown", [lead, { op: "frobnicate", node_id: block }], undefined],
+    ["op_unknown", [lead, { op: "frobnicate", node_id: alpha }], undefined],
   ];
   for (const [reason, operations, field] of cases) {
     const error = refusal(doc, operations);
@@ -121,15 +121,15 @@ test("budget reasons name the operation that passes the bound", () => {
   });
 
   const marks = page("x ".repeat(800));
-  const block = blockAddress(marks, KEY);
-  const format = (add) => ({ op: "format_match", node_id: block, match_text: "x", all: true, add });
+  const [node] = nodeAddresses(marks, KEY);
+  const format = (add) => ({ op: "format_match", node_id: node, match_text: "x", all: true, add });
   const budget = refusal(marks, [format({ strong: true, em: true }), format({ strike: true })]);
   assert.equal(refusalReason(budget), "mark_budget");
   assert.deepEqual(budget.editAt, {
     index: 1,
     op: "format_match",
     field: undefined,
-    node_id: block,
+    node_id: node,
   });
 });
 
@@ -142,8 +142,9 @@ test("a batch-level refusal names no operation", () => {
 
 test("coded refusals from inside a batch name their operation too", () => {
   const doc = page(SOURCE);
-  const block = blockAddress(doc, KEY);
   const [, , , list] = nodeAddresses(doc, KEY);
+  const withImg = page(`![pic](/api/pages/${PAGE}/assets/${"a".repeat(64)})`);
+  const [{ id: image }] = imageIds(withImg, KEY);
   const missing = refusal(doc, [lead, { op: "delete_node", node_id: "999999@abcdef" }]);
   assert.equal(missing.code, "node_not_found");
   assert.deepEqual(missing.editAt, {
@@ -152,13 +153,13 @@ test("coded refusals from inside a batch name their operation too", () => {
     field: "node_id",
     node_id: "999999@abcdef",
   });
-  const wrongKind = refusal(doc, [lead, { op: "delete_node", node_id: block }]);
+  const wrongKind = refusal(withImg, [lead, { op: "delete_node", node_id: image }]);
   assert.equal(wrongKind.code, "wrong_address_kind");
   assert.deepEqual(wrongKind.editAt, {
     index: 1,
     op: "delete_node",
     field: "node_id",
-    node_id: block,
+    node_id: image,
   });
   const join = refusal(doc, [
     lead,
@@ -175,11 +176,11 @@ test("coded refusals from inside a batch name their operation too", () => {
 
 test("target-scoped refusals carry their reason and operation", () => {
   const doc = page(SOURCE);
-  const block = blockAddress(doc, KEY);
+  const [alpha] = nodeAddresses(doc, KEY);
   const heads = A.getHeads(doc);
   const replace = (fields) => ({
     op: "replace_match",
-    node_id: block,
+    node_id: alpha,
     replacement: "x",
     ...fields,
   });
@@ -208,7 +209,7 @@ test("target-scoped refusals carry their reason and operation", () => {
       index: 1,
       op: "replace_match",
       field: "match_text",
-      node_id: block,
+      node_id: alpha,
     });
   }
 });
@@ -220,16 +221,16 @@ test("the address shape's limit is the node id limit", () => {
 test("match_zero explains plain visible text while match_many suggests occurrence/context", (t) => {
   const doc = page("Alpha `code` beta beta");
   t.after(() => A.free(doc));
-  const block = blockAddress(doc, KEY);
+  const [node] = nodeAddresses(doc, KEY);
   const zeroErr = refusal(doc, [
-    { op: "replace_match", node_id: block, match_text: "`code`", replacement: "x" },
+    { op: "replace_match", node_id: node, match_text: "`code`", replacement: "x" },
   ]);
   assert.equal(refusalReason(zeroErr), "match_zero");
   assert.match(zeroErr.message, /plain visible text without Markdown syntax/);
   assert.doesNotMatch(zeroErr.message, /Use occurrence/);
 
   const manyErr = refusal(doc, [
-    { op: "replace_match", node_id: block, match_text: "beta", replacement: "x" },
+    { op: "replace_match", node_id: node, match_text: "beta", replacement: "x" },
   ]);
   assert.equal(refusalReason(manyErr), "match_many");
   assert.match(manyErr.message, /Use occurrence, context_before\/context_after/);

@@ -12,25 +12,24 @@ import {
   sourcesPanelStore,
   sourcePlacements,
 } from "./sources-panel-store.ts";
-import {
-  createPageData,
-  initializePage,
-  applyPageOperation,
-  orderedBlockIds,
-} from "../model/page.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { appendBlock, createPageData, initializePage, applyPageOperation } from "../model/page.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 
 /** Each insert in `operations` in a block of its own, after the last block. */
 function appendBlocks(draft, operations) {
-  for (const operation of operations)
+  for (const operation of operations) {
+    const key = appendBlock(draft, "placeholder");
+    const [placeholder] = nodeAddresses(draft, key);
     applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
         operations: [
-          { ...operation, after_node_id: blockAddress(draft, orderedBlockIds(draft).at(-1)) },
+          { ...operation, after_node_id: placeholder },
+          { op: "delete_node", node_id: placeholder },
         ],
       },
     });
+  }
 }
 
 function pageWithViews() {

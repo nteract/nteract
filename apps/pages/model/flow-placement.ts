@@ -1,8 +1,7 @@
 // Where an insert with no node anchor goes, so a Page stays one flow
 // (DIRECTION.md, "One flow per Page"). An omitted after_node_id writes after
 // the last top-level node of the last block, and null writes before the
-// first node of the first block, with insertInPlace. A block's id as
-// after_node_id still puts the content in a block of its own.
+// first node of the first block, with insertInPlace.
 //
 // The insert falls back to a new block, at the same end of the Page, when
 // the edge block can't take it in place, so no insert that made a block
@@ -14,9 +13,7 @@
 //   can't name;
 // - the new content would join a list of the same kind at that edge;
 // - for null, the first block opens with unmarked text the batch didn't
-//   repair;
-// - a later operation names the whole block. It could change the inserted
-//   content, or insert after the block and leave that content out of order.
+//   repair.
 // A blank edge block (a new Page's empty paragraph) takes the content in
 // place of its paragraphs, and the first of them keeps its id for the new
 // content. So a blank block that a later operation names a node in is left
@@ -87,9 +84,8 @@ export function flowBlock(
  * anchor, at `edge` of the Page: `{ kind: "node", key, index, start, end }`
  * for insertInPlace (index -1 before the block's first node), `{ blank:
  * true, key }` for a blank edge block, or null for a new block.
- * `lastBlockUse` records the final operation naming each block by its own
- * id, and `lastNodeUse` the final one naming a node, row, item or image in
- * it.
+ * `lastNodeUse` records the final operation naming a node, row, item or
+ * image in each block.
  */
 export function flowAnchor(
   doc: FlowDoc,
@@ -98,20 +94,18 @@ export function flowAnchor(
   {
     budget,
     reads,
-    lastBlockUse,
     lastNodeUse,
     operationIndex,
   }: {
     budget?: { inPlace?: number };
     reads: BatchReads;
-    lastBlockUse: ReadonlyMap<string, number>;
     lastNodeUse: ReadonlyMap<string, number>;
     operationIndex: number;
   },
 ): FlowAnchor | null {
   const keys = orderedBlockIds(doc);
   const key = edge === "end" ? keys.at(-1) : keys[0];
-  if (key === undefined || (lastBlockUse.get(key) ?? -1) > operationIndex) return null;
+  if (key === undefined) return null;
   const block = doc.blocks[key];
   const length = block.richText.length;
   const adding = spans.reduce((sum, span) => sum + width(span), 0);

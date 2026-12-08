@@ -22,7 +22,6 @@ import { markdownSpans } from "./richtext-page.ts";
 import { nativeReadSpans, readChildren, readFingerprint, readKind } from "./native-read.ts";
 import { isKnownBlock, markerType } from "./node-registry.ts";
 import { nodeIds } from "./node-ids.ts";
-import { blockAddress } from "./addresses.ts";
 import { refused } from "./edit-refusals.ts";
 import { blockReads } from "./block-reads.ts";
 import { spendInPlaceRead } from "./insert-in-place.ts";
@@ -264,7 +263,6 @@ export function replaceNodes(
       op: "replace_nodes",
       node_id: op.node_id,
       ...(op.through_node_id !== undefined && { through_node_id: op.through_node_id }),
-      block: blockAddress(doc, id),
       nodes: fresh,
     },
     op.markdown,

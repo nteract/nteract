@@ -507,6 +507,6 @@ export function deleteTableRows(
     beforeRows[last.rowIndex].end - beforeRows[first.rowIndex].start,
   );
   r.wrote(key);
-  trace?.push({ type: "block", block_id: key });
+  trace?.push({ type: "block", block_id: key, at: beforeRows[first.rowIndex].start });
   return { count };
 }

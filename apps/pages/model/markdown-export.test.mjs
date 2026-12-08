@@ -6,7 +6,7 @@ import fc from "fast-check";
 import { build } from "esbuild";
 import { commentDraftsMarkdown, pageMarkdown, unsentCommentsMarkdown } from "./markdown-export.ts";
 import { applyPageOperation, createPageData, initializePage, projectPage } from "./page.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { nativeReadSpans, readMarkdown } from "./native-read.ts";
 import { codeTextUnmarked } from "./richtext-format.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
@@ -74,7 +74,7 @@ test("export uses live rich text and fractional block order from the Page projec
             { op: "set_title", title: "Current title" },
             {
               op: "replace_match",
-              node_id: blockAddress(doc, first),
+              node_id: nodeAddresses(doc, first)[0],
               match_text: "Old",
               replacement: "Current",
             },

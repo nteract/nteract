@@ -13,7 +13,7 @@ import {
   validateRichSpans,
 } from "./richtext.ts";
 import { projectReadContent } from "./read-content.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddressAt, nodeAddresses } from "./addresses.ts";
 import { pagePreview } from "./page-preview.ts";
 
 const S = (value) => new A.ImmutableString(value);
@@ -103,13 +103,13 @@ test("replace_nodes refuses a range holding an unknown node; text edits keep it"
   const edited = apply(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddressAt(doc, id, doc.blocks[id].richText.indexOf("After")),
       match_text: "After",
       replacement: "Later",
     },
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddressAt(doc, id, doc.blocks[id].richText.indexOf("Before")),
       match_text: "Before",
       add: { strong: true },
     },

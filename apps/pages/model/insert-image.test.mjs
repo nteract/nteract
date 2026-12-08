@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import {
+  appendBlock,
   createPageData,
   initializePage,
   applyPageOperation,
@@ -12,7 +13,7 @@ import { richDoc, parseMarkdown } from "./richtext.ts";
 import { PagesImage } from "./wordgard-doc.ts";
 import { assertDocumentLimits } from "./limits.ts";
 import { imageIds } from "./image-ids.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { documentFeatures } from "./schema-features.ts";
 
 const asset_id = "a".repeat(64);
@@ -29,26 +30,33 @@ function apply(doc, operations) {
   });
   return { after, result };
 }
-/** The key of the block `address` names. */
-const keyOf = (doc, address) =>
-  orderedBlockIds(doc).find((key) => blockAddress(doc, key) === address);
-/** `operation` with the last block's id as its anchor, so it makes a block
- * of its own. */
-const ownBlock = (doc, operation) => ({
-  ...operation,
-  after_node_id: blockAddress(doc, orderedBlockIds(doc).at(-1)),
-});
+/** Run `operation` inside its own new internal block after the existing ones. */
+function applyOwnBlock(doc, operation) {
+  let result;
+  let key;
+  const after = A.change(A.clone(doc), (draft) => {
+    key = appendBlock(draft, "placeholder");
+    const [placeholder] = nodeAddresses(draft, key);
+    result = applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          { ...operation, after_node_id: placeholder },
+          { op: "delete_node", node_id: placeholder },
+        ],
+      },
+    });
+  });
+  return { after, result, key };
+}
 test("image insertion creates a native embed without interpreting alt text as Markdown", () => {
   const before = fixture();
   const first = orderedBlockIds(before)[0];
   const identity = A.getObjectId(before.blocks[first], "richText");
   const alt = "A cat ](https://elsewhere.example) ![other] — **bold** & <tag> 🐈";
-  const { after, result } = apply(before, [
-    ownBlock(before, { op: "insert_image", asset_id, alt }),
-  ]);
+  const { after, result, key } = applyOwnBlock(before, { op: "insert_image", asset_id, alt });
   const [inserted] = result.edits;
   assert.equal(inserted.op, "insert_image");
-  const key = keyOf(after, inserted.node_id);
   assert.deepEqual(orderedBlockIds(after), [first, key]);
   assert.deepEqual(inserted.nodes, nodeAddresses(after, key));
   assert.equal(inserted.image, imageIds(after, key)[0].id);
@@ -66,10 +74,9 @@ test("image insertion creates a native embed without interpreting alt text as Ma
   assert.equal(reparsed.param.alt, alt);
   assertDocumentLimits(after);
 });
-test("an image with no anchor writes into the last or first block; a block's id makes a new block", () => {
+test("an image with no anchor writes into the last or first block", () => {
   const before = fixture();
   const first = orderedBlockIds(before)[0];
-  const block = blockAddress(before, first);
   const identity = A.getObjectId(before.blocks[first], "richText");
   for (const [placement, index] of [
     [{}, -1],
@@ -82,17 +89,11 @@ test("an image with no anchor writes into the last or first block; a block's id 
     assert.deepEqual(orderedBlockIds(after), [first]);
     assert.equal(A.getObjectId(after.blocks[first], "richText"), identity);
     assert.equal(entry.node_id, undefined);
-    assert.equal(entry.block, block);
+    assert.equal(entry.block, undefined);
     assert.equal(nodeAddresses(after, first).length, 2);
     assert.deepEqual(entry.nodes, [nodeAddresses(after, first).at(index)]);
     assert.equal(entry.image, imageIds(after, first)[0].id);
   }
-  const { after, result } = apply(before, [
-    { op: "insert_image", asset_id, alt: "", after_node_id: block },
-  ]);
-  const key = keyOf(after, result.edits[0].node_id);
-  assert.deepEqual(orderedBlockIds(after), [first, key]);
-  assert.equal(A.isRawString(after.blocks[key].position), true);
   // Two in one batch each go after the last node, in order.
   const both = apply(before, [
     { op: "insert_image", asset_id, alt: "one" },
@@ -111,11 +112,13 @@ test("an image with no anchor writes into the last or first block; a block's id 
 });
 test("ordinary inserted images remain editable through Markdown", () => {
   const before = fixture();
-  const { after, result } = apply(before, [
-    ownBlock(before, { op: "insert_image", asset_id, alt: "Diagram", title: "Title" }),
-  ]);
-  const { node_id, nodes, asset_url } = result.edits[0];
-  const key = keyOf(after, node_id);
+  const { after, result, key } = applyOwnBlock(before, {
+    op: "insert_image",
+    asset_id,
+    alt: "Diagram",
+    title: "Title",
+  });
+  const { nodes, asset_url } = result.edits[0];
   const marker = A.spans(after, ["blocks", key, "richText"]).find(
     (span) => span.type === "block" && String(span.value.type) === "image",
   );
@@ -162,18 +165,15 @@ test("malformed or unplaceable images reject the entire structural batch", () =>
 
 test("two sources share metadata, preserve marker identity and stamp monotonically", () => {
   const before = fixture();
-  const { after, result } = apply(before, [
-    ownBlock(before, {
-      op: "insert_image",
-      asset_id,
-      dark_asset_id: "b".repeat(64),
-      align: "center",
-      alt: "",
-      title: "Chart",
-    }),
-  ]);
-  const { node_id: block, image } = result.edits[0];
-  const key = keyOf(after, block);
+  const { after, result, key } = applyOwnBlock(before, {
+    op: "insert_image",
+    asset_id,
+    dark_asset_id: "b".repeat(64),
+    align: "center",
+    alt: "",
+    title: "Chart",
+  });
+  const { image } = result.edits[0];
   assert.equal(imageIds(after, key)[0].id, image);
   assert.equal(richDoc(after.blocks[key]).firstChild.firstChild.param.align, "center");
   assert.ok(documentFeatures(after).includes("image-theme-variants"));

@@ -1,6 +1,6 @@
 import * as A from "@automerge/automerge/slim";
 import { selectionContext } from "./comments.ts";
-import { findUniqueVisibleRange } from "./replace-match.ts";
+import { findUniqueVisibleRange, withinNode } from "./replace-match.ts";
 import { addressIndex, resolveAddressFor } from "./addresses.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -126,25 +126,25 @@ export function createProgressTargets(
 }
 
 /**
- * The key of the block a progress target's node_id names. The stored
- * target, like a browser's selection, names the block by its key.
+ * The top-level node a progress target's node_id names: its block's key and
+ * its UTF-16 range inside the block.
  */
-function targetBlock(
+function targetNode(
   index: ReturnType<typeof addressIndex>,
   doc: PresencePageDoc,
   address: string,
-): string {
+): { key: string; start: number; end: number } {
   try {
     return resolveAddressFor(index, doc, address, {
       op: "report_page_progress",
       field: "node_id",
-      kinds: ["block", "node"],
-    }).key;
+      kinds: ["node"],
+    });
   } catch (error) {
     const err = error as { code?: unknown; status?: unknown; message?: unknown } | null | undefined;
     const message = typeof err?.message === "string" ? err.message : String(error);
     if (err?.code === "node_not_found")
-      fail(404, "presence_target_not_found", "Progress target block not found");
+      fail(404, "presence_target_not_found", "Progress target node not found");
     if (typeof err?.code === "string")
       fail(typeof err.status === "number" ? err.status : 400, err.code, message);
     invalid(message);
@@ -170,12 +170,16 @@ function captureProgressTargets(
       )
     )
       invalid(
-        "Each target requires a block's node_id and match_text (1–1024 UTF-16 units), with optional context up to 256 units",
+        "Each target requires a node_id and match_text (1–1024 UTF-16 units), with optional context up to 256 units",
       );
-    const id = targetBlock(index, doc, input.node_id);
+    const target = targetNode(index, doc, input.node_id);
+    const id = target.key;
     let range;
     try {
-      range = findUniqueVisibleRange(doc, id, input);
+      range = findUniqueVisibleRange(doc, id, {
+        ...input,
+        [withinNode]: { start: target.start, end: target.end },
+      });
     } catch (error) {
       invalid(
         (error instanceof Error ? error.message : String(error)).replaceAll(

@@ -4,9 +4,9 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Catalog, Page } from "./index.ts";
 import { DocumentPolicy } from "./policy.ts";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { appendBlock, applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { addressIndex, nodeAddresses, resolveAddress } from "../model/addresses.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import {
@@ -21,9 +21,8 @@ import { plainStub } from "./plain-stub.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const start = Date.parse("2026-10-25T00:00:00Z");
-/** The key of the block `address` names in `doc`, or undefined. */
-const blockKey = (doc, address) =>
-  Object.keys(doc.blocks).find((key) => blockAddress(doc, key) === address);
+/** The key of the block holding `address` in `doc`, or undefined. */
+const blockKey = (doc, address) => resolveAddress(addressIndex(doc), address)?.key;
 const pageId = "33333333-3333-4333-8333-333333333333";
 class Storage {
   values = new Map();
@@ -140,12 +139,13 @@ function richMutationFixture(t, markdown = "## Introduction\n\nOriginal body.") 
     ...overrides,
   });
   t.after(() => A.free(doc));
+  const nodes = () => nodeAddresses(doc, blockId);
   return {
     storage,
     handle,
     identity,
     blockId,
-    block: blockAddress(doc, blockId),
+    nodes,
     context,
     applications: () => applications,
     ...revisionHelpers(storage, handle, identity),
@@ -207,13 +207,13 @@ for (const recovery of ["retry", "startup"]) {
           ? [
               {
                 op: "replace_match",
-                node_id: f.block,
+                node_id: first,
                 match_text: "Introduction",
                 replacement: "Guide",
               },
               {
                 op: "replace_match",
-                node_id: f.block,
+                node_id: last,
                 match_text: "Original body.",
                 replacement: "Accepted body.",
               },
@@ -273,7 +273,7 @@ test("patch removal omits warnings and comment operations do not report existing
     operations: [
       {
         op: "replace_match",
-        node_id: f.block,
+        node_id: f.nodes()[0],
         match_text: "Guide",
         replacement: "Different section",
       },
@@ -294,7 +294,7 @@ test("patch removal omits warnings and comment operations do not report existing
         {
           nonce: "opening-title-comment",
           revision: await f.revision(),
-          node_id: f.block,
+          node_id: f.nodes()[0],
           body: "A comment on the existing content.",
         },
         "manage_page_comment",
@@ -310,27 +310,28 @@ test("a edit_page receipt names the marks a replace_match dropped, per edit and 
     t,
     "# Guide\n\nThe `rotate()` helper is in `worker/keys.mjs`.\n\nPlain sentence here.",
   );
+  const nodes = f.nodes();
   const args = {
     nonce: "marks-dropped-receipt",
     revision: await f.revision(),
     operations: [
       {
         op: "replace_match",
-        node_id: f.block,
+        node_id: nodes[2],
         match_text: "Plain sentence",
         replacement: "Quiet sentence",
       },
       {
         // A word retyped inside a code span keeps it: nothing to report.
         op: "replace_match",
-        node_id: f.block,
+        node_id: nodes[1],
         match_text: "The rotate() helper is in worker/keys.mjs.",
         replacement: "The rotateKey() helper is in worker/signing-keys.mjs.",
       },
       {
         // Rewriting the sentence crosses both code spans: plain, and reported.
         op: "replace_match",
-        node_id: f.block,
+        node_id: nodes[1],
         match_text: "The rotateKey() helper is in worker/signing-keys.mjs.",
         replacement: "Rewritten entirely.",
       },
@@ -356,9 +357,9 @@ test("a edit_page receipt names the marks a replace_match dropped, per edit and 
       {
         code: "opening_heading_repeats_title",
         edit_index: undefined,
-        node_id: nodeAddresses(f.handle.doc(), f.blockId)[0],
+        node_id: nodes[0],
       },
-      { code: "marks_dropped", edit_index: 2, node_id: f.block },
+      { code: "marks_dropped", edit_index: 2, node_id: nodes[1] },
     ],
   );
   assert.deepEqual(receipt.warnings[1].ranges, dropped.ranges);
@@ -796,18 +797,7 @@ async function pageFixture(t, { readContent = false } = {}) {
   if (readContent) {
     doc = A.change(doc, (draft) => {
       initializePage(draft, "## First section\n\nOriginal selected content.");
-      applyPageOperation(draft, {
-        operation: "edit_page",
-        arguments: {
-          operations: [
-            {
-              op: "insert_markdown",
-              after_node_id: blockAddress(draft, blockId),
-              markdown: "Other block.",
-            },
-          ],
-        },
-      });
+      appendBlock(draft, "Other block.");
     });
     let result;
     ({ comments, result } = comment(
@@ -872,7 +862,7 @@ async function pageFixture(t, { readContent = false } = {}) {
     storage,
     principal,
     blockId,
-    block: blockAddress(doc, blockId),
+    node: nodeAddresses(doc, blockId)[1],
     threadId,
     key,
     updates: () => updates,
@@ -936,7 +926,7 @@ test("a passage comment and a reply each replay their receipt on an exact retry"
   const passage = {
     nonce: "retry-passage",
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     selected_text: "Original selected",
     revision: read.revision,
     body: "On the passage.",
@@ -979,7 +969,7 @@ for (const write of ["passage comment", "target-scope edit"])
                 {
                   nonce: "lost-write",
                   action: "add",
-                  node_id: f.block,
+                  node_id: f.node,
                   selected_text: "Original selected",
                   revision: read.revision,
                   body: "Once.",
@@ -994,7 +984,7 @@ for (const write of ["passage comment", "target-scope edit"])
                   operations: [
                     {
                       op: "replace_match",
-                      node_id: f.block,
+                      node_id: f.node,
                       match_text: "selected",
                       replacement: "selected and checked",
                     },
@@ -1067,7 +1057,7 @@ test("no agent body names Automerge heads: reads, receipts and every revision re
   const passage = await call("manage_page_comment", {
     nonce: "hex-passage",
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     selected_text: "Original selected",
     revision: first,
     body: "On the passage.",
@@ -1086,7 +1076,7 @@ test("no agent body names Automerge heads: reads, receipts and every revision re
     operations: [
       {
         op: "replace_match",
-        node_id: f.block,
+        node_id: f.node,
         match_text: "Original selected content.",
         replacement: "Changed content.",
       },
@@ -1113,7 +1103,7 @@ test("no agent body names Automerge heads: reads, receipts and every revision re
     operations: [
       {
         op: "replace_match",
-        node_id: f.block,
+        node_id: f.node,
         match_text: "Original selected content.",
         replacement: "Again.",
       },
@@ -1143,7 +1133,7 @@ for (const operation of ["read_page", "list_page_comments"]) {
     const response = await f.request(
       operation,
       operation === "read_page"
-        ? { node_ids: [f.block], comments: "none" }
+        ? { node_ids: [f.node], comments: "none" }
         : { thread_ids: [f.threadId], include_messages: false },
     );
     assert.equal(response.status, 200);
@@ -1153,8 +1143,8 @@ for (const operation of ["read_page", "list_page_comments"]) {
     assert.equal(f.updates(), 0);
     assert.match(before.revision, /^r\d+$/);
     if (operation === "read_page") {
-      assert.equal(before.blocks.length, 1);
-      assert.equal(before.blocks[0].node_id, undefined);
+      assert.equal(before.blocks.length, 0);
+      assert.equal(before.nodes.length, 1);
       assert.doesNotMatch(JSON.stringify(before), /Other block|Original comment/);
     } else {
       assert.deepEqual(
@@ -1199,7 +1189,7 @@ test(
       }
       return get(key);
     });
-    const pending = f.request("read_page", { node_ids: [f.block], comments: "all" });
+    const pending = f.request("read_page", { node_ids: [f.node], comments: "all" });
     await entered.promise;
     // Native synchronization bypasses the Page HTTP queue. Advance the handle
     // while revision storage is blocked, without queueing another HTTP mutation.
@@ -1225,7 +1215,7 @@ test(
     const body = await response.json();
     assert.deepEqual(await headsFor(f.storage, "page", body.revision), heads);
     assert.equal(body.title, "Accepted content");
-    assert.match(body.blocks[0].markdown, /Original selected content/);
+    assert.match(body.nodes[0].markdown, /Original selected content/);
     assert.match(JSON.stringify(body.comments), /Original comment/);
     assert.doesNotMatch(JSON.stringify(body), /Concurrent native/);
     assert.match(body.revision, /^r\d+$/);
@@ -1261,12 +1251,12 @@ test("actual Page rejects a stale node read with a fresh outline instead of sele
   assert.doesNotMatch(JSON.stringify(body), /Inserted first paragraph|Original selected content/);
   assert.equal(f.updates(), 1, "the rejected read performs no mutation");
   const fresh = await f.request("read_page", {
-    node_ids: [f.block],
+    node_ids: [nodeAddresses(f.page.handle.doc(), f.blockId)[0]],
     revision: body.revision,
     comments: "none",
   });
   assert.equal(fresh.status, 200);
-  assert.match((await fresh.json()).blocks[0].markdown, /Inserted first paragraph/);
+  assert.match((await fresh.json()).nodes[0].markdown, /Inserted first paragraph/);
 });
 
 test("actual Page returns a bounded UTF-8 budget error without truncated content", async (t) => {
@@ -1279,7 +1269,7 @@ test("actual Page returns a bounded UTF-8 budget error without truncated content
   );
   const heads = A.getHeads(f.page.handle.doc());
   const response = await f.request("read_page", {
-    node_ids: [f.block],
+    node_ids: [nodeAddresses(f.page.handle.doc(), f.blockId)[1]],
     comments: "none",
     max_bytes: 4096,
   });
@@ -1324,10 +1314,10 @@ test("Page image insertion validates storage once and journals actual block iden
         op: "insert_image",
         asset_id: assetId,
         alt: "A cat",
-        after_node_id: blockAddress(
+        after_node_id: nodeAddresses(
           f.page.handle.doc(),
           orderedBlockIds(f.page.handle.doc()).at(-1),
-        ),
+        ).at(-1),
       },
     ],
   };
@@ -1335,7 +1325,7 @@ test("Page image insertion validates storage once and journals actual block iden
   assert.equal(response.status, 200);
   const receipt = await response.json();
   const [image] = receipt.result.edits;
-  const key = blockKey(f.page.handle.doc(), image.node_id);
+  const key = blockKey(f.page.handle.doc(), image.image);
   assert.ok(key);
   assert.equal(image.op, "insert_image");
   assert.equal(image.asset_id, assetId);
@@ -1493,10 +1483,10 @@ test("Page dataframe insertion checks storage once and replays without it", asyn
         op: "insert_node",
         type: "dataframe",
         attrs: { asset_id: assetId, title: "Usage" },
-        after_node_id: blockAddress(
+        after_node_id: nodeAddresses(
           f.page.handle.doc(),
           orderedBlockIds(f.page.handle.doc()).at(-1),
-        ),
+        ).at(-1),
       },
     ],
   };
@@ -1506,7 +1496,7 @@ test("Page dataframe insertion checks storage once and replays without it", asyn
   const [node] = receipt.result.edits;
   assert.equal(node.op, "insert_node");
   assert.equal(node.attrs.src, `/api/pages/${pageId}/assets/${assetId}`);
-  assert.ok(blockKey(f.page.handle.doc(), node.node_id));
+  assert.ok(blockKey(f.page.handle.doc(), node.nodes[0]));
   assert.equal(heads, 1);
   f.page.env.PAGES_ASSETS.head = async () => assert.fail("Retry depends on blob storage");
   assert.deepEqual(await (await f.request("edit_page", args)).json(), receipt);
@@ -1623,7 +1613,7 @@ test("recovery-blocked Page keeps accepted content readable and rejects tool and
   assert.equal(f.page.handle.doc().title, "Accepted content");
 });
 
-test("a warning on an append in place names the block it went into", async (t) => {
+test("a warning on an append in place names the node it went into", async (t) => {
   const f = richMutationFixture(t, "Opening paragraph.");
   const receipt = await documentMutation(
     f.context(
@@ -1636,8 +1626,8 @@ test("a warning on an append in place names the block it went into", async (t) =
     ),
   );
   const [edit] = receipt.result.edits;
-  assert.equal(edit.block, f.block);
+  assert.equal(edit.block, undefined);
   const warning = receipt.warnings.find(({ code }) => code === "list_numbers_reset");
   assert.equal(warning.edit_index, 0);
-  assert.equal(warning.node_id, f.block);
+  assert.equal(warning.node_id, edit.nodes[0]);
 });

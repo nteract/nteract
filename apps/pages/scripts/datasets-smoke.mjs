@@ -145,10 +145,9 @@ try {
     media_type: PARQUET,
     title: "Usage by day",
   });
-  // An append returns the block it went into, or a new block's node_id
-  // when it got one, and the new node's id in nodes.
+  // An append returns the new node's id in nodes.
   const afterInsert = (await tool(owner, "read_page", { page_id: pageId })).body;
-  const holderId = node.block ?? node.node_id;
+  assert.ok(Array.isArray(node.nodes) && node.nodes.length === 1, JSON.stringify(node));
   const holder = afterInsert.blocks.find((block) =>
     block.markdown.includes(`[Dataframe: Usage by day](${dataset.asset_url})`),
   );

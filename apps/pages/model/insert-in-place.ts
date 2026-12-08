@@ -25,7 +25,6 @@ import { stampSpans } from "./schema-features.ts";
 import { newerContent } from "./richtext-spans.ts";
 import { nativeReadSpans, readFingerprint, readKind } from "./native-read.ts";
 import { nodeIds } from "./node-ids.ts";
-import { blockAddress } from "./addresses.ts";
 import { refused } from "./edit-refusals.ts";
 import { blockReads } from "./block-reads.ts";
 
@@ -90,7 +89,7 @@ function readBlock(key: string, op: string, doc: A.Doc<PageDoc>, reads: BlockRea
   } catch {
     throw Object.assign(
       Error(
-        `This block holds nodes this version of Pages reads differently from how they're stored, so ${op} can't write inside it. Give after_node_id the block's id to insert after the block instead.`,
+        `This section holds nodes this version of Pages reads differently from how they're stored, so ${op} can't write inside it.`,
       ),
       { code: "node_not_found", editField: "after_node_id" },
     );
@@ -103,11 +102,10 @@ function readBlock(key: string, op: string, doc: A.Doc<PageDoc>, reads: BlockRea
  * The caller repairs the block's markers first (repairBlockMarkers), so no
  * unmarked text follows the anchor.
  *
- * Returns `{ block, nodes, start, end }`: the block's id, the new nodes' ids
- * in order, and the text range they occupy. Throws `newer_content` for a
- * block holding content from a newer build, and `nodes_would_join` when a
- * new node would join the anchor or the node after it; a throw aborts the
- * whole change.
+ * Returns `{ nodes, start, end }`: the new nodes' ids in order, and the
+ * text range they occupy. Throws `newer_content` for a block holding
+ * content from a newer build, and `nodes_would_join` when a new node would
+ * join the anchor or the node after it; a throw aborts the whole change.
  *
  * `reads` are the batch's reads (model/block-reads.ts). The block is read
  * from them before the write and read again after it, which leaves the
@@ -124,7 +122,7 @@ export function insertInPlace(
   const decoded = reads.decoded(key);
   if (decoded.lossy && decoded.newer)
     throw newerContent(
-      `This block holds content from a newer version of Pages that this version can't read, so ${op} can't write inside it. Give after_node_id the block's id to insert after the block instead.`,
+      `This section holds content from a newer version of Pages that this version can't read, so ${op} can't write inside it.`,
     );
   if (spans[0]?.type !== "block") throw Error("New content opens with a node marker");
   const before = readBlock(key, op, doc, reads);
@@ -189,7 +187,7 @@ export function insertInPlace(
           : "a new node and its neighbour";
     throw Object.assign(
       Error(
-        `${op} would join ${joined} into one. Start the new content with a different kind of node, such as a paragraph, insert after another node, or give after_node_id the block's id to put it in a block of its own.`,
+        `${op} would join ${joined} into one. Start the new content with a different kind of node, such as a paragraph, or insert after another node.`,
       ),
       { status: 400, code: "nodes_would_join", editField: "after_node_id" },
     );
@@ -202,10 +200,8 @@ export function insertInPlace(
   );
   if (!same)
     throw Object.assign(
-      Error(
-        `${op} could not write ${article(readKind(expected.nodes[0]))} here as given. Give after_node_id the block's id to put it in a block of its own.`,
-      ),
+      Error(`${op} could not write ${article(readKind(expected.nodes[0]))} here as given.`),
       { status: 400, code: "nodes_would_join", editField: "after_node_id" },
     );
-  return { block: blockAddress(doc, key), nodes: fresh, start, end };
+  return { nodes: fresh, start, end };
 }

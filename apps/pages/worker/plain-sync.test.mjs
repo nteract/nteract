@@ -16,7 +16,7 @@ import { HOST_SENDER_ID, PlainByteStore } from "./plain-sync.ts";
 import { documentMutation, operationKey } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 import { applyComment } from "../model/comments.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 
 class Storage {
   values = new Map();
@@ -147,7 +147,7 @@ test("plain API edit write costs at 1, 10 and 100 consecutive edits", async (t) 
   assert.equal((await tool(f, host, "read_page", { comments: "none" })).status, 200);
   await host.flush();
   const initialClaims = (await f.storage.list({ prefix: "plain/actor/" })).size;
-  const block = blockAddress(host.handle.doc(), Object.keys(host.handle.doc().blocks)[0]);
+  const node = nodeAddresses(host.handle.doc(), Object.keys(host.handle.doc().blocks)[0])[0];
   const stats = countWrites(t, f.storage);
   const actors = new Set();
   const authors = new Set();
@@ -160,7 +160,7 @@ test("plain API edit write costs at 1, 10 and 100 consecutive edits", async (t) 
       operations: [
         {
           op: "replace_match",
-          node_id: block,
+          node_id: node,
           match_text: n % 2 ? "Original" : "Modified",
           replacement: n % 2 ? "Modified" : "Original",
         },
@@ -234,7 +234,7 @@ test("the host prefix survives restart and rejects unseen browser actors without
     const comment = await tool(f, host, "manage_page_comment", {
       nonce: `actor-comment-${n}`,
       action: "add",
-      node_id: blockAddress(host.handle.doc(), Object.keys(host.handle.doc().blocks)[0]),
+      node_id: nodeAddresses(host.handle.doc(), Object.keys(host.handle.doc().blocks)[0])[0],
       body: `Comment ${n}`,
     });
     assert.equal(comment.status, 200, await comment.clone().text());
@@ -921,7 +921,7 @@ test("browser usage writes follow durable admission, not read-only sync, retries
     operations: [
       {
         op: "replace_match",
-        node_id: blockAddress(host.handle.doc(), block),
+        node_id: nodeAddresses(host.handle.doc(), block)[0],
         match_text: "Original",
         replacement: "Agent",
       },
@@ -1044,7 +1044,7 @@ test("API edits on plain Pages name their principal independently of the host ac
     const commentResponse = await tool(f, host, "manage_page_comment", {
       nonce: "principal-comment",
       action: "add",
-      node_id: blockAddress(handle.doc(), Object.keys(handle.doc().blocks)[0]),
+      node_id: nodeAddresses(handle.doc(), Object.keys(handle.doc().blocks)[0])[0],
       body: "Named API comment",
     });
     assert.equal(commentResponse.status, 200, await commentResponse.clone().text());

@@ -134,7 +134,7 @@ function editWarnings(result: unknown): Array<Record<string, unknown>> {
     return warnings.map((warning) => ({
       ...(warning && typeof warning === "object" ? warning : {}),
       edit_index,
-      node_id: record?.node_id ?? record?.block,
+      node_id: record?.node_id ?? (Array.isArray(record?.nodes) ? record.nodes[0] : undefined),
     }));
   });
 }

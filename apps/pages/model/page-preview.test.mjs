@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { appendBlock, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { PREVIEW_MAX_BYTES, pagePreview } from "./page-preview.ts";
-import { blockAddress } from "./addresses.ts";
 
 const asset = `/api/pages/5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70/assets/${"a".repeat(64)}`;
 const page = (markdown) =>
@@ -77,21 +76,9 @@ function pageOf(title, blocks) {
     initializePage(draft, blocks[0]),
   );
   for (const markdown of blocks.slice(1))
-    doc = A.change(doc, (draft) =>
-      applyPageOperation(draft, {
-        operation: "edit_page",
-        arguments: {
-          operations: [
-            {
-              op: "insert_markdown",
-              markdown,
-              after_node_id: blockAddress(draft, orderedBlockIds(draft).at(-1)),
-            },
-          ],
-        },
-        identity: { principal: "owner", displayName: "Owner", driver: "Browser" },
-      }),
-    );
+    doc = A.change(doc, (draft) => {
+      appendBlock(draft, markdown);
+    });
   return doc;
 }
 const bodyBytes = (preview) => Buffer.byteLength(JSON.stringify(preview), "utf8");

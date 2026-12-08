@@ -5,7 +5,7 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { resolvePeerSelection } from "../model/presence.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import worker, { Page } from "./index.ts";
 import { DocumentPolicy } from "./policy.ts";
 import { authenticate } from "./auth.ts";
@@ -155,7 +155,7 @@ async function fixture(t, driver = "Kilo", agent) {
     broadcasts,
     doc: () => doc,
     blockId: () => orderedBlockIds(doc)[0],
-    block: () => blockAddress(doc, orderedBlockIds(doc)[0]),
+    node: () => nodeAddresses(doc, orderedBlockIds(doc)[0])[1],
     agents: () => broadcasts.filter((b) => b.kind === "page-activity").at(-1)?.agents ?? [],
   };
 }
@@ -163,7 +163,7 @@ async function fixture(t, driver = "Kilo", agent) {
 test("a committed edit_page publishes the agent's caret over its new text", async (t) => {
   const f = await fixture(t);
   const receipt = await f.patch([
-    { op: "replace_match", node_id: f.block(), match_text: "Monday", replacement: "Tuesday" },
+    { op: "replace_match", node_id: f.node(), match_text: "Monday", replacement: "Tuesday" },
   ]);
   assert.equal(receipt.result.edits[0].matched, 1);
   assert.deepEqual(Object.keys(receipt.result.edits[0]).sort(), ["matched", "node_id", "op"]);
@@ -185,7 +185,7 @@ test("a retried patch replays its receipt without publishing a new caret", async
   const auth = await f.call("read_page", { include_content: false });
   const args = {
     operations: [
-      { op: "format_match", node_id: f.block(), match_text: "five", add: { strong: true } },
+      { op: "format_match", node_id: f.node(), match_text: "five", add: { strong: true } },
     ],
     revision: auth.revision,
     nonce: "retry-once",
@@ -207,18 +207,18 @@ test("block operations target the block; targeted reads show reading markers", a
   assert.equal(agent.targets[0].kind, "text");
   assert.equal(agent.targets[0].block_id, f.blockId());
   assert.equal(resolvePeerSelection(f.doc(), agent.targets[0]).quote, "\nMore words.");
-  // A block's id makes a new block, and the target is that block.
+  // Inserting after a node writes into that block as a text range.
   await f.patch([
     {
       op: "insert_markdown",
-      markdown: "A new block.",
-      after_node_id: blockAddress(f.doc(), f.blockId()),
+      markdown: "A new node.",
+      after_node_id: f.node(),
     },
   ]);
   [agent] = f.agents();
-  assert.deepEqual(Object.keys(agent.targets[0]).sort(), ["block_id", "kind"]);
-  assert.equal(agent.targets[0].kind, "block");
-  assert.equal(agent.targets[0].block_id, orderedBlockIds(f.doc())[1]);
+  assert.equal(agent.targets[0].kind, "text");
+  assert.equal(agent.targets[0].block_id, f.blockId());
+  assert.equal(resolvePeerSelection(f.doc(), agent.targets[0]).quote, "\nA new node.");
 
   await f.call("read_page", { search: ["fade"] });
   [agent] = f.agents();
