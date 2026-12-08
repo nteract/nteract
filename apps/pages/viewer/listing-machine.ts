@@ -22,6 +22,9 @@
  *   cache (library-device-cache.ts) while the first page for `params` is in
  *   flight under `key`. It settles like loading, except on failure.
  * - more: the page after `cursor` is in flight under `key`; rows stay shown.
+ * - rechecking: the rows shown for `params` are asked for again under `key`
+ *   (the tab came back to the foreground). They stay shown, and `cursor`
+ *   continues them if the request goes unanswered.
  * - failed: the first page for `params` failed with the server's error
  *   `code` (or null). Nothing is listed, even after a refresh painted rows
  *   from memory: those rows were never confirmed, and the failure may be the
@@ -51,9 +54,15 @@
  *   read starts after the request, so it never delays it.
  * - device: the device read for `key` found rows.
  * - more: list the next page (Load more), or retry the one that stalled.
+ * - recheck: list the shown rows' `params` again from the first page, with
+ *   the rows still on screen.
  * - loaded / failed: the request for `key` settled. A key that no longer
  *   matches belongs to a superseded request, so its result is ignored.
- *   `failed` carries the server's error `code`, or null.
+ *   `failed` carries the server's error `code`, or null, and `unanswered`
+ *   when no answer arrived (an outage, a dropped connection, a timeout).
+ *   An unanswered recheck says nothing about the rows, so they stay and the
+ *   listing is ready again with its earlier cursor. An answered failure
+ *   lands in `failed` like any first page.
  *
  * list_pages answers `invalid_cursor` when a cursor expired (after a day) or
  * when the source that issued it can't serve the next page (a walk that
@@ -79,6 +88,7 @@ export type ListingState =
   | { name: "revalidating"; key: string; params: ListingParams }
   | { name: "ready"; params: ListingParams; cursor: string | null }
   | { name: "more"; key: string; params: ListingParams; cursor: string }
+  | { name: "rechecking"; key: string; params: ListingParams; cursor: string | null }
   | { name: "failed"; params: ListingParams; message: string; code: string | null }
   | { name: "kept"; params: ListingParams; message: string; code: string | null }
   | { name: "stalled"; params: ListingParams; cursor: string; message: string };
@@ -88,8 +98,9 @@ export type ListingEvent =
   | { type: "recall"; key: string; params: ListingParams }
   | { type: "device"; key: string }
   | { type: "more"; key: string }
+  | { type: "recheck"; key: string }
   | { type: "loaded"; key: string; cursor: string | null }
-  | { type: "failed"; key: string; message: string; code: string | null };
+  | { type: "failed"; key: string; message: string; code: string | null; unanswered?: boolean };
 export type ListingEffect =
   | { type: "fetch"; key: string; params: ListingParams; cursor: string | null }
   | { type: "paint"; params: ListingParams }
@@ -135,6 +146,11 @@ const fields = (head: string, keys: readonly string[]) => (value: Record<string,
   if (keys.includes("message"))
     check(typeof value.message === "string", "message must be a string");
   if (keys.includes("append")) check(typeof value.append === "boolean", "append is a boolean");
+  if (keys.includes("unanswered"))
+    check(
+      value.unanswered === undefined || typeof value.unanswered === "boolean",
+      "unanswered is a boolean when given",
+    );
   if (keys.includes("code"))
     check(
       value.code === null || (typeof value.code === "string" && value.code !== ""),
@@ -155,11 +171,12 @@ export const listingSpec = Object.freeze({
     "revalidating",
     "ready",
     "more",
+    "rechecking",
     "failed",
     "kept",
     "stalled",
   ],
-  events: ["load", "restore", "recall", "device", "more", "loaded", "failed"],
+  events: ["load", "restore", "recall", "device", "more", "recheck", "loaded", "failed"],
   unreachable: [
     ["idle", "loaded", "Nothing is requested before the first load"],
     ["idle", "failed", "Nothing is requested before the first load"],
@@ -175,6 +192,8 @@ export const listingSpec = Object.freeze({
     "revalidating/failed": ["current", "stale"],
     "more/loaded": ["current", "stale"],
     "more/failed": ["current", "stale", "expired"],
+    "rechecking/loaded": ["current", "stale"],
+    "rechecking/failed": ["answered", "unanswered", "stale"],
     "ready/more": ["cursor", "end"],
   },
   validate: {
@@ -185,6 +204,7 @@ export const listingSpec = Object.freeze({
       revalidating: state("key", "params"),
       ready: state("params", "cursor"),
       more: state("key", "params", "cursor"),
+      rechecking: state("key", "params", "cursor"),
       failed: state("params", "message", "code"),
       kept: state("params", "message", "code"),
       stalled: state("params", "cursor", "message"),
@@ -195,8 +215,9 @@ export const listingSpec = Object.freeze({
       recall: event("key", "params"),
       device: event("key"),
       more: event("key"),
+      recheck: event("key"),
       loaded: event("key", "cursor"),
-      failed: event("key", "message", "code"),
+      failed: event("key", "message", "code", "unanswered"),
     },
     effects: {
       fetch: event("key", "params", "cursor"),
@@ -222,6 +243,7 @@ export const REJECT = Object.freeze({
   idle: "No request is in flight",
   painted: "Rows already paint for this request",
   settled: "The first page already settled",
+  rechecking: "The shown rows are being asked for again",
 });
 
 /** States whose first page is in flight. */
@@ -265,14 +287,20 @@ function transition(
       return reject(current, input.key === current.key ? REJECT.painted : REJECT.stale);
     return reject(current, REJECT.settled);
   }
-  if (input.type === "more") {
+  if (input.type === "more" || input.type === "recheck") {
     if (current.name === "idle") return reject(current, REJECT.nothingListed);
     if (FIRST_PAGE.has(current.name)) return reject(current, REJECT.firstPage);
     if (current.name === "more") return reject(current, REJECT.loadingMore);
+    if (current.name === "rechecking") return reject(current, REJECT.rechecking);
     if (current.name === "failed" || current.name === "kept") return reject(current, REJECT.reload);
     if (current.name !== "ready" && current.name !== "stalled") return reject(current, REJECT.idle);
-    if (current.cursor === null) return reject(current, REJECT.end);
     const { params, cursor } = current;
+    if (input.type === "recheck")
+      return {
+        state: { name: "rechecking", key: input.key, params, cursor },
+        effects: [{ type: "fetch", key: input.key, params, cursor: null }],
+      };
+    if (cursor === null) return reject(current, REJECT.end);
     return {
       state: { name: "more", key: input.key, params, cursor },
       effects: [{ type: "fetch", key: input.key, params, cursor }],
@@ -282,10 +310,16 @@ function transition(
     current.name !== "loading" &&
     current.name !== "refreshing" &&
     current.name !== "revalidating" &&
-    current.name !== "more"
+    current.name !== "more" &&
+    current.name !== "rechecking"
   )
     return reject(current, REJECT.idle);
   if (input.key !== current.key) return reject(current, REJECT.stale);
+  if (current.name === "rechecking" && input.type === "failed" && input.unanswered)
+    return {
+      state: { name: "ready", params: current.params, cursor: current.cursor },
+      effects: [],
+    };
   const append = current.name === "more";
   if (current.name === "revalidating" && input.type === "failed")
     return {

@@ -19,6 +19,7 @@
 // from the same `show` effect, so it follows the same rule.
 import { Subject, asyncScheduler, debounceTime } from "rxjs";
 import { failureMessage } from "./alerts.ts";
+import { isUnansweredFailure } from "./request.ts";
 import { listingMachine } from "./listing-machine.ts";
 import { Store } from "./store.ts";
 import { matchingPages } from "./page-list.ts";
@@ -303,13 +304,18 @@ export class Listing<T = Record<string, unknown>> {
         : "load";
     return this.#dispatch({ type, key: this.#newKey(), params: next });
   }
+  /**
+   * Ask again for the pages shown, with the rows still on screen (the tab
+   * came back). A failed or kept first page loads again instead.
+   */
   refresh() {
+    if (!this.#connected) return;
     const state = this.snapshot().state;
-    if (!this.#connected || !["ready", "stalled", "failed", "kept"].includes(state.name)) return;
-    this.#dispatch(
-      { type: "load", key: this.#newKey(), params: this.params() },
-      Math.max(1, this.#pagesShown),
-    );
+    const depth = Math.max(1, this.#pagesShown);
+    if (state.name === "ready" || state.name === "stalled")
+      this.#dispatch({ type: "recheck", key: this.#newKey() }, depth);
+    else if (state.name === "failed" || state.name === "kept")
+      this.#dispatch({ type: "load", key: this.#newKey(), params: state.params }, depth);
   }
 
   /**
@@ -460,7 +466,13 @@ export class Listing<T = Record<string, unknown>> {
         if (!current()) return;
         const err = error as { code?: unknown } | null | undefined;
         const code = typeof err?.code === "string" && err.code ? err.code : null;
-        this.#dispatch({ type: "failed", key, message: failureMessage(error), code });
+        this.#dispatch({
+          type: "failed",
+          key,
+          message: failureMessage(error),
+          code,
+          unanswered: isUnansweredFailure(error),
+        });
       },
     );
   }
@@ -553,7 +565,11 @@ export const projectsRequest =
         ? await first()
         : await call("list_projects", { limit, ...(cursor ? { cursor } : {}) })
     ) as ListingToolResult;
-    return { items: result.projects ?? [], cursor: nextCursor(result) };
+    return {
+      items: result.projects ?? [],
+      cursor: nextCursor(result),
+      ...(typeof result.principal === "string" ? { principal: result.principal } : {}),
+    };
   };
 
 /**
@@ -683,10 +699,11 @@ export function listingView({ state, items }: { state: ListingState; items: read
     loading: busy && items.length === 0,
     // A new search runs while the previous rows still show.
     searching: busy && items.length > 0,
-    // Rows remembered from earlier in this tab, or kept on this device, show
-    // while their first page is fetched again. Nothing says so: they are the
-    // rows the account saw.
-    refreshing: state.name === "refreshing" || state.name === "revalidating",
+    // Rows remembered from earlier in this tab, kept on this device, or shown
+    // before the tab came back, show while their first page is fetched again.
+    // Nothing says so: they are the rows the account saw.
+    refreshing:
+      state.name === "refreshing" || state.name === "revalidating" || state.name === "rechecking",
     failed: state.name === "failed" || state.name === "kept",
     // The first page failed over device rows: the account's own rows stay.
     kept: state.name === "kept",

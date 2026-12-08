@@ -35,7 +35,7 @@ import {
 import { useCommentAuthorPictures } from "./comment-author-pictures.ts";
 import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
-import { observeSignedOut, request, tool } from "./request.ts";
+import { isUnansweredFailure, observeSignedOut, request, tool } from "./request.ts";
 import {
   PAGE_RECONNECTING,
   reconnectingCopy,
@@ -1385,8 +1385,10 @@ function App() {
       try {
         const pages = await listProjectPages(tool, treeProject, { principal: treePrincipal });
         if (current()) setProjectPages({ pageId: session.pageId, pages });
-      } catch {
-        if (current()) setProjectPages(null);
+      } catch (error) {
+        // An unanswered request says nothing about the tree, so the rows
+        // already shown stay. An answer (a refusal, another account) clears it.
+        if (current() && !isUnansweredFailure(error)) setProjectPages(null);
       } finally {
         pending = false;
       }
