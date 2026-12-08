@@ -5,7 +5,6 @@ import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.ts";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
-import { purgeOneTrashedPage } from "./empty-trash.ts";
 import * as emptyTrashMachine from "./empty-trash-machine.ts";
 import type { EmptyTrashPage } from "./empty-trash-machine.ts";
 import { ListSkeleton } from "./ListSkeleton.tsx";
@@ -15,6 +14,7 @@ import {
   confirmPurge,
   listTrash,
   previewPurge,
+  purgeOneTrashedPage,
   purgeSummary,
   purgeGrant,
   restorePage,

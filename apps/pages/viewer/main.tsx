@@ -92,7 +92,7 @@ import {
   moveToTrashError,
   purgeGrant,
   restorePage,
-} from "./trash.ts";
+} from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
 import { listingCache } from "./listing-cache.ts";
 import { PageRefs } from "./page-refs.ts";
