@@ -119,6 +119,20 @@ function parseResult(result: unknown): Attempt {
     throw new PagesSecretsError("bundle secrets are not an object");
   const missing: unknown = Reflect.get(result, "missing");
   const lackingNames = Array.isArray(missing) ? missing : [];
+  // The one optional name whose presence is the grant's own decision: an
+  // absent key retires the shared secret (kilo-config.ts), while a key the
+  // grant supplies with no value is a fault. Reading the two alike would let
+  // a broken grant retire the secret silently.
+  for (const name of EXCHANGE_SECRET_NAMES) {
+    if (!Object.hasOwn(secrets, name) || lackingNames.includes(name)) continue;
+    const entry: unknown = Reflect.get(secrets, name);
+    const value: unknown =
+      typeof entry === "object" && entry !== null && !Array.isArray(entry)
+        ? Reflect.get(entry, "value")
+        : undefined;
+    if (typeof value !== "string" || value === "")
+      throw new PagesSecretsError(`bundle ${name} has no value`);
+  }
   const values = new Map<PagesSecretName, string>();
   for (const name of PAGES_SECRET_NAMES) {
     const entry: unknown = Object.hasOwn(secrets, name) ? Reflect.get(secrets, name) : undefined;

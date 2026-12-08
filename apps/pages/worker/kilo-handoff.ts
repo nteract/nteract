@@ -41,7 +41,7 @@ import { browserSessionOptions } from "./browser-account.ts";
 import { recordOidcEvent } from "./auth-events.ts";
 import { migrateSchema } from "./catalog-index.ts";
 import { isolateSetup } from "./isolate-setup.ts";
-import { kiloIdentity, kiloSignIn } from "./kilo-config.ts";
+import { kiloExchangeSecret, kiloIdentity, kiloSignIn } from "./kilo-config.ts";
 import {
   organizationDirectory,
   recordOrganizationMemberships,
@@ -232,6 +232,29 @@ function signInFailed(status: number, reason: string, returnTo: string = "/"): R
 }
 
 /**
+ * How a callback finishes the sign-in it names. A scoped handoff finishes on a
+ * deployment that still starts one, naming this site's origin. A legacy
+ * handoff finishes while this deployment still holds the shared secret, even
+ * if it turned scoped sign-in on in the meantime: the person started that
+ * sign-in, and Kilo still accepts the secret until it is retired. The
+ * callback is refused only once the secret is actually gone.
+ */
+function completionFor(
+  env: PagesEnv,
+  config: KiloSignInConfig,
+  request: Request,
+  prefixed: boolean,
+): { kind: "scoped"; origin: string } | { kind: "secret"; secret: string } | null {
+  if (prefixed) {
+    const origin = new URL(request.url).origin;
+    if (config.exchange !== "scoped" || origin !== config.origin) return null;
+    return { kind: "scoped", origin };
+  }
+  const secret = kiloExchangeSecret(env);
+  return secret === undefined ? null : { kind: "secret", secret };
+}
+
+/**
  * `GET` on the callback: finishes the sign-in Kilo sent back.
  */
 async function completeHandoff(
@@ -243,7 +266,6 @@ async function completeHandoff(
   const state = params.get("state");
   const code = params.get("code");
   const prefixed = state !== null && SCOPED_STATE.test(state);
-  const scoped = config.exchange === "scoped";
   if (params.has("error")) return signInFailed(400, "provider_error");
   if (
     !state ||
@@ -254,11 +276,9 @@ async function completeHandoff(
     params.getAll("code").length !== 1
   )
     return signInFailed(400, "callback_malformed");
-  // A callback finishes the sign-in its own mode started: only a scoped one
-  // names the origin and carries a challenge, and this deployment sends one
-  // kind or the other.
-  if (prefixed !== scoped || (scoped && new URL(request.url).origin !== config.origin))
-    return signInFailed(400, "callback_malformed");
+  const completion = completionFor(env, config, request, prefixed);
+  if (completion === null) return signInFailed(400, "callback_malformed");
+  const scoped = completion.kind === "scoped";
   const now = Math.floor(Date.now() / 1000);
   const db = env.DB as PagesD1Database;
   const stateHash = await secretHash(state);
@@ -293,13 +313,14 @@ async function completeHandoff(
   const sentAt = Date.now();
   try {
     const input = { appUrl: config.appUrl, code, audience: config.audience, state };
-    account = scoped
-      ? await exchangeScopedKiloCode(fetch, env.STS, {
-          ...input,
-          origin: config.origin,
-          verifier: await codeVerifier(binding, state),
-        })
-      : await exchangeKiloCode(fetch, { ...input, secret: config.secret });
+    account =
+      completion.kind === "scoped"
+        ? await exchangeScopedKiloCode(fetch, env.STS, {
+            ...input,
+            origin: completion.origin,
+            verifier: await codeVerifier(binding, state),
+          })
+        : await exchangeKiloCode(fetch, { ...input, secret: completion.secret });
   } catch (error) {
     if (error instanceof KiloUnavailable) return signInFailed(503, "kilo_unavailable", returnTo);
     if (error instanceof KiloProtocolError)

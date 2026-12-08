@@ -39,6 +39,7 @@ import {
   KILO_MEMBERSHIP_SECONDS,
   kiloAccountId,
   kiloClient,
+  kiloExchangeSecret,
   kiloPrincipal,
   kiloPrincipalNamespace,
 } from "./kilo-config.ts";
@@ -239,10 +240,14 @@ export function kiloDirectory(
     const { appUrl, audience } = config;
     const searcherId = kiloAccountId(namespace, principal);
     if (searcherId === null) throw new DirectoryProtocolError();
+    // Member search follows its own flag, and falls back to STS only when the
+    // deployment holds no shared secret at all: the exchange's choice never
+    // moves this call.
+    const secret = kiloExchangeSecret(env);
     const bearer =
-      env.PAGES_KILO_SCOPED_DIRECTORY === "true" || config.exchange === "scoped"
+      env.PAGES_KILO_SCOPED_DIRECTORY === "true" || secret === undefined
         ? await memberSearchToken()
-        : config.secret;
+        : secret;
     return {
       appUrl,
       bearer,

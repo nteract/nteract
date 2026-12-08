@@ -30,18 +30,22 @@
 // two apart.
 //
 // `serviceTokens` are the bearers Pages mints at STS, as Kilo's live receiver
-// admits them (apps/web `pages-auth-caller.ts`, `legacy-and-sts`): a call
-// carrying one needs no shared secret, and a code exchange on it must name the
-// deployment's `origin` and the `verifier` whose SHA-256 is the `challenge`
-// recorded at sign-in. A code exchange on the shared secret accepts neither
-// field, and a `token` exchange is the same body on either credential. The
-// member route admits both credentials too.
+// admits them (apps/web `pages-auth-caller.ts`, `legacy-and-sts`): each names
+// the `{ token, scope }` it was minted for, a call carrying one needs no
+// shared secret, and a token minted for one route is refused by the other. A
+// code exchange on one must name the deployment's `origin` and the `verifier`
+// whose SHA-256 is the `challenge` recorded at sign-in. A code exchange on the
+// shared secret accepts neither field, and a `token` exchange is the same body
+// on either credential. The member route admits both credentials too.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
 const CODE_SECONDS = 60;
 const PROOF_SECONDS = 8 * 60 * 60;
 const MEMBER_LIMIT = 10;
+/** The scopes Kilo admits on the exchange and the member route. */
+const EXCHANGE_SCOPE = "web:pages-auth.exchange";
+const MEMBERS_SCOPE = "web:pages-auth.organization-members.read";
 const send = (res, status, value) =>
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
 const userOf = (account) => ({
@@ -68,21 +72,24 @@ export async function startLocalKiloHandoff({
   serviceTokens = [],
 }) {
   const codes = new Map();
-  const services = new Set(serviceTokens);
-  /** Which credential `req` carries: the shared secret (`"secret"`), an STS
-   * service token (`"sts"`), or neither. */
+  // The bearers Pages mints at STS, by the scope they were minted for: the
+  // receiver admits a token only on the route its scope covers.
+  const services = new Map(serviceTokens.map(({ token, scope }) => [token, scope]));
+  /** Which credential `req` carries: the shared secret, an STS service token
+   * with its scope, or neither. */
   const credentialOf = (req) => {
     const header = req.headers.authorization;
-    if (header === `Bearer ${secret}`) return "secret";
+    if (header === `Bearer ${secret}`) return { kind: "secret" };
     const bearer =
       typeof header === "string" && header.startsWith("Bearer ") ? header.slice(7) : "";
-    return services.has(bearer) ? "sts" : null;
+    const scope = services.get(bearer);
+    return scope === undefined ? null : { kind: "sts", scope };
   };
-  const wellFormed = (credential, body, { code }) => {
+  const wellFormed = (sts, body, { code }) => {
     if (!body || typeof body !== "object" || typeof body.audience !== "string") return false;
     if ("token" in body === "code" in body) return false;
     const fields = code
-      ? credential === "sts"
+      ? sts
         ? ["code", "audience", "state", "origin", "verifier"]
         : ["code", "audience", "state"]
       : ["token", "audience"];
@@ -212,10 +219,14 @@ export async function startLocalKiloHandoff({
       const credential = credentialOf(req);
       if (
         typeof body?.audience !== "string" ||
-        !wellFormed(credential, body, { code: "code" in body })
+        !wellFormed(credential?.kind === "sts", body, { code: "code" in body })
       )
         return send(res, 400, { error: "invalid_request" });
-      if (credential === null || !Object.hasOwn(deployments, body.audience))
+      if (
+        credential === null ||
+        !Object.hasOwn(deployments, body.audience) ||
+        (credential.kind === "sts" && credential.scope !== EXCHANGE_SCOPE)
+      )
         return send(res, 401, { error: "invalid_client" });
       if ("token" in body) {
         const claims = verifyToken(body.token);
@@ -228,7 +239,7 @@ export async function startLocalKiloHandoff({
       // A service token proves the deployment, and the browser binding Kilo
       // recorded; the shared secret proves only the deployment.
       if (
-        credential === "sts" &&
+        credential.kind === "sts" &&
         (typeof body.origin !== "string" ||
           typeof body.verifier !== "string" ||
           body.origin !== deployments[body.audience])
@@ -242,7 +253,7 @@ export async function startLocalKiloHandoff({
         issued.expiresAt <= now()
       )
         return send(res, 400, { error: "invalid_code" });
-      if (credential === "sts" && issued.challenge === undefined)
+      if (credential.kind === "sts" && issued.challenge === undefined)
         return send(res, 400, { error: "invalid_code" });
       if (
         issued.challenge !== undefined &&
@@ -293,7 +304,12 @@ export async function startLocalKiloHandoff({
         ("member_id" in body && (typeof body.member_id !== "string" || !body.member_id))
       )
         return send(res, 400, { error: "invalid_request" });
-      if (credentialOf(req) === null || !Object.hasOwn(deployments, body.audience))
+      const memberCredential = credentialOf(req);
+      if (
+        memberCredential === null ||
+        !Object.hasOwn(deployments, body.audience) ||
+        (memberCredential.kind === "sts" && memberCredential.scope !== MEMBERS_SCOPE)
+      )
         return send(res, 401, { error: "invalid_client" });
       if (!verifyProof(body.proof, body.searcher_id, body.audience))
         return send(res, 401, { error: "invalid_proof" });

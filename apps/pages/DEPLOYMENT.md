@@ -1830,11 +1830,12 @@ become mandatory, even for requests unrelated to Slack.
 Each required name must be a non-empty string. If it is absent or listed as
 `missing`, the request fails with `500 server_misconfigured`. Logs name the
 missing keys, never their values. The keyring is the only required name; the
-Kilo exchange secret is optional, and a grant without it leaves the
-deployment minting STS service tokens for every Kilo call. STS is
-authoritative: local copies cannot mask a broken grant, and a Worker that
-binds it never reads its own copy of a bundled name. Deployments without STS
-continue to use their own values.
+Kilo exchange secret is optional, and a grant that omits the name leaves the
+deployment minting STS service tokens for every Kilo call. An entry the grant
+still holds with no value is a fault, not a retirement, so a broken grant
+cannot retire the secret silently. STS is authoritative: local copies cannot
+mask a broken grant, and a Worker that binds it never reads its own copy of a
+bundled name. Deployments without STS continue to use their own values.
 
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;

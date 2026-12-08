@@ -159,6 +159,32 @@ test("a name the bundle lists as missing refuses the read the same way", async (
   await assert.rejects(withPagesSecrets(listed), /bundle lacks NOTEBOOK_CLOUD_APP_SESSION_KEYS/);
 });
 
+test("a grant that supplies the exchange secret with no value is a fault, not a retirement", async () => {
+  // Only an absent key retires the shared secret. An entry the grant holds
+  // with no value would otherwise retire it silently.
+  const env = legacyEnv({
+    STS: binding(
+      bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING, PAGES_KILO_EXCHANGE_SECRET: "" }),
+    ),
+  });
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.match(error.message, /bundle PAGES_KILO_EXCHANGE_SECRET has no value/);
+    return true;
+  });
+  // Nor does a listed name hide it: the grant omits it, so the deployment
+  // retires it instead.
+  const listed = legacyEnv({
+    STS: binding(
+      bundle(
+        { NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING },
+        { missing: ["PAGES_KILO_EXCHANGE_SECRET"] },
+      ),
+    ),
+  });
+  assert.equal(Object.hasOwn(await withPagesSecrets(listed), "PAGES_KILO_EXCHANGE_SECRET"), false);
+});
+
 test("a grant without the Kilo exchange secret is served, and the deployment keeps none", async () => {
   // The retirement: the grant drops the shared secret, so every Kilo call
   // mints an STS service token (kilo-config.ts) and a copy of the Worker's

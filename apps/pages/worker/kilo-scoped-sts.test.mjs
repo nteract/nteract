@@ -1,8 +1,9 @@
 // A deployment whose STS grant no longer supplies the shared Kilo exchange
 // secret. Nothing else changes: the gateway boots, a browser signs in, an
 // agent token is exchanged and member search runs, and every Kilo call is
-// proved with an STS service token instead. Sibling test: a deployment that
-// still holds the secret and sets no scoped flag keeps using it.
+// proved with an STS service token minted for the scope that call needs.
+// Sibling test: a deployment that still holds the secret and sets no scoped
+// flag keeps using it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SERVER_SESSION_COOKIE } from "@nteract/session";
@@ -16,9 +17,15 @@ import { withPagesSecrets } from "./sts-secrets.ts";
 const origin = "http://127.0.0.1:9481";
 const audience = "pages-scoped-test";
 const KEYRING = JSON.stringify({ active: "k1", keys: { k1: "s".repeat(32) } });
-const SERVICE_TOKEN = "local.scoped.service.token";
+const EXCHANGE_SCOPE = "web:pages-auth.exchange";
+const MEMBERS_SCOPE = "web:pages-auth.organization-members.read";
+// One bearer per scope, so a call made with the other scope's token is found.
+const SERVICE_TOKENS = Object.freeze({
+  [EXCHANGE_SCOPE]: "scoped-exchange-bearer",
+  [MEMBERS_SCOPE]: "scoped-directory-bearer",
+});
 const org = Object.freeze({ id: "org-scoped-1", name: "Scoped Guild" });
-// Distinctive, so a call that carried it instead of the service token is found.
+// Distinctive, so a call that carried it instead of a service token is found.
 const RETIRED_SECRET = "retired-exchange-secret-0123456789";
 const person = {
   id: "scoped-person",
@@ -26,8 +33,8 @@ const person = {
   organizations: [{ ...org, role: "member" }],
 };
 
-/** A stand-in for the STS `SecretsBroker` binding: one bundle, and one issued
- * token per request, recorded. */
+/** A stand-in for the STS `SecretsBroker` binding: one bundle, and the token
+ * bound to each requested scope, recorded. */
 function broker(secrets) {
   const mints = [];
   return {
@@ -43,22 +50,29 @@ function broker(secrets) {
     },
     async mintTokens({ tokens }) {
       mints.push(...tokens);
+      if (tokens.some(({ audience: who, scope }) => who !== "web" || !SERVICE_TOKENS[scope]))
+        return { status: "denied", reason: "scope_not_granted" };
       return {
         status: "ok",
-        tokens: tokens.map((token) => ({ ...token, status: "issued", token: SERVICE_TOKEN })),
+        tokens: tokens.map((token) => ({
+          ...token,
+          status: "issued",
+          token: SERVICE_TOKENS[token.scope],
+        })),
       };
     },
   };
 }
 
 /** The fake Kilo and the deployment that signs in through it. `secrets` is
- * what the STS grant holds; `env` is the Worker's own configuration. */
+ * what the STS grant holds; `env` is the Worker's own configuration. `env` is
+ * live: a test may change it between requests, as an operator would. */
 async function deployment(t, { secrets, env = {} }) {
   const kilo = await startLocalKiloHandoff({
     deployments: { [audience]: origin },
     secret: RETIRED_SECRET,
     memberSearch: true,
-    serviceTokens: [SERVICE_TOKEN],
+    serviceTokens: Object.entries(SERVICE_TOKENS).map(([scope, token]) => ({ token, scope })),
   });
   t.after(() => kilo.close());
   kilo.signIn(person);
@@ -79,8 +93,9 @@ async function deployment(t, { secrets, env = {} }) {
   for (const method of ["info", "warn", "error", "log"]) t.mock.method(console, method, () => {});
   const at = (path, init) => new Request(new URL(path, origin), init);
   const call = (path, init) => worker.fetch(at(path, init), configured, { waitUntil() {} });
-  /** The browser's sign-in through Kilo, answered with its session cookie. */
-  const signIn = async () => {
+  /** A browser that starts a sign-in and reaches Kilo's callback, without
+   * finishing it yet. */
+  const begin = async () => {
     const started = await call("/api/auth/login?return_to=%2F");
     assert.equal(started.status, 302);
     const binding = started.headers
@@ -89,17 +104,27 @@ async function deployment(t, { secrets, env = {} }) {
       .split(";", 1)[0];
     const atKilo = await fetch(started.headers.get("location"), { redirect: "manual" });
     assert.equal(atKilo.status, 302);
-    const done = await call(atKilo.headers.get("location"), { headers: { cookie: binding } });
-    assert.equal(done.status, 303);
     return {
       enter: new URL(started.headers.get("location")),
+      callback: atKilo.headers.get("location"),
+      binding,
+    };
+  };
+  const finish = ({ callback, binding }) => call(callback, { headers: { cookie: binding } });
+  /** The browser's sign-in through Kilo, answered with its session cookie. */
+  const signIn = async () => {
+    const started = await begin();
+    const done = await finish(started);
+    assert.equal(done.status, 303);
+    return {
+      enter: started.enter,
       session: done.headers
         .getSetCookie()
         .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`))
         .split(";", 1)[0],
     };
   };
-  return { kilo, sts, env: configured, at, call, signIn };
+  return { kilo, sts, env: configured, at, call, begin, finish, signIn };
 }
 
 test("a deployment without the Kilo exchange secret serves health, signs in, exchanges agent tokens and searches members", async (t) => {
@@ -118,7 +143,7 @@ test("a deployment without the Kilo exchange secret serves health, signs in, exc
   const signedIn = await signIn();
   assert.match(signedIn.enter.searchParams.get("state"), /^s1_[A-Za-z0-9_-]{43}$/);
   assert.ok(signedIn.enter.searchParams.get("challenge"));
-  assert.equal(kilo.exchanges()[0].authorization, `Bearer ${SERVICE_TOKEN}`);
+  assert.equal(kilo.exchanges()[0].authorization, `Bearer ${SERVICE_TOKENS[EXCHANGE_SCOPE]}`);
 
   const found = await call("/api/organization-members", {
     method: "POST",
@@ -131,7 +156,7 @@ test("a deployment without the Kilo exchange secret serves health, signs in, exc
     body.members.map(({ name }) => name),
     ["Tess Teammate"],
   );
-  assert.equal(kilo.memberCalls().at(-1).authorization, `Bearer ${SERVICE_TOKEN}`);
+  assert.equal(kilo.memberCalls().at(-1).authorization, `Bearer ${SERVICE_TOKENS[MEMBERS_SCOPE]}`);
 
   const token = kilo.mintToken(person, { audience });
   const agent = await authenticate(
@@ -141,11 +166,11 @@ test("a deployment without the Kilo exchange secret serves health, signs in, exc
   assert.equal(agent.principal, "user:kilo:scoped-person");
   assert.equal(agent.credentialKind, "kilo-token");
 
-  // Every call named the deployment with the scope Kilo admits, and none
-  // carried the retired secret.
+  // Each call named the deployment with the one scope Kilo admits for it, and
+  // none carried the retired secret.
   assert.deepEqual(
     [...new Set(sts.mints.map(({ audience: who, scope }) => `${who} ${scope}`))].sort(),
-    ["web web:pages-auth.exchange", "web web:pages-auth.organization-members.read"],
+    [`web ${EXCHANGE_SCOPE}`, `web ${MEMBERS_SCOPE}`],
   );
   for (const exchange of kilo.exchanges())
     assert.equal(exchange.authorization.includes(RETIRED_SECRET), false);
@@ -175,4 +200,29 @@ test("a deployment that still holds the shared secret and sets no scoped flag ke
   assert.equal(kilo.memberCalls().at(-1).authorization, `Bearer ${RETIRED_SECRET}`);
   // No flag and a usable secret: this deployment minted nothing.
   assert.deepEqual(sts.mints, []);
+});
+
+test("a legacy sign-in already at Kilo finishes after scoped sign-in is turned on, and stops once the secret is retired", async (t) => {
+  const { kilo, env, begin, finish } = await deployment(t, {
+    secrets: { PAGES_KILO_EXCHANGE_SECRET: RETIRED_SECRET },
+  });
+  const first = await begin();
+  const second = await begin();
+  assert.match(first.enter.searchParams.get("state"), /^[A-Za-z0-9_-]{43}$/);
+
+  // The operator turns scoped sign-in on while both people are at Kilo.
+  env.PAGES_KILO_SCOPED_EXCHANGE = "true";
+  const finished = await finish(first);
+  assert.equal(finished.status, 303);
+  assert.equal(kilo.exchanges().at(-1).authorization, `Bearer ${RETIRED_SECRET}`);
+  // New sign-ins follow the flag.
+  assert.match((await begin()).enter.searchParams.get("state"), /^s1_/);
+
+  // Once the grant retires the secret, a legacy callback has no credential
+  // left and is refused before Kilo is asked. A fresh binding reads its own
+  // bundle, as the next isolate would.
+  env.STS = broker({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING });
+  const exchanges = kilo.exchanges().length;
+  assert.equal((await finish(second)).status, 400);
+  assert.equal(kilo.exchanges().length, exchanges);
 });
