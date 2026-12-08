@@ -1225,11 +1225,16 @@ export async function handleMcp(
         // The host sized the optional active_nodes hint against one copy of
         // the body. Shrink it against this envelope before refusing a delta
         // that fits without it.
-        if (result.ok)
-          fitActiveNodes(body, () => {
-            toolResult.content[0] = { type: "text", text: JSON.stringify(body) };
-            return fits(toolResult);
-          });
+        // The text copy is written again after the last change to the body, so
+        // it and the structured content always agree.
+        const written = () => {
+          toolResult.content[0] = { type: "text", text: JSON.stringify(body) };
+          return toolResult;
+        };
+        if (result.ok) {
+          fitActiveNodes(body, () => fits(written()));
+          written();
+        }
         if (fits(toolResult)) return toolResult;
         const failure = failed({
           code: "changes_budget_exceeded",
