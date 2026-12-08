@@ -2,12 +2,19 @@
 // that computes it: mcp.ts applies it to the MCP envelope and must not load
 // Automerge to do so.
 
-const OFF_VALUES = new Set(["false", "0", "off", "no"]);
+/** The values that say the hint is on, as unset does, compared without
+ * case. Every other value turns it off. */
+const ON_VALUES = new Set(["true", "1", "on", "yes"]);
 
 /**
- * Whether a Page host records and reports `active_nodes`. On unless
- * PAGES_ACTIVE_NODES is `false`, `0`, `off` or `no`, in any letter case
- * (the off values of PAGES_SEARCH_INDEX). With it on, a commit costs microseconds,
+ * Whether a Page host records and reports `active_nodes`:
+ * `PAGES_ACTIVE_NODES`, read as `PAGES_COMMENT_INBOX` is
+ * (worker/comment-inbox-gate.ts). Unset, or empty after trimming, is on, and
+ * so are `true`, `1`, `on` and `yes`, in any letter case. Any other value is
+ * off, a mistyped `false` included. A non-string value (a wrangler `vars`
+ * boolean or number) reads as its string form.
+ *
+ * With it on, a commit costs microseconds,
  * about 0.15 ms for one that edits hundreds of places and, as measured, a
  * few for the largest. A read after a burst of commits resolves node ids once per edited
  * block on the live document: about 4 ms per hundred paragraphs edited, near
@@ -19,7 +26,8 @@ export function activeNodesEnabled(
   env: { PAGES_ACTIVE_NODES?: unknown } | null | undefined,
 ): boolean {
   const raw = env?.PAGES_ACTIVE_NODES;
-  return typeof raw !== "string" || !OFF_VALUES.has(raw.trim().toLowerCase());
+  const value = raw === undefined || raw === null ? "" : String(raw).trim().toLowerCase();
+  return !value || ON_VALUES.has(value);
 }
 
 /** Advisory metadata must fit inside the existing envelope budget without

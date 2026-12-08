@@ -170,8 +170,8 @@ positions per Page.
 
 | `PAGES_ACTIVE_NODES` | The `active_nodes` hint |
 | --- | --- |
-| Unset, or anything else | On |
-| `false`, `0`, `off` or `no`, in any letter case, after trimming | Off |
+| Unset, empty, `true`, `1`, `on` or `yes`, in any letter case | On |
+| Anything else, such as `false` | Off |
 
 ## Render links
 
