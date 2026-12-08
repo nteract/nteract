@@ -14,6 +14,7 @@ import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-a
 import { mcpSessionId, usageDropped } from "./worker/usage.ts";
 import { normalizeAgentAssertions } from "./shared/client-provenance.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.ts";
+import { fitActiveNodes } from "./worker/active-nodes-fit.ts";
 import { searchIndexEnabled } from "./worker/search-gate.ts";
 import { renderLinksEnabled } from "./worker/render-links.ts";
 import { SEARCH_SORTS } from "./worker/search-text.ts";
@@ -1240,6 +1241,19 @@ export async function handleMcp(
               result: served(value),
             }),
           ).byteLength <= maxBytes;
+        // The host sized the optional active_nodes hint against one copy of
+        // the body. Shrink it against this envelope before refusing a delta
+        // that fits without it.
+        // The text copy is written again after the last change to the body, so
+        // it and the structured content always agree.
+        const written = () => {
+          toolResult.content[0] = { type: "text", text: JSON.stringify(body) };
+          return toolResult;
+        };
+        if (result.ok) {
+          fitActiveNodes(body, () => fits(written()));
+          written();
+        }
         if (fits(toolResult)) return toolResult;
         const failure = failed({
           code: "changes_budget_exceeded",

@@ -664,6 +664,58 @@ test("MCP change budgets count both representations, escaping and the JSON-RPC I
       assert.equal(failure.revision, "r3");
     }
   }
+  // The optional active_nodes hint shrinks before a delta that fits without
+  // it is refused: the host sized it against one copy of the body.
+  const hinted = {
+    page_id: pageId,
+    revision: "r3",
+    changes: [],
+    active_nodes: Array.from({ length: 18 }, (_, i) => ({
+      node_id: `${i}@${"a".repeat(120)}`,
+      seconds_since_edit: 2,
+      author_kind: "human",
+    })),
+  };
+  const shrunk = await handleMcp(
+    request("tools/call", {
+      name: "read_page_changes",
+      arguments: { page_id: pageId, since_revision: "r2", max_bytes: 4096 },
+    }),
+    async () => Response.json(hinted),
+  );
+  const shrunkBytes = new Uint8Array(await shrunk.arrayBuffer());
+  assert.ok(shrunkBytes.length <= 4096);
+  const kept = JSON.parse(new TextDecoder().decode(shrunkBytes)).result;
+  assert.notEqual(kept.isError, true, "the delta is served");
+  assert.deepEqual(kept.structuredContent.changes, []);
+  assert.equal(kept.structuredContent.active_nodes_truncated, true);
+  const keptNodes = kept.structuredContent.active_nodes ?? [];
+  assert.ok(keptNodes.length > 0 && keptNodes.length < 18, "newest entries stay");
+  assert.deepEqual(keptNodes, hinted.active_nodes.slice(0, keptNodes.length));
+  assert.deepEqual(JSON.parse(kept.content[0].text), kept.structuredContent);
+  // A hint that is only the incomplete flag gives way too, and the text copy
+  // follows it.
+  const delta = { page_id: pageId, revision: "r3", changes: [{ text: "x".repeat(2000) }] };
+  const changesCall = (maxBytes, answer) =>
+    handleMcp(
+      request("tools/call", {
+        name: "read_page_changes",
+        arguments: { page_id: pageId, since_revision: "r2", max_bytes: maxBytes },
+      }),
+      async () => Response.json(answer),
+    );
+  const bare = new Uint8Array(await (await changesCall(65536, delta)).arrayBuffer());
+  assert.ok(bare.length >= 4096);
+  const flagged = await changesCall(bare.length, { ...delta, active_nodes_truncated: true });
+  const unflagged = JSON.parse(await flagged.text()).result;
+  assert.notEqual(unflagged.isError, true, "the delta is served without the flag");
+  assert.equal("active_nodes_truncated" in unflagged.structuredContent, false);
+  assert.deepEqual(unflagged.structuredContent.changes, delta.changes);
+  assert.deepEqual(JSON.parse(unflagged.content[0].text), unflagged.structuredContent);
+  const refused = await changesCall(bare.length - 1, { ...delta, active_nodes_truncated: true });
+  const refusal = JSON.parse(await refused.text()).result;
+  assert.equal(refusal.isError, true, "a delta over the budget is still refused");
+  assert.equal(refusal.structuredContent.code, "changes_budget_exceeded");
   const tooLarge = await handleMcp(
     request(
       "tools/call",

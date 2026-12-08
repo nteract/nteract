@@ -12,18 +12,7 @@ export type ActiveNodeSummary = {
   active_nodes_truncated?: true;
 };
 
-/** Advisory metadata must fit inside the existing envelope budget without
- * turning an otherwise successful content read into a refusal. */
-export function fitActiveNodes(body: Record<string, unknown>, fits: (body: unknown) => boolean) {
-  if (!Array.isArray(body.active_nodes)) return;
-  const nodes = body.active_nodes.slice();
-  body.active_nodes = nodes;
-  while (nodes.length && !fits(body)) {
-    nodes.pop();
-    body.active_nodes_truncated = true;
-  }
-  if (!nodes.length) delete body.active_nodes;
-}
+export { fitActiveNodes } from "./active-nodes-fit.ts";
 type RecentEdit = { block: string; node_id: string; at: number; author_kind: AuthorKind };
 type Observation = {
   heads: string[];
@@ -90,15 +79,19 @@ export class ActiveNodes {
       if (now - edit.at >= ACTIVE_NODE_WINDOW_MS) this.edits.delete(key);
   }
 
-  changed(doc: A.Doc<PageDoc>, beforeHeads: string[], patches: A.Patch[], hostPrefix: string) {
+  /** Record one commit by its heads. It takes no document: borrowing the
+   * host's live root on every commit would keep each retired root from being
+   * freed until the collector runs (sync/host.ts `#borrow`). */
+  changed(heads: string[], beforeHeads: string[], patches: A.Patch[], hostPrefix: string) {
     const now = this.now();
     this.expire(now);
     const blocks = changedBlocks(patches);
     if (!blocks.size) return;
     // The typing path retains only revision handles and block keys. Wordgard
     // decoding happens on agent reads, never inside a browser sync commit.
-    this.pending.push({ heads: A.getHeads(doc), beforeHeads, blocks, prefix: hostPrefix, at: now });
-    while (this.pending.length > ACTIVE_NODE_LIMIT) this.omittedAt = this.pending.shift()!.at;
+    this.pending.push({ heads, beforeHeads, blocks, prefix: hostPrefix, at: now });
+    while (this.pending.length > ACTIVE_NODE_LIMIT)
+      this.omittedAt = Math.max(this.omittedAt, this.pending.shift()!.at);
   }
 
   private project(doc: A.Doc<PageDoc>, event: Observation, projectNodes: ProjectNodes) {
@@ -168,7 +161,7 @@ export class ActiveNodes {
     } catch {
       // Unexpected history/codec errors must not fail the content read or
       // advertise a complete empty window after draining pending observations.
-      this.omittedAt = this.now();
+      this.omittedAt = Math.max(this.omittedAt, this.now());
       return { active_nodes_truncated: true };
     }
   }
