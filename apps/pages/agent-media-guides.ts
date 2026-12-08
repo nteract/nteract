@@ -119,7 +119,8 @@ export function mediaGuideIndex(origin: string) {
 /** What a guide's text depends on beyond its origin: the deployment settings
  * that decide which capabilities it may teach. `renderLinks` is
  * `renderLinksEnabled(env)` (worker/render-links.ts); off, no media guide
- * teaches `set_view`'s `preview` link. */
+ * teaches `set_view`'s `preview` link or `read_page`'s `render` argument,
+ * which `read_page` then refuses. */
 export type MediaGuideSettings = { renderLinks: boolean };
 
 export function mediaGuide(
@@ -379,11 +380,19 @@ Use ${link(origin, "/llms/check-view.mjs", "check-view.mjs")} to check the modul
 const renderSection = () => `
 ## See what a view draws
 
-check-view.mjs is the check before upload. A preview link is the check after: it draws the saved view alone in a browser, as a reader sees it, whether or not a block on the Page places it yet. When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call. Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node. Project content addressed by project_id returns no preview, and ordinary reads carry no previews.
+check-view.mjs is the check before upload. A render link is the check after: it draws the saved Page, or one saved view, in a browser as a reader sees it. There are two ways to get one.
 
-The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it, so retry the set_view edit (with the same nonce) or save a new revision for a fresh link. preview.url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
+A preview link draws one view. When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call. preview.url draws the saved view alone, whether or not a block on the Page places it yet. Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node.
 
-Open preview.url once. Wait until data-render-state on the root element reads settled or failed. Once its script runs, the page ends by itself: failed when it can't draw within 20 seconds, and settled at most 20 seconds after the draw. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
+A Page link draws the whole Page: prose, math, tables, diagrams and every view placed on it. Ask read_page for one:
+${call("read_page", { page_id: "<page_id>", render: "link" })}
+The answer is { kind: "render_link", page_id, url, expires_at, hint }. Add view_id to draw that one saved view instead. With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument, such as comments. A view_id the Page doesn't hold is refused as view_not_found.
+
+render is opt-in: a read_page call mints a link only when it passes render. Only set_view and read_page with render mint links. Ordinary reads carry no link, and Project content addressed by project_id gets none.
+
+The link is read-only and needs no sign-in. It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends. It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it. For a fresh link, retry the set_view edit (with the same nonce), save a new revision, or call read_page with render again. The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.
+
+Open the url once. Wait until data-render-state on the root element reads settled or failed. Once its script runs, the page ends by itself: failed when it can't draw within 20 seconds, and settled at most 20 seconds after the draw. Then read the JSON report in script#pages-render-report: { version, state, page_id, view_id, theme, error, widgets, document: { width, height } }. error is null, or { code, message } when the page failed. Each widget is { kind, id, state, message, height }; a view's id is its view_id.
 
 - drawn: it drew.
 - failed: it drew an error, its data couldn't be fetched, or its renderer didn't load.
@@ -392,7 +401,7 @@ Open preview.url once. Wait until data-render-state on the root element reads se
 
 For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters. A table or diagram still waiting carries its loading status the same way when it shows one. message is empty for every other widget, except a view drawn as a caption, whose message is the caption's text.
 
-The report says whether the view loaded; a screenshot says whether it looks right. A frame wholly below the viewport may not paint, so before a screenshot set the viewport height to the report's document.height when the view is taller than the viewport. preview.url already targets the saved view with view=<view_id>. To fix the theme, add &theme=dark or &theme=light to the query, before the #, and load the url again: the session draws it, so the spent token does no harm.
+The report says whether each widget loaded; a screenshot says whether it looks right. A frame wholly below the viewport may not paint, so before a screenshot set the viewport height to the report's document.height when the content is taller than the viewport. A link to one view carries view=<view_id> in its query; a Page link has no query. To fix the theme, add theme=dark or theme=light to the query, before the #, and load the url again: the session draws it, so the spent token does no harm.
 `;
 
 function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
@@ -659,7 +668,7 @@ Create or read your Page and write the module as source counter-module, with set
 ${edit("create-counter-001", [counter])}
 Place it in a new request, using the latest Page revision:
 ${edit("place-counter-001", [place("counter")])}
-Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.${renderLinks ? ` To open the saved view in a browser with no sign-in, follow ${link(origin, "/llms/views.txt", "See what a view draws")}.` : ""}
+Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.${renderLinks ? ` To open the saved view or the whole Page in a browser with no sign-in, follow ${link(origin, "/llms/views.txt", "See what a view draws")}.` : ""}
 
 ## CSS and binary input
 

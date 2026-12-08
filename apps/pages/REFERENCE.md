@@ -3791,9 +3791,10 @@ not proposed schemas. They are served from `agent-media-guides.ts` before sessio
 lookup, as public plain text with GET/HEAD support; unknown `/llms/` paths return
 404 instead of the editor shell. Links use the configured public origin, not
 request headers. With render links on, `/llms/views.txt` has a section on
-opening `preview.url` from a `set_view` receipt and reading its report, and the
-anywidget and Vega-Lite guides point to it where they say to check in a
-browser; with them off, no media guide teaches `set_view`'s preview link
+opening `preview.url` from a `set_view` receipt or a whole-Page link from
+`read_page` with `render: "link"`, and reading its report. The anywidget and
+Vega-Lite guides point to it where they say to check in a browser. With them
+off, no media guide teaches `set_view`'s preview link or the `render` argument
 ([Render links](#render-links)). MCP server instructions
 and the upload/edit tool descriptions advertise the relevant guides. The guide tests validate the source/view examples
 against the current admission validators and follow the documentation links.
@@ -4267,20 +4268,42 @@ code is [`worker/render-links.ts`](worker/render-links.ts). Everything here
 runs only when `PAGES_RENDER_LINKS` is `true`
 ([deployment](DEPLOYMENT.md#render-links)).
 
-- **Minting.** `edit_page` with a single `set_view` operation on an active
-  Page adds `preview: { url, expires_at, hint }` to the answer when
-  `PAGES_RENDER_LINKS` is `true` and the caller holds an eligible agent
-  credential. `url` is `<origin>/render/<page_id>?view=<view_id>#t=<token>`,
-  aimed at the saved view even before it is placed on the Page. The token is
-  only in the fragment. The link is minted when forming the response, outside
-  the journaled receipt, so a retry of the same nonce never re-applies the
-  edit and never hands back a spent URL. If minting fails after commit, the
-  error is logged and the save still answers 200 without `preview`. Project
-  content addressed by `project_id` receives no `preview`. `read_page` takes
-  no `render` argument and ordinary reads carry no previews.
-- **Who mints.** An API key, an OAuth token or a Kilo agent token with write
-  access to the Page. An ineligible credential (such as a browser session)
-  still saves the view and receives no `preview`. The Page host signs the
+- **Minting.** Two calls mint a link, and nothing else does.
+  - *One view.* `edit_page` with a single `set_view` operation on an active
+    Page adds `preview: { url, expires_at, hint }` to the answer when
+    `PAGES_RENDER_LINKS` is `true` and the caller holds an eligible agent
+    credential. `url` is `<origin>/render/<page_id>?view=<view_id>#t=<token>`,
+    aimed at the saved view even before it is placed on the Page. The link
+    is minted when forming the response, outside the journaled receipt, so a
+    retry of the same nonce never re-applies the edit and never hands back a
+    spent URL. If minting fails after commit, the error is logged and the
+    save still answers 200 without `preview`. Project content addressed by
+    `project_id` receives no `preview`.
+  - *The whole Page.* `read_page` with `render: "link"` answers `{ kind:
+    "render_link", page_id, url, expires_at, hint }`. `url` is
+    `<origin>/render/<page_id>#t=<token>` and draws the whole Page. With
+    `view_id` it carries `?view=<view_id>` before the fragment and draws that
+    saved view; a `view_id` the Page doesn't hold is 404 `view_not_found`.
+    The call takes `page_id` and an optional `view_id`. Any other
+    `read_page` argument is `invalid_read_selector`, `project_id` is
+    `invalid_arguments`, and a key `read_page` doesn't take is refused as
+    `invalid_arguments` by the argument check every tool call gets. A Page
+    in Trash mints no link: its owner's agent gets 410 `page_trashed`, and
+    any other caller gets the refusal its read of a trashed Page gets.
+    `render: "image"` answers 404
+    `render_unavailable`. With the flag off, `read_page` doesn't list
+    `render`. A call with it still meets authentication and the argument
+    check first; past them the gateway answers 404 `render_unavailable` and
+    asks no Page host. The Page host checks the flag again.
+
+  The token is only in the fragment. `render` is opt-in: a `read_page`
+  without it mints nothing, and ordinary reads carry no link.
+- **Who mints.** An API key, an OAuth token or a Kilo agent token that can
+  read the Page (`canIssueRenderLink`); `set_view` also needs write access.
+  For `set_view`, an ineligible credential (such as a browser session) still
+  saves the view and receives no `preview`. For `read_page` with `render`,
+  the agent asked for the link, so an ineligible credential is refused with
+  403 `access_denied`. The Page host signs the
   claims (purpose `pages-render-link-v1`, prefix `pr1`): Page, principal,
   namespace, credential kind, OAuth grant, domain grant and its expiry, `iat`,
   `exp` and a random `jti`. `exp` is ten minutes after minting, or the end of
@@ -4368,14 +4391,18 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   caller holds an eligible agent credential, aimed at the saved `view_id`
   whether or not it is placed on the Page. The Page host mints it when
   answering the write, first or replayed, from the flag at that moment; the
-  journal never stores it. Project content receives no `preview`, and
-  `read_page` takes no `render` argument. `/llms/views.txt` has a "See what a
-  view draws" section ([`agent-media-guides.ts`](agent-media-guides.ts)).
-  `agentGuideResponse` passes the flag to the guides, so with the flag off
-  neither `preview` nor the section appears and no media guide teaches
-  preview links. `/llms.txt` lists the render refusal codes either way.
-- **Usage.** The gateway logs `render.link` when an `edit_page` `set_view`
-  answer includes `preview`, on the call's surface (`mcp` or `http-tools`).
+  journal never stores it. Project content addressed by `project_id`
+  receives no `preview`, and `read_page` refuses `render` with `project_id`. For the
+  whole Page, prose, math, tables and placed views together, an agent calls
+  `read_page` with `render: "link"`. `/llms/views.txt` has a "See what a view
+  draws" section ([`agent-media-guides.ts`](agent-media-guides.ts)) that
+  teaches both. `agentGuideResponse` passes the flag to the guides, so with
+  the flag off neither `preview` nor the section appears and no media guide
+  teaches `preview` or the `render` argument. `/llms.txt` lists the render
+  refusal codes either way.
+- **Usage.** The gateway logs `render.link` for each link it answers: an
+  `edit_page` `set_view` answer that includes `preview`, and a successful
+  `read_page` with `render`, on the call's surface (`mcp` or `http-tools`).
   The Page host logs `render.open` for each exchange, on `browser-sync`. A
   render route writes nothing else: it repairs no index and claims no
   invitation.

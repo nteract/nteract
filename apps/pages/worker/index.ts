@@ -123,6 +123,7 @@ import {
   exchangeRenderLink,
   issueRenderLink,
   renderIdentity,
+  renderLinkIneligible,
   renderLinkRefusal,
   renderLinksEnabled,
   renderSessionCandidates,
@@ -444,7 +445,7 @@ import {
 import { locationScanMemo } from "./catalog-scan-memo.ts";
 import { accessBasis, projectReads } from "./project-read-memo.ts";
 import { boundedMap } from "./bounded-map.ts";
-import { readTool } from "./tool-reads.ts";
+import { readTool, requireView } from "./tool-reads.ts";
 import { RoomReadProjection } from "../model/room-read-projection.ts";
 import { DatasetSummaries } from "./dataset-summary.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
@@ -8056,27 +8057,65 @@ export class Page {
     return claims;
   }
 
+  /** A one-time render link to this Page, or to one saved view when `viewId`
+   * is set (render-links.ts issueRenderLink). */
+  mintRenderLink(identity: PageIdentity, viewId: string | undefined) {
+    return issueRenderLink(this.ctx.storage, {
+      pageId: loadedPageValue(this.metadata, "metadata").pageId,
+      viewId,
+      identity,
+      origin: pagesPublicOrigin({
+        NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
+          this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
+          "public origin",
+        ),
+      }),
+    });
+  }
+
   /** Mint a one-time preview link for a saved view after the write commits
    * (render-links.ts). Runs outside the persisted receipt so every retry gets
    * a fresh link, and swallows minting failures so a committed write still
    * reports success. */
   async viewPreview(identity: PageIdentity, viewId: string) {
     try {
-      return await issueRenderLink(this.ctx.storage, {
-        pageId: loadedPageValue(this.metadata, "metadata").pageId,
-        viewId,
-        identity,
-        origin: pagesPublicOrigin({
-          NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
-            this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
-            "public origin",
-          ),
-        }),
-      });
+      return await this.mintRenderLink(identity, viewId);
     } catch (error) {
       logFailure(error, "render-preview");
       return undefined;
     }
+  }
+
+  /**
+   * `read_page` with `render: "link"`: a render link to the whole Page, or to
+   * one saved view when `view_id` is set. Nothing else mints one from a read,
+   * so ordinary reads mint nothing. The agent asked for the link, so each
+   * condition under which `set_view` leaves out its preview is a refusal here.
+   * It stores nothing, so a repeat makes another link. It records no member
+   * name and publishes no presence: a browser reads the link later.
+   */
+  async renderLink(identity: PageIdentity, args: Record<string, unknown>) {
+    if (!renderLinksEnabled(this.env)) throw renderUnavailable();
+    if (args.render === "image") throw renderUnavailable(true);
+    if (args.render !== "link")
+      throw new HttpError(400, 'render takes "link"', "invalid_arguments");
+    if (Object.keys(args).some((key) => !["page_id", "view_id", "render"].includes(key)))
+      throw new HttpError(
+        400,
+        "With render, read_page takes page_id and an optional view_id only",
+        "invalid_read_selector",
+      );
+    if (!canIssueRenderLink(identity)) throw renderLinkIneligible();
+    if (pageState(this.metadata) !== "active")
+      throw new HttpError(410, "Page is in Trash", "page_trashed");
+    const viewId = args.view_id;
+    if (viewId !== undefined) requireView(this.viewReads(), viewId);
+    const link = await this.mintRenderLink(identity, viewId as string | undefined);
+    return {
+      kind: "render_link",
+      page_id: loadedPageValue(this.metadata, "metadata").pageId,
+      ...link,
+    };
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -8801,6 +8840,12 @@ export class Page {
             ),
           );
         }
+        if (
+          body.operation === "read_page" &&
+          isMap(body.arguments) &&
+          Object.hasOwn(body.arguments, "render")
+        )
+          return json(await this.renderLink(identity, body.arguments));
         if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
           this.cacheTitle(identity);
           const options: import("./tool-reads.ts").ReadToolOptions &

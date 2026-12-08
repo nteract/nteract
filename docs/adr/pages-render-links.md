@@ -2,13 +2,19 @@
 
 **Status:** Proposed, 2026-12-06.
 
-**Authoring update, 2026-12-07.** The implemented link flow supersedes
-Decision 5 below. With render links enabled, an eligible agent receives
-`preview: { url, expires_at, hint }` in the successful `edit_page` receipt for a
-Page `set_view`. Opening the URL draws that saved view in the agent's browser.
-Ordinary reads keep their existing schema. The server-rendered image flow
-remains a proposal. See [the Pages reference](../../apps/pages/REFERENCE.md)
-for the current contract.
+**Authoring update, 2026-12-07.** The implemented link flow refines
+Decision 5 below. With render links enabled, an eligible agent gets a link two
+ways. A successful `edit_page` `set_view` on a Page carries
+`preview: { url, expires_at, hint }`; the URL draws that saved view. `read_page`
+with `render: "link"` answers a link to the whole Page, or to one view with
+`view_id`, so an agent can check prose, math, tables and placed views together.
+That argument is opt-in: an ordinary read mints nothing. An ineligible
+credential saves a view with no `preview`, but `read_page` refuses it a link
+with `access_denied`. Both leave out Project content addressed by
+`project_id`: `set_view` answers with no `preview`, and `read_page` refuses
+`render`. Neither mints a link for a Page in Trash. The server-rendered image flow remains a proposal, and
+`render: "image"` is refused with `render_unavailable`. See
+[the Pages reference](../../apps/pages/REFERENCE.md) for the current contract.
 
 ## Context
 

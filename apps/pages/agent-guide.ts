@@ -338,11 +338,12 @@ ${part.authErrorItems}
 - asset_not_found (404): read_asset names bytes that aren't stored on this Page.
 - download_capability_invalid (401): the signed download URL is invalid, expired,
   or no longer authorized. Call read_asset again to request a fresh URL.
-- render_unavailable (404): render links are off on this deployment.
+- render_unavailable (404): render links are off on this deployment, or
+  read_page asked for render "image", which no deployment serves.
 - render_link_invalid (401), render_link_used (409), render_link_limit (429),
   render_session_invalid (401): a render link is invalid, expired, already
-  opened, over its Page's open-link limit, or its session has ended. Save the
-  view or retry the set_view edit for a new preview link.
+  opened, over its Page's open-link limit, or its session has ended. For a new
+  link, retry the set_view edit or call read_page with render again.
 - dataset_not_found (404): insert_node or set_source named an asset_id that
   isn't stored on this Page, or on the Page or Project its asset_from names.
 - source_not_readable (403): asset_from names a Page or Project you can't

@@ -409,14 +409,20 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
 
 const RENDER_GUIDE_FACTS = [
   "## See what a view draws",
-  "check-view.mjs is the check before upload. A preview link is the check after",
+  "check-view.mjs is the check before upload. A render link is the check after",
   "When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call.",
   "Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node.",
-  "Project content addressed by project_id returns no preview, and ordinary reads carry no previews.",
+  "A Page link draws the whole Page: prose, math, tables, diagrams and every view placed on it. Ask read_page for one:",
+  '"render": "link"',
+  'The answer is { kind: "render_link", page_id, url, expires_at, hint }. Add view_id to draw that one saved view instead.',
+  "With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument",
+  "A view_id the Page doesn't hold is refused as view_not_found.",
+  "render is opt-in: a read_page call mints a link only when it passes render. Only set_view and read_page with render mint links. Ordinary reads carry no link, and Project content addressed by project_id gets none.",
   "The link is read-only and needs no sign-in.",
   "It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends.",
   "It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it",
-  "preview.url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
+  "or call read_page with render again.",
+  "The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
   "Wait until data-render-state on the root element reads settled or failed.",
   "script#pages-render-report",
   "document: { width, height }",
@@ -488,8 +494,10 @@ test("with render links on, the views guide says how to see a render, and the gu
   for (const path of ["/llms/anywidget.txt", "/llms/vega-lite.txt"])
     assert.ok(served[path].includes(pointer), path);
   assert.equal(views, mediaGuide("/llms/views.txt", origin, { renderLinks: true }));
-  // The dropped read_page render argument is never taught.
-  assert.doesNotMatch(views, /"render":\s*"link"|render:\s*"link"/);
+  // The guide's read_page example passes only the arguments render takes.
+  const example = views.match(/\{[^{}]*"render": "link"[^{}]*\}/);
+  assert.ok(example, "the guide shows a read_page call with render");
+  assert.deepEqual(Object.keys(JSON.parse(example[0])).sort(), ["page_id", "render"]);
 });
 
 /** Anything that teaches render links, the section or set_view's preview link. */
@@ -509,7 +517,7 @@ test("with render links off, no media guide, search guide or server instruction 
     const codes = index.slice(start, end).split("\n");
     assert.deepEqual(
       codes.map((line) => (line.startsWith("- ") ? line.slice(0, line.indexOf(" (")) : "  …")),
-      ["- render_unavailable", "- render_link_invalid", "  …", "  …", "  …"],
+      ["- render_unavailable", "  …", "- render_link_invalid", "  …", "  …", "  …"],
     );
     served["/llms.txt"] = index.slice(0, start) + index.slice(end + 1);
     for (const [path, text] of Object.entries(served))

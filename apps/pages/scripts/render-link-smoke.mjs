@@ -1,7 +1,10 @@
 // Render links on a real local host (worker/render-links.ts,
 // docs/adr/pages-render-links.md). The owner's agent saves a view over MCP
 // (`edit_page` `set_view`) and receives `preview: { url, expires_at, hint }` in the
-// receipt. A browser with no cookies spends it from page script on a
+// receipt. The same agent calls `read_page` with `render: "link"` and receives
+// a whole-Page link, `/render/<page_id>` with no query. A browser session gets
+// no `preview` from `set_view` and 403 `access_denied` from `read_page` with
+// `render`. A browser with no cookies spends the preview from page script on a
 // same-origin page that never reads the fragment, gets the scoped cookie, reads
 // connect, and holds the sync socket open. The link spends once, a signed-in
 // route stays shut to the render cookie, and the open socket names no peer
@@ -86,8 +89,9 @@ try {
     data: {},
     view_revision: null,
   });
-  // A browser session saves the view with no preview; read_page refuses render;
-  // the owner's agent receives preview: { url, expires_at, hint } from set_view.
+  // A browser session saves the view with no preview, and read_page refuses
+  // it a render link. The owner's agent receives preview: { url, expires_at,
+  // hint } from set_view, and a whole-Page link from read_page with render.
   const browserSaved = await tool(owner, "edit_page", {
     page_id: pageId,
     revision: baseRevision,
@@ -96,9 +100,14 @@ try {
   });
   assert.equal(browserSaved.status, 200, JSON.stringify(browserSaved.body));
   assert.equal(Object.hasOwn(browserSaved.body, "preview"), false);
-  const readRender = await callMcp("owner", "read_page", { page_id: pageId, render: "link" });
-  assert.equal(readRender.isError, true);
-  assert.equal(readRender.body.code, "invalid_arguments", JSON.stringify(readRender.body));
+  const browserRender = await tool(owner, "read_page", { page_id: pageId, render: "link" });
+  assert.equal(browserRender.status, 403, JSON.stringify(browserRender.body));
+  assert.equal(browserRender.body.code, "access_denied");
+  const pageLink = await callMcp("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(pageLink.isError, false, JSON.stringify(pageLink.body));
+  assert.equal(pageLink.body.kind, "render_link");
+  assert.equal(new URL(pageLink.body.url).pathname, `/render/${pageId}`);
+  assert.equal(new URL(pageLink.body.url).search, "");
   const saved = await callMcp("owner", "edit_page", {
     page_id: pageId,
     revision: baseRevision,
@@ -118,7 +127,7 @@ try {
   const token = url.hash.slice("#t=".length);
   assert.ok(Date.parse(saved.body.preview.expires_at) > Date.now());
   complete(
-    "The owner's agent got preview from set_view; the browser session got none and read_page refused render",
+    "The owner's agent got preview from set_view and a whole-Page link from read_page; the browser session got neither",
   );
 
   // A browser with no cookies, on a same-origin page that never reads the

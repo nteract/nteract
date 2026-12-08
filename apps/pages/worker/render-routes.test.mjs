@@ -751,22 +751,265 @@ test("edit_page set_view answers a preview link over /mcp and /api/tools, replay
   }
 });
 
-test("read_page refuses render and refused set_view writes carry no preview", async (t) => {
+test("read_page with render: link answers a whole-Page link over /mcp and /api/tools, and a view link names its view", async (t) => {
+  const { w, pageId } = await setup(t);
+  const lines = [];
+  const info = console.info;
+  t.mock.method(console, "info", (line) => {
+    lines.push(line);
+    info(line);
+  });
+  const saved = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: await pageRevision(w, pageId),
+    nonce: w.key(),
+    operations: [inlineChart()],
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const viaMcp = await w.mcp("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viaMcp.isError, false, JSON.stringify(viaMcp));
+  const viaApi = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viaApi.status, 200, JSON.stringify(viaApi.body));
+  for (const answer of [viaMcp.body, viaApi.body]) {
+    assert.deepEqual(Object.keys(answer).sort(), ["expires_at", "hint", "kind", "page_id", "url"]);
+    assert.equal(answer.kind, "render_link");
+    assert.equal(answer.page_id, pageId);
+    assert.equal(
+      answer.hint,
+      "Open this one-time link in your own browser to check what the saved Page draws.",
+    );
+    // The whole Page: the Page holds a saved view, and the address names none.
+    const url = new URL(answer.url);
+    assert.equal(url.origin, origin);
+    assert.equal(url.pathname, `/render/${pageId}`);
+    assert.equal(url.search, "");
+    assert.equal(url.searchParams.has("view"), false);
+    assert.match(url.hash, /^#t=pr1\./);
+    assert.ok(Date.parse(answer.expires_at) <= Date.now() + RENDER_LINK_TTL_MS);
+    assert.equal(answer.url.split("pr1.").length, 2, "the token appears once, in the fragment");
+  }
+  // Minting stores nothing; each link opens once.
+  assert.deepEqual(
+    [...(await w.page(pageId).ctx.storage.list({ prefix: RENDER_LINK_PREFIX }))],
+    [],
+  );
+  assert.equal((await exchange(w, pageId, tokenOf(viaMcp.body.url))).status, 200);
+  assert.equal((await exchange(w, pageId, tokenOf(viaApi.body.url))).status, 200);
+  const usage = lines
+    .filter((line) => typeof line === "string" && line.includes("pages.usage.v1"))
+    .map((line) => JSON.parse(line));
+  const links = usage.filter(
+    (line) => line.action === "render.link" && line.operation === "read_page",
+  );
+  assert.deepEqual(links.map((line) => line.surface).sort(), ["http-tools", "mcp"]);
+  for (const line of links) {
+    const stored = storedUsage(line);
+    assert.notEqual(stored, null, JSON.stringify(line));
+    // Neither the logged line nor the stored row carries the token or the URL.
+    for (const record of [line, stored])
+      assert.doesNotMatch(JSON.stringify(record), /pr1\.|\/render\//);
+  }
+  // A view link names the view in its query, with the view's hint.
+  const view = await w.call("owner", "read_page", {
+    page_id: pageId,
+    view_id: "chart",
+    render: "link",
+  });
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  assert.equal(new URL(view.body.url).search, "?view=chart");
+  assert.equal(
+    view.body.hint,
+    "Open this one-time link in your own browser to check what the saved view drew.",
+  );
+  const renderLinks = () =>
+    lines.filter(
+      (line) =>
+        typeof line === "string" &&
+        line.includes("pages.usage.v1") &&
+        JSON.parse(line).action === "render.link",
+    ).length;
+  // The set_view preview, the two whole-Page links and the view link.
+  const minted = renderLinks();
+  assert.equal(minted, 4);
+  for (const [view_id, status, code] of [
+    ["missing", 404, "view_not_found"],
+    ["not a view id!", 400, "invalid_view"],
+  ]) {
+    const refused = await w.call("owner", "read_page", {
+      page_id: pageId,
+      view_id,
+      render: "link",
+    });
+    assert.equal(refused.status, status, view_id);
+    assert.equal(refused.body.code, code, view_id);
+    assert.equal(refused.body.url, undefined);
+  }
+  // Refused render calls and ordinary reads record no render.link.
+  for (const args of [
+    { page_id: pageId, render: "image" },
+    { page_id: pageId, render: "link", comments: "none" },
+    { page_id: pageId },
+    { page_id: pageId, include_content: false },
+    { page_id: pageId, views: true },
+    { page_id: pageId, view_id: "chart" },
+  ]) {
+    await w.call("owner", "read_page", args);
+    await w.mcp("owner", "read_page", args);
+  }
+  await w.call("stranger", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(renderLinks(), minted);
+});
+
+test("read_page refuses a render it can't make, and arguments render doesn't take", async (t) => {
   const { w, pageId } = await setup(t);
   const project = await w.createProject("Rendered project");
-  for (const args of [
-    { page_id: pageId, render: "link" },
-    { page_id: pageId, render: "image" },
-    { page_id: pageId, view_id: "chart", render: "link" },
-    { project_id: project.project_id, render: "link" },
+  for (const [args, status, code] of [
+    [{ page_id: pageId, render: "image" }, 404, "render_unavailable"],
+    [{ page_id: pageId, render: "pdf" }, 400, "invalid_arguments"],
+    [{ project_id: project.project_id, render: "link" }, 400, "invalid_arguments"],
+    [{ page_id: pageId, render: "link", include_content: false }, 400, "invalid_read_selector"],
+    [{ page_id: pageId, render: "link", comments: "none" }, 400, "invalid_read_selector"],
   ]) {
     const api = await w.call("owner", "read_page", args);
-    assert.equal(api.status, 400, JSON.stringify(args));
-    assert.equal(api.body.code, "invalid_arguments", JSON.stringify(args));
+    assert.equal(api.status, status, JSON.stringify(args));
+    assert.equal(api.body.code, code, JSON.stringify(args));
     const mcp = await w.mcp("owner", "read_page", args);
     assert.equal(mcp.isError, true);
-    assert.equal(mcp.body.code, "invalid_arguments", JSON.stringify(args));
+    assert.equal(mcp.body.code, code, JSON.stringify(args));
   }
+  const image = await w.call("owner", "read_page", { page_id: pageId, render: "image" });
+  assert.match(image.body.error, /render: "link"/);
+  // A principal without access gets the usual refusal, and no link. Read
+  // access runs before the view lookup, so a view_id the Page holds and one
+  // it doesn't answer the same.
+  const saved = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: await pageRevision(w, pageId),
+    nonce: w.key(),
+    operations: [inlineChart()],
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const strangerRefusal = await w.call("stranger", "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.equal(strangerRefusal.status, 403, JSON.stringify(strangerRefusal.body));
+  for (const view_id of [undefined, "missing", "chart"]) {
+    const stranger = await w.call("stranger", "read_page", {
+      page_id: pageId,
+      render: "link",
+      ...(view_id && { view_id }),
+    });
+    assert.equal(stranger.status, strangerRefusal.status, String(view_id));
+    assert.equal(stranger.body.code, strangerRefusal.body.code, String(view_id));
+    assert.equal(stranger.body.url, undefined);
+  }
+  // A reader with the viewer role is an agent that can read the Page, so it
+  // can mint a link.
+  await setRole(w, pageId, "viewer", 0);
+  const viewer = await w.call("member", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viewer.status, 200, JSON.stringify(viewer.body));
+  assert.equal(viewer.body.kind, "render_link");
+  assert.equal((await exchange(w, pageId, tokenOf(viewer.body.url))).status, 200);
+  // A Page in Trash makes none.
+  await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
+  const trashed = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(trashed.status, 410, JSON.stringify(trashed.body));
+  assert.equal(trashed.body.code, "page_trashed");
+  assert.equal(trashed.body.url, undefined);
+});
+
+test("with the flag off read_page refuses render with render_unavailable and asks no host", async (t) => {
+  for (const renderLinks of [null, "false"]) {
+    const { w, pageId, hops } = await setup(t, { renderLinks });
+    const project = await w.createProject("Rendered project");
+    hops.length = 0;
+    for (const [who, args] of [
+      ["owner", { page_id: pageId, render: "link" }],
+      ["owner", { page_id: pageId, view_id: "chart", render: "link" }],
+      ["owner", { page_id: pageId, render: "image" }],
+      ["owner", { project_id: project.project_id, render: "link" }],
+      ["owner", { page_id: pageId, render: "link", include_content: false }],
+      ["stranger", { page_id: pageId, render: "link" }],
+    ]) {
+      const api = await w.call(who, "read_page", args);
+      assert.equal(api.status, 404, JSON.stringify(args));
+      assert.equal(api.body.code, "render_unavailable", JSON.stringify(args));
+      assert.equal((await w.mcp(who, "read_page", args)).body.code, "render_unavailable");
+    }
+    assert.deepEqual(hops, []);
+    // The argument check every tool call gets runs before the flag.
+    const unknown = await w.call("owner", "read_page", {
+      page_id: pageId,
+      render: "link",
+      bogus: 1,
+    });
+    assert.equal(unknown.status, 400, JSON.stringify(unknown.body));
+    assert.equal(unknown.body.code, "invalid_arguments");
+  }
+});
+
+test("a browser session can't make a render link with read_page", async (t) => {
+  const { w, pageId } = await setup(t);
+  const cookie = await browserSession(w, w.owner);
+  const response = await worker.fetch(
+    new Request(`${origin}/api/tools`, {
+      method: "POST",
+      headers: { cookie, origin, "content-type": "application/json" },
+      body: JSON.stringify({
+        operation: "read_page",
+        arguments: { page_id: pageId, render: "link" },
+      }),
+    }),
+    w.env,
+  );
+  const answer = await body(response);
+  assert.equal(response.status, 403, JSON.stringify(answer));
+  assert.equal(answer.code, "access_denied");
+  assert.match(answer.error, /browser session/);
+  assert.equal(answer.url, undefined);
+});
+
+test("the Page host checks the flag and the credential itself, before the view", async (t) => {
+  const { w, pageId } = await setup(t);
+  const page = w.page(pageId);
+  const agent = {
+    principal: w.owner,
+    namespace,
+    canWrite: true,
+    credentialKind: "api-key",
+    expiresAt: Date.now() + 60_000,
+  };
+  const refusal = async (identity, args) => {
+    try {
+      await page.renderLink(identity, { page_id: pageId, render: "link", ...args });
+    } catch (error) {
+      return { status: error.status, code: error.code };
+    }
+    assert.fail("renderLink minted a link");
+  };
+  // The host answers an eligible agent on its own, so the refusals below are
+  // the host's checks and not a broken fixture.
+  const minted = await page.renderLink(agent, { page_id: pageId, render: "link" });
+  assert.equal(minted.kind, "render_link");
+  // An ineligible credential is refused before the view is looked up: an
+  // unknown view_id answers 403, not 404 view_not_found.
+  for (const credentialKind of ["oidc", "upload-capability", "render-capability", undefined])
+    assert.deepEqual(
+      await refusal({ ...agent, credentialKind }, { view_id: "missing" }),
+      { status: 403, code: "access_denied" },
+      String(credentialKind),
+    );
+  // The flag off at the host alone, as when it changes between the gateway's
+  // check and the host's.
+  const env = page.env;
+  page.env = { ...env, PAGES_RENDER_LINKS: "false" };
+  t.after(() => (page.env = env));
+  assert.deepEqual(await refusal(agent, {}), { status: 404, code: "render_unavailable" });
+});
+
+test("refused set_view writes carry no preview", async (t) => {
+  const { w, pageId } = await setup(t);
   const revision = await pageRevision(w, pageId);
   // A principal without access gets the usual refusal, and no preview.
   const stranger = await w.call("stranger", "edit_page", {
@@ -873,10 +1116,29 @@ test("an OAuth preview link ends when its grant is revoked", async (t) => {
     operations: [inlineChart("chart", 2, "1")],
   });
   assert.notEqual(updated.isError, true, JSON.stringify(updated));
+  // A whole-Page link from read_page holds the same grant.
+  const pageLink = await mcpAs(w, `Bearer ${token}`, "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.notEqual(pageLink.isError, true, JSON.stringify(pageLink));
+  assert.equal(pageLink.structuredContent.kind, "render_link");
+  const pageCookie = await opened(w, pageId, pageLink.structuredContent.url);
+  assert.equal((await read(w, pageId, pageCookie)).status, 200);
+  const unopened = await mcpAs(w, `Bearer ${token}`, "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.notEqual(unopened.isError, true, JSON.stringify(unopened));
   await revokeOAuthToken(w.env, { token, clientId });
-  const revoked = await read(w, pageId, cookie);
-  assert.equal(revoked.status, 401);
-  assert.equal((await body(revoked)).code, "render_session_invalid");
+  for (const ended of [cookie, pageCookie]) {
+    const revoked = await read(w, pageId, ended);
+    assert.equal(revoked.status, 401);
+    assert.equal((await body(revoked)).code, "render_session_invalid");
+  }
+  const unopenedExchange = await exchange(w, pageId, tokenOf(unopened.structuredContent.url));
+  assert.equal(unopenedExchange.status, 401);
+  assert.equal((await body(unopenedExchange)).code, "render_link_invalid");
   const exchanged = await exchange(w, pageId, tokenOf(updated.structuredContent.preview.url));
   assert.equal(exchanged.status, 401);
   assert.equal((await body(exchanged)).code, "render_link_invalid");
