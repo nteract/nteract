@@ -657,6 +657,10 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.equal(shell.includes("viewer/render-page.ts"), false);
   assert.ok(inputsOf([...editorLoads(editor)]).includes("viewer/render-page.ts"));
   assert.ok(shell.includes("viewer/render-route.ts"));
+  // The shell writes a failed report with the report's id and bounds alone;
+  // the report's reader and writer load with the render page or the worker.
+  assert.equal(shell.includes("shared/render-report.ts"), false);
+  assert.ok(shell.includes("shared/render-report-limits.ts"));
   // Body search loads on the library's first listed query.
   const [bodySearch] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.ts",

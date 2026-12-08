@@ -239,8 +239,10 @@ No tool is added. `read_page` gains one optional argument.
   `read_asset` returns images today, with the report as text. It needs a
   renderer (Decision 6). Without one it is refused with `render_unavailable`,
   and the refusal says to use `render: "link"`.
-- A renderer that has not answered in 30 seconds is abandoned, well inside the
-  60 second tool deadline (`apps/pages/worker/tool-deadline.ts`). The refusal
+- A renderer that has not answered in 35 seconds (`RENDER_ABANDON_MS`,
+  `apps/pages/worker/renderer.ts`) is abandoned: past the 30 seconds the
+  request sets, and well inside the 60 second tool deadline
+  (`apps/pages/worker/tool-deadline.ts`). The refusal
   is `render_timeout` and is not marked retryable: a retry spends again. For
   the same reason `read_page` with `render: "image"` is left out of the reads
   the gateway marks safe to repeat (`safeToRepeat`,
@@ -282,7 +284,8 @@ still work.
 - The host never puts a token in the address it hands the renderer. It mints
   a render-session capability with a two-minute life and passes it in the
   request's `cookies`, with the path `/render/<page_id>/` set on it.
-- The request waits for `[data-render-state="settled"]`. It sets the
+- The request waits for the root's `data-render-state` to read `settled` or
+  `failed`, so a page that fails answers at once. It sets the
   renderer's own navigation and wait limits so that they sum to 30 seconds:
   dropping the call does not stop a browser that is already running. A
   failure is reported as one; no partial image is returned.

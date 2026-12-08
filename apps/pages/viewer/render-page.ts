@@ -49,6 +49,12 @@ import { textPath } from "../model/richtext-format.ts";
 import { noteBody, referencedFootnotes } from "../model/footnotes.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { VIEW_BLOCK, validViewId } from "../shared/views.ts";
+import {
+  RENDER_REPORT_ID,
+  reportWithinLimits,
+  type RenderError,
+  type RenderReport,
+} from "../shared/render-report.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig } from "./wordgard-page-config.ts";
 import { PageReaderRefused, connectPageReader } from "./page-reader.ts";
@@ -56,7 +62,7 @@ import { pageSyncAddress } from "./page-connection.ts";
 import { renderAssets } from "./render-assets.ts";
 import { renderTheme } from "./render-route.ts";
 import { applyTheme, type ResolvedTheme } from "./theme.ts";
-import { renderWidgets, widgetsSettled, type RenderWidget } from "./widget-report.ts";
+import { renderWidgets, widgetsSettled } from "./widget-report.ts";
 import { preloadKatex } from "./wordgard-math.ts";
 import {
   RENDER_INITIAL,
@@ -64,7 +70,6 @@ import {
   renderStateAttribute,
   renderTransition,
   settleWatch,
-  type RenderError,
   type RenderEvent,
   type RenderState,
 } from "./render-machine.ts";
@@ -72,23 +77,6 @@ import {
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type PageReader = import("./page-reader.ts").PageReader;
 export type PageReaderAnswer = import("./page-reader.ts").PageReaderAnswer;
-export type RenderReport = {
-  version: 1;
-  state: "settled" | "failed";
-  page_id: string;
-  view_id: string | null;
-  theme: ResolvedTheme;
-  error: RenderError | null;
-  widgets: RenderWidget[];
-  /** The scrolling element's size in CSS pixels: the viewport a screenshot
-   * of the whole page wants, since a frame below the viewport may not
-   * paint. */
-  document: { width: number; height: number };
-};
-
-/** The id of the report's script element. */
-export const RENDER_REPORT_ID = "pages-render-report";
-
 /** What the page says when the browser holds no live render session. */
 export const ASK_FOR_A_NEW_LINK =
   "This render link has expired or was already opened. Ask the agent for a new link.";
@@ -340,14 +328,20 @@ function drawFailure(document: Document, mount: HTMLElement, error: RenderError)
   mount.replaceChildren(main);
 }
 
-function writeReport(document: Document, report: RenderReport) {
+/** Write `report`, cut to the reader's limits, and return what was written. */
+function writeReport(document: Document, report: RenderReport): RenderReport {
+  const written = reportWithinLimits(report);
   document.getElementById(RENDER_REPORT_ID)?.remove();
   const script = document.createElement("script");
+  // The reader (shared/render-report.ts renderReportIn) takes the last start
+  // tag carrying exactly `type="application/json"` and the report id, so the
+  // report goes after everything a Page's content draws.
   script.type = "application/json";
   script.id = RENDER_REPORT_ID;
   // The report is data. `<` is escaped so no text in it can close the element.
-  script.textContent = JSON.stringify(report).replace(/</g, "\\u003c");
+  script.textContent = JSON.stringify(written).replace(/</g, "\\u003c");
   document.body.append(script);
+  return written;
 }
 
 const documentSize = (document: Document) => {
@@ -499,9 +493,9 @@ export function renderPage({
         reader?.close();
         controller.abort();
       }
-      writeReport(document, report);
+      const written = writeReport(document, report);
       root.dataset.renderState = renderStateAttribute(final);
-      return report;
+      return written;
     };
 
     const finish = async () => {
@@ -534,7 +528,7 @@ export function renderPage({
         attempt(() => reader?.close());
         attempt(() => controller.abort());
         attempt(() => drawFailure(document, mount, error));
-        attempt(() => writeReport(document, failed));
+        attempt(() => (report = writeReport(document, failed)));
         root.dataset.renderState = "failed";
       }
       resolve(report);

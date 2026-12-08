@@ -49,8 +49,14 @@ dom.window.Range.prototype.getClientRects = () => [];
 dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { PageReaderRefused } = await import("./page-reader.ts");
-const { ASK_FOR_A_NEW_LINK, RENDER_REPORT_ID, renderPage, savedView } =
-  await import("./render-page.ts");
+const { ASK_FOR_A_NEW_LINK, renderPage, savedView } = await import("./render-page.ts");
+const {
+  RENDER_ENDED_SELECTOR,
+  RENDER_REPORT_ID,
+  RENDER_REPORT_LIMITS,
+  renderReportIn,
+  rootRenderState,
+} = await import("../shared/render-report.ts");
 const { RENDER_POLL_MS } = await import("./render-machine.ts");
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
@@ -122,6 +128,22 @@ async function render({
   const script = document.getElementById(RENDER_REPORT_ID);
   assert.equal(script.type, "application/json");
   assert.deepEqual(JSON.parse(script.textContent), report, "the report is in the document");
+  assert.deepEqual(
+    renderReportIn(document.documentElement.outerHTML),
+    report,
+    "the worker's reader takes the report back out of the serialized document",
+  );
+  assert.equal(
+    rootRenderState(document.documentElement.outerHTML),
+    report.state,
+    "the serialized root's end state is the report's",
+  );
+  assert.equal(
+    document.querySelector(RENDER_ENDED_SELECTOR),
+    document.documentElement,
+    "the ended page matches the renderer's wait selector",
+  );
+  assert.equal(document.body.lastElementChild, script, "the report is the body's last element");
   return { report, requests, signals, opened, document, root: document.documentElement };
 }
 
@@ -544,6 +566,11 @@ for (const ending of ["loads", "fails to load"])
       "after six polls the settle watch still waits for KaTeX",
     );
     assert.equal(root.dataset.renderState, "loading");
+    assert.equal(
+      root.ownerDocument.querySelector(RENDER_ENDED_SELECTOR),
+      null,
+      "a loading page doesn't match the renderer's wait selector",
+    );
     if (ending === "loads") math.resolve();
     else math.reject(new Error("offline"));
     await new Promise((resolve) => setImmediate(resolve));
@@ -552,3 +579,15 @@ for (const ending of ["loads", "fails to load"])
     assert.equal(report.state, "settled");
     assert.equal(root.dataset.renderState, "settled");
   });
+
+test("a reader refusal with a 2,500-character message is written cut to the reader's limit", async () => {
+  const long = "x<".repeat(1250);
+  const { report } = await render({
+    routes: { [SESSION]: ok({ page_id: PAGE }), [CONNECT]: ok(answer()) },
+    openReader: () => {
+      throw new PageReaderRefused("unavailable", long);
+    },
+  });
+  assert.equal(report.state, "failed");
+  assert.equal(report.error.message, long.slice(0, RENDER_REPORT_LIMITS.message));
+});
