@@ -405,6 +405,23 @@ test("an observation counts its own changes, not the ones committed after it", (
   });
 });
 
+test("an observation from heads the document lacks is omitted; later ones still resolve", () => {
+  const f = fixture();
+  const [, second] = f.ids().map(({ id }) => id);
+  const heads = A.getHeads(f.doc());
+  f.activity.changed(
+    heads,
+    ["ab".repeat(32)],
+    [{ action: "splice", path: [...f.path, 2], value: "x" }],
+    prefix,
+  );
+  f.change((d) => A.splice(d, f.path, f.doc().blocks[f.block].richText.length - 2, 0, "y"));
+  assert.deepEqual(f.activity.read(f.doc()), {
+    active_nodes: [{ node_id: second, seconds_since_edit: 0, author_kind: "human" }],
+    active_nodes_truncated: true,
+  });
+});
+
 test("a validation budget miss omits a retained hint for this read without destroying it", () => {
   const f = fixture("x".repeat(300_000));
   f.change((d) => A.splice(d, f.path, 2, 0, "x"));

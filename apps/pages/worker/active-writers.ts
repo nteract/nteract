@@ -34,6 +34,20 @@ function changesSince(doc: A.Doc<unknown>, heads: string[]): Since {
   return { changes, order };
 }
 
+/** Whether the document holds every change in `heads`, given `since`, the
+ * changes after them, and `tip`, the document's heads. A head it holds is
+ * a tip, or a dependency of a change after it: heads are never ancestors of
+ * one another. A change it lacks has no dependents, since the document
+ * never applies a change before its dependencies. */
+function holdsBase(since: Since, tip: Set<string>, heads: string[]) {
+  const needed = new Set(heads.filter((head) => !tip.has(head)));
+  for (const change of since.changes.values()) {
+    for (const dep of change.deps) needed.delete(dep);
+    if (!needed.size) break;
+  }
+  return needed.size === 0;
+}
+
 /** Add to `into` the changes of `since` that `from` reaches, stopping at
  * those already in `into` or in `stop`. */
 function reach(since: Since, from: string[], into: Set<string>, stop: Set<string> = into) {
@@ -107,20 +121,26 @@ export function writersOf(
   nodesOf: (block: string) => NodeIdEntry[] | null,
 ): (Writers | null)[] {
   // The oldest observation whose `beforeHeads` the document holds opens the
-  // window. Every later head is then a change after it, or one of its own:
-  // presence comes from the metadata, not from A.hasHeads per observation,
-  // which costs about half a millisecond each on a large Page.
-  const first = observations.findIndex(({ beforeHeads }) => A.hasHeads(doc, beforeHeads));
-  if (first < 0) return observations.map(() => null);
+  // window. Every later head is then a change after it, or one of its own.
+  // Presence comes from the metadata: A.hasHeads costs about 100 ms on a
+  // Page of ten thousand paragraphs.
+  const tip = new Set(A.getHeads(doc));
+  let first = 0;
+  let since: Since | undefined;
+  for (; first < observations.length; first++) {
+    since = changesSince(doc, observations[first].beforeHeads);
+    if (holdsBase(since, tip, observations[first].beforeHeads)) break;
+  }
+  if (!since || first === observations.length) return observations.map(() => null);
   const base = observations[first].beforeHeads;
-  const since = changesSince(doc, base);
+  const window = since;
   const held = (heads: string[]) =>
-    heads.every((head) => since.changes.has(head) || base.includes(head));
+    heads.every((head) => window.changes.has(head) || base.includes(head));
   const present = observations.map(
     ({ heads, beforeHeads }, i) => i >= first && held(heads) && held(beforeHeads),
   );
   const changes = ownChanges(
-    since,
+    window,
     observations.filter((_, i) => present[i]),
   );
   const places = new Places(doc, base, nodesOf);
