@@ -171,13 +171,16 @@ Render links are off by default
   That includes a Page limited to an organization or a company domain. An
   operator who needs every reader signed in leaves the flag off.
 - **On.** `edit_page` `set_view` answers for eligible agent credentials on
-  Pages include `preview: { url, expires_at, hint }`. The gateway serves
+  Pages include `preview: { url, expires_at, hint }` for that view.
+  `read_page` lists `render` and, when a call passes `render: "link"`, mints
+  a link to the whole Page or one view. The gateway serves
   `/render/<page_id>/session`, `/connect`, `/sync` and `/assets/<asset_id>`. Each
   exchange writes one `host/render-link/<jti>` record in the Page host, and
   the host deletes expired records as it writes new ones. The routes need
   `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`: the link and the origin check both use it.
-- **Off.** `set_view` answers carry no `preview`, and every render route
-  answers 404 `render_unavailable`. No Page host reads
+- **Off.** `set_view` answers carry no `preview`. `read_page` doesn't list
+  `render`, and a call with it answers 404 `render_unavailable`, as does every
+  render route. No Page host reads
   or writes `host/render-link/` records. Records left from an on period stay
   until they are replaced or the Page is purged.
 - **Turning it off ends every render.** The flag is checked on each request,
