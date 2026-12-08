@@ -51,6 +51,7 @@ export const AUTH_SCOPES = Object.freeze(["directory:read", "org:read"]);
 /** What a token exchange may issue, and the client id that may ask. */
 export const EXCHANGE_SCOPES = Object.freeze(["org:read", "directory:read"]);
 export const APP_CLIENT_ID = "app.susu.dev";
+export const APP_CLIENT_SECRET = "local-authsu-app-client-secret-for-tests";
 const EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
 const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const EXCHANGE_SECONDS = 300;
@@ -85,6 +86,7 @@ export async function startLocalAuthsu({
   accessSeconds = 900,
   directoryMembers,
   appClientSecret,
+  appOrigin: initialAppOrigin = "",
 } = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "fake-1", use: "sig", alg: "RS256" };
@@ -103,10 +105,14 @@ export async function startLocalAuthsu({
   let consentOrder = 0;
   const exchanges = [];
   const authorizations = [];
+  const introspections = [];
+  const minted = new Map();
+  let appOrigin = initialAppOrigin;
   let account = null;
   let origin = "";
   let rewriteClaims = null;
   let override = null;
+  let introspectOverride = null;
   const revoked = new Set();
 
   const grantKey = (grant) => JSON.stringify([grant.account.id, grant.clientId, grant.resource]);
@@ -114,10 +120,27 @@ export async function startLocalAuthsu({
   // Pages' client id is the origin of; it is learned from the client document.
   const resourcesFor = (clientId) => {
     const app = new URL(clientId).origin;
+    appOrigin = app;
     return new Map([
       [app, { scopes: APP_SCOPES, defaults: APP_DEFAULT_SCOPES }],
+      [`${app}/mcp`, { scopes: APP_SCOPES, defaults: APP_DEFAULT_SCOPES }],
       [origin, { scopes: AUTH_SCOPES, defaults: [] }],
     ]);
+  };
+  const appAccess = (token) => {
+    const grant = appAccessTokens.get(token);
+    if (!grant) return null;
+    const issuedAt = Math.floor(grant.issuedAt / 1000);
+    return {
+      account: grant.account,
+      resource: grant.resource,
+      scope: grant.scope.join(" "),
+      clientId: grant.clientId,
+      agentId: undefined,
+      issuedAt,
+      expiresAt: issuedAt + accessSeconds,
+      revoked: grant.consentOrder !== newestExchanged.get(grantKey(grant)),
+    };
   };
 
   const issue = (grant, { withIdToken }) => {
@@ -395,6 +418,59 @@ export async function startLocalAuthsu({
       }
       return send(res, 400, { error: "unsupported_grant_type" });
     }
+    // RFC 7662 as authsu serves it: the app client authenticates by HTTP Basic,
+    // the body is `token` alone, and every token that is not a live access
+    // token for the app or MCP resource is one `{"active":false}`.
+    if (req.method === "POST" && url.pathname === "/oauth/introspect") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const form = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+      introspections.push({
+        ...Object.fromEntries(form),
+        headers: { ...req.headers },
+      });
+      if (!appClientSecret || !/^[\x21-\x7e]{32,256}$/.test(appClientSecret))
+        return oauthError(res, 503, "temporarily_unavailable");
+      const credentials = basicCredentials(req.headers.authorization);
+      if (
+        !credentials ||
+        credentials.id !== APP_CLIENT_ID ||
+        credentials.secret !== appClientSecret ||
+        (form.has("client_id") && form.get("client_id") !== credentials.id)
+      )
+        return oauthError(res, 401, "invalid_client", {
+          "www-authenticate": 'Basic realm="authsu"',
+        });
+      if (!form.get("token")) return oauthError(res, 400, "invalid_request");
+      if (introspectOverride) {
+        const fn = introspectOverride;
+        introspectOverride = null;
+        return fn(req, res);
+      }
+      const token = form.get("token");
+      const live = minted.get(token) ?? appAccess(token);
+      if (
+        !live ||
+        (live.resource !== appOrigin && live.resource !== `${appOrigin}/mcp`) ||
+        live.revoked ||
+        revoked.has(live.account.id) ||
+        live.expiresAt <= Math.floor(now() / 1000)
+      )
+        return send(res, 200, { active: false });
+      return send(res, 200, {
+        active: true,
+        scope: live.scope,
+        client_id: live.clientId,
+        token_type: "Bearer",
+        exp: live.expiresAt,
+        iat: live.issuedAt,
+        sub: live.account.id,
+        ...(live.agentId ? { act: { sub: live.agentId } } : {}),
+        aud: live.resource,
+        iss: origin,
+        ...(live.account.orgId ? { oid: live.account.orgId } : {}),
+      });
+    }
     return send(res, 404, { error: "not_found" });
   });
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
@@ -417,6 +493,43 @@ export async function startLocalAuthsu({
     respond(fn) {
       override = fn;
     },
+    /** Issues an access token for the app or MCP resource, as authsu's token
+     * endpoint would after a client's own authorization. */
+    appToken(
+      who,
+      {
+        resource = appOrigin,
+        scope = "pages:read pages:write",
+        clientId = "https://client.example/oauth/client.json",
+        agentId,
+        seconds = accessSeconds,
+      } = {},
+    ) {
+      const issuedAt = Math.floor(now() / 1000);
+      const token = `susu_at_${randomBytes(32).toString("base64url")}`;
+      const live = {
+        account: who,
+        resource,
+        scope,
+        clientId,
+        agentId,
+        issuedAt,
+        expiresAt: issuedAt + seconds,
+        revoked: false,
+      };
+      minted.set(token, live);
+      return {
+        token,
+        revoke() {
+          live.revoked = true;
+        },
+      };
+    },
+    /** Replaces the next introspection answer with `fn(req, res)`. */
+    respondIntrospection(fn) {
+      introspectOverride = fn;
+    },
+    introspections: () => introspections.slice(),
     exchanges: () => exchanges.slice(),
     authorizations: () => authorizations.slice(),
     jwk,

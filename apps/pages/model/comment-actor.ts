@@ -16,6 +16,7 @@ export type CommentAuthorLike =
   | {
       principal?: unknown;
       driver?: unknown;
+      actor?: { id?: unknown } | null;
       agent?: { name?: unknown } | null;
     }
   | null
@@ -24,23 +25,28 @@ export type CommentAuthorLike =
 const BROWSER = "browser";
 
 const trimmed = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+const verifiedActorId = (author: CommentAuthorLike): string =>
+  typeof author?.actor?.id === "string" && author.actor.id.length > 0 ? author.actor.id : "";
 
 /**
  * Whether an agent, not the account's person, wrote under `author`.
  */
 export function isAgentAuthor(author: CommentAuthorLike): boolean {
+  if (verifiedActorId(author)) return true;
   const driver = trimmed(author?.driver);
   return Boolean(driver) && driver.toLowerCase() !== BROWSER;
 }
 
 /**
  * A key that is equal for two authors exactly when they are the same actor:
- * the same account, and either both its person or both the same agent. An
- * agent is the driver plus the name it gave, compared without case, so two
- * agents on one driver stay apart.
+ * the same account, and either both its person or both the same agent. When
+ * the host recorded a verified `actor.id`, that identifies the agent; otherwise
+ * an agent is the driver plus the name it gave, compared without case.
  */
 export function actorKey(author: CommentAuthorLike): string {
   const principal = typeof author?.principal === "string" ? author.principal : "";
+  const actorId = verifiedActorId(author);
+  if (actorId) return JSON.stringify([principal, "actor", actorId]);
   if (!isAgentAuthor(author)) return JSON.stringify([principal]);
   return JSON.stringify([
     principal,

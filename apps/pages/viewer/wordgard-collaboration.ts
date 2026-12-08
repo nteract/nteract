@@ -36,6 +36,7 @@ export type AttestedIdentity = {
   principal?: string | null;
   displayName?: string | null;
   driver?: string | null;
+  actor?: string | null;
   agent?: string | null;
   session?: string | null;
 };
@@ -410,13 +411,19 @@ export function createWordgardCollaboration({
       const state = agentStateAt(agent, at);
       const base = {
         session: `agent:${agent.agent_id}`,
-        // "Kyle's Kilo · release agent": account, harness, session label.
-        displayName: [`${identity.name}'s ${identity.driver}`, agent.agent]
-          .filter(Boolean)
-          .join(" · "),
+        // Verified actor: "Agent 019e2a · Kyle". Client-declared: "Kyle's Kilo · release agent".
+        displayName: identity.agentName
+          ? `${identity.agentName} · ${identity.name}`
+          : [`${identity.name}'s ${identity.driver}`, agent.agent].filter(Boolean).join(" · "),
         tag: "agent",
-        title: agent.agent ? `${identity.label} (${agent.agent})` : identity.label,
-        color: presenceColor(agent.principal, agent.driver, agent.agent, agent.session),
+        title: identity.agentName
+          ? identity.label
+          : agent.agent
+            ? `${identity.label} (${agent.agent})`
+            : identity.label,
+        color: agent.actor
+          ? presenceColor(agent.principal, agent.actor, undefined, agent.session)
+          : presenceColor(agent.principal, agent.driver, agent.agent, agent.session),
         idle: state === "idle",
         message,
       };
@@ -647,7 +654,9 @@ export function createWordgardCollaboration({
             : null;
         const who = tool ?? person;
         const color = tool
-          ? presenceColor(tool.principal, tool.driver, tool.agent, tool.session)
+          ? tool.actor
+            ? presenceColor(tool.principal, tool.actor, undefined, tool.session)
+            : presenceColor(tool.principal, tool.driver, tool.agent, tool.session)
           : person
             ? presenceColor(person.principal, person.driver)
             : null;
@@ -657,7 +666,9 @@ export function createWordgardCollaboration({
           // An unattested range never borrows a name: the host's actor would
           // name whichever agent edited last.
           title: who
-            ? `Edited by ${[who.displayName, who.driver, who.agent].filter(Boolean).join(" · ")}`
+            ? who.actor
+              ? `Edited by ${activityIdentity(who).agentName} · ${who.displayName || "Collaborator"}`
+              : `Edited by ${[who.displayName, who.driver, who.agent].filter(Boolean).join(" · ")}`
             : "Edited by a collaborator",
           ...(who?.principal && color ? { style: `--peer-color: ${color.background}` } : {}),
         };

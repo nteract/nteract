@@ -245,7 +245,9 @@ function validateAuthor(
   )
     reject(
       REJECTION.INVALID_VALUE,
-      "author must be { principal, displayName, driver, agent? }",
+      own(author, "actor")
+        ? "A synced author cannot carry an actor"
+        : "author must be { principal, displayName, driver, agent? }",
       where,
     );
   if (own(author, "agent")) {

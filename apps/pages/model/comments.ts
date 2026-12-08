@@ -376,7 +376,7 @@ export function applyComment(
     return applyThreadStatuses(threads, action, batch, now);
   }
   const author = authorOf(identity, agent);
-  if (author.agent && ["add", "reply"].includes(action))
+  if ((author.actor || author.agent) && ["add", "reply"].includes(action))
     stampFeatures(stampable, [COMMENT_AGENT_FEATURE]);
   const threadId = action === "add" ? crypto.randomUUID() : input.thread_id;
   const messageId = ["add", "reply"].includes(action) ? crypto.randomUUID() : input.message_id;

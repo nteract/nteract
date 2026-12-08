@@ -12,6 +12,7 @@ export type CommentAuthor = {
   principal: string;
   displayName: string;
   driver: string;
+  actor?: import("../types/pages.d.ts").PagesActor;
   agent?: import("../types/pages.d.ts").PagesAgentAssertion;
 };
 export type CommentMessage = {

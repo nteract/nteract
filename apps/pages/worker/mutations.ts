@@ -113,6 +113,7 @@ export async function fingerprint(
       args,
       principal: identity.principal,
       driver: identity.driver,
+      ...(identity.actor?.id && { actor: identity.actor.id }),
       ...(agent && { agent }),
     }),
   );
