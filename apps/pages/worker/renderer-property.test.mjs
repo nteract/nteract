@@ -415,10 +415,13 @@ test("classifySnapshot answers anything with one of five outcomes, leaking nothi
 
 // --- browserMsFrom ---------------------------------------------------------
 
-/** The whole milliseconds at or above `raw`, a plain decimal, exactly. */
+/** The whole milliseconds at or above `raw`, a plain decimal, exactly: the
+ * number as one integer over a power of ten, divided rounding up. */
 function ceiling(raw) {
   const [whole, fraction = ""] = raw.split(".");
-  return Number(whole) + (/[1-9]/.test(fraction) ? 1 : 0);
+  const scaled = BigInt(whole + fraction);
+  const scale = 10n ** BigInt(fraction.length);
+  return (scaled + scale - 1n) / scale;
 }
 
 test("browserMsFrom is null or the whole milliseconds at or above the decimal, within its bound", () => {
@@ -426,12 +429,45 @@ test("browserMsFrom is null or the whole milliseconds at or above the decimal, w
     fc.property(headerValue, (value) => {
       const fields = headersOf([[BROWSER_RUN.browserMsHeader, value]]);
       const ms = browserMsFrom(fields);
+      const raw = fields.get(BROWSER_RUN.browserMsHeader)?.trim() ?? "";
+      // The documented shape: up to nine whole places, up to twenty after
+      // the point.
+      const plain = /^\d{1,9}(\.\d{1,20})?$/.test(raw);
+      if (plain && ceiling(raw) <= BigInt(BROWSER_MS_MAX)) assert.notEqual(ms, null, raw);
       if (ms === null) return;
       assert.ok(Number.isSafeInteger(ms) && ms >= 0, String(ms));
       assert.ok(ms <= BROWSER_MS_MAX, String(ms));
-      const raw = fields.get(BROWSER_RUN.browserMsHeader).trim();
-      assert.match(raw, /^\d+(\.\d+)?$/);
-      assert.equal(ms, ceiling(raw), raw);
+      assert.ok(plain, raw);
+      assert.equal(BigInt(ms), ceiling(raw), raw);
+    }),
+    runs,
+  );
+});
+
+test("classifySnapshot answers a report for another Page, view or theme with an error", () => {
+  const ask = { pageId: PAGE, viewId: "v1", theme: "light" };
+  const other = fc.oneof(
+    fc
+      .uuid({ version: 4 })
+      .filter((id) => id !== PAGE)
+      .map((pageId) => ({ ...ask, pageId })),
+    fc.option(fc.constantFrom("v2", "v10"), { nil: null }).map((viewId) => ({ ...ask, viewId })),
+    fc.constant({ ...ask, theme: "dark" }),
+  );
+  fc.assert(
+    fc.property(other, fc.constantFrom("settled", "failed"), pngBytes, (reported, state, png) => {
+      // The asked report comes first; the reader takes the last.
+      const html =
+        `<!DOCTYPE html><html lang="en" data-render-state="${state}"><head></head>` +
+        `<body><div id="root"></div>${reportScript(reportFor(ask, state))}` +
+        `${reportScript(reportFor(reported, state))}</body></html>`;
+      const outcome = classifySnapshot(
+        200,
+        new Headers(),
+        { read: "json", value: { success: true, result: { content: html, screenshot: b64(png) } } },
+        ask,
+      );
+      assert.equal(outcome.kind, "error");
     }),
     runs,
   );

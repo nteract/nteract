@@ -320,7 +320,7 @@ test("rootRenderState of a serialized jsdom document is its root's data-render-s
       }
       reached.escaped += 1;
       // The reader compares raw: a value with an escaped character reads as
-      // its escaped form, never as an end state it doesn't hold.
+      // some value, never null and never an end state it doesn't hold.
       assert.notEqual(read, null);
       for (const state of ["settled", "failed"])
         assert.equal(read === state, actual === state, `${state}: ${JSON.stringify(actual)}`);
@@ -363,6 +363,8 @@ const RAW_TOKENS = [
   "!",
   "<!DOCTYPE html>",
   "<!doctype",
+  '<!DOCTYPE html PUBLIC "a>',
+  "<!DOCTYPE html SYSTEM 'a>",
   "<!",
   "<",
   "&",
@@ -406,6 +408,10 @@ const rawDocument = fc.oneof(
           "--!>",
           "-->",
           "<!DOCTYPE html>",
+          '<!DOCTYPE html PUBLIC "a>',
+          "<!DOCTYPE html PUBLIC 'a>",
+          '<!DOCTYPE html SYSTEM "a>',
+          '<!DOCTYPE html PUBLIC "x" "a>',
           "<!---->",
           "<!-- --!> -->",
         ),
@@ -419,11 +425,22 @@ const rawDocument = fc.oneof(
     .map(([prologue, open, attributes, close, rest]) =>
       [prologue.join(""), open, attributes, close, rest].join(""),
     ),
-  // Two candidate root tags with comment markup around them, so a reader
-  // that ends a comment where a parser doesn't reads the wrong one.
+  // Two candidate root tags with comment or doctype markup around them, so
+  // a reader that ends either where a parser doesn't reads the wrong one.
   fc
     .tuple(
-      fc.constantFrom("", "<!-->", "<!--->", "<!-- x --!>", "<!---->", "<!-- <!--> -->"),
+      fc.constantFrom(
+        "",
+        "<!-->",
+        "<!--->",
+        "<!-- x --!>",
+        "<!---->",
+        "<!-- <!--> -->",
+        '<!DOCTYPE html PUBLIC "a',
+        "<!DOCTYPE html PUBLIC 'a",
+        '<!DOCTYPE html SYSTEM "a',
+        '<!DOCTYPE html PUBLIC "x" "a',
+      ),
       rootAttributes,
       fc.constantFrom("", "-->", "--!>", "<!-- -->"),
       fc.constantFrom(" ", ""),
@@ -445,16 +462,35 @@ function parsedRootState(raw) {
 const DECODED = /[&\r\0]/;
 
 test("rootRenderState of raw HTML, when it reads a value, reads the parser's", () => {
+  // How many strings the reader read a value from, so the test fails if the
+  // generators stop reaching one.
+  let values = 0;
   fc.assert(
     fc.property(rawDocument, (raw) => {
       const read = rootRenderState(raw);
       if (read === null) return;
+      values += 1;
       const parsed = parsedRootState(raw);
       if (!DECODED.test(read)) assert.equal(read, parsed);
       else if (read === "settled" || read === "failed") assert.equal(parsed, read);
     }),
     cheapRuns,
   );
+  assert.ok(values > 0, "the reader never read a value");
+});
+
+test("a `>` in a quoted doctype identifier ends the doctype, for the reader and the parser", () => {
+  const roots = '<html data-render-state="settled"> <html data-render-state="failed">';
+  for (const doctype of [
+    '<!DOCTYPE html PUBLIC "a>',
+    "<!DOCTYPE html PUBLIC 'a>",
+    '<!DOCTYPE html SYSTEM "a>',
+    '<!DOCTYPE html PUBLIC "x" "a>',
+  ]) {
+    const raw = doctype + roots;
+    assert.equal(parsedRootState(raw), "settled", doctype);
+    assert.equal(rootRenderState(raw), parsedRootState(raw), doctype);
+  }
 });
 
 // --- Reports --------------------------------------------------------------
