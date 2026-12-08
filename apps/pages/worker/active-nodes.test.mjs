@@ -4,6 +4,7 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
 import { nodeIds } from "../model/node-ids.ts";
 import { textPath } from "../model/richtext.ts";
+import { setRichMarkdown } from "../model/richtext-page.ts";
 import { ActiveNodes, ACTIVE_NODE_LIMIT, fitActiveNodes } from "./active-nodes.ts";
 
 const prefix = "aabbccdd";
@@ -249,6 +250,27 @@ test("the hint gives way to content: entries first, then the incomplete flag", (
   fitActiveNodes(roomy, () => true);
   assert.deepEqual(roomy, { ...content, active_nodes_truncated: true });
 });
+
+// The minimal case of the replaced-block property in
+// active-nodes.property.test.mjs: the view before the commit projects the
+// block as null, so the commit's new paragraph is dropped without the
+// incomplete flag.
+test(
+  "replacing a block's map under the same key reports its new paragraph",
+  { todo: "ActiveNodes projects views; a replaced block's history needs an owned fork" },
+  () => {
+    const f = fixture("Alpha 0 words.");
+    f.change((d) => {
+      const position = d.blocks[f.block].position;
+      delete d.blocks[f.block];
+      d.blocks[f.block] = { position, richText: "" };
+      setRichMarkdown(d, f.block, "Fresh block.");
+    });
+    assert.deepEqual(f.activity.read(f.doc()), {
+      active_nodes: [{ node_id: f.ids()[0].id, seconds_since_edit: 0, author_kind: "human" }],
+    });
+  },
+);
 
 test("a commit is recorded by its heads, with no document", () => {
   const f = fixture();
