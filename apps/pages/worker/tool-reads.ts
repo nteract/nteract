@@ -12,6 +12,7 @@ import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.ts";
+import { fitActiveNodes } from "./active-nodes.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type SourcesDoc = import("../types/pages.d.ts").SourcesDoc;
@@ -41,6 +42,7 @@ export type OutlinePage = {
   next_offset: number | null;
 };
 export type ReadToolOptions = {
+  activeNodes?: import("./active-nodes.ts").ActiveNodeSummary;
   revisions: RevisionTable;
   contentProjection?: RoomReadProjection;
   recovery?: unknown;
@@ -344,6 +346,7 @@ export async function readTool(
     historyIncomplete,
     libraries,
     getPresence,
+    activeNodes,
     commentsDoc,
     sourcesDoc,
     views,
@@ -539,7 +542,11 @@ export async function readTool(
     ...(historyIncomplete && { history_incomplete: historyIncomplete }),
   };
 
-  let body: Record<string, unknown> = { ...payload, ...common };
+  let body: Record<string, unknown> = {
+    ...payload,
+    ...common,
+    ...(operation === "read_page" && status === 200 && activeNodes),
+  };
   if (legacy) return { status, body, heads };
   // Reserve room for the public URL added by the MCP transport.
 
@@ -561,6 +568,7 @@ export async function readTool(
     const enrichment = Math.min(count, 4) * included + Math.max(0, count - 4) * omitted;
     return bytes(value) + 512 + enrichment <= settings.maxBytes;
   };
+  fitActiveNodes(body, fits);
   // Requested content has priority over the optional outline page. Shorten
   // only that explicitly paginated metadata before rejecting a fitting passage.
   const bodyOutline =

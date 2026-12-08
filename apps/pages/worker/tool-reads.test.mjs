@@ -38,6 +38,51 @@ const read = (doc, args = {}, op = "read_page") =>
     commentsDoc: commentsOf.get(doc),
   });
 
+test("active node hints accompany successful reads, count toward the budget and never decorate errors or comments", async (t) => {
+  const f = fixture(t);
+  const activeNodes = {
+    active_nodes: [
+      { node_id: nodeAddresses(f.doc, f.blockId)[0], seconds_since_edit: 4, author_kind: "human" },
+    ],
+  };
+  for (const args of [
+    {},
+    { include_content: false },
+    { node_ids: [activeNodes.active_nodes[0].node_id] },
+  ]) {
+    const result = await readTool(f.doc, "read_page", args, {
+      revisions: f.revisions,
+      activeNodes,
+    });
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.active_nodes, activeNodes.active_nodes);
+  }
+  const comments = await readTool(
+    f.doc,
+    "list_page_comments",
+    {},
+    { revisions: f.revisions, activeNodes },
+  );
+  assert.equal(comments.body.active_nodes, undefined);
+  const oversized = {
+    active_nodes: Array.from({ length: 32 }, () => ({
+      ...activeNodes.active_nodes[0],
+      node_id: "a".repeat(192),
+    })),
+  };
+  const result = await readTool(
+    f.doc,
+    "read_page",
+    { include_content: false, max_bytes: 4096 },
+    { revisions: f.revisions, activeNodes: oversized },
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.active_nodes_truncated, true);
+  assert.ok((result.body.active_nodes?.length ?? 0) < 32);
+  assert.equal(oversized.active_nodes.length, 32, "fitting does not mutate the caller's snapshot");
+  assert.ok(Buffer.byteLength(JSON.stringify(result.body)) + 512 <= 4096);
+});
+
 test("opting out of image content preserves legacy and source-only reads", async (t) => {
   const { doc } = fixture(t);
   for (const args of [{}, { sources: true }]) {

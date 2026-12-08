@@ -1,4 +1,5 @@
 import { configuredStarters, isStarter, starters } from "../shared/starter-pages.ts";
+import { ActiveNodes } from "./active-nodes.ts";
 import {
   populateStarterDashboard,
   starterMarkdown,
@@ -4804,6 +4805,7 @@ export class Page {
   >;
   declare projectLease?: ProjectLease;
   declare contentActivity?: ContentActivity;
+  declare activeNodes?: ActiveNodes;
   declare activity?: PageActivity;
   declare browserWrites?: BrowserWrites;
   declare cardImageGuard?: CardImageGuard;
@@ -6531,11 +6533,19 @@ export class Page {
     if (this.contentHandle !== this.handle) {
       this.unwatchContent();
       this.contentHandle = this.handle;
-      this.contentListener ??= ({ patches }) => {
+      this.activeNodes = new ActiveNodes();
+      this.contentListener ??= ({ patches, beforeHeads }) => {
         this.readProjection.invalidate();
         if (changesContent(patches)) {
           loadedPageValue(this.contentActivity, "content activity").changed();
           this.cardDueWanted = true;
+          if (this.plain?.hostActorPrefix)
+            this.activeNodes?.changed(
+              pageDocument(loadedPageValue(this.handle, "document handle").doc()),
+              beforeHeads,
+              patches,
+              this.plain.hostActorPrefix,
+            );
         }
       };
       this.handle.on("change", this.contentListener);
@@ -8796,6 +8806,12 @@ export class Page {
           const options: import("./tool-reads.ts").ReadToolOptions &
             import("./tool-changes.ts").ReadChangesOptions = {
             contentProjection: this.readProjection,
+            activeNodes:
+              body.operation === "list_page_comments"
+                ? undefined
+                : this.activeNodes?.read(
+                    pageDocument(loadedPageValue(this.handle, "document handle").doc()),
+                  ),
             recovery: this.recoveryBlocked,
             historyIncomplete: incompleteHistory(
               pageDocument(loadedPageValue(this.handle, "document handle").doc()),

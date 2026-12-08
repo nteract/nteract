@@ -5968,6 +5968,29 @@ it has loaded ([body-search-loader.ts](viewer/body-search-loader.ts)).
 
 ### Progress and presence
 
+`read_page` and `read_page_changes` include `active_nodes` for addressable nodes
+whose content or formatting changed in a host-observed commit within 30 seconds.
+Entries carry `node_id`, integer `seconds_since_edit`, and `author_kind` (`human`
+for browser sync; `agent` for authored tool changes under the trusted host actor
+prefix). Both kinds can coexist on a node. Host maintenance, title-only writes,
+comments, reads, idle selections and exact retries do not renew node activity.
+Deleted nodes disappear. The host keeps this hint in memory, clears it on restart,
+and measures arrival time, including offline changes arriving now. It is advisory,
+not a lock or proof that an omitted node is idle. The newest 32 entries count
+toward the read byte budget, shrinking the hint before refusing otherwise fitting
+content; `active_nodes_truncated: true` signals omitted entries.
+The typing path only retains revision handles and changed block keys; node
+projection runs on reads. The buffer holds 32 unprojected commits and 128
+projected node/kind records. A read limits projection to 1,000,000 text units;
+buffer or projection overflow also sets `active_nodes_truncated` until the
+omitted observation expires. Empty, complete summaries add no fields.
+Maintenance commits consume observation slots too, since classification is deferred;
+mixed-writer publications over 32 changes and unexpected projection failures also
+produce the incomplete flag. An incomplete summary with no entries means unknown,
+not idle. The activity window is independent of `since_revision`.
+Unlike presence, this carries no text or identity
+and is also returned on outline, selected-node and change reads.
+
 `read_page_presence` and `report_page_progress` are `/api/tools` operations
 (retired from the MCP tool catalog). `report_page_progress` creates an
 independent host-memory session with a private lease token. Only its caller can

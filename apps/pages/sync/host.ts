@@ -209,7 +209,7 @@ export type SyncHostPolicy = {
 };
 
 export type HostEventMap = {
-  change: { id: string; patches: A.Patch[]; heads: string[] };
+  change: { id: string; patches: A.Patch[]; heads: string[]; beforeHeads: string[] };
   "heads-changed": { id: string; heads: string[] };
   ephemeral: { id: string; senderId: string; message: EphemeralEnvelope };
 };
@@ -839,6 +839,7 @@ export class SyncHost {
         id: doc.id,
         patches: A.diff(live, before, heads),
         heads,
+        beforeHeads: before,
       });
     this.#emit("heads-changed", { id: doc.id, heads });
     this.#fanOut(doc, origin);

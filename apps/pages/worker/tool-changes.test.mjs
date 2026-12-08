@@ -33,6 +33,38 @@ async function fixture(t) {
   return { doc, base, id, revisions };
 }
 
+test("active nodes survive an empty delta but never bypass max_bytes or appear on refusals", async (t) => {
+  const f = await fixture(t);
+  const since = await f.revisions.handle("page", A.getHeads(f.doc));
+  const activeNodes = {
+    active_nodes: [
+      { node_id: nodeAddresses(f.doc, f.id)[0], seconds_since_edit: 2, author_kind: "human" },
+    ],
+  };
+  const read = (args, activity = activeNodes) =>
+    readChangesTool(f.doc, args, { revisions: f.revisions, activeNodes: activity });
+  const empty = await read({ since_revision: since });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body.changes, []);
+  assert.deepEqual(empty.body.active_nodes, activeNodes.active_nodes);
+  const invalid = await read({ since_revision: since, unknown: true });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.active_nodes, undefined);
+  const oversized = await read(
+    { since_revision: since, max_bytes: 4096 },
+    {
+      active_nodes: Array.from({ length: 32 }, () => ({
+        ...activeNodes.active_nodes[0],
+        node_id: "a".repeat(192),
+      })),
+    },
+  );
+  assert.equal(oversized.status, 200);
+  assert.equal(oversized.body.active_nodes_truncated, true);
+  assert.ok((oversized.body.active_nodes?.length ?? 0) < 32);
+  assert.ok(Buffer.byteLength(JSON.stringify(oversized.body)) + 512 <= 4096);
+});
+
 test("change reads capture delta and heads before the revision is named", async (t) => {
   const f = await fixture(t),
     heads = A.getHeads(f.doc);
