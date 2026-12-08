@@ -134,8 +134,23 @@ export function renderLinksEnabled(
 export const canIssueRenderLink = (identity: Pick<PagesIdentity, "credentialKind">): boolean =>
   typeof identity.credentialKind === "string" && ISSUING_KINDS.has(identity.credentialKind);
 
-export const renderUnavailable = () =>
-  new HttpError(404, "Render links are off on this deployment.", "render_unavailable");
+/** The refusal for a credential `canIssueRenderLink` turns away. */
+export const renderLinkIneligible = () =>
+  new HttpError(
+    403,
+    "Only an agent credential (an API key, an OAuth connection or a Kilo agent token) makes render links. A browser session opens the Page itself and needs none.",
+    "access_denied",
+  );
+
+/** `image` is `read_page`'s `render: "image"`, which no deployment serves. */
+export const renderUnavailable = (image = false) =>
+  new HttpError(
+    404,
+    image
+      ? 'This deployment has no renderer, so render: "image" is unavailable. Use render: "link" and open the URL in a browser.'
+      : "Render links are off on this deployment.",
+    "render_unavailable",
+  );
 /** One refusal for a malformed, forged, expired or foreign link: verifying
  * needs the Page's own key, so they look the same. */
 export const renderLinkRefusal = () =>
@@ -337,12 +352,7 @@ export async function issueRenderLink(
     now?: number;
   },
 ) {
-  if (!canIssueRenderLink(identity))
-    throw new HttpError(
-      403,
-      "Only an agent credential (an API key, an OAuth connection or a Kilo agent token) makes render links. A browser session opens the Page itself and needs none.",
-      "access_denied",
-    );
+  if (!canIssueRenderLink(identity)) throw renderLinkIneligible();
   const kind = identity.credentialKind as IssuingCredentialKind;
   if (kind === "oauth" && (typeof identity.grantId !== "string" || !identity.grantId))
     throw new Error("OAuth identity has no grant");
@@ -380,7 +390,10 @@ export async function issueRenderLink(
   return {
     url: `${origin}/render/${pageId}${viewId === undefined ? "" : `?view=${encodeURIComponent(viewId)}`}#t=${token}`,
     expires_at: new Date(exp).toISOString(),
-    hint: "Open this one-time link in your own browser to check what the saved view drew.",
+    hint:
+      viewId === undefined
+        ? "Open this one-time link in your own browser to check what the saved Page draws."
+        : "Open this one-time link in your own browser to check what the saved view drew.",
   };
 }
 
