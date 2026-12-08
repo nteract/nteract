@@ -1,3 +1,4 @@
+import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
 import React, {
@@ -81,7 +82,6 @@ import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
-import { ProjectsIndex } from "./IndexViews.tsx";
 import { InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
 import { InboxMarks } from "./comment-inbox-marks.ts";
@@ -355,6 +355,7 @@ const inboxCount = new InboxCount({
 // The inbox screen is its own chunk: the library at / never needs it. A
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
+const ProjectsIndex = lazyDialog((module) => module.ProjectsIndex);
 const Inbox = lazy(() => import("./Inbox.tsx").then((module) => ({ default: module.Inbox })));
 // So is the Comments panel's Next waiting thread control, loaded when the
 // panel shows a thread while threads wait or the count is unknown. Its chunk
@@ -776,12 +777,6 @@ function App() {
           // Only disclosed Project metadata may canonicalize a legacy document link.
           setProjectOpen(value.project_id);
           writePageRoute(value.project_id, { replace: true });
-          void listProjectPages(tool, value.project_id).then(
-            (pages) => {
-              if (current()) setProjectPages({ pageId: next.pageId, pages });
-            },
-            () => {},
-          );
         }
       },
     });
@@ -1369,6 +1364,38 @@ function App() {
   }, []);
   const page = session?.snapshot(),
     threads: CommentThread[] = page?.comments ?? [];
+  const treeProject = placement?.kind === "project" ? placement.project_id : null;
+  const treePrincipal = account?.principal;
+  useEffect(() => {
+    if (!session || !treeProject || !treePrincipal) return;
+    let active = true;
+    let pending = false;
+    const current = () =>
+      active &&
+      host.current === session &&
+      !session.authRequired &&
+      !session.hidden &&
+      session.identity?.principal === treePrincipal &&
+      authentication.current?.identity?.principal === treePrincipal;
+    const refresh = async () => {
+      if (!current() || pending) return;
+      pending = true;
+      try {
+        const pages = await listProjectPages(tool, treeProject, { principal: treePrincipal });
+        if (current()) setProjectPages({ pageId: session.pageId, pages });
+      } catch {
+        if (current()) setProjectPages(null);
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const stop = onListingReturn(refresh);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [session, treeProject, treePrincipal]);
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
   const isLibraryScreen =
@@ -3113,16 +3140,18 @@ function App() {
               </a>
             </main>
           ) : index?.kind === "projects" ? (
-            <ProjectsIndex
-              key={index.visit}
-              tool={tool}
-              requestProjects={() => projectList.request(index.principal)}
-              onNavigate={navigateIndex}
-              onOpenProject={(id) => openProject(id)}
-              onProjectCreated={projectCreated}
-              onError={reportListing(index.visit, index.principal)}
-              onRetry={retryListing}
-            />
+            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
+              <ProjectsIndex
+                key={index.visit}
+                tool={tool}
+                requestProjects={() => projectList.request(index.principal)}
+                onNavigate={navigateIndex}
+                onOpenProject={(id) => openProject(id)}
+                onProjectCreated={projectCreated}
+                onError={reportListing(index.visit, index.principal)}
+                onRetry={retryListing}
+              />
+            </Suspense>
           ) : index?.kind === "inbox" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <Inbox

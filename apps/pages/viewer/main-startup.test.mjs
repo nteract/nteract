@@ -151,11 +151,15 @@ const bundle = await build({
   ],
 });
 const source = Buffer.from(bundle.outputFiles[0].contents).toString("base64");
-const popstateListeners = [];
-{
-  const add = window.addEventListener.bind(window);
-  window.addEventListener = (type, listener, options) => {
-    if (type === "popstate") popstateListeners.push(listener);
+const lifecycleListeners = [];
+for (const [target, events] of [
+  [window, ["popstate", "focus", "blur", "online", "pageshow"]],
+  [document, ["visibilitychange"]],
+]) {
+  const add = target.addEventListener.bind(target);
+  target.addEventListener = (type, listener, options) => {
+    if (events.includes(type))
+      lifecycleListeners.push(() => target.removeEventListener(type, listener, options));
     return add(type, listener, options);
   };
 }
@@ -167,11 +171,9 @@ const { act } = await import("react");
  * `paths` answers other paths by pathname, and `head` runs where theme.js
  * would, before the app script. */
 async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
-  // Each boot's App stays mounted on its detached root. Retire the earlier
-  // ones' popstate listeners, so Back and Forward drive only this App and its
-  // requests are the only ones counted.
-  for (const listener of popstateListeners.splice(0))
-    window.removeEventListener("popstate", listener);
+  // A detached fixture root must not handle navigation or return events
+  // through the next signed-in session's fetch mock.
+  for (const remove of lifecycleListeners.splice(0)) remove();
   document.body.innerHTML = '<div id="root"></div>';
   const requests = [];
   globalThis.fetch = async (url, init) => {
@@ -1571,6 +1573,7 @@ test("Project and legacy links open the existing document editor and tree", asyn
       get_project: { project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" },
       read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
       list_pages: {
+        principal: "one",
         pages: [{ page_id: PLAN, project_id: PROJECT, parent_id: null, title: "Plan" }],
         next_cursor: null,
       },
@@ -1920,6 +1923,7 @@ test("a Project member sees shared tree rows but no structure controls", async (
     get_project: { project_id: PROJECT, role: "viewer", document_id: ROADMAP },
     read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
     list_pages: {
+      principal: "one",
       pages: [{ page_id: PLAN, project_id: PROJECT, shared: true, title: "Member child" }],
       next_cursor: null,
     },

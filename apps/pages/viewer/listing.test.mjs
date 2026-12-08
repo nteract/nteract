@@ -97,6 +97,29 @@ test("the first page shows, Load more appends from its cursor, and the end stops
   assert.equal(requests.length, 2);
 });
 
+test("return refresh replaces the loaded window using fresh cursors and retains the current filter", async () => {
+  const { listing, requests, ids } = harness();
+  listing.load({ query: "plan", projectId });
+  requests[0].resolve({ items: [{ id: "removed" }], cursor: "old" });
+  await settle();
+  listing.more();
+  requests[1].resolve({ items: [{ id: "second" }], cursor: null });
+  await settle();
+  listing.refresh();
+  listing.refresh();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].params, requests[0].params);
+  requests[2].resolve({ items: [{ id: "new" }], cursor: "fresh" });
+  await settle();
+  assert.deepEqual(ids(), ["removed", "second"]);
+  assert.equal(requests[3].cursor, "fresh");
+  requests[3].resolve({ items: [{ id: "second" }], cursor: "more" });
+  await settle();
+  assert.deepEqual(ids(), ["new", "second"]);
+  listing.more();
+  assert.equal(requests[4].cursor, "more");
+});
+
 test("a search supersedes the request in flight and its late rows never show", async () => {
   const { listing, requests, view, ids } = harness();
   listing.load();

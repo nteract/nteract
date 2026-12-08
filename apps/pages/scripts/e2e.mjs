@@ -184,6 +184,7 @@ const SUITES = Object.freeze([
     optIn: true,
   },
   { name: "revocation", harness: sharing("--revocation"), timeout: 4 * minute },
+  { name: "listing-return", harness: sharing("--listing-return"), timeout: 3 * minute },
   { name: "projects", harness: sharing("--projects"), timeout: 6 * minute },
   { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
   {
