@@ -1044,6 +1044,17 @@ A result's url may add the title after the id; the id alone identifies the Page.
 read_page also returns schema_features, the non-baseline features the Page uses (new
 Pages list "comments-doc"); if Pages doesn't support one of them, edits fail with code
 unsupported_schema_feature and the Page stays readable.
+read_page and read_page_changes also return active_nodes when the host observed
+node edits within the last 30 seconds: {node_id, seconds_since_edit, author_kind}.
+author_kind is "human" for browser sync and "agent" for tool edits. Defer edits
+on recently human-edited nodes; an idle cursor, read, or comment does not renew
+activity. The same node can have both kinds, so an agent edit never hides a
+human edit. This is an advisory hint, not a lock or edit authorization. It uses
+host receipt time (including offline edits arriving now), clears on host restart,
+and omits deleted or unaddressable nodes. At most 32 entries are returned, newest
+first; active_nodes_truncated:true means the summary is incomplete (including
+when host observation or projection limits were reached). An absent
+entry is not proof that a node is safe to edit. Empty, complete activity adds no fields.
 list_pages accepts optional query (title substring), limit (1-100, default 50) and cursor.
 access "owned" or "shared" narrows it to Pages you own or Pages shared with you; shared does
 not combine with in_trash or project_id. sort "activity" (default) lists the most recently edited

@@ -16,7 +16,7 @@ export type HandleWorkItem = {
   reject: (reason?: unknown) => void;
 };
 export type HostHandleEventMap = {
-  change: { handle: HostHandle; id: string; patches: A.Patch[]; heads: string[] };
+  change: HostEventMap["change"] & { handle: HostHandle };
   "heads-changed": { handle: HostHandle; id: string; heads: string[] };
   "ephemeral-message": { handle: HostHandle; senderId: string; message: unknown };
 };

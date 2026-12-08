@@ -1,10 +1,12 @@
 import * as A from "@automerge/automerge";
 import { changeHistory, projectReadChanges } from "../model/read-changes.ts";
 import { MAX_READ_BYTES, budgetAdvice } from "./tool-reads.ts";
+import { fitActiveNodes } from "./active-nodes.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type RevisionTable = import("./tool-reads.ts").RevisionTable;
 export type ReadChangesOptions = {
+  activeNodes?: import("./active-nodes.ts").ActiveNodeSummary;
   revisions: RevisionTable;
   recovery?: unknown;
   historyIncomplete?:
@@ -169,10 +171,15 @@ export async function readChangesTool(
     ...(historyIncomplete && { history_incomplete: historyIncomplete }),
   };
 
-  let body: Record<string, unknown> = { ...payload, ...common };
+  let body: Record<string, unknown> = {
+    ...payload,
+    ...common,
+    ...(status === 200 && options.activeNodes),
+  };
   // The MCP transport adds its public Page URL to this JSON envelope.
 
   const fits = (value: unknown) => bytes(value) + 512 <= maxBytes;
+  fitActiveNodes(body, fits);
   if (!fits(body)) {
     status = 413;
     const payloadChanges = Array.isArray(payload.changes) ? payload.changes : null;
