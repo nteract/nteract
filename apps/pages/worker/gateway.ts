@@ -408,7 +408,11 @@ async function invoke(
     throw unknownOperation(operation, operations);
   if (!isMap(input)) throw invalidArguments();
   let args = hostArguments(operation, input);
-  const identity = await authenticate(request, env);
+  const identity = await authenticate(
+    request,
+    env,
+    operation === "report_comment_activity" ? { oauthRoutes: ["/api/tools"] } : undefined,
+  );
   if (seen) seen.identity = identity;
   if (
     [

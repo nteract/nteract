@@ -426,6 +426,18 @@ test("thread_activity parses stale/expiry times and formats agent states, messag
           stale_at: "2026-10-31T00:00:40.000Z",
           expires_at: "2026-10-31T00:04:55.000Z",
         },
+        {
+          activity_id: "ta3",
+          thread_id: "t1",
+          principal: "user:kyle",
+          displayName: "Kyle",
+          driver: "Chalkie",
+          agent: "Chalkie",
+          state: "thinking",
+          updated_at: "2026-10-30T23:59:50.000Z",
+          stale_at: "2026-10-31T00:00:35.000Z",
+          expires_at: "2026-10-31T00:04:50.000Z",
+        },
         // Malformed entry is dropped without affecting valid ones.
         {
           activity_id: "bad",
@@ -440,7 +452,7 @@ test("thread_activity parses stale/expiry times and formats agent states, messag
     },
     10_000,
   );
-  assert.equal(snapshot.threadActivity.size, 2);
+  assert.equal(snapshot.threadActivity.size, 3);
   const peers = new Map([
     [
       "p1",
@@ -470,10 +482,11 @@ test("thread_activity parses stale/expiry times and formats agent states, messag
     [
       ["agent", "Agent agent: — querying scc-rpttf-panel", false],
       ["agent", "Pat is searching…", false],
+      ["agent", "Kyle · Chalkie is thinking…", false],
       ["peer", "Alice and Bob are typing…", false],
     ],
   );
-  // After 45s without update: both agents are stale, human typing expired at +12s.
+  // After 45s without update: all agents are stale, human typing expired at +12s.
   assert.deepEqual(
     threadActivityLines(session, "t1", 10_000 + 45_000).map((line) => [
       line.kind,
@@ -483,6 +496,7 @@ test("thread_activity parses stale/expiry times and formats agent states, messag
     [
       ["agent", "Agent agent: — querying scc-rpttf-panel (no recent update)", true],
       ["agent", "Pat is searching… (no recent update)", true],
+      ["agent", "Kyle · Chalkie is thinking… (no recent update)", true],
     ],
   );
   // After 5 minutes: expired and cleared.

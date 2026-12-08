@@ -966,3 +966,75 @@ test("a Kilo deployment authenticates its own OAuth tokens and refuses any other
     assert.doesNotMatch(body, new RegExp(token.replace(/\./g, "\\.")));
   }
 });
+
+test("OAuth MCP tokens may call report_comment_activity on /api/tools with agent attribution while other /api/tools operations stay 403", async (t) => {
+  const f = await fixture(t, "pages:read pages:write");
+  const seen = [];
+  f.env.PAGES = {
+    getByName() {
+      return {
+        async fetch(req) {
+          const identity = await authenticate(req, f.env);
+          const payload = await req.json();
+          seen.push({ identity, payload });
+          return Response.json({
+            ok: true,
+            driver: identity.driver,
+            agent: identity.agent ?? null,
+          });
+        },
+      };
+    },
+  };
+
+  // report_comment_activity succeeds with X-Pages-Driver and X-Pages-Agent preserved.
+  const ok = await worker.fetch(
+    request(
+      "/api/tools",
+      f.tokens.access_token,
+      { "x-pages-driver": "Chalkie", "x-pages-agent": "Chalkie" },
+      "POST",
+      {
+        operation: "report_comment_activity",
+        arguments: {
+          page_id: pageId,
+          thread_id: "thread-1",
+          state: "computing",
+          message: "querying scc-rpttf-panel",
+        },
+      },
+    ),
+    f.env,
+  );
+  assert.equal(ok.status, 200, await ok.clone().text());
+  const okBody = await ok.json();
+  assert.equal(okBody.driver, "Chalkie");
+  assert.equal(okBody.agent, "Chalkie");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].payload.operation, "report_comment_activity");
+
+  // Other /api/tools operations remain blocked for pages_* OAuth tokens.
+  for (const op of ["read_page_presence", "report_page_progress", "read_page"]) {
+    const refused = await worker.fetch(
+      request("/api/tools", f.tokens.access_token, {}, "POST", {
+        operation: op,
+        arguments: { page_id: pageId },
+      }),
+      f.env,
+    );
+    assert.equal(refused.status, 403, op);
+    assert.match(await refused.text(), /limited to Pages MCP/, op);
+  }
+
+  // A read-only pages:read OAuth token cannot call report_comment_activity.
+  const reader = await fixture(t, "pages:read");
+  reader.env.PAGES = f.env.PAGES;
+  const readOnlyRefused = await worker.fetch(
+    request("/api/tools", reader.tokens.access_token, {}, "POST", {
+      operation: "report_comment_activity",
+      arguments: { page_id: pageId, thread_id: "thread-1", state: "thinking" },
+    }),
+    reader.env,
+  );
+  assert.equal(readOnlyRefused.status, 403);
+});

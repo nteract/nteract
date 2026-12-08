@@ -560,9 +560,13 @@ export type ThreadActivityLine = {
 
 function commentActorLabel(item: ActivityThreadItem): string {
   // Always derive the displayed principal from host-verified actor or
-  // authenticated account displayName, never a self-asserted label.
+  // authenticated account displayName, paired with the delegated driver when
+  // distinct from the generic API label.
   if (item.actor) return agentDisplayName(item.actor);
-  return activityIdentity(item).name;
+  const info = activityIdentity(item);
+  if (info.delegated && info.driver && info.driver !== "API")
+    return `${info.name} · ${info.driver}`;
+  return info.name;
 }
 
 const STATE_VERB: Record<CommentActivityState, string> = {
