@@ -1031,6 +1031,26 @@ at a renewal, the session and the organization evidence still renew; only the
 credential is missing, and member search is unavailable until the next
 renewal obtains one.
 
+#### authsu OAuth resource server
+
+When `PAGES_AUTHSU_URL` is set, Pages acts as an OAuth resource server of
+authsu rather than running its own `/oauth/*` authorization server:
+
+- `/.well-known/oauth-protected-resource` advertises `resource: <origin>` and
+  `/.well-known/oauth-protected-resource/mcp` advertises
+  `resource: <origin>/mcp`, both pointing `authorization_servers` at authsu
+  with scopes `pages:read`, `pages:write`, and `pages:share`.
+- `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, and
+  `/.well-known/oauth-authorization-server` return `404`.
+- `Authorization: Bearer susu_at_...` tokens on `/mcp`, `/api/tools`,
+  `/api/pages`, page tag routes, and `GET /whoami` are introspected live
+  against `<issuer>/oauth/introspect` using the same HTTP Basic credential
+  (`app.susu.dev` + `PAGES_AUTHSU_CLIENT_SECRET`). Without a usable secret,
+  bearer tokens are never accepted and return a retryable `503`.
+- When authsu includes an RFC 8693 `act.sub` claim, Pages records it as a
+  verified `actor: { id }` on edits, comments, sources, and presence instead of
+  client-asserted headers.
+
 ### Kilo sign-in
 
 A Kilo deployment needs two more settings, and refuses to sign anyone in

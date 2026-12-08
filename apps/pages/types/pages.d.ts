@@ -19,6 +19,10 @@ export interface PagesOrganizationLease {
   expiresAt?: number;
 }
 
+export interface PagesActor {
+  id: string;
+}
+
 export interface PagesAgentAssertion {
   name?: string;
   id?: string;
@@ -31,6 +35,7 @@ export interface PagesCompactIdentity {
   namespace?: string;
   credentialKind?: string;
   driver?: string;
+  actor?: PagesActor;
   agent?: string;
   session?: string;
   canWrite: boolean;

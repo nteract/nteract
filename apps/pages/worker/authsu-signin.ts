@@ -530,6 +530,32 @@ async function rememberPicture(
 }
 
 /**
+ * Records the organization authsu named for an introspected access token
+ * (without exchanging for a directory credential, which only browser sign-in
+ * holds).
+ */
+export async function recordAuthsuOrganization(
+  env: PagesEnv,
+  principal: string,
+  organizationId: string | null | undefined,
+  sentAt: number,
+): Promise<void> {
+  const directory = organizationDirectory(env);
+  if (!directory) return;
+  const { organizations, credential, capabilities } = directory.memberships({
+    organizationId: organizationId ?? undefined,
+  });
+  await recordOrganizationMemberships(
+    env,
+    principal,
+    organizations,
+    sentAt,
+    credential,
+    capabilities,
+  );
+}
+
+/**
  * Records the organization authsu named for `identity`'s account as
  * membership evidence, so the person and any Pages agent they connect hold a
  * lease for it (organization-memberships.ts). An account authsu named no

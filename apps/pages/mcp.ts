@@ -1166,8 +1166,10 @@ export async function handleMcp(
             : rawBody;
         // Only our credential errors can request account reauthorization. A Page
         // ACL denial cannot be repaired by granting broader OAuth scopes.
+        const authHeader = request.headers.get("authorization") ?? "";
         const oauthError =
-          /^Bearer pages_\S+$/i.test(request.headers.get("authorization") ?? "") &&
+          (/^Bearer pages_\S+$/i.test(authHeader) ||
+            /^Bearer susu_at_[A-Za-z0-9_-]{43}$/i.test(authHeader)) &&
           (result.status === 401 && body["code"] === "oauth_invalid_token"
             ? "invalid_token"
             : result.status === 403 && body["code"] === "oauth_insufficient_scope"

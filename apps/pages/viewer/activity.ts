@@ -5,6 +5,9 @@ import {
 } from "../model/presence.ts";
 import { AGENT_PRESENCE, STATES } from "../model/agent-presence.ts";
 import { monotonicNow } from "./monotonic.ts";
+import { actorIdOf, agentDisplayName } from "./agent-identity.ts";
+
+export { actorIdOf, agentDisplayName } from "./agent-identity.ts";
 
 export type CommentEndpoint = import("../model/presence.ts").CommentEndpoint;
 export type ProgressAnchor = import("../model/presence.ts").ProgressAnchor;
@@ -21,6 +24,7 @@ export type ActivityProgressItem = {
   principal: string;
   displayName: string;
   driver: string;
+  actor: string | null;
   agent: string | null;
   session: string | null;
   message: string;
@@ -33,6 +37,7 @@ export type ActivityAgentItem = {
   principal: string;
   displayName: string;
   driver: string;
+  actor: string | null;
   agent: string | null;
   session: string | null;
   state: AgentPresenceState;
@@ -52,6 +57,7 @@ export type AgentParticipant = {
   principal: string;
   displayName: string;
   driver: string;
+  actor: string | null;
   agent: string | null;
   session: string | null;
   presence: ActivityAgentItem | null;
@@ -180,6 +186,7 @@ export function activitySnapshot(
         principal: item.principal,
         displayName: item.displayName,
         driver: item.driver,
+        actor: actorIdOf(item),
         agent: bounded(item.agent, 128) ? item.agent : null,
         session: sessionTagOf(item.session),
         message: item.message,
@@ -261,6 +268,7 @@ function agentSnapshot(
       principal: item.principal,
       displayName: item.displayName,
       driver: item.driver,
+      actor: actorIdOf(item),
       agent:
         item.agent === null || item.agent === undefined
           ? null
@@ -288,23 +296,64 @@ export const agentStateAt = (
   item.state === "active" && item.fadesAt !== null && item.fadesAt <= now ? "idle" : item.state;
 
 export function activityIdentity(
-  identity: { displayName?: string | null; driver?: string | null } | null | undefined,
-): { name: string; driver: string | undefined; delegated: boolean; label: string } {
+  identity:
+    | {
+        displayName?: string | null;
+        driver?: string | null;
+        actor?: string | { id?: string } | null;
+      }
+    | null
+    | undefined,
+): {
+  name: string;
+  driver: string | undefined;
+  actor: string | null;
+  agentName: string | null;
+  delegated: boolean;
+  label: string;
+} {
   const name = identity?.displayName?.trim() || "Collaborator";
   const driver = identity?.driver?.trim();
+  const actor = typeof identity?.actor === "string" ? identity.actor || null : actorIdOf(identity);
+  if (actor) {
+    const agentName = agentDisplayName(actor);
+    return {
+      name,
+      driver,
+      actor,
+      agentName,
+      delegated: true,
+      label: `${agentName} on behalf of ${name}`,
+    };
+  }
   const delegated = !!driver && driver.toLowerCase() !== "browser";
-  return { name, driver, delegated, label: delegated ? `${driver} on behalf of ${name}` : name };
+  return {
+    name,
+    driver,
+    actor: null,
+    agentName: null,
+    delegated,
+    label: delegated ? `${driver} on behalf of ${name}` : name,
+  };
 }
 
 /**
  * The short name on a peer's caret: the person's name when they're in the
- * browser, otherwise their name and the client that holds the session
- * ("Kyle Kelley · Mobile"). The driver on the wire is unchanged.
+ * browser, the verified agent and person when an actor is present, or their
+ * name and the client that holds the session ("Kyle Kelley · Mobile").
  */
 export function presenceLabel(
-  identity: { displayName?: string | null; driver?: string | null } | null | undefined,
+  identity:
+    | {
+        displayName?: string | null;
+        driver?: string | null;
+        actor?: string | { id?: string } | null;
+      }
+    | null
+    | undefined,
 ): string {
-  const { name, driver, delegated } = activityIdentity(identity);
+  const { name, driver, agentName, delegated } = activityIdentity(identity);
+  if (agentName) return `${agentName} · ${name}`;
   return delegated ? `${name} · ${driver}` : name;
 }
 
@@ -339,10 +388,16 @@ export const newestProgressFirst = (
 export const agentKey = (item: {
   principal?: string | null;
   driver?: string | null;
+  actor?: string | null;
   agent?: string | null;
   session?: string | null;
 }): string =>
-  [item.principal ?? "", item.driver ?? "", item.agent ?? "", item.session ?? ""].join("\u0000");
+  [
+    item.principal ?? "",
+    item.driver ?? "",
+    item.actor ?? item.agent ?? "",
+    item.session ?? "",
+  ].join("\u0000");
 
 /**
  * Agents in this Page, merged: each has its caret or reading marker (if any)
@@ -355,7 +410,10 @@ export function agentParticipants(
   const participants: Map<string, AgentParticipant> = new Map();
 
   const entry = (
-    item: Pick<AgentParticipant, "principal" | "displayName" | "driver" | "agent" | "session">,
+    item: Pick<
+      AgentParticipant,
+      "principal" | "displayName" | "driver" | "actor" | "agent" | "session"
+    >,
   ): AgentParticipant => {
     const key = agentKey(item);
     let existing = participants.get(key);
@@ -365,6 +423,7 @@ export function agentParticipants(
         principal: item.principal,
         displayName: item.displayName,
         driver: item.driver,
+        actor: item.actor ?? null,
         agent: item.agent ?? null,
         session: item.session ?? null,
         presence: null,

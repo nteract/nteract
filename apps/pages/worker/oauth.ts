@@ -13,6 +13,7 @@ import {
   OAuthStoreError,
 } from "./oauth-store.ts";
 import { browserSessionOptions } from "./browser-account.ts";
+import { AUTHSU_APP_SCOPES, authsuResource } from "./authsu-resource.ts";
 import { logAuthEvent } from "./auth-events.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { forgetServerAppSession } from "./session-memo.ts";
@@ -64,6 +65,10 @@ export const OAUTH_ROUTES = new Set([
   "/oauth/authorize",
   "/oauth/token",
   "/oauth/revoke",
+]);
+const PROTECTED_RESOURCE_ROUTES = new Set([
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/mcp",
 ]);
 
 const HTML_ENTITIES: Readonly<Record<string, string>> = {
@@ -156,8 +161,29 @@ function methodResponse(allow: string): Response {
 const publicOrigin = (env: PagesEnv) =>
   pagesPublicOrigin(env as unknown as { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string });
 
-export function oauthProtectedResourceMetadata(env: PagesEnv) {
+/** RFC 9728 metadata. On a deployment that signs in with authsu, Pages is two
+ * resources of authsu and the authorization server is authsu: clients take
+ * their token from it, and Pages only checks it (authsu-resource.ts). The
+ * app resource is the Pages public origin, which the bare well-known path
+ * names. The MCP resource is `<origin>/mcp`, which `mcp` selects: RFC 9728
+ * clients check `resource` against the URL they connect to, so the document
+ * for `/mcp` must name it. Elsewhere Pages is its own authorization server,
+ * and its resource is `/mcp` on both paths. */
+export function oauthProtectedResourceMetadata(
+  env: PagesEnv,
+  { mcp = false }: { mcp?: boolean } = {},
+) {
   const origin = publicOrigin(env);
+  const authsu = authsuResource(env, { url: origin + "/" });
+  if (authsu)
+    return {
+      resource: mcp ? authsu.mcpResource : authsu.resource,
+      authorization_servers: [authsu.issuer],
+      scopes_supported: [...AUTHSU_APP_SCOPES],
+      bearer_methods_supported: ["header"],
+      resource_name: "Pages",
+      resource_documentation: origin + "/connect",
+    };
   return {
     resource: origin + "/mcp",
     authorization_servers: [origin],
@@ -188,6 +214,22 @@ export function oauthAuthorizationServerMetadata(env: PagesEnv) {
   };
 }
 
+/** The document a 401 challenge points `resource_metadata` at. An MCP client
+ * checks the document's `resource` against the MCP URL, so `/mcp` points at the
+ * path-specific document (`/.well-known/oauth-protected-resource/mcp`), which
+ * names `<origin>/mcp` on an authsu deployment and on any other. The REST
+ * routes (`/api/tools`, `/api/pages`) are not MCP: on an authsu deployment they
+ * point at the bare document, which names the app resource (the origin). */
+export function protectedResourceMetadataUrl(
+  env: PagesEnv,
+  { mcp = false }: { mcp?: boolean } = {},
+): string {
+  const origin = publicOrigin(env);
+  const base = `${origin}/.well-known/oauth-protected-resource`;
+  if (mcp) return `${base}/mcp`;
+  return authsuResource(env, { url: origin + "/" }) ? base : `${base}/mcp`;
+}
+
 export function mcpAuthChallenge(env: PagesEnv, original: Response): Response {
   if (original.status !== 401) return original;
   const headers = new Headers(original.headers);
@@ -195,8 +237,51 @@ export function mcpAuthChallenge(env: PagesEnv, original: Response): Response {
   // SDK. Advertise capabilities in metadata and let consent enforce the request.
   headers.set(
     "WWW-Authenticate",
-    `Bearer resource_metadata="${publicOrigin(env)}/.well-known/oauth-protected-resource/mcp"`,
+    `Bearer resource_metadata="${protectedResourceMetadataUrl(env, { mcp: true })}"`,
   );
+  headers.set("Cache-Control", "no-store");
+  return new Response(original.body, {
+    status: original.status,
+    statusText: original.statusText,
+    headers,
+  });
+}
+
+/** The RFC 6750 `WWW-Authenticate` value for a refused bearer token on the
+ * authsu resource: `invalid_token` for a 401 and `insufficient_scope` for a
+ * 403, each pointing `resource_metadata` at the document of the resource the
+ * request reached: the MCP resource's for `/mcp` (`mcp`), the app resource's
+ * for a REST route. A 403 names the `scopes` the route would take. */
+export function authsuBearerChallenge(
+  env: PagesEnv,
+  status: number,
+  scopes: readonly string[] = [],
+  { mcp = false }: { mcp?: boolean } = {},
+): string {
+  const metadata = `resource_metadata="${protectedResourceMetadataUrl(env, { mcp })}"`;
+  if (status === 401) return `Bearer ${metadata}, error="invalid_token"`;
+  return `Bearer ${metadata}, error="insufficient_scope", scope="${scopes.join(" ")}"`;
+}
+
+/** `original` with the authsu challenge for its status, when it is a refusal
+ * of an authsu bearer token: a 401, or a 403 the host coded
+ * `oauth_insufficient_scope`. Any other response is returned as it is. */
+export async function withAuthsuChallenge(
+  env: PagesEnv,
+  original: Response,
+  { scopes, mcp = false }: { scopes?: readonly string[]; mcp?: boolean } = {},
+): Promise<Response> {
+  const insufficient =
+    original.status === 403 &&
+    (
+      (await original
+        .clone()
+        .json()
+        .catch(() => null)) as { code?: unknown } | null
+    )?.code === "oauth_insufficient_scope";
+  if (original.status !== 401 && !insufficient) return original;
+  const headers = new Headers(original.headers);
+  headers.set("WWW-Authenticate", authsuBearerChallenge(env, original.status, scopes, { mcp }));
   headers.set("Cache-Control", "no-store");
   return new Response(original.body, {
     status: original.status,
@@ -634,6 +719,10 @@ export async function handleOAuth(
       ? json({ error: "not_found" }, 404)
       : null;
   }
+  // authsu issues and revokes the tokens for `/mcp`, so Pages serves none of
+  // an authorization server's endpoints and its metadata names none.
+  if (!PROTECTED_RESOURCE_ROUTES.has(url.pathname) && authsuResource(env, request))
+    return json({ error: "not_found" }, 404);
 
   const context: OAuthRequestContext = {};
   try {
@@ -644,7 +733,9 @@ export async function handleOAuth(
       const result = json(
         url.pathname === "/.well-known/oauth-authorization-server"
           ? oauthAuthorizationServerMetadata(env)
-          : oauthProtectedResourceMetadata(env),
+          : oauthProtectedResourceMetadata(env, {
+              mcp: url.pathname === "/.well-known/oauth-protected-resource/mcp",
+            }),
       );
       result.headers.set("Access-Control-Allow-Origin", "*");
       return request.method === "HEAD" ? new Response(null, result) : result;

@@ -69,7 +69,7 @@ import {
 } from "./project-api.ts";
 import { agentGuideResponse } from "../agent-guide.ts";
 import { connectAgentResponse } from "../connect-agent.ts";
-import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
+import { handleOAuth, mcpAuthChallenge, withAuthsuChallenge } from "./oauth.ts";
 import { handleAccountAuth } from "./account-auth.ts";
 import { forgetServerAppSession } from "./session-memo.ts";
 import {
@@ -90,6 +90,8 @@ import { localOidcStore } from "./local-oidc-store.ts";
 import {
   authenticate,
   accountIdentity,
+  authsuScopesNeeded,
+  presentsAuthsuToken,
   requireSameOrigin,
   requireWrite,
   HttpError,
@@ -1242,6 +1244,24 @@ function toolUsage(
   };
 }
 
+/** A refused authsu bearer token gets the RFC 6750 challenge on every route it
+ * may reach (401 `invalid_token`, 403 `insufficient_scope`), pointing at the
+ * metadata of the resource the route belongs to (the MCP resource's for
+ * `/mcp`, the app resource's for REST), so a REST client can recover as an MCP
+ * client does. Routes catch their own refusals, so the challenge is added to
+ * the answer here rather than where the error is thrown. */
+async function challengeAuthsuRefusal(
+  request: Request,
+  env: GatewayEnv,
+  response: Response,
+): Promise<Response> {
+  if (![401, 403].includes(response.status) || !presentsAuthsuToken(request, env)) return response;
+  return withAuthsuChallenge(env, response, {
+    scopes: authsuScopesNeeded(request),
+    mcp: new URL(request.url).pathname === "/mcp",
+  });
+}
+
 export default {
   async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
     // celld answers a stub fetch to a saturated object itself, with a plain
@@ -1285,7 +1305,14 @@ export default {
       if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
       return withTransportSecurity(
         request,
-        advertiseBuild(request, await gateway.fetch(request, legibleEnv(secured), ctx)),
+        advertiseBuild(
+          request,
+          await challengeAuthsuRefusal(
+            request,
+            secured,
+            await gateway.fetch(request, legibleEnv(secured), ctx),
+          ),
+        ),
       );
     } finally {
       flushUsage(env, ctx);

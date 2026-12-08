@@ -55,7 +55,7 @@ import { isTransientFailure, isUnansweredFailure, request } from "./request.ts";
 import { connectUrl, requestConnect } from "./early-session.ts";
 import { PAGE_RECONNECTING, SAVE_UNCONFIRMED } from "./alerts.ts";
 import { monotonicNow } from "./monotonic.ts";
-import { activitySnapshot, presenceLabel } from "./activity.ts";
+import { activitySnapshot, actorIdOf, agentDisplayName, presenceLabel } from "./activity.ts";
 import { Store } from "./store.ts";
 import { OutboundSync } from "./outbound-sync.ts";
 import { REJECT, isLive, pauseOf, retirementOf, viewerSessionMachine } from "./session-machine.ts";
@@ -179,7 +179,11 @@ type Recovery = {
   unarchived?: boolean;
 };
 type ActorProfile = { principal: string; displayName: string; driver: string };
-type ToolIdentity = Partial<ActorProfile> & { agent?: string | null; session?: string | null };
+type ToolIdentity = Partial<ActorProfile> & {
+  actor?: string | { id?: string } | null;
+  agent?: string | null;
+  session?: string | null;
+};
 function profileFields(value: unknown): value is ToolIdentity {
   return (
     plainObject(value) &&
@@ -188,7 +192,11 @@ function profileFields(value: unknown): value is ToolIdentity {
         value[key] === undefined ||
         typeof value[key] === "string" ||
         ((key === "agent" || key === "session") && value[key] === null),
-    )
+    ) &&
+    (value.actor === undefined ||
+      value.actor === null ||
+      typeof value.actor === "string" ||
+      plainObject(value.actor))
   );
 }
 type ToolHint = { heads: string[]; identity?: ToolIdentity };
@@ -3543,9 +3551,13 @@ export class PageSession {
   resolveToolHints() {
     this.toolHints = this.toolHints.filter((message) => {
       let pending = false;
-      const display = [message.identity?.displayName, message.identity?.driver]
-        .filter(Boolean)
-        .join(" · ");
+      const actor =
+        typeof message.identity?.actor === "string"
+          ? message.identity.actor || null
+          : actorIdOf(message.identity);
+      const display = actor
+        ? `${agentDisplayName(actor)} · ${message.identity?.displayName || "Collaborator"}`
+        : [message.identity?.displayName, message.identity?.driver].filter(Boolean).join(" · ");
       for (const head of message.heads) {
         try {
           const meta = A.inspectChange(present(this.doc, "Page document"), head);
@@ -3555,6 +3567,7 @@ export class PageSession {
               principal: message.identity?.principal,
               displayName: message.identity?.displayName,
               driver: message.identity?.driver,
+              ...(actor && { actor }),
               agent: typeof message.identity?.agent === "string" ? message.identity.agent : null,
               session:
                 typeof message.identity?.session === "string" &&
