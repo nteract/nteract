@@ -33,6 +33,10 @@ function fixture(markdown = "First paragraph.\n\nSecond paragraph.") {
       now = n;
     },
     doc: () => doc,
+    /** Make `next`, already observed, the fixture's document. */
+    adopt: (next) => {
+      doc = next;
+    },
   };
 }
 
@@ -277,7 +281,7 @@ test("an edit's position moves with the commits after it until a read", () => {
   assert.deepEqual(human, [second.id]);
 });
 
-test("a mixed publication credits a node no writer can be placed in to every writer in it", () => {
+test("a writer with an op that can't be placed is credited with every node its publication edited", () => {
   // The tool rewrites the block's Markdown with a new heading level, which
   // puts the level on the heading's marker in place: an op on a marker map
   // written before the window, which the read can't tie to a position.
@@ -302,8 +306,91 @@ test("a mixed publication credits a node no writer can be placed in to every wri
   const actual = f.activity.read(merged).active_nodes.map((n) => `${n.author_kind}:${n.node_id}`);
   assert.deepEqual(
     actual.sort(),
-    [`human:${live[2].id}`, `agent:${live[0].id}`, `human:${live[0].id}`].sort(),
+    [`human:${live[2].id}`, `agent:${live[2].id}`, `agent:${live[0].id}`].sort(),
   );
+});
+
+/** One publication merging a human's and a tool's edits to `f`'s document,
+ * observed by `f`, and the merged document. A null `author` makes the
+ * second writer host maintenance. */
+function publish(
+  f,
+  humanEdit,
+  agentEdit,
+  { agentActor = prefix + "12345678", author = "aabb0011" } = {},
+) {
+  const base = f.doc();
+  const human = A.change(A.clone(base, { actor: "12345678" }), humanEdit);
+  const authored = author ? A.clone(base, { author }) : base;
+  const agent = A.change(A.clone(authored, { actor: agentActor }), agentEdit);
+  const merged = A.merge(human, agent);
+  f.activity.changed(
+    A.getHeads(merged),
+    A.getHeads(base),
+    A.diff(merged, A.getHeads(base), A.getHeads(merged)),
+    prefix,
+  );
+  f.adopt(merged);
+  return merged;
+}
+const entries = (summary) =>
+  (summary.active_nodes ?? []).map((n) => `${n.author_kind}:${n.node_id}`).sort();
+
+test("a human's heading-level change beside a tool's splice in the heading credits both", () => {
+  const f = fixture("# Title\n\nFirst paragraph.");
+  const heading = f.ids()[0].id;
+  const merged = publish(
+    f,
+    (d) => setRichMarkdown(d, f.block, "## Title\n\nFirst paragraph."),
+    (d) => A.splice(d, f.path, 3, 0, "!"),
+  );
+  assert.ok(entries(f.activity.read(merged)).includes(`human:${heading}`));
+});
+
+test("a human's insert deleted before the read still credits the human beside the tool", () => {
+  const f = fixture();
+  const first = f.ids()[0].id;
+  const merged = publish(
+    f,
+    (d) => A.splice(d, f.path, 3, 0, "zz"),
+    (d) => A.splice(d, f.path, 8, 0, "!"),
+  );
+  let doc = merged;
+  const before = A.getHeads(doc);
+  doc = A.change(A.clone(A.clone(doc, { author: "aabb0011" }), { actor: prefix + "99" }), (d) =>
+    A.splice(d, f.path, 3, 2),
+  );
+  f.activity.changed(A.getHeads(doc), before, A.diff(doc, before, A.getHeads(doc)), prefix);
+  assert.deepEqual(entries(f.activity.read(doc)), [`agent:${first}`, `human:${first}`]);
+});
+
+test("a deletion is not placed: its writer is credited with every node its publication edited", () => {
+  // A later deletion around the gap could move it into any node, so the
+  // human who deleted in the first paragraph is credited on the second too.
+  const f = fixture();
+  const [first, second] = f.ids();
+  const merged = publish(
+    f,
+    (d) => A.splice(d, f.path, first.at + 3, 1),
+    (d) => A.splice(d, f.path, second.at + 2, 0, "!"),
+  );
+  assert.deepEqual(entries(f.activity.read(merged)), [
+    `agent:${second.id}`,
+    `human:${first.id}`,
+    `human:${second.id}`,
+  ]);
+});
+
+test("host maintenance placed beside a human's unplaced op does not hide the human", () => {
+  const f = fixture("# Title\n\nFirst paragraph.");
+  const heading = f.ids()[0].id;
+  const merged = publish(
+    f,
+    (d) => setRichMarkdown(d, f.block, "## Title\n\nFirst paragraph."),
+    (d) => A.splice(d, f.path, 3, 0, "!"),
+    { author: null },
+  );
+  assert.deepEqual(entries(f.activity.read(merged)), [`human:${heading}`]);
 });
 
 test("moving a storage block does not label all its paragraphs as edited", () => {
@@ -421,6 +508,215 @@ test("an observation from heads the document lacks is omitted; later ones still 
     active_nodes_truncated: true,
   });
 });
+
+test("a concurrent text object that loses to the live one keeps the edits held", () => {
+  const f = fixture();
+  const base = f.doc();
+  const rewrite = (d) => {
+    d.blocks[f.block].richText = "";
+    setRichMarkdown(d, f.block, "First paragraph.\n\nSecond paragraph.");
+  };
+  // Host maintenance rewrites the text object; a lower actor rewrote it
+  // concurrently and loses, so merging it changes no text.
+  f.change(rewrite, { actor: prefix + "01" });
+  const second = f.ids()[1];
+  f.change((d) => A.splice(d, f.path, second.at + 2, 0, "x"));
+  const loser = A.change(A.clone(base, { actor: "00000001" }), rewrite);
+  const before = A.getHeads(f.doc());
+  const merged = A.merge(A.clone(f.doc()), loser);
+  const patches = A.diff(merged, before, A.getHeads(merged));
+  assert.deepEqual(patches, [{ action: "conflict", path: ["blocks", f.block, "richText"] }]);
+  f.activity.changed(A.getHeads(merged), before, patches, prefix);
+  assert.deepEqual(f.activity.read(merged), {
+    active_nodes: [{ node_id: second.id, seconds_since_edit: 0, author_kind: "human" }],
+  });
+});
+
+test("an edit to a deleted node does not come back on the node before it", () => {
+  const agent = { actor: prefix + "01", author: "aabb0011" };
+  // Text appended to the node before.
+  let f = fixture("First.\n\nSecond.\n\nThird.");
+  let [first, second] = f.ids();
+  f.change((d) => A.splice(d, f.path, second.at + 2, 0, "x"));
+  second = f.ids()[1];
+  f.change((d) => A.splice(d, f.path, second.at, second.end - second.at), agent);
+  f.change((d) => A.splice(d, f.path, first.end, 0, " more"), agent);
+  assert.deepEqual(entries(f.activity.read(f.doc())), [`agent:${first.id}`]);
+  // The node after joined to the node before.
+  f = fixture("First.\n\nSecond.\n\nThird.");
+  [first, second] = f.ids();
+  f.change((d) => A.splice(d, f.path, second.at + 2, 0, "x"));
+  second = f.ids()[1];
+  f.change((d) => A.splice(d, f.path, second.at, second.end - second.at), agent);
+  f.change((d) => A.splice(d, f.path, first.end, 1), agent);
+  assert.deepEqual(entries(f.activity.read(f.doc())), [`agent:${first.id}`]);
+});
+
+test("a human's append that a tool deletes still counts on the node", () => {
+  const f = fixture("First.\n\nSecond.");
+  const [first] = f.ids();
+  f.change((d) => A.splice(d, f.path, first.end, 0, "!"));
+  f.change((d) => A.splice(d, f.path, first.end, 1), { actor: prefix + "01", author: "aabb0011" });
+  assert.deepEqual(entries(f.activity.read(f.doc())), [`agent:${first.id}`, `human:${first.id}`]);
+});
+
+test("nodes a tool inserts inside a human's formatted range are the tool's", () => {
+  const f = fixture("First.\n\nSecond.");
+  const [first, second] = f.ids();
+  f.change((d) =>
+    A.mark(d, f.path, { start: 2, end: second.end - 1, expand: "none" }, "bold", true),
+  );
+  const authored = { actor: prefix + "01", author: "aabb0011" };
+  f.change(
+    (d) =>
+      applyPageOperation(d, {
+        operation: "edit_page",
+        arguments: {
+          operations: [
+            { op: "insert_markdown", after_node_id: first.id, markdown: "Agent A.\n\nAgent B." },
+          ],
+        },
+      }),
+    authored,
+  );
+  const fresh = f
+    .ids()
+    .map(({ id }) => id)
+    .filter((id) => id !== first.id && id !== second.id);
+  assert.equal(fresh.length, 2);
+  const human = entries(f.activity.read(f.doc())).filter((entry) => entry.startsWith("human:"));
+  assert.deepEqual(human, [`human:${first.id}`, `human:${second.id}`].sort());
+});
+
+test("a read decodes a bounded history: past it, a mixed publication credits every writer", () => {
+  const f = fixture();
+  const [first, second] = f.ids();
+  // More ops since the window opened than a read decodes.
+  f.change((d) => A.splice(d, f.path, second.end, 0, "y".repeat(70_000)), {
+    actor: prefix + "01",
+    author: "aabb0011",
+  });
+  const merged = publish(
+    f,
+    (d) => A.splice(d, f.path, first.at + 2, 0, "h"),
+    (d) => A.splice(d, f.path, second.at + 2, 0, "a"),
+  );
+  assert.deepEqual(entries(f.activity.read(merged)), [
+    `agent:${first.id}`,
+    `agent:${second.id}`,
+    `human:${first.id}`,
+    `human:${second.id}`,
+  ]);
+});
+
+test("a read places a bounded number of ops across its mixed publications", () => {
+  const f = fixture();
+  const [first, second] = f.ids();
+  // Placed: the human in the first paragraph, the tool in the second.
+  publish(
+    f,
+    (d) => A.splice(d, f.path, first.at + 2, 0, "h".repeat(3_000)),
+    (d) => A.splice(d, f.path, second.at + 2, 0, "a"),
+  );
+  // Past the read's placement budget: both writers on every node it edited.
+  const merged = publish(
+    f,
+    (d) => A.splice(d, f.path, first.at + 2, 0, "h"),
+    (d) => A.splice(d, f.path, f.ids()[1].at + 2, 0, "a".repeat(1_500)),
+  );
+  assert.deepEqual(entries(f.activity.read(merged)), [
+    `agent:${first.id}`,
+    `agent:${second.id}`,
+    `human:${first.id}`,
+    `human:${second.id}`,
+  ]);
+});
+
+test("a commit that does not start where the last one ended drops the held edits, flagged", () => {
+  const f = fixture();
+  f.change((d) => A.splice(d, f.path, 2, 0, "x"));
+  const skipped = A.change(A.clone(f.doc(), { actor: "55555555" }), (d) =>
+    A.splice(d, f.path, 0, 0, "unseen "),
+  );
+  const doc = A.change(A.clone(skipped, { actor: "66666666" }), (d) =>
+    A.splice(d, f.path, 30, 0, "y"),
+  );
+  const before = A.getHeads(skipped);
+  f.activity.changed(A.getHeads(doc), before, A.diff(doc, before, A.getHeads(doc)), prefix);
+  const read = f.activity.read(doc);
+  assert.equal(read.active_nodes_truncated, true);
+  assert.deepEqual(
+    read.active_nodes.map(({ node_id }) => node_id),
+    [nodeIds(doc, f.block).find(({ at, end }) => at <= 30 && 30 < end).id],
+  );
+});
+
+test("a read of a document past the last commit seen drops the held edits, flagged", () => {
+  const f = fixture();
+  f.change((d) => A.splice(d, f.path, 2, 0, "x"));
+  const ahead = A.change(A.clone(f.doc(), { actor: "55555555" }), (d) =>
+    A.splice(d, f.path, 0, 0, "unseen "),
+  );
+  assert.deepEqual(f.activity.read(ahead), { active_nodes_truncated: true });
+});
+
+test("a commit that writes no block keeps the chain: passed carries its heads", () => {
+  const f = fixture();
+  const id = f.ids()[0].id;
+  f.change((d) => A.splice(d, f.path, 2, 0, "x"));
+  const before = A.getHeads(f.doc());
+  const titled = A.change(A.clone(f.doc(), { actor: "55555555" }), (d) => {
+    d.title = "Renamed";
+  });
+  f.activity.passed(A.getHeads(titled), before);
+  assert.deepEqual(entries(f.activity.read(titled)), [`human:${id}`]);
+  const unrecorded = A.change(A.clone(titled, { actor: "66666666" }), (d) =>
+    A.splice(d, f.path, 0, 0, "y"),
+  );
+  f.activity.passed(A.getHeads(unrecorded), A.getHeads(titled), true);
+  assert.equal(f.activity.read(unrecorded).active_nodes_truncated, true);
+});
+
+test("the read budget goes to the newest block first", () => {
+  const f = fixture("x".repeat(600_000));
+  f.change((d) => A.splice(d, f.path, 2, 0, "x"));
+  f.change((d) => {
+    d.blocks.other = { position: new A.RawString("b0"), richText: "" };
+    setRichMarkdown(d, "other", "y".repeat(600_000));
+  });
+  const newer = nodeIds(f.doc(), "other")[0].id;
+  f.change((d) => A.splice(d, textPath("other"), 3, 0, "z"));
+  const read = f.activity.read(f.doc());
+  assert.equal(read.active_nodes_truncated, true);
+  assert.ok(read.active_nodes.some(({ node_id }) => node_id === newer));
+});
+
+test(
+  "formatting two blocks in one commit marks both",
+  {
+    todo: "A.diff (3.5.0-nteract.1) reports adjacent mark patches on two text objects as one patch on one of them",
+  },
+  () => {
+    const f = fixture();
+    const first = f.ids()[0].id;
+    f.change(
+      (d) => {
+        d.blocks.other = { position: new A.RawString("b0"), richText: "" };
+        setRichMarkdown(d, "other", "Other paragraph.");
+      },
+      { actor: prefix + "01" },
+    );
+    const other = nodeIds(f.doc(), "other")[0].id;
+    f.change((d) => {
+      A.mark(d, f.path, { start: 2, end: 5, expand: "none" }, "bold", true);
+      A.mark(d, textPath("other"), { start: 2, end: 5, expand: "none" }, "bold", true);
+    });
+    assert.deepEqual(
+      entries(f.activity.read(f.doc())),
+      [`human:${first}`, `human:${other}`].sort(),
+    );
+  },
+);
 
 test("a validation budget miss omits a retained hint for this read without destroying it", () => {
   const f = fixture("x".repeat(300_000));

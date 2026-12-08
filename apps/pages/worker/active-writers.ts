@@ -97,9 +97,13 @@ export type Writers = {
   credit(block: string, index: number): readonly AuthorKind[];
 };
 
-/** A mixed observation of more ops than this credits every node to all its
+/** Ops one read may place, across its mixed observations: one cursor
+ * lookup each. Past it, an observation credits every node to all its
  * kinds, unplaced. */
 const PLACED_OPS = 4096;
+/** Ops one read may decode to place any: every change since the window
+ * opened, single-writer ones included. */
+const DECODED_OPS = 65_536;
 
 /**
  * Who wrote each observation, or null for one whose heads are not in `doc`.
@@ -111,9 +115,12 @@ const PLACED_OPS = 4096;
  * An observation by one writer credits it with everything. One that holds
  * several (a repaired commit publishing a browser's and a tool's changes
  * together) credits each node to the writers whose changes land in it on
- * the live document. A node none of them can be placed in (an op on a
- * marker written before the window, or one past PLACED_OPS) goes to every
- * kind in the observation: never to fewer writers than edited it.
+ * the live document. A writer with an op that can't be placed (a deletion,
+ * an op on a marker written before the window or on an element deleted
+ * since) is credited with every node the observation edited, and a node no
+ * op was placed in goes to those writers alone: never fewer writers than
+ * edited a node. Past the PLACED_OPS and DECODED_OPS budgets an observation
+ * credits every node to all its kinds.
  */
 export function writersOf(
   doc: A.Doc<PageDoc>,
@@ -144,20 +151,31 @@ export function writersOf(
     observations.filter((_, i) => present[i]),
   );
   const places = new Places(doc, base, nodesOf);
+  const opsOf = (list: Iterable<Change>) => {
+    let total = 0;
+    for (const change of list) total += change.maxOp - change.startOp + 1;
+    return total;
+  };
+  const decodable = opsOf(window.changes.values()) <= DECODED_OPS;
+  let placeable = PLACED_OPS;
   let next = 0;
   return observations.map((observation, i) => {
     if (!present[i]) return null;
     const own = changes[next++];
     const byWriter = Map.groupBy(own, (change) => kindOf(change, observation.prefix));
     const kinds = [...byWriter.keys()].filter((kind) => kind !== null);
-    const ops = own.reduce((total, change) => total + change.maxOp - change.startOp + 1, 0);
-    if (byWriter.size < 2 || ops > PLACED_OPS) return { kinds, credit: () => kinds };
-    const placed = places.place(byWriter);
+    const ops = opsOf(own);
+    if (byWriter.size < 2 || !decodable || ops > placeable) return { kinds, credit: () => kinds };
+    placeable -= ops;
+    const { placed, unplaced } = places.place(byWriter);
+    const spread = kinds.filter((kind) => unplaced.has(kind));
     return {
       kinds,
       credit(block, index) {
         const writers = placed.get(block)?.get(index);
-        return writers ? kinds.filter((kind) => writers.has(kind)) : kinds;
+        // A node no op was placed in holds an unplaced op's edit.
+        if (!writers) return unplaced.size ? spread : kinds;
+        return kinds.filter((kind) => writers.has(kind) || unplaced.has(kind));
       },
     };
   });
@@ -174,6 +192,7 @@ class Places {
   #texts?: Map<string, string>;
   #markers?: Map<string, { text: string; element: string }>;
   #deleted?: Set<string>;
+  #plain?: Set<string>;
 
   constructor(
     doc: A.Doc<PageDoc>,
@@ -196,56 +215,89 @@ class Places {
     return this.#decoded;
   }
 
-  /** Per block, per node index, the writers whose ops landed in it. */
+  /** Per block, per node index, the writers whose ops landed in it, and
+   * the writers with an op that could not be placed. */
   place(byWriter: Map<Writer, Change[]>) {
     const placed = new Map<string, Map<number, Set<Writer>>>();
+    const unplaced = new Set<Writer>();
     for (const [writer, metadata] of byWriter)
       for (const { hash } of metadata) {
         const change = this.#changes().get(hash);
-        if (!change) continue;
-        let markStart: number | null = null;
+        if (!change) {
+          unplaced.add(writer);
+          continue;
+        }
+        // A formatting span's start, until its end in the same block.
+        let markStart: { block: string; at: number } | null = null;
         for (const [index, op] of (change.ops as DecodedOp[]).entries()) {
           const at = this.#position(op, `${change.startOp + index}@${change.actor}`);
-          if (!at) continue;
+          if (op.action === "markBegin") markStart = at ?? null;
+          const start = op.action === "markEnd" ? markStart : null;
+          if (op.action === "markEnd") markStart = null;
+          if (at === undefined) continue;
+          if (!at) {
+            unplaced.add(writer);
+            continue;
+          }
           const nodes = this.#nodesOf(at.block);
           if (!nodes) continue;
-          if (op.action === "markBegin") markStart = at.at;
-          const from = op.action === "markEnd" && markStart !== null ? markStart : at.at;
+          const from = start?.block === at.block ? Math.min(start.at, at.at) : at.at;
           const byNode = placed.get(at.block) ?? new Map<number, Set<Writer>>();
           placed.set(at.block, byNode);
-          for (const node of nodesAround(nodes, Math.min(from, at.at), at.at)) {
+          for (const node of nodesAround(nodes, from, at.at)) {
             const writers = byNode.get(node) ?? new Set<Writer>();
             byNode.set(node, writers.add(writer));
           }
         }
       }
-    return placed;
+    return { placed, unplaced };
   }
 
-  /** Where one op landed in a live block's text, or null. An inserted
-   * element is the op itself; a deletion, a formatting boundary or an
-   * overwrite names the element it acts on, and an op on a marker's fields
-   * lands on the marker. A deletion resolves to the gap it left. An element
-   * inserted and then deleted is not placed: it resolves to the next
-   * surviving character, which may be in any node after it. */
-  #position(op: DecodedOp, id: string): { block: string; at: number } | null {
+  /** Where one op landed in a live block's text; null when it acted on
+   * block text but can't be placed; undefined when it acted on no block
+   * text: the root, the blocks map or a block's own map. An inserted
+   * element is the op itself; a formatting boundary or an overwrite names
+   * the element it acts on, and an op on a marker's fields lands on the
+   * marker. A deleted character is not placed: it resolves to the gap where
+   * it was, and a later deletion around that gap can move it into any node.
+   * For the same reason an element inserted and then deleted is not placed.
+   * An op on an object not made since the window opened, other than those
+   * maps, is taken to be on a block marker made before it. */
+  #position(op: DecodedOp, id: string): { block: string; at: number } | null | undefined {
     const texts = this.#textObjects();
     let block = texts.get(op.obj);
     let element: string | undefined;
     if (block !== undefined) element = op.insert && !op.action.startsWith("mark") ? id : op.elemId;
     else {
+      if (this.#plainMaps().has(op.obj)) return undefined;
       const marker = this.#markerObjects().get(op.obj);
       block = marker && texts.get(marker.text);
       element = marker?.element;
     }
     if (block === undefined || !element) return null;
-    if (op.action !== "del" && this.#deletedElements().has(element)) return null;
+    // A deletion's own element is deleted, so it lands here too.
+    if (this.#deletedElements().has(element)) return null;
     if (element === "_head") return { block, at: 0 };
     try {
       return { block, at: A.getCursorPosition(this.#doc, textPath(block), element) };
     } catch {
       return null;
     }
+  }
+
+  /** The objects that hold no block text: the root, the blocks map and
+   * each block's own map. */
+  #plainMaps() {
+    if (this.#plain) return this.#plain;
+    const blocks = this.#doc.blocks;
+    this.#plain = new Set(["_root"]);
+    const id = A.getObjectId(blocks);
+    if (id) this.#plain.add(id);
+    for (const key of Object.keys(blocks)) {
+      const block = A.getObjectId(blocks[key]);
+      if (block) this.#plain.add(block);
+    }
+    return this.#plain;
   }
 
   /** Live text object id → block key. */

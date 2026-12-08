@@ -30,7 +30,7 @@ test("patch shapes reduce to text edits; other block properties are none", () =>
     [{ block: "b", type: "touch", start: 1, end: 4 }],
   );
   assert.deepEqual(textEdits({ action: "put", path: [...text(7), "attrs", "level"], value: 2 }), [
-    { block: "b", type: "touch", start: 7, end: 8 },
+    { block: "b", type: "touch", start: 7, end: 8, opens: true },
   ]);
   for (const path of [
     ["blocks", "b"],
@@ -66,7 +66,7 @@ test("typing one character at a time holds one mark; other observations stay apa
 });
 
 test("the caps drop the oldest marks and name the newest observation dropped", () => {
-  const marks = new EditMarks({ block: 4, total: 6 });
+  const marks = new EditMarks({ block: 4, total: 6, edits: 256 });
   // Spaced inserts never touch, so each is its own mark.
   for (let observation = 0; observation < 4; observation++)
     assert.equal(marks.record([splice(observation * 10, "x")], observation).dropped, undefined);
@@ -100,4 +100,81 @@ test("replacing a block drops its marks; forgetting an observation drops its mar
     [...marks.take().values()].flat().map(({ observation }) => observation),
     [5],
   );
+});
+
+const bold = (start, end) => ({
+  action: "mark",
+  path: ["blocks", "b", "richText"],
+  marks: [{ name: "bold", value: true, start, end }],
+});
+const marker = (index) => ({ action: "insert", path: text(index), values: [{}] });
+/** `observation`'s marks of block b, as `[start, end, collapsed]`. */
+const held = (blocks, observation) =>
+  (blocks.get("b") ?? [])
+    .filter((mark) => mark.observation === observation)
+    .map(({ start, end, collapsed }) => [start, end, collapsed ?? false])
+    .sort((a, b) => a[0] - b[0]);
+
+test("a conflict patch on a block or its text keeps the marks: the text did not change", () => {
+  const marks = new EditMarks();
+  marks.record([splice(3, "x")], 1);
+  for (const path of [
+    ["blocks", "b"],
+    ["blocks", "b", "richText"],
+  ])
+    assert.deepEqual(marks.record([{ action: "conflict", path }], 2), {
+      edited: false,
+      dropped: undefined,
+    });
+  assert.deepEqual(held(marks.take(), 1), [[3, 4, false]]);
+});
+
+test("a commit past the edit limit for a block drops the block's marks and names itself", () => {
+  const marks = new EditMarks({ block: 128, total: 1024, edits: 8 });
+  marks.record([splice(0, "a")], 1);
+  marks.record([{ action: "splice", path: ["blocks", "c", "richText", 0], value: "c" }], 1);
+  const spaced = Array.from({ length: 20 }, (_, i) => splice(10 + i * 3, "x"));
+  assert.deepEqual(marks.record(spaced, 2), { edited: true, dropped: 2 });
+  const blocks = marks.take();
+  assert.equal(blocks.has("b"), false);
+  assert.equal(blocks.get("c").length, 1, "other blocks keep their marks");
+});
+
+test("a node inserted inside a held range is not part of it", () => {
+  const marks = new EditMarks();
+  marks.record([bold(2, 12)], 1);
+  marks.record([marker(7), splice(8, "Agent A.")], 2);
+  assert.deepEqual(held(marks.take(), 1), [
+    [2, 7, false],
+    [16, 21, false],
+  ]);
+});
+
+test("a range deleted from its own start is a plain gap; with text before it, or a marker in it, it collapses", () => {
+  const marks = new EditMarks();
+  marks.record([splice(7, "!")], 1);
+  marks.record([del(7, 1)], 2);
+  assert.deepEqual(held(marks.take(), 1), [[7, 7, false]]);
+  marks.record([splice(9, "x")], 1);
+  marks.record([del(7, 5)], 2);
+  assert.deepEqual(held(marks.take(), 1), [[7, 7, true]]);
+  // The marker also leaves its own gap before it, on the node it follows.
+  marks.record([marker(7), splice(8, "New.")], 1);
+  marks.record([del(7, 5)], 2);
+  assert.deepEqual(held(marks.take(), 1), [
+    [7, 7, false],
+    [7, 7, true],
+  ]);
+});
+
+test("a collapsed gap stays right of text appended before it, and is lost when the character after it goes", () => {
+  const marks = new EditMarks();
+  marks.record([splice(9, "x")], 1);
+  marks.record([del(7, 9)], 2);
+  marks.record([splice(7, " more")], 3);
+  assert.deepEqual(held(marks.take(), 1), [[12, 12, true]]);
+  marks.record([splice(9, "x")], 1);
+  marks.record([del(7, 9)], 2);
+  marks.record([del(7, 1)], 3);
+  assert.deepEqual(held(marks.take(), 1), []);
 });

@@ -11,7 +11,7 @@ import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData } from "../model/page.ts";
 import { nodeIds } from "../model/node-ids.ts";
 import { textPath } from "../model/richtext.ts";
-import { setRichMarkdown } from "../model/richtext-page.ts";
+import { blockMarkdown, setRichMarkdown } from "../model/richtext-page.ts";
 import { fuzzParameters as parameters } from "../test/fuzz-parameters.mjs";
 import { afterDelete, afterInsert, textEdits } from "./active-marks.ts";
 import {
@@ -210,25 +210,36 @@ const markSpec = fc.record({
 });
 
 /** Apply one generated op inside the sentinels at either end of the text,
- * which no op deletes, so every character has a surviving one on each side. */
+ * which no op deletes, so every character has a surviving one on each side:
+ * a cursor at index 0 can't tell a deleted character from a live one.
+ * Inserts and splits also reach index 0, before the first sentinel. */
 function applyTextOp(draft, op) {
-  const length = draft.blocks.b.richText.length;
-  const at = 1 + (op.at % (length - 1));
-  if (op.op === "insert") return A.splice(draft, TEXT, at, 0, op.text);
+  const text = draft.blocks.b.richText;
+  if (op.op === "insert") return A.splice(draft, TEXT, op.at % text.length, 0, op.text);
   if (op.op === "split")
-    return A.splitBlock(draft, TEXT, at, { type: "paragraph", parents: [], attrs: {} });
-  const span = Math.min(op.length, length - 1 - at);
+    return A.splitBlock(draft, TEXT, op.at % text.length, {
+      type: "paragraph",
+      parents: [],
+      attrs: {},
+    });
+  const low = text.indexOf("<") + 1;
+  const high = text.indexOf(">");
+  if (high <= low) return;
+  const at = low + (op.at % (high - low));
+  const span = Math.min(op.length, high - at);
   if (span < 1) return;
   if (op.op === "delete") return A.splice(draft, TEXT, at, span);
   A.mark(draft, TEXT, { start: at, end: at + span, expand: "none" }, "bold", true);
 }
 
-/** `mark` moved through one commit's patches, as EditMarks moves it. */
+/** `mark` moved through one commit's patches, as EditMarks moves it, or
+ * null once a deletion loses it. */
 function moved(mark, patches) {
+  if (!mark) return null;
   const next = { ...mark };
   for (const edit of patches.flatMap(textEdits))
     if (edit.type === "insert") afterInsert(next, edit.at, edit.length);
-    else if (edit.type === "delete") afterDelete(next, edit.at, edit.length);
+    else if (edit.type === "delete" && !afterDelete(next, edit.at, edit.length)) return null;
   return next;
 }
 
@@ -269,7 +280,16 @@ function expectedBoundary(doc, chars, index, side) {
 }
 
 test("the position transform moves marks as Automerge cursors move", () => {
-  const reached = { exact: 0, deleted: 0, gap: 0, multiPatch: 0, split: 0 };
+  const reached = {
+    exact: 0,
+    deleted: 0,
+    gap: 0,
+    collapsed: 0,
+    lost: 0,
+    multiPatch: 0,
+    split: 0,
+    origin: 0,
+  };
   fc.assert(
     fc.property(
       fc.string({ minLength: 2, maxLength: 24, unit: fc.constantFrom("a", "b", "c", " ") }),
@@ -280,10 +300,10 @@ test("the position transform moves marks as Automerge cursors move", () => {
           let doc = keep(A.from({ blocks: { b: { richText: `<${text}>` } } }));
           const chars = anchors(doc);
           const length = doc.blocks.b.richText.length;
-          // Marks inside the sentinels: a range of characters, or a gap after
-          // a character.
+          // Marks before the last sentinel: a range of characters, the
+          // first sentinel's included, or a gap after a character.
           let marks = specs.map(({ gap, at, length: span }) => {
-            const start = 1 + (at % (length - 2));
+            const start = gap ? 1 + (at % (length - 1)) : at % (length - 1);
             const end = gap ? start : Math.min(length - 1, start + span);
             return { start, end, observation: 0 };
           });
@@ -294,8 +314,15 @@ test("the position transform moves marks as Automerge cursors move", () => {
             const patches = A.diff(doc, before, A.getHeads(doc));
             if (patches.length > 1) reached.multiPatch++;
             if (ops.some((op) => op.op === "split")) reached.split++;
-            marks = marks.map((mark) => moved(mark, patches));
+            if (marks.some((mark) => mark?.start === 0)) reached.origin++;
+            marks = marks.map((mark) => {
+              const next = moved(mark, patches);
+              if (mark && !next) reached.lost++;
+              return next;
+            });
             marks.forEach((mark, i) => {
+              if (!mark) return;
+              if (mark.collapsed) reached.collapsed++;
               const origin = origins[i];
               const check = (actual, expected, what) => {
                 if ("exact" in expected) {
@@ -372,6 +399,8 @@ const kind = fc.constantFrom("human", "agent", "maintenance");
 const target = fc.record({ block: fc.nat(), node: fc.nat() });
 const edit = fc.oneof(
   fc.record({ op: fc.constant("splice"), kind, target }),
+  fc.record({ op: fc.constant("append"), kind, target }),
+  fc.record({ op: fc.constant("join"), kind, target }),
   fc.record({ op: fc.constant("insert"), kind, target }),
   fc.record({ op: fc.constant("delete"), kind, target }),
   fc.record({ op: fc.constant("replace"), kind, target }),
@@ -394,6 +423,13 @@ function pick(doc, { block, node }) {
  * position. */
 function apply(draft, step, at) {
   if (step.op === "splice") return A.splice(draft, textPath(at.block), at.at + 1, 0, "x");
+  // Typing at a node's end, before the next node's marker.
+  if (step.op === "append") return A.splice(draft, textPath(at.block), at.end, 0, "x");
+  // Deleting the next node's marker joins that node to this one.
+  if (step.op === "join") {
+    if (at.end >= draft.blocks[at.block].richText.length) throw Error("no node after");
+    return A.splice(draft, textPath(at.block), at.end, 1);
+  }
   if (step.op === "replace_block") {
     const position = draft.blocks[at.block].position;
     delete draft.blocks[at.block];
@@ -410,6 +446,58 @@ function apply(draft, step, at) {
 
 // ActiveNodes against a reference model
 
+/** What one side of a concurrent publication does to its target node. */
+const sideAction = fc.constantFrom("splice", "delete", "format", "marker");
+const ORIGINAL = `@${"01".repeat(16)}`;
+/** Marker edits `side` made, so the property can tell it reached them. */
+let markerEdits = 0;
+let formats = 0;
+
+/** Apply one side's `action` at `at`, and answer how a read later tells
+ * whether its ops can still be placed. `marker` changes the level of a
+ * heading the page was made with: its ops act on a marker older than any
+ * window, which is never placed. Where an action can't apply (no heading the
+ * page was made with, or a node too short), the side splices instead. */
+function side(draft, action, at) {
+  const path = textPath(at.block);
+  const text = A.getObjectId(draft.blocks[at.block], "richText");
+  const sameText = (doc) => A.getObjectId(doc.blocks[at.block] ?? {}, "richText") === text;
+  // Rewriting the block's Markdown round-trips its formatting too, which
+  // touches other nodes: only a block with none changes the level alone.
+  if (action === "marker" && at.id.endsWith(ORIGINAL) && !A.marks(draft, path).length) {
+    const nodes = nodeIds(draft, at.block);
+    const lines = blockMarkdown(draft.blocks[at.block]).split("\n\n");
+    const index = nodes.findIndex(({ id }) => id === at.id);
+    if (lines.length === nodes.length && /^#{2,3} /.test(lines[index])) {
+      lines[index] = lines[index].startsWith("## ") ? `#${lines[index]}` : lines[index].slice(1);
+      setRichMarkdown(draft, at.block, lines.join("\n\n"));
+      markerEdits++;
+      return () => false;
+    }
+  }
+  // Deletes and formatting need a few characters of text in the node.
+  const roomy = at.end - at.at >= 5;
+  // A deletion is never placed: the character it names is gone.
+  if (action === "delete" && roomy) {
+    A.splice(draft, path, at.at + 2, 1);
+    return () => false;
+  }
+  if (action === "format" && roomy) {
+    // A span's ops name the characters before its start and at its end.
+    const anchors = [at.at + 1, at.at + 3].map((i) => ({
+      path,
+      cursor: A.getCursor(draft, path, i),
+    }));
+    // A value of its own: formatting that changes nothing makes no patch.
+    const value = `v${++formats}`;
+    A.mark(draft, path, { start: at.at + 2, end: at.at + 4, expand: "none" }, "highlight", value);
+    return (doc) => sameText(doc) && anchors.every((anchor) => survives(doc, anchor));
+  }
+  A.splice(draft, path, at.at + 1, 0, "x");
+  const inserted = { path, cursor: A.getCursor(draft, path, at.at + 1) };
+  return (doc) => survives(doc, inserted);
+}
+
 const step = fc.oneof(
   { weight: 4, arbitrary: edit },
   {
@@ -417,6 +505,7 @@ const step = fc.oneof(
     arbitrary: fc.record({
       op: fc.constant("concurrent"),
       kinds: fc.tuple(kind, kind),
+      actions: fc.tuple(sideAction, sideAction),
       a: target,
       b: target,
     }),
@@ -430,6 +519,16 @@ const step = fc.oneof(
   },
   { weight: 1, arbitrary: fc.record({ op: fc.constant("read") }) },
 );
+
+/** Whether the character `cursor` names is still in `doc`'s live text: the
+ * cursor resolves to a position whose own cursor it is. */
+function survives(doc, { path, cursor }) {
+  try {
+    return A.getCursor(doc, path, A.getCursorPosition(doc, path, cursor)) === cursor;
+  } catch {
+    return false;
+  }
+}
 
 /** The node before `at` in its block at `doc`, or null. */
 function previous(doc, at) {
@@ -471,26 +570,40 @@ function edited(before, after, targets) {
  * writer, and in the latest-time rule under a clock that stalls or goes
  * back.
  *
- * One rule follows ActiveNodes' position tracking on purpose, where a
- * comparison of node contents would differ: a step that deletes a node or
- * inserts one also marks the node before the boundary it leaves
- * (boundaryNode). */
+ * Two rules follow ActiveNodes on purpose, where a comparison of node
+ * contents would differ. A step that deletes a node or inserts one also
+ * marks the node before the boundary it leaves (boundaryNode). And in a
+ * commit with two writers, one whose text is gone by the read can't be
+ * placed, so it is credited with every node the commit edited: `later`
+ * answers those extra edits at read time. A third: a join moves the
+ * unread edits of the node it absorbs to the node that absorbs it, where
+ * their text now is (`absorb`). */
 class Model {
   entries = new Map();
   pending = [];
+  joined = new Map();
+  absorb(from, to) {
+    this.joined.set(from, to);
+  }
+  #survivor(id) {
+    while (this.joined.has(id)) id = this.joined.get(id);
+    return id;
+  }
   expire(now) {
     this.pending = this.pending.filter((event) => now - event.at < ACTIVE_NODE_WINDOW_MS);
     for (const [key, value] of this.entries)
       if (now - value.at >= ACTIVE_NODE_WINDOW_MS) this.entries.delete(key);
   }
-  commit(now, edits) {
+  commit(now, edits, later = () => []) {
     this.expire(now);
-    this.pending.push({ at: now, edits });
+    this.pending.push({ at: now, edits, later });
   }
   read(now, doc) {
     this.expire(now);
-    for (const { at, edits } of this.pending)
-      for (const { kind, block, node_id } of edits) {
+    for (const { at, edits, later } of this.pending)
+      for (const edit of [...edits, ...later(doc)]) {
+        const { kind, block } = edit;
+        const node_id = this.#survivor(edit.node_id);
         const key = `${kind}:${node_id}`;
         const prior = this.entries.get(key);
         if (!prior || prior.at <= at) this.entries.set(key, { kind, block, node_id, at });
@@ -529,8 +642,15 @@ function assertRead(activity, model, now, doc, reached) {
 test("ActiveNodes reports what a reference model of commits, clocks and reads expects", () => {
   // How many runs reached each case, so the test fails if the generator stops
   // producing one.
+  markerEdits = 0;
   const reached = {
     concurrent: 0,
+    unplaced: 0,
+    side_splice: 0,
+    side_delete: 0,
+    side_format: 0,
+    append: 0,
+    join: 0,
     mixed: 0,
     backward: 0,
     maintenance: 0,
@@ -550,11 +670,11 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
         const next = writer(keep);
         const activity = new ActiveNodes(() => now);
         const model = new Model();
-        const observe = (after, edits) => {
+        const observe = (after, edits, later) => {
           const before = A.getHeads(doc);
           const heads = A.getHeads(after);
           activity.changed(heads, before, A.diff(after, before, heads), PREFIX);
-          model.commit(now, edits);
+          model.commit(now, edits, later);
           doc = after;
         };
         const check = () => assertRead(activity, model, now, doc, reached);
@@ -568,16 +688,39 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
             const b = pick(doc, s.b);
             if (!a || !b) continue;
             reached.concurrent++;
-            const left = A.change(next(doc, s.kinds[0]), (d) => apply(d, { op: "splice" }, a));
-            const right = A.change(next(doc, s.kinds[1]), (d) => apply(d, { op: "splice" }, b));
+            // A.diff reports adjacent formatting in two text objects as one
+            // patch on one of them (the "two blocks formatted in one commit"
+            // todo in active-nodes.test.mjs), so formatting in two blocks
+            // becomes a splice in the second.
+            const actions =
+              s.actions[0] === "format" && s.actions[1] === "format" && a.block !== b.block
+                ? [s.actions[0], "splice"]
+                : s.actions;
+            const placeable = [];
+            const left = A.change(next(doc, s.kinds[0]), (d) => {
+              placeable[0] = side(d, actions[0], a);
+            });
+            const right = A.change(next(doc, s.kinds[1]), (d) => {
+              placeable[1] = side(d, actions[1], b);
+            });
             const merged = keep(A.merge(keep(A.clone(left)), right));
-            const edits = [
-              [s.kinds[0], a],
-              [s.kinds[1], b],
-            ]
+            for (const action of actions) if (action !== "marker") reached[`side_${action}`]++;
+            const sides = [
+              [s.kinds[0], a, placeable[0]],
+              [s.kinds[1], b, placeable[1]],
+            ];
+            const edits = sides
               .filter(([k]) => k !== "maintenance")
               .map(([k, t]) => ({ kind: k, block: t.block, node_id: t.id }));
-            observe(merged, edits);
+            const mixed = s.kinds[0] !== s.kinds[1];
+            const later = (current) =>
+              sides.flatMap(([k, , x]) =>
+                mixed && k !== "maintenance" && !x(current)
+                  ? sides.map(([, t]) => ({ kind: k, block: t.block, node_id: t.id }))
+                  : [],
+              );
+            if (mixed && sides.some(([k]) => k !== "maintenance")) reached.unplaced++;
+            observe(merged, edits, later);
           } else {
             const at = pick(doc, s.target);
             if (!at) continue;
@@ -591,14 +734,18 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
             if (s.kind === "maintenance") reached.maintenance++;
             reached[s.op]++;
             const boundary = boundaryNode(doc, s, at);
+            const nodes = nodeIds(doc, at.block);
+            const absorbed =
+              s.op === "join" ? nodes[nodes.findIndex(({ id }) => id === at.id) + 1]?.id : null;
             const edits =
               s.kind === "maintenance"
                 ? []
                 : [
-                    ...edited(doc, after, s.op === "splice" ? [at] : []),
+                    ...edited(doc, after, ["splice", "append", "join"].includes(s.op) ? [at] : []),
                     ...(boundary ? [{ block: at.block, node_id: boundary }] : []),
                   ].map((e) => ({ ...e, kind: s.kind }));
             observe(after, edits);
+            if (absorbed) model.absorb(absorbed, at.id);
           }
         }
         check();
@@ -611,7 +758,7 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
   );
   // A run of these steps edits fewer nodes than ACTIVE_NODE_LIMIT; the
   // burst property below reaches truncation.
-  const { truncated: _truncated, ...cases } = reached;
+  const { truncated: _truncated, ...cases } = { ...reached, side_marker: markerEdits };
   for (const [outcome, count] of Object.entries(cases))
     assert.ok(count > 0, `${outcome}: ${JSON.stringify(reached)}`);
 });

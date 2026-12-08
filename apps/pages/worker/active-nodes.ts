@@ -39,6 +39,12 @@ function coveredNodes(mark: Mark, nodes: readonly NodeIdEntry[]): number[] {
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
+const sameHeads = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((head) => b.includes(head));
+
+const newestOf = (marks: readonly Mark[]) =>
+  marks.reduce((newest, mark) => Math.max(newest, mark.observation), -1);
+
 /** Host-observed, ephemeral edit activity, independent of selection/presence.
  * No timer, storage writes, document retention or client-supplied clocks.
  * Human and agent timestamps coexist so a tool edit cannot hide a human edit.
@@ -48,6 +54,13 @@ function coveredNodes(mark: Mark, nodes: readonly NodeIdEntry[]): number[] {
  * to node ids and writers on the live document only, never on a historical
  * view: a view copies the document, and its cursor lookups grow with the
  * square of a block's size.
+ *
+ * Positions are right only if every commit that moves block text reaches
+ * `changed`, in order, and the read's document is the one the last commit
+ * left. So the host reports every commit, `passed` for one that writes no
+ * block, and the heads chain is checked: a commit that does not start at
+ * the last heads seen, or a read whose document is not at them, drops the
+ * held positions and reports the hint incomplete.
  */
 export class ActiveNodes {
   private edits = new Map<string, RecentEdit>();
@@ -55,6 +68,8 @@ export class ActiveNodes {
   private marks = new EditMarks();
   private omittedAt = -Infinity;
   private nextObservation = 0;
+  /** The heads the last commit reported left, or undefined before one. */
+  private lastHeads?: string[];
 
   readonly now: () => number;
 
@@ -74,6 +89,27 @@ export class ActiveNodes {
     this.marks.forget((id) => !dropped.has(id));
   }
 
+  /** Drop every held position and pending commit, and flag the window. */
+  private lose(now: number) {
+    this.marks.take();
+    this.pending = [];
+    this.omit(now);
+  }
+
+  /** Follow the heads chain to a commit from `beforeHeads` to `heads`. */
+  private follow(heads: string[], beforeHeads: string[], now: number) {
+    if (this.lastHeads && !sameHeads(beforeHeads, this.lastHeads)) this.lose(now);
+    this.lastHeads = heads;
+  }
+
+  /** Record a commit that writes no block: its heads only. `blocks` says
+   * it did write one, unrecorded, so the held positions are dropped. */
+  passed(heads: string[], beforeHeads: string[], blocks = false) {
+    const now = this.now();
+    this.follow(heads, beforeHeads, now);
+    if (blocks) this.lose(now);
+  }
+
   private expire(now: number) {
     this.dropPending((event) => now - event.at < ACTIVE_NODE_WINDOW_MS);
     for (const [key, edit] of this.edits)
@@ -86,17 +122,24 @@ export class ActiveNodes {
    * Its cost follows the patches and the marks held, never the document. */
   changed(heads: string[], beforeHeads: string[], patches: A.Patch[], hostPrefix: string) {
     const now = this.now();
-    this.expire(now);
-    const id = this.nextObservation++;
-    const { edited, dropped } = this.marks.record(patches, id);
-    if (!edited) return;
-    this.pending.push({ id, heads, beforeHeads, prefix: hostPrefix, at: now });
-    if (dropped !== undefined)
-      this.omit(this.pending.find((event) => event.id === dropped)?.at ?? now);
-    if (this.pending.length > ACTIVE_NODE_LIMIT) {
-      const oldest = this.pending[0];
-      this.omit(oldest.at);
-      this.dropPending((event) => event !== oldest);
+    this.follow(heads, beforeHeads, now);
+    try {
+      this.expire(now);
+      const id = this.nextObservation++;
+      const { edited, dropped } = this.marks.record(patches, id);
+      if (!edited) return;
+      this.pending.push({ id, heads, beforeHeads, prefix: hostPrefix, at: now });
+      if (dropped !== undefined)
+        this.omit(this.pending.find((event) => event.id === dropped)?.at ?? now);
+      if (this.pending.length > ACTIVE_NODE_LIMIT) {
+        const oldest = this.pending[0];
+        this.omit(oldest.at);
+        this.dropPending((event) => event !== oldest);
+      }
+    } catch {
+      // The listener's caller swallows a throw; positions half moved through
+      // this commit name nothing.
+      this.lose(now);
     }
   }
 
@@ -140,10 +183,13 @@ export class ActiveNodes {
   private resolve(doc: A.Doc<PageDoc>): ActiveNodeSummary {
     const now = this.now();
     this.expire(now);
+    if (this.pending.length && !sameHeads(A.getHeads(doc), this.lastHeads ?? [])) this.lose(now);
     const pending = this.pending;
-    const marks = this.marks.take();
+    // Newest block first: the read budget goes to the latest activity.
+    const marks = [...this.marks.take()].sort(([, a], [, b]) => newestOf(b) - newestOf(a));
     this.pending = [];
     const nodesOf = this.nodeLookup(doc);
+    for (const [block] of marks) nodesOf(block);
     const writers = new Map<number, Writers | null>();
     if (pending.length)
       writersOf(doc, pending, nodesOf).forEach((entry, i) => writers.set(pending[i].id, entry));

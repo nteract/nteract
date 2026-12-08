@@ -6537,12 +6537,16 @@ export class Page {
       this.contentHandle = this.handle;
       this.activeNodes = activeNodesEnabled(this.env) ? new ActiveNodes() : undefined;
       this.contentListener ??= ({ patches, heads, beforeHeads }) => {
+        // First, and for every commit: the hint's positions follow each one
+        // in order, and the host swallows a throw from the calls after it.
+        const content = changesContent(patches);
+        const prefix = this.plain?.hostActorPrefix;
+        if (content && prefix) this.activeNodes?.changed(heads, beforeHeads, patches, prefix);
+        else this.activeNodes?.passed(heads, beforeHeads, content);
         this.readProjection.invalidate();
-        if (changesContent(patches)) {
+        if (content) {
           loadedPageValue(this.contentActivity, "content activity").changed();
           this.cardDueWanted = true;
-          if (this.plain?.hostActorPrefix)
-            this.activeNodes?.changed(heads, beforeHeads, patches, this.plain.hostActorPrefix);
         }
       };
       this.handle.on("change", this.contentListener);

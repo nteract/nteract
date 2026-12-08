@@ -3,38 +3,48 @@
 // `blocks` to ActiveNodes.changed with its patches and no document
 // (worker/active-nodes.ts says why), so nothing here reads one. A position is
 // an index into a block's `richText` as it stands after the last patch
-// recorded, which is the live document's text: the listener sees every such
-// commit, in order.
+// recorded. That is the live document's text only while every commit
+// arrives, in order: ActiveNodes checks the heads chain and drops these
+// positions when it breaks.
 import type * as A from "@automerge/automerge/slim";
 
 /** What one observation edited in one block: the characters `[start, end)`,
  * or, when `start === end`, the gap a deletion left at `start`. A gap
  * belongs to the character before it. A `collapsed` gap is a range whose
- * characters a later patch deleted, not a deletion of its own. */
-export type Mark = { start: number; end: number; observation: number; collapsed?: true };
+ * characters a later patch deleted, not a deletion of its own. A range
+ * that `opens` holds a block marker: deleting all of it deletes a node. */
+export type Mark = {
+  start: number;
+  end: number;
+  observation: number;
+  collapsed?: true;
+  opens?: true;
+};
 
 /** One patch, reduced to what it did to a block's text. `touch` changed
  * characters in place: formatting, or a block marker's own fields. An
  * insert `opens` when it holds a block marker, which may split the node it
- * lands in. */
+ * lands in; a touch opens when it is on a marker. */
 export type TextEdit =
   | { block: string; type: "insert"; at: number; length: number; opens: boolean }
   | { block: string; type: "delete"; at: number; length: number }
-  | { block: string; type: "touch"; start: number; end: number }
+  | { block: string; type: "touch"; start: number; end: number; opens?: true }
   | { block: string; type: "replace" };
 
 /**
  * The text edits one patch makes. Only a block's `richText` counts: the
  * node fingerprints the hint stands for (`readFingerprint` in
  * model/native-read.ts) read nothing else of a block, so a block's
- * `position` (a move) is no edit. A patch on `["blocks", id]` or on
- * `["blocks", id, "richText"]` itself puts, deletes or conflicts the
- * block's map or text object: the block's text starts over, and the
- * patches after it insert the new text in full.
+ * `position` (a move) is no edit. A put or delete on `["blocks", id]` or
+ * on `["blocks", id, "richText"]` replaces the block's map or text object:
+ * the block's text starts over, and the patches after it insert the new
+ * text in full. A `conflict` patch says a concurrent value lost to the one
+ * already there, which keeps its text.
  */
 export function textEdits(patch: A.Patch): TextEdit[] {
   const { path } = patch;
   if (path[0] !== "blocks" || typeof path[1] !== "string") return [];
+  if (patch.action === "conflict") return [];
   const block = path[1];
   if (path.length === 2) return [{ block, type: "replace" }];
   if (path[2] !== "richText") return [];
@@ -53,7 +63,7 @@ export function textEdits(patch: A.Patch): TextEdit[] {
   if (typeof index !== "number") return [];
   // Deeper paths are a block marker's own fields (its type, a heading's
   // level): the marker character is edited in place.
-  if (path.length > 4) return [{ block, type: "touch", start: index, end: index + 1 }];
+  if (path.length > 4) return [{ block, type: "touch", start: index, end: index + 1, opens: true }];
   if (patch.action === "splice")
     return [{ block, type: "insert", at: index, length: patch.value.length, opens: false }];
   if (patch.action === "insert")
@@ -76,25 +86,38 @@ const isGap = (mark: Mark) => mark.start === mark.end;
 /** Move `mark`, in place, through `length` characters inserted at `at`.
  * A range takes in text inserted strictly inside it and moves with text
  * inserted at or before its start. A gap stays with the character before
- * it, so text inserted into the gap goes after it. */
+ * it, so text inserted into the gap goes after it. A collapsed gap stays
+ * with the character after it instead: it may sit at the end of the node
+ * before a deleted one, and text appended to that node must not take it in.
+ */
 export function afterInsert(mark: Mark, at: number, length: number): void {
-  if (isGap(mark) ? at >= mark.start : at >= mark.end) return;
+  if (mark.collapsed ? at > mark.start : isGap(mark) ? at >= mark.start : at >= mark.end) return;
   if (at <= mark.start) mark.start += length;
   mark.end += length;
 }
 
 /** Move `mark`, in place, through the deletion of the `length` characters
- * from `at`. A range shrinks. One whose characters are all deleted, or a
- * gap whose character before it is deleted, collapses to the gap at `at`:
- * what it edited is gone, and it still counts only inside a node that
- * survived. */
-export function afterDelete(mark: Mark, at: number, length: number): void {
-  if (mark.end <= at) return;
+ * from `at`, and answer false when the mark no longer names anything.
+ *
+ * A range shrinks. One whose characters are all deleted from its own start
+ * becomes a plain gap: the character before it, and so the node it edited,
+ * survived. One deleted together with text before it may have lost its
+ * node's marker, and one that opens lost its own, so it collapses: a
+ * collapsed gap counts only strictly inside a node. A gap whose character before it is deleted collapses the
+ * same way. A collapsed gap whose character after it is deleted is lost: if
+ * that was a marker, the nodes either side are now one and the gap is
+ * inside it. */
+export function afterDelete(mark: Mark, at: number, length: number): boolean {
+  if (mark.collapsed && at <= mark.start && mark.start < at + length) return false;
+  if (mark.end <= at) return true;
   const move = (x: number) => (x <= at ? x : x >= at + length ? x - length : at);
-  const lost = isGap(mark) ? mark.start <= at + length : move(mark.start) === move(mark.end);
-  mark.start = move(mark.start);
-  mark.end = move(mark.end);
-  if (lost) mark.collapsed = true;
+  const start = move(mark.start);
+  const end = move(mark.end);
+  if (isGap(mark) ? mark.start <= at + length : start === end && (at < mark.start || mark.opens))
+    mark.collapsed = true;
+  mark.start = start;
+  mark.end = end;
+  return true;
 }
 
 /** Whether `gap` lies inside or at the end of `range`: the character
@@ -118,6 +141,7 @@ function addMark(marks: Mark[], mark: Mark) {
     if (other.observation !== mark.observation || !touching(other, mark)) continue;
     mark.start = Math.min(mark.start, other.start);
     mark.end = Math.max(mark.end, other.end);
+    if (other.opens) mark.opens = true;
     marks.splice(i, 1);
     // The grown mark may now touch one passed over.
     i = marks.length;
@@ -135,8 +159,11 @@ function dropOldest(marks: Mark[]): number {
   return marks.splice(oldest, 1)[0].observation;
 }
 
-export type MarkLimits = { block: number; total: number };
-export const MARK_LIMITS: MarkLimits = { block: 128, total: 1024 };
+/** `block` and `total` bound the marks held; `edits` bounds the edits one
+ * commit makes to one block, past which the block's marks are dropped: a
+ * commit's cost is then linear in its patches. */
+export type MarkLimits = { block: number; total: number; edits: number };
+export const MARK_LIMITS: MarkLimits = { block: 128, total: 1024, edits: 256 };
 
 /**
  * Every block's marks, moved through each commit's patches. Observations
@@ -166,8 +193,27 @@ export class EditMarks {
   record(patches: readonly A.Patch[], observation: number) {
     let edited = false;
     let dropped: number | undefined;
+    const drop = (block: string) => {
+      const marks = this.#blocks.get(block);
+      if (!marks) return;
+      for (const held of marks) dropped = newest(dropped, held.observation);
+      this.#size -= marks.length;
+      this.#blocks.delete(block);
+    };
+    // Edits per block this commit; a block past the limit is skipped for
+    // the rest of the commit.
+    const counted = new Map<string, number>();
     for (const patch of patches)
       for (const edit of textEdits(patch)) {
+        const count = counted.get(edit.block) ?? 0;
+        if (count > this.#limits.edits) continue;
+        counted.set(edit.block, count + 1);
+        if (count === this.#limits.edits) {
+          drop(edit.block);
+          dropped = newest(dropped, observation);
+          edited = true;
+          continue;
+        }
         if (edit.type === "replace") {
           // Positions in the old text name nothing in the new one. Marking
           // the whole block instead would credit this observation with
@@ -181,17 +227,35 @@ export class EditMarks {
         this.#blocks.set(edit.block, marks);
         const before = marks.length;
         if (edit.type === "insert") {
-          for (const held of marks) afterInsert(held, edit.at, edit.length);
-          addMark(marks, mark(edit.at, edit.at + edit.length, observation));
+          const split: Mark[] = [];
+          for (const held of marks)
+            if (edit.opens && !isGap(held) && held.start < edit.at && edit.at < held.end) {
+              // New nodes inside a held range are not its edit: keep the
+              // range on either side of them.
+              split.push({ ...held, start: edit.at + edit.length, end: held.end + edit.length });
+              held.end = edit.at;
+            } else afterInsert(held, edit.at, edit.length);
+          marks.push(...split);
+          const added = mark(edit.at, edit.at + edit.length, observation);
+          if (edit.opens) added.opens = true;
+          addMark(marks, added);
           // A marker inside a node splits it: the text before the marker
           // keeps the old node and loses its tail. From patches alone that
           // can't be told from a marker at a node's end, so either way the
           // gap before the marker counts too.
           if (edit.opens) addMark(marks, mark(edit.at, edit.at, observation));
         } else if (edit.type === "delete") {
-          for (const held of marks) afterDelete(held, edit.at, edit.length);
+          // A lost mark goes unflagged: it was already a remnant of deleted
+          // text, most often of a deleted node, and the deletion that loses
+          // it marks the gap it leaves for its own writer.
+          for (let i = marks.length - 1; i >= 0; i--)
+            if (!afterDelete(marks[i], edit.at, edit.length)) marks.splice(i, 1);
           addMark(marks, mark(edit.at, edit.at, observation));
-        } else addMark(marks, mark(edit.start, edit.end, observation));
+        } else {
+          const touched = mark(edit.start, edit.end, observation);
+          if (edit.opens) touched.opens = true;
+          addMark(marks, touched);
+        }
         this.#size += marks.length - before;
         while (marks.length > this.#limits.block) {
           dropped = newest(dropped, dropOldest(marks));
