@@ -56,7 +56,7 @@ const MARKDOWNLESS = new Set<string | undefined>([
 ]);
 const MARKDOWNLESS_MARKERS = new Set(["dataframe", "view", "aside"]);
 const REPLACE_BUDGET =
-  "This batch replaces nodes inside blocks too many times for their size. Send fewer replace_nodes per request.";
+  "This batch replaces nodes in large sections of the Page too many times. Send fewer replace_nodes per request.";
 
 const refuse = (message: string, code = "invalid_replace", field?: string) =>
   Object.assign(Error(message), { status: 400, code }, field && { editField: field });

@@ -293,7 +293,7 @@ test("a move inside a large block fits the batch; too many are refused as moves"
     (error) =>
       error.code === undefined &&
       error.editReason === "in_place_budget" &&
-      /moves nodes inside blocks too many times/.test(error.message) &&
+      /moves nodes in large sections of the Page too many times/.test(error.message) &&
       error.editAt.index === 2,
   );
 });

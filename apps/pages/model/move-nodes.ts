@@ -104,7 +104,7 @@ function endpoint(doc: A.Doc<PageDoc>, key: string, offset: number): CommentEndp
 }
 
 const MOVE_BUDGET =
-  "This batch moves nodes inside blocks too many times for their size. Send fewer move_nodes per request.";
+  "This batch moves nodes in large sections of the Page too many times. Send fewer move_nodes per request.";
 
 const refuse = (
   message: string,
@@ -201,7 +201,7 @@ export function moveNodes(
   // lists; in one block they are one.
   if (nativeReadSpans(spans, doc.page_id).nodes.length < count)
     throw refuse(
-      "move_nodes would join two lists of the same kind inside this run into one. Move the run in two calls, one list in each.",
+      "move_nodes would join two lists of the same kind inside this run into one. Move each list to a place of its own, with another kind of node between them.",
       "nodes_would_join",
     );
 

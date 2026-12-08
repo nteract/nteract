@@ -182,35 +182,14 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
     const { page_id: _selector, ...rest } = args;
     return { page, rest, extra: { kind: "page" } };
   }
-  // Match model/read-content.ts:327-329: `entry.block` is set only on
-  // nodeIndex === 0 of each block. Pages created via create_page /
-  // create_project carry a single `blockId` across all of their nodes.
   const entriesOf = (page) => {
     const out = [];
-    let firstInSingleBlock = true;
     for (const block of page.blocks) {
       if (block.outline) {
-        block.outline.forEach((entry, index) => {
-          const withBlock = page.blockId
-            ? firstInSingleBlock
-              ? { block: page.blockId }
-              : {}
-            : index === 0
-              ? { block: block.id }
-              : {};
-          firstInSingleBlock = false;
-          out.push({ node_id: block.id, ...withBlock, ...entry });
-        });
+        for (const entry of block.outline) out.push({ node_id: block.id, ...entry });
       } else {
-        const withBlock = page.blockId
-          ? firstInSingleBlock
-            ? { block: page.blockId }
-            : {}
-          : { block: block.id };
-        firstInSingleBlock = false;
         out.push({
           node_id: block.id,
-          ...withBlock,
           type: block.type ?? "paragraph",
           ...(block.attrs && { attrs: block.attrs }),
           ...(imageInventory([block.markdown ?? ""]).length && {
@@ -2095,10 +2074,9 @@ test("bodyUnits takes a dataframe line only alone, outside fences, quotes and li
   assert.deepEqual(bodyUnits([""], page, assets), [{ markdown: "" }]);
 });
 
-test("bodyOperations carries entry.block across nodes, uses only node ops, and fails closed on multi-block targets", () => {
-  // Real read_page outlines set `entry.block` only on nodeIndex === 0.
+test("bodyOperations names the outline as one run and uses only node ops", () => {
   const entries = [
-    { block: "b1", node_id: "n1", type: "heading" },
+    { node_id: "n1", type: "heading" },
     { node_id: "n2", type: "paragraph" },
     { node_id: "n3", type: "paragraph" },
   ];
@@ -2144,21 +2122,9 @@ test("bodyOperations carries entry.block across nodes, uses only node ops, and f
   assert.deepEqual(bodyOperations(entries, [{ markdown: "" }]), [
     { op: "delete_node", node_id: "n1", through_node_id: "n3" },
   ]);
-  // Legacy multi-block targets fail closed instead of leaving stray blank blocks.
-  assert.throws(
-    () =>
-      bodyOperations(
-        [
-          { block: "b1", node_id: "n1", type: "paragraph" },
-          { block: "b2", node_id: "n2", type: "paragraph" },
-        ],
-        [{ markdown: "Single" }],
-      ),
-    /legacy multi-block Pages/,
-  );
 });
 
-test("bodyOperations converges against the real Automerge Page model across reruns, lists, and multi-block refusal", () => {
+test("bodyOperations converges against the real Automerge Page model across reruns, lists, and a Page stored in several blocks", () => {
   const pageId = "11111111-1111-4111-8111-111111111111";
   const assetId = "a".repeat(64);
   let doc = A.change(A.from(createPageData({ pageId, title: "Real model" })), (draft) =>
@@ -2235,19 +2201,19 @@ test("bodyOperations converges against the real Automerge Page model across reru
   assert.equal(orderedBlockIds(doc).length, 1);
   assert.equal(cleared.read.blocks[0].markdown, "");
 
-  // 6. Legacy 2-block PageDoc fails closed when node-only replace_nodes spans blocks.
-  const multiDoc = A.change(doc, (draft) => {
-    appendBlock(draft, "Second legacy block");
+  // 6. A Page stored in several blocks is one run too: the rewrite spans
+  // them and leaves no blank paragraph behind.
+  doc = A.change(doc, (draft) => {
+    appendBlock(draft, "Second stored block");
+    appendBlock(draft, "Third stored block");
   });
-  const multiRead = projectReadContent(multiDoc, {});
-  const ops = bodyOperations(multiRead.outline, [{ markdown: "Cleaned." }]);
-  assert.throws(
-    () =>
-      A.change(A.clone(multiDoc), (draft) => {
-        applyPageOperation(draft, { operation: "edit_page", arguments: { operations: ops } });
-      }),
-    { code: "invalid_replace" },
+  const spanned = runOps([{ markdown: "Cleaned." }]);
+  assert.equal(spanned.operations.length, 1);
+  assert.deepEqual(
+    spanned.read.outline.map((entry) => entry.type),
+    ["paragraph"],
   );
+  assert.equal(spanned.read.blocks.map((block) => block.markdown).join("|"), "Cleaned.");
 });
 
 test("a rerun over a body an earlier run wrote, dataframes first, converges", async () => {
