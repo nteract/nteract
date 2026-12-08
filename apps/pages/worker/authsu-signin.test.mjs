@@ -887,7 +887,7 @@ test("the Pages provider description for authsu holds what the guide and connect
   assert.equal(provider.verifiedEmail, false);
 });
 
-test("the OAuth authorize route renews an authsu session through authsu, not generic OIDC", async (t) => {
+test("the OAuth authorize route is disabled under authsu while session status renews through authsu", async (t) => {
   const f = await fixture(t);
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
@@ -895,10 +895,7 @@ test("the OAuth authorize route renews an authsu session through authsu, not gen
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
     .run(Math.floor(Date.now() / 1000) + 5);
-  // The same call the gateway makes for /oauth/authorize, with the provider
-  // the gateway selects. Without it the session check reaches for an OIDC
-  // issuer this deployment doesn't have and answers 503.
-  const response = await handleOAuth(
+  const oauthResponse = await handleOAuth(
     f.request(
       "/oauth/authorize?" +
         new URLSearchParams({
@@ -916,9 +913,9 @@ test("the OAuth authorize route renews an authsu session through authsu, not gen
     { waitUntil() {} },
     () => browserSessionProvider(f.env, f.request("/")),
   );
-  const text = await response.clone().text();
-  assert.doesNotMatch(text, /renewal is temporarily unavailable/);
-  assert.notEqual(response.status, 503, text);
+  assert.equal(oauthResponse.status, 404);
+  const sessionResponse = await worker.fetch(f.request("/api/auth/session", { cookie }), f.env);
+  assert.equal(sessionResponse.status, 200);
   assert.equal(f.authsu.exchanges().filter((e) => e.grant_type === "refresh_token").length, 1);
 });
 
@@ -1028,7 +1025,8 @@ test("a sign-in for another audience is refused by authsu and starts no session"
     null,
     "https://other.example",
     `${f.origin}/`,
-    `${f.origin}/mcp`,
+    `${f.origin}/mcp/`,
+    `${f.origin}/api`,
     f.origin.replace("127.0.0.1", "localhost"),
   ]) {
     if (resource === null) url.searchParams.delete("resource");

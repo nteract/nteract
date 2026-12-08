@@ -147,6 +147,8 @@ const due = (state: HostDocOpenState): boolean =>
 export class ViewReplicas {
   #entries: Map<string, ViewReplicaEntry> = new Map();
   #retired = false;
+  /** Set by halt(): no view gets a slot, and nothing opens, from then on. */
+  #halted = false;
 
   #options: ResolvedViewReplicasOptions;
   /** Orders waiting views: the first to wait is the first admitted. */
@@ -220,11 +222,14 @@ export class ViewReplicas {
    * (view-store.ts), which follows the view from waiting to its slot, and
    * the function that lets go. While held with a slot, the view asks for its
    * document. An id the contract doesn't allow reads as missing, and one
-   * named after retirement as closed; neither opens anything.
+   * named after retirement as closed; neither opens anything. After a halt,
+   * a view that has no entry reads as closed too, and opens nothing; one
+   * that still has an entry reads what it read before.
    */
   hold(viewId: string): ViewHoldHandle {
     if (!validViewId(viewId)) return detached(MISSING);
     let entry = this.#entries.get(viewId);
+    if (!entry && this.#halted) return detached(CLOSED);
     if (!entry) {
       entry = {
         viewId,
@@ -272,6 +277,16 @@ export class ViewReplicas {
     for (const entry of Array.from(this.#entries.values())) this.#step(entry, { type: "retire" });
   }
 
+  /** The connection closed and no other follows: every view replica halts
+   * (host-doc-replica.ts `halt`), so no lookup is in flight and no lookup
+   * or look-again timer is armed. No view gets or gives up a slot after
+   * it, so each view reads what it read before. A released view's close
+   * delay still runs out and closes its replica, which nothing shows. */
+  halt() {
+    this.#halted = true;
+    for (const entry of this.#entries.values()) entry.replica?.halt();
+  }
+
   /** The Page's replica closed or is being replaced: every view replica
    * closes, as the sources replica does. A view still held looks its
    * document up again on the next admitted connection. */
@@ -302,7 +317,7 @@ export class ViewReplicas {
    * its slot to a fresh one, or, once its window ended, to a missing one
    * that waited. */
   #admit() {
-    if (this.#retired) return;
+    if (this.#retired || this.#halted) return;
     for (;;) {
       const queue = this.#queue();
       if (!queue.length) return;

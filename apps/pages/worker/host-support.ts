@@ -152,12 +152,14 @@ export function requirePlainSyncClient(request: Request) {
  * is refused as schema_unsupported, which its viewer shows as "Reload to
  * update". A type a Page may hold beside them, such as `pages.sources`, is
  * not required: a socket that doesn't declare it opens the Page and its
- * comments, and is not served that document (plain-sync.ts). */
+ * comments, and is not served that document (plain-sync.ts). `required`
+ * narrows the member types for a socket that is never served the others. */
 export function requireReadableDocuments(
   declared: Parameters<typeof missingFormats>[0],
   record: Parameters<typeof formatPairs>[0],
+  required: readonly string[] = MEMBER_TYPES,
 ) {
-  const members = formatPairs(record).filter(({ type }) => MEMBER_TYPES.includes(type));
+  const members = formatPairs(record).filter(({ type }) => required.includes(type));
   if (!missingFormats(declared, members).length) return;
   throw withAdmissionReason(schemaUnsupported(["document-formats"]), "schema_unsupported");
 }

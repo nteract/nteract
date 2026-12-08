@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import "fake-indexeddb/auto";
+import * as A from "@automerge/automerge";
 import { MAX_PAGE_QUOTA as WORKER_MAX_PAGE_QUOTA } from "../worker/page-quota.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import {
+  encodeSnapshot,
+  listLocalRecoveries,
+  readLocalPage,
+  writeLocalPage,
+} from "./local-pages.ts";
+import { store as localCatalogStore } from "./local-catalog.ts";
 import {
   MAX_PAGE_QUOTA,
   TRASH_REQUESTS,
@@ -9,6 +19,7 @@ import {
   listTrash,
   moveToTrashError,
   previewPurge,
+  purgeOneTrashedPage,
   purgeSummary,
   restorePage,
 } from "./trash.ts";
@@ -163,4 +174,146 @@ test("only a receipt that puts the Page in Trash counts as trashed", () => {
     { state: "trashed" },
   ])
     assert.equal(inTrash(other), false, JSON.stringify(other));
+});
+
+test("purgeOneTrashedPage deletes, retries purge_preview_invalid once, and retires the local copy", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const id = crypto.randomUUID();
+  const doc = A.change(A.from(createPageData({ pageId: id, title: "Draft" })), (d) =>
+    initializePage(d, "Kept locally"),
+  );
+  await writeLocalPage(identity, {
+    principal: identity.principal,
+    page_id: id,
+    title: doc.title,
+    snapshot: encodeSnapshot(A.save(doc)),
+    registered: true,
+    pending: false,
+  });
+  let previews = 0;
+  const confirmTokens = [];
+  const tool = async (operation, args = {}) => {
+    assert.equal(operation, "purge_page");
+    if (args.action === "preview") {
+      previews++;
+      return { page_id: id, preview_token: `tok-${previews}` };
+    }
+    confirmTokens.push(args.preview_token);
+    if (args.preview_token === "tok-1") {
+      throw Object.assign(Error("Preview expired"), { code: "purge_preview_invalid", status: 409 });
+    }
+    return { deleted: true, purged: true };
+  };
+  const outcome = await purgeOneTrashedPage(tool, identity, id, identity.principal);
+  assert.deepEqual(outcome, { status: "deleted", archiveFailed: false });
+  assert.deepEqual(confirmTokens, ["tok-1", "tok-2"]);
+  assert.equal((await listLocalRecoveries(identity, id)).length, 1);
+  assert.equal(await readLocalPage(identity, id), null);
+});
+
+test("purgeOneTrashedPage classifies 404 as deleted, page_not_in_trash as skipped, and failures by retryability", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const id = crypto.randomUUID();
+
+  // Already purged elsewhere -> 404 / page_not_found counts as deleted and retires local copy.
+  const notFound = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Page not found"), { code: "page_not_found", status: 404 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(notFound, { status: "deleted", archiveFailed: false });
+
+  // Restored elsewhere -> skipped.
+  const restored = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Not in Trash"), { code: "page_not_in_trash", status: 409 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(restored, { status: "skipped" });
+
+  // 403 / project_content_protected -> non-retryable failure.
+  const protectedFail = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Protected"), { code: "project_content_protected", status: 409 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(protectedFail, { status: "failed", message: "Protected", retryable: false });
+
+  const forbiddenFail = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Forbidden"), { code: "forbidden", status: 403 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(forbiddenFail, { status: "failed", message: "Forbidden", retryable: false });
+
+  const unauthorizedFail = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Unauthorized"), { code: "unauthorized", status: 401 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(unauthorizedFail, {
+    status: "failed",
+    message: "Unauthorized",
+    retryable: false,
+  });
+
+  const rateLimited = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Slow down"), { status: 429 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(rateLimited, { status: "failed", message: "Slow down", retryable: true });
+
+  // Transient error -> retryable failure.
+  const transient = await purgeOneTrashedPage(
+    async () => {
+      throw Object.assign(Error("Host busy"), { status: 503 });
+    },
+    identity,
+    id,
+    identity.principal,
+  );
+  assert.deepEqual(transient, { status: "failed", message: "Host busy", retryable: true });
+});
+
+test("purgeOneTrashedPage sets archiveFailed when IndexedDB retirement rejects", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const id = crypto.randomUUID();
+  const originalRun = localCatalogStore.run.bind(localCatalogStore);
+  localCatalogStore.run = async (mode, operation) => {
+    if (mode === "readwrite") throw Error("IndexedDB write failed");
+    return originalRun(mode, operation);
+  };
+  try {
+    const outcome = await purgeOneTrashedPage(
+      async (_name, args = {}) =>
+        args.action === "preview"
+          ? { page_id: id, preview_token: "tok-1" }
+          : { deleted: true, purged: true },
+      identity,
+      id,
+      identity.principal,
+    );
+    assert.deepEqual(outcome, { status: "deleted", archiveFailed: true });
+  } finally {
+    localCatalogStore.run = originalRun;
+  }
 });

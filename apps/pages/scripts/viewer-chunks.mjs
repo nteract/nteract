@@ -218,7 +218,7 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
  * PagePicker, and off-happy-path StateScreens all load dynamically. Raise the
  * ceiling only in a change that says why.
  */
-export const CRITICAL_PATH_CEILING = 583_000;
+export const CRITICAL_PATH_CEILING = 584_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

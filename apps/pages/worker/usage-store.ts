@@ -70,6 +70,8 @@ const actions = new Set([
   "page.visit",
   "sync.open",
   "sync.close",
+  "render.link",
+  "render.open",
 ]);
 const surfaces = new Set(["mcp", "http-tools", "http-rest", "browser-sync"]);
 // Every label the host assigns itself is here: "Browser" and "API"

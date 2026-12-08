@@ -1,6 +1,7 @@
 // The Page document's editor vocabulary, shared by the editor
-// (WordgardEditor.tsx) and the read-only card shell (card-shell.ts), so a
-// card draws every node the way the Page does.
+// (WordgardEditor.tsx), the read-only card shell (card-shell.ts) and the
+// render page (render-page.ts), so a card and a render draw every node the
+// way the Page does.
 import { mathShapes, wordgardMathEditing } from "./wordgard-math.ts";
 import { Wordgard, Decoration } from "wordgard/editor";
 import { GardState } from "wordgard/state";
@@ -37,6 +38,8 @@ import { codeHighlighting } from "./code-highlight.ts";
 export type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
 export type ViewReplicasLike = import("./wordgard-views.ts").ViewReplicasLike;
 export type SnapshotRasterizer = import("./view-output.ts").SnapshotRasterizer;
+export type RenderAssets = import("./render-assets.ts").RenderAssets;
+export type FixedTheme = import("./wordgard-views.ts").ViewTheme;
 
 /** The block and mark node types every Page editor holds. */
 export const pageNodes = () => [
@@ -67,6 +70,14 @@ export const pageNodes = () => [
  * Without them a view node draws its own inert figure. An executable view
  * draws its title, unless `snapshotRasterizer` supplies the frame
  * rasterizer's text: then it draws a snapshot of its frame (view-output.ts).
+ *
+ * The defaults draw a card. A render page passes `card: false`, so each view
+ * mounts live in its sandboxed frame, as on an open Page; `eager`, so views
+ * and images load at once; `assets` (render-assets.ts), the addresses its
+ * images and pinned datasets load from; and `theme`, the fixed theme its
+ * images' dark variants and executable views follow; and `sourcesAnswer$`,
+ * what its reader knows about the sources document, so a view whose sources
+ * document can't be read says so instead of drawing without its data.
  */
 export function readOnlyPageConfig({
   pageId,
@@ -74,13 +85,27 @@ export function readOnlyPageConfig({
   views = null,
   sources = null,
   snapshotRasterizer = null,
+  card = true,
+  eager = false,
+  assets = null,
+  theme = null,
+  sourcesAnswer$ = null,
 }: {
   pageId: string;
   eagerDataframes?: boolean;
   views?: ViewReplicasLike | null;
   sources?: PageSourceStore | null;
   snapshotRasterizer?: SnapshotRasterizer | null;
+  card?: boolean;
+  eager?: boolean;
+  assets?: RenderAssets | null;
+  theme?: FixedTheme | null;
+  sourcesAnswer$?:
+    | import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>
+    | null;
 }) {
+  const images =
+    eager || assets || theme ? { eager, address: assets?.address ?? null, theme } : null;
   return [
     ...pageNodes(),
     tables({ cellContent: "inline", cellSpanning: false }),
@@ -89,11 +114,16 @@ export function readOnlyPageConfig({
     Decoration.Mark.shape(PagesLink, { element: "a", attributes: () => ({}) }),
     wordgardWidgets(),
     ...wordgardMathEditing(),
-    wordgardDataframes({ pageId, eager: eagerDataframes, sources }),
+    wordgardDataframes({
+      pageId,
+      eager: eagerDataframes,
+      sources,
+      ...(assets && { request: assets.request }),
+    }),
     ...(views && sources
-      ? [wordgardViews({ views, sources, card: true, snapshotRasterizer })]
+      ? [wordgardViews({ views, sources, sourcesAnswer$, card, snapshotRasterizer, eager, theme })]
       : []),
-    wordgardImages(),
+    wordgardImages({ loading: images }),
     wordgardCodeNewlines,
     wordgardForeignMarks,
     wordgardListStarts,

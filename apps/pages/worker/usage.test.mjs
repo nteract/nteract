@@ -144,6 +144,8 @@ test("a lost usage record is counted on the next one and never throws", (t) => {
   assert.equal(next.dropped, 2);
   assert.equal(lines.at(-1).dropped, 2);
   assert.equal(logUsage({ action: "sync.close", surface: "browser-sync" }).dropped, undefined);
+  for (const action of ["render.link", "render.open"])
+    assert.equal(logUsage({ action, surface: "browser-sync" }).action, action);
   const closed = usageEvent({
     action: "sync.close",
     surface: "browser-sync",

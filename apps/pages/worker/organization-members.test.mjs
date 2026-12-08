@@ -119,6 +119,29 @@ test("a scoped directory sends an STS token for member search, never the secret"
   assert.equal(calls[0].init.headers.authorization.includes(client.secret), false);
 });
 
+test("a scoped exchange flag alone leaves member search on the deployment secret", async () => {
+  const calls = [];
+  const directory = kiloDirectory(
+    {
+      ...directoryEnv,
+      PAGES_KILO_SCOPED_EXCHANGE: "true",
+      STS: {
+        mintTokens() {
+          throw new Error("member search minted a token");
+        },
+      },
+    },
+    {
+      fetcher: async (url, init) => {
+        calls.push({ url: String(url), init });
+        return new Response(JSON.stringify({ members: [] }), { status: 200 });
+      },
+    },
+  );
+  assert.deepEqual(await directory.search({ ...searcher, query: "jes" }), { members: [] });
+  assert.equal(calls[0].init.headers.authorization, `Bearer ${client.secret}`);
+});
+
 test("scoped search and resolve without STS refuse instead of sending the shared secret", async () => {
   let calls = 0;
   const directory = kiloDirectory(

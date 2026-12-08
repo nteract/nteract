@@ -108,7 +108,7 @@ const PURPOSE = "pages-asset-upload-v1";
 const PREFIX = "pu1";
 /** Credentials that can issue a capability. A browser session uploads with
  * its own cookie, and a capability can't issue another. */
-const ISSUING_KINDS = new Set(["api-key", "oauth", "kilo-token"]);
+export const ISSUING_KINDS: ReadonlySet<string> = new Set(["api-key", "oauth", "kilo-token"]);
 const ARGUMENTS = new Set(["page_id", "content_type", "size", "source"]);
 
 export const ASSET_EXTENSIONS: Record<string, string> = {

@@ -16,6 +16,7 @@ import {
 import { PAGE_FAMILY_MODULES, modulesByKind } from "./document-modules.ts";
 import { ROUNDS_EMPTY, roundsStep } from "./plain-sync-log.ts";
 import { PermissionDenied, leaseExpiryError } from "./policy.ts";
+import { RENDER_CREDENTIAL } from "./render-links.ts";
 
 export type PagesDurableObjectStorage = import("../types/pages.d.ts").PagesDurableObjectStorage;
 export type PagesCompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
@@ -43,6 +44,18 @@ export type ConnectionAccessShape = {
 export type RefusalMap = Map<string, { count: number; refusal: Refusal; doc: HostDocument }>;
 export type PlainConnection = HostConnection & {
   identity?: Partial<PagesCompactIdentity>;
+  /**
+   * When set, the only document kinds this connection reads. A served
+   * document of any other kind is never sent to it, whatever formats it
+   * declared and whatever id it asks for. Unset, `formats` alone decide.
+   */
+  readableKinds?: ReadonlySet<string>;
+  /**
+   * `true`: every change this connection sends is stripped before
+   * admission, for every document, whatever its access says. It is never
+   * refused by name and reaches no other peer.
+   */
+  readOnly?: true;
   access?: Pick<ConnectionAccessShape, "role"> & Partial<ConnectionAccessShape>;
   rounds?: RoundsState;
   refusals?: RefusalMap;
@@ -182,7 +195,9 @@ const SENDER_ID = /^b-[0-9a-f-]{36}$/;
  * usually after its old socket died without the close reaching the host: the
  * new socket takes the id and the old one is replaced. A missing, malformed or foreign-held id is
  * replaced by a fresh one; ids are visible to every reader, so only the
- * holder's own principal and driver can claim one.
+ * holder's own principal and driver can claim one. A connection outside
+ * presence (`ephemeral: false`) is never replaced: a socket asking for its id
+ * gets a fresh one, so ids stay unique among open connections.
  */
 export function plainSender<
   TConn extends {
@@ -191,6 +206,7 @@ export function plainSender<
     senderId?: string;
     principal?: string;
     driver?: string;
+    ephemeral?: boolean;
   },
 >(
   connections: readonly TConn[],
@@ -204,7 +220,11 @@ export function plainSender<
     (conn) => !conn.trusted && !conn.closed && conn.senderId === requested,
   );
   if (!holder) return { senderId: requested, replaces: null };
-  if (holder.principal === identity.principal && holder.driver === identity.driver)
+  if (
+    holder.ephemeral !== false &&
+    holder.principal === identity.principal &&
+    holder.driver === identity.driver
+  )
     return { senderId: requested, replaces: holder };
   return { senderId: mint(), replaces: null };
 }
@@ -394,6 +414,8 @@ export class PlainSync {
         denied: (conn, at) => this.#denied(conn, at),
         canRead: (conn, doc) => this.#canRead(conn, doc),
         canWrite: (conn, doc) => this.#canWrite(conn, doc),
+        // A connection outside presence sends none: its frames are dropped.
+        ephemeral: (conn) => conn.ephemeral !== false,
         admit: async (conn, doc, live, fresh, preview, actorPrincipal) => {
           const module = this.#moduleOf(doc);
           if (!module) throw noModule(doc);
@@ -521,9 +543,13 @@ export class PlainSync {
   /**
    * Accept an authenticated browser socket. Returns the connection.
    *  `formats` are the `{ type, format }` pairs the client reads; a
-   *  connection without them reads every served document. When `transport` is
-   *  provided (hibernatable WebSocket), it is used directly instead of
-   *  wrapping `socket` with event listeners.
+   *  connection without them reads every served document. `readableKinds`
+   *  narrows that to the kinds listed, and `readOnly` strips every change
+   *  it sends (PlainConnection). `ephemeral: false`
+   *  keeps the connection out of presence: it is not in `profiles()`, and it
+   *  neither sends nor receives an ephemeral frame (HostConnection). When
+   *  `transport` is provided (hibernatable WebSocket), it is used directly
+   *  instead of wrapping `socket` with event listeners.
    */
   accept(
     socket: WireSocket,
@@ -533,11 +559,17 @@ export class PlainSync {
       formats,
       senderId,
       transport,
+      readableKinds,
+      readOnly,
+      ephemeral,
     }: {
       features?: string[];
       formats?: readonly unknown[];
       senderId?: string;
       transport?: WireTransport;
+      readableKinds?: ReadonlySet<string>;
+      readOnly?: boolean;
+      ephemeral?: boolean;
     } = {},
   ): PlainConnection {
     const wireTransport =
@@ -566,6 +598,9 @@ export class PlainSync {
       expiresAt: this.policy.leaseExpiresAt(identity) ?? undefined,
       rounds: ROUNDS_EMPTY,
       refusals: new Map(),
+      ...(readableKinds && { readableKinds }),
+      ...(readOnly === true && { readOnly }),
+      ...(ephemeral === false && { ephemeral }),
     });
     return conn;
   }
@@ -635,14 +670,16 @@ export class PlainSync {
 
   /**
    * A successful credential renewal. Access must be unchanged. An API key's
-   * lease moves to the renewed credential's deadline; OIDC keeps its original
-   * absolute deadline.
+   * lease moves to the renewed credential's deadline, and so does a render
+   * capability's: its leases are derived again, and its own `expiresAt`
+   * still bounds them. OIDC keeps its original absolute deadline.
    */
   renew(conn: PlainConnection, renewed: Partial<PagesCompactIdentity>) {
     const access = accessShape(this.policy.account(renewed));
     if (!conn.access || accessChanged(access, conn.access))
       throw new PermissionDenied("Page access changed during renewal", "native_access_changed");
-    if (conn.identity?.credentialKind === "api-key") {
+    const kind = conn.identity?.credentialKind;
+    if (kind === "api-key" || kind === RENDER_CREDENTIAL) {
       conn.identity = renewed;
       conn.expiresAt = this.policy.leaseExpiresAt(renewed) ?? undefined;
     }
@@ -716,14 +753,21 @@ export class PlainSync {
     return { extended, closed };
   }
 
-  /** `senderId → profile` for connected browsers, for presence labels. */
+  /** `senderId → profile` for connected browsers, for presence labels. A
+   * connection outside presence (`ephemeral: false`) is not listed. */
   profiles() {
     const now = this.now();
 
     const result: Record<string, { principal?: string; displayName?: string; driver?: string }> =
       {};
     for (const conn of this.host.connections())
-      if (!conn.trusted && !conn.closed && !this.#denied(conn, now) && conn.senderId)
+      if (
+        !conn.trusted &&
+        !conn.closed &&
+        conn.ephemeral !== false &&
+        !this.#denied(conn, now) &&
+        conn.senderId
+      )
         result[conn.senderId] = {
           principal: conn.principal,
           displayName: conn.displayName,
@@ -854,11 +898,13 @@ export class PlainSync {
   }
 
   /**
-   * Whether a browser connection reads `doc`: it declared the document's
-   *  type at the format this build writes, or declared no formats. A
-   *  document with no module is readable.
+   * Whether a browser connection reads `doc`: its `readableKinds`, when set,
+   *  list the document's kind, and it declared the document's type at the
+   *  format this build writes, or declared no formats. A document with no
+   *  module is readable unless `readableKinds` leave it out.
    */
   #canRead(conn: PlainConnection, doc: HostDocument) {
+    if (conn.readableKinds && !conn.readableKinds.has(doc.kind)) return false;
     const module = this.#moduleOf(doc);
     if (!module || !Array.isArray(conn.formats)) return true;
     const format = WRITTEN_FORMATS[module.type];
@@ -871,13 +917,15 @@ export class PlainSync {
   }
 
   /**
-   * The role gate. A write whose author lacks the access the document's
-   *  module says a write needs is stripped, unless the module refuses such
-   *  writes (`deniedWrites: "refuse"`): then it passes, and admission refuses
-   *  it by name. A document with no module passes too, so admission refuses
-   *  the write by name instead of stripping it.
+   * The role gate. A read-only connection's write is stripped. A write whose
+   *  author lacks the access the document's module says a write needs is
+   *  stripped, unless the module refuses such writes (`deniedWrites:
+   *  "refuse"`): then it passes, and admission refuses it by name. A document
+   *  with no module passes too, so admission refuses the write by name
+   *  instead of stripping it.
    */
   #canWrite(conn: PlainConnection, doc: HostDocument) {
+    if (conn.readOnly) return false;
     const module = this.#moduleOf(doc);
     if (!module || module.deniedWrites === "refuse") return true;
     return this.#mayWrite(conn, module);

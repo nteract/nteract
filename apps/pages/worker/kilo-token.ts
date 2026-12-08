@@ -4,7 +4,9 @@
  * Kilo signs the token with a key Pages never holds, binds it to this
  * deployment's audience and gives it a few minutes of life. Pages can't check
  * it, so it asks Kilo: the same server-to-server exchange the browser
- * sign-in uses (kilo-exchange.ts), with the token in place of a code. Kilo's
+ * sign-in uses (kilo-exchange.ts), with the token in place of a code and the
+ * deployment's credential in the bearer: its shared secret, or an STS service
+ * token when it holds no secret or `PAGES_KILO_SCOPED_EXCHANGE` is on. Kilo's
  * answer is the person, and the identity built from it is the one the browser
  * sign-in builds (kilo-config.ts).
  *
@@ -34,7 +36,12 @@
 import { withAdmissionReason } from "./admission-reasons.ts";
 import { logAuthEvent } from "./auth-events.ts";
 import { kiloIdentity, kiloSignIn } from "./kilo-config.ts";
-import { exchangeKiloToken, KiloProtocolError, KiloUnavailable } from "./kilo-exchange.ts";
+import {
+  exchangeKiloToken,
+  exchangeScopedKiloToken,
+  KiloProtocolError,
+  KiloUnavailable,
+} from "./kilo-exchange.ts";
 import { kiloTokenLease, leaseEnd } from "./kilo-token-lease.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -44,6 +51,9 @@ export type KiloTokenSelection = {
   config: KiloSignInConfig;
   claims: Record<string, unknown>;
   uts: boolean;
+  /** The STS binding a scoped exchange mints its service token from; absent
+   * when the exchange sends the deployment's shared secret. */
+  sts?: unknown;
 };
 export type KiloTokenAccount = Readonly<{
   id: string;
@@ -147,7 +157,12 @@ export function kiloToken(
   if (!uts && claims.tokenPurpose !== KILO_TOKEN_PURPOSE) return null;
   const config = kiloSignIn(env, request);
   if (!config || claims.aud !== config.audience) return null;
-  return { config, claims, uts };
+  return {
+    config,
+    claims,
+    uts,
+    ...(config.exchange === "scoped" ? { sts: env.STS } : {}),
+  };
 }
 
 const unavailable = (reason: string) => {
@@ -189,7 +204,7 @@ async function digest(text: string): Promise<string> {
  * retryable).
  */
 export async function kiloTokenAccount(
-  { config, claims, uts }: KiloTokenSelection,
+  { config, claims, uts, sts }: KiloTokenSelection,
   token: string,
 ): Promise<KiloTokenAccount> {
   const key = await digest(`${config.appUrl}\u0000${config.audience}\u0000${token}`);
@@ -197,12 +212,19 @@ export async function kiloTokenAccount(
     const sentAt = Date.now();
     let answer;
     try {
-      answer = await exchangeKiloToken(fetch, {
-        appUrl: config.appUrl,
-        secret: config.secret,
-        token,
-        audience: config.audience,
-      });
+      answer =
+        config.exchange === "scoped"
+          ? await exchangeScopedKiloToken(fetch, sts, {
+              appUrl: config.appUrl,
+              token,
+              audience: config.audience,
+            })
+          : await exchangeKiloToken(fetch, {
+              appUrl: config.appUrl,
+              secret: config.secret,
+              token,
+              audience: config.audience,
+            });
     } catch (error) {
       if (error instanceof KiloUnavailable) throw unavailable("kilo_unavailable");
       if (error instanceof KiloProtocolError) throw unavailable("kilo_protocol_error");

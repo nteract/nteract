@@ -101,6 +101,14 @@ const strings = (value: unknown, keys: readonly string[]): Record<string, string
       .map((key) => [key, record?.[key] as string]),
   );
 };
+/** The agent the identity provider says wrote the message for its person, as
+ * `{ actor: { id } }`, or nothing. The host set it from the verified
+ * credential. */
+function actorLabel(actor: unknown): { actor?: { id: string } } {
+  const id = actor && typeof actor === "object" ? (actor as Record<string, unknown>).id : undefined;
+  return typeof id === "string" && id ? { actor: { id } } : {};
+}
+
 /**
  * What the writing client said about itself, when the author holds it:
  * `{ name?, model? }`. Never verified identity.
@@ -149,6 +157,7 @@ function message(id: string, value: CommentMessage): ReadCommentMessage {
     // Author labels are mutable document content, not verified audit identity.
     author: {
       ...strings(value.author, ["principal", "displayName", "driver"]),
+      ...actorLabel(value.author?.actor),
       ...agentLabels(value.author?.agent),
     },
   };

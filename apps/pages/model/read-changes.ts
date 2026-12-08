@@ -137,7 +137,7 @@ function options(args: unknown): {
 // reported as a whole block: matching its nodes by index
 // could report the wrong one.
 
-function nativeNodes(
+export function nativeNodes(
   doc: A.Doc<PageDoc>,
   blockId: string,
   headings: { level: number; text: string }[],

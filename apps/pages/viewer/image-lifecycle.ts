@@ -78,7 +78,10 @@ export function imageTransition(state: ImageState, event: ImageEvent): ImageStat
 // following the theme.
 //
 // `onChange` hears each new phase; by default it marks `dom` with
-// `data-image-state`.
+// `data-image-state`. `eager` loads the image at once, for a page nobody
+// scrolls. `address` maps a stored `src` or `dark_src` to the address the
+// img loads; an address it maps to null draws as unavailable and is never
+// requested. By default both load as stored.
 
 export function imageLifecycle(
   dom: HTMLElement,
@@ -86,9 +89,13 @@ export function imageLifecycle(
   {
     store = themeStore,
     onChange = (phase) => (dom.dataset.imageState = phase),
+    eager = false,
+    address = (url) => url,
   }: {
     store?: Pick<import("./theme.ts").ThemeStore, "getSnapshot" | "subscribe">;
     onChange?: (phase: ImagePhase) => void;
+    eager?: boolean;
+    address?: (url: unknown) => unknown;
   } = {},
 ): {
   connect(): void;
@@ -113,7 +120,7 @@ export function imageLifecycle(
       const image = dom.ownerDocument.createElement("img");
       image.alt = attrs.alt ?? "";
       if (attrs.title != null) image.title = attrs.title;
-      image.loading = "lazy";
+      image.loading = eager ? "eager" : "lazy";
       image.onload = () => dispatch({ type: "load", request });
       image.onerror = () => dispatch({ type: "error", request });
       dom.replaceChildren(image);
@@ -129,7 +136,14 @@ export function imageLifecycle(
     }
     if (state.phase !== previous.phase) onChange(state.phase);
   };
-  const update = () => dispatch({ type: "source", ...attrs, theme: store.getSnapshot().resolved });
+  const update = () =>
+    dispatch({
+      type: "source",
+      ...attrs,
+      src: address(attrs.src),
+      dark_src: address(attrs.dark_src),
+      theme: store.getSnapshot().resolved,
+    });
   return {
     connect() {
       if (unsubscribe) return;

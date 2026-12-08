@@ -1,3 +1,4 @@
+import { onListingReturn } from "./listing-return.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
@@ -408,6 +409,7 @@ export function Library({
       document.removeEventListener("visibilitychange", again);
     };
   }, [inboxCount, principal]);
+  useEffect(() => onListingReturn(() => listing.refresh()), [listing]);
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
   // The loaded body search, once its chunk is in.

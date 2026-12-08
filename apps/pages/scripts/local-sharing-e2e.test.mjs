@@ -31,6 +31,7 @@ test("local-sharing suite table resolves every flag to existing script and fixtu
   assert.equal(selectSuite(["--admission"]).ipc, true);
   assert.equal(selectSuite(["--build-update"]).needsReceipt, true);
   assert.equal(selectSuite(["--domain-view"]).domainView, true);
+  assert.equal(selectSuite(["--render-link"]).renderLinks, true);
   assert.equal(selectSuite(["--mcp-images"]).imageSource, true);
   assert.equal(selectSuite(["--cold-open"]).longTimeout, true);
   assert.equal(selectSuite(["--views"]).largeBody, true);

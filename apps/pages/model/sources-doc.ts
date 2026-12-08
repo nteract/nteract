@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge/slim";
-import { WRITER_LIMITS, boundedWriter } from "./author.ts";
+import { ACTOR_ID_LIMIT, WRITER_LIMITS, boundedWriter } from "./author.ts";
 import { validAssetId } from "../shared/image-assets.ts";
 import {
   validSourceName,
@@ -172,7 +172,7 @@ const sourceMap = (
 ): Record<string, Record<string, unknown>> =>
   isMap(doc?.sources) ? (doc.sources as Record<string, Record<string, unknown>>) : {};
 
-const AUTHOR_FIELDS = ["principal", "displayName", "driver", "agent"];
+const AUTHOR_FIELDS = ["principal", "displayName", "driver", "actor", "agent"];
 const AGENT_FIELDS = ["name", "model"];
 
 const validTime = (value: unknown): value is string =>
@@ -193,6 +193,12 @@ const validWriter = (by: unknown): by is StoredAuthor =>
   typeof by.principal === "string" &&
   within(by.displayName, WRITER_LIMITS.displayName) &&
   within(by.driver, WRITER_LIMITS.driver) &&
+  (by.actor === undefined ||
+    (isMap(by.actor) &&
+      Object.keys(by.actor).length === 1 &&
+      typeof by.actor.id === "string" &&
+      by.actor.id.length > 0 &&
+      by.actor.id.length <= ACTOR_ID_LIMIT)) &&
   (by.agent === undefined ||
     (isMap(by.agent) &&
       Object.keys(by.agent).every((key) => AGENT_FIELDS.includes(key)) &&
@@ -206,6 +212,7 @@ const writerCopy = (by: StoredAuthor): StoredAuthor => ({
   principal: by.principal,
   displayName: by.displayName,
   driver: by.driver,
+  ...(by.actor && { actor: { id: by.actor.id } }),
   ...(by.agent && { agent: { ...by.agent } }),
 });
 

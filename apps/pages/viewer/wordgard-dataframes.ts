@@ -48,6 +48,7 @@ export type DataframeWidgetValue = {
   eager: boolean;
   binding: DataframeBinding | null;
   sources: PageSourceStore | null;
+  request: typeof fetch | null;
 };
 export type DataframeLifecycleHandle = {
   connect(): void;
@@ -338,7 +339,8 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
     a.pageId === b.pageId &&
     a.eager === b.eager &&
     bindingKey(a.binding) === bindingKey(b.binding) &&
-    a.sources === b.sources,
+    a.sources === b.sources &&
+    a.request === b.request,
   render(attrs, editor) {
     const frame = dataframeFrame(attrs);
     leaveGridOnEscape(editor, frame.dom);
@@ -354,6 +356,7 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
           pageId: attrs.pageId,
           binding: attrs.binding,
           sources: attrs.sources,
+          ...(attrs.request && { request: attrs.request }),
         },
         onUnavailable: reportRendererUnavailable,
         ...(attrs.eager && { observe: alwaysNear }),
@@ -379,18 +382,22 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
  * `{ asset_id }`, `{ source_id }` or null (dataframe-binding.ts). Every node
  * draws its stored binding (or its original asset URL). A source binding
  * draws through `sources`, the Page's source store (page-source-store.ts);
- * without one, the node draws its pinned asset.
+ * without one, the node draws its pinned asset. `request` is the `fetch` a
+ * pinned asset's bytes are read with (sift-dataset.ts `fetchDataset`);
+ * without it, the global `fetch`.
  */
 export function wordgardDataframes({
   pageId,
   eager = false,
   sources = null,
   binding = storedBinding,
+  request = null,
 }: {
   pageId?: string;
   eager?: boolean;
   sources?: PageSourceStore | null;
   binding?: (dataframe: ReturnType<typeof readDataframe>) => DataframeBinding | null;
+  request?: typeof fetch | null;
 } = {}) {
   if (typeof pageId !== "string" || !pageId)
     throw Error("wordgardDataframes needs the Page id it shows");
@@ -410,6 +417,7 @@ export function wordgardDataframes({
           eager,
           binding: binding(dataframe),
           sources,
+          request,
         });
       },
       { atom: true },

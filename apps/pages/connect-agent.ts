@@ -15,6 +15,7 @@ import {
   codexConfig,
   codexHeaderHelper,
   keyFile,
+  KILO_CLIENT_METADATA_URL,
   kiloConfig,
   kiloApiKeyConfig,
   pagesAgentEnvrc,
@@ -198,10 +199,18 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
 }
 
 // The page for a provider with no API keys. Every client connects by OAuth.
-function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean) {
-  const otherClientsParagraph = metadataEnabled
-    ? `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. Pages reads the document after you sign in and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because Pages has no registration endpoint.</p>`
-    : `<p>Client metadata discovery is disabled on this server, and Pages has no dynamic client registration endpoint. Only clients configured on this deployment (such as the Kilo recipe above) can connect by OAuth until the operator enables client metadata discovery.</p>`;
+function oauthOnlyContent(
+  setup: ConnectionSetup,
+  metadataEnabled: boolean,
+  provider: IdentityProvider,
+) {
+  const susu = provider.id === "authsu";
+  const clientDiscovery = susu || metadataEnabled;
+  const otherClientsParagraph = susu
+    ? `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. The authorization server reads the document and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because there is no registration step.</p>`
+    : metadataEnabled
+      ? `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. Pages reads the document after you sign in and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because Pages has no registration endpoint.</p>`
+      : `<p>Client metadata discovery is disabled on this server, and Pages has no dynamic client registration endpoint. Only clients configured on this deployment (such as the Kilo recipe above) can connect by OAuth until the operator enables client metadata discovery.</p>`;
   return {
     intro: `<p>Agents sign in through OAuth. This deployment has no API keys. Your agent can prepare the settings while you authorize access.</p>`,
     sections: `  <section aria-labelledby="setup-client"><h2 id="setup-client"><span>1</span> Add the server to your client</h2>
@@ -210,17 +219,17 @@ function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean) {
     <pre class="setup-value"><code id="mcp-endpoint">${escapeHtml(setup.endpoint)}</code></pre>
     <details class="setup-details" id="kilo"><summary>Kilo Desktop / CLI</summary>
       <p>Merge into <code>~/.config/kilo/kilo.jsonc</code>, the global config (or your customized XDG config directory), preserving other settings. This is the Desktop/CLI format. Project configs and the older VS Code extension use different rules.</p>
-      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled))}</code></pre>
+      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled, provider))}</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-config" data-copy-message="Kilo OAuth config copied. Merge it into global config, then run kilo mcp auth pages." hidden>Copy Kilo config</button>
       <p>If you already have a Pages entry for this deployment, remove its <code>Authorization</code> header and replace its <code>oauth</code> setting with the one above. Leave any key file alone; entries for other deployments may still read it.</p>
       <p>Then sign in from your terminal:</p>
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">${metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${susu ? `Kilo identifies itself with its published client ID metadata document, <code>${escapeHtml(KILO_CLIENT_METADATA_URL)}</code>. No client secret is needed.` : metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
     </details>
     ${
-      metadataEnabled
+      clientDiscovery
         ? `<details class="setup-details" id="claude"><summary>Claude (web, desktop, mobile)</summary>
       <p>Add a custom connector with the server URL above. Leave the client ID and secret empty. In the connector dialog the defaults are right: <strong>Sign in now</strong> and <strong>Use Claude's published identity</strong>.</p>
     </details>
@@ -233,7 +242,7 @@ function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean) {
         : `<p class="setup-note">Claude and Claude Code require client metadata discovery, which is disabled on this deployment.</p>`
     }
     <details class="setup-details" id="chatgpt"><summary>ChatGPT</summary>
-      <p>Add a custom MCP server in your connection settings, choose <strong>OAuth</strong>, and enter the server URL above. ${metadataEnabled ? "Client metadata and permissions are discovered automatically." : "Client metadata discovery is disabled on this server; enter <code>pages-chatgpt</code> as the client ID and leave the client secret empty."} If ChatGPT reports a different callback, follow the <a href="/llms.txt">agent guide</a>.</p>
+      <p>Add a custom MCP server in your connection settings, choose <strong>OAuth</strong>, and enter the server URL above. ${clientDiscovery ? "Client metadata and permissions are discovered automatically." : "Client metadata discovery is disabled on this server; enter <code>pages-chatgpt</code> as the client ID and leave the client secret empty."} If ChatGPT reports a different callback, follow the <a href="/llms.txt">agent guide</a>.</p>
     </details>
     <details class="setup-details" id="other-client"><summary>Other MCP clients</summary>
       ${otherClientsParagraph}
@@ -248,8 +257,13 @@ function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean) {
   </section>
   <section aria-labelledby="setup-authorize"><h2 id="setup-authorize"><span>2</span> Authorize in the browser</h2>
     <p>Follow the client's sign-in link. Kilo prints one when you run the login command. Sign in, review the Pages account and permissions shown, then approve access.</p>
-    <p>Access tokens last 10 minutes. Each refresh token is replaced on use. The client refreshes on its next request, so nothing has to run in the background. The connection ends 30 days after you approve it, however often it refreshes. After that, authorize again.</p>
-    <p><strong>Several processes can share one OAuth connection.</strong> Kilo Desktop, the CLI, and your worktrees use the same stored tokens, and when two of them refresh in the same moment each gets its own. Don't copy the stored tokens to another machine. A refresh token used more than ${OAUTH_REFRESH_REUSE_SECONDS} seconds after another process spent it is treated as replayed, and Pages revokes the whole connection. If that happens, authorize again.</p>
+    ${
+      susu
+        ? `<p>Access tokens last 15 minutes. Each refresh token works once and is replaced on use. The client refreshes on its next request, so nothing has to run in the background. The connection lapses after 30 days without use. After that, authorize again.</p>
+    <p><strong>Several processes can share one OAuth connection.</strong> Kilo Desktop, the CLI, and your worktrees use the same stored tokens, but two of them must not refresh at the same moment, because a refresh token works once. Don't copy the stored tokens to another machine. If a refresh is refused, authorize again.</p>`
+        : `<p>Access tokens last 10 minutes. Each refresh token is replaced on use. The client refreshes on its next request, so nothing has to run in the background. The connection ends 30 days after you approve it, however often it refreshes. After that, authorize again.</p>
+    <p><strong>Several processes can share one OAuth connection.</strong> Kilo Desktop, the CLI, and your worktrees use the same stored tokens, and when two of them refresh in the same moment each gets its own. Don't copy the stored tokens to another machine. A refresh token used more than ${OAUTH_REFRESH_REUSE_SECONDS} seconds after another process spent it is treated as replayed, and Pages revokes the whole connection. If that happens, authorize again.</p>`
+    }
   </section>
   <section aria-labelledby="setup-try"><h2 id="setup-try"><span>3</span> Check the connection</h2>
     <p><strong>Reload MCP or start a new session, then call <code>list_pages</code> from that session.</strong> A successful response, even an empty list, means you're connected. A config file or a client status label alone doesn't verify access.</p>
@@ -271,7 +285,7 @@ function connectPage(
 ) {
   const { intro, sections } = provider.apiKey
     ? apiKeyContent(setup, provider, metadataEgressConfigured(env))
-    : oauthOnlyContent(setup, metadataEgressConfigured(env));
+    : oauthOnlyContent(setup, metadataEgressConfigured(env), provider);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(tabTitle("Connect an agent"))}</title>

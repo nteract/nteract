@@ -33,7 +33,7 @@ import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
-import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
+import { DATA_CELL, viewSettled, viewWidget } from "./widget-report.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
 export type ScreenBudget = { nodes: number; text: number };
@@ -43,13 +43,7 @@ export type CardTheme = "light" | "dark";
  * states (`data-view-state`, `viewSettled`): `waiting` means it had not
  * settled at the deadline. An executable view reports `snapshot` when it
  * drew from its frame, or `caption` when it drew only its title. */
-export type FirstScreenWidget = {
-  kind: "view" | "dataframe" | "diagram" | "image";
-  id: string;
-  state: "drawn" | "failed" | "blocked" | "waiting";
-  message: string;
-  renderer: "chart" | "snapshot" | "caption" | "sift" | "mermaid" | "image";
-};
+export type FirstScreenWidget = import("./widget-report.ts").MountedWidget;
 export type CardImage = { theme: CardTheme; blob: Blob; report: FirstScreenWidget[] };
 /** `accept` declined a theme's mounted first screen: nothing was rasterized. */
 export class CardDrawDeclined extends Error {
@@ -70,9 +64,6 @@ const MAX_TEXT = 4_000;
 const READY_MS = 10_000;
 /** How long, after that, image decodes and the last layout may take. */
 const SETTLE_MS = 2_000;
-/** A dataframe has drawn when a cell holds data: Sift's header row and its
- * windowed placeholder rows and skeleton cells don't count. */
-const DATA_CELL = ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.sift-cell-skeleton)";
 const TRANSPARENT =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -273,28 +264,7 @@ function mountShell(
 
 const onScreen = (element: Element) => element.getBoundingClientRect().top < CARD_HEIGHT;
 
-/**
- * Whether a view embed (wordgard-views.ts) is done: its chart finished
- * (vega-chart.ts `data-chart-status` past "drawing", drawn or in its error
- * state), or it shows a sentence that stays: a blocked view or data that
- * couldn't load (view-draw.ts), or a chart chunk that didn't load.
- */
-export function viewSettled(embed: Element): boolean {
-  if (embed.querySelector("[data-widget-caption]")) return true;
-  const view = embed.querySelector(".pages-view") as HTMLElement | null;
-  const state = view?.dataset.viewState;
-  // An executable view drawn as its frame's snapshot image.
-  if (state === "drawn" && view?.dataset.viewRenderer === "snapshot") return true;
-  if (state === "blocked" || state === "failed") return true;
-  if (state === "drawn" && view) {
-    const chart = view.querySelector(
-      ".pages-view-chart:not([hidden]) .pages-chart",
-    ) as HTMLElement | null;
-    return !!chart && chart.dataset.chartStatus !== "drawing";
-  }
-  const status = embed.querySelector(":scope > .wordgard-view-status");
-  return status?.textContent === VIEW_EMBED_UNAVAILABLE;
-}
+export { viewSettled };
 
 /**
  * Whether every widget on the first screen has drawn or given up.
@@ -406,42 +376,6 @@ function whenIdle(ms: number = 2_000): Promise<void> {
  * and `sources` are the session's (session.ts `views`, `pageSources`);
  * without them a view node draws as its inert figure.
  */
-/** The view embed's own widget: state and message from what it shows. */
-function viewWidget(embed: HTMLElement): FirstScreenWidget {
-  const id = embed.dataset.viewId ?? "";
-  const caption = embed.querySelector("[data-widget-caption]");
-  if (caption)
-    return {
-      kind: "view",
-      id,
-      state: "drawn",
-      message: caption.textContent ?? "",
-      renderer: "caption",
-    };
-  const view = embed.querySelector(".pages-view") as HTMLElement | null;
-  const state = view?.dataset.viewState;
-  const status = embed.querySelector(":scope > .wordgard-view-status");
-  const message = (
-    view?.querySelector("[role=status], p")?.textContent ??
-    status?.textContent ??
-    ""
-  )
-    .trim()
-    .slice(0, 200);
-  const renderer = view?.dataset.viewRenderer === "snapshot" ? "snapshot" : "chart";
-  if (state === "blocked" || state === "failed")
-    return { kind: "view", id, state, message, renderer };
-  if (status?.textContent === VIEW_EMBED_UNAVAILABLE)
-    return { kind: "view", id, state: "failed", message, renderer: "chart" };
-  return {
-    kind: "view",
-    id,
-    state: viewSettled(embed) ? "drawn" : "waiting",
-    message: "",
-    renderer,
-  };
-}
-
 /**
  * Each widget on a mounted shell's first screen, in document order by kind.
  */

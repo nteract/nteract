@@ -130,7 +130,10 @@ export function authsuSigningAlgorithms(env: PagesEnv | null | undefined): strin
  * but unusable value throws, so a misconfigured deployment fails loudly and
  * never falls back to another sign-in.
  */
-export function authsuSignIn(env: PagesEnv, request: Request): AuthsuSignInConfig | null {
+export function authsuSignIn(
+  env: PagesEnv,
+  request: Pick<Request, "url">,
+): AuthsuSignInConfig | null {
   const issuer = authsuIssuer(env);
   if (!issuer) return null;
   const configuredOrigin =

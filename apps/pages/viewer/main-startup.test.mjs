@@ -151,15 +151,20 @@ const bundle = await build({
   ],
 });
 const source = Buffer.from(bundle.outputFiles[0].contents).toString("base64");
-const popstateListeners = [];
-{
-  const add = window.addEventListener.bind(window);
-  window.addEventListener = (type, listener, options) => {
-    if (type === "popstate") popstateListeners.push(listener);
+const lifecycleListeners = [];
+for (const [target, events] of [
+  [window, ["popstate", "focus", "blur", "online", "pageshow"]],
+  [document, ["visibilitychange"]],
+]) {
+  const add = target.addEventListener.bind(target);
+  target.addEventListener = (type, listener, options) => {
+    if (events.includes(type))
+      lifecycleListeners.push(() => target.removeEventListener(type, listener, options));
     return add(type, listener, options);
   };
 }
 const { act } = await import("react");
+let boots = 0;
 
 /** Mount main.tsx once, with `session` answering /api/auth/session and
  * `tools` answering /api/tools operations (a value, or a function of the
@@ -167,14 +172,22 @@ const { act } = await import("react");
  * `paths` answers other paths by pathname, and `head` runs where theme.js
  * would, before the app script. */
 async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
-  // Each boot's App stays mounted on its detached root. Retire the earlier
-  // ones' popstate listeners, so Back and Forward drive only this App and its
-  // requests are the only ones counted.
-  for (const listener of popstateListeners.splice(0))
-    window.removeEventListener("popstate", listener);
+  // A detached fixture root must not handle navigation or return events
+  // through the next signed-in session's fetch mock.
+  for (const remove of lifecycleListeners.splice(0)) remove();
   document.body.innerHTML = '<div id="root"></div>';
   const requests = [];
+  // Each boot imports the bundle under its own URL fragment, and the app's
+  // fetch call site is in that module, so the caller's stack names the boot.
+  // An earlier boot's App stays mounted and keeps its timers and recoveries;
+  // its requests wait forever instead of reaching this fixture's answers
+  // and request counts.
+  const instance = `boot-${++boots}`;
+  let tagged = false;
   globalThis.fetch = async (url, init) => {
+    const caller = new Error().stack?.match(/#(boot-\d+)\b/)?.[1];
+    if (caller && caller !== instance) return new Promise(() => {});
+    if (caller) tagged = true;
     const path = new URL(url, "http://localhost/").pathname;
     requests.push(path);
     if (path === "/api/auth/session") return session();
@@ -194,15 +207,16 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   };
   head?.();
   // A fresh module instance per boot: main.tsx renders at import.
-  await act(
-    () => import(`data:text/javascript;base64,${source}#${requests.length}${Math.random()}`),
-  );
+  await act(() => import(`data:text/javascript;base64,${source}#${instance}`));
   for (
     let i = 0;
     i < 20 && document.querySelector('[role="status"]')?.textContent === "Checking your session…";
     i++
   )
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  // The session check always goes out; if its stack lost the boot's name,
+  // earlier boots would answer here again.
+  assert.ok(tagged || requests.length === 0, "a request names the boot it came from");
   return {
     requests,
     banners: () =>
@@ -1571,6 +1585,7 @@ test("Project and legacy links open the existing document editor and tree", asyn
       get_project: { project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" },
       read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
       list_pages: {
+        principal: "one",
         pages: [{ page_id: PLAN, project_id: PROJECT, parent_id: null, title: "Plan" }],
         next_cursor: null,
       },
@@ -1920,6 +1935,7 @@ test("a Project member sees shared tree rows but no structure controls", async (
     get_project: { project_id: PROJECT, role: "viewer", document_id: ROADMAP },
     read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
     list_pages: {
+      principal: "one",
       pages: [{ page_id: PLAN, project_id: PROJECT, shared: true, title: "Member child" }],
       next_cursor: null,
     },
@@ -1927,6 +1943,46 @@ test("a Project member sees shared tree rows but no structure controls", async (
   await until(() => document.querySelector(".project-pages a"));
   assert.match(document.querySelector(".project-pages").textContent, /Member child/);
   assert.equal(document.querySelector(".project-new-page"), null);
+});
+
+test("a Project tree keeps its rows when a return goes unanswered and drops them for another account", async (t) => {
+  cleanUp(t);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Launch");
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  const server = { answer: "rows" };
+  const app = await boot(signedIn, {
+    ...catalog,
+    get_project: { project_id: PROJECT, role: "owner", document_id: ROADMAP },
+    read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
+    list_pages: () => {
+      if (server.answer === "offline") throw new TypeError("Failed to fetch");
+      return {
+        principal: server.answer === "bob" ? "bob" : "one",
+        pages: [{ page_id: PLAN, project_id: PROJECT, parent_id: null, title: "Plan" }],
+        next_cursor: null,
+      };
+    },
+  });
+  await until(() => document.querySelector(".project-pages a"));
+  const treeReads = () => app.requests.filter((name) => name === "list_pages").length;
+  const comeBack = async () => {
+    await act(() => window.dispatchEvent(new window.Event("blur")));
+    await act(() => window.dispatchEvent(new window.Event("focus")));
+    await settle();
+  };
+  server.answer = "offline";
+  const before = treeReads();
+  await comeBack();
+  assert.equal(treeReads(), before + 1, "the return asks for the tree again");
+  assert.match(document.querySelector(".project-pages")?.textContent ?? "", /Plan/);
+  server.answer = "bob";
+  await comeBack();
+  assert.equal(treeReads(), before + 2);
+  assert.equal(
+    document.querySelector(".project-pages a"),
+    null,
+    "another account's answer clears it",
+  );
 });
 
 test("an account change forgets the rows remembered for the last one", async (t) => {

@@ -110,8 +110,10 @@ try {
   }
 
   await openTrash(owner);
+  await expect(owner.getByText(/hidden from collaborators/i)).toHaveCount(0);
   const row = owner.locator(".trash-row").filter({ hasText: title });
   await expect(row).toBeVisible();
+  await expect(owner.getByRole("button", { name: "Empty Trash" })).toBeVisible();
   await owner.screenshot({ path: `${output}/trash-view.png` });
   await row.getByRole("link", { name: new RegExp(title) }).click();
   // This tab still has the writer replica it used before trashing. The
@@ -203,8 +205,75 @@ try {
   }
   assert.equal((await tool(owner, "read_page", { page_id: pageId })).status, 404);
   assert.equal(await listed(owner, { in_trash: true }), false);
+
+  // Create and trash 2 more Pages to exercise Empty Trash in light/dark at 1280px and 390px.
+  const bulkIds = [];
+  for (const label of ["Bulk Trash One", "Bulk Trash Two"]) {
+    const made = await tool(owner, "create_page", {
+      title: `${label} ${Date.now()}`,
+      markdown: `Body for ${label}.`,
+      nonce: crypto.randomUUID(),
+    });
+    assert.equal(made.status, 200);
+    const id = made.body.page_id;
+    bulkIds.push(id);
+    const readBulk = (await tool(owner, "read_page", { page_id: id })).body;
+    const trashedBulk = await tool(owner, "delete_page", {
+      page_id: id,
+      revision: readBulk.revision,
+      nonce: crypto.randomUUID(),
+    });
+    assert.equal(trashedBulk.status, 200);
+  }
+  await owner.goto(origin + "/");
+  await openTrash(owner);
+  const emptyTrashBtn = owner.getByRole("button", { name: "Empty Trash" });
+  await expect(emptyTrashBtn).toBeVisible();
+  await expect(owner.getByText(/hidden from collaborators/i)).toHaveCount(0);
+
+  for (const scheme of ["light", "dark"]) {
+    await owner.emulateMedia({ colorScheme: scheme });
+    await expect(owner.locator("html")).toHaveClass(scheme === "dark" ? /dark/ : /light/);
+    for (const width of [1280, 390]) {
+      await owner.setViewportSize({ width, height: 820 });
+      await expect(emptyTrashBtn).toBeVisible();
+      await owner.screenshot({
+        path: `${output}/trash-populated-${width}-${scheme}.png`,
+        animations: "disabled",
+      });
+    }
+  }
+
+  await owner.setViewportSize({ width: 1280, height: 820 });
+  for (const scheme of ["light", "dark"]) {
+    await owner.emulateMedia({ colorScheme: scheme });
+    await expect(owner.locator("html")).toHaveClass(scheme === "dark" ? /dark/ : /light/);
+    await emptyTrashBtn.click();
+    const emptyDialog = owner.locator('.empty-trash-confirmation[role="alertdialog"]');
+    await expect(emptyDialog).toBeVisible();
+    await expect(emptyDialog).toContainText("Permanently delete all 2 Pages in Trash?");
+    await owner.screenshot({
+      path: `${output}/trash-empty-dialog-${scheme}.png`,
+      animations: "disabled",
+    });
+    if (scheme === "light") {
+      await emptyDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(emptyDialog).toHaveCount(0);
+    } else {
+      await emptyDialog.getByRole("button", { name: "Empty Trash", exact: true }).click();
+    }
+  }
+
+  await expect(owner.getByText("Trash emptied")).toBeVisible({ timeout: 30000 });
+  await expect(owner.getByText("Trash is empty.")).toBeVisible();
+  await expect(emptyTrashBtn).toHaveCount(0);
+  for (const id of bulkIds) {
+    assert.equal((await tool(owner, "read_page", { page_id: id })).status, 404);
+  }
+  await owner.emulateMedia({ colorScheme: "light" });
+
   report.cleaned = true;
-  complete("Permanent deletion reviewed comments and collaborators, then removed the Page");
+  complete("Permanent deletion and Empty Trash removed trashed Pages");
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack || error.message;

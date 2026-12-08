@@ -79,11 +79,14 @@ export function mount(container: HTMLElement, options: ViewOutputOptions): { des
                 mounted = renderer.mount(container, { ...options, view$ });
               })
               .catch(() => {
-                if (!subscriber.closed) container.textContent = "This view couldn't be loaded.";
+                if (subscriber.closed) return;
+                container.textContent = "This view couldn't be loaded.";
+                container.dataset.viewLoad = "failed";
               });
             return () => {
               mounted?.destroy();
               container.replaceChildren();
+              delete container.dataset.viewLoad;
             };
           }),
       ),

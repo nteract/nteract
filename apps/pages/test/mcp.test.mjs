@@ -64,7 +64,8 @@ const INSTRUCTIONS_BUDGET = 1_400;
 test("the tool catalog and instructions fit their budgets", async () => {
   for (const [label, catalog] of [
     ["default (search on)", listedTools({})],
-    ["search off", tools],
+    ["search off", listedTools({ PAGES_SEARCH_INDEX: "false" })],
+    ["render links on", listedTools({ PAGES_RENDER_LINKS: "true" })],
   ]) {
     const size = JSON.stringify(catalog).length;
     assert.ok(
@@ -271,9 +272,36 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
 });
 
+test("read_page lists render only where render links are on", () => {
+  const renderOf = (list) =>
+    list.find((tool) => tool.name === "read_page").inputSchema.properties.render;
+  for (const off of [{}, { PAGES_RENDER_LINKS: "false" }, { PAGES_RENDER_LINKS: "yes" }]) {
+    assert.equal(renderOf(listedTools(off)), undefined, JSON.stringify(off));
+    assert.equal(renderOf(listedTools({ ...off, PAGES_SEARCH_INDEX: "false" })), undefined);
+  }
+  for (const on of [
+    { PAGES_RENDER_LINKS: "true" },
+    { PAGES_RENDER_LINKS: "true", PAGES_SEARCH_INDEX: "false" },
+  ]) {
+    const render = renderOf(listedTools(on));
+    assert.deepEqual(render.enum, ["link"], JSON.stringify(on));
+    assert.match(render.description, /^Opt-in:/);
+  }
+  // render is never required, so an ordinary read names no render.
+  assert.ok(
+    !tools.find((tool) => tool.name === "read_page").inputSchema.required.includes("render"),
+  );
+  // Only read_page changes; every other descriptor is the shared one.
+  const off = listedTools({ PAGES_SEARCH_INDEX: "false" });
+  for (const [index, tool] of off.entries()) {
+    if (tool.name !== "read_page") assert.equal(tool, tools[index], tool.name);
+  }
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" }), tools);
+});
+
 test("search_pages is listed and callable by default, and neither where search is off", async () => {
   // Search off: the tool list is `tools`, and a call names no tool.
-  const off = { ...env, PAGES_SEARCH_INDEX: "false" };
+  const off = { ...env, PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" };
   assert.equal(listedTools(off), tools);
   assert.equal(JSON.stringify(listedTools(off)), JSON.stringify(tools));
   const queryOf = (list) =>
@@ -297,7 +325,7 @@ test("search_pages is listed and callable by default, and neither where search i
   assert.match(queryOf(listedTools({})), /search_pages/);
   assert.deepEqual(listedTools({ PAGES_SEARCH_INDEX: "2" }), listedTools({}));
   // An invalid label is off, not the default.
-  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!" }), tools);
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!", PAGES_RENDER_LINKS: "true" }), tools);
 
   // Search on: listed after list_pages, read-only, and forwarded unchanged.
   const gated = env;
@@ -636,6 +664,58 @@ test("MCP change budgets count both representations, escaping and the JSON-RPC I
       assert.equal(failure.revision, "r3");
     }
   }
+  // The optional active_nodes hint shrinks before a delta that fits without
+  // it is refused: the host sized it against one copy of the body.
+  const hinted = {
+    page_id: pageId,
+    revision: "r3",
+    changes: [],
+    active_nodes: Array.from({ length: 18 }, (_, i) => ({
+      node_id: `${i}@${"a".repeat(120)}`,
+      seconds_since_edit: 2,
+      author_kind: "human",
+    })),
+  };
+  const shrunk = await handleMcp(
+    request("tools/call", {
+      name: "read_page_changes",
+      arguments: { page_id: pageId, since_revision: "r2", max_bytes: 4096 },
+    }),
+    async () => Response.json(hinted),
+  );
+  const shrunkBytes = new Uint8Array(await shrunk.arrayBuffer());
+  assert.ok(shrunkBytes.length <= 4096);
+  const kept = JSON.parse(new TextDecoder().decode(shrunkBytes)).result;
+  assert.notEqual(kept.isError, true, "the delta is served");
+  assert.deepEqual(kept.structuredContent.changes, []);
+  assert.equal(kept.structuredContent.active_nodes_truncated, true);
+  const keptNodes = kept.structuredContent.active_nodes ?? [];
+  assert.ok(keptNodes.length > 0 && keptNodes.length < 18, "newest entries stay");
+  assert.deepEqual(keptNodes, hinted.active_nodes.slice(0, keptNodes.length));
+  assert.deepEqual(JSON.parse(kept.content[0].text), kept.structuredContent);
+  // A hint that is only the incomplete flag gives way too, and the text copy
+  // follows it.
+  const delta = { page_id: pageId, revision: "r3", changes: [{ text: "x".repeat(2000) }] };
+  const changesCall = (maxBytes, answer) =>
+    handleMcp(
+      request("tools/call", {
+        name: "read_page_changes",
+        arguments: { page_id: pageId, since_revision: "r2", max_bytes: maxBytes },
+      }),
+      async () => Response.json(answer),
+    );
+  const bare = new Uint8Array(await (await changesCall(65536, delta)).arrayBuffer());
+  assert.ok(bare.length >= 4096);
+  const flagged = await changesCall(bare.length, { ...delta, active_nodes_truncated: true });
+  const unflagged = JSON.parse(await flagged.text()).result;
+  assert.notEqual(unflagged.isError, true, "the delta is served without the flag");
+  assert.equal("active_nodes_truncated" in unflagged.structuredContent, false);
+  assert.deepEqual(unflagged.structuredContent.changes, delta.changes);
+  assert.deepEqual(JSON.parse(unflagged.content[0].text), unflagged.structuredContent);
+  const refused = await changesCall(bare.length - 1, { ...delta, active_nodes_truncated: true });
+  const refusal = JSON.parse(await refused.text()).result;
+  assert.equal(refusal.isError, true, "a delta over the budget is still refused");
+  assert.equal(refusal.structuredContent.code, "changes_budget_exceeded");
   const tooLarge = await handleMcp(
     request(
       "tools/call",

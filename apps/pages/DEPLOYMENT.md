@@ -34,6 +34,7 @@ state, find out which kind it is.
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Backup only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Projection, in a Catalog object's SQLite | `comment_inbox_threads` | Each account's comment inbox rows, one per thread, built from each Page's comments document. Written while the inbox is on, the default | Rebuild: a Page host pushes its rows again on its next comment change. Arrival order follows the rebuild |
 | Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written while the inbox is on, the default | Backup only. Read marks have no other copy, and an inbox refuses a lower revision |
+| Normative, in a Durable Object | `host/render-link/<jti>` in a Page host | The render links spent on the Page that have not expired, so each opens once. Written only while `PAGES_RENDER_LINKS` is `true` | Backup only. Losing a record lets its link open again until it expires, ten minutes at most |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Backup. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -154,6 +155,56 @@ The comment inbox push is on by default
   answers a push with 404. Rows and records stay where they
   are; comments, revocations and moves to Trash in that time reach no inbox
   until the inbox is on again and the Page's host loads.
+
+## Recent edit activity
+
+The `active_nodes` hint on `read_page` and `read_page_changes` is on by
+default ([Progress and presence](REFERENCE.md#progress-and-presence)). With it
+on, a commit adds microseconds; one of 10,000 patches stays near a millisecond,
+since a commit records at most 256 edits per block. A read that follows a
+burst of commits looks up node ids once per edited block on the live document
+and holds the Page's host while it does: about 4 ms per hundred paragraphs
+edited, near 40 ms when edits span a thousand, and about half a second when
+they span ten thousand. Memory is bounded at 32 unread commits and 1,024 edit
+positions per Page.
+
+| `PAGES_ACTIVE_NODES` | The `active_nodes` hint |
+| --- | --- |
+| Unset, empty, `true`, `1`, `on` or `yes`, in any letter case | On |
+| Anything else, such as `false` | Off |
+
+## Render links
+
+Render links are off by default
+([Render links](REFERENCE.md#render-links)).
+
+| `PAGES_RENDER_LINKS` | Render links |
+| --- | --- |
+| `true`, after trimming | On |
+| Unset, or anything else | Off |
+
+- **What turning it on allows.** A member's agent can open a Page it can
+  read in a browser that has not signed in, for up to ten minutes per link.
+  That includes a Page limited to an organization or a company domain. An
+  operator who needs every reader signed in leaves the flag off.
+- **On.** `edit_page` `set_view` answers for eligible agent credentials on
+  Pages include `preview: { url, expires_at, hint }` for that view.
+  `read_page` lists `render` and, when a call passes `render: "link"`, mints
+  a link to the whole Page or one view. The gateway serves
+  `/render/<page_id>/session`, `/connect`, `/sync` and `/assets/<asset_id>`. Each
+  exchange writes one `host/render-link/<jti>` record in the Page host, and
+  the host deletes expired records as it writes new ones. The routes need
+  `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`: the link and the origin check both use it.
+- **Off.** `set_view` answers carry no `preview`. `read_page` doesn't list
+  `render`. An authenticated call with it and otherwise valid arguments
+  answers 404 `render_unavailable` without asking a Page host, as does every
+  render route. No Page host reads
+  or writes `host/render-link/` records. Records left from an on period stay
+  until they are replaced or the Page is purged.
+- **Turning it off ends every render.** The flag is checked on each request,
+  so open render sessions end at their next request. A link minted before
+  and not yet spent still opens once if the flag returns within its ten
+  minutes.
 
 ## Optional Slack Work Objects
 
@@ -980,6 +1031,26 @@ at a renewal, the session and the organization evidence still renew; only the
 credential is missing, and member search is unavailable until the next
 renewal obtains one.
 
+#### authsu OAuth resource server
+
+When `PAGES_AUTHSU_URL` is set, Pages acts as an OAuth resource server of
+authsu rather than running its own `/oauth/*` authorization server:
+
+- `/.well-known/oauth-protected-resource` advertises `resource: <origin>` and
+  `/.well-known/oauth-protected-resource/mcp` advertises
+  `resource: <origin>/mcp`, both pointing `authorization_servers` at authsu
+  with scopes `pages:read`, `pages:write`, and `pages:share`.
+- `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, and
+  `/.well-known/oauth-authorization-server` return `404`.
+- `Authorization: Bearer susu_at_...` tokens on `/mcp`, `/api/tools`,
+  `/api/pages`, page tag routes, and `GET /whoami` are introspected live
+  against `<issuer>/oauth/introspect` using the same HTTP Basic credential
+  (`app.susu.dev` + `PAGES_AUTHSU_CLIENT_SECRET`). Without a usable secret,
+  bearer tokens are never accepted and return a retryable `503`.
+- When authsu includes an RFC 8693 `act.sub` claim, Pages records it as a
+  verified `actor: { id }` on edits, comments, sources, and presence instead of
+  client-asserted headers.
+
 ### Kilo sign-in
 
 A Kilo deployment needs two more settings, and refuses to sign anyone in
@@ -989,18 +1060,26 @@ without them:
   under, such as `pages-dev`. Pages sends it in place of its own address, and
   Kilo sends the browser back to the address it holds for that name.
 - `PAGES_KILO_EXCHANGE_SECRET`, a Worker secret of 32 characters or more: what
-  Kilo checks when Pages trades a sign-in code or an agent token. On a
-  deployment that binds `STS`, the bundle supplies it.
+  Kilo checks when Pages trades a sign-in code or an agent token, and when it
+  searches an organization's members. On a deployment that binds `STS`, the
+  bundle supplies it. The name is optional there: a bundle that omits it
+  leaves the deployment with no shared secret, and Pages proves every Kilo
+  call with an STS service token instead. Dropping the name from the grant is
+  how the secret is retired; sign-in, agent tokens and member search keep
+  working. A secret that is set but unusable is a misconfiguration, never a
+  silent switch to scoped calls.
 
 Two optional variables move Pages' server-to-server calls from that shared
-secret to short-lived STS service tokens. An enabled flag requires the `STS` binding; if minting is
-unavailable the call fails rather than falling back to the shared secret.
-Leave a flag unset or false to keep that call on the shared secret.
+secret to short-lived STS service tokens. A call is scoped when its flag is
+enabled, or when the deployment has no shared secret at all; either way it
+requires the `STS` binding, and if minting is unavailable the call fails rather
+than falling back to the shared secret. Leave both flags unset to keep every
+call on the shared secret.
 
-- `PAGES_KILO_SCOPED_EXCHANGE=true`: the browser code exchange sends a token
-  for `web:pages-auth.exchange`, plus the callback `origin` and the
-  `verifier` that matches the `challenge` Kilo recorded at sign-in. The
-  callback state is prefixed `s1_`.
+- `PAGES_KILO_SCOPED_EXCHANGE=true`: the browser code exchange and the agent
+  token exchange send a token for `web:pages-auth.exchange`. The browser
+  callback also sends its `origin` and the `verifier` that matches the
+  `challenge` Kilo recorded at sign-in, and its state is prefixed `s1_`.
 - `PAGES_KILO_SCOPED_DIRECTORY=true`: member search and resolve send a token
   for `web:pages-auth.organization-members.read` instead of the secret. The
   searcher's proof is unchanged.
@@ -1074,11 +1153,13 @@ treats a bearer as a Kilo token when it is a three-part JWT whose unverified
 `aud` is `PAGES_KILO_AUDIENCE` and whose `tokenPurpose` is
 `delegated-workload` ([worker/kilo-token.ts](worker/kilo-token.ts)). Those
 claims only choose the check; they never become identity. Pages trades the
-token at Kilo's exchange, the same call the browser sign-in makes:
+token at Kilo's exchange, the same call the browser sign-in makes, with the
+shared secret, or with a service token for `web:pages-auth.exchange` when the
+deployment has no secret or `PAGES_KILO_SCOPED_EXCHANGE=true`:
 
 ```http
 POST <PAGES_KILO_APP_URL>/api/pages-auth/exchange
-Authorization: Bearer <PAGES_KILO_EXCHANGE_SECRET>
+Authorization: Bearer <PAGES_KILO_EXCHANGE_SECRET or the STS service token>
 Content-Type: application/json
 
 {"token": "<token>", "audience": "<PAGES_KILO_AUDIENCE>"}
@@ -1757,8 +1838,10 @@ A deployment can have the Worker read its Pages runtime secrets from the
 
 `services` is a deployment's own field, like the D1 and R2 bindings, so it is
 not in the package. Binding it is the whole switch: a Worker with `env.STS`
-always requires `PAGES_KILO_EXCHANGE_SECRET` and `NOTEBOOK_CLOUD_APP_SESSION_KEYS`
-from the bundle. Slack previews are optional. Leave `PAGES_SLACK_TEAM_ID` unset
+always requires `NOTEBOOK_CLOUD_APP_SESSION_KEYS` from the bundle, and takes
+`PAGES_KILO_EXCHANGE_SECRET` when the grant holds it (see Kilo sign-in above:
+without it every Kilo call mints an STS service token). Slack previews are
+optional. Leave `PAGES_SLACK_TEAM_ID` unset
 or empty to keep previews off (404); no Slack credentials are required or
 passed to handlers. Before setting the team ID, provision `PAGES_SLACK_BOT_TOKEN`
 and `PAGES_SLACK_SIGNING_SECRET` in the deployment's STS grant. Both then
@@ -1766,8 +1849,13 @@ become mandatory, even for requests unrelated to Slack.
 
 Each required name must be a non-empty string. If it is absent or listed as
 `missing`, the request fails with `500 server_misconfigured`. Logs name the
-missing keys, never their values. STS is authoritative: local copies cannot
-mask a broken grant. Deployments without STS continue to use their own values.
+missing keys, never their values. The keyring is the only required name; the
+Kilo exchange secret is optional, and a grant that omits the name leaves the
+deployment minting STS service tokens for every Kilo call. An entry the grant
+still holds with no value is a fault, not a retirement, so a broken grant
+cannot retire the secret silently. STS is authoritative: local copies cannot
+mask a broken grant, and a Worker that binds it never reads its own copy of a
+bundled name. Deployments without STS continue to use their own values.
 
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;

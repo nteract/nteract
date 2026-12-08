@@ -231,10 +231,10 @@ mod tests {
         const SIZE: usize = 32 * 1024 * 1024;
         let held: Vec<u8> = Vec::with_capacity(SIZE);
         assert!(allocated_bytes() >= SIZE as f64);
-        assert!(peak_allocated_bytes() >= SIZE as f64);
-        assert!(peak_allocated_bytes() >= allocated_bytes());
+        let peak_while_held = peak_allocated_bytes();
+        assert!(peak_while_held >= SIZE as f64);
         drop(held);
-        assert!(peak_allocated_bytes() >= SIZE as f64);
+        assert!(peak_allocated_bytes() >= peak_while_held);
     }
 
     #[test]

@@ -611,6 +611,168 @@ test("retiring cancels a lookup, drops the document, and nothing opens again", a
   assert.equal(other.sources.doc, undefined);
 });
 
+// Longer than every retry, lookup timeout and look-again window together.
+const PAST_EVERY_TIMER = 600_000;
+
+/** A replica whose link the test drops, as the reader's disconnect does. */
+function linkedReplica(options = {}) {
+  const link = { up: true };
+  const r = replica({ linked: () => link.up, ignoreAbort: true, ...options });
+  return {
+    ...r,
+    /** Drop the link and halt. Right after it no timer is armed. */
+    async halt() {
+      link.up = false;
+      r.sources.halt();
+      assert.equal(
+        r.scheduler.actions.filter((action) => !action.closed).length,
+        0,
+        "no timer is armed after the halt",
+      );
+      await tick();
+    },
+    async runOut() {
+      r.advance(PAST_EVERY_TIMER);
+      await tick();
+    },
+  };
+}
+
+test("a halt during a lookup closes it, and its answer or any timer changes nothing", async () => {
+  const r = linkedReplica();
+  r.sources.discovered(named());
+  await tick();
+  assert.equal(r.state().name, "opening");
+  await r.halt();
+  assert.deepEqual(r.state(), { name: "closed" });
+  assert.equal(r.repo.calls[0].signal.aborted, true);
+  // The find answers after the abort, as one already on its way does.
+  r.repo.calls[0].resolve(handleOf(sourcesDoc()));
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "closed" });
+  assert.equal(r.repo.calls.length, 1);
+  assert.equal(r.sources.doc, undefined);
+});
+
+test("a halt while retrying clears the retry, and nothing looks again", async () => {
+  const r = linkedReplica();
+  r.sources.discovered(named());
+  await tick();
+  r.repo.calls[0].reject(Error("network"));
+  await tick();
+  assert.equal(r.state().name, "retrying");
+  await r.halt();
+  assert.deepEqual(r.state(), { name: "closed" });
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "closed" });
+  assert.equal(r.repo.calls.length, 1);
+});
+
+test("a halt with a derivation pending steps nothing when it settles", async () => {
+  let release;
+  const r = linkedReplica({ derive: () => new Promise((resolve) => (release = resolve)) });
+  r.sources.connected();
+  await tick();
+  await r.halt();
+  release(DERIVED);
+  await tick();
+  assert.deepEqual(r.state(), { name: "closed" });
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "closed" });
+  assert.equal(r.repo.calls.length, 0);
+});
+
+/** A replica whose derived lookups missed until it rests, cooling. */
+async function resting() {
+  const r = linkedReplica();
+  r.sources.discovered(none);
+  const stop = r.sources.demand();
+  await tick();
+  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
+    r.repo.calls.at(-1).reject(missing());
+    await tick();
+    if (attempt < MISSING_ATTEMPTS) r.advance(retryDelay(attempt));
+    await tick();
+  }
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
+  return { r, stop };
+}
+
+test("a halt while an absent replica rests ends the rest, keeps its answer and looks nothing up", async () => {
+  const { r, stop } = await resting();
+  await r.halt();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
+  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
+  stop();
+});
+
+test("a halt drops an ask that waited for the window, so no lookup runs when it would end", async () => {
+  const { r, stop } = await resting();
+  // A second widget asks during the rest.
+  r.sources.want();
+  await tick();
+  assert.deepEqual(r.state(), {
+    name: "absent",
+    id: DERIVED,
+    misses: 1,
+    cooling: true,
+    asked: true,
+  });
+  await r.halt();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
+  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
+  stop();
+});
+
+test("after a halt with no link and no stored copy, an ask starts no lookup and arms no timer", async () => {
+  for (const start of ["closed", "absent", "opening"]) {
+    const r = replica({ linked: () => false, stored: () => false });
+    if (start === "absent") {
+      r.sources.discovered(none);
+      await tick();
+    }
+    if (start === "opening") {
+      r.sources.discovered(named());
+      await tick();
+    }
+    const calls = r.repo.calls.length;
+    r.sources.halt();
+    r.sources.want();
+    const stop = r.sources.demand();
+    await tick();
+    r.sources.want();
+    await tick();
+    assert.equal(r.repo.calls.length, calls, `${start}: no lookup`);
+    assert.equal(
+      r.scheduler.actions.filter((action) => !action.closed).length,
+      0,
+      `${start}: no timer`,
+    );
+    r.advance(PAST_EVERY_TIMER);
+    await tick();
+    assert.equal(r.repo.calls.length, calls, `${start}: none later either`);
+    stop();
+  }
+});
+
+test("a halt leaves an open document installed", async () => {
+  const r = linkedReplica();
+  r.sources.discovered(named());
+  await tick();
+  const handle = handleOf(sourcesDoc({ usage: {} }));
+  r.repo.calls[0].resolve(handle);
+  await tick();
+  await r.halt();
+  await r.runOut();
+  assert.deepEqual(r.state(), { name: "ready", id: ID });
+  assert.equal(r.sources.doc, handle.doc());
+  assert.equal(r.repo.calls.length, 1);
+});
+
 test("the replica exposes its state and the document's value, and no handle", async () => {
   const r = replica();
   r.sources.discovered(named());

@@ -48,6 +48,7 @@ const settled = (type, attempt = 2) => ({ type, attempt });
 const cooled = { type: "cooled" };
 const retire = { type: "retire" };
 const close = { type: "close" };
+const halt = { type: "halt" };
 
 const lookup = (attempt, id = S1) => ({ type: "lookup", attempt, id });
 const cancel = (attempt) => ({ type: "cancel", attempt });
@@ -619,11 +620,61 @@ const ROWS = [
   lateCooled(retired),
   row("retired: retire again", retired, retire, no(retired, REJECT.retired)),
   row("retired: close", retired, close, no(retired, REJECT.retired)),
+
+  // The connection closed and no other follows: afterwards no lookup is in
+  // flight and no timer is armed, whatever the state was.
+  ...[closed, closedMissed, checked, unserved, unreadable, failed, ready(), retired].map((state) =>
+    row(`${state.name}: a halt changes nothing`, state, halt, no(state, REJECT.idle)),
+  ),
+  row(
+    "absent: a halt while resting changes nothing",
+    missed,
+    halt,
+    no(missed, REJECT.idle),
+    "resting",
+  ),
+  row(
+    "absent: a halt with no misses changes nothing",
+    absent,
+    halt,
+    no(absent, REJECT.idle),
+    "resting",
+  ),
+  row(
+    "cooling: a halt clears the timer and keeps the misses",
+    cooling,
+    halt,
+    go(missed, [clearTimer]),
+    "cooling",
+  ),
+  row(
+    "cooling, asked: a halt drops the ask with the timer, so no lookup runs",
+    asked,
+    halt,
+    go(missed, [clearTimer]),
+    "cooling",
+  ),
+  row("opening: a halt cancels the lookup", opening(2), halt, go(closed, [cancel(2)]), "lookup"),
+  row(
+    "opening after misses: a halt cancels the lookup and keeps the misses",
+    opening(1, S1, "derived", 2),
+    halt,
+    go(closedMissed, [cancel(1)]),
+    "lookup",
+  ),
+  row(
+    "opening from storage: a halt cancels the read and forgets its answer",
+    opening(1, S1, "stored"),
+    halt,
+    go(closed, [cancel(1), forget()]),
+    "stored",
+  ),
+  row("retrying: a halt clears the retry", retrying(2), halt, go(closed, [clearTimer])),
 ];
 
 test("the host-doc-open table covers every state and event", async () => {
   const result = await runTable(hostDocOpenMachine, ROWS);
-  assert.equal(result.pairs, 90);
+  assert.equal(result.pairs, 99);
   assert.equal(result.unreachable, 0);
 });
 
@@ -728,4 +779,36 @@ test("a discovery answer becomes one event", () => {
     answer("unreadable"),
   );
   assert.deepEqual(event({ documents: { page, sources: null } }), answer("unreadable"));
+});
+
+test("after a halt nothing is in flight or armed, and a late timer or lookup answer is rejected", () => {
+  const timers = new Set(["lookup", "schedule", "cool"]);
+  for (const start of [
+    closed,
+    absent,
+    missed,
+    cooling,
+    asked,
+    opening(1),
+    retrying(2),
+    failed,
+    ready(),
+  ]) {
+    const halted = hostDocOpenMachine.step(start, halt);
+    const state = halted.rejected ? start : halted.state;
+    assert.ok(!["opening", "retrying"].includes(state.name), JSON.stringify(state));
+    assert.ok(!state.cooling, JSON.stringify(state));
+    assert.ok(!halted.effects.some((effect) => timers.has(effect.type)));
+    // A late timer or lookup answer after the halt starts nothing.
+    for (const late of [
+      cooled,
+      ...["timer", "opened", "lookupFailed", "unknown"].flatMap((type) => [
+        settled(type, 1),
+        settled(type, 2),
+      ]),
+    ]) {
+      const after = hostDocOpenMachine.step(state, late);
+      assert.ok(after.rejected, `${state.name} took a late ${late.type}`);
+    }
+  }
 });

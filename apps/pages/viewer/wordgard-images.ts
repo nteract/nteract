@@ -13,10 +13,19 @@ import { matchesCurrentFocus, watchFocusHistory } from "./expanded-history.ts";
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type ImageAttrs = import("./image-lifecycle.ts").ImageAttrs;
 export type ImageNodeAttrs = ImageAttrs & { align?: unknown };
+/** How a read-only page loads its images (wordgard-page-config.ts): at
+ * once, from the addresses `address` maps stored ones to, in the theme
+ * `theme` holds. */
+export type ImageLoading = {
+  eager: boolean;
+  address: ((url: unknown) => unknown) | null;
+  theme: Pick<import("./theme.ts").ThemeStore, "getSnapshot" | "subscribe"> | null;
+};
 export type ImageWidgetValue = {
   attrs: ImageNodeAttrs;
   comments: EmbedComments | null;
   expand: boolean;
+  loading: ImageLoading | null;
 };
 export type ImageMountState = {
   stopHistory: () => void;
@@ -68,8 +77,9 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
   eq: (a, b) =>
     IMAGE_COMPARE_KEYS.every((key) => a.attrs[key] === b.attrs[key]) &&
     a.comments === b.comments &&
-    a.expand === b.expand,
-  render({ attrs, comments, expand }, editor) {
+    a.expand === b.expand &&
+    a.loading === b.loading,
+  render({ attrs, comments, expand, loading }, editor) {
     const doc = editor.dom.ownerDocument;
     const dom = doc.createElement("span");
     dom.className = "pages-image";
@@ -95,6 +105,9 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
     let autoOpened = false;
 
     const lifecycle = imageLifecycle(slot, attrs, {
+      ...(loading?.eager && { eager: true }),
+      ...(loading?.address && { address: loading.address }),
+      ...(loading?.theme && { store: loading.theme }),
       onChange: (phase) => {
         dom.dataset.imageState = phase;
         if (expandButton) expandButton.hidden = phase !== "ready";
@@ -215,12 +228,16 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
 /**
  * Draw Page images. `expand` adds the Expand control and the click and
  * double-click that open the expanded viewer. `comments`
- * (`{ allowed, open(dom) }`) adds Comment on image.
+ * (`{ allowed, open(dom) }`) adds Comment on image. `loading` (ImageLoading)
+ * loads each image at once, from a mapped address or in a fixed theme;
+ * without it an image loads lazily from its stored address in the tab's
+ * theme.
  */
 export const wordgardImages = ({
   comments = null,
   expand = false,
-}: { comments?: EmbedComments | null; expand?: boolean } = {}) =>
+  loading = null,
+}: { comments?: EmbedComments | null; expand?: boolean; loading?: ImageLoading | null } = {}) =>
   Decoration.Tag.shape(
     PagesImage,
     (tag) => {
@@ -232,7 +249,7 @@ export const wordgardImages = ({
           class: "pages-image-node",
           ...(validAlignment(align) && { "data-image-align": align }),
         },
-        [image.of({ attrs, comments, expand })],
+        [image.of({ attrs, comments, expand, loading })],
       );
     },
     { atom: true },

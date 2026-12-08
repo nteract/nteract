@@ -184,6 +184,7 @@ const SUITES = Object.freeze([
     optIn: true,
   },
   { name: "revocation", harness: sharing("--revocation"), timeout: 4 * minute },
+  { name: "listing-return", harness: sharing("--listing-return"), timeout: 3 * minute },
   { name: "projects", harness: sharing("--projects"), timeout: 6 * minute },
   { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
   {
@@ -199,6 +200,7 @@ const SUITES = Object.freeze([
   { name: "card-images", harness: sharing("--card-images"), timeout: 6 * minute },
   { name: "card-alarm", harness: sharing("--card-alarm"), timeout: 6 * minute },
   { name: "card-backfill", harness: sharing("--card-backfill"), timeout: 6 * minute },
+  { name: "render-link", harness: sharing("--render-link"), timeout: 3 * minute },
   {
     name: "oauth",
     harness: ["scripts/local-oauth-e2e.mjs"],

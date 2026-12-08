@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./ProjectView.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
+      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./ProjectView.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },

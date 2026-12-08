@@ -101,6 +101,13 @@ export type HostConnectionIdentity = {
   trusted?: boolean;
   context?: TrustedContext;
   origin?: TrustedOrigin;
+  /**
+   * `false`: no ephemeral frame reaches this connection, neither a host
+   * message (`broadcast`) nor another connection's relayed frame. Whether
+   * its own ephemeral frames are dropped is the policy's `ephemeral` hook.
+   * Unset, it takes part like any reader.
+   */
+  ephemeral?: boolean;
   [key: string]: unknown;
 };
 
@@ -202,7 +209,7 @@ export type SyncHostPolicy = {
 };
 
 export type HostEventMap = {
-  change: { id: string; patches: A.Patch[]; heads: string[] };
+  change: { id: string; patches: A.Patch[]; heads: string[]; beforeHeads: string[] };
   "heads-changed": { id: string; heads: string[] };
   ephemeral: { id: string; senderId: string; message: EphemeralEnvelope };
 };
@@ -709,7 +716,8 @@ export class SyncHost {
   }
 
   /**
-   * Send a host message to every reader of `id` (or one connection).
+   * Send a host message to every reader of `id` (or one connection) that
+   * takes ephemeral frames.
    */
   broadcast(
     id: string,
@@ -719,7 +727,7 @@ export class SyncHost {
     const doc = this.#docs.get(id);
     if (!doc) return;
     for (const conn of to ? [to] : doc.conns.keys())
-      if (this.#deliverable(conn, doc))
+      if (conn.ephemeral !== false && this.#deliverable(conn, doc))
         conn.transport.send({
           t: "eph",
           doc: id,
@@ -831,6 +839,7 @@ export class SyncHost {
         id: doc.id,
         patches: A.diff(live, before, heads),
         heads,
+        beforeHeads: before,
       });
     this.#emit("heads-changed", { id: doc.id, heads });
     this.#fanOut(doc, origin);
@@ -1290,7 +1299,7 @@ export class SyncHost {
     if (!conn.trusted)
       this.#emit("ephemeral", { id: doc.id, senderId: sender.id, message: frame.e });
     for (const other of doc.conns.keys())
-      if (other !== conn && this.#deliverable(other, doc))
+      if (other !== conn && other.ephemeral !== false && this.#deliverable(other, doc))
         other.transport.send({ t: "eph", doc: doc.id, e: frame.e, sender });
   }
 }

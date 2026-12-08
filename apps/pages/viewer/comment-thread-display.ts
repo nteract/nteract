@@ -5,6 +5,7 @@ import * as A from "@automerge/automerge/slim";
 import { isAgentAuthor } from "../model/comment-actor.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import { markerParents } from "../model/richtext-format.ts";
+import { actorIdOf, agentDisplayName } from "./agent-identity.ts";
 import { presenceColor } from "./presence-color.ts";
 
 export type CommentAuthor =
@@ -12,6 +13,7 @@ export type CommentAuthor =
       principal?: string;
       displayName?: string;
       driver?: string;
+      actor?: { id?: unknown } | null;
       agent?: { name?: unknown; model?: unknown } | null;
     }
   | null
@@ -151,13 +153,15 @@ const label = (value: unknown): string | null =>
  */
 export function attribution(author: CommentAuthor): CommentAttribution {
   const person = author?.displayName?.trim() || "Collaborator";
-  const driver = author?.driver?.trim() || "";
-  const agent = isAgentAuthor(author);
-  const agentName = agent ? label(author?.agent?.name) : null;
-  const model = agent ? label(author?.agent?.model) : null;
+  const actor = actorIdOf(author);
+  const driver = actor ? "" : author?.driver?.trim() || "";
+  const agent = Boolean(actor) || isAgentAuthor(author);
+  const agentName = actor ? agentDisplayName(actor) : agent ? label(author?.agent?.name) : null;
+  const model = actor || !agent ? null : label(author?.agent?.model);
   const name = agentName ?? (agent ? driver : person);
-  const via = agentName && agentName.toLowerCase() !== driver.toLowerCase() ? driver : null;
-  const { background, foreground } = presenceColor(author?.principal, driver);
+  const via =
+    !actor && agentName && agentName.toLowerCase() !== driver.toLowerCase() ? driver : null;
+  const { background, foreground } = presenceColor(author?.principal, actor ?? driver);
   return {
     agent,
     name,
@@ -170,7 +174,9 @@ export function attribution(author: CommentAuthor): CommentAttribution {
     personInitials: initials(person),
     color: background,
     foreground,
-    key: `${author?.principal ?? ""}/${driver.toLowerCase()}/${agent ? "" : person}${agentName ? `/${agentName}` : ""}`,
+    key: actor
+      ? `${author?.principal ?? ""}/${actor}`
+      : `${author?.principal ?? ""}/${driver.toLowerCase()}/${agent ? "" : person}${agentName ? `/${agentName}` : ""}`,
   };
 }
 

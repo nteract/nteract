@@ -10,6 +10,7 @@
  *   largeBody: boolean,
  *   longTimeout: boolean,
  *   domainView: boolean,
+ *   renderLinks: boolean,
  *   imageSource: boolean,
  *   needsReceipt: boolean,
  * }} LocalSharingSuite
@@ -23,6 +24,7 @@ const SUITE_DEFAULTS = {
   largeBody: false,
   longTimeout: false,
   domainView: false,
+  renderLinks: false,
   imageSource: false,
   needsReceipt: false,
 };
@@ -84,6 +86,7 @@ export const SUITES = Object.freeze(
       worker: "local-unopened-worker.mjs",
       ipc: true,
     },
+    { flag: "--listing-return", script: "scripts/listing-return-smoke.mjs" },
     { flag: "--projects", script: "scripts/projects-smoke.mjs" },
     { flag: "--dashboard", script: "scripts/dashboard-smoke.ts" },
     { flag: "--revocation", script: "scripts/revocation-smoke.mjs" },
@@ -101,6 +104,7 @@ export const SUITES = Object.freeze(
     { flag: "--card-images", script: "scripts/card-images-smoke.mjs" },
     { flag: "--card-alarm", script: "scripts/card-alarm-smoke.mjs" },
     { flag: "--card-backfill", script: "scripts/card-backfill-smoke.mjs" },
+    { flag: "--render-link", script: "scripts/render-link-smoke.mjs", renderLinks: true },
     {
       flag: "--listing-bench",
       script: "scripts/listing-benchmark.mjs",

@@ -1,3 +1,4 @@
+import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
 import React, {
@@ -34,7 +35,7 @@ import {
 import { useCommentAuthorPictures } from "./comment-author-pictures.ts";
 import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
-import { observeSignedOut, request, tool } from "./request.ts";
+import { isUnansweredFailure, observeSignedOut, request, tool } from "./request.ts";
 import {
   PAGE_RECONNECTING,
   reconnectingCopy,
@@ -81,7 +82,6 @@ import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
-import { ProjectsIndex } from "./IndexViews.tsx";
 import { InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
 import { InboxMarks } from "./comment-inbox-marks.ts";
@@ -92,7 +92,7 @@ import {
   moveToTrashError,
   purgeGrant,
   restorePage,
-} from "./trash.ts";
+} from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
 import { listingCache } from "./listing-cache.ts";
 import { PageRefs } from "./page-refs.ts";
@@ -121,6 +121,7 @@ import { timer } from "rxjs";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
+import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -246,13 +247,30 @@ const IDLE_COMPOSER_STORE = new Store(
   Object.freeze({ state: Object.freeze({ name: "idle" }), composer: null, body: "" }),
 );
 
+// A render link (render-route.ts): its token leaves the address before
+// anything else runs, and the app never mounts. The render page loads with
+// the editor and its stylesheet (render-page.ts) under the load deadline
+// armed here, ahead of the rest of the shell. `editor` is read only once
+// this module has run, so a throw below still leaves the page an end state:
+// failed when `editor` was never built, and the render page's own otherwise.
+const render = takeRenderRoute(location, history);
+if (render)
+  bootRenderPage(
+    render,
+    window,
+    () => editor.readyWhile(() => true),
+    (module, loadMs) => module!.renderPage({ ...render, loadMs }),
+  );
 // Opening a Page rewrites the address to its canonical path, and the library
 // rewrites its own, both dropping the query, so read the opening settings
 // before anything routes. `?grid=1` asks for the grid, so it becomes the
-// remembered display that every library this tab mounts opens on.
-glideSettings();
-marginRequested();
-if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
+// remembered display that every library this tab mounts opens on. A render
+// page reads none of them.
+if (!render) {
+  glideSettings();
+  marginRequested();
+  if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
+}
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
 // boot on a Page, Project content and Home (/), Home at low priority; on the
@@ -260,19 +278,20 @@ if (gridRequested()) writeDisplayMode(globalThis.window, "grid");
 // (wasm-preload.ts editorBoot, which theme.js reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
 // `editor.module` directly. A failed module or style import, or a Mermaid renderer that fails
-// to load later, asks the server for its build. Starting the import also
+// to load later, asks the server for its build, except on a render page,
+// which requests only its own routes. Starting the import also
 // preloads the WASM where theme.js didn't, so both download together.
 const editor = new EditorLoader({
   load: () => {
     preloadWasm(document);
     return import("./page-editor.ts").then((module) => {
-      module.onRendererUnavailable(() => void buildMonitor.check());
+      if (!render) module.onRendererUnavailable(() => void buildMonitor.check());
       return module;
     });
   },
   // Home warms the editor code. Only opening or creating a Page needs its styles.
   loadStyles: () => import("./wordgard.css"),
-  checkBuild: () => buildMonitor.check(),
+  checkBuild: () => render || buildMonitor.check(),
 });
 if (editorBoot(readPageRoute(location.href)).start) editor.start();
 // The routed Page's read-only preview from the head script's discovery
@@ -336,6 +355,7 @@ const inboxCount = new InboxCount({
 // The inbox screen is its own chunk: the library at / never needs it. A
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
+const ProjectsIndex = lazyDialog((module) => module.ProjectsIndex);
 const Inbox = lazy(() => import("./Inbox.tsx").then((module) => ({ default: module.Inbox })));
 // So is the Comments panel's Next waiting thread control, loaded when the
 // panel shows a thread while threads wait or the count is unknown. Its chunk
@@ -601,12 +621,12 @@ function App() {
    * when a request is in flight, after a create or move this tab made. Page
    * listings belong to their screens: the library lists its own view, and
    * the picker walks every Page only while it is open. */
-  const refresh = async ({ fresh = false } = {}) => {
+  const refresh = async ({ fresh = false, listProjects = true } = {}) => {
     const identity = authentication.current?.identity;
     if (!identity) return;
     const revision = ++catalogRevision.current;
     // A failure leaves the Project filter empty and everything else usable.
-    void projectList.request(identity.principal, { fresh }).catch(() => {});
+    if (listProjects) void projectList.request(identity.principal, { fresh }).catch(() => {});
     const closing = host.closingPages();
     const local = await listLocalPages(identity).catch(() => []);
     const stillCurrent = () =>
@@ -757,12 +777,6 @@ function App() {
           // Only disclosed Project metadata may canonicalize a legacy document link.
           setProjectOpen(value.project_id);
           writePageRoute(value.project_id, { replace: true });
-          void listProjectPages(tool, value.project_id).then(
-            (pages) => {
-              if (current()) setProjectPages({ pageId: next.pageId, pages });
-            },
-            () => {},
-          );
         }
       },
     });
@@ -1190,7 +1204,9 @@ function App() {
       setOpening(false);
       setError("This Page link is not valid.");
     }
-    void refresh().catch((error) => {
+    // The Projects index requests its first page through the same ProjectList
+    // after its route chunk mounts, even if the local catalog has finished.
+    void refresh({ listProjects: route.kind !== "projects" }).catch((error) => {
       if (!host.current) showError(error);
     });
   }
@@ -1350,6 +1366,40 @@ function App() {
   }, []);
   const page = session?.snapshot(),
     threads: CommentThread[] = page?.comments ?? [];
+  const treeProject = placement?.kind === "project" ? placement.project_id : null;
+  const treePrincipal = account?.principal;
+  useEffect(() => {
+    if (!session || !treeProject || !treePrincipal) return;
+    let active = true;
+    let pending = false;
+    const current = () =>
+      active &&
+      host.current === session &&
+      !session.authRequired &&
+      !session.hidden &&
+      session.identity?.principal === treePrincipal &&
+      authentication.current?.identity?.principal === treePrincipal;
+    const refresh = async () => {
+      if (!current() || pending) return;
+      pending = true;
+      try {
+        const pages = await listProjectPages(tool, treeProject, { principal: treePrincipal });
+        if (current()) setProjectPages({ pageId: session.pageId, pages });
+      } catch (error) {
+        // An unanswered request says nothing about the tree, so the rows
+        // already shown stay. An answer (a refusal, another account) clears it.
+        if (current() && !isUnansweredFailure(error)) setProjectPages(null);
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const stop = onListingReturn(refresh);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [session, treeProject, treePrincipal]);
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
   const isLibraryScreen =
@@ -3094,16 +3144,18 @@ function App() {
               </a>
             </main>
           ) : index?.kind === "projects" ? (
-            <ProjectsIndex
-              key={index.visit}
-              tool={tool}
-              requestProjects={() => projectList.request(index.principal)}
-              onNavigate={navigateIndex}
-              onOpenProject={(id) => openProject(id)}
-              onProjectCreated={projectCreated}
-              onError={reportListing(index.visit, index.principal)}
-              onRetry={retryListing}
-            />
+            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
+              <ProjectsIndex
+                key={index.visit}
+                tool={tool}
+                requestProjects={() => projectList.request(index.principal)}
+                onNavigate={navigateIndex}
+                onOpenProject={(id) => openProject(id)}
+                onProjectCreated={projectCreated}
+                onError={reportListing(index.visit, index.principal)}
+                onRetry={retryListing}
+              />
+            </Suspense>
           ) : index?.kind === "inbox" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <Inbox
@@ -3159,6 +3211,10 @@ function App() {
                 }}
                 onPurged={async () => {
                   setNotice("Page deleted permanently");
+                  await refresh().catch(() => {});
+                }}
+                onEmptied={async ({ deletedIds, partial }) => {
+                  if (!partial && deletedIds.length > 0) setNotice("Trash emptied");
                   await refresh().catch(() => {});
                 }}
               />
@@ -3266,8 +3322,10 @@ function useDismissibleDisclosure() {
   return disclosure;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <ScreenBoundary>
-    <App />
-  </ScreenBoundary>,
-);
+// A render page never mounts the app (bootRenderPage, above).
+if (!render)
+  createRoot(document.getElementById("root")!).render(
+    <ScreenBoundary>
+      <App />
+    </ScreenBoundary>,
+  );

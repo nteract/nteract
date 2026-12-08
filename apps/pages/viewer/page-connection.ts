@@ -33,19 +33,33 @@ export function connectionAccess(access: unknown): LocalAccessRecord & { revisio
   return access as LocalAccessRecord & { revision: number };
 }
 
-/** Resolves when `socket` opens; rejects if it closes or errors first. */
-export function socketOpened(socket: WebSocket) {
+/** Resolves when `socket` opens; rejects if it closes or errors first, or
+ * with `signal`'s reason as soon as `signal` aborts. */
+export function socketOpened(socket: WebSocket, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     if (socket.readyState === 1) return resolve();
+    const settle = (outcome: () => void) => {
+      socket.removeEventListener("open", opened);
+      socket.removeEventListener("close", fail);
+      socket.removeEventListener("error", fail);
+      signal?.removeEventListener("abort", abort);
+      outcome();
+    };
+    const opened = () => settle(resolve);
     const fail = () =>
-      reject(
-        Object.assign(Error("The sync connection closed."), {
-          code: "NETWORK_ERROR",
-        }),
+      settle(() =>
+        reject(
+          Object.assign(Error("The sync connection closed."), {
+            code: "NETWORK_ERROR",
+          }),
+        ),
       );
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("close", fail, { once: true });
-    socket.addEventListener("error", fail, { once: true });
+    const abort = () => settle(() => reject(signal?.reason));
+    socket.addEventListener("open", opened);
+    socket.addEventListener("close", fail);
+    socket.addEventListener("error", fail);
+    signal?.addEventListener("abort", abort);
   });
 }
 
@@ -53,14 +67,19 @@ export function socketOpened(socket: WebSocket) {
  * tab whose build lacks an id the Page is stamped with; no parameter means the
  * baseline, as for builds from before the stamp. `formats` is the document
  * formats this build reads: the host refuses a socket whose client does not
- * read the formats it writes. */
+ * read the formats it writes. `path` names a socket route of its own, such
+ * as a render page's `/render/<page_id>/sync`, whose path names the Page:
+ * the address then has no `page` parameter. */
 export function pageSyncAddress(
   pageId: string,
   href: string,
   activityEpoch?: string | null,
   features: readonly string[] = [],
+  path?: string,
 ) {
-  const address = new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
+  const address = path
+    ? new URL(path, href)
+    : new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
   address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
   // Plain Automerge sync (sync/wire.ts), the only sync the host speaks.
   address.searchParams.set("sync", "automerge");

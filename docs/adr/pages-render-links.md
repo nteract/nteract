@@ -2,6 +2,20 @@
 
 **Status:** Proposed, 2026-12-06.
 
+**Authoring update, 2026-12-07.** The implemented link flow refines
+Decision 5 below. With render links enabled, an eligible agent gets a link two
+ways. A successful `edit_page` `set_view` on a Page carries
+`preview: { url, expires_at, hint }`; the URL draws that saved view. `read_page`
+with `render: "link"` answers a link to the whole Page, or to one view with
+`view_id`, so an agent can check prose, math, tables and placed views together.
+That argument is opt-in: an ordinary read mints nothing. An ineligible
+credential saves a view with no `preview`, but `read_page` refuses it a link
+with `access_denied`. Both leave out Project content addressed by
+`project_id`: `set_view` answers with no `preview`, and `read_page` refuses
+`render`. Neither mints a link for a Page in Trash. The server-rendered image flow remains a proposal, and
+`render: "image"` is refused with `render_unavailable`. See
+[the Pages reference](../../apps/pages/REFERENCE.md) for the current contract.
+
 ## Context
 
 An agent that writes a Page cannot see it. `set_view` checks a module's imports
@@ -64,7 +78,9 @@ most ten minutes. It follows the download capability.
   verification (`apps/pages/worker/auth.ts`), which does not bound the link.
 - When the minter's read access rests on a domain grant or an organization
   lease, the claims carry that expiry, and the access check ends the render
-  there. A minter with a grant of its own on the Page is not cut short.
+  there. A minter with a grant of its own on the Page is not cut short. For
+  an API key, the domain grant's expiry is the end of its verified email
+  (`verifiedEmailUntil`).
 - Only an agent credential that can read the Page mints one: an API key, an
   OAuth token with `pages:read`, or a Kilo agent token. A browser session
   does not need one.
@@ -120,6 +136,8 @@ in the Page host's storage. The host deletes expired ids on each exchange and
 keeps at most 64 live ids per minting principal and 512 for the Page; an
 exchange past either is refused until an id expires. A Page holds at most ten
 views, so an agent that opens each view several times stays inside the bound.
+Principals other than the Page's owner share 448 of the 512, and the owner's
+64 are reserved, so a crowd of readers cannot lock the owner's agent out.
 The list needs no timer, and neither one agent nor a crowd can grow it.
 
 ## Decision 3: Render Routes Stand Apart From the Viewer's
@@ -143,7 +161,9 @@ in, and a signed-in browser's own session is never used or replaced.
   `Origin` and `Sec-Fetch-Site`. That includes the socket upgrade and a
   sibling subdomain: `SameSite` does not stop an origin on the same site.
 - A render connection gets the Page's document, its view documents and its
-  sources document, read-only. The host refuses any write frame. The
+  sources document, read-only. The host drops every change the connection
+  sends, to any document, before admission: none is admitted, refused by
+  name or relayed. The
   connection gets no comments document, peer profiles or activity, records no
   member name, and joins no presence.
 - The host rechecks an open render socket on its usual interval against the
@@ -163,23 +183,47 @@ in a `_headers` file, and the build writes one rule per hashed viewer file
 (`headersFile`, `apps/pages/scripts/viewer-chunks.mjs`), so a new entry is not
 free.
 
-- It reads the Page through the in-memory Page reader that the card picture
-  backfill proposes (`openPageReader`): the document, view replicas and source
-  store over a memory byte store. It opens no `PageSession`, writes nothing to
-  browser storage and shows no editor, header, comments or toolbar. It closes
-  its connection once the page has settled.
+- It reads the Page through the in-memory Page reader's socket half
+  (`connectPageReader` in `apps/pages/viewer/page-reader.ts`): the document,
+  view replicas and source store over a memory byte store. The render page
+  reads and checks `/render/<page_id>/connect` itself and gives the reader
+  the render socket's address; `openPageReader`, which the card picture
+  backfill uses, reads the viewer's connect route instead. It opens no
+  `PageSession`, writes nothing to browser storage and shows no editor,
+  header, comments or toolbar. It draws once the Page and its sources
+  document's answer are read, so a widget that reads a source draws from
+  it. Once the page has settled it closes its sync socket and keeps its
+  replicas, since a live view reads its replica for as long as it shows.
 - It draws the whole Page with a read-only config that is not the card's.
   Views mount live in their sandboxed frames, as on an open Page; the card
   config draws a view's snapshot or its title. Views and images load at once,
   since a headless screenshot never scrolls.
-- Every data address the page builds comes from one base, the render routes.
-  A test asserts that the render page makes no request outside
-  `/render/<page_id>/` and the output frame's host.
-- `?theme=light|dark` picks the theme. `?view=<view_id>` draws that one view
-  alone, for a tight screenshot.
+- Every data address the page builds comes from one base, the render routes
+  (`apps/pages/viewer/render-assets.ts`). A browser test asserts that the
+  render page requests nothing outside `/render/<page_id>/`, the build's own
+  static files, the library catalog under `/catalog/` (on the deployment's
+  library origin when it names one) and the output frame's host, and
+  nothing under `/api/`, `/p/`, `/mcp` or `/health`.
+- `?theme=light|dark` picks the theme, else the system preference. The
+  stored preference never decides it and is never written; the shell may
+  read it before the render page runs. `?view=<view_id>` draws that one view
+  alone, for a tight screenshot, whether or not a block on the Page names
+  it. A saved view draws before it is placed: drawing one view needs only
+  its linkage and the frame that draws it, and an agent's loop is save,
+  look, fix, then place. A view no block names draws as a view block that
+  carries only `view_id`. `view_not_found` means the Page holds no saved
+  view with that id; the page reads that from the connect answer's
+  `documents.views` before it opens the reader.
 - It sets `data-render-state` on the root element to `loading`, then `settled`
-  or `failed`. `failed` means the Page could not be read. `settled` means
-  every widget has finished or given up, or 20 seconds have passed.
+  or `failed`. `failed` means the Page could not be read or drawn, including
+  a load that outlasts its 20-second deadline (`render_timeout`). The
+  deadline starts when the app shell takes the render route, before it loads
+  the rest of the page's code, so it bounds that load too. Every failed page
+  carries a report. `settled` means every widget has finished or given up
+  and any math has drawn, or 20 seconds have passed since the draw.
+- The report also gives the document's size. A frame wholly below the
+  viewport may not paint, so a screenshot of the whole page wants the
+  viewport at that height, or `?view=`.
 - It writes a JSON report into the document: one entry per widget with its
   kind (`view`, `dataframe`, `diagram` or `image`), its id, its state
   (`drawn`, `failed`, `blocked` or `waiting`), the message it shows and its
@@ -201,17 +245,26 @@ No tool is added. `read_page` gains one optional argument.
   `read_asset` returns images today, with the report as text. It needs a
   renderer (Decision 6). Without one it is refused with `render_unavailable`,
   and the refusal says to use `render: "link"`.
-- A renderer that has not answered in 30 seconds is abandoned, well inside the
-  60 second tool deadline (`apps/pages/worker/tool-deadline.ts`). The refusal
+- A renderer that has not answered in 35 seconds (`RENDER_ABANDON_MS`,
+  `apps/pages/worker/renderer.ts`) is abandoned: past the 30 seconds the
+  request sets, and well inside the 60 second tool deadline
+  (`apps/pages/worker/tool-deadline.ts`). The refusal
   is `render_timeout` and is not marked retryable: a retry spends again. For
   the same reason `read_page` with `render: "image"` is left out of the reads
   the gateway marks safe to repeat (`safeToRepeat`,
   `apps/pages/worker/gateway.ts`).
 - `render` applies to a Page. With `project_id` it is refused in this version.
-- The `set_view` receipt carries a hint naming both.
+- The `set_view` receipt carries a hint naming both. With no renderer the
+  hint names the link only, as soon as the view is saved: a saved view draws
+  alone whether or not it is placed (Decision 4). It is the
+  answer's `hint` field, added when the Page host answers the write and never
+  journaled, only while render links are on, and not on Project content,
+  where `render` is refused.
 
 The views guide says which to use: an agent with a browser takes the link, and
-one without takes the image. `check-view.mjs` stays as the check before upload.
+one without takes the image. With no renderer it teaches the link alone, and
+only while render links are on. `check-view.mjs` stays as the check before
+upload.
 
 ## Decision 6: The Renderer Is Optional and Deployment-Neutral
 
@@ -237,7 +290,8 @@ still work.
 - The host never puts a token in the address it hands the renderer. It mints
   a render-session capability with a two-minute life and passes it in the
   request's `cookies`, with the path `/render/<page_id>/` set on it.
-- The request waits for `[data-render-state="settled"]`. It sets the
+- The request waits for the root's `data-render-state` to read `settled` or
+  `failed`, so a page that fails answers at once. It sets the
   renderer's own navigation and wait limits so that they sum to 30 seconds:
   dropping the call does not stop a browser that is already running. A
   failure is reported as one; no partial image is returned.

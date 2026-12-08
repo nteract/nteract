@@ -11,6 +11,7 @@ import { standardImports } from "../shared/widget-imports.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
+import { RENDER_LINK_TTL_MS } from "./render-links.ts";
 
 const ENTRY = "e".repeat(64),
   HELPER = "f".repeat(64),
@@ -22,8 +23,9 @@ const LIBRARIES = `one of the host's libraries (${standardImports.join(", ")})`;
 /** A Page with three sources: `main` (asset ENTRY) and `helper` (HELPER),
  * both JavaScript, and `sales` (DATA), a dataset. `code` maps an asset id to
  * the text its object holds; an id it lacks has no object. The host has no
- * catalog or frame configuration: its libraries come with its build. */
-async function importsHost(t) {
+ * catalog or frame configuration: its libraries come with its build.
+ * `settings` joins the host's env, such as `PAGES_RENDER_LINKS`. */
+async function importsHost(t, settings = {}) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   t.mock.method(console, "error", () => {});
@@ -37,6 +39,7 @@ async function importsHost(t) {
   const env = {
     ...auth.env,
     CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
+    ...settings,
     PAGES_ASSETS: {
       head: async (key) => ({
         size: 1018,
@@ -117,7 +120,7 @@ async function importsHost(t) {
       return code.delete(id);
     },
   };
-  return { code: mutableCode, tool, edit, revision, views };
+  return { code: mutableCode, tool, edit, revision, views, env, storage: host.ctx.storage };
 }
 
 const moduleView = (fields = {}) => ({
@@ -537,4 +540,164 @@ test("an anywidget view with an unresolved static import is written with a warni
     /A view can import one of the host's libraries \([^)]*\) or an https: URL\. Relative paths/,
   );
   assert.equal((await h.views()).length, 1);
+});
+
+test("with render links on, a set_view answer of each view type carries preview, and other edits don't", async (t) => {
+  const views = [
+    moduleView(),
+    {
+      op: "set_view",
+      view_type: "anywidget",
+      view_id: "widget",
+      title: "Widget",
+      spec: { module: { source_id: "main" } },
+      view_revision: null,
+    },
+    {
+      op: "set_view",
+      view_type: "vega-lite",
+      view_id: "sales-chart",
+      title: "Sales",
+      spec: { data: { name: "sales" }, mark: "bar" },
+      data: { sales: { source_id: "sales" } },
+      view_revision: null,
+    },
+  ];
+  for (const [settings, expectPreview] of [
+    [{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid", PAGES_RENDER_LINKS: "true" }, true],
+    [{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid" }, false],
+    [{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid", PAGES_RENDER_LINKS: "false" }, false],
+  ]) {
+    const h = await importsHost(t, settings);
+    h.code.set(ENTRY, `${render}\nexport default { render() {} };`);
+    for (const view of views) {
+      const args = {
+        revision: await h.revision(),
+        nonce: `preview-${view.view_id}`,
+        operations: [view],
+      };
+      const written = await h.tool("edit_page", args);
+      assert.equal(written.status, 200, JSON.stringify(written.body));
+      assert.equal(Object.hasOwn(written.body, "hint"), false);
+      assert.equal(written.body.view_revision, "1");
+      if (expectPreview) {
+        const preview = written.body.preview;
+        assert.deepEqual(Object.keys(preview).sort(), ["expires_at", "hint", "url"]);
+        const url = new URL(preview.url);
+        assert.equal(url.pathname, `/render/${pageId}`);
+        assert.equal(url.search, `?view=${view.view_id}`);
+        assert.match(url.hash, /^#t=pr1\./);
+        assert.ok(Date.parse(preview.expires_at) <= Date.now() + RENDER_LINK_TTL_MS);
+        const replayed = await h.tool("edit_page", args);
+        assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
+        const { preview: firstPreview, ...firstReceipt } = written.body;
+        const { preview: secondPreview, ...secondReceipt } = replayed.body;
+        assert.deepEqual(secondReceipt, firstReceipt);
+        assert.notEqual(secondPreview.url, firstPreview.url, "replay mints a fresh token");
+        assert.equal(new URL(secondPreview.url).search, `?view=${view.view_id}`);
+      } else {
+        assert.equal(Object.hasOwn(written.body, "preview"), false);
+        assert.deepEqual((await h.tool("edit_page", args)).body, written.body);
+      }
+    }
+    const source = await h.edit([
+      {
+        op: "set_source",
+        source_id: "notes",
+        name: "notes",
+        asset_id: DATA,
+        source_revision: null,
+      },
+    ]);
+    assert.equal(source.status, 200, JSON.stringify(source.body));
+    const body = await h.edit([{ op: "insert_node", type: "view", attrs: { view_id: "chart" } }]);
+    assert.equal(body.status, 200, JSON.stringify(body.body));
+    for (const receipt of [source, body]) {
+      assert.equal(Object.hasOwn(receipt.body, "preview"), false);
+      assert.equal(Object.hasOwn(receipt.body, "hint"), false);
+    }
+  }
+});
+
+test("set_view preview follows the flag at answer time, is never journaled, and mint failure preserves the save", async (t) => {
+  const h = await importsHost(t, {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
+    PAGES_RENDER_LINKS: "true",
+  });
+  h.code.set(ENTRY, render);
+  const call = async (view_id) => ({
+    revision: await h.revision(),
+    nonce: `follow-${view_id}`,
+    operations: [moduleView({ view_id })],
+  });
+  // Written with the flag on: the write and its retry each mint a fresh
+  // preview; a retry after the flag is turned off carries none.
+  const on = await call("on");
+  const first = await h.tool("edit_page", on);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.match(new URL(first.body.preview.url).hash, /^#t=pr1\./);
+  const { preview: firstPreview, ...withoutPreview } = first.body;
+  const replayed = await h.tool("edit_page", on);
+  assert.equal(replayed.status, 200);
+  const { preview: secondPreview, ...replayedWithoutPreview } = replayed.body;
+  assert.deepEqual(replayedWithoutPreview, withoutPreview);
+  assert.notEqual(secondPreview.url, firstPreview.url);
+  h.env.PAGES_RENDER_LINKS = "false";
+  assert.deepEqual((await h.tool("edit_page", on)).body, withoutPreview);
+  // Written with the flag off: no preview; a retry once it is on mints one.
+  const off = await call("off");
+  const plain = await h.tool("edit_page", off);
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal(Object.hasOwn(plain.body, "preview"), false);
+  h.env.PAGES_RENDER_LINKS = "true";
+  const retriedOn = await h.tool("edit_page", off);
+  assert.equal(retriedOn.status, 200);
+  const { preview: retriedPreview, ...retriedPlain } = retriedOn.body;
+  assert.deepEqual(retriedPlain, plain.body);
+  assert.equal(new URL(retriedPreview.url).search, "?view=off");
+  assert.match(new URL(retriedPreview.url).hash, /^#t=pr1\./);
+  // Minting failure after commit: save still answers 200 without preview.
+  const brokenCall = await call("broken-mint");
+  const savedOrigin = h.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
+  delete h.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
+  const brokenOrigin = await h.tool("edit_page", brokenCall);
+  assert.equal(brokenOrigin.status, 200, JSON.stringify(brokenOrigin.body));
+  assert.equal(brokenOrigin.body.view_revision, "1");
+  assert.equal(Object.hasOwn(brokenOrigin.body, "preview"), false);
+  h.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = savedOrigin;
+  // A signing failure inside issueRenderLink after commit also preserves the save.
+  const signErrorCall = await call("sign-fail");
+  const signMock = t.mock.method(crypto.subtle, "sign", async () => {
+    throw new Error("signing failed");
+  });
+  const signFailed = await h.tool("edit_page", signErrorCall);
+  signMock.mock.restore();
+  assert.equal(signFailed.status, 200, JSON.stringify(signFailed.body));
+  assert.equal(signFailed.body.view_revision, "1");
+  assert.equal(Object.hasOwn(signFailed.body, "preview"), false);
+  // Refused writes never return a preview.
+  const invalid = await h.tool("edit_page", {
+    revision: await h.revision(),
+    nonce: "refused-invalid",
+    operations: [moduleView({ view_id: "Bad" })],
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(Object.hasOwn(invalid.body, "preview"), false);
+  const stale = await h.tool("edit_page", {
+    revision: await h.revision(),
+    nonce: "refused-stale",
+    operations: [moduleView({ view_id: "on", view_revision: "99" })],
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(Object.hasOwn(stale.body, "preview"), false);
+  // The journal holds each committed write's receipt, and none stores preview.
+  const receipts = [...(await h.storage.list()).values()]
+    .filter((entry) => entry && typeof entry === "object" && entry.receipt)
+    .map((entry) => entry.receipt);
+  const viewReceipts = receipts.filter((receipt) => receipt.view_revision);
+  assert.equal(viewReceipts.length, 4);
+  for (const receipt of receipts) {
+    assert.equal(Object.hasOwn(receipt, "preview"), false);
+    assert.equal(Object.hasOwn(receipt, "hint"), false);
+  }
 });

@@ -13,6 +13,7 @@ import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
 import { proposeAccessUpdate } from "./access.ts";
 import { WRITER_PREFIX } from "./host-writers.ts";
 import { Page } from "./index.ts";
+import { ActiveNodes } from "./active-nodes.ts";
 import { documentMutation, fingerprint, operationKey } from "./mutations.ts";
 import { readRevision } from "./operation-journal.ts";
 import { HOST_SENDER_ID, treeOf } from "./plain-sync.ts";
@@ -206,6 +207,77 @@ const setRole = (f, principal, role) => {
   f.host.metadata = { ...f.host.metadata, acl };
   f.host.plain.refresh();
 };
+
+test("recent node edits reach both reads through real sync and tools, then expire without disconnecting", async (t) => {
+  const f = await fixture(t);
+  let now = 100_000;
+  f.host.activeNodes = new ActiveNodes(() => now);
+  const baseline = await tool(f, "read_page", { comments: "none" });
+  assert.equal(baseline.body.active_nodes, undefined);
+  const id = baseline.body.outline.entries[0].node_id;
+  const replica = await browser(t, f, browserIdentity(owner, "Writer"), "b-active");
+  const blockId = Object.keys(replica.handle.doc().blocks)[0];
+  replica.handle.change((d) => A.splice(d, ["blocks", blockId, "richText"], 1, 0, "Human "));
+  await until(() => f.host.handle.doc().blocks[blockId].richText.includes("Human"));
+  now += 4000;
+  const read = await tool(f, "read_page", { include_content: false });
+  assert.deepEqual(read.body.active_nodes, [
+    { node_id: id, seconds_since_edit: 4, author_kind: "human" },
+  ]);
+  const delta = await changesSince(f, baseline.body.revision);
+  assert.deepEqual(delta.active_nodes, read.body.active_nodes);
+  const caughtUp = await changesSince(f, read.body.revision);
+  assert.deepEqual(caughtUp.changes, []);
+  assert.deepEqual(caughtUp.active_nodes, read.body.active_nodes);
+  const editArgs = {
+    revision: read.body.revision,
+    nonce: "active-agent",
+    operations: [replace(f.host, "Original", "Revised")],
+  };
+  assert.equal((await tool(f, "edit_page", editArgs)).status, 200);
+  const both = (await tool(f, "read_page", { comments: "none" })).body;
+  assert.deepEqual(
+    both.active_nodes.map((n) => n.author_kind),
+    ["agent", "human"],
+  );
+  now += 30_000;
+  // Exact retries, unchanged reads and an open sync connection are not edits.
+  assert.equal((await tool(f, "edit_page", editArgs)).status, 200);
+  assert.equal((await tool(f, "read_page", { comments: "none" })).body.active_nodes, undefined);
+  assert.equal((await changesSince(f, baseline.body.revision)).active_nodes, undefined);
+  const restarted = f.page();
+  assert.equal(
+    (await tool(f, "read_page", { comments: "none" }, { host: restarted })).body.active_nodes,
+    undefined,
+  );
+});
+
+test("a Page host records recent node edits unless PAGES_ACTIVE_NODES turns them off", async (t) => {
+  const f = await fixture(t);
+  await tool(f, "read_page", { comments: "none" });
+  assert.equal(f.host.activeNodes instanceof ActiveNodes, true, "on by default");
+  for (const [value, on] of [
+    ["true", true],
+    [" True ", true],
+    ["1", true],
+    [1, true],
+    [true, true],
+    ["", true],
+    [null, true],
+    ["false", false],
+    [" False ", false],
+    [false, false],
+    ["0", false],
+    [0, false],
+    ["off", false],
+    ["flase", false],
+  ]) {
+    f.env.PAGES_ACTIVE_NODES = value;
+    const host = f.page();
+    await tool(f, "read_page", { comments: "none" }, { host });
+    assert.equal(host.activeNodes instanceof ActiveNodes, on, JSON.stringify(value));
+  }
+});
 
 test("an agent edit reads back with its writer: name and model, name only, or no assertion", async (t) => {
   const f = await fixture(t);

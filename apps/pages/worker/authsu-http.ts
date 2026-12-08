@@ -110,7 +110,7 @@ export function authsuClientSecret(env: PagesEnv | null | undefined): string | n
  * form is used: authsu takes no `client_secret` body parameter and no
  * `client_assertion`.
  */
-function basicAuthorization(secret: string): string {
+export function basicAuthorization(secret: string): string {
   const form = (value: string) => encodeURIComponent(value).replace(/%20/g, "+");
   const bytes = new TextEncoder().encode(`${form(AUTHSU_APP_CLIENT_ID)}:${form(secret)}`);
   return `Basic ${btoa(String.fromCharCode(...bytes))}`;

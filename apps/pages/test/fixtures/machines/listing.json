@@ -1,6 +1,6 @@
 {
   "machine": "listing",
-  "description": "One paged list_pages or list_projects listing behind the Pages library (/ and /pages) and /projects. `params` is the normalized request ({ query, access, sort, projectId }); the machine never looks inside it. The rows live beside it in viewer/listing.ts; `restore` lists params whose first page this tab showed before (viewer/listing-cache.ts), painting those rows while the first page loads again; `recall` lists the default view while the device cache (viewer/library-device-cache.ts) is read, and `device` paints what it found if the first page hasn't landed. viewer/listing.test.mjs runs each row through the pure machine.",
+  "description": "One paged list_pages or list_projects listing behind the Pages library (/ and /pages) and /projects. `params` is the normalized request ({ query, access, sort, projectId }); the machine never looks inside it. The rows live beside it in viewer/listing.ts; `restore` lists params whose first page this tab showed before (viewer/listing-cache.ts), painting those rows while the first page loads again; `recall` lists the default view while the device cache (viewer/library-device-cache.ts) is read, and `device` paints what it found if the first page hasn't landed.  `recheck` asks again for the rows shown when the tab comes back, keeping them on screen; an unanswered recheck leaves them and their cursor as they were. viewer/listing.test.mjs runs each row through the pure machine.",
   "states": [
     "idle",
     "loading",
@@ -8,6 +8,7 @@
     "revalidating",
     "ready",
     "more",
+    "rechecking",
     "failed",
     "kept",
     "stalled"
@@ -18,6 +19,7 @@
     "recall",
     "device",
     "more",
+    "recheck",
     "loaded",
     "failed"
   ],
@@ -79,6 +81,15 @@
     "ready/more": [
       "cursor",
       "end"
+    ],
+    "rechecking/loaded": [
+      "current",
+      "stale"
+    ],
+    "rechecking/failed": [
+      "answered",
+      "unanswered",
+      "stale"
     ]
   },
   "rows": [
@@ -3147,6 +3158,749 @@
         },
         "effects": [],
         "rejected": "No request is in flight"
+      }
+    },
+    {
+      "label": "a tab that comes back asks again for the rows it shows",
+      "state": {
+        "name": "ready",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [
+          {
+            "type": "fetch",
+            "key": "k9",
+            "params": {
+              "query": "",
+              "access": null,
+              "sort": "activity",
+              "projectId": null
+            },
+            "cursor": null
+          }
+        ]
+      }
+    },
+    {
+      "label": "a recheck over a stalled next page asks for the first page again",
+      "state": {
+        "name": "stalled",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2",
+        "message": "Couldn't load more"
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [
+          {
+            "type": "fetch",
+            "key": "k9",
+            "params": {
+              "query": "",
+              "access": null,
+              "sort": "activity",
+              "projectId": null
+            },
+            "cursor": null
+          }
+        ]
+      }
+    },
+    {
+      "label": "nothing is listed, so there is nothing to recheck",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "Nothing is listed yet"
+      }
+    },
+    {
+      "label": "a recheck waits for the first page in flight (loading)",
+      "state": {
+        "name": "loading",
+        "key": "k1",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        }
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "loading",
+          "key": "k1",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          }
+        },
+        "effects": [],
+        "rejected": "The first page is still loading"
+      }
+    },
+    {
+      "label": "a recheck waits for the first page in flight (refreshing)",
+      "state": {
+        "name": "refreshing",
+        "key": "k1",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        }
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "refreshing",
+          "key": "k1",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          }
+        },
+        "effects": [],
+        "rejected": "The first page is still loading"
+      }
+    },
+    {
+      "label": "a recheck waits for the first page in flight (revalidating)",
+      "state": {
+        "name": "revalidating",
+        "key": "k1",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        }
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "revalidating",
+          "key": "k1",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          }
+        },
+        "effects": [],
+        "rejected": "The first page is still loading"
+      }
+    },
+    {
+      "label": "a recheck waits for Load more in flight",
+      "state": {
+        "name": "more",
+        "key": "k3",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "more",
+          "key": "k3",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [],
+        "rejected": "The next page is already loading"
+      }
+    },
+    {
+      "label": "a recheck already in flight answers the next return",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k10"
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [],
+        "rejected": "The shown rows are being asked for again"
+      }
+    },
+    {
+      "label": "a failed first page loads again instead of rechecking",
+      "state": {
+        "name": "failed",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "message": "Nope",
+        "code": null
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "message": "Nope",
+          "code": null
+        },
+        "effects": [],
+        "rejected": "The first page failed; load it again"
+      }
+    },
+    {
+      "label": "kept device rows load again instead of rechecking",
+      "state": {
+        "name": "kept",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "message": "Nope",
+        "code": null
+      },
+      "event": {
+        "type": "recheck",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "kept",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "message": "Nope",
+          "code": null
+        },
+        "effects": [],
+        "rejected": "The first page failed; load it again"
+      }
+    },
+    {
+      "label": "a new search during a recheck supersedes it",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "load",
+        "key": "k10",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        }
+      },
+      "expect": {
+        "state": {
+          "name": "loading",
+          "key": "k10",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          }
+        },
+        "effects": [
+          {
+            "type": "fetch",
+            "key": "k10",
+            "params": {
+              "query": "",
+              "access": null,
+              "sort": "activity",
+              "projectId": null
+            },
+            "cursor": null
+          }
+        ]
+      }
+    },
+    {
+      "label": "a restore during a recheck supersedes it",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "restore",
+        "key": "k10",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        }
+      },
+      "expect": {
+        "state": {
+          "name": "refreshing",
+          "key": "k10",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          }
+        },
+        "effects": [
+          {
+            "type": "paint",
+            "params": {
+              "query": "",
+              "access": null,
+              "sort": "activity",
+              "projectId": null
+            }
+          },
+          {
+            "type": "fetch",
+            "key": "k10",
+            "params": {
+              "query": "",
+              "access": null,
+              "sort": "activity",
+              "projectId": null
+            },
+            "cursor": null
+          }
+        ]
+      }
+    },
+    {
+      "label": "a recall during a recheck supersedes it",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "recall",
+        "key": "k10",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        }
+      },
+      "expect": {
+        "state": {
+          "name": "loading",
+          "key": "k10",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          }
+        },
+        "effects": [
+          {
+            "type": "fetch",
+            "key": "k10",
+            "params": {
+              "query": "",
+              "access": null,
+              "sort": "activity",
+              "projectId": null
+            },
+            "cursor": null
+          },
+          {
+            "type": "read",
+            "key": "k10"
+          }
+        ]
+      }
+    },
+    {
+      "label": "device rows never paint over rechecked rows",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "device",
+        "key": "k9"
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [],
+        "rejected": "The first page already settled"
+      }
+    },
+    {
+      "label": "Load more waits for the recheck",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "more",
+        "key": "k10"
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [],
+        "rejected": "The shown rows are being asked for again"
+      }
+    },
+    {
+      "label": "the rechecked first page replaces the rows shown",
+      "case": "current",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "loaded",
+        "key": "k9",
+        "cursor": "c5"
+      },
+      "expect": {
+        "state": {
+          "name": "ready",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c5"
+        },
+        "effects": [
+          {
+            "type": "show",
+            "key": "k9",
+            "append": false
+          }
+        ]
+      }
+    },
+    {
+      "label": "a superseded recheck's answer is ignored",
+      "case": "stale",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "loaded",
+        "key": "k8",
+        "cursor": "c5"
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [],
+        "rejected": "A newer request superseded this one"
+      }
+    },
+    {
+      "label": "an answered recheck failure lists nothing, as a first page does",
+      "note": "The answer may be the server refusing the rows, so they don't stay.",
+      "case": "answered",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "failed",
+        "key": "k9",
+        "message": "Not found",
+        "code": "project_not_found",
+        "unanswered": false
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "message": "Not found",
+          "code": "project_not_found"
+        },
+        "effects": [
+          {
+            "type": "report",
+            "message": "Not found"
+          }
+        ]
+      }
+    },
+    {
+      "label": "an unanswered recheck keeps the rows and their cursor",
+      "note": "A tab that comes back before the network does says nothing and keeps what it showed.",
+      "case": "unanswered",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "failed",
+        "key": "k9",
+        "message": "Server unreachable",
+        "code": null,
+        "unanswered": true
+      },
+      "expect": {
+        "state": {
+          "name": "ready",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a superseded recheck's failure is ignored",
+      "case": "stale",
+      "state": {
+        "name": "rechecking",
+        "key": "k9",
+        "params": {
+          "query": "",
+          "access": null,
+          "sort": "activity",
+          "projectId": null
+        },
+        "cursor": "c2"
+      },
+      "event": {
+        "type": "failed",
+        "key": "k8",
+        "message": "Nope",
+        "code": null
+      },
+      "expect": {
+        "state": {
+          "name": "rechecking",
+          "key": "k9",
+          "params": {
+            "query": "",
+            "access": null,
+            "sort": "activity",
+            "projectId": null
+          },
+          "cursor": "c2"
+        },
+        "effects": [],
+        "rejected": "A newer request superseded this one"
       }
     }
   ]

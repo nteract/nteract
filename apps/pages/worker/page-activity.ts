@@ -7,6 +7,7 @@ import {
 import { HttpError } from "./auth.ts";
 import { nodeAddressAt } from "../model/addresses.ts";
 import { AGENT_PRESENCE, expiry, idleAt, transition } from "../model/agent-presence.ts";
+import { requireActor } from "../model/author.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type ProgressAnchor = import("../model/presence.ts").ProgressAnchor;
@@ -21,6 +22,7 @@ export type ActivityIdentity = {
   driver?: string;
   credentialKind?: string;
   namespace?: string;
+  actor?: { id: string };
   agent?: string;
   session?: string;
   expiresAt?: number;
@@ -95,6 +97,10 @@ const identityView = ({ principal, displayName, driver }: PeerProfile) => ({
   driver,
 });
 
+/** The host-verified agent acting for the person, as `{ actor: { id } }`, or nothing. */
+const actorView = (identity: ActivityIdentity) =>
+  identity.actor?.id ? { actor: { id: identity.actor.id } } : {};
+
 const publicProgress = ({
   progress_id,
   identity,
@@ -105,6 +111,7 @@ const publicProgress = ({
 }: ProgressRecord) => ({
   progress_id,
   ...identityView(identity),
+  ...actorView(identity),
   agent: identity.agent ?? null,
   session: identity.session ?? null,
   message,
@@ -127,6 +134,7 @@ const publicAgent = ({ agent_id, identity, record }: AgentEntry) => {
     principal: identity.principal,
     displayName: identity.displayName,
     driver: identity.driver,
+    ...actorView(identity),
     agent: identity.agent ?? null,
     session: identity.session ?? null,
     state: record.state,
@@ -155,9 +163,12 @@ const agentKey = (identity: ActivityIdentity | null | undefined): string | null 
   identity.principal &&
   typeof identity.driver === "string" &&
   identity.driver
-    ? [identity.principal, identity.driver, identity.agent ?? "", identity.session ?? ""].join(
-        "\u0000",
-      )
+    ? [
+        identity.principal,
+        identity.driver,
+        identity.actor?.id ?? identity.agent ?? "",
+        identity.session ?? "",
+      ].join("\u0000")
     : null;
 const keys = new Set([
   "page_id",
@@ -274,6 +285,7 @@ export class PageActivity {
     type: "read" | "write",
     targets: AgentPresenceTarget[],
   ): boolean {
+    if (identity && identity.actor !== undefined) requireActor(identity);
     // Only API credentials get agent presence: a person's browser session
     // already shows their caret. Labels sit under the authenticated account.
     if (
