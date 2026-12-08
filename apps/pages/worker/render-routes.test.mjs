@@ -802,7 +802,13 @@ test("read_page with render: link answers a whole-Page link over /mcp and /api/t
     (line) => line.action === "render.link" && line.operation === "read_page",
   );
   assert.deepEqual(links.map((line) => line.surface).sort(), ["http-tools", "mcp"]);
-  for (const line of links) assert.notEqual(storedUsage(line), null, JSON.stringify(line));
+  for (const line of links) {
+    const stored = storedUsage(line);
+    assert.notEqual(stored, null, JSON.stringify(line));
+    // Neither the logged line nor the stored row carries the token or the URL.
+    for (const record of [line, stored])
+      assert.doesNotMatch(JSON.stringify(record), /pr1\.|\/render\//);
+  }
   // A view link names the view in its query, with the view's hint.
   const view = await w.call("owner", "read_page", {
     page_id: pageId,
@@ -880,6 +886,14 @@ test("with the flag off read_page refuses render with render_unavailable and ask
       assert.equal((await w.mcp(who, "read_page", args)).body.code, "render_unavailable");
     }
     assert.deepEqual(hops, []);
+    // The argument check every tool call gets runs before the flag.
+    const unknown = await w.call("owner", "read_page", {
+      page_id: pageId,
+      render: "link",
+      bogus: 1,
+    });
+    assert.equal(unknown.status, 400, JSON.stringify(unknown.body));
+    assert.equal(unknown.body.code, "invalid_arguments");
   }
 });
 
@@ -902,6 +916,44 @@ test("a browser session can't make a render link with read_page", async (t) => {
   assert.equal(answer.code, "access_denied");
   assert.match(answer.error, /browser session/);
   assert.equal(answer.url, undefined);
+});
+
+test("the Page host checks the flag and the credential itself, before the view", async (t) => {
+  const { w, pageId } = await setup(t);
+  const page = w.page(pageId);
+  const agent = {
+    principal: w.owner,
+    namespace,
+    canWrite: true,
+    credentialKind: "api-key",
+    expiresAt: Date.now() + 60_000,
+  };
+  const refusal = async (identity, args) => {
+    try {
+      await page.renderLink(identity, { page_id: pageId, render: "link", ...args });
+    } catch (error) {
+      return { status: error.status, code: error.code };
+    }
+    assert.fail("renderLink minted a link");
+  };
+  // The host answers an eligible agent on its own, so the refusals below are
+  // the host's checks and not a broken fixture.
+  const minted = await page.renderLink(agent, { page_id: pageId, render: "link" });
+  assert.equal(minted.kind, "render_link");
+  // An ineligible credential is refused before the view is looked up: an
+  // unknown view_id answers 403, not 404 view_not_found.
+  for (const credentialKind of ["oidc", "upload-capability", undefined])
+    assert.deepEqual(
+      await refusal({ ...agent, credentialKind }, { view_id: "missing" }),
+      { status: 403, code: "access_denied" },
+      String(credentialKind),
+    );
+  // The flag off at the host alone, as when it changes between the gateway's
+  // check and the host's.
+  const env = page.env;
+  page.env = { ...env, PAGES_RENDER_LINKS: "false" };
+  t.after(() => (page.env = env));
+  assert.deepEqual(await refusal(agent, {}), { status: 404, code: "render_unavailable" });
 });
 
 test("refused set_view writes carry no preview", async (t) => {

@@ -2,11 +2,15 @@
  * Render links: a capability that lets a browser with no session read one
  * Page, read-only, for at most ten minutes (docs/adr/pages-render-links.md).
  *
- * When an eligible agent saves a Page view with `edit_page` `set_view`, the
- * Page host signs a link capability with its own key (operation-journal.ts
+ * Two calls mint a link, and only for an agent credential (canIssueRenderLink).
+ * When an agent saves a Page view with `edit_page` `set_view`, the Page host
+ * signs a link capability with its own key (operation-journal.ts
  * signCapability) and adds `preview: { url, expires_at, hint }` to the response,
- * aiming at `/render/<page_id>?view=<view_id>#t=<token>`. The token is only
- * ever in the fragment, so no request carries it in a URL.
+ * aiming at `/render/<page_id>?view=<view_id>#t=<token>`. When an agent calls
+ * `read_page` with `render: "link"`, the host answers `{ kind: "render_link",
+ * page_id, url, expires_at, hint }`, aiming at `/render/<page_id>#t=<token>`
+ * for the whole Page, or at one view with `view_id`. The token is only ever in
+ * the fragment, so no request carries it in a URL.
  *
  * The browser posts the token once to `POST /render/<page_id>/session`. The
  * host records the token's id (`host/render-link/<jti>`) and answers a second

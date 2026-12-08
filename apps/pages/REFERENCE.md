@@ -4284,12 +4284,15 @@ runs only when `PAGES_RENDER_LINKS` is `true`
     `<origin>/render/<page_id>#t=<token>` and draws the whole Page. With
     `view_id` it carries `?view=<view_id>` before the fragment and draws that
     saved view; a `view_id` the Page doesn't hold is 404 `view_not_found`.
-    The call takes `page_id` and an optional `view_id`; any other selector
-    is `invalid_read_selector`, and `project_id` is `invalid_arguments`. A
-    Page in Trash is 410 `page_trashed`. `render: "image"` answers 404
+    The call takes `page_id` and an optional `view_id`. Any other
+    `read_page` argument is `invalid_read_selector`, `project_id` is
+    `invalid_arguments`, and a key `read_page` doesn't take is refused as
+    `invalid_arguments` by the argument check every tool call gets. A Page
+    in Trash is 410 `page_trashed`. `render: "image"` answers 404
     `render_unavailable`. With the flag off, `read_page` doesn't list
-    `render`, and the gateway answers every call with it 404
-    `render_unavailable` before any other check and asks no Page host.
+    `render`. A call with it still meets authentication and the argument
+    check first; past them the gateway answers 404 `render_unavailable` and
+    asks no Page host. The Page host checks the flag again.
 
   The token is only in the fragment. `render` is opt-in: a `read_page`
   without it mints nothing, and ordinary reads carry no link.

@@ -1,7 +1,10 @@
 // Render links on a real local host (worker/render-links.ts,
 // docs/adr/pages-render-links.md). The owner's agent saves a view over MCP
 // (`edit_page` `set_view`) and receives `preview: { url, expires_at, hint }` in the
-// receipt. A browser with no cookies spends it from page script on a
+// receipt. The same agent calls `read_page` with `render: "link"` and receives
+// a whole-Page link, `/render/<page_id>` with no query. A browser session gets
+// no `preview` from `set_view` and 403 `access_denied` from `read_page` with
+// `render`. A browser with no cookies spends the preview from page script on a
 // same-origin page that never reads the fragment, gets the scoped cookie, reads
 // connect, and holds the sync socket open. The link spends once, a signed-in
 // route stays shut to the render cookie, and the open socket names no peer

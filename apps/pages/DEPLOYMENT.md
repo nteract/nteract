@@ -179,7 +179,8 @@ Render links are off by default
   the host deletes expired records as it writes new ones. The routes need
   `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`: the link and the origin check both use it.
 - **Off.** `set_view` answers carry no `preview`. `read_page` doesn't list
-  `render`, and a call with it answers 404 `render_unavailable`, as does every
+  `render`. An authenticated call with it and otherwise valid arguments
+  answers 404 `render_unavailable` without asking a Page host, as does every
   render route. No Page host reads
   or writes `host/render-link/` records. Records left from an on period stay
   until they are replaced or the Page is purged.
