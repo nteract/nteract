@@ -160,8 +160,11 @@ The comment inbox push is on by default
 
 The `active_nodes` hint on `read_page` and `read_page_changes` is off by
 default ([Progress and presence](REFERENCE.md#progress-and-presence)). With it
-on, a read that follows a burst of commits can hold the Page's host for
-seconds.
+on, a commit adds microseconds. A read that follows a burst of commits looks up
+node ids once per edited block on the live document and holds the Page's host
+while it does: about 4 ms per hundred paragraphs edited, near 50 ms when edits
+span a thousand, and about half a second when they span ten thousand. Memory is
+bounded at 32 unread commits and 1,024 edit positions per Page.
 
 | `PAGES_ACTIVE_NODES` | The `active_nodes` hint |
 | --- | --- |

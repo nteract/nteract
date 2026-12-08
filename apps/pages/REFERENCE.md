@@ -6008,15 +6008,27 @@ and measures arrival time, including offline changes arriving now. It is advisor
 not a lock or proof that an omitted node is idle. The newest 32 entries count
 toward the read byte budget, shrinking the hint before refusing otherwise fitting
 content; `active_nodes_truncated: true` signals omitted entries.
-The typing path only retains revision handles and changed block keys; node
-projection runs on reads. The buffer holds 32 unprojected commits and 128
-projected node/kind records. A read limits projection to 1,000,000 text units;
-buffer or projection overflow also sets `active_nodes_truncated` until the
-omitted observation expires. Empty, complete summaries add no fields.
-Maintenance commits consume observation slots too, since classification is deferred;
-mixed-writer publications over 32 changes and unexpected projection failures also
-produce the incomplete flag. An incomplete summary with no entries means unknown,
-not idle. The activity window is independent of `since_revision`.
+A commit keeps its heads and the text positions its patches touched, moved
+through later commits; it never reads the document. A read resolves those
+positions to nodes on the live document, one node lookup per edited block, and
+finds each commit's writers from change metadata. The host holds 32 unread
+commits, 128 positions per block, 1,024 in all, and 128 node/kind records. A
+read resolves at most 1,000,000 text units. Overflow of any of these, a commit
+whose history the document no longer holds, or an unexpected read failure sets
+`active_nodes_truncated` until the omitted commit expires. Empty, complete
+summaries add no fields. Maintenance commits that edit text use commit slots
+too, since writers are resolved on read.
+
+A deletion marks the node holding the character before it. One that ends at a
+node boundary marks the node before the boundary; deleting a block's first
+paragraph marks nothing. Splitting a paragraph marks both halves;
+joining marks the one that remains. Retyping text unchanged is activity. An
+edit inside a list, table, quote or next to an inline embed marks the enclosing
+node. Replacing a block's text marks every node it now holds. When one commit
+carries several writers, each node goes to the writers whose changes land in
+it; a node none of them can be placed in goes to every writer in the commit.
+An incomplete summary with no entries means unknown, not idle. The activity
+window is independent of `since_revision`.
 Unlike presence, this carries no text or identity
 and is also returned on outline, selected-node and change reads.
 

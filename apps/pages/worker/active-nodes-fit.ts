@@ -4,10 +4,12 @@
 
 /**
  * Whether a Page host records and reports `active_nodes`. Off unless
- * PAGES_ACTIVE_NODES is `true`: with commits pending, ActiveNodes.read
- * projects each one on historical views of the whole document, which takes
- * seconds on a Page of a hundred paragraphs and holds the Page host for that
- * long. A host reads the flag when it loads its document.
+ * PAGES_ACTIVE_NODES is `true`. With it on, a commit costs microseconds (about
+ * 0.1 ms for one that edits hundreds of places), and a read after a burst of commits resolves node ids once per edited
+ * block on the live document: about 4 ms per hundred paragraphs edited, near
+ * 50 ms for edits across a thousand, and half a second across ten thousand,
+ * all of it holding the Page host. A host reads the flag when it loads its
+ * document.
  */
 export function activeNodesEnabled(
   env: { PAGES_ACTIVE_NODES?: unknown } | null | undefined,
