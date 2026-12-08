@@ -371,6 +371,8 @@ test("no root start tag, or no end state on it, is null", () => {
     ],
     ["a look-alike name", '<html data-render-states="settled" x-data-render-state="settled">'],
     ["a look-alike tag", '<htmlx data-render-state="settled">'],
+    // A tag name runs to whitespace, `/` or `>`: this is an `html=` element.
+    ["a tag name with =", "<html= data-render-state=settled>"],
     [
       "a look-alike in a comment before the root",
       '<!-- <html data-render-state="settled"> --><html lang="en">',
@@ -387,6 +389,31 @@ test("no root start tag, or no end state on it, is null", () => {
     ["an unterminated comment", '<!-- <html data-render-state="settled">'],
   ])
     assert.equal(rootRenderState(html), null, name);
+});
+
+test("a comment before the root ends where an HTML tokenizer ends it", () => {
+  // The first is the property test's counterexample (render-report-property.test.mjs).
+  for (const [name, html, state] of [
+    [
+      "--!>",
+      '<!-- x --!><html data-render-state="failed"><!-- --> <html data-render-state="settled">',
+      "failed",
+    ],
+    ["<!-->", "<!--><html data-render-state=failed>--><html data-render-state=settled>", "failed"],
+    [
+      "<!--->",
+      "<!---><html data-render-state=failed>--><html data-render-state=settled>",
+      "failed",
+    ],
+    ["--->", '<!-- x ---><html data-render-state="settled">', "settled"],
+    ["--!-->", '<!-- x --!--><html data-render-state="settled">', "settled"],
+    [
+      "a bang without --",
+      '<!-- x -!><html data-render-state="failed"> --><html data-render-state="settled">',
+      "settled",
+    ],
+  ])
+    assert.equal(rootRenderState(html), state, name);
 });
 
 test("the root's start tag is read within a bound", () => {
