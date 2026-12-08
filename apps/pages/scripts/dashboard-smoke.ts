@@ -14,8 +14,8 @@
 //      highlight fill on hover, no row Copy link or toolbar Collapse-all button
 //      renders, and Last activity aligns flush with the right edge.
 //   5. Redesigned /inbox renders underline tabs, transparent resolved rows in
-//      dark mode, aligned avatars, single check icon on Resolved pills, and no
-//      empty meta row when a thread has neither a quote nor Resolved state.
+//      dark mode, aligned avatars, single check icon on Resolved pills, and
+//      the quoted passage for both text selections and whole-node comments.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -133,7 +133,7 @@ try {
 
   // Share Quartz notes directly with editor (user:alice@localhost) and create
   // three Inbox threads: (1) open with a quoted passage, (2) resolved with a
-  // quoted passage (unread + resolved), and (3) open node-level without a quote.
+  // quoted passage (unread + resolved), and (3) open with the whole node quoted.
   const editorList = await mcp("list_pages", { limit: 1 }, "editor");
   const alicePrincipal = editorList.principal;
   assert.ok(alicePrincipal, "expected editor principal from list_pages");
@@ -427,7 +427,7 @@ try {
   await expect(page.locator(".pages-trigger")).toHaveCount(0);
   await expect(page.locator("main .index-back-link")).toHaveAttribute("href", "/");
 
-  // Switch to Unread (shows all 3 unread threads: open+quote, resolved+quote, open+no-quote).
+  // All three unread threads quote either a selected passage or the whole node.
   await page.getByRole("tab", { name: /^Unread/ }).click();
   await expect(page.locator(".inbox-row")).toHaveCount(3);
   const inboxChecks = await page.evaluate(() => {
@@ -463,10 +463,13 @@ try {
     1,
     `every Inbox avatar must share one vertical axis: ${JSON.stringify(inboxChecks.avatars)}`,
   );
-  assert.ok(
-    inboxChecks.metaCounts.includes(0) && inboxChecks.metaCounts.includes(1),
-    `threads without quote/Resolved omit .thread-row-meta: ${JSON.stringify(inboxChecks.metaCounts)}`,
-  );
+  assert.deepEqual(inboxChecks.metaCounts, [1, 1, 1]);
+  await expect(
+    page
+      .locator(".inbox-row")
+      .filter({ hasText: "General follow-up note" })
+      .locator(".thread-row-chip-selection"),
+  ).toHaveText("Quartz samples collected along the ridge showed clean fractures.");
   await page.screenshot({ path: `${output}/inbox-1280-dark.png` });
   complete(
     "Inbox dark mode keeps transparent resolved rows, aligned avatars, and single check pill",

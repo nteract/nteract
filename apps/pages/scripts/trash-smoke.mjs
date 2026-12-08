@@ -147,8 +147,8 @@ try {
   await expect(content(fresh)).not.toHaveAttribute("contenteditable", "true");
   await fresh.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(content(fresh)).toHaveAttribute("contenteditable", "true", { timeout: 30000 });
-  await content(fresh).getByText("Trash keeps this sentence.").click();
-  await fresh.keyboard.press("End");
+  await content(fresh).focus();
+  await fresh.keyboard.press("ControlOrMeta+End");
   await fresh.keyboard.type(" Edited after restore.");
   await expect(fresh.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible({
     timeout: 30000,

@@ -1305,12 +1305,13 @@ try {
     nonce: crypto.randomUUID(),
     operations: [
       { op: "insert_markdown", markdown: table },
-      { op: "insert_markdown", markdown: "" },
+      { op: "insert_markdown", markdown: "Code paste fixture" },
     ],
   });
   for (const page of [a, b]) await expect(content(page)).toHaveCount(1);
-  const pastedParagraph = content(a).first().locator("p").last();
-  await pastedParagraph.click();
+  await expect(content(a)).toContainText("Code paste fixture");
+  await selectText(a, "Code paste fixture");
+  await a.keyboard.press("Backspace");
   await a.keyboard.type("```");
   await a.keyboard.press("Enter");
   const pastedCode = content(a).first().locator("pre").last();
@@ -1450,8 +1451,9 @@ try {
     true,
     "clicking a rendered diagram focuses the preview, not the text editor",
   );
-  // Keyboard entry still gets a real insertion position, then a text caret.
+  // Start at the first diagram, independently of the previous selection.
   await content(a).first().focus();
+  await a.keyboard.press("ControlOrMeta+Home");
   await a.keyboard.press("ArrowLeft");
   await expect(a.locator("wg-cursor.wg-cursor-h:visible")).toHaveCount(1);
   await a.keyboard.press("ArrowRight");

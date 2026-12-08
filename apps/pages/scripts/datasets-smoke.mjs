@@ -678,18 +678,30 @@ try {
 
   // A table in a block of its own has its own editor: selecting it clears
   // the selection the first block's editor holds.
+  // Adjacent list appends keep separate storage blocks so their items do not merge.
   const apart = await editPage([
-    { ...dataframe(dataset.asset_id, "Apart"), after_node_id: holderId },
+    { op: "insert_markdown", markdown: "- First list" },
+    { op: "insert_markdown", markdown: "- Second list" },
+    dataframe(dataset.asset_id, "Apart"),
   ]);
   assert.equal(apart.status, 200, JSON.stringify(apart.body));
   const alone = tables(owner).filter({ hasText: "Apart" });
+  assert.equal(
+    await alone.evaluate(
+      (el) => el.closest("wg-content").querySelectorAll(".wordgard-dataframe-table").length,
+    ),
+    1,
+    "Apart belongs to a separate editor",
+  );
   await alone.locator(".wordgard-dataframe-title").click();
   await expect(selected(alone)).toHaveCount(1);
   await expect(selected(other)).toHaveCount(0);
   await expect.poll(drawnOutlines).toBe(1);
-  const removed = await editPage([
-    { op: "delete_node", node_id: apart.body.result.edits[0].nodes[0] },
-  ]);
+  const removed = await editPage(
+    apart.body.result.edits
+      .toReversed()
+      .map((edit) => ({ op: "delete_node", node_id: edit.nodes[0] })),
+  );
   assert.equal(removed.status, 200, JSON.stringify(removed.body));
   for (const page of [owner, viewer]) await expect(tables(page)).toHaveCount(2, { timeout: 15000 });
   complete("Selecting a table in another block deselects the first");
