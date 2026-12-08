@@ -7,7 +7,7 @@ import { exportMarkdown, parseMarkdown, richDoc, setRichMarkdown } from "./richt
 import { richFromSource } from "./richtext-test-support.mjs";
 import { stampFeatures } from "./schema-features.ts";
 import { nativeRead } from "./native-read.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 function page(blocks) {
   return A.change(A.from({ page_id: "read-fixture", title: "A title", blocks: {} }), (doc) => {
@@ -59,6 +59,12 @@ test("image reads follow the selected passage, deduplicate occurrences, and boun
   const manifest = read(doc).image_manifest;
   assert.equal(manifest.assets[0].occurrence_count, 2);
   assert.equal(manifest.assets[0].occurrences.length, 2);
+  assert.deepEqual(Object.keys(manifest.assets[0].occurrences[0]).sort(), [
+    "node_id",
+    "occurrence_index",
+    "parent_node_id",
+  ]);
+  assert.equal("block_id" in manifest.assets[0].occurrences[0], false);
   assert.notEqual(
     manifest.assets[0].occurrences[0].node_id,
     manifest.assets[0].occurrences[1].node_id,
@@ -125,13 +131,15 @@ test("default and block-id reads return position and markdown in document order 
     markdown,
   }));
   assert.deepEqual(read(doc).blocks, expected);
-  const ids = [blockAddress(doc, "later"), blockAddress(doc, "first")];
+  const [firstNode] = nodeAddresses(doc, "first");
+  const [laterNode] = nodeAddresses(doc, "later");
+  const ids = [laterNode, firstNode];
   const selected = read(doc, { node_ids: ids });
-  assert.deepEqual(selected.blocks, [expected[0], expected[2]]);
-  assert.equal(selected.blocks[0].markdown, "Current **rich** text 🌊");
-  assert.equal(selected.blocks[0].richText, undefined);
-  assert.equal(selected.blocks[0].partial, undefined);
-  assert.equal(selected.nodes, undefined);
+  assert.deepEqual(selected.blocks, []);
+  assert.equal(selected.nodes.length, 2);
+  assert.equal(selected.nodes[0].node_id, firstNode);
+  assert.equal(selected.nodes[0].markdown, "Current **rich** text 🌊");
+  assert.equal(selected.nodes[1].node_id, laterNode);
   for (const block of read(doc).blocks)
     assert.deepEqual(Object.keys(block).sort(), ["markdown", "position"]);
   assert.deepEqual(selected.selection, { type: "nodes", node_ids: ids });
@@ -183,12 +191,13 @@ test("sections span blocks and respect headings in excluded blocks as boundaries
   );
   assert.deepEqual(result.blocks[1].nodes, nodeAddresses(doc, "middle").slice(0, 3));
   assert.equal(result.blocks[1].markdown, "Second.\n\n## Child\n\nThird.");
-  assert.deepEqual(
-    read(doc, {
-      section: "Target",
-      node_ids: [blockAddress(doc, "start"), blockAddress(doc, "tail")],
-    }).blocks.map((block) => String(block.position)),
-    ["a0"],
+  assert.throws(
+    () =>
+      read(doc, {
+        section: "Target",
+        node_ids: [nodeAddresses(doc, "start")[0], nodeAddresses(doc, "tail")[0]],
+      }),
+    expectedError(400, "invalid_read_selector"),
   );
 });
 
@@ -227,8 +236,7 @@ test("repeated visible headings require an occurrence and report bounded locatio
     { id: "two", markdown: "# Repeat\n\nTwo" },
   ]);
   assert.equal(
-    read(twoBlocks, { section: "Repeat", node_ids: [blockAddress(twoBlocks, "two")] }).blocks[0]
-      .markdown,
+    read(twoBlocks, { section: "Repeat", section_occurrence: 2 }).blocks[0].markdown,
     "# Repeat\n\nTwo",
   );
 });
@@ -258,24 +266,20 @@ test("literal search matches visible marked text and keeps disjoint runs of node
   assert.equal(read(doc, { search: ["a.+b"] }).selection.matched_nodes, 0);
 });
 
-test("search context crosses block edges but does not pull content outside node_ids", () => {
+test("search context crosses block edges", () => {
   const doc = page([
     { id: "before", markdown: "Before" },
     { id: "match", markdown: "Needle" },
     { id: "after", markdown: "After" },
   ]);
-  const block = (key) => blockAddress(doc, key);
   assert.deepEqual(
     read(doc, { search: ["Needle"] }).blocks.map((entry) => String(entry.position)),
     ["a0", "a1", "a2"],
   );
-  assert.deepEqual(
-    read(doc, { search: ["Needle"], node_ids: [block("match")] }).blocks.map((entry) =>
-      String(entry.position),
-    ),
-    ["a1"],
+  assert.throws(
+    () => read(doc, { search: ["Needle"], node_ids: [nodeAddresses(doc, "match")[0]] }),
+    expectedError(400, "invalid_read_selector"),
   );
-  assert.deepEqual(read(doc, { search: ["Needle"], node_ids: [block("before")] }).blocks, []);
 });
 
 test("partial reads preserve whole nested lists, tasks, tables, links, code and Unicode", () => {
@@ -386,21 +390,19 @@ test("outline headings carry the anchor that links to them", () => {
 test("invalid selectors are typed and never mutate the captured document", () => {
   const doc = page([{ id: "one", markdown: "# Heading\n\nBody" }]),
     heads = A.getHeads(doc),
-    block = blockAddress(doc, "one"),
     [heading] = nodeAddresses(doc, "one");
   const invalid = [
     null,
     [],
     { include_content: "false" },
     { node_ids: [] },
-    { node_ids: block },
-    { node_ids: [block, block] },
+    { node_ids: heading },
+    { node_ids: [heading, heading] },
     { node_ids: [null] },
-    // A block's key is not an address.
+    // A block's key or Automerge object id is not a node address.
     { node_ids: ["one"] },
     { node_ids: ["a".repeat(129)] },
     { node_ids: Array.from({ length: 101 }, (_, i) => `${i}@ab`) },
-    // With section or search, node_ids scopes by block.
     { section: "Heading", node_ids: [heading] },
     { search: ["Body"], node_ids: [heading] },
     { section: "" },
@@ -429,7 +431,8 @@ test("invalid selectors are typed and never mutate the captured document", () =>
     );
   for (const args of [
     { node_ids: ["999999@abcdef"] },
-    { node_ids: [block, "999999@abcdef"] },
+    { node_ids: [heading, "999999@abcdef"] },
+    { node_ids: [A.getObjectId(doc.blocks.one)] },
     { section: "missing" },
   ])
     assert.throws(() => projectReadContent(doc, args), expectedError(404, "read_target_not_found"));
@@ -475,7 +478,7 @@ test("outline entries and changed nodes carry attrs, summary and node_type", asy
   assert.equal(outline[0].level, 1);
   // The change feed reports the same fields, so set_node can be checked
   // without parsing Markdown, headings included.
-  const id = blockAddress(doc, orderedBlockIds(doc)[0]);
+  const ids = nodeAddresses(doc, orderedBlockIds(doc)[0]);
   const heads = A.getHeads(doc);
   const next = A.change(A.clone(doc), (draft) =>
     applyPageOperation(draft, {
@@ -484,20 +487,19 @@ test("outline entries and changed nodes carry attrs, summary and node_type", asy
         operations: [
           {
             op: "set_node",
-            node_id: id,
+            node_id: ids[0],
             match_text: "Head",
             type: "heading",
             attrs: { level: 2 },
           },
-          { op: "set_node", node_id: id, match_text: "open", attrs: { checked: true } },
+          { op: "set_node", node_id: ids[3], match_text: "open", attrs: { checked: true } },
           {
             op: "set_node",
-            node_id: id,
+            node_id: ids[2],
             match_text: "plain",
-            occurrence: 1,
             attrs: { language: "mermaid" },
           },
-          { op: "set_node", node_id: id, match_text: "3", attrs: { align: "right" } },
+          { op: "set_node", node_id: ids[5], match_text: "3", attrs: { align: "right" } },
         ],
       },
     }),
@@ -713,7 +715,7 @@ test("a list item that opens with a block other than a paragraph reads back with
   }
 });
 
-test("node_ids select a block whole or a node with its uncapped fields", async () => {
+test("node_ids select nodes with their uncapped fields", async () => {
   const { OUTLINE_MAX_ITEMS } = await import("./read-content.ts");
   const tasks = Array.from({ length: OUTLINE_MAX_ITEMS + 3 }, (_, i) => `- [x] t${i}`).join("\n");
   const src = `/api/pages/read-fixture/assets/${"b".repeat(64)}`;
@@ -721,18 +723,8 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
     { id: "one", markdown: `# Tasks\n\n${tasks}\n\nAfter` },
     { id: "two", markdown: `Picture ![alt](${src})` },
   ]);
-  const block = blockAddress(doc, "one"),
-    ids = nodeAddresses(doc, "one");
-
-  // A block's id selects the whole block in blocks, and no nodes.
-  const whole = read(doc, { node_ids: [block] });
-  assert.deepEqual(
-    whole.blocks.map((entry) => String(entry.position)),
-    ["a0"],
-  );
-  assert.equal(whole.blocks[0].node_id, undefined);
-  assert.equal(whole.blocks[0].partial, undefined);
-  assert.equal("nodes" in whole, false);
+  const ids = nodeAddresses(doc, "one");
+  const two = nodeAddresses(doc, "two");
 
   // A node's id selects that node in nodes, with every item listed.
   const named = read(doc, { node_ids: [ids[1]] });
@@ -756,15 +748,12 @@ test("node_ids select a block whole or a node with its uncapped fields", async (
   assert.equal(named.outline[0].summary.checked.length, OUTLINE_MAX_ITEMS);
   assert.equal(named.outline[0].summary.checked_truncated, true);
 
-  // A block and a node from another block together.
-  const mixed = read(doc, { node_ids: [blockAddress(doc, "two"), ids[0]] });
-  assert.deepEqual(
-    mixed.blocks.map((entry) => String(entry.position)),
-    ["a1"],
-  );
+  // Nodes from different internal blocks read together seamlessly.
+  const mixed = read(doc, { node_ids: [two[0], ids[0]] });
+  assert.deepEqual(mixed.blocks, []);
   assert.deepEqual(
     mixed.nodes.map((entry) => entry.node_id),
-    [ids[0]],
+    [ids[0], two[0]],
   );
 
   // include_content:false keeps the outline and empties nodes.

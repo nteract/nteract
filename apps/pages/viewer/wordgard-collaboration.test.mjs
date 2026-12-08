@@ -7,7 +7,7 @@ import {
   projectComments as projectCommentsOf,
 } from "../model/comments.ts";
 import { createProgressTargets } from "../model/presence.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { stampFeatures } from "../model/schema-features.ts";
@@ -435,7 +435,7 @@ test("agent progress decorates anchored Wordgard text without publishing a caret
   const h = harness(fixture("Hello **world** and goodbye."));
   const targets = createProgressTargets(
     h.replica.doc,
-    [{ node_id: blockAddress(h.replica.doc, "first"), match_text: "world" }],
+    [{ node_id: nodeAddresses(h.replica.doc, "first")[0], match_text: "world" }],
     A.getHeads(h.replica.doc),
   );
   const progress = {

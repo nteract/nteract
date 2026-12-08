@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge";
 import { deflateRawSync } from "node:zlib";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { createPageData, initializePage } from "../model/page.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { SyncClient } from "../sync/client.ts";
@@ -121,7 +121,8 @@ async function tool(f, operation, args, { who = "owner", agent, host = f.host } 
 
 const revision = (f, host = f.host) =>
   readRevision(f.storage, "page", A.getHeads(host.handle.doc()));
-const block = (host) => blockAddress(host.handle.doc(), Object.keys(host.handle.doc().blocks)[0]);
+const block = (host) =>
+  nodeAddresses(host.handle.doc(), Object.keys(host.handle.doc().blocks)[0])[0];
 const replace = (host, from, to) => ({
   op: "replace_match",
   node_id: block(host),

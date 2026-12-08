@@ -10,7 +10,7 @@ import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { projectReadContent } from "./read-content.ts";
 import { textPath } from "./richtext.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddressAt } from "./addresses.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { stampFeatures, stampSpans } from "./schema-features.ts";
 import { projectComments } from "./comments.ts";
@@ -199,7 +199,7 @@ test("targeted edits preserve unrelated node ids and comment anchors across gene
                 operations: [
                   {
                     op: "replace_match",
-                    node_id: blockAddress(doc, id),
+                    node_id: nodeAddressAt(doc, id, doc.blocks[id].richText.indexOf(target)),
                     match_text: target,
                     replacement: "Changed sentinel",
                   },

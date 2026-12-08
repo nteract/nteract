@@ -9,9 +9,8 @@ import {
   stringifyAutomergeUrl,
 } from "../shared/automerge-url.ts";
 import { PageSession } from "./session.ts";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { appendBlock, applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { orderedBlockIds } from "../model/order.ts";
-import { blockAddress } from "../model/addresses.ts";
 import { pageHeadingAnchors } from "../model/heading-anchors.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
@@ -142,13 +141,8 @@ function fixture(pageId) {
       "A short second block.",
       [prose(1), "## Types", code(20), prose(2)].join("\n\n"),
       "A short last block.",
-    ]) {
-      const after = blockAddress(doc, orderedBlockIds(doc).at(-1));
-      applyPageOperation(doc, {
-        operation: "edit_page",
-        arguments: { operations: [{ op: "insert_markdown", after_node_id: after, markdown }] },
-      });
-    }
+    ])
+      appendBlock(doc, markdown);
   });
 }
 

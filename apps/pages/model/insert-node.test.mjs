@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import {
+  appendBlock,
   createPageData,
   initializePage,
   applyPageOperation,
@@ -13,7 +14,7 @@ import { textPath, validateRich } from "./richtext.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { decode, encode, PagesDataframe } from "./wordgard-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const assetId = "d".repeat(64);
@@ -30,11 +31,21 @@ const edit = (doc, operations) => {
 // A new Page with `operations` in a block of their own after "Intro".
 const ownBlock = (operations) => {
   const doc = fresh();
-  const after_node_id = blockAddress(doc, orderedBlockIds(doc)[0]);
-  return edit(
-    doc,
-    operations.map((operation) => ({ ...operation, after_node_id })),
-  );
+  let result;
+  const next = A.change(A.clone(doc), (draft) => {
+    const key = appendBlock(draft, "placeholder");
+    const [placeholder] = nodeAddresses(draft, key);
+    result = applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          ...operations.map((operation) => ({ ...operation, after_node_id: placeholder })),
+          { op: "delete_node", node_id: placeholder },
+        ],
+      },
+    });
+  });
+  return { doc: next, result };
 };
 const dataframe = (attrs = {}) => ({
   op: "insert_node",
@@ -45,10 +56,9 @@ const dataframe = (attrs = {}) => ({
 test("insert_node writes one dataframe marker in its own block and stamps the feature", () => {
   const { doc, result } = ownBlock([dataframe()]);
   const [, id] = orderedBlockIds(doc);
-  assert.deepEqual(result.edits, [
+  assert.deepEqual(result.edits.slice(0, 1), [
     {
       op: "insert_node",
-      node_id: blockAddress(doc, id),
       nodes: nodeAddresses(doc, id),
       type: "dataframe",
       attrs: { asset_id: assetId, src, media_type: PARQUET_MEDIA_TYPE, title: "Usage by day" },
@@ -240,7 +250,7 @@ test("a lossy dataframe projection survives an adjacent text edit", () => {
       const { doc: after } = edit(doc, [
         {
           op: "replace_match",
-          node_id: blockAddress(doc, id),
+          node_id: nodeAddresses(doc, id)[0],
           match_text: "hello",
           replacement: "hi",
         },
@@ -256,10 +266,15 @@ test("replace_match and set_node beside a dataframe leave it unchanged", () => {
   const { doc, id } = mixed();
   const before = dataframes(doc, id);
   const { doc: after } = edit(doc, [
-    { op: "replace_match", node_id: blockAddress(doc, id), match_text: "hello", replacement: "hi" },
+    {
+      op: "replace_match",
+      node_id: nodeAddresses(doc, id)[0],
+      match_text: "hello",
+      replacement: "hi",
+    },
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id).at(-1),
       match_text: "world",
       type: "heading",
       attrs: { level: 2 },
@@ -291,7 +306,12 @@ test("a later build's dataframe attrs and media type decode, encode and survive 
     );
   assert.deepEqual(plain(dataframes(written, id)), plain(dataframes(doc, id)));
   const { doc: after } = edit(doc, [
-    { op: "replace_match", node_id: blockAddress(doc, id), match_text: "hello", replacement: "hi" },
+    {
+      op: "replace_match",
+      node_id: nodeAddresses(doc, id)[0],
+      match_text: "hello",
+      replacement: "hi",
+    },
   ]);
   assert.deepEqual(dataframes(after, id), dataframes(doc, id));
 });
@@ -316,7 +336,12 @@ test("a stored title with a newline reads back on one line and still round-trips
   const markdown = projectPage(doc).blocks[0].markdown;
   assert.equal(markdown, `hello\n\n[Dataframe: Usage by day](${src})\n\nworld`);
   const { doc: after } = edit(doc, [
-    { op: "replace_match", node_id: blockAddress(doc, id), match_text: "hello", replacement: "hi" },
+    {
+      op: "replace_match",
+      node_id: nodeAddresses(doc, id)[0],
+      match_text: "hello",
+      replacement: "hi",
+    },
   ]);
   assert.deepEqual(dataframes(after, id), dataframes(doc, id));
 });
@@ -357,7 +382,12 @@ test("a synced dataframe naming another Page's asset reads as a notice", () => {
   assert.doesNotMatch(markdown, /44444444/);
   // replace_match beside it still works, and leaves it alone.
   const { doc: after } = edit(doc, [
-    { op: "replace_match", node_id: blockAddress(doc, id), match_text: "hello", replacement: "hi" },
+    {
+      op: "replace_match",
+      node_id: nodeAddresses(doc, id)[0],
+      match_text: "hello",
+      replacement: "hi",
+    },
   ]);
   assert.deepEqual(dataframes(after, id), dataframes(doc, id));
 });

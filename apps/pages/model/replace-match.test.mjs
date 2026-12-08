@@ -12,7 +12,7 @@ import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { richDoc, textPath } from "./richtext.ts";
 import { MAX_PASSAGE_BLOCK_LENGTH, textSplices } from "./replace-match.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Original" }));
@@ -25,7 +25,7 @@ function replace(doc, id, input) {
     result = applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
-        operations: [{ op: "replace_match", node_id: blockAddress(doc, id), ...input }],
+        operations: [{ op: "replace_match", node_id: nodeAddresses(doc, id)[0], ...input }],
       },
     });
   });
@@ -47,7 +47,7 @@ test("visible text replacement crosses marks while preserving untouched marks, o
   const markers = A.spans(doc.blocks[id], ["richText"]).filter((span) => span.type === "block");
   const { after, result } = replace(doc, id, { match_text: "hello world", replacement: "friends" });
   const [{ warnings, ...edit }] = result.edits;
-  assert.deepEqual(edit, { op: "replace_match", node_id: blockAddress(doc, id), matched: 1 });
+  assert.deepEqual(edit, { op: "replace_match", node_id: nodeAddresses(doc, id)[0], matched: 1 });
   // Neither mark covered the whole match, so neither survives; the receipt says so.
   assert.deepEqual(
     warnings.map(({ code, marks }) => ({ code, marks })),
@@ -266,7 +266,7 @@ test("a match_text that cuts a character is refused, for replace_match and forma
               operations: [
                 {
                   op: "format_match",
-                  node_id: blockAddress(doc, id),
+                  node_id: nodeAddresses(doc, id)[0],
                   match_text,
                   add: { strong: true },
                 },
@@ -394,7 +394,7 @@ test("zero, ambiguous, overlapping and contextual misses reject the whole batch"
             arguments: {
               operations: [
                 { op: "set_title", title: "Must roll back" },
-                { op: "replace_match", node_id: blockAddress(doc, id), ...input },
+                { op: "replace_match", node_id: nodeAddresses(doc, id)[0], ...input },
               ],
             },
           }),
@@ -536,7 +536,7 @@ test("a marked word replaced whole keeps its mark, as retyping it would; neighbo
     assert.equal(projectPage(after).blocks[0].markdown, expected, source);
     assert.deepEqual(
       result.edits,
-      [{ op: "replace_match", node_id: blockAddress(doc, id), matched: 1 }],
+      [{ op: "replace_match", node_id: nodeAddresses(doc, id)[0], matched: 1 }],
       source,
     );
     richDoc(after.blocks[id]).schema.validate(richDoc(after.blocks[id]));
@@ -573,7 +573,7 @@ test("text inserted inside a mark run continues it; the audit repro stays code w
     "The `rotateKey()` helper is in `worker/signing-keys.mjs`.",
   );
   assert.deepEqual(result.edits, [
-    { op: "replace_match", node_id: blockAddress(doc, id), matched: 1 },
+    { op: "replace_match", node_id: nodeAddresses(doc, id)[0], matched: 1 },
   ]);
   richDoc(after.blocks[id]).schema.validate(richDoc(after.blocks[id]));
 

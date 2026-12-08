@@ -3,9 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "./page.ts";
 import { blockMarkdown } from "./richtext.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { applyCommentRewrites, moveComments } from "./move-nodes.ts";
@@ -190,16 +196,9 @@ test("a second move of the same node carries its thread again", () => {
 
 /** A Page of two blocks: KEY holds `first`, a second block holds `second`. */
 function twoBlocks(first, second) {
-  const doc = A.change(page(first), (draft) =>
-    applyPageOperation(draft, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          { op: "insert_markdown", markdown: second, after_node_id: blockAddress(draft, KEY) },
-        ],
-      },
-    }),
-  );
+  const doc = A.change(page(first), (draft) => {
+    appendBlock(draft, second);
+  });
   return { doc, second: orderedBlockIds(doc)[1] };
 }
 
@@ -223,7 +222,7 @@ test("moving every node of a block into another removes it; its block comment co
   );
   assert.deepEqual(orderedBlockIds(after), [KEY]);
   assert.equal(markdown(after), "First block.\n\nSecond block.\n\nMore.");
-  assert.equal(result.edits[0].removed_block, true);
+  assert.deepEqual(Object.keys(result.edits[0]).sort(), ["comments_moved", "nodes", "op"]);
   const [thread] = projectComments(after, nextComments);
   assert.equal(thread.target.kind, "selection");
   assert.equal(thread.selectionContext.status, "attached");
@@ -361,7 +360,7 @@ test("move_nodes takes node ids only", () => {
   const [alpha] = ids(doc);
   refused(
     doc,
-    [{ op: "move_nodes", node_id: blockAddress(doc, KEY), after_node_id: alpha }],
-    "wrong_address_kind",
+    [{ op: "move_nodes", node_id: A.getObjectId(doc.blocks[KEY]), after_node_id: alpha }],
+    "node_not_found",
   );
 });

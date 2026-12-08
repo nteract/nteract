@@ -527,7 +527,7 @@ export const tools: McpToolDescriptor[] = [
       occurrence: {
         ...integer,
         description:
-          "One-based. Required when selected_text has multiple matches in the addressed node or block.",
+          "One-based. Required when selected_text has multiple matches in the addressed node.",
       },
     },
     ["page_id", "nonce", "action"],

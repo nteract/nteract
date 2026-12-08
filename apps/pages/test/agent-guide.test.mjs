@@ -180,7 +180,7 @@ test("GET llms.txt is readable without authentication and explains the supported
     "insert_image",
     "result.edits has an entry per insert_image",
     "wrong_address_kind",
-    "original receipt without another block",
+    "original receipt without duplicating the",
     "asset must already exist in",
     "MCP structured",
     "asset_url (also url for existing",

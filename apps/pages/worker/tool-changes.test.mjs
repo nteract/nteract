@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, applyPageOperation } from "../model/page.ts";
 import { readChangesTool } from "./tool-changes.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { revisionTable } from "./revisions-fixture.mjs";
 
 const read = (f, args, revisions = f.revisions, doc = f.doc) =>
@@ -21,7 +21,7 @@ async function fixture(t) {
         operations: [
           {
             op: "replace_match",
-            node_id: blockAddress(d, id),
+            node_id: nodeAddresses(d, id)[3],
             match_text: "Edit this.",
             replacement: "Changed passage.",
           },
@@ -62,7 +62,7 @@ test("change reads capture delta and heads before the revision is named", async 
   const [change] = result.body.changes;
   assert.ok(nodeAddresses(f.doc, f.id)[3]);
   assert.equal(change.node_id, nodeAddresses(f.doc, f.id)[3]);
-  assert.equal(change.block, blockAddress(f.doc, f.id));
+  assert.equal(change.block, undefined);
   assert.equal(change.node_index, undefined);
   assert.equal(result.body.attribution, "unavailable");
   assert.doesNotMatch(JSON.stringify(result.body), /[a-f0-9]{64}/);

@@ -24,7 +24,7 @@ import {
   unsupportedMarkdown,
   validateRich,
 } from "./richtext.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { expand, fromMarks, toMarks, Paragraph, PagesHighlight } from "./wordgard-doc.ts";
 
 function fixture(markdown) {
@@ -210,7 +210,7 @@ test("strikethrough round trips through Markdown and native spans", () => {
   const { after } = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "words",
       add: { strike: true },
     },
@@ -275,7 +275,7 @@ test("a mark from a newer build reads as plain text and survives text edits", ()
   const { after } = apply(marked, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(marked, id)[0],
       match_text: "text",
       replacement: "words",
     },
@@ -288,18 +288,17 @@ test("a mark from a newer build reads as plain text and survives text edits", ()
 
 test("format_match adds, recolors and removes marks without touching text", () => {
   const { doc, id } = fixture("Highlight the launch date here.");
+  const [node] = nodeAddresses(doc, id);
   const object = A.getObjectId(doc.blocks[id], "richText");
   let { after, result } = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: node,
       match_text: "launch date",
       add: { highlight: "Green", strong: true },
     },
   ]);
-  assert.deepEqual(result.edits, [
-    { op: "format_match", node_id: blockAddress(doc, id), matched: 1 },
-  ]);
+  assert.deepEqual(result.edits, [{ op: "format_match", node_id: node, matched: 1 }]);
   assert.equal(A.getObjectId(after.blocks[id], "richText"), object);
   assert.equal(after.blocks[id].richText, doc.blocks[id].richText);
   assert.equal(
@@ -309,13 +308,13 @@ test("format_match adds, recolors and removes marks without touching text", () =
   ({ after } = apply(after, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: node,
       match_text: "launch",
       add: { highlight: "#FF8800" },
     },
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: node,
       match_text: "date",
       remove: ["strong", "highlight"],
     },
@@ -331,10 +330,11 @@ test("format_match adds, recolors and removes marks without touching text", () =
 
 test("format_match links text and rejects unsafe or unknown marks", () => {
   const { doc, id } = fixture("See the docs for more.");
+  const [node] = nodeAddresses(doc, id);
   const { after } = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: node,
       match_text: "docs",
       add: { link: { href: "https://example.com/docs" } },
     },
@@ -345,7 +345,7 @@ test("format_match links text and rejects unsafe or unknown marks", () => {
   );
   const fail = (op, pattern) =>
     assert.throws(
-      () => apply(A.clone(doc), [{ op: "format_match", node_id: blockAddress(doc, id), ...op }]),
+      () => apply(A.clone(doc), [{ op: "format_match", node_id: node, ...op }]),
       pattern,
     );
   fail({ match_text: "docs", add: { link: { href: "javascript:alert(1)" } } }, /Invalid link/);
@@ -364,7 +364,7 @@ test("format_match refuses code text, and stray code marks don't break reads", (
       apply(A.clone(doc), [
         {
           op: "format_match",
-          node_id: blockAddress(doc, id),
+          node_id: nodeAddresses(doc, id)[0],
           match_text: "alpha",
           add: { highlight: "green" },
         },

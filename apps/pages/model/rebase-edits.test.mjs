@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage, orderedBlockIds, applyPageOperation } from "./page.ts";
 import { textPath, updateSpansExactly } from "./richtext-format.ts";
 import { updateSpansConfig } from "./marks.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { footnoteDefinitions } from "./footnotes.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
@@ -26,7 +26,6 @@ function fixture(markdown = MARKDOWN) {
   return {
     doc,
     key,
-    block: blockAddress(doc, key),
     nodes: nodeAddresses(doc, key),
     items: listItemsInBlock(doc, key).items.map((item) => item.id),
     rows: tableRowsInBlock(doc, key).rows.map((row) => row.id),
@@ -90,7 +89,7 @@ test("an insert at the Page's start or end applies past any change", () => {
 });
 
 test("an insert after a node applies while the node stands, whatever changed in it", () => {
-  const { doc, block, nodes, items, rows, heads } = fixture();
+  const { doc, nodes, items, rows, heads } = fixture();
   const moved = write(doc, [
     replace(nodes[1], "target", "goal"),
     insert("Theirs.", { after_node_id: nodes[1] }),
@@ -101,15 +100,14 @@ test("an insert after a node applies while the node stands, whatever changed in 
     insert("Mine.", { after_node_id: nodes[1] }),
     insert("- three", { after_node_id: items[1] }),
     insert("| 3 | 4 |", { after_node_id: rows[1] }),
-    insert("Own block.", { after_node_id: block }),
+    insert("At end.", { after_node_id: nodes.at(-1) }),
   ]);
   const read = lines(after);
   // Directly after the node it names, ahead of what another writer put there.
   assert.deepEqual(read.slice(1, 4), ["Keep **goal** unchanged.", "Mine.", "Theirs."]);
   assert.equal(read[4], "- one\n- between\n- two\n- three");
   assert.match(read[5], /\| one \| 2 \|\n\| 3 \| 4 \|$/);
-  assert.equal(read.at(-1), "Own block.");
-  assert.equal(orderedBlockIds(after).length, 2);
+  assert.equal(read.at(-1), "At end.");
 });
 
 test("an insert after a node deleted since the read refuses edit_conflict", () => {
@@ -229,7 +227,7 @@ test("an insert after an id no read at that revision gave is left to page scope"
 });
 
 test("passage operations and inserts share a batch in any order", () => {
-  const { doc, block, nodes, heads } = fixture();
+  const { doc, nodes, heads } = fixture();
   const moved = write(doc, [replace(nodes[0], "First", "Opening")]);
   const after = rebased(moved, heads, [
     insert("Before the target.", { after_node_id: nodes[0] }),
@@ -245,14 +243,10 @@ test("passage operations and inserts share a batch in any order", () => {
   ]);
   assert.deepEqual(read.slice(-2), ["*Last* passage.", "Appended."]);
 
-  // An earlier insert whose text matches as well makes the passage operation
-  // ambiguous in its block, as it does at a current revision. The operation
-  // refuses; it never moves to the new text.
-  const ambiguous = [
-    insert("A second target.", { after_node_id: nodes[0] }),
-    replace(block, "target", "result"),
-  ];
-  assert.ok(rebaseEdits(moved, heads, ambiguous));
+  // An earlier edit in the same node whose text matches as well makes the
+  // passage operation ambiguous, as it does at a current revision.
+  const ambiguous = [replace(nodes[1], "Keep", "target"), replace(nodes[1], "target", "result")];
+  assert.equal(rebaseEdits(moved, heads, ambiguous), null);
   for (const current of [doc, moved])
     assert.throws(
       () => write(current, ambiguous),

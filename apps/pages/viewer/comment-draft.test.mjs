@@ -1,15 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import {
-  createPageData,
-  initializePage,
-  applyPageOperation,
-  orderedBlockIds,
-} from "../model/page.ts";
+import { appendBlock, createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { positionForInsertion } from "../model/order.ts";
 import { projectComments } from "../model/comments.ts";
-import { blockAddress } from "../model/addresses.ts";
 import { comment as addComment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { captureCommentDraft, resolveCommentDraft, sendCommentDraft } from "./comment-draft.ts";
 
@@ -53,20 +47,7 @@ test("drafts keep their passage through concurrent duplicate text insertions", (
 test("a draft belongs to its captured block after another block becomes the editing target", () => {
   let doc = page("same passage");
   const first = orderedBlockIds(doc)[0];
-  doc = A.change(doc, (d) =>
-    applyPageOperation(d, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          {
-            op: "insert_markdown",
-            markdown: "same passage",
-            after_node_id: blockAddress(d, first),
-          },
-        ],
-      },
-    }),
-  );
+  doc = A.change(doc, (d) => appendBlock(d, "same passage"));
   const second = orderedBlockIds(doc)[1],
     draft = captureCommentDraft(doc, first, { text: "same passage", occurrence: 1 });
   doc = A.change(doc, (d) => {

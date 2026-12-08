@@ -322,14 +322,12 @@ try {
   const insertedImage = inserted.result.edits[0];
   assert.deepEqual(insertedImage, {
     op: "insert_image",
-    block: insertedImage.block,
     nodes: insertedImage.nodes,
     image: insertedImage.image,
     asset_id: asset.asset_id,
     asset_url: asset.asset_url,
     alt: "Imported private image",
   });
-  assert.equal(typeof insertedImage.block, "string");
   assert.equal(typeof insertedImage.image, "string");
   assert.ok(Array.isArray(insertedImage.nodes));
   assert.notDeepEqual(inserted.revision, read.revision);
@@ -341,9 +339,7 @@ try {
   assert.equal(JSON.stringify(after).includes("oaiusercontent"), false);
   assert.equal(JSON.stringify(after).includes(imageFileId), false);
   assert.equal(JSON.stringify(after).includes("base64"), false);
-  complete(
-    "Guarded insert_image returns the actual block and revision; exact retry does not duplicate it",
-  );
+  complete("Guarded insert_image returns the node and revision; exact retry does not duplicate it");
 
   const missing = {
     page_id: pageId,

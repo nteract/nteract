@@ -8,7 +8,7 @@ import { blockMarkdown, textPath } from "./richtext.ts";
 import { guardPassageEdits } from "./passage-edits.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { decode, encode } from "./wordgard-doc.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddressAt, nodeAddresses } from "./addresses.ts";
 import { imageIds } from "./image-ids.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
@@ -25,6 +25,8 @@ function apply(doc, operations) {
   return { after, result };
 }
 const md = (doc, id) => blockMarkdown(doc.blocks[id]);
+const nodeFor = (doc, id, needle) =>
+  nodeAddressAt(doc, id, doc.blocks[id].richText.indexOf(needle));
 // The projection of a Page written with `markdown`, so expectations follow
 // the exporter's own list and table spacing.
 const projected = (markdown) => {
@@ -123,7 +125,6 @@ test("edit_page rejects fields from another operation", () => {
 
 test("a Markdown operation without Markdown is refused", () => {
   const { doc, id } = fixture("Keep this paragraph.\n\n- and this list");
-  const block_id = blockAddress(doc, id);
   const nodes = nodeAddresses(doc, id);
   for (const markdown of [undefined, null, 7, ["text"]]) {
     const field = markdown === undefined ? {} : { markdown };
@@ -147,8 +148,7 @@ test("a Markdown operation without Markdown is refused", () => {
     ],
     /requires a markdown string/,
   );
-  // A rewrite still works; an empty insert after a block's id makes an empty
-  // block, and with no anchor it adds an empty paragraph to the last block.
+  // A rewrite still works; an empty insert appends an empty paragraph.
   const { after } = apply(doc, [
     {
       op: "replace_nodes",
@@ -156,15 +156,11 @@ test("a Markdown operation without Markdown is refused", () => {
       through_node_id: nodes.at(-1),
       markdown: "Rewritten.",
     },
-    { op: "insert_markdown", markdown: "", after_node_id: block_id },
+    { op: "insert_markdown", markdown: "" },
   ]);
   assert.equal(md(after, id).trim(), "Rewritten.");
-  assert.equal(orderedBlockIds(after).length, 2);
-  assert.equal(md(after, orderedBlockIds(after)[1]), "");
-  const appended = apply(doc, [{ op: "insert_markdown", markdown: "" }]).after;
-  assert.deepEqual(orderedBlockIds(appended), [id]);
-  assert.equal(nodeAddresses(appended, id).length, nodeAddresses(doc, id).length + 1);
-  assert.equal(md(appended, id).trim(), md(doc, id).trim());
+  assert.equal(orderedBlockIds(after).length, 1);
+  assert.equal(nodeAddresses(after, id).length, 2);
   // replace_nodes refuses empty Markdown; delete_node empties the block.
   refuses(
     doc,
@@ -179,25 +175,24 @@ test("a Markdown operation without Markdown is refused", () => {
 
 test("format_match occurrence picks one match in document order", () => {
   const { doc, id } = fixture("Ship it. Ship it now. Ship it later.");
+  const node_id = nodeAddresses(doc, id)[0];
   const { after, result } = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "Ship",
       occurrence: 2,
       add: { strong: true },
     },
   ]);
   assert.equal(md(after, id), "Ship it. **Ship** it now. Ship it later.");
-  assert.deepEqual(result.edits, [
-    { op: "format_match", node_id: blockAddress(doc, id), matched: 1 },
-  ]);
+  assert.deepEqual(result.edits, [{ op: "format_match", node_id, matched: 1 }]);
   refuses(
     doc,
     [
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "Ship",
         occurrence: 4,
         add: { em: true },
@@ -210,7 +205,7 @@ test("format_match occurrence picks one match in document order", () => {
     [
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "Ship",
         occurrence: 0,
         add: { em: true },
@@ -220,38 +215,37 @@ test("format_match occurrence picks one match in document order", () => {
   );
   refuses(
     doc,
-    [{ op: "format_match", node_id: blockAddress(doc, id), match_text: "Ship", add: { em: true } }],
+    [{ op: "format_match", node_id, match_text: "Ship", add: { em: true } }],
     /found 3 matches; exactly one is required. Use occurrence/,
   );
 });
 
 test("format_match all highlights every match, skips code, and counts both", () => {
   const { doc, id } = fixture(
-    "A launch date.\n\n- launch date one\n- the launch date\n\n```\nlaunch date\n```",
+    "> A launch date.\n>\n> - launch date one\n> - the launch date\n>\n> ```\n> launch date\n> ```",
   );
+  const node_id = nodeAddresses(doc, id)[0];
   const { after, result } = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "launch date",
       all: true,
       add: { highlight: "green" },
     },
   ]);
-  assert.deepEqual(result.edits, [
-    { op: "format_match", node_id: blockAddress(doc, id), matched: 3, skipped_in_code: 1 },
-  ]);
+  assert.deepEqual(result.edits, [{ op: "format_match", node_id, matched: 3, skipped_in_code: 1 }]);
   assert.equal(
     md(after, id),
     projected(
-      'A <mark data-color="green">launch date</mark>.\n\n- <mark data-color="green">launch date</mark> one\n- the <mark data-color="green">launch date</mark>\n\n```\nlaunch date\n```',
+      '> A <mark data-color="green">launch date</mark>.\n>\n> - <mark data-color="green">launch date</mark> one\n> - the <mark data-color="green">launch date</mark>\n>\n> ```\n> launch date\n> ```',
     ),
   );
   // Removing a mark from every match.
   const cleared = apply(after, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "launch date",
       all: true,
       remove: ["highlight"],
@@ -263,7 +257,7 @@ test("format_match all highlights every match, skips code, and counts both", () 
     [
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "absent",
         all: true,
         add: { em: true },
@@ -276,7 +270,7 @@ test("format_match all highlights every match, skips code, and counts both", () 
     [
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "launch",
         all: true,
         occurrence: 1,
@@ -290,7 +284,7 @@ test("format_match all highlights every match, skips code, and counts both", () 
     [
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "launch",
         all: false,
         add: { em: true },
@@ -305,13 +299,14 @@ test("format_match all takes non-overlapping matches and stays inside the node i
   const whole = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "aa",
       all: true,
       add: { strong: true },
     },
   ]);
-  assert.equal(whole.result.edits[0].matched, 3);
+  assert.equal(whole.result.edits[0].matched, 2);
+  assert.equal(md(whole.after, id), "**aaaa**\n\naa");
   const scoped = apply(doc, [
     {
       op: "format_match",
@@ -329,7 +324,7 @@ test("replace_match occurrence replaces one of several matches", () => {
   const { after } = apply(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "TODO",
       occurrence: 2,
       replacement: "DONE",
@@ -343,10 +338,11 @@ test("replacement_markdown writes text and formatting while anchors on kept word
   const path = textPath(id);
   const at = doc.blocks[id].richText.indexOf("review");
   const cursor = A.getCursor(doc, path, at);
+  const node_id = nodeAddresses(doc, id)[0];
   const { after, result } = apply(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "ship on Friday with QA",
       replacement_markdown:
         'ship on Monday with <mark data-color="green">QA</mark> and ~~no~~ *extra*',
@@ -357,9 +353,7 @@ test("replacement_markdown writes text and formatting while anchors on kept word
     'We ship on Monday with <mark data-color="green">QA</mark> and ~~no~~ *extra* review.',
   );
   // Formatting written in Markdown is explicit, so no marks_dropped warning.
-  assert.deepEqual(result.edits, [
-    { op: "replace_match", node_id: blockAddress(doc, id), matched: 1 },
-  ]);
+  assert.deepEqual(result.edits, [{ op: "replace_match", node_id, matched: 1 }]);
   assert.equal(
     after.blocks[id].richText.slice(A.getCursorPosition(after, path, cursor)).slice(0, 6),
     "review",
@@ -372,7 +366,7 @@ test("replacement_markdown keeps whole-match marks, outer spaces and foreign tex
   const { after } = apply(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "release notes",
       replacement_markdown: " **new** release notes ",
     },
@@ -383,7 +377,8 @@ test("replacement_markdown keeps whole-match marks, outer spaces and foreign tex
 
 test("replacement_markdown refuses blocks, line breaks, code text and doubled replacements", () => {
   const { doc, id } = fixture("Plain words.\n\n```\ncode words\n```");
-  const base = { op: "replace_match", node_id: blockAddress(doc, id), match_text: "Plain" };
+  const nodes = nodeAddresses(doc, id);
+  const base = { op: "replace_match", node_id: nodes[0], match_text: "Plain" };
   refuses(doc, [{ ...base, replacement_markdown: "# Heading" }], /inline Markdown on one line/);
   refuses(doc, [{ ...base, replacement_markdown: "- item" }], /inline Markdown on one line/);
   refuses(doc, [{ ...base, replacement_markdown: "a\nb" }], /inline Markdown on one line/);
@@ -399,7 +394,7 @@ test("replacement_markdown refuses blocks, line breaks, code text and doubled re
     [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: nodes[1],
         match_text: "code",
         replacement_markdown: "**c**",
       },
@@ -414,19 +409,20 @@ test("replacement_markdown refuses blocks, line breaks, code text and doubled re
 test("set_node checks a task without moving its marker or text", () => {
   const { doc, id } = fixture("- [ ] Ship the beta\n- [ ] Write notes");
   const path = textPath(id);
+  const node_id = nodeAddresses(doc, id)[0];
   const marker = A.getCursor(doc, path, 0);
   const text = A.getCursor(doc, path, 1);
   const heads = A.getHeads(doc);
   const { after, result } = apply(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "Ship the beta",
       attrs: { checked: true },
     },
   ]);
   assert.equal(md(after, id), projected("- [x] Ship the beta\n- [ ] Write notes"));
-  assert.deepEqual(result.edits, [{ op: "set_node", node_id: blockAddress(doc, id), matched: 1 }]);
+  assert.deepEqual(result.edits, [{ op: "set_node", node_id, matched: 1 }]);
   assert.equal(A.getCursorPosition(after, path, marker), 0);
   assert.equal(A.getCursorPosition(after, path, text), 1);
   // One attribute write: no text splices, no marker replacement.
@@ -439,10 +435,11 @@ test("set_node checks a task without moving its marker or text", () => {
 
 test("set_node sets a code block's language, including mermaid", () => {
   const { doc, id } = fixture("```\ngraph TD\n  A --> B\n```");
+  const node_id = nodeAddresses(doc, id)[0];
   const { after } = apply(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "graph TD",
       attrs: { language: "mermaid" },
     },
@@ -451,7 +448,7 @@ test("set_node sets a code block's language, including mermaid", () => {
   const plain = apply(after, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "graph TD",
       attrs: { language: "" },
     },
@@ -462,7 +459,7 @@ test("set_node sets a code block's language, including mermaid", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "graph",
         attrs: { language: "a`b" },
       },
@@ -473,10 +470,11 @@ test("set_node sets a code block's language, including mermaid", () => {
 
 test("set_node changes heading levels and turns headings into paragraphs", () => {
   const { doc, id } = fixture("Next steps\n\n### Details");
+  const nodes = nodeAddresses(doc, id);
   const heading = apply(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: nodes[0],
       match_text: "Next steps",
       type: "heading",
       attrs: { level: 2 },
@@ -484,7 +482,7 @@ test("set_node changes heading levels and turns headings into paragraphs", () =>
   ]);
   assert.equal(md(heading.after, id), "## Next steps\n\n### Details");
   const paragraph = apply(heading.after, [
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "Details", type: "paragraph" },
+    { op: "set_node", node_id: nodes[1], match_text: "Details", type: "paragraph" },
   ]).after;
   assert.equal(md(paragraph, id), "## Next steps\n\nDetails");
   assert.deepEqual(markers(paragraph, id), [
@@ -509,7 +507,7 @@ test("set_node turns a block's first paragraph into a heading through its own ma
   const { after } = apply(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "Opening",
       type: "heading",
       attrs: { level: 1 },
@@ -517,26 +515,17 @@ test("set_node turns a block's first paragraph into a heading through its own ma
   ]);
   assert.equal(md(after, id), "# Opening words");
   assert.deepEqual(markers(after, id), [["heading", { level: 1 }]]);
-  // Unmarked text gets its marker in the same write, then the retype.
+  // Unmarked text gets no node id, so unmarkedFixture cannot be addressed.
   const unmarked = unmarkedFixture("Opening words");
   assert.deepEqual(markers(unmarked.doc, unmarked.id), []);
-  const marked = apply(unmarked.doc, [
-    {
-      op: "set_node",
-      node_id: blockAddress(unmarked.doc, unmarked.id),
-      match_text: "Opening",
-      type: "heading",
-      attrs: { level: 1 },
-    },
-  ]).after;
-  assert.equal(md(marked, unmarked.id), "# Opening words");
-  assert.deepEqual(markers(marked, unmarked.id), [["heading", { level: 1 }]]);
+  assert.deepEqual(nodeAddresses(unmarked.doc, unmarked.id), [null]);
 });
 
 test("set_node aligns a whole table column and clears it", () => {
   const { doc, id } = fixture("| Item | Total |\n| --- | --- |\n| Tea | 3 |\n| Cake | 12 |");
+  const node_id = nodeAddresses(doc, id)[0];
   const { after, result } = apply(doc, [
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "12", attrs: { align: "right" } },
+    { op: "set_node", node_id, match_text: "12", attrs: { align: "right" } },
   ]);
   assert.equal(result.edits[0].cells, 3);
   assert.equal(
@@ -550,52 +539,53 @@ test("set_node aligns a whole table column and clears it", () => {
     [null, "right", null, "right", null, "right"],
   );
   const cleared = apply(after, [
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "Total", attrs: { align: null } },
+    { op: "set_node", node_id, match_text: "Total", attrs: { align: null } },
   ]).after;
   assert.equal(md(cleared, id), md(doc, id));
 });
 
 test("set_node refuses the wrong node and malformed fields", () => {
   const { doc, id } = fixture("A paragraph.\n\n- [ ] A task");
-  const base = { op: "set_node", node_id: blockAddress(doc, id) };
+  const basePara = { op: "set_node", node_id: nodeAddresses(doc, id)[0] };
+  const baseTask = { op: "set_node", node_id: nodeAddresses(doc, id)[1] };
   refuses(
     doc,
-    [{ ...base, match_text: "paragraph", attrs: { checked: true } }],
+    [{ ...basePara, match_text: "paragraph", attrs: { checked: true } }],
     /checked applies to task list items; match_text is in a paragraph/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "task", type: "heading", attrs: { level: 2 } }],
+    [{ ...baseTask, match_text: "task", type: "heading", attrs: { level: 2 } }],
     /type applies to paragraphs and headings; match_text is in a task list item/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "task", attrs: { language: "py" } }],
+    [{ ...baseTask, match_text: "task", attrs: { language: "py" } }],
     /language applies to code blocks/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "task", attrs: { align: "left" } }],
+    [{ ...baseTask, match_text: "task", attrs: { align: "left" } }],
     /align applies to table cells/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "task" }],
+    [{ ...baseTask, match_text: "task" }],
     /set_node takes type, attrs \(level, language, checked, align\), or both/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "task", attrs: { checked: "yes" } }],
+    [{ ...baseTask, match_text: "task", attrs: { checked: "yes" } }],
     /checked takes true or false/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "paragraph", type: "heading", attrs: { level: 7 } }],
+    [{ ...basePara, match_text: "paragraph", type: "heading", attrs: { level: 7 } }],
     /level takes an integer from 1 to 6/,
   );
   refuses(
     doc,
-    [{ ...base, match_text: "task", attrs: { align: "justify" } }],
+    [{ ...baseTask, match_text: "task", attrs: { align: "justify" } }],
     /align takes left, center, right or null/,
   );
 });
@@ -603,9 +593,10 @@ test("set_node refuses the wrong node and malformed fields", () => {
 test("target scope accepts set_node beside unrelated edits and conflicts on the same node", () => {
   const { doc, id } = fixture("- [ ] Ship the beta\n- [ ] Write notes\n\nOther text.");
   const heads = A.getHeads(doc);
+  const nodes = nodeAddresses(doc, id);
   const op = {
     op: "set_node",
-    node_id: blockAddress(doc, id),
+    node_id: nodes[0],
     match_text: "Ship the beta",
     attrs: { checked: true },
   };
@@ -613,7 +604,7 @@ test("target scope accepts set_node beside unrelated edits and conflicts on the 
   const elsewhere = apply(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodes[1],
       match_text: "Other",
       replacement: "Different",
     },
@@ -639,7 +630,7 @@ test("target scope accepts set_node beside unrelated edits and conflicts on the 
       guardPassageEdits(doc, heads, [
         {
           op: "format_match",
-          node_id: blockAddress(doc, id),
+          node_id: nodes[0],
           match_text: "e",
           all: true,
           add: { em: true },
@@ -656,7 +647,7 @@ test("set_node looks past hard breaks to the node that holds the text", () => {
   const { after } = apply(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "by Friday",
       attrs: { checked: true },
     },
@@ -674,12 +665,13 @@ test("set_node looks past hard breaks to the node that holds the text", () => {
 
 test("set_node names a container's first paragraph instead of a marker type", () => {
   const { doc, id } = fixture("> quoted first\n>\n> second");
+  const node_id = nodeAddresses(doc, id)[0];
   refuses(
     doc,
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "quoted",
         type: "heading",
         attrs: { level: 2 },
@@ -691,7 +683,7 @@ test("set_node names a container's first paragraph instead of a marker type", ()
   const { after } = apply(doc, [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "second",
       type: "heading",
       attrs: { level: 3 },
@@ -773,7 +765,9 @@ test("set_node updates markers in place and leaves every text mark alone", () =>
     const before = marks(marked);
     const beforePositions = positionMarks(marked);
     const markers = new Set(markerOffsets(marked).map(([at]) => at));
-    const next = apply(marked, [{ op: "set_node", node_id: blockAddress(doc, id), ...op }]).after;
+    const next = apply(marked, [
+      { op: "set_node", node_id: nodeFor(marked, id, op.match_text), ...op },
+    ]).after;
     assert.equal(marks(next), before, JSON.stringify(op));
     // Only the expected markers' attributes and types change: no text
     // splices, no marker deleted and reinserted, no other marker touched.
@@ -804,12 +798,13 @@ test("set_node updates markers in place and leaves every text mark alone", () =>
 test("target scope keeps unsupported_markdown and lets set_node share a passage", () => {
   const { doc, id } = fixture("- [ ] Ship the beta");
   const heads = A.getHeads(doc);
+  const node_id = nodeAddresses(doc, id)[0];
   assert.throws(
     () =>
       guardPassageEdits(doc, heads, [
         {
           op: "replace_match",
-          node_id: blockAddress(doc, id),
+          node_id,
           match_text: "beta",
           replacement_markdown: "<section>x</section>",
         },
@@ -819,13 +814,13 @@ test("target scope keeps unsupported_markdown and lets set_node share a passage"
   const operations = [
     {
       op: "set_node",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "Ship the beta",
       attrs: { checked: true },
     },
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "Ship the beta",
       add: { strike: true },
     },
@@ -839,7 +834,7 @@ test("format_match all skips a match that cuts a character", () => {
   const { after, result } = apply(doc, [
     {
       op: "format_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "cafe",
       all: true,
       add: { strong: true },
@@ -878,45 +873,33 @@ test("an editor rewrite after an import or a set_node writes nothing", () => {
     { match_text: "2", attrs: { align: null } },
   ]) {
     const { doc, id } = fixture(source);
-    const { after } = apply(doc, [{ op: "set_node", node_id: blockAddress(doc, id), ...op }]);
+    const { after } = apply(doc, [
+      { op: "set_node", node_id: nodeFor(doc, id, op.match_text), ...op },
+    ]);
     assert.deepEqual(rewrite(after, id), [], key(op));
   }
-  // Unmarked text a write marked: a heading marker the editor keeps. A
-  // retype to the type the node has writes nothing at all.
-  const unmarked = unmarkedFixture("Opening words");
-  const heading = apply(unmarked.doc, [
-    {
-      op: "set_node",
-      node_id: blockAddress(unmarked.doc, unmarked.id),
-      match_text: "Opening",
-      type: "heading",
-      attrs: { level: 2 },
-    },
-  ]);
-  assert.deepEqual(rewrite(heading.after, unmarked.id), []);
+  // A retype to the type the node has writes nothing at all.
   const { doc, id } = fixture("Opening words");
-  const same = apply(doc, [
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "Opening", type: "paragraph" },
-  ]);
+  const node_id = nodeAddresses(doc, id)[0];
+  const same = apply(doc, [{ op: "set_node", node_id, match_text: "Opening", type: "paragraph" }]);
   assert.deepEqual(A.getHeads(same.after), A.getHeads(doc));
-  assert.deepEqual(same.result.edits, [
-    { op: "set_node", node_id: blockAddress(doc, id), matched: 1 },
-  ]);
+  assert.deepEqual(same.result.edits, [{ op: "set_node", node_id, matched: 1 }]);
 });
 
 test("occurrence names a match in the batch's starting snapshot", () => {
   const { doc, id } = fixture("TODO a, TODO b, TODO c");
+  const node_id = nodeAddresses(doc, id)[0];
   const operations = [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "TODO",
       occurrence: 1,
       replacement: "DONE",
     },
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "TODO",
       occurrence: 2,
       replacement: "DONE",
@@ -932,13 +915,13 @@ test("occurrence names a match in the batch's starting snapshot", () => {
     [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "TODO b",
         replacement: "x",
       },
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "TODO",
         occurrence: 2,
         add: { strong: true },
@@ -951,7 +934,7 @@ test("occurrence names a match in the batch's starting snapshot", () => {
   const second = apply(overlap.doc, [
     {
       op: "format_match",
-      node_id: blockAddress(overlap.doc, overlap.id),
+      node_id: nodeAddresses(overlap.doc, overlap.id)[0],
       match_text: "aa",
       occurrence: 2,
       add: { em: true },
@@ -962,12 +945,13 @@ test("occurrence names a match in the batch's starting snapshot", () => {
 
 test("formatting writes are capped per all and per batch", () => {
   const { doc, id } = fixture("x ".repeat(1001).trim());
+  const node_id = nodeAddresses(doc, id)[0];
   refuses(
     doc,
     [
       {
         op: "format_match",
-        node_id: blockAddress(doc, id),
+        node_id,
         match_text: "x",
         all: true,
         add: { strong: true },
@@ -978,7 +962,7 @@ test("formatting writes are capped per all and per batch", () => {
   const many = fixture("y ".repeat(700).trim());
   const each = {
     op: "format_match",
-    node_id: blockAddress(many.doc, many.id),
+    node_id: nodeAddresses(many.doc, many.id)[0],
     match_text: "y",
     all: true,
   };
@@ -996,7 +980,7 @@ test("formatting writes are capped per all and per batch", () => {
     doc,
     Array.from({ length: 5 }, (_, index) => ({
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id,
       match_text: "x",
       occurrence: index + 1,
       replacement_markdown: "**a** *b* ".repeat(201).trim(),
@@ -1011,7 +995,7 @@ test("replacement_markdown keeps unsafe link destinations as literal text", () =
     const { after } = apply(doc, [
       {
         op: "replace_match",
-        node_id: blockAddress(doc, id),
+        node_id: nodeAddresses(doc, id)[0],
         match_text: "here",
         replacement_markdown: markdown,
       },
@@ -1021,35 +1005,24 @@ test("replacement_markdown keeps unsafe link destinations as literal text", () =
   }
 });
 
-test("set_node can't address an image block, which has no visible text", () => {
+test("set_node can't address an image node or image address, which has no visible text", () => {
   const { doc, id } = fixture("Before.");
   const assetId = "a".repeat(64);
-  const { after } = (() => {
-    let result;
-    const next = A.change(A.clone(doc), (draft) => {
-      result = applyPageOperation(draft, {
-        operation: "edit_page",
-        arguments: {
-          operations: [
-            {
-              op: "insert_image",
-              asset_id: assetId,
-              alt: "Chart",
-              after_node_id: blockAddress(doc, id),
-            },
-          ],
-        },
-      });
-    });
-    return { after: next, result };
-  })();
-  const image = orderedBlockIds(after)[1];
+  const { after } = apply(doc, [
+    {
+      op: "insert_image",
+      asset_id: assetId,
+      alt: "Chart",
+      after_node_id: nodeAddresses(doc, id)[0],
+    },
+  ]);
+  const imagePara = nodeAddresses(after, id)[1];
   refuses(
     after,
     [
       {
         op: "set_node",
-        node_id: blockAddress(after, image),
+        node_id: imagePara,
         match_text: "Chart",
         type: "heading",
         attrs: { level: 2 },
@@ -1058,7 +1031,7 @@ test("set_node can't address an image block, which has no visible text", () => {
     /found 0 matches/,
   );
   // The image's own id names an image, which set_node doesn't take.
-  refuses(after, [{ op: "set_node", node_id: imageIds(after, image)[0].id, match_text: "Chart" }], {
+  refuses(after, [{ op: "set_node", node_id: imageIds(after, id)[0].id, match_text: "Chart" }], {
     code: "wrong_address_kind",
   });
 });
@@ -1067,7 +1040,8 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
   const { doc, id } = fixture(
     "Intro words\n\n- [ ] task\n\n```\ngraph TD\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |",
   );
-  const run = (op) => apply(doc, [{ op: "set_node", node_id: blockAddress(doc, id), ...op }]);
+  const run = (op) =>
+    apply(doc, [{ op: "set_node", node_id: nodeFor(doc, id, op.match_text), ...op }]);
   assert.match(
     md(run({ match_text: "Intro", type: "heading", attrs: { level: 2 } }).after, id),
     /^## Intro words/,
@@ -1081,19 +1055,22 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
   assert.equal(aligned.result.edits[0].cells, 2);
   // Heading level changes, and back to a paragraph drops the level.
   const heading = run({ match_text: "Intro", type: "heading", attrs: { level: 2 } }).after;
+  const introNode = nodeFor(doc, id, "Intro");
+  const taskNode = nodeFor(doc, id, "task");
+  const tableNode = nodeFor(doc, id, "2");
   const deeper = apply(heading, [
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "Intro", attrs: { level: 4 } },
+    { op: "set_node", node_id: introNode, match_text: "Intro", attrs: { level: 4 } },
   ]).after;
   assert.match(md(deeper, id), /^#### Intro words/);
   const back = apply(deeper, [
-    { op: "set_node", node_id: blockAddress(doc, id), match_text: "Intro", type: "paragraph" },
+    { op: "set_node", node_id: introNode, match_text: "Intro", type: "paragraph" },
   ]).after;
   assert.match(md(back, id), /^Intro words/);
   assert.deepEqual(markers(back, id)[0], ["paragraph", {}]);
   // Refusals name the registry's types.
   refuses(
     doc,
-    [{ op: "set_node", node_id: blockAddress(doc, id), match_text: "Intro", type: "heading" }],
+    [{ op: "set_node", node_id: introNode, match_text: "Intro", type: "heading" }],
     /heading needs attrs\.level/,
   );
   refuses(
@@ -1101,7 +1078,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: taskNode,
         match_text: "task",
         type: "heading",
         attrs: { level: 1 },
@@ -1111,12 +1088,12 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
   );
   refuses(
     doc,
-    [{ op: "set_node", node_id: blockAddress(doc, id), match_text: "task", attrs: { level: 2 } }],
+    [{ op: "set_node", node_id: taskNode, match_text: "task", attrs: { level: 2 } }],
     /level applies to headings; match_text is in a task list item/,
   );
   refuses(
     doc,
-    [{ op: "set_node", node_id: blockAddress(doc, id), match_text: "task", type: "code-block" }],
+    [{ op: "set_node", node_id: taskNode, match_text: "task", type: "code-block" }],
     /type takes paragraph or heading/,
   );
   refuses(
@@ -1124,7 +1101,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: taskNode,
         match_text: "task",
         attrs: { color: "red" },
       },
@@ -1136,7 +1113,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: introNode,
         match_text: "Intro",
         type: "heading",
         attrs: { level: 7 },
@@ -1150,7 +1127,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: introNode,
         match_text: "Intro",
         type: "paragraph",
         attrs: { level: 2 },
@@ -1165,7 +1142,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: introNode,
         match_text: "Intro",
         attrs: { level: 3, checked: true },
       },
@@ -1177,7 +1154,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
     [
       {
         op: "set_node",
-        node_id: blockAddress(doc, id),
+        node_id: tableNode,
         match_text: "2",
         attrs: { align: "left", language: "js" },
       },
@@ -1202,10 +1179,11 @@ test("a retype drops only the old type's own attrs and keeps a newer build's", (
     ["paragraph", {}],
     ["paragraph", { anchor: "a1" }],
   ]);
+  const secondNode = nodeAddresses(plain, id)[1];
   const heading = apply(extra, [
     {
       op: "set_node",
-      node_id: blockAddress(plain, id),
+      node_id: secondNode,
       match_text: "Second",
       type: "heading",
       attrs: { level: 2 },
@@ -1216,7 +1194,7 @@ test("a retype drops only the old type's own attrs and keeps a newer build's", (
     ["heading", { anchor: "a1", level: 2 }],
   ]);
   const back = apply(heading, [
-    { op: "set_node", node_id: blockAddress(plain, id), match_text: "Second", type: "paragraph" },
+    { op: "set_node", node_id: secondNode, match_text: "Second", type: "paragraph" },
   ]).after;
   assert.deepEqual(markers(back, id), [
     ["paragraph", {}],
@@ -1245,7 +1223,7 @@ test("set_node refuses a top-level field and names the typed field to use", () =
   for (const [target, fields, message] of cases)
     refuses(
       doc,
-      [{ op: "set_node", node_id: blockAddress(doc, id), match_text: target, ...fields }],
+      [{ op: "set_node", node_id: nodeFor(doc, id, target), match_text: target, ...fields }],
       message,
     );
 });

@@ -55,7 +55,7 @@ test("content changes record a time; comments, presence and sharing don't", asyn
   const ownerEntry = () => f.catalogOf(f.owner).storage.get(`page/${pageId}`);
   const comment = await f.tool("member", "manage_page_comment", {
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     body: "One more thought",
     nonce: "content-activity-comment",
   });

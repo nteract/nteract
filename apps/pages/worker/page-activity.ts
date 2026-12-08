@@ -5,7 +5,7 @@ import {
   resolvePeerSelection,
 } from "../model/presence.ts";
 import { HttpError } from "./auth.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddressAt } from "../model/addresses.ts";
 import { AGENT_PRESENCE, expiry, idleAt, transition } from "../model/agent-presence.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -68,20 +68,23 @@ export const ACTIVITY_LIMITS = Object.freeze({
 
 const iso = (time: number): string => new Date(time).toISOString();
 /**
- * A resolved presence target or selection as an agent reads it: its block
- * named by the block's id (model/addresses.ts), null once the block is gone.
- * Browsers and the stored records name the block by its key.
+ * A resolved presence target or selection as an agent reads it: named by the
+ * top-level node's id (model/addresses.ts nodeAddressAt), null once gone or
+ * detached. Browsers and the stored records keep the internal block key.
  */
 const agentView = (
   doc: PageDoc,
   { block_id, ...rest }: { block_id: string | undefined; [key: string]: unknown },
-) => ({
-  node_id:
-    typeof block_id === "string" && Object.hasOwn(doc.blocks ?? {}, block_id)
-      ? blockAddress(doc, block_id)
-      : null,
-  ...rest,
-});
+) => {
+  let node_id: string | null = null;
+  if (typeof block_id === "string" && Object.hasOwn(doc.blocks ?? {}, block_id)) {
+    if (rest.status === "attached" && typeof rest.start_utf16 === "number")
+      node_id = nodeAddressAt(doc, block_id, rest.start_utf16);
+    else if (rest.status !== "detached" && rest.status !== "pending")
+      node_id = nodeAddressAt(doc, block_id);
+  }
+  return { node_id, ...rest };
+};
 
 const agentTargets = (doc: PageDoc, targets: readonly ProgressAnchor[]) =>
   resolveProgressTargets(doc, targets).map((target) => agentView(doc, target));

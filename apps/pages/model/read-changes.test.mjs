@@ -9,9 +9,15 @@ import { stampFeatures } from "./schema-features.ts";
 import { replaceMatch } from "./replace-match.ts";
 import { applyComment as applyCommentTo } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { nodeIds } from "./node-ids.ts";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "./page.ts";
 import { positionForInsertion } from "./order.ts";
 import { pageWithSpans, SHAPES } from "../test/address-inputs.mjs";
 
@@ -51,54 +57,39 @@ function markerCursor(doc, n) {
 }
 const errorCode = (status, code) => (error) => error.status === status && error.code === code;
 
-test("a block key containing a slash still yields a whole-block change", () => {
+test("slash-key unindexed blocks fail closed with resync_required", () => {
   const key = "legacy/block";
   const empty = A.from(createPageData({ pageId: "changes-fixture" }));
-  const before = A.change(empty, (doc) => {
+  const slashBefore = A.change(empty, (doc) => {
     doc.blocks[key] = { position: new A.RawString("a0"), richText: "First" };
   });
-  assert.deepEqual(read(before, A.getHeads(empty), { comments: "none" }).changes, [
-    {
-      node_id: blockAddress(before, key),
-      scope: "block",
-      change: "inserted",
-      before_node_id: null,
-      markdown: "First",
-    },
-  ]);
-  const after = A.change(A.clone(before), (doc) =>
+  assert.throws(
+    () => read(slashBefore, A.getHeads(empty), { comments: "none" }),
+    errorCode(409, "resync_required"),
+  );
+  const slashAfter = A.change(A.clone(slashBefore), (doc) =>
     A.splice(doc.blocks[key], ["richText"], 5, 0, " edit"),
   );
-  assert.deepEqual(read(after, A.getHeads(before), { comments: "none" }).changes, [
-    {
-      node_id: blockAddress(after, key),
-      scope: "block",
-      change: "updated",
-      markdown: "First edit",
-    },
-  ]);
+  assert.throws(
+    () => read(slashAfter, A.getHeads(slashBefore), { comments: "none" }),
+    errorCode(409, "resync_required"),
+  );
 });
 
-test("a past view still reports a markerless block deleted from the live document", () => {
-  const before = A.from({
-    ...createPageData({ pageId: "changes-fixture" }),
-    blocks: { one: { position: new A.RawString("a0"), richText: "First" } },
+test("a past view whose block was deleted from the live document fails closed with resync_required", () => {
+  const before = A.from(createPageData({ pageId: "changes-fixture" }));
+  const init = A.change(before, (doc) => initializePage(doc, "First", "one"));
+  const after = A.change(init, (doc) => {
+    const at = doc.blocks.one.richText.indexOf("First") + "First".length;
+    A.splice(doc.blocks.one, ["richText"], at, 0, " edit");
   });
-  const after = A.change(before, (doc) => A.splice(doc.blocks.one, ["richText"], 5, 0, " edit"));
   const live = A.change(after, (doc) => {
     delete doc.blocks.one;
   });
   const view = A.view(live, A.getHeads(after));
-  assert.deepEqual(
-    projectReadChanges(view, { since_heads: A.getHeads(before), comments: "none" }).changes,
-    [
-      {
-        node_id: blockAddress(after, "one"),
-        scope: "block",
-        change: "updated",
-        markdown: "First edit",
-      },
-    ],
+  assert.throws(
+    () => projectReadChanges(view, { since_heads: A.getHeads(init), comments: "none" }),
+    errorCode(409, "resync_required"),
   );
 });
 
@@ -312,7 +303,6 @@ test("one native paragraph edit returns only its current Markdown and revision-b
   assert.deepEqual(result.changes, [
     {
       node_id: markerCursor(doc, 3),
-      block: blockAddress(doc, "one"),
       scope: "node",
       change: "updated",
       type: "paragraph",
@@ -337,7 +327,6 @@ test("inserting an earlier native node does not report untouched shifted nodes a
   assert.deepEqual(read(doc, before).changes, [
     {
       node_id: markerCursor(doc, 0),
-      block: blockAddress(doc, "one"),
       scope: "node",
       change: "inserted",
       type: "paragraph",
@@ -364,7 +353,6 @@ test("native deletion reports its old id and the node it came before, without hi
   assert.deepEqual(result.changes, [
     {
       node_id: deletedId,
-      block: blockAddress(doc, "one"),
       scope: "node",
       change: "deleted",
       type: "paragraph",
@@ -387,7 +375,6 @@ test("native deletion reports its old id and the node it came before, without hi
   assert.deepEqual(read(doc, beforeLast).changes, [
     {
       node_id: lastId,
-      block: blockAddress(doc, "one"),
       scope: "node",
       change: "deleted",
       type: "paragraph",
@@ -465,29 +452,29 @@ test("block insert, move and deletion stay explicit without raw extension fields
     draft.blocks.one.position = new A.RawString("a2");
   });
   const result = read(doc, before);
-  const one = blockAddress(doc, "one"),
-    two = blockAddress(doc, "two");
-  assert.ok(
-    result.changes.some((c) => c.node_id === two && c.scope === "block" && c.change === "inserted"),
-  );
+  const oneFirst = nodeAddresses(doc, "one")[0],
+    twoFirst = nodeAddresses(doc, "two")[0];
+  assert.ok(result.changes.every((c) => c.scope === "node" && !("block" in c)));
   assert.ok(
     result.changes.some(
       (c) =>
-        c.node_id === nodeAddresses(doc, "two")[0] &&
-        c.block === two &&
+        c.node_id === twoFirst &&
         c.scope === "node" &&
+        c.change === "inserted" &&
+        c.before_node_id === oneFirst &&
         c.markdown === "Added",
     ),
   );
-  assert.ok(
-    result.changes.some((c) => c.node_id === one && c.scope === "block" && c.change === "moved"),
-  );
   const next = A.getHeads(doc);
+  const oneIds = nodeAddresses(doc, "one");
   doc = A.change(doc, (draft) => {
     delete draft.blocks.one;
   });
-  // A deleted block reports the id it had.
-  assert.deepEqual(read(doc, next).changes, [{ node_id: one, scope: "block", change: "deleted" }]);
+  // Deleted nodes from a removed block report as node deletions.
+  assert.deepEqual(
+    read(doc, next).changes.map((c) => [c.node_id, c.scope, c.change]),
+    oneIds.map((id) => [id, "node", "deleted"]),
+  );
 });
 
 test("a field a peer adds to a block is neither reported nor returned", () => {
@@ -791,9 +778,7 @@ test("inserted and moved entries carry before_node_id, so the feed rebuilds node
   };
   for (const [name, edit] of Object.entries(cases)) {
     const after = A.change(A.clone(doc), edit);
-    const feed = read(after, heads).changes.filter(
-      (entry) => entry.scope === "node" && entry.block === blockAddress(after, key),
-    );
+    const feed = read(after, heads).changes.filter((entry) => entry.scope === "node");
     assert.deepEqual(reconstruct(baseline, feed), nodeAddresses(after, key), name);
     for (const entry of feed.filter((item) => item.change !== "deleted"))
       assert.ok(Array.isArray(entry.heading_path), name);
@@ -812,10 +797,7 @@ test("before_node_id names the next node that has an id, past unmarked text", ()
   const heads = A.getHeads(doc);
   const path = textPath(key);
   const named = (ids) => ids.filter((id) => id !== null);
-  const nodeFeed = (after) =>
-    read(after, heads).changes.filter(
-      (entry) => entry.scope === "node" && entry.block === blockAddress(after, key),
-    );
+  const nodeFeed = (after) => read(after, heads).changes.filter((entry) => entry.scope === "node");
 
   // A rule holds nothing, so the unmarked text stays a node of its own after it.
   const inserted = A.change(A.clone(doc), (draft) =>
@@ -853,23 +835,22 @@ test("before_node_id names the next node that has an id, past unmarked text", ()
   assert.equal(nodeFeed(last).find((entry) => entry.change === "inserted").before_node_id, null);
 });
 
-test("inserted and moved blocks carry before_node_id, so the feed rebuilds block order", () => {
+test("inserted and moved nodes across internal blocks carry Page-wide before_node_id", () => {
   let doc = A.from(createPageData({ pageId: "block-placement", title: "Placement" }));
-  doc = A.change(doc, (draft) => initializePage(draft, "One"));
+  doc = A.change(doc, (draft) => {
+    initializePage(draft, "One");
+    appendBlock(draft, "Two");
+    appendBlock(draft, "Three");
+  });
   const edit = (current, operations) =>
     A.change(A.clone(current), (draft) =>
       applyPageOperation(draft, { operation: "edit_page", arguments: { operations } }),
     );
-  for (const markdown of ["Two", "Three"]) {
-    const last = blockAddress(doc, orderedBlockIds(doc).at(-1));
-    doc = edit(doc, [{ op: "insert_markdown", markdown, after_node_id: last }]);
-  }
   const keys = orderedBlockIds(doc);
-  const blocks = (current) => orderedBlockIds(current).map((key) => blockAddress(current, key));
-  const baseline = blocks(doc);
+  const allNodes = (current) =>
+    orderedBlockIds(current).flatMap((key) => nodeAddresses(current, key));
+  const baseline = allNodes(doc);
   const heads = A.getHeads(doc);
-  // No edit_page insert makes a block at the front of the Page, so that case
-  // writes one directly, as a peer can.
   const front = A.change(A.clone(doc), (draft) => {
     const key = "front-block";
     draft.blocks[key] = { position: positionForInsertion(draft, null), richText: "" };
@@ -892,7 +873,7 @@ test("inserted and moved blocks carry before_node_id, so the feed rebuilds block
   const cases = {
     "a block at the front": front,
     "insert between": [{ op: "insert_markdown", markdown: "Between", after_node_id: baseline[0] }],
-    "insert after the last block": [
+    "insert after the last node": [
       { op: "insert_markdown", markdown: "End", after_node_id: baseline[2] },
     ],
     "a move": moved,
@@ -900,15 +881,18 @@ test("inserted and moved blocks carry before_node_id, so the feed rebuilds block
   };
   for (const [name, change] of Object.entries(cases)) {
     const after = Array.isArray(change) ? edit(doc, change) : change;
-    const feed = read(after, heads).changes.filter((entry) => entry.scope === "block");
+    const feed = read(after, heads).changes;
     assert.ok(
-      feed.some((entry) => entry.change === "inserted" || entry.change === "moved" || entry.moved),
+      feed.every((entry) => entry.scope === "node" && !("block" in entry)),
       name,
     );
-    assert.deepEqual(reconstruct(baseline, feed), blocks(after), name);
+    assert.ok(
+      feed.some((entry) => entry.change === "inserted" || entry.change === "moved"),
+      name,
+    );
+    assert.deepEqual(reconstruct(baseline, feed), allNodes(after), name);
   }
-  // Null and an omitted after_node_id write into the first and last blocks:
-  // the feed places no block, and the order stands.
+  // Null and an omitted after_node_id place nodes at the very start and end of the Page.
   for (const [name, after_node_id] of [
     ["insert into the first block", null],
     ["insert into the last block", undefined],
@@ -920,15 +904,7 @@ test("inserted and moved blocks carry before_node_id, so the feed rebuilds block
         ...(after_node_id !== undefined && { after_node_id }),
       },
     ]);
-    assert.deepEqual(blocks(after), baseline, name);
-    const feed = read(after, heads).changes.filter((entry) => entry.scope === "block");
-    assert.deepEqual(
-      feed.filter(
-        (entry) => entry.change === "inserted" || entry.change === "moved" || entry.moved,
-      ),
-      [],
-      name,
-    );
-    assert.deepEqual(reconstruct(baseline, feed), baseline, name);
+    const feed = read(after, heads).changes;
+    assert.deepEqual(reconstruct(baseline, feed), allNodes(after), name);
   }
 });

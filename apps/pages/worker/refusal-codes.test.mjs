@@ -19,7 +19,7 @@ test("guarded writes refuse a stale or malformed revision with a code, not just 
   f.edit("Moved on");
   const replace = {
     op: "replace_match",
-    node_id: f.block,
+    node_id: f.node,
     match_text: "Friday",
     replacement: "Monday",
   };
@@ -101,7 +101,7 @@ test("an edit batch that cannot apply names the selector, and nothing is written
     const refused = await f.tool("owner", "edit_page", {
       revision: await f.revision(heads),
       nonce: `selector-${count}-matches`,
-      operations: [{ op: "replace_match", node_id: f.block, match_text, replacement: "x" }],
+      operations: [{ op: "replace_match", node_id: f.node, match_text, replacement: "x" }],
     });
     assert.equal(refused.status, 400);
     assert.equal(refused.body.code, "invalid_edit_selector");
@@ -153,7 +153,7 @@ test("an edit batch that cannot apply names the selector, and nothing is written
     operations: [
       {
         op: "replace_match",
-        node_id: f.block,
+        node_id: tooLarge.body.result.edits[0].nodes[0],
         match_text: "w ".repeat(3000).trim(),
         replacement: "v ".repeat(3000).trim(),
       },
@@ -177,7 +177,7 @@ test("a refused batch says why and names the operation that refused it", async (
     });
   const zero = await edit("reason-zero", [
     title,
-    { op: "replace_match", node_id: f.block, match_text: "Tuesday", replacement: "x" },
+    { op: "replace_match", node_id: f.node, match_text: "Tuesday", replacement: "x" },
   ]);
   assert.equal(zero.status, 400);
   assert.deepEqual(
@@ -189,7 +189,7 @@ test("a refused batch says why and names the operation that refused it", async (
       edit_index: 1,
       op: "replace_match",
       field: "match_text",
-      node_id: f.block,
+      node_id: f.node,
     },
   );
   // A caller's id that isn't an address is never echoed.
@@ -248,7 +248,7 @@ test("the host refuses every write to a Page stamped with a feature it lacks, an
       "edit_page",
       {
         operations: [
-          { op: "replace_match", node_id: f.block, match_text: "Friday", replacement: "Monday" },
+          { op: "replace_match", node_id: f.node, match_text: "Friday", replacement: "Monday" },
         ],
       },
     ],
@@ -257,11 +257,11 @@ test("the host refuses every write to a Page stamped with a feature it lacks, an
       {
         conflict_scope: "target",
         operations: [
-          { op: "format_match", node_id: f.block, match_text: "Friday", add: { strong: true } },
+          { op: "format_match", node_id: f.node, match_text: "Friday", add: { strong: true } },
         ],
       },
     ],
-    ["manage_page_comment", { action: "add", node_id: f.block, body: "Hello" }],
+    ["manage_page_comment", { action: "add", node_id: f.node, body: "Hello" }],
   ]) {
     const refused = await f.tool("owner", operation, {
       ...args,
@@ -304,7 +304,7 @@ test("a repeated passage returns the match count until an occurrence is chosen",
   const args = {
     revision: await f.revision(),
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     selected_text: "i",
     body: "Here",
   };
@@ -397,7 +397,7 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
   const edit = async (key, operations, heads = f.heads()) =>
     f.tool("owner", "edit_page", { revision: await f.revision(heads), nonce: key, operations });
   const wrongNode = await edit("rich-wrong-node", [
-    { op: "set_node", node_id: f.block, match_text: "Friday", attrs: { checked: true } },
+    { op: "set_node", node_id: f.node, match_text: "Friday", attrs: { checked: true } },
   ]);
   assert.equal(wrongNode.status, 400);
   assert.equal(wrongNode.body.code, "invalid_edit_selector");
@@ -406,7 +406,7 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
     /checked applies to task list items; match_text is in a paragraph/,
   );
   const math = await edit("rich-math", [
-    { op: "replace_match", node_id: f.block, match_text: "Friday", replacement_markdown: "$x$" },
+    { op: "replace_match", node_id: f.node, match_text: "Friday", replacement_markdown: "$x$" },
   ]);
   assert.equal(math.status, 400);
   assert.equal(math.body.code, "invalid_edit_selector");
@@ -414,7 +414,7 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
   const comment = await f.tool("owner", "manage_page_comment", {
     nonce: "comment-math",
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     body: "Costs $x$",
   });
   assert.equal(comment.status, 400);
@@ -425,20 +425,20 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
   const applied = await edit("rich-applied", [
     {
       op: "set_node",
-      node_id: f.block,
+      node_id: f.node,
       match_text: "We ship",
       type: "heading",
       attrs: { level: 2 },
     },
     {
       op: "replace_match",
-      node_id: f.block,
+      node_id: f.node,
       match_text: "Friday",
       replacement_markdown: "**Monday**",
     },
     {
       op: "format_match",
-      node_id: f.block,
+      node_id: f.node,
       match_text: "e",
       all: true,
       add: { highlight: "blue" },
@@ -468,7 +468,7 @@ test("target-scope set_node goes through the host from older heads", async (t) =
     revision: await f.revision(base),
     nonce: "target-peer",
     operations: [
-      { op: "replace_match", node_id: f.block, match_text: "Friday", replacement: "Monday" },
+      { op: "replace_match", node_id: f.node, match_text: "Friday", replacement: "Monday" },
     ],
   });
   assert.equal(peer.status, 200, JSON.stringify(peer.body));
@@ -479,7 +479,7 @@ test("target-scope set_node goes through the host from older heads", async (t) =
     operations: [
       {
         op: "set_node",
-        node_id: f.block,
+        node_id: f.node,
         match_text: "We ship",
         type: "heading",
         attrs: { level: 2 },
@@ -487,7 +487,7 @@ test("target-scope set_node goes through the host from older heads", async (t) =
     ],
   });
   assert.equal(heading.status, 200, JSON.stringify(heading.body));
-  assert.deepEqual(heading.body.result.edits, [{ op: "set_node", node_id: f.block, matched: 1 }]);
+  assert.deepEqual(heading.body.result.edits, [{ op: "set_node", node_id: f.node, matched: 1 }]);
   const read = await f.tool("owner", "read_page", { page_id: f.pageId, comments: "none" });
   assert.equal(read.body.blocks[0].markdown, "## We ship on Monday.");
   // The same node changed since base: a conflict, not a silent overwrite.
@@ -498,7 +498,7 @@ test("target-scope set_node goes through the host from older heads", async (t) =
     operations: [
       {
         op: "set_node",
-        node_id: f.block,
+        node_id: f.node,
         match_text: "We ship",
         type: "heading",
         attrs: { level: 3 },
@@ -557,6 +557,10 @@ test("an edit to a node this build can't read answers 409 in both scopes; its re
     });
   });
   const f = await fixture(t, { auth: plain.auth, docBytes: A.save(page) });
+  const initialRead = await f.tool("owner", "read_page", { page_id: f.pageId, comments: "none" });
+  const unknownNode = initialRead.body.outline.entries.find(
+    (entry) => entry.type === "unknown",
+  ).node_id;
   for (const [scope, extra] of [
     ["page", {}],
     ["target", { conflict_scope: "target" }],
@@ -570,7 +574,7 @@ test("an edit to a node this build can't read answers 409 in both scopes; its re
         revision: await f.revision(),
         nonce: `newer-${scope}-${op.op}`,
         ...extra,
-        operations: [{ ...op, node_id: f.block }],
+        operations: [{ ...op, node_id: unknownNode }],
       });
       assert.equal(refused.status, 409, `${scope} ${op.op}: ${JSON.stringify(refused.body)}`);
       assert.equal(refused.body.code, "newer_content", `${scope} ${op.op}`);
@@ -581,7 +585,7 @@ test("an edit to a node this build can't read answers 409 in both scopes; its re
         operations: [
           {
             ...op,
-            node_id: f.block,
+            node_id: f.node,
             ...(op.op === "replace_match"
               ? scope === "page"
                 ? { match_text: "ship", replacement: "sail" }
@@ -612,7 +616,7 @@ test("set_node {type, attrs} goes through the host, and read_page reports the sa
     operations: [
       {
         op: "set_node",
-        node_id: f.block,
+        node_id: f.node,
         match_text: "We ship",
         type: "heading",
         attrs: { level: 3 },
@@ -627,7 +631,7 @@ test("set_node {type, attrs} goes through the host, and read_page reports the sa
     revision: await f.revision(),
     nonce: "typed-set-node-wrong",
     operations: [
-      { op: "set_node", node_id: f.block, match_text: "We ship", attrs: { checked: true } },
+      { op: "set_node", node_id: f.node, match_text: "We ship", attrs: { checked: true } },
     ],
   });
   assert.equal(wrong.status, 400);
@@ -639,7 +643,7 @@ test("set_node {type, attrs} goes through the host, and read_page reports the sa
       revision: await f.revision(),
       conflict_scope,
       nonce: `flat-set-node-${conflict_scope}`,
-      operations: [{ op: "set_node", node_id: f.block, match_text: "We ship", heading_level: 2 }],
+      operations: [{ op: "set_node", node_id: f.node, match_text: "We ship", heading_level: 2 }],
     });
     assert.equal(flat.status, 400, conflict_scope);
     assert.equal(flat.body.code, "invalid_edit_selector", conflict_scope);
@@ -674,7 +678,7 @@ test("delete_node goes through the host by the outline's node_id, and a gone id 
     operations: [op],
   });
   assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
-  assert.deepEqual(deleted.body.result.edits, [{ ...op, block: f.block, type: "unknown" }]);
+  assert.deepEqual(deleted.body.result.edits, [{ ...op, type: "unknown" }]);
   const after = await f.tool("owner", "read_page", { page_id: f.pageId, comments: "none" });
   assert.doesNotMatch(after.body.blocks[0].markdown, /Unsupported node/);
   const again = await f.tool("owner", "edit_page", {
@@ -713,9 +717,9 @@ test("retired block operations are refused with 400 and op_unknown", async (t) =
   const f = await fixture(t);
   const heads = f.heads();
   for (const op of [
-    { op: "replace_block_markdown", node_id: f.block, markdown: "We ship." },
-    { op: "delete_block", node_id: f.block },
-    { op: "move_block", node_id: f.block, after_node_id: null },
+    { op: "replace_block_markdown", node_id: f.node, markdown: "We ship." },
+    { op: "delete_block", node_id: f.node },
+    { op: "move_block", node_id: f.node, after_node_id: null },
   ]) {
     const refused = await f.tool("owner", "edit_page", {
       revision: await f.revision(heads),

@@ -1,6 +1,7 @@
 import { selectionContext, threadsOf, validCommentId as validId } from "./comments.ts";
 import { commentBodyProjection } from "./comment-content.ts";
-import { addressIndex, blockAddress, resolveAddressFor } from "./addresses.ts";
+import { addressIndex, nodeAddressAt, resolveAddressFor } from "./addresses.ts";
+import { blockReads, type BlockReads } from "./block-reads.ts";
 
 export type PageAutomergeDoc = import("@automerge/automerge/slim").Doc<
   import("../types/pages.d.ts").PageDoc
@@ -69,7 +70,7 @@ function selectors(options: unknown): {
   )
     invalid("Comment state must be open, resolved, or all");
   if (Object.hasOwn(record, "node_id") && !validId(record.node_id))
-    invalid("node_id must be a block's id from read_page");
+    invalid("node_id must be a node's id from read_page");
   if (Object.hasOwn(record, "include_messages") && typeof record.include_messages !== "boolean")
     invalid("include_messages must be a boolean");
   if (Object.hasOwn(record, "thread_ids")) {
@@ -115,17 +116,12 @@ function blockId(thread: CommentThread): string | null {
   return typeof id === "string" ? id : null;
 }
 
-function context(
+function selectionFromResolved(
   doc: PageAutomergeDoc | PageDoc,
-  thread: CommentThread,
   id: string | null,
+  resolved: ReturnType<typeof selectionContext>,
 ): ReadSelectionContext | null {
   if (!id || !Object.hasOwn(doc.blocks ?? {}, id)) return { status: "detached" };
-  if (thread.target?.kind !== "selection") return null;
-  // Resolve only selected threads. These coordinates are the current projection,
-  // not the durable cursor/object identities kept in the shared document. The
-  // thread names its block, so the endpoints carry only their offsets.
-  const resolved = selectionContext(doc, thread.target);
   if (!resolved) return null;
   if (resolved.status !== "attached") return { status: resolved.status };
   const { start, end, ...rest } = resolved;
@@ -159,33 +155,32 @@ function message(id: string, value: CommentMessage): ReadCommentMessage {
 }
 
 /**
- * The target the node_id filter names: a whole block or a top-level node's
- * range inside its block. An image's id is refused as the wrong kind.
+ * The top-level node target the node_id filter names: its block's key and
+ * the node's text range inside it. An image's id is refused as the wrong kind.
  */
 function filterTarget(
   doc: PageAutomergeDoc | PageDoc,
   address: string,
-): { kind: "block"; key: string } | { kind: "node"; key: string; start: number; end: number } {
+  reads: BlockReads,
+): { kind: "node"; key: string; start: number; end: number } {
   try {
-    return resolveAddressFor(addressIndex(doc), doc, address, {
+    return resolveAddressFor(addressIndex(doc as PageDoc, reads), doc as PageDoc, address, {
       op: "list_page_comments",
       field: "node_id",
-      kinds: ["block", "node"],
+      kinds: ["node"],
     });
   } catch (error) {
     if ((error as { code?: unknown } | null | undefined)?.code === "wrong_address_kind")
       throw error;
-    invalid(
-      "node_id doesn't name a block or node in this Page; read the Page again for current ids",
-    );
+    invalid("node_id doesn't name a node in this Page; read the Page again for current ids");
   }
 }
 /**
  * Compact read-only threads; message_count includes body-free deleted
  * tombstones. `doc` is the Page document, which anchors resolve against;
  * threads come from `commentsDoc` (model/comments.ts threadsOf). A thread
- * names its block by the block's id (model/addresses.ts), null once the
- * block is gone; the comments document keeps the block's key.
+ * names the top-level node its anchor starts in (`nodeAddressAt`), null
+ * once gone or unplaced; the comments document keeps internal block keys.
  */
 export function projectReadComments(
   doc: PageAutomergeDoc | PageDoc,
@@ -194,7 +189,8 @@ export function projectReadComments(
 ): ReadCommentThread[] {
   const filter = selectors(options),
     comments = threadsOf(doc, commentsDoc);
-  const target = filter.block === undefined ? undefined : filterTarget(doc, filter.block);
+  const reads = blockReads(doc as PageDoc);
+  const target = filter.block === undefined ? undefined : filterTarget(doc, filter.block, reads);
   if (filter.ids)
     for (const id of filter.ids)
       if (!Object.hasOwn(comments, id))
@@ -203,6 +199,7 @@ export function projectReadComments(
           code: "comment_not_found",
         });
   const filterIds = filter.ids;
+  const resolvedByThread = new Map<CommentThread, ReturnType<typeof selectionContext>>();
 
   const threads: [string, CommentThread][] = filterIds
     ? Object.keys(comments)
@@ -214,9 +211,11 @@ export function projectReadComments(
     .filter(([, thread]) => {
       if (!target) return true;
       if (blockId(thread) !== target.key) return false;
-      if (target.kind === "block") return true;
+      if (thread.target?.kind === "block")
+        return nodeAddressAt(doc as PageDoc, target.key, undefined, reads) === filter.block;
       if (thread.target?.kind !== "selection") return false;
       const resolved = selectionContext(doc, thread.target);
+      resolvedByThread.set(thread, resolved);
       return (
         resolved?.status === "attached" &&
         resolved.start.offsetUtf16 < target.end &&
@@ -226,15 +225,26 @@ export function projectReadComments(
     .map(([id, thread]) => {
       const targetBlock = blockId(thread),
         messages = thread.messages ?? {};
+      const resolved =
+        thread.target?.kind === "selection"
+          ? resolvedByThread.has(thread)
+            ? resolvedByThread.get(thread)
+            : selectionContext(doc, thread.target)
+          : undefined;
+      const nodeId =
+        targetBlock && Object.hasOwn(doc.blocks ?? {}, targetBlock)
+          ? thread.target?.kind === "selection"
+            ? resolved?.status === "attached"
+              ? nodeAddressAt(doc as PageDoc, targetBlock, resolved.start.offsetUtf16, reads)
+              : null
+            : nodeAddressAt(doc as PageDoc, targetBlock, undefined, reads)
+          : null;
       return {
         id,
         state: typeof thread.status?.value === "string" ? thread.status.value : null,
-        node_id:
-          targetBlock && Object.hasOwn(doc.blocks ?? {}, targetBlock)
-            ? blockAddress(doc, targetBlock)
-            : null,
+        node_id: nodeId,
         ...strings(thread, ["createdAt"]),
-        selectionContext: context(doc, thread, targetBlock),
+        selectionContext: selectionFromResolved(doc, targetBlock, resolved),
         message_count: Object.keys(messages).length,
         ...(filter.messages
           ? {

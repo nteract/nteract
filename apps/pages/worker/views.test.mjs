@@ -466,11 +466,10 @@ test("set_view, then insert_node after a paragraph's id, puts the view inside it
   ]);
   assert.equal(placed.status, 200, JSON.stringify(placed.body));
   const [edit] = placed.body.result.edits;
-  assert.deepEqual(Object.keys(edit).sort(), ["attrs", "block", "nodes", "op", "type"]);
+  assert.deepEqual(Object.keys(edit).sort(), ["attrs", "nodes", "op", "type"]);
   const read = await h.tool(h.host, "read_page", { comments: "none" });
   assert.equal(read.body.blocks.length, 1);
   assert.equal(read.body.blocks[0].node_id, undefined);
-  assert.match(edit.block, /^[0-9]+@[0-9a-f]+$/);
   assert.equal(
     read.body.blocks[0].markdown,
     String.raw`Before the chart.

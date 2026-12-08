@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import worker from "./index.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { stampFeatures } from "../model/schema-features.ts";
 import { world } from "./projects-fixture.mjs";
 import { headsFor } from "./revisions.ts";
@@ -169,7 +169,7 @@ for (const direct of [false, true])
       const comment = await w.call("member", "manage_page_comment", {
         ...address,
         action: "add",
-        node_id: blockAddress(doc, Object.keys(doc.blocks)[0]),
+        node_id: nodeAddresses(doc, Object.keys(doc.blocks)[0])[0],
         body: "Content comment",
         nonce: w.key(),
       });
@@ -327,7 +327,7 @@ test("patch, comment and presence tools resolve the same content and receipt sco
   writableContent(w, project);
   const before = (await w.call("owner", "read_page", { page_id: project.document_id })).body;
   const doc = w.page(project.document_id).handle.doc();
-  const block = blockAddress(doc, Object.keys(doc.blocks)[0]);
+  const block = nodeAddresses(doc, Object.keys(doc.blocks)[0])[0];
   const insert = await w.call("owner", "edit_page", {
     project_id: project.project_id,
     revision: before.revision,

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
 import { textPath } from "../model/richtext.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { footnoteDefinitions } from "../model/footnotes.ts";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
@@ -47,7 +47,7 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
     (draft) => initializePage(draft, markdown),
   );
   const id = Object.keys(doc.blocks)[0];
-  const block = blockAddress(doc, id);
+  const node = nodeAddresses(doc, id)[1];
   const identity = { principal: "user:passage-fixture", driver: "Codex" };
   const handle = {
     doc: () => doc,
@@ -94,7 +94,7 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
     nonce: `passage-${crypto.randomUUID()}`,
     revision: await revision(),
     conflict_scope: "target",
-    operations: [{ op: "replace_match", node_id: block, match_text: "Beta", replacement: "Agent" }],
+    operations: [{ op: "replace_match", node_id: node, match_text: "Beta", replacement: "Agent" }],
     ...overrides,
   });
   t.after(() => A.free(doc));
@@ -102,7 +102,7 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
     storage,
     handle,
     id,
-    block,
+    node,
     context,
     native,
     replace,
@@ -238,8 +238,8 @@ test("a batch with no scope at the current revision applies as page scope does",
   // The second operation matches text the first one writes, which no
   // target-scoped batch can do: its targets are found at the revision read.
   const operations = [
-    { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
-    { op: "format_match", node_id: f.block, match_text: "Agent", add: { strong: true } },
+    { op: "replace_match", node_id: f.node, match_text: "Beta", replacement: "Agent" },
+    { op: "format_match", node_id: f.node, match_text: "Agent", add: { strong: true } },
   ];
   await assert.rejects(
     documentMutation(f.context(await f.args({ operations }))),
@@ -260,9 +260,7 @@ test("a changed passage refuses a batch with no scope as edit_conflict", async (
   await assert.rejects(documentMutation(f.context(args)), (error) => {
     assert.equal(error.status, 409);
     assert.equal(error.code, "edit_conflict");
-    assert.deepEqual(error.details.conflicts, [
-      { node_id: f.block, reason: "target_text_changed" },
-    ]);
+    assert.deepEqual(error.details.conflicts, [{ node_id: f.node, reason: "target_text_changed" }]);
     return true;
   });
   assert.deepEqual(A.save(f.handle.doc()), before);
@@ -284,23 +282,16 @@ for (const [name, operations] of [
     ],
   ],
   [
-    "a passage operation that matches what an insert wrote",
-    (f) => [
-      { op: "insert_markdown", markdown: "Agent paragraph.", after_node_id: f.nodes()[2] },
-      { op: "replace_match", node_id: f.block, match_text: "Agent", replacement: "Our" },
-    ],
-  ],
-  [
     "format_match with all",
     (f) => [
-      { op: "format_match", node_id: f.block, match_text: "second", all: true, add: { em: true } },
+      { op: "format_match", node_id: f.node, match_text: "second", all: true, add: { em: true } },
     ],
   ],
   [
     "an operation that depends on an earlier one",
     (f) => [
-      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
-      { op: "format_match", node_id: f.block, match_text: "Agent", add: { strong: true } },
+      { op: "replace_match", node_id: f.node, match_text: "Beta", replacement: "Agent" },
+      { op: "format_match", node_id: f.node, match_text: "Agent", add: { strong: true } },
     ],
   ],
   [
@@ -308,11 +299,11 @@ for (const [name, operations] of [
     (f) => [
       {
         op: "replace_match",
-        node_id: f.block,
+        node_id: f.node,
         match_text: "Beta second",
         replacement: "Beta third",
       },
-      { op: "format_match", node_id: f.block, match_text: "Beta", add: { strong: true } },
+      { op: "format_match", node_id: f.node, match_text: "Beta", add: { strong: true } },
     ],
   ],
 ]) {
@@ -370,7 +361,7 @@ test("passage operations and inserts with no scope apply together past a native 
     conflict_scope: undefined,
     operations: [
       { op: "insert_markdown", markdown: "After alpha.", after_node_id: f.nodes()[0] },
-      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
+      { op: "replace_match", node_id: f.node, match_text: "Beta", replacement: "Agent" },
       { op: "insert_markdown", markdown: "Appended." },
     ],
   });
@@ -509,7 +500,9 @@ test("a batch with no scope is checked again after external preparation", async 
   // An edit to the passage itself lands while the batch prepares.
   const changed = await f.args({
     conflict_scope: undefined,
-    operations: [{ op: "replace_match", node_id: f.block, match_text: "tail", replacement: "end" }],
+    operations: [
+      { op: "replace_match", node_id: f.nodes()[2], match_text: "tail", replacement: "end" },
+    ],
   });
   await assert.rejects(
     documentMutation(f.context(changed, { prepare: async () => f.replace("tail", "story") })),
@@ -522,8 +515,8 @@ test("one changed passage rejects the complete target-scoped batch before either
   const f = fixture(t);
   const args = await f.args({
     operations: [
-      { op: "replace_match", node_id: f.block, match_text: "Beta", replacement: "Agent" },
-      { op: "replace_match", node_id: f.block, match_text: "tail", replacement: "ending" },
+      { op: "replace_match", node_id: f.node, match_text: "Beta", replacement: "Agent" },
+      { op: "replace_match", node_id: f.nodes()[2], match_text: "tail", replacement: "ending" },
     ],
   });
   f.replace("tail", "human ending");

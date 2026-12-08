@@ -9,7 +9,7 @@ import {
   orderedBlockIds,
   projectPage,
 } from "./page.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { pageMarkdown } from "./markdown-export.ts";
 
 test("lists that start at 1, bullets and plain prose raise no warning", () => {
@@ -69,7 +69,6 @@ test("Markdown edits keep the items, number them from 1, and say so in the edit'
   let doc = A.from(createPageData({ pageId: "list-start", title: "Lists" }));
   doc = A.change(doc, (draft) => initializePage(draft, "Intro."));
   const firstKey = orderedBlockIds(doc)[0];
-  const first = blockAddress(doc, firstKey);
   const [intro] = nodeAddresses(doc, firstKey);
   let result;
   doc = A.change(doc, (draft) => {
@@ -77,7 +76,7 @@ test("Markdown edits keep the items, number them from 1, and say so in the edit'
       operation: "edit_page",
       arguments: {
         operations: [
-          { op: "insert_markdown", markdown: "6. six\n7. seven", after_node_id: first },
+          { op: "insert_markdown", markdown: "Para.\n\n6. six\n7. seven", after_node_id: intro },
           { op: "replace_nodes", node_id: intro, markdown: "Intro.\n\n1. fine" },
         ],
       },

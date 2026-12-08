@@ -4,9 +4,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import {
+  appendBlock,
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  orderedBlockIds,
+} from "./page.ts";
 import { blockMarkdown, textPath } from "./richtext.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { imageIds } from "./image-ids.ts";
 import { projectReadContent } from "./read-content.ts";
 import { projectReadChanges } from "./read-changes.ts";
@@ -67,11 +73,7 @@ test("insert_markdown after a node writes into its block, between its neighbours
   const now = ids(after);
   assert.equal(now.length, 5);
   assert.deepEqual([now[0], now[1], now[4]], [alpha, beta, gamma]);
-  // The receipt names the block as `block` and the new nodes; no node_id, so
-  // nothing reads as a new block.
-  assert.deepEqual(result.edits, [
-    { op: "insert_markdown", block: blockAddress(after, KEY), nodes: [now[2], now[3]] },
-  ]);
+  assert.deepEqual(result.edits, [{ op: "insert_markdown", nodes: [now[2], now[3]] }]);
   // The new ids address the new nodes in a read.
   const selected = read(after, { node_ids: result.edits[0].nodes });
   assert.deepEqual(
@@ -100,7 +102,6 @@ test("insert_image after a node writes a paragraph holding the image into the bl
   assert.deepEqual(result.edits, [
     {
       op: "insert_image",
-      block: blockAddress(after, KEY),
       nodes: [now[1]],
       image,
       asset_id: ASSET,
@@ -133,7 +134,6 @@ test("insert_node after a node writes a view or a dataframe into the block", () 
   assert.deepEqual(result.edits, [
     {
       op: "insert_node",
-      block: blockAddress(after, KEY),
       nodes: [now[1]],
       type: "view",
       attrs: { view_id: "daily" },
@@ -171,24 +171,18 @@ test("a list or quote is addressed as a whole: the insert goes after its last it
   );
 });
 
-test("a block's id makes a new block; null and an omitted after_node_id write into the first and last blocks", () => {
+test("null and an omitted after_node_id write into the first and last blocks", () => {
   const doc = page("Alpha\n\nBeta");
-  const block = blockAddress(doc, KEY);
-  const made = edit(doc, [{ op: "insert_markdown", markdown: "Gamma", after_node_id: block }]);
-  const [, second] = orderedBlockIds(made.doc);
-  assert.equal(orderedBlockIds(made.doc).length, 2);
-  assert.equal(markdown(made.doc), "Alpha\n\nBeta");
-  assert.deepEqual(made.result.edits[0], {
-    op: "insert_markdown",
-    node_id: blockAddress(made.doc, second),
-    nodes: ids(made.doc, second),
+  const made = A.change(doc, (draft) => {
+    appendBlock(draft, "Gamma");
   });
+  const [, second] = orderedBlockIds(made);
   for (const [after_node_id, key, expected] of [
     [null, KEY, "New\n\nAlpha\n\nBeta"],
     [undefined, second, "Gamma\n\nNew"],
   ]) {
-    const before = ids(made.doc, key);
-    const { doc: next, result } = edit(made.doc, [
+    const before = ids(made, key);
+    const { doc: next, result } = edit(made, [
       {
         op: "insert_markdown",
         markdown: "New",
@@ -201,7 +195,6 @@ test("a block's id makes a new block; null and an omitted after_node_id write in
     assert.equal(added.length, 1);
     assert.deepEqual(result.edits[0], {
       op: "insert_markdown",
-      block: blockAddress(next, key),
       nodes: added,
     });
     // The block's other nodes keep their ids.
@@ -429,11 +422,11 @@ test("a block holding content from a newer build refuses in-place inserts", () =
     "newer_content",
     /newer version of Pages/,
   );
-  // The block's own id still inserts a block after it.
-  const { doc: after } = edit(doc, [
-    { op: "insert_markdown", markdown: "New", after_node_id: blockAddress(doc, KEY) },
-  ]);
-  assert.equal(orderedBlockIds(after).length, 2);
+  refused(
+    doc,
+    [{ op: "insert_markdown", markdown: "New", after_node_id: A.getObjectId(doc.blocks[KEY]) }],
+    "node_not_found",
+  );
 });
 
 test("an inline image's id is refused as an anchor; its paragraph's id is taken", () => {
@@ -538,9 +531,8 @@ test("presence names the inserted range, and read_page_changes reports the new n
   const changes = projectReadChanges(after, { page_id: PAGE, since_heads: A.getHeads(doc) });
   const [beta] = result.edits[0].nodes;
   assert.deepEqual(
-    changes.changes.map(({ node_id, block, scope, change, before_node_id, markdown: md }) => ({
+    changes.changes.map(({ node_id, scope, change, before_node_id, markdown: md }) => ({
       node_id,
-      block,
       scope,
       change,
       before_node_id,
@@ -549,7 +541,6 @@ test("presence names the inserted range, and read_page_changes reports the new n
     [
       {
         node_id: beta,
-        block: blockAddress(after, KEY),
         scope: "node",
         change: "inserted",
         before_node_id: gamma,

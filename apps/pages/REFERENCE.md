@@ -3820,43 +3820,42 @@ and `/project/<project_id>/meta.json` and `card.json`
 and revocation use `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke`.
 
 Every address an agent reads or sends is a `node_id`: the Automerge op id,
-`<counter>@<actor hex>`, of a block's map object, a top-level node's opening
-marker, or an image's embed ([model/addresses.ts](model/addresses.ts)). Op
-ids are unique in the document, so an id names its block too. The host resolves
-one by comparing it against the ids minted from the live document; it never
-hands a caller's id to Automerge. Each operation field takes the kinds it acts
-on and refuses another with `wrong_address_kind` (400); an id that names
-nothing live is `node_not_found`. A block's key in `doc.blocks` stays internal
-to the browser, sync, presence wire and comments document.
+`<counter>@<actor hex>`, of a top-level node's opening marker, a table row's
+or list item's marker, or an image's embed ([model/addresses.ts](model/addresses.ts)).
+Op ids are unique in the document, so an id identifies one item across the Page.
+The host resolves one by comparing it against the ids minted from the live
+document; it never hands a caller's id to Automerge. Each operation field takes
+the kinds it acts on and refuses another with `wrong_address_kind` (400); an id
+that names nothing live is `node_not_found`. Blocks and their keys in
+`doc.blocks` stay internal to storage, the browser, sync, presence wire and
+comments document.
 
-Reads capture content and heads together. Agents can select blocks or nodes by
+Reads capture content and heads together. Agents can select nodes by
 `node_ids`, exact heading sections, or literal hits with neighboring nodes. A
 table row's or list item's id in `node_ids` returns that row or item alone in
 `nodes`, with its table or list in the outline; an image's id is
 `wrong_address_kind`.
 `include_content:false` provides a paginated outline; explicit read projections
 use bounded response budgets and never silently truncate content. Partial slices
-are suitable for literal edits, not whole-block replacement. `list_page_comments`
+are suitable for literal edits, not whole-range replacement. `list_page_comments`
 reads filtered threads separately. Legacy `read_page({page_id})` remains unbounded
 for cached clients.
 
 `read_page_changes({page_id,since_revision})` returns a complete net delta at one
 captured revision: changed native nodes, address-only deletions, title changes,
 and compact comment changes. Stable native identity avoids treating later
-paragraphs as changed when an earlier one is inserted. An inserted or moved
-block carries `before_node_id`, the block after it at the current revision
-(null when last). An inserted, moved or deleted node carries
-`before_node_id`, the next node that has an id: at the current revision for
-an inserted or moved node, at the baseline for a deleted one, null when none
-follows. Two nodes that have ids never name the same successor, so a caller
-rebuilds the order of a block's nodes that have ids from its baseline and the
-delta. A paragraph of unmarked text has no id and isn't placed among them; it
-is reached through its block. Each change names its block's writers since the
-baseline ([Edit writers](#edit-writers)). It is not an event/audit log and
-does not supply deleted message bodies. A revision the host no longer knows returns `resync_required`; oversized
-deltas return `changes_budget_exceeded`, never partial success. Advance a saved
-revision only after consuming a successful response or resynchronizing with
-focused reads.
+paragraphs as changed when an earlier one is inserted. An inserted, moved or
+deleted node carries `before_node_id`, the next node that has an id: at the
+current revision for an inserted or moved node, at the baseline for a deleted
+one, null when none follows. Two nodes that have ids never name the same
+successor, so a caller rebuilds the order of the Page's nodes that have ids from
+its baseline and the delta. A paragraph of unmarked text has no id and isn't
+placed among them. Each change names its block's writers since the baseline
+([Edit writers](#edit-writers)). It is not an event/audit log and does not
+supply deleted message bodies. A revision the host no longer knows returns
+`resync_required`; oversized deltas return `changes_budget_exceeded`, never
+partial success. Advance a saved revision only after consuming a successful
+response or resynchronizing with focused reads.
 
 Mutations require a `nonce`. Content edits also require the observed
 `revision`, and so does a comment on selected text, which is located at it.
@@ -4459,10 +4458,9 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
   anchor with `insertInPlace`, so characters, marks and attributes come back
   as stored. The moved nodes get new ids, which the edit's `nodes` lists in
   order; every other node keeps its id. A delete that would join the lists
-  around the run refuses with `nodes_would_join`. A source block the move
-  empties, when the run lands in another block, is removed
-  (`removed_block: true`). A move needs the current revision; target conflict scope
-  refuses it. Before it reads
+  around the run refuses with `nodes_would_join`. An emptied source block,
+  when the run lands in another block, is removed internally. A move needs the
+  current revision; target conflict scope refuses it. Before it reads
   anything, a move counts the block it leaves and the block it lands in once
   each against `MAX_BATCH_IN_PLACE_UNITS`, so twice for a move inside one
   block; over it, the batch refuses with the reason `in_place_budget`.
@@ -4479,11 +4477,10 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
   anchor move: it keeps each anchor on the same text, so the author-only
   `move_anchor` rule doesn't apply. A peer anchor move made between the
   host's read of the threads and the rewrite is overwritten.
-- **Receipt:** the edit entry has `op`, `block`, `nodes`, `comments_moved` and
-  `removed_block` when it applies. When the batch rewrote or detached a
-  thread, the receipt adds `comments: { reanchored, detached }`, thread ids
-  each, and `comment_revision` when it rewrote one; a retry returns the same
-  receipt.
+- **Receipt:** the edit entry has `op`, `nodes`, and `comments_moved` when it
+  applies. When the batch rewrote or detached a thread, the receipt adds
+  `comments: { reanchored, detached }`, thread ids each, and
+  `comment_revision` when it rewrote one; a retry returns the same receipt.
 - **Concurrency:** text a peer types into a moved node while the move lands
   is kept at the end of the node before the run's old place, as for
   `delete_node`. A comment a client anchors on the moved text concurrently

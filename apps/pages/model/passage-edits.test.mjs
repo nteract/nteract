@@ -12,7 +12,7 @@ import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { textPath, richDoc } from "./richtext.ts";
 import { guardPassageEdits, rebasePassageEdits } from "./passage-edits.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { projectReadContent } from "./read-content.ts";
 import { SHAPES, pageWithSpans } from "../test/address-inputs.mjs";
 
@@ -23,7 +23,6 @@ function fixture(markdown = "First passage.\n\nKeep **target** unchanged.\n\nLas
   return {
     doc,
     id,
-    block: blockAddress(doc, id),
     nodes: nodeAddresses(doc, id),
     heads: A.getHeads(doc),
   };
@@ -78,7 +77,7 @@ test("a node's id scopes repeated text at the same revision without whole-block 
 });
 
 test("node-scoped matching supports list/table/code nodes but never crosses native segments", () => {
-  const { doc, id, block, nodes, heads } = fixture(
+  const { doc, id, nodes, heads } = fixture(
     "apple\n\n- apple\n- other\n\n| Name |\n| --- |\n| apple |\n\n```text\napple\n```",
   );
   for (const index of [1, 2, 3]) {
@@ -140,29 +139,32 @@ test("native cursors map a scoped node past an inserted paragraph without select
   assert.equal(projectPage(after).blocks[0].markdown, "apple\n\napple\n\npear");
 });
 
-test("unscoped matching retains whole-block uniqueness after an unrelated duplicate is added", () => {
-  const { doc, id, block, nodes, heads } = fixture("target\n\nOther.");
-  const current = A.change(A.clone(doc), (draft) =>
+test("node matching retains uniqueness inside its node while duplicates in other nodes succeed", () => {
+  const { doc, id, nodes, heads } = fixture("target\n\nOther.");
+  const otherDup = A.change(A.clone(doc), (draft) =>
     A.splice(draft, textPath(id), draft.blocks[id].richText.length, 0, " target"),
   );
-  rejects(current, heads, [op(block)], "target_no_longer_unique");
-  const { after } = edit(current, heads, [op(nodes[0])]);
+  const { after } = edit(otherDup, heads, [op(nodes[0])]);
   assert.equal(projectPage(after).blocks[0].markdown, "result\n\nOther. target");
+  const sameNodeDup = A.change(A.clone(doc), (draft) =>
+    A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("target") + 6, 0, " target"),
+  );
+  rejects(sameNodeDup, heads, [op(nodes[0])], "target_no_longer_unique");
 });
 
 test("Unicode targets and shifts use UTF-16 coordinates without splitting emoji", () => {
-  const { doc, id, block, heads } = fixture("🌞 Before 🌊 target 🪴 after.");
+  const { doc, id, nodes, heads } = fixture("🌞 Before 🌊 target 🪴 after.");
   const current = A.change(A.clone(doc), (draft) =>
     A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("Before"), 0, "🌱 "),
   );
   const { after } = edit(current, heads, [
-    op(block, { match_text: "🌊 target 🪴", replacement: "🌳 garden" }),
+    op(nodes[0], { match_text: "🌊 target 🪴", replacement: "🌳 garden" }),
   ]);
   assert.equal(projectPage(after).blocks[0].markdown, "🌞 🌱 Before 🌳 garden after.");
 });
 
 test("text changes, interior identical replacement and restored text identity all conflict", () => {
-  const { doc, id, block, heads } = fixture("Keep target here.");
+  const { doc, id, nodes, heads } = fixture("Keep target here.");
   const start = doc.blocks[id].richText.indexOf("target");
   for (const [at, count, value] of [
     [start + 2, 1, "R"],
@@ -173,36 +175,36 @@ test("text changes, interior identical replacement and restored text identity al
     const current = A.change(A.clone(doc), (draft) =>
       A.splice(draft, textPath(id), at, count, value),
     );
-    rejects(current, heads, [op(block)], "target_text_changed");
+    rejects(current, heads, [op(nodes[0])], "target_text_changed");
   }
   let current = A.change(A.clone(doc), (draft) => A.splice(draft, textPath(id), start, 6, "other"));
   current = A.change(current, (draft) => A.splice(draft, textPath(id), start, 5, "target"));
-  rejects(current, heads, [op(block)], "target_text_changed");
+  rejects(current, heads, [op(nodes[0])], "target_text_changed");
 });
 
 test("remaining target mark/link changes conflict; unrelated and toggled-back formatting do not", () => {
-  const { doc, id, block, heads } = fixture("Before target after.");
+  const { doc, id, nodes, heads } = fixture("Before target after.");
   const start = doc.blocks[id].richText.indexOf("target"),
     path = textPath(id);
   const marked = A.change(A.clone(doc), (draft) =>
     A.mark(draft, path, { start, end: start + 6 }, "strong", true),
   );
-  rejects(marked, heads, [op(block)], "target_formatting_changed");
+  rejects(marked, heads, [op(nodes[0])], "target_formatting_changed");
   const restored = A.change(marked, (draft) =>
     A.unmark(draft, path, { start, end: start + 6 }, "strong"),
   );
   assert.equal(
-    projectPage(edit(restored, heads, [op(block)]).after).blocks[0].markdown,
+    projectPage(edit(restored, heads, [op(nodes[0])]).after).blocks[0].markdown,
     "Before result after.",
   );
   const other = A.change(A.clone(doc), (draft) =>
     A.mark(draft, path, { start: 1, end: 7 }, "em", true),
   );
-  assert.match(projectPage(edit(other, heads, [op(block)]).after).blocks[0].markdown, /result/);
+  assert.match(projectPage(edit(other, heads, [op(nodes[0])]).after).blocks[0].markdown, /result/);
 });
 
 test("paragraph type conversion, embeds and deleted boundaries conflict with target structure", () => {
-  const { doc, id, block, heads } = fixture("Keep target here.\n\nOther.");
+  const { doc, id, nodes, heads } = fixture("Keep target here.\n\nOther.");
   const converted = A.change(A.clone(doc), (draft) =>
     A.updateBlock(draft, textPath(id), 0, {
       ...paragraph(),
@@ -210,15 +212,15 @@ test("paragraph type conversion, embeds and deleted boundaries conflict with tar
       attrs: { level: 2 },
     }),
   );
-  rejects(converted, heads, [op(block)], "target_structure_changed");
+  rejects(converted, heads, [op(nodes[0])], "target_structure_changed");
   const split = A.change(A.clone(doc), (draft) =>
     A.splitBlock(draft, textPath(id), draft.blocks[id].richText.indexOf("here"), paragraph()),
   );
-  rejects(split, heads, [op(block)], "target_structure_changed");
+  rejects(split, heads, [op(nodes[0])], "target_structure_changed");
 });
 
 test("deleted or replaced historical blocks and text objects conflict instead of resolving latest paths", () => {
-  const { doc, id, block, heads } = fixture();
+  const { doc, id, nodes, heads } = fixture();
   for (const mutation of [
     (draft) => delete draft.blocks[id],
     (draft) => {
@@ -229,23 +231,23 @@ test("deleted or replaced historical blocks and text objects conflict instead of
     },
   ]) {
     const current = A.change(A.clone(doc), mutation);
-    rejects(current, heads, [op(block)], "text_object_changed");
+    rejects(current, heads, [op(nodes[1])], "text_object_changed");
   }
 });
 
 test("disjoint batches work sequentially and overlapping or retargeting batches fail atomically", () => {
-  const { doc, block, heads } = fixture("Keep first and second.");
+  const { doc, nodes, heads } = fixture("Keep first and second.");
   const { after } = edit(doc, heads, [
-    op(block, { match_text: "first", replacement: "longer first result" }),
-    op(block, { match_text: "second", replacement: "last" }),
+    op(nodes[0], { match_text: "first", replacement: "longer first result" }),
+    op(nodes[0], { match_text: "second", replacement: "last" }),
   ]);
   assert.equal(projectPage(after).blocks[0].markdown, "Keep longer first result and last.");
   rejects(
     doc,
     heads,
     [
-      op(block, { match_text: "first and", replacement: "X" }),
-      op(block, { match_text: "and second", replacement: "Y" }),
+      op(nodes[0], { match_text: "first and", replacement: "X" }),
+      op(nodes[0], { match_text: "and second", replacement: "Y" }),
     ],
     "overlapping_batch_targets",
   );
@@ -254,17 +256,17 @@ test("disjoint batches work sequentially and overlapping or retargeting batches 
     f.doc,
     f.heads,
     [
-      op(f.block, { match_text: "first apple; second", replacement: "second apple; first" }),
-      op(f.block, { match_text: "apple", replacement: "pear", context_before: "second" }),
+      op(f.nodes[0], { match_text: "first apple; second", replacement: "second apple; first" }),
+      op(f.nodes[0], { match_text: "apple", replacement: "pear", context_before: "second" }),
     ],
     "batch_changes_target_resolution",
   );
 });
 
 test("unknown revisions require resync and malformed selectors cannot invoke a broad fallback", () => {
-  const { doc, id, block, nodes, heads } = fixture();
+  const { doc, id, nodes, heads } = fixture();
   assert.throws(
-    () => guardPassageEdits(doc, ["0".repeat(64)], [op(block)]),
+    () => guardPassageEdits(doc, ["0".repeat(64)], [op(nodes[1])]),
     (error) => error.status === 409 && error.code === "resync_required",
   );
   for (const bad of [
@@ -274,18 +276,18 @@ test("unknown revisions require resync and malformed selectors cannot invoke a b
     Array.from({ length: 129 }, (_, i) => i.toString(16).padStart(64, "0")),
   ])
     assert.throws(
-      () => guardPassageEdits(doc, bad, [op(block)]),
+      () => guardPassageEdits(doc, bad, [op(nodes[1])]),
       (error) => error.status === 400 && error.code === "invalid_edit_selector",
     );
   for (const operations of [
     [],
     [{ op: "set_title", title: "No" }],
-    [op(block, { node_index: 0 })],
-    [{ ...op(block), block_id: block }],
+    [op(nodes[1], { node_index: 0 })],
+    [{ ...op(nodes[1]), block_id: id }],
     [op(null)],
     [op("not an id")],
-    [op(block, { match_text: "\ud800" })],
-    [op(block, { replacement: undefined })],
+    [op(nodes[1], { match_text: "\ud800" })],
+    [op(nodes[1], { replacement: undefined })],
   ])
     assert.throws(
       () => guardPassageEdits(doc, heads, operations),
@@ -306,12 +308,12 @@ const spansOf = (doc, id) =>
     .map((span) => [span.value, span.marks ?? {}]);
 
 test("format_match accepts an older read when its target is unchanged", () => {
-  const { doc, id, block, heads } = fixture();
+  const { doc, id, nodes, heads } = fixture();
   // Someone types elsewhere in the same block after the agent read.
   const moved = A.change(doc, (d) => A.splice(d, ["blocks", id, "richText"], 0, 0, "Edited: "));
   const { after, plan } = edit(moved, heads, [
-    fmt(block),
-    op(block, { match_text: "Last", replacement: "Final" }),
+    fmt(nodes[1]),
+    op(nodes[2], { match_text: "Last", replacement: "Final" }),
   ]);
   assert.equal(plan.rebased, true);
   const spans = spansOf(after, id);
@@ -322,31 +324,31 @@ test("format_match accepts an older read when its target is unchanged", () => {
 });
 
 test("format_match conflicts when its target text or formatting changed since the read", () => {
-  const { doc, id, block, heads } = fixture();
+  const { doc, id, nodes, heads } = fixture();
   const path = ["blocks", id, "richText"];
   const start = doc.blocks[id].richText.indexOf("target");
   const retyped = A.change(doc, (d) => A.splice(d, path, start, 6, "target"));
-  rejects(retyped, heads, [fmt(block)], "target_text_changed");
+  rejects(retyped, heads, [fmt(nodes[1])], "target_text_changed");
   const restyled = A.change(A.clone(doc), (d) =>
     A.mark(d, path, { start, end: start + 6, expand: "both" }, "em", true),
   );
-  rejects(restyled, heads, [fmt(block)], "target_formatting_changed");
+  rejects(restyled, heads, [fmt(nodes[1])], "target_formatting_changed");
 });
 
 test("invalid format_match input and code text are the caller's error, not a conflict", () => {
-  const { doc, id, block, heads } = fixture();
+  const { doc, nodes, heads } = fixture();
   for (const bad of [
     { add: { underline: true } },
     { add: { highlight: "red" } },
     { add: undefined },
   ])
     assert.throws(
-      () => guardPassageEdits(doc, heads, [fmt(block, bad)]),
+      () => guardPassageEdits(doc, heads, [fmt(nodes[1], bad)]),
       (error) => error.status === 400 && error.code === "invalid_edit_selector",
     );
   const code = fixture("```python\ntarget = 1\n```");
   assert.throws(
-    () => guardPassageEdits(code.doc, code.heads, [fmt(code.block)]),
+    () => guardPassageEdits(code.doc, code.heads, [fmt(code.nodes[0])]),
     (error) => error.status === 400 && /code block/.test(error.message),
   );
 });
@@ -369,7 +371,7 @@ test("a node before unmarked text takes a target-scoped edit at the revision rea
 });
 
 test("a batch with no scope rebases past a stale revision only on unchanged passages", () => {
-  const { doc, id, block, nodes, heads } = fixture();
+  const { doc, id, nodes, heads } = fixture();
   // A peer edits another paragraph: the passage is the one the caller read.
   const elsewhere = A.change(A.clone(doc), (draft) =>
     A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("First"), 5, "Opening"),
@@ -420,7 +422,7 @@ test("a batch with no scope rebases past a stale revision only on unchanged pass
   for (const [current, base, operations] of [
     [elsewhere, heads, [{ op: "set_title", title: "No" }]],
     [elsewhere, heads, [op(nodes[1]), { op: "insert_markdown", markdown: "More." }]],
-    [elsewhere, heads, [fmt(block, { all: true })]],
+    [elsewhere, heads, [fmt(nodes[1], { all: true })]],
     [elsewhere, heads, [op(nodes[1], { match_text: "absent" })]],
     [elsewhere, heads, [op(nodes[1]), fmt(nodes[1], { match_text: "result" })]],
     [elsewhere, heads, [op(nodes[1]), fmt(nodes[1])]],

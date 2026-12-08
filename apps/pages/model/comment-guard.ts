@@ -41,23 +41,22 @@ export const passageComment = (
 
 /**
  * Where a new comment's node_id points in `doc`: its block's key, and the
- * node's text range when it names a node. A comment on a block names the
- * block's id; a node's id scopes selected_text to that node.
+ * node's text range. A comment without selected_text attaches to the node's
+ * block internally; a passage comment scopes selected_text to that node.
  */
 function commentTarget(
   doc: A.Doc<import("../types/pages.d.ts").PageDoc>,
   args: { node_id?: unknown },
-  kinds: readonly ("block" | "node")[],
-): { key: string; within: { start: number; end: number } | undefined } {
+): { key: string; within: { start: number; end: number } } {
   try {
     const target = resolveAddressFor(addressIndex(doc), doc, args.node_id, {
       op: "manage_page_comment",
       field: "node_id",
-      kinds,
+      kinds: ["node"],
     });
     return {
       key: target.key,
-      within: target.kind === "node" ? { start: target.start, end: target.end } : undefined,
+      within: { start: target.start, end: target.end },
     };
   } catch (error) {
     const err = error as { message?: unknown; code?: unknown };
@@ -98,7 +97,7 @@ export function guardCommentIntent(
   if (action !== "add") return args;
   const { node_id: _address, ...intent } = args;
   if (!passageComment(operation, args))
-    return { ...intent, block_id: commentTarget(current, args, ["block", "node"]).key };
+    return { ...intent, block_id: commentTarget(current, args).key };
   if (!headsShape(baseHeads))
     fail(400, "revision from read_page is required for a passage comment", "invalid_revision");
   const currentHeads = A.getHeads(current);
@@ -112,7 +111,7 @@ export function guardCommentIntent(
   const owned = exact ? null : A.clone(A.view(current, baseHeads));
   try {
     const base = owned ? A.view(owned, A.getHeads(owned)) : current;
-    const { key, within } = commentTarget(base, args, ["block", "node"]);
+    const { key, within } = commentTarget(base, args);
     let target;
     try {
       target = captureSelectionTarget(

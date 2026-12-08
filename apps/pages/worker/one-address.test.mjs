@@ -4,12 +4,17 @@
 // across a scripted MCP session through the whole host.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as A from "@automerge/automerge";
 import worker from "./index.ts";
 import { tools } from "../mcp.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 import { ADDRESS_PATTERN } from "../model/addresses.ts";
+import { appendBlock } from "../model/page.ts";
 
 const OLD_KEYS = new Set([
+  "block",
+  "block_count",
+  "removed_block",
   "block_id",
   "after_block_id",
   "block_ids",
@@ -20,7 +25,7 @@ const OLD_KEYS = new Set([
   "blockId",
 ]);
 // The only keys that carry an address, and what each holds.
-const ADDRESS_KEYS = new Set(["node_id", "after_node_id", "before_node_id", "block", "image"]);
+const ADDRESS_KEYS = new Set(["node_id", "after_node_id", "before_node_id", "image"]);
 const ADDRESS_LISTS = new Set(["node_ids", "nodes"]);
 
 /** Every key under `value`, with its path, depth first. */
@@ -64,11 +69,19 @@ const origin = "https://pages.invalid";
 let nonces = 0;
 const nonce = () => `address-${String(++nonces).padStart(4, "0")}-${crypto.randomUUID()}`;
 
-test("a scripted session names everything by node_id, and nothing by a block's key", async (t) => {
+test("a scripted session names everything by node_id, and nothing by a block's key or object id", async (t) => {
   const f = await fixture(t, { env: { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin } });
+  await f.page.handle.update((current) =>
+    A.change(current, (draft) => {
+      appendBlock(draft, "Second storage block.");
+    }),
+  );
+  const doc = f.page.handle.doc();
+  const blockKeys = Object.keys(doc.blocks);
+  const blockObjectIds = blockKeys.map((key) => A.getObjectId(doc.blocks[key]));
   const seen = [];
   let id = 0;
-  const call = async (name, args, { ok = true } = {}) => {
+  const call = async (name, args, { ok = true, record = true } = {}) => {
     const response = await worker.fetch(
       new Request(`${origin}/mcp`, {
         method: "POST",
@@ -89,7 +102,7 @@ test("a scripted session names everything by node_id, and nothing by a block's k
     assert.equal(response.status, 200, name);
     const { result } = await response.json();
     assert.equal(!result.isError, ok, `${name}: ${JSON.stringify(result.structuredContent)}`);
-    seen.push([name, result.structuredContent]);
+    if (record) seen.push([name, result.structuredContent]);
     return result.structuredContent;
   };
   const apiTool = async (operation, args) => {
@@ -114,10 +127,11 @@ test("a scripted session names everything by node_id, and nothing by a block's k
   const [first] = read.blocks;
   assert.equal(first.node_id, undefined);
   const { outline } = await call("read_page", { include_content: false });
+  assert.equal(outline.block_count, undefined);
   assert.equal(outline.entries[0].block, undefined);
-  const [paragraph] = outline.entries.map((entry) => entry.node_id);
-  const firstBlockId = read.comments[0].node_id;
-  assert.match(firstBlockId, ADDRESS_PATTERN);
+  const [paragraph, secondBlockParagraph] = outline.entries.map((entry) => entry.node_id);
+  assert.equal(read.comments[0].node_id, paragraph);
+  assert.match(paragraph, ADDRESS_PATTERN);
 
   // Inserts teach their ids; the next request uses them with no read.
   const inserted = await call("edit_page", {
@@ -126,14 +140,14 @@ test("a scripted session names everything by node_id, and nothing by a block's k
     operations: [
       {
         op: "insert_markdown",
-        markdown: "## Plan\n\nShip it on Friday.",
-        after_node_id: firstBlockId,
+        markdown: "## Plan\n\nShip it on Friday.\n\n- Check item",
+        after_node_id: paragraph,
       },
       { op: "replace_match", node_id: paragraph, match_text: "Friday", replacement: "Monday" },
     ],
   });
   const [added, replaced] = inserted.result.edits;
-  assert.deepEqual(Object.keys(added).sort(), ["node_id", "nodes", "op"]);
+  assert.deepEqual(Object.keys(added).sort(), ["nodes", "op"]);
   assert.deepEqual(replaced, { op: "replace_match", node_id: paragraph, matched: 1 });
   await call("edit_page", {
     revision: inserted.revision,
@@ -149,26 +163,60 @@ test("a scripted session names everything by node_id, and nothing by a block's k
       { op: "move_nodes", node_id: added.nodes[0], after_node_id: added.nodes[1] },
     ],
   });
-  read = await call("read_page", { node_ids: [added.nodes[1], firstBlockId] });
+  read = await call("read_page", {
+    node_ids: [added.nodes[1], added.nodes[2], secondBlockParagraph],
+  });
   assert.deepEqual(
     read.nodes.map((node) => [node.node_id, node.type]),
-    [[added.nodes[1], "heading"]],
+    [
+      [added.nodes[1], "heading"],
+      [added.nodes[2], "bullet-list"],
+      [secondBlockParagraph, "paragraph"],
+    ],
   );
-  assert.equal(read.blocks.length, 1);
-  assert.equal(read.blocks[0].node_id, undefined);
+  const itemId = read.nodes[1].items[0].node_id;
+  assert.equal(read.blocks.length, 0);
 
-  // Refusals name ids too.
+  // Refusals name ids too, and block object ids are not accepted anywhere.
   const wrongKind = await call(
     "edit_page",
     {
       revision: read.revision,
       nonce: nonce(),
-      operations: [{ op: "delete_node", node_id: added.node_id }],
+      operations: [{ op: "move_nodes", node_id: itemId, after_node_id: added.nodes[1] }],
     },
     { ok: false },
   );
   assert.equal(wrongKind.code, "wrong_address_kind");
-  assert.match(wrongKind.error, /^This id names a block; replace_match, format_match, set_node/);
+  const missingBlockEdit = await call(
+    "edit_page",
+    {
+      revision: read.revision,
+      nonce: nonce(),
+      operations: [{ op: "delete_node", node_id: blockObjectIds[0] }],
+    },
+    { ok: false, record: false },
+  );
+  assert.equal(missingBlockEdit.code, "node_not_found");
+  const missingBlockRead = await call(
+    "read_page",
+    { node_ids: [blockObjectIds[0]] },
+    { ok: false, record: false },
+  );
+  assert.equal(missingBlockRead.code, "read_target_not_found");
+  const badComment = await call(
+    "manage_page_comment",
+    {
+      nonce: nonce(),
+      action: "add",
+      node_id: blockObjectIds[0],
+      selected_text: "Second",
+      revision: read.revision,
+      body: "On an internal block id",
+    },
+    { ok: false, record: false },
+  );
+  assert.equal(badComment.code, "node_not_found");
   // The node was retyped after the revision this edit names.
   const conflict = await call(
     "edit_page",
@@ -185,40 +233,33 @@ test("a scripted session names everything by node_id, and nothing by a block's k
   assert.equal(conflict.code, "edit_conflict");
   assert.equal(conflict.conflicts[0].node_id, added.nodes[1]);
 
-  // Comments, presence and progress name the block by its id.
+  // Comments, presence and progress name nodes by their node_id.
   const comment = await call("manage_page_comment", {
     nonce: nonce(),
     action: "add",
-    node_id: added.node_id,
+    node_id: added.nodes[1],
     selected_text: "Ship",
     revision: read.revision,
     body: "On a node's text",
   });
-  const listed = await call("list_page_comments", { node_id: added.node_id });
+  const listed = await call("list_page_comments", { node_id: added.nodes[1] });
   assert.deepEqual(
     listed.comments.map((thread) => [thread.id, thread.node_id]),
-    [[comment.result.thread_id, added.node_id]],
+    [[comment.result.thread_id, added.nodes[1]]],
   );
   assert.deepEqual(Object.keys(listed.comments[0].selectionContext.start), ["offsetUtf16"]);
-  // list_page_comments also scopes to a top-level node's id.
-  const byNode = await call("list_page_comments", { node_id: added.nodes[1] });
-  assert.deepEqual(
-    byNode.comments.map((thread) => thread.id),
-    [comment.result.thread_id],
-  );
   const progress = await apiTool("report_page_progress", {
     message: "Reviewing the plan",
     revision: read.revision,
-    targets: [{ node_id: added.node_id, match_text: "Plan" }],
+    targets: [{ node_id: added.nodes[1], match_text: "Ship" }],
   });
-  assert.equal(progress.targets[0].node_id, added.node_id);
+  assert.equal(progress.targets[0].node_id, added.nodes[1]);
   const presence = await apiTool("read_page_presence", {});
-  assert.equal(presence.progress[0].targets[0].node_id, added.node_id);
+  assert.equal(presence.progress[0].targets[0].node_id, added.nodes[1]);
   await call("read_page_changes", { since_revision: inserted.revision, comments: "all" });
   const withPresence = await call("read_page", {});
-  assert.equal(withPresence.presence.progress[0].targets[0].node_id, added.node_id);
+  assert.equal(withPresence.presence.progress[0].targets[0].node_id, added.nodes[1]);
 
-  const blockKeys = Object.keys(f.page.handle.doc().blocks);
   assert.ok(blockKeys.length >= 2);
-  for (const [name, body] of seen) assertAgentShape(body, blockKeys, name);
+  for (const [name, body] of seen) assertAgentShape(body, [...blockKeys, ...blockObjectIds], name);
 });

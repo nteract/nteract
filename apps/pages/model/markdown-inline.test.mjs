@@ -8,7 +8,7 @@ import { parseAgentMarkdown } from "./markdown-import.ts";
 import { encode, Paragraph } from "./wordgard-doc.ts";
 import { tokenizer } from "./markdown-tokenizer.ts";
 import { createPageData, initializePage, applyPageOperation, projectPage } from "./page.ts";
-import { blockAddress } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 // Test-only previous inline contract over the retained PM-returning full parser.
 function previous(source) {
@@ -144,7 +144,7 @@ test("real replacement API writes mixed marks without replacing native text obje
         operations: [
           {
             op: "replace_match",
-            node_id: blockAddress(doc, id),
+            node_id: nodeAddresses(doc, id)[0],
             match_text: "target",
             replacement_markdown: "**bold** [link](https://example.org) 😀",
           },

@@ -1,7 +1,6 @@
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
-import { blockAddress } from "../model/addresses.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import { agentBlock, projectReadContent, validateReadSelectors } from "../model/read-content.ts";
 import { projectReadComments } from "../model/read-comments.ts";
@@ -390,24 +389,20 @@ export async function readTool(
     content: ReturnType<typeof projectReadContent> | undefined,
     payload: Record<string, unknown>,
     status = 200;
-  const blockCount = orderedBlockIds(doc).length;
   const outline = () => {
     content ??= project({ include_content: false });
-    return {
-      ...outlinePage(content.outline, settings.offset, settings.limit),
-      ...(blockCount > 1 && { block_count: blockCount }),
-    };
+    return outlinePage(content.outline, settings.offset, settings.limit);
   };
   // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
 
-  const activePresence = (wholeBlocks: Iterable<string>) => {
+  const activePresence = (includeQuotes: boolean) => {
     if (!getPresence) return undefined;
     const presence = capturedPresence;
     return presence &&
       ((presence.participants?.length ?? 0) > 0 ||
         (presence.progress?.length ?? 0) > 0 ||
         (presence.agents?.length ?? 0) > 0)
-      ? presenceFor(presence, wholeBlocks)
+      ? presenceFor(presence, includeQuotes)
       : undefined;
   };
   try {
@@ -441,13 +436,10 @@ export async function readTool(
       // A read with no selector: every block whole, the outline, and every
       // thread with its messages, without a budget cap.
       legacy = true;
-      const blockKeys = orderedBlockIds(doc);
       const blocks = contentProjection
         ? [...contentProjection.read(doc).blocks.values()].map((block) => ({ ...block }))
-        : blockKeys.map((key) => agentBlock(doc, key));
-      const presence = activePresence(
-        blockKeys.map((key) => blockAddress(doc, key)).filter((id): id is string => id !== null),
-      );
+        : orderedBlockIds(doc).map((key) => agentBlock(doc, key));
+      const presence = activePresence(true);
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
       const imageManifest = project({ include_content: false }).image_manifest;
       payload = {
@@ -465,7 +457,7 @@ export async function readTool(
       const mode = argObj.comments ?? (argObj.include_content === false ? "none" : "summary");
       // A read without content has no presence.
       const presence =
-        argObj.include_content === false ? undefined : activePresence(content.wholeBlockIds);
+        argObj.include_content === false ? undefined : activePresence(content.wholePage);
       payload = {
         page_id: doc.page_id,
         title: doc.title,
@@ -655,7 +647,7 @@ export async function readTool(
     }
     if (!budgetOutline.entries.length && budgetOutline.total > budgetOutline.offset)
       body.hint =
-        "An outline entry exceeds this budget. Increase max_bytes or select known blocks or nodes with node_ids.";
+        "An outline entry exceeds this budget. Increase max_bytes or select known nodes with node_ids.";
     if (!fits(body))
       body = {
         error: "Revision metadata exceeds max_bytes; retry with a larger budget.",

@@ -20,7 +20,7 @@ import {
 } from "./native-read.ts";
 import { Alignment, CodeBlockLanguage, TaskChecked } from "./wordgard-doc.ts";
 import { blockMarkdown } from "./richtext-page.ts";
-import { addressIndex, addressKind, blockAddress } from "./addresses.ts";
+import { addressIndex, addressKind } from "./addresses.ts";
 
 import type { Node, Plot } from "wordgard/doc";
 import type { NativeReadResult } from "./native-read.ts";
@@ -49,7 +49,6 @@ type FieldsOptions = {
 type NodeEntry = {
   node: Node;
   blockId: string;
-  block: string | null;
   nodeIndex: number;
   nodeId: string | null;
   metadata: NativeReadResult["metadata"];
@@ -150,16 +149,15 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
     invalid("context_nodes requires search and an integer from 0 to 2");
 }
 
-/** What `node_ids` names: the keys of the blocks it names, the addresses
- * of the top-level nodes it names, and the table rows and list items it
- * names, as `children`: by `parentKey` of the table or list that holds them,
- * each `{ id, kind, index }` with the row's or item's index in it. A block's
- * id selects the block, a node's, row's or item's id that one thing. With
- * section or search it names blocks only, which scope them. */
+/** What `node_ids` names: the addresses of the top-level nodes it names,
+ * and the table rows and list items it names, as `children`: by `parentKey`
+ * of the table or list that holds them, each `{ id, kind, index }` with the
+ * row's or item's index in it. */
 function namedAddresses(doc: PageDoc, args: ReadArgs, index = addressIndex(doc)) {
   if (args.node_ids === undefined) return null;
-  const blocks = new Set<string>(),
-    nodes = new Set<string | null>(),
+  if (args.section !== undefined || args.search !== undefined)
+    invalid("Use only one of section, search, or node_ids");
+  const nodes = new Set<string | null>(),
     children = new Map<string, { id: string; kind: "table-row" | "list-item"; index: number }[]>();
   for (const id of args.node_ids) {
     let resolved;
@@ -175,11 +173,8 @@ function namedAddresses(doc: PageDoc, args: ReadArgs, index = addressIndex(doc))
       fail(
         400,
         "wrong_address_kind",
-        `${id} names an image; read_page reports it in its node's summary.images. node_ids takes a block's, a node's, a table row's or a list item's id.`,
+        `${id} names an image; read_page reports it in its node's summary.images. node_ids takes a node's, a table row's or a list item's id.`,
       );
-    if (resolved.kind === "block") blocks.add(resolved.key);
-    else if (args.section !== undefined || args.search !== undefined)
-      invalid("With section or search, node_ids takes block ids only");
     else if (resolved.kind === "table-row" || resolved.kind === "list-item") {
       const { entry } = resolved.found;
       if (entry.kind !== "table-row" && entry.kind !== "list-item")
@@ -194,7 +189,7 @@ function namedAddresses(doc: PageDoc, args: ReadArgs, index = addressIndex(doc))
       });
     } else nodes.add(id);
   }
-  return { blocks, nodes, children };
+  return { nodes, children };
 }
 
 /** The key `namedAddresses` files a table's or list's named rows or items
@@ -208,14 +203,14 @@ const markdownFor = readMarkdown;
 /**
  * Every top-level rich-text node of this captured document version, in
  * order, one block at a time; lists, tables and other containers stay
- * intact. Each entry carries `blockId`, `block` (the block's address),
- * `nodeIndex`, `node`, `nodeId` (model/node-ids.ts, null where the node has
- * no stable name), `headingPath` (the headings it sits under, itself last
- * when it is one), and for a top-level heading `heading` (visible text),
- * `level` and `anchor` (model/heading-anchors.ts; undefined when the block's
- * tree and spans disagree on its headings). A block is read only when the
- * caller asks for its first entry, so a caller that stops early reads no
- * further. `trees`, when given, collects each read block's tree by id.
+ * intact. Each entry carries `blockId`, `nodeIndex`, `node`, `nodeId`
+ * (model/node-ids.ts, null where the node has no stable name), `headingPath`
+ * (the headings it sits under, itself last when it is one), and for a
+ * top-level heading `heading` (visible text), `level` and `anchor`
+ * (model/heading-anchors.ts; undefined when the block's tree and spans
+ * disagree on its headings). A block is read only when the caller asks for
+ * its first entry, so a caller that stops early reads no further. `trees`,
+ * when given, collects each read block's tree by id.
  */
 export function* readNodeEntries(
   doc: PageDoc,
@@ -226,7 +221,6 @@ export function* readNodeEntries(
     anchorsByBlock = headingAnchorsByBlock(doc, (key) => reads.spans(key));
   for (const blockId of orderedBlockIds(doc)) {
     const tree = reads.tree(blockId),
-      block = blockAddress(doc, blockId),
       ids = readableNodeIds(doc, blockId, tree, () => reads.nodeIds(blockId)),
       imageIds = readableImageIds(doc, blockId, tree, reads.spans(blockId)),
       anchors = blockAnchors(tree, anchorsByBlock.get(blockId) ?? []);
@@ -263,7 +257,6 @@ export function* readNodeEntries(
       const entry: NodeEntry = {
         headingPath: [],
         blockId,
-        block,
         nodeIndex,
         node,
         nodeId: ids[nodeIndex]?.id ?? null,
@@ -703,7 +696,7 @@ function visitSelection(
   visit: (node: Node) => void,
 ) {
   for (const entry of entries) {
-    const whole = !named || named.blocks.has(entry.blockId) || named.nodes.has(entry.nodeId);
+    const whole = !named || named.nodes.has(entry.nodeId);
     const children = named?.children.get(parentKey(entry.blockId, entry.nodeIndex));
     const roots = whole
       ? [entry.node]
@@ -720,7 +713,6 @@ export type ImageManifestAsset = {
   occurrences: {
     node_id: string | null;
     parent_node_id: string | null;
-    block_id: string;
     occurrence_index: number;
   }[];
   occurrence_count: number;
@@ -780,7 +772,6 @@ function selectedImageManifest(
         item.occurrences.push({
           node_id: entry.imageIds.get(node) ?? null,
           parent_node_id: entry.nodeId,
-          block_id: entry.blockId,
           occurrence_index: index,
         });
     });
@@ -813,7 +804,6 @@ export function projectReadContent(
     { nodes, trees } = prepared,
     inScope = (entry: NodeEntry) =>
       !named ||
-      named.blocks.has(entry.blockId) ||
       named.nodes.has(entry.nodeId) ||
       named.children.has(parentKey(entry.blockId, entry.nodeIndex)),
     chosen = selectedNodes(nodes, args, inScope),
@@ -827,18 +817,14 @@ export function projectReadContent(
       : { entries: [], found: 0 };
   if (selected.found !== namedCount)
     missing("A node in node_ids has no id in this build's reading of its block");
-  const wholeBlockKeys =
-    !content || chosen.selection
-      ? []
-      : [...trees.keys()].filter((key) => !named || named.blocks.has(key));
+  const wholePage = Boolean(content && !chosen.selection && !named);
   const blocks = !content
     ? []
     : chosen.selection
       ? projectedSlices(doc, chosen.nodes)
-      : wholeBlockKeys.map((key) => ({ ...prepared.blocks.get(key)! }));
-  const wholeBlockIds = wholeBlockKeys
-    .map((key) => blockAddress(doc, key))
-    .filter((id): id is string => id !== null);
+      : wholePage
+        ? [...trees.keys()].map((key) => ({ ...prepared.blocks.get(key)! }))
+        : [];
   const notes = new Set<string>();
   if (content)
     visitSelection(chosen.nodes, named, (node) => {
@@ -847,7 +833,7 @@ export function projectReadContent(
   const imageManifest = selectedImageManifest(chosen.nodes, named, doc.page_id);
   return {
     blocks,
-    wholeBlockIds,
+    wholePage,
     ...(imageManifest.total_assets ? { image_manifest: imageManifest } : {}),
     ...(notes.size ? { footnotes: footnoteDefinitions(doc, notes) } : {}),
     ...(args.include_images && {

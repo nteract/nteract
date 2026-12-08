@@ -239,7 +239,6 @@ function readReply(body: ToolArguments) {
       ? {
           entries: readList(outline.entries, isOutline, "outline"),
           next_offset: at ?? null,
-          ...(typeof outline.block_count === "number" ? { block_count: outline.block_count } : {}),
         }
       : undefined,
   };
@@ -1380,11 +1379,6 @@ export function bodyUnits(
  * holds `entries` hold `units`, in order, using only node-level operations
  * (`replace_nodes`, `delete_node`, `insert_markdown`, `insert_node`).
  *
- * Legacy multi-block target Pages report `outline.block_count > 1` (passed as
- * `blockCount`, or distinct `entry.block` values on older hosts) and fail
- * closed because node-only `delete_node` leaves empty blank-paragraph blocks
- * behind.
- *
  * When there is a non-empty Markdown unit and the existing block run has no
  * markdownless nodes, that run is rewritten in place with one `replace_nodes`
  * (using `through_node_id` across multi-node blocks); leading units prepend
@@ -1393,15 +1387,7 @@ export function bodyUnits(
  * dataframe/view/unknown/aside node), the entire block run is cleared with one
  * range `delete_node` — emptying the block to a single blank paragraph without
  * hitting `nodes_would_join` — and every non-empty unit appends in order. */
-export function bodyOperations(
-  entries: Outline[],
-  units: Unit[],
-  blockCount?: number,
-): Operation[] {
-  if (blockCount !== undefined && blockCount > 1)
-    throw new TransferError(
-      `Target Page has ${blockCount} blocks; node-only edit_page operations cannot remove extra blocks on legacy multi-block Pages`,
-    );
+export function bodyOperations(entries: Outline[], units: Unit[]): Operation[] {
   const write = (unit: Unit, after?: string | null) =>
     unit.dataframe
       ? {
@@ -2307,7 +2293,6 @@ export async function importBundle(
         title: read.title,
         revision: read.revision,
         outline: entries,
-        blockCount: read.outline?.block_count,
       };
     }
     throw new TransferError(
@@ -2344,7 +2329,7 @@ export async function importBundle(
       const read = await readForEdit(address);
       const operations = [
         ...titleOperations(page, read),
-        ...bodyOperations(read.outline ?? [], units, read.blockCount),
+        ...bodyOperations(read.outline ?? [], units),
       ];
       state.bodies[id] = themeBodyTransition(null, {
         type: "plan",
@@ -2397,7 +2382,7 @@ export async function importBundle(
     let read = await readForEdit(address);
     const operations = [
       ...titleOperations(page, read),
-      ...bodyOperations(read.outline ?? [], units, read.blockCount),
+      ...bodyOperations(read.outline ?? [], units),
     ];
     for (let batch = 0; batch * EDIT_BATCH < operations.length; batch++) {
       if (batch > 0) read = await readForEdit(address);

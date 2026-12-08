@@ -10,12 +10,18 @@ import {
   transition,
   writeTargets,
 } from "./agent-presence.ts";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import {
+  createPageData,
+  initializePage,
+  applyPageOperation,
+  appendBlock,
+  orderedBlockIds,
+} from "./page.ts";
 import { textPath } from "./richtext.ts";
 import { readTool } from "../worker/tool-reads.ts";
 import { revisionTable } from "../worker/revisions-fixture.mjs";
 import { resolvePeerSelection } from "./presence.ts";
-import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 const target = [{ kind: "block", block_id: "b" }];
 const read = (at) => ({ type: "read", at, targets: target });
@@ -118,7 +124,7 @@ test("a replace_match caret covers the new text and follows a concurrent edit", 
   const { after, targets } = edit(doc, [
     {
       op: "replace_match",
-      node_id: blockAddress(doc, id),
+      node_id: nodeAddresses(doc, id)[0],
       match_text: "Monday",
       replacement: "Tuesday morning",
     },
@@ -136,13 +142,13 @@ test("a replace_match caret covers the new text and follows a concurrent edit", 
 
 test("a deletion is a caret, format_match selects its range, block ops target the block", () => {
   const { doc, id } = fixture("Keep this and drop that.");
-  const block = blockAddress(doc, id);
+  const node = nodeAddresses(doc, id)[0];
   let { after, targets } = edit(doc, [
-    { op: "replace_match", node_id: block, match_text: " and drop that", replacement: "" },
+    { op: "replace_match", node_id: node, match_text: " and drop that", replacement: "" },
   ]);
   assert.equal(resolve(after, targets[0]).kind, "caret");
   ({ after, targets } = edit(after, [
-    { op: "format_match", node_id: block, match_text: "Keep", add: { highlight: "green" } },
+    { op: "format_match", node_id: node, match_text: "Keep", add: { highlight: "green" } },
   ]));
   assert.equal(resolve(after, targets[0]).quote, "Keep");
   // An insert with no anchor writes into the last block: its target is the
@@ -151,16 +157,14 @@ test("a deletion is a caret, format_match selects its range, block ops target th
   assert.equal(appended.targets[0].kind, "text");
   assert.equal(appended.targets[0].block_id, id);
   assert.equal(resolve(appended.after, appended.targets[0]).quote, "\nMore words");
-  ({ after, targets } = edit(after, [
-    { op: "insert_markdown", markdown: "New block", after_node_id: block },
-  ]));
-  assert.equal(targets[0].kind, "block");
-  assert.notEqual(targets[0].block_id, id);
-  const newBlockId = targets[0].block_id;
+  let newBlockId;
+  after = A.change(after, (d) => {
+    newBlockId = appendBlock(d, "New block");
+  });
   // The last operation of a batch wins; a trailing op with no trace target
   // keeps the earlier target. Targets name blocks by key, as browsers do.
   ({ after, targets } = edit(after, [
-    { op: "format_match", node_id: block, match_text: "this", add: { strong: true } },
+    { op: "format_match", node_id: node, match_text: "this", add: { strong: true } },
     { op: "set_title", title: "Renamed" },
   ]));
   assert.equal(targets[0].kind, "text");
@@ -209,14 +213,6 @@ test("targeted reads produce passages or hits; broad reads produce none", async 
   const many = { search: ["e"] };
   assert.deepEqual(readTargets(doc, many, await readBody(doc, many)), []);
 
-  const blocks = { node_ids: [blockAddress(doc, id)] };
-  const [whole] = readTargets(doc, blocks, await readBody(doc, blocks));
-  assert.equal(whole.kind, "passage");
-  assert.equal(whole.block_id, id);
-  assert.match(resolve(doc, whole).quote, /^Rollout/);
-  assert.match(resolve(doc, whole).quote, /Another fade here\.$/);
-
-  // A node's id reads that node; its passage covers only the node.
   const nodes = { node_ids: [nodeAddresses(doc, id)[3]] };
   const [one] = readTargets(doc, nodes, await readBody(doc, nodes));
   assert.equal(one.kind, "passage");

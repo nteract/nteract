@@ -168,7 +168,7 @@ export function readTargets(
   args: { include_content?: boolean; search?: unknown; section?: unknown; node_ids?: unknown } = {},
   body: {
     include_content?: boolean;
-    blocks?: Array<{ node_id?: unknown; position?: unknown; partial?: boolean; nodes?: unknown }>;
+    blocks?: Array<{ position?: unknown; partial?: boolean; nodes?: unknown }>;
     nodes?: Array<{ node_id?: unknown }>;
   } = {},
 ): AgentPresenceTarget[] {
@@ -187,13 +187,10 @@ export function readTargets(
     }
   };
   const blockKeyOf = (block: {
-    node_id?: unknown;
     position?: unknown;
     partial?: boolean;
     nodes?: unknown;
   }): string | undefined => {
-    const direct = range(block?.node_id)?.key;
-    if (typeof direct === "string") return direct;
     if (Array.isArray(block?.nodes)) {
       for (const id of block.nodes) {
         const hit = range(id)?.key;
@@ -212,7 +209,7 @@ export function readTargets(
       (
         item,
       ): item is {
-        block: { node_id?: unknown; position?: unknown; partial?: boolean; nodes?: unknown };
+        block: { position?: unknown; partial?: boolean; nodes?: unknown };
         key: string;
       } => item.key !== undefined,
     );

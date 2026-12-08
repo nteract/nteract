@@ -5,8 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { generateKeyBetween } from "fractional-indexing";
-import { blockAddress } from "../model/addresses.ts";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { appendBlock, applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { projectReadContent } from "../model/read-content.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import { inspectAsset } from "../worker/image-assets.ts";
@@ -2236,22 +2235,18 @@ test("bodyOperations converges against the real Automerge Page model across reru
   assert.equal(orderedBlockIds(doc).length, 1);
   assert.equal(cleared.read.blocks[0].markdown, "");
 
-  // 6. Legacy 2-block PageDoc fails closed instead of leaving a stray blank block.
-  const firstBlockId = blockAddress(doc, orderedBlockIds(doc)[0]);
+  // 6. Legacy 2-block PageDoc fails closed when node-only replace_nodes spans blocks.
   const multiDoc = A.change(doc, (draft) => {
-    applyPageOperation(draft, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          { op: "insert_markdown", after_node_id: firstBlockId, markdown: "Second legacy block" },
-        ],
-      },
-    });
+    appendBlock(draft, "Second legacy block");
   });
   const multiRead = projectReadContent(multiDoc, {});
+  const ops = bodyOperations(multiRead.outline, [{ markdown: "Cleaned." }]);
   assert.throws(
-    () => bodyOperations(multiRead.outline, [{ markdown: "Cleaned." }], multiRead.blocks.length),
-    /Target Page has 2 blocks/,
+    () =>
+      A.change(A.clone(multiDoc), (draft) => {
+        applyPageOperation(draft, { operation: "edit_page", arguments: { operations: ops } });
+      }),
+    { code: "invalid_replace" },
   );
 });
 

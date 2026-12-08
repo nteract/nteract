@@ -198,7 +198,7 @@ try {
       { op: "insert_image", after_node_id: first, asset_id: asset.asset_id, alt: IMAGE_ALT },
     ],
   });
-  // Block 3: the target heading, the second "Notes", and the Unicode heading.
+  // Target heading, the second "Notes", and the Unicode heading.
   await tool(owner.page, "edit_page", {
     page_id: pageId,
     revision: inserted.revision,
@@ -206,7 +206,7 @@ try {
     operations: [
       {
         op: "insert_markdown",
-        after_node_id: inserted.result.edits[0].node_id,
+        after_node_id: inserted.result.edits[0].nodes[0],
         markdown: [
           "Just above the section.",
           `## ${TARGET}`,

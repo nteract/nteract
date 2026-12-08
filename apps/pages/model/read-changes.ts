@@ -19,7 +19,6 @@ import {
   readFingerprint,
 } from "./native-read.ts";
 import { blockMarkdown } from "./richtext-page.ts";
-import { blockAddress } from "./addresses.ts";
 import { changeWrites } from "./block-shape.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -30,6 +29,7 @@ export type ReadCommentThread = import("./read-comments.ts").ReadCommentThread;
 export type ReadKind = import("./native-read.ts").ReadKind;
 export type CommentsChangeMode = "none" | "summary" | "all";
 export type NativeNodeEntry = {
+  blockId: string;
   key: string;
   node_id: string | null;
   type: ReadKind | undefined;
@@ -40,7 +40,6 @@ export type NativeNodeEntry = {
 };
 export type IndexedBlockEntry = {
   block: PageBlock;
-  address: string;
   pageId: string | undefined;
   nodes: NativeNodeEntry[] | null;
 };
@@ -209,6 +208,7 @@ function nativeNodes(
       metadata: tree.metadata,
     };
     entries.push({
+      blockId,
       // A paragraph of unmarked text has no id; its index stands in.
       key: `${objectId}:${nodeId ?? `unmarked:${nodeIndex}`}`,
       node_id: nodeId,
@@ -232,8 +232,7 @@ function index(doc: A.Doc<PageDoc>): Map<string, IndexedBlockEntry> {
   for (const id of orderedBlockIds(doc)) {
     const block = doc.blocks[id];
     const nodes = nativeNodes(doc, id, headings);
-    const addr = blockAddress(doc, id) as string;
-    blocks.set(id, { block, address: addr, pageId: doc.page_id, nodes });
+    blocks.set(id, { block, pageId: doc.page_id, nodes });
     // A block without node ids can contain headings, but has no native
     // identity. Do not invent a heading path across that boundary.
     if (!nodes) headings.length = 0;
@@ -242,27 +241,25 @@ function index(doc: A.Doc<PageDoc>): Map<string, IndexedBlockEntry> {
 }
 /**
  * A changed node's address: its id (a deleted node's id, so a caller can
- * drop what it held under it), its block's id, and its type. A live node
- * carries its heading path. A deleted node gets only its old address, never
- * its historical text or path.
+ * drop what it held under it) and its type. A live node carries its heading
+ * path. A deleted node gets only its old address, never its historical text
+ * or path.
  *
  * `before` is where the entry sits: the id of the next node that has one
  * (nextId), at the baseline for a deleted node and at this revision for an
  * inserted or moved one, null when no node with an id follows. Two entries
  * that have ids never name the same successor, so a caller rebuilds the
- * order of the block's nodes that have ids from its baseline and these. A
+ * order of the Page's nodes that have ids from its baseline and these. A
  * paragraph of unmarked text has no id to track: the feed doesn't place it
- * among the others, and a caller reaches it through its block.
+ * among the others.
  */
 function address(
-  block: string,
   entry: NativeNodeEntry,
   change: "deleted" | "inserted" | "updated" | "moved",
   { before }: { before?: string | null } = {},
 ) {
   return {
     node_id: entry.node_id,
-    block,
     scope: "node" as const,
     change,
     type: entry.type,
@@ -278,9 +275,9 @@ const nextId = (entries: readonly NativeNodeEntry[], index: number): string | nu
   entries.slice(index + 1).find((entry) => entry.node_id !== null)?.node_id ?? null;
 
 function nodeChanges(
-  block: string,
   before: readonly NativeNodeEntry[],
   after: readonly NativeNodeEntry[],
+  writtenBy: ((id: string) => string[]) | undefined,
 ): ChangeRecord[] {
   const previous = new Map(before.map((entry) => [entry.key, entry])),
     current = new Map(after.map((entry) => [entry.key, entry])),
@@ -291,25 +288,32 @@ function nodeChanges(
       after.filter((entry) => previous.has(entry.key)).map((entry, index) => [entry.key, index]),
     );
 
+  const withWriter = (blockId: string, record: ChangeRecord): ChangeRecord => {
+    const by = writtenBy?.(blockId);
+    return by ? { ...record, written_by: by } : record;
+  };
   const changes: ChangeRecord[] = [];
   for (const [index, entry] of before.entries())
     if (!current.has(entry.key))
-      changes.push(address(block, entry, "deleted", { before: nextId(before, index) }));
+      changes.push(
+        withWriter(entry.blockId, address(entry, "deleted", { before: nextId(before, index) })),
+      );
   for (const [index, entry] of after.entries()) {
     const prior = previous.get(entry.key),
       moved = Boolean(prior && oldOrder.get(entry.key) !== newOrder.get(entry.key));
     if (!prior || prior.fingerprint !== entry.fingerprint || moved)
-      changes.push({
-        ...address(
-          block,
-          entry,
-          !prior ? "inserted" : prior.fingerprint !== entry.fingerprint ? "updated" : "moved",
-          !prior || moved ? { before: nextId(after, index) } : {},
-        ),
-        markdown: entry.markdown,
-        ...entry.fields,
-        ...(moved && prior && prior.fingerprint !== entry.fingerprint ? { moved: true } : {}),
-      });
+      changes.push(
+        withWriter(entry.blockId, {
+          ...address(
+            entry,
+            !prior ? "inserted" : prior.fingerprint !== entry.fingerprint ? "updated" : "moved",
+            !prior || moved ? { before: nextId(after, index) } : {},
+          ),
+          markdown: entry.markdown,
+          ...entry.fields,
+          ...(moved && prior && prior.fingerprint !== entry.fingerprint ? { moved: true } : {}),
+        }),
+      );
   }
   return changes;
 }
@@ -322,52 +326,31 @@ function contentChanges(
   const previous = index(before),
     current = index(after);
 
-  const changes: ChangeRecord[] = [];
-  // Each change names the writers of its block (attribution below).
+  for (const [id, prior] of previous) {
+    if (prior.nodes) continue;
+    const curr = current.get(id);
+    if (
+      !curr ||
+      curr.nodes !== null ||
+      String(prior.block.position ?? "") !== String(curr.block.position ?? "") ||
+      blockMarkdown(prior.block, prior.pageId) !== blockMarkdown(curr.block, curr.pageId)
+    )
+      throw Error("Unindexed block changed");
+  }
+  for (const [id, entry] of current) {
+    if (entry.nodes) continue;
+    const prior = previous.get(id);
+    if (!prior || prior.nodes !== null) throw Error("Unindexed block inserted");
+  }
+
+  const beforeNodes = [...previous.values()].flatMap((entry) => entry.nodes ?? []);
+  const afterNodes = [...current.values()].flatMap((entry) => entry.nodes ?? []);
+  const changes = nodeChanges(beforeNodes, afterNodes, writtenBy);
 
   const push = (id: string, ...entries: ChangeRecord[]) => {
     const by = writtenBy?.(id);
     changes.push(...(by ? entries.map((entry) => ({ ...entry, written_by: by })) : entries));
   };
-  // An inserted or moved block's place: the id of the block after it at this
-  // revision, null when it is last.
-  const following = current.values();
-  following.next();
-  // A block is named by its id; a deleted one by the id it had at the
-  // baseline, which is the id it always had.
-  for (const [id, prior] of previous)
-    if (!current.has(id)) push(id, { node_id: prior.address, scope: "block", change: "deleted" });
-  for (const [id, entry] of current) {
-    const prior = previous.get(id);
-    const beforeNodeId = following.next().value?.address ?? null;
-    if (!prior) {
-      push(id, {
-        node_id: entry.address,
-        scope: "block",
-        change: "inserted",
-        before_node_id: beforeNodeId,
-        ...(entry.nodes ? {} : { markdown: blockMarkdown(entry.block, entry.pageId) }),
-      });
-      if (entry.nodes) push(id, ...nodeChanges(entry.address, [], entry.nodes));
-      continue;
-    }
-    if (String(prior.block.position ?? "") !== String(entry.block.position ?? ""))
-      push(id, {
-        node_id: entry.address,
-        scope: "block",
-        change: "moved",
-        before_node_id: beforeNodeId,
-      });
-    if (prior.nodes && entry.nodes)
-      push(id, ...nodeChanges(entry.address, prior.nodes, entry.nodes));
-    else if (blockMarkdown(prior.block, prior.pageId) !== blockMarkdown(entry.block, entry.pageId))
-      push(id, {
-        node_id: entry.address,
-        scope: "block",
-        change: "updated",
-        markdown: blockMarkdown(entry.block, entry.pageId),
-      });
-  }
   const previousNotes = new Map(
     footnoteDefinitions(before, referencedFootnotes(before)).map((note) => [
       note.note_id,

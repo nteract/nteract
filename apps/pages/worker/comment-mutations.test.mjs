@@ -7,7 +7,7 @@ import { applyComment, projectComments } from "../model/comments.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
 import { textPath } from "../model/richtext.ts";
-import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { nodeAddresses } from "../model/addresses.ts";
 import { COMMENTS_DOC, documentMutation, PAGE_DOC } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 
@@ -48,7 +48,8 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
   );
   let comments = A.clone(commentsGenesis(crypto.randomUUID()));
   const id = Object.keys(doc.blocks)[0];
-  const block = blockAddress(doc, id);
+  const nodes = () => nodeAddresses(doc, id);
+  const node = nodes()[0];
   const identity = { principal: "user:comment-fixture", displayName: "Agent", driver: "Codex" };
   const handle = {
     doc: () => comments,
@@ -120,7 +121,8 @@ function fixture(t, markdown = "Alpha first.\n\nBeta second.\n\nKeep the tail.")
     handle,
     page: () => doc,
     id,
-    block,
+    node,
+    nodes,
     context,
     native,
     nativeComments: (fn) => {
@@ -145,7 +147,7 @@ test("thread actions succeed after browser typing in the same block", async (t) 
   const f = fixture(t);
   const added = await documentMutation(
     f.context(
-      await f.args({ action: "add", node_id: f.block, selected_text: "Beta", body: "Why?" }),
+      await f.args({ action: "add", node_id: f.nodes()[1], selected_text: "Beta", body: "Why?" }),
     ),
   );
   const { thread_id, message_id } = added.result;
@@ -217,7 +219,7 @@ test("a passage comment from an older read anchors the passage the caller saw", 
   const f = fixture(t);
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: f.nodes()[1],
     selected_text: "Beta",
     body: "Look",
   });
@@ -240,7 +242,7 @@ test("occurrence counts copies at the read revision, not the current one", async
   const f = fixture(t, "apple one, apple two.");
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: f.node,
     selected_text: "apple",
     occurrence: 2,
     body: "This one",
@@ -270,9 +272,10 @@ test("omitted occurrence must be unique inside the node at the read revision", a
 
 test("a passage deleted after the read returns edit_conflict without recording", async (t) => {
   const f = fixture(t);
+  const betaNode = f.nodes()[1];
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: betaNode,
     selected_text: "Beta",
     body: "Gone",
   });
@@ -284,7 +287,7 @@ test("a passage deleted after the read returns edit_conflict without recording",
   await assert.rejects(documentMutation(f.context(args)), (error) => {
     assert.equal(error.status, 409);
     assert.equal(error.code, "edit_conflict");
-    assert.deepEqual(error.details.conflicts, [{ node_id: f.block, reason: "target_detached" }]);
+    assert.deepEqual(error.details.conflicts, [{ node_id: betaNode, reason: "target_detached" }]);
     assert.deepEqual(error.details.current_heads, A.getHeads(f.page()));
     return true;
   });
@@ -295,7 +298,7 @@ test("a passage deleted after the read returns edit_conflict without recording",
 
 test("a passage comment rejects an unknown, missing or malformed revision", async (t) => {
   const f = fixture(t);
-  const add = { action: "add", node_id: f.block, selected_text: "Beta", body: "Hi" };
+  const add = { action: "add", node_id: f.nodes()[1], selected_text: "Beta", body: "Hi" };
   await assert.rejects(
     documentMutation(f.context(await f.args({ ...add, revision: "r999" }))),
     rejectsWith(409, "resync_required"),
@@ -319,12 +322,12 @@ test("a block comment needs only its block to exist now", async (t) => {
   f.type("Alpha", " typed");
   await documentMutation(
     f.context(
-      await f.args({ action: "add", node_id: f.block, body: "Block note", revision: stale }),
+      await f.args({ action: "add", node_id: f.node, body: "Block note", revision: stale }),
     ),
   );
-  // A block comment takes no revision at all.
+  // A node comment without selection takes no revision at all.
   await documentMutation(
-    f.context({ nonce: `bare-${crypto.randomUUID()}`, node_id: f.block, body: "Bare" }),
+    f.context({ nonce: `bare-${crypto.randomUUID()}`, node_id: f.node, body: "Bare" }),
   );
   assert.deepEqual(f.comments()[0].target, { kind: "block", blockId: f.id });
   f.native((draft) => {
@@ -332,7 +335,7 @@ test("a block comment needs only its block to exist now", async (t) => {
   });
   await assert.rejects(
     documentMutation(
-      f.context(await f.args({ action: "add", node_id: f.block, body: "Late", revision: stale })),
+      f.context(await f.args({ action: "add", node_id: f.node, body: "Late", revision: stale })),
     ),
     rejectsWith(400),
   );
@@ -342,7 +345,7 @@ test("an exact retry replays its receipt after the passage is later deleted", as
   const f = fixture(t);
   const args = await f.args({
     action: "add",
-    node_id: f.block,
+    node_id: f.nodes()[1],
     selected_text: "Beta",
     body: "Once",
   });
