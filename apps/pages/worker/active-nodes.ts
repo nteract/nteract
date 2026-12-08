@@ -45,6 +45,29 @@ const changedBlocks = (patches: A.Patch[]) =>
     ),
   );
 
+/** The changes one observation committed: those after `beforeHeads` that
+ * `heads` reaches. `A.getChangesSince` answers up to the document's live tip,
+ * on a view too, so changes committed after the observation are left out
+ * here by walking dependencies back from `heads`. */
+function observedChanges(doc: A.Doc<PageDoc>, beforeHeads: string[], heads: string[]) {
+  const since = new Map(
+    A.getChangesSince(doc, beforeHeads).map((bytes) => {
+      const change = A.decodeChange(bytes);
+      return [change.hash, change] as const;
+    }),
+  );
+  const observed = new Set<string>();
+  const queue = [...heads];
+  while (queue.length) {
+    const change = since.get(queue.pop()!);
+    if (!change || observed.has(change.hash)) continue;
+    observed.add(change.hash);
+    queue.push(...change.deps);
+  }
+  // In the order getChangesSince returned them.
+  return [...since.values()].filter((change) => observed.has(change.hash));
+}
+
 /** Host-observed, ephemeral edit activity, independent of selection/presence.
  * No timer, storage writes, document retention or client-supplied clocks.
  * Human and agent timestamps coexist so a tool edit cannot hide a human edit.
@@ -81,7 +104,7 @@ export class ActiveNodes {
   private project(doc: A.Doc<PageDoc>, event: Observation, projectNodes: ProjectNodes) {
     const { beforeHeads, blocks, prefix: hostPrefix, at: now } = event;
     const before = A.view(doc, beforeHeads);
-    const changes = A.getChangesSince(doc, beforeHeads).map((bytes) => A.decodeChange(bytes));
+    const changes = observedChanges(doc, beforeHeads, event.heads);
     const kindOf = (change: A.DecodedChange): AuthorKind | null =>
       change.actor.startsWith(hostPrefix) ? (change.author ? "agent" : null) : "human";
     const kinds = new Set(changes.map(kindOf));
