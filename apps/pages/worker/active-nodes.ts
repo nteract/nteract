@@ -64,7 +64,7 @@ function observedChanges(doc: A.Doc<PageDoc>, beforeHeads: string[], heads: stri
     observed.add(change.hash);
     queue.push(...change.deps);
   }
-  // Document order, as getChangesSince gave it.
+  // In the order getChangesSince returned them.
   return [...since.values()].filter((change) => observed.has(change.hash));
 }
 

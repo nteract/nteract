@@ -181,8 +181,9 @@ test("an observation counts its own changes, not the ones committed after it", (
   const before = A.getHeads(f.doc());
   let doc = f.doc();
   const end = doc.blocks[f.block].richText.length - 2;
-  // An author is recorded with an actor's first change, so each tool change
-  // takes its own actor under the host's prefix.
+  // Each tool change takes its own actor under the host's prefix. Cloned
+  // again onto one reused actor, the later changes carry no author here and
+  // read as host maintenance.
   for (let i = 0; i < ACTIVE_NODE_LIMIT + 1; i++)
     doc = A.change(
       A.clone(A.clone(doc, { author: "aabb0011" }), {
