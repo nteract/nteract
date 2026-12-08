@@ -291,6 +291,9 @@ test("authsu setup and the agent guide describe this Pages account and its shari
   }
   const kiloClient = "https://kilo.ai/docs/oauth/kilo/client.json";
   assert.ok(dom.getElementById("kilo-config").textContent.includes(kiloClient));
+  assert.ok(!dom.getElementById("kilo-config").textContent.includes("X-Pages-Driver"));
+  assert.equal(dom.getElementById("session-labels"), null);
+  assert.equal(dom.getElementById("client-model"), null);
   assert.ok(instructions.includes(kiloClient));
   assert.doesNotMatch(dom.body.textContent, /pages-kilo|Pages revokes the whole connection/);
   assert.match(dom.body.textContent, /Access tokens last 15 minutes/);

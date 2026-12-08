@@ -247,13 +247,17 @@ function oauthOnlyContent(
     <details class="setup-details" id="other-client"><summary>Other MCP clients</summary>
       ${otherClientsParagraph}
     </details>
-    ${sessionLabelsDetails({
-      scopeParagraph: `<p>Both labels are self-declared. Pages always shows them under the account you signed in with. They don't change who made an edit or what the connection can access.</p>`,
-      kiloParagraph: `<p>Add <code>"X-Pages-Agent": "{env:PAGES_AGENT}"</code> to the <code>headers</code> object of the Kilo recipe above. Kilo fills in the variable when it loads config. Set it per worktree, for example in the worktree's <code>.envrc</code>:</p>`,
-      helperParagraph: "",
-      unlabeledParagraph: `<p class="setup-note">Labels are optional. Each MCP session already gets its own caret through <code>Mcp-Session-Id</code>, so two unlabeled sessions on one account still show separately.</p>`,
-    })}
-    ${CLIENT_MODEL_DETAILS}
+    ${
+      susu
+        ? ""
+        : `${sessionLabelsDetails({
+            scopeParagraph: `<p>Both labels are self-declared. Pages always shows them under the account you signed in with. They don't change who made an edit or what the connection can access.</p>`,
+            kiloParagraph: `<p>Add <code>"X-Pages-Agent": "{env:PAGES_AGENT}"</code> to the <code>headers</code> object of the Kilo recipe above. Kilo fills in the variable when it loads config. Set it per worktree, for example in the worktree's <code>.envrc</code>:</p>`,
+            helperParagraph: "",
+            unlabeledParagraph: `<p class="setup-note">Labels are optional. Each MCP session already gets its own caret through <code>Mcp-Session-Id</code>, so two unlabeled sessions on one account still show separately.</p>`,
+          })}
+    ${CLIENT_MODEL_DETAILS}`
+    }
   </section>
   <section aria-labelledby="setup-authorize"><h2 id="setup-authorize"><span>2</span> Authorize in the browser</h2>
     <p>Follow the client's sign-in link. Kilo prints one when you run the login command. Sign in, review the Pages account and permissions shown, then approve access.</p>

@@ -80,13 +80,13 @@ function oauthSetupPrompt(origin: string) {
 export const KILO_CLIENT_METADATA_URL = "https://kilo.ai/docs/oauth/kilo/client.json";
 
 export function kiloConfig(origin: string, metadataEnabled: boolean, provider?: IdentityProvider) {
-  const oauth =
-    provider?.id === "authsu"
-      ? { clientId: KILO_CLIENT_METADATA_URL, scope: "pages:read pages:write" }
-      : {
-          ...(metadataEnabled ? {} : { clientId: "pages-kilo" }),
-          scope: "pages:read pages:write offline_access",
-        };
+  const authsu = provider?.id === "authsu";
+  const oauth = authsu
+    ? { clientId: KILO_CLIENT_METADATA_URL, scope: "pages:read pages:write" }
+    : {
+        ...(metadataEnabled ? {} : { clientId: "pages-kilo" }),
+        scope: "pages:read pages:write offline_access",
+      };
   return JSON.stringify(
     {
       mcp: {
@@ -95,7 +95,7 @@ export function kiloConfig(origin: string, metadataEnabled: boolean, provider?: 
           url: origin + "/mcp",
           oauth,
           enabled: true,
-          headers: { "X-Pages-Driver": "Kilo" },
+          ...(authsu ? {} : { headers: { "X-Pages-Driver": "Kilo" } }),
         },
       },
     },

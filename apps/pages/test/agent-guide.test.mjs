@@ -571,6 +571,11 @@ test("the authsu guide sends a client to authsu through this resource's metadata
   assert.match(prose, new RegExp(`The client's token is for the resource ${origin}/mcp`));
   assert.match(guide, /"clientId": "https:\/\/kilo\.ai\/docs\/oauth\/kilo\/client\.json"/);
   assert.match(guide, /"scope": "pages:read pages:write"/);
+  assert.match(guide, /### Agent attribution/);
+  assert.doesNotMatch(
+    guide,
+    /### Name each session|### Name your client and model|### Say who wrote a comment|"X-Pages-Driver":|X-Pages-Driver: Kilo/,
+  );
   assert.doesNotMatch(
     guide,
     /pages-kilo|pages-chatgpt|offline_access|oauth-authorization-server|Pages OAuth|Pages access token|Pages issues|Pages reads|Pages has no registration/,

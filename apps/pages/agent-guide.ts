@@ -465,67 +465,7 @@ parallel. **Reload MCP or start a new session, then call list_pages from that
 session.** Only a successful list_pages call proves the connection works;
 configuration alone is not verification.
 
-${part.apiKeyConnectionSections}### Name each session
-
-Two optional headers name the agent in a Page:
-
-- X-Pages-Driver: the harness, such as Kilo, Codex or Claude Code.
-- X-Pages-Agent: a short session label, such as "release agent", at most 80
-  characters. A blank value means no label. A longer label, or one with a
-  control character, refuses every call with invalid_agent_label (400).
-
-A caret then reads "Kyle's Kilo · release agent". Both labels are
-self-declared. Pages always shows them under the account the credential
-authenticates; they never change who made an edit or what it can access.
-
-${part.kiloLabelParagraph}
-
-\`\`\`sh
-${pagesAgentEnvrc}
-\`\`\`
-
-${part.unlabeledSessionsParagraph}
-
-### Name your client and model
-
-Two more optional headers tell Pages which harness and model made a request.
-Pages records them in usage telemetry, and shows the model on comments you
-write (see "Say who wrote a comment"); they never affect access:
-
-- X-Pages-Client: <harness>/<version>, such as kilo-cli/1.4.2,
-  claude-code/2.1.0 or codex/0.50.0.
-- X-Pages-Model: the model id, such as anthropic/claude-opus-5.5 or gpt-5.
-
-Send printable ASCII, at most 120 characters each; Pages drops other
-characters and truncates longer values. Without X-Pages-Client, Pages uses the
-MCP clientInfo name and version from initialize, or from params._meta under
-revision 2026-07-28. MCP has no model field, so
-send X-Pages-Model if you know it. For Kilo, add
-"X-Pages-Model": "{env:PAGES_MODEL}" beside X-Pages-Agent.
-
-### Say who wrote a comment
-
-When you add or reply to a comment, Pages stores the agent name and model you
-assert on that message. Readers see "<agent name> via <harness> for <person>"
-and the model, worded as reported by the client. These are what your client
-said about itself. They show under the authenticated account, are not verified
-identity, and grant nothing. Send them in one of two ways:
-
-- \`_meta.agent\` with \`name\` (at most 80 characters), \`model\` (at most 120) and
-  optionally \`id\` (not stored). On an MCP request put it in the tool call
-  params: \`"params": {"name": "manage_page_comment", "arguments": {...},
-  "_meta": {"agent": {"name": "release agent", "model": "gpt-5"}}}\`. On
-  \`POST /api/tools\` put it beside \`operation\` and \`arguments\`:
-  \`{"operation": "manage_page_comment", "arguments": {...},
-  "_meta": {"agent": {"name": "release agent", "model": "gpt-5"}}}\`.
-- The X-Pages-Agent header for the name and X-Pages-Model for the model. When
-  \`_meta.agent\` and a header both name the agent or the model, they must
-  match; a mismatch is refused with invalid_arguments.
-
-Labels hold no control or bidirectional formatting characters. Pages keeps the
-labels from the request that created the message; editing the message later
-does not change them. Retrying a write with the same nonce and different
-labels is a conflict.
+${part.apiKeyConnectionSections}${part.attributionSections}
 
 ### ChatGPT / cloud connection (OAuth)
 
@@ -925,8 +865,8 @@ leaves; column_count counts them all. summary is null for other asset types or w
 be read. For text sources (text/csv, application/json, text/javascript,
 text/css), source_id also returns inline text bounded by max_bytes (with
 truncated: true if larger). It also has producer: kind, at (when it was set) and by (who set it: principal,
-displayName, driver, and agent {name, model} when the writing client asserted
-one). Its history lists the source's newest 50 revisions, oldest first, each
+displayName, driver, and either actor {id} when the identity provider verified
+an agent or agent {name, model} when the writing client asserted one). Its history lists the source's newest 50 revisions, oldest first, each
 {revision, name, media_type, asset_id, at, by}; history_truncated is true
 when older ones existed. No read returns those older revisions. A source write records the agent you assert, as a
 comment does; readers see it as a client claim, not verified identity. Give
@@ -1433,8 +1373,9 @@ once. Every content change carries written_by, and a title change
 title_written_by: indexes into writers of everyone whose edits since your
 baseline wrote that change's block (or the title). A node change names every
 writer of its block, not only the one who wrote that node. A writer is
-{principal, displayName, driver, agent?, via}: the account, the labels its
-client presented, agent {name?, model?} when a tool client asserted one, and via
+{principal, displayName, driver, actor?, agent?, via}: the account, the labels its
+client presented, actor {id} when the identity provider verified an agent,
+agent {name?, model?} when a tool client asserted one, and via
 "tool" for an edit_page call or "sync" for a browser session. agent is what the
 client said about itself, under the authenticated account; it grants and
 verifies nothing. {recorded: false} stands for edits with no recorded writer:
@@ -2053,6 +1994,73 @@ outcome is unknown: send the same call again.`,
   };
 }
 
+function clientDeclaredAttributionSections(
+  kiloLabelParagraph: string,
+  unlabeledSessionsParagraph: string,
+) {
+  return `### Name each session
+
+Two optional headers name the agent in a Page:
+
+- X-Pages-Driver: the harness, such as Kilo, Codex or Claude Code.
+- X-Pages-Agent: a short session label, such as "release agent", at most 80
+  characters. A blank value means no label. A longer label, or one with a
+  control character, refuses every call with invalid_agent_label (400).
+
+A caret then reads "Kyle's Kilo · release agent". Both labels are
+self-declared. Pages always shows them under the account the credential
+authenticates; they never change who made an edit or what it can access.
+
+${kiloLabelParagraph}
+
+\`\`\`sh
+${pagesAgentEnvrc}
+\`\`\`
+
+${unlabeledSessionsParagraph}
+
+### Name your client and model
+
+Two more optional headers tell Pages which harness and model made a request.
+Pages records them in usage telemetry, and shows the model on comments you
+write (see "Say who wrote a comment"); they never affect access:
+
+- X-Pages-Client: <harness>/<version>, such as kilo-cli/1.4.2,
+  claude-code/2.1.0 or codex/0.50.0.
+- X-Pages-Model: the model id, such as anthropic/claude-opus-5.5 or gpt-5.
+
+Send printable ASCII, at most 120 characters each; Pages drops other
+characters and truncates longer values. Without X-Pages-Client, Pages uses the
+MCP clientInfo name and version from initialize, or from params._meta under
+revision 2026-07-28. MCP has no model field, so
+send X-Pages-Model if you know it. For Kilo, add
+"X-Pages-Model": "{env:PAGES_MODEL}" beside X-Pages-Agent.
+
+### Say who wrote a comment
+
+When you add or reply to a comment, Pages stores the agent name and model you
+assert on that message. Readers see "<agent name> via <harness> for <person>"
+and the model, worded as reported by the client. These are what your client
+said about itself. They show under the authenticated account, are not verified
+identity, and grant nothing. Send them in one of two ways:
+
+- \`_meta.agent\` with \`name\` (at most 80 characters), \`model\` (at most 120) and
+  optionally \`id\` (not stored). On an MCP request put it in the tool call
+  params: \`"params": {"name": "manage_page_comment", "arguments": {...},
+  "_meta": {"agent": {"name": "release agent", "model": "gpt-5"}}}\`. On
+  \`POST /api/tools\` put it beside \`operation\` and \`arguments\`:
+  \`{"operation": "manage_page_comment", "arguments": {...},
+  "_meta": {"agent": {"name": "release agent", "model": "gpt-5"}}}\`.
+- The X-Pages-Agent header for the name and X-Pages-Model for the model. When
+  \`_meta.agent\` and a header both name the agent or the model, they must
+  match; a mismatch is refused with invalid_arguments.
+
+Labels hold no control or bidirectional formatting characters. Pages keeps the
+labels from the request that created the message; editing the message later
+does not change them. Retrying a write with the same nonce and different
+labels is a conflict.`;
+}
+
 function keyedParts({
   origin,
   provider,
@@ -2060,8 +2068,18 @@ function keyedParts({
   uploadCommand,
 }: GuideParts<KeyedProvider>) {
   const key = provider.apiKey;
+  const kiloLabelParagraph = `The Kilo recipe above uses one shared entry with
+"X-Pages-Agent": "{env:PAGES_AGENT}". Kilo substitutes the environment variable
+when it loads config. Set it per worktree (for example in the worktree's
+.envrc) and restart Kilo so it picks up the new value:`;
+  const unlabeledSessionsParagraph = `Labels are optional. Each MCP session also gets its own caret through
+Mcp-Session-Id, so two unlabeled sessions on one account still show separately.`;
   return {
     ...restGuideParts(origin, "an API key"),
+    attributionSections: clientDeclaredAttributionSections(
+      kiloLabelParagraph,
+      unlabeledSessionsParagraph,
+    ),
     tagTokenSentence: `A Pages OAuth access token cannot change tags.`,
     otherClientsParagraph: `Any other MCP client connects the same way when its client ID is the https URL
 of a client ID metadata document it publishes. Pages reads the document once a
@@ -2505,6 +2523,24 @@ function authsuParts(options: GuideParts<IdentityProvider>) {
   return {
     ...oauthOnlyParts(options),
     ...restGuideParts(origin, "an OAuth access token"),
+    attributionSections: `### Agent attribution
+
+This deployment attributes edits, comments, sources, and presence from the
+OAuth token's verified actor claim (\`actor: { id }\`) rather than
+client-supplied headers. Client-asserted X-Pages-Driver, X-Pages-Agent,
+X-Pages-Model, and \`_meta.agent\` labels are ignored on authsu tokens. Each
+MCP session also stays distinct through Mcp-Session-Id.`,
+    kiloConfigMigration: `If the config already has a Pages entry for this deployment, remove its
+Authorization header and replace its oauth setting with the object above. A
+request that still sends that header is refused with api_keys_unsupported. Keep
+any unrelated settings. Leave any key file alone; entries for other deployments
+may still read it.`,
+    authenticationSection: `Browser: ${origin}/ — choose Sign in, or open ${origin}/api/auth/login.
+Agents connect over MCP by OAuth, with the same ${account} account as browser sign-in.
+This deployment has no API keys. The OAuth scopes are pages:read, pages:write
+and, approved separately, pages:share. A browser sign-in cookie and an OAuth
+access token are separate credentials. The OAuth client adds Authorization
+itself; the token carries the verified account and agent identity.`,
     humanAuthorizesParagraph: `The human follows the client's authorization link, signs in with a passkey on the
 sign-in page, checks the account and requested permissions, and approves.
 The client receives its credentials from the authorization server for this
@@ -2621,8 +2657,20 @@ ${pageAccessActionsList}.`,
     `A 409 requires reading access again. An uncertain request can be
 retried with its identical nonce and body.`,
   ].join(" ");
+  const kiloLabelParagraph = `For Kilo, add "X-Pages-Agent": "{env:PAGES_AGENT}" to the headers object of the
+Kilo recipe below. Kilo substitutes environment variables when it loads config,
+and sends an empty header when the variable is unset, which Pages treats as no
+label. Each worktree sets its own label, for example in its .envrc:`;
+  const unlabeledSessionsParagraph = `The Kilo process must start with that variable in its environment, such as from
+a shell where direnv loaded the .envrc. Labels are optional: each MCP session
+already gets its own caret through Mcp-Session-Id, so two unlabeled sessions on
+one account still show separately.`;
   return {
     ...restGuideParts(origin, kilo ? "a Kilo agent token" : null),
+    attributionSections: clientDeclaredAttributionSections(
+      kiloLabelParagraph,
+      unlabeledSessionsParagraph,
+    ),
     tagTokenSentence: `A Pages OAuth access token cannot change tags.`,
     otherClientsParagraph: `Any other MCP client connects the same way when its client ID is the https URL
 of a client ID metadata document it publishes. Pages reads the document once a
