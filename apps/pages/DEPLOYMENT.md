@@ -156,6 +156,18 @@ The comment inbox push is on by default
   are; comments, revocations and moves to Trash in that time reach no inbox
   until the inbox is on again and the Page's host loads.
 
+## Recent edit activity
+
+The `active_nodes` hint on `read_page` and `read_page_changes` is off by
+default ([Progress and presence](REFERENCE.md#progress-and-presence)). With it
+on, a read that follows a burst of commits can hold the Page's host for
+seconds.
+
+| `PAGES_ACTIVE_NODES` | The `active_nodes` hint |
+| --- | --- |
+| `true`, after trimming | On |
+| Unset, or anything else | Off |
+
 ## Render links
 
 Render links are off by default

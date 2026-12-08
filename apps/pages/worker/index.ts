@@ -1,5 +1,5 @@
 import { configuredStarters, isStarter, starters } from "../shared/starter-pages.ts";
-import { ActiveNodes } from "./active-nodes.ts";
+import { ActiveNodes, activeNodesEnabled } from "./active-nodes.ts";
 import {
   populateStarterDashboard,
   starterMarkdown,
@@ -4580,6 +4580,7 @@ type HostEnv = ProjectContentEnv & {
     PAGES_E2E_ONLY?: string;
     PAGES_SEARCH_INDEX?: string;
     PAGES_RENDER_LINKS?: string;
+    PAGES_ACTIVE_NODES?: string;
     PAGES_COMMENT_INBOX?: string;
     PAGES_AUDIT_LOG?: string;
   };
@@ -6534,7 +6535,7 @@ export class Page {
     if (this.contentHandle !== this.handle) {
       this.unwatchContent();
       this.contentHandle = this.handle;
-      this.activeNodes = new ActiveNodes();
+      this.activeNodes = activeNodesEnabled(this.env) ? new ActiveNodes() : undefined;
       this.contentListener ??= ({ patches, heads, beforeHeads }) => {
         this.readProjection.invalidate();
         if (changesContent(patches)) {

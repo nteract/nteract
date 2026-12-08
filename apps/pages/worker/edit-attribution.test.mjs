@@ -251,6 +251,23 @@ test("recent node edits reach both reads through real sync and tools, then expir
   );
 });
 
+test("a Page host records recent node edits only where PAGES_ACTIVE_NODES is true", async (t) => {
+  const f = await fixture(t);
+  await tool(f, "read_page", { comments: "none" });
+  assert.equal(f.host.activeNodes, undefined, "off by default");
+  for (const [value, on] of [
+    ["true", true],
+    [" true ", true],
+    ["false", false],
+    ["1", false],
+  ]) {
+    f.env.PAGES_ACTIVE_NODES = value;
+    const host = f.page();
+    await tool(f, "read_page", { comments: "none" }, { host });
+    assert.equal(host.activeNodes instanceof ActiveNodes, on, JSON.stringify(value));
+  }
+});
+
 test("an agent edit reads back with its writer: name and model, name only, or no assertion", async (t) => {
   const f = await fixture(t);
   const r0 = await revision(f);
