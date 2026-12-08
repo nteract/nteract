@@ -1,5 +1,6 @@
 // The active_nodes hint (worker/active-nodes.ts) in Node: what the Page
-// host's change listener pays per commit in ActiveNodes.changed, what a
+// host's change listener pays per commit in ActiveNodes.changed (and for one
+// commit of 10,000 patches into a block at its mark cap), what a
 // read_page or read_page_changes pays in ActiveNodes.read with a full window
 // of pending commits, one block's live node lookup (nodeIds, which a read
 // runs once per block with activity), what fitting the hint into a full
@@ -215,15 +216,20 @@ for (const size of SIZES) {
       const { doc, commits: window } = commits(base, ACTIVE_NODE_LIMIT, width);
       const now = 100_000;
 
-      // changed(): the listener's per-commit cost, at the pending cap.
+      // changed(): the listener's per-commit cost, at the pending cap. The
+      // window replays; an untimed passed() joins its end to its start, so
+      // the heads chain holds and the marks stay at their caps.
       const activity = new ActiveNodes(() => now);
       for (const c of window) activity.changed(c.heads, c.before, c.patches, PREFIX);
       const commitSamples = [];
+      let last = window.at(-1).heads;
       for (let i = 0; i < COMMIT_SAMPLES; i++) {
         const c = window[i % window.length];
+        if (last !== c.before) activity.passed?.(c.before, last);
         const start = performance.now();
         activity.changed(c.heads, c.before, c.patches, PREFIX);
         commitSamples.push(performance.now() - start);
+        last = c.heads;
       }
       record({
         case: `changed, ${shape}`,
@@ -284,6 +290,33 @@ for (const size of [100, 1000, 10000]) {
   });
   record({ case: "nodeIds, live", fixture: `${size} nodes, one block`, samples });
   A.free(doc);
+}
+
+// changed() for one commit of 10,000 spaced one-character splices into a
+// block already holding its cap of marks: the per-block edit limit
+// (worker/active-marks.ts) bounds the work. Patches only, no document.
+{
+  const splice = (at) => ({ action: "splice", path: ["blocks", "b", "richText", at], value: "x" });
+  const burst = Array.from({ length: 10_000 }, (_, i) => splice(i * 3));
+  const samples = [];
+  let note;
+  for (let sample = 0; sample < 20; sample++) {
+    const activity = new ActiveNodes(() => 100_000);
+    // 32 commits of four spaced splices: 128 marks, the block's cap.
+    for (let c = 0; c < ACTIVE_NODE_LIMIT; c++)
+      activity.changed(
+        [`h${c + 1}`],
+        [`h${c}`],
+        [0, 1, 2, 3].map((k) => splice(40_000 + (c * 4 + k) * 10)),
+        PREFIX,
+      );
+    const held = activity.marks.size;
+    const start = performance.now();
+    activity.changed(["burst"], [`h${ACTIVE_NODE_LIMIT}`], burst, PREFIX);
+    samples.push(performance.now() - start);
+    note = `${held} marks held before, ${activity.marks.size} after`;
+  }
+  record({ case: "changed, 10,000 patches", fixture: "one block at its mark cap", note, samples });
 }
 
 // fitActiveNodes on an envelope at read_page's largest max_bytes, with the
