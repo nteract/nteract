@@ -499,6 +499,12 @@ export async function withDomainAccess<T extends DomainIdentity>(
   });
 }
 
+export type AuthenticateOptions = {
+  /** Extra pathnames a `pages_*` OAuth MCP token may reach on this call
+   * (used by `/api/tools` only for `report_comment_activity`). */
+  oauthRoutes?: readonly (string | RegExp)[];
+};
+
 /**
  * The caller's identity from its credential. On a request the gateway
  * times (server-timing.ts) this is `auth`: checking the credential is
@@ -507,8 +513,9 @@ export async function withDomainAccess<T extends DomainIdentity>(
 export async function authenticate(
   request: Request,
   env: PagesEnv,
+  options?: AuthenticateOptions,
 ): Promise<AuthenticatedPagesIdentity> {
-  return timingFor(request).measure("auth", () => authenticateRequest(request, env));
+  return timingFor(request).measure("auth", () => authenticateRequest(request, env, options));
 }
 
 /**
@@ -524,6 +531,7 @@ const accountAccess = (
 async function authenticateRequest(
   request: Request,
   env: PagesEnv,
+  options?: AuthenticateOptions,
 ): Promise<AuthenticatedPagesIdentity> {
   const timing = timingFor(request);
   requireSameOrigin(request, env);
@@ -561,7 +569,7 @@ async function authenticateRequest(
     if (token.startsWith("pages_")) {
       // Internal routes are only reachable through host namespace forwarding.
       // An MCP grant cannot be used to change ACLs or open a native sync socket.
-      if (!onAgentRoute(request))
+      if (!onAgentRoute(request, options?.oauthRoutes))
         throw withAdmissionReason(
           new HttpError(403, "This credential is limited to Pages MCP"),
           "credential_scope",
