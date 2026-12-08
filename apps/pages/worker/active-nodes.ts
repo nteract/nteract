@@ -12,7 +12,7 @@ export type ActiveNodeSummary = {
   active_nodes_truncated?: true;
 };
 
-export { fitActiveNodes } from "./active-nodes-fit.ts";
+export { activeNodesEnabled, fitActiveNodes } from "./active-nodes-fit.ts";
 type RecentEdit = { block: string; node_id: string; at: number; author_kind: AuthorKind };
 type Observation = {
   heads: string[];
