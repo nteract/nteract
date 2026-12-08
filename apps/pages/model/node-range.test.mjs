@@ -339,3 +339,36 @@ test("a person's typing in a node of a run across blocks merges without bringing
   assert.match(blockMarkdown(merged.blocks.b2, PAGE), /typed/);
   assert.ok(!ids(merged).includes(b1));
 });
+
+test("read_page_changes reports a run across blocks node by node, removed blocks included", async () => {
+  const { projectReadChanges } = await import("./read-changes.ts");
+  const doc = four();
+  const [a1, a2, b1, c1, c2, d1] = ids(doc);
+  const since = { since_heads: A.getHeads(doc) };
+  const deleted = edit(doc, [{ op: "delete_node", node_id: a2, through_node_id: c1 }]).doc;
+  assert.deepEqual(
+    projectReadChanges(deleted, since).changes.map((change) => [
+      change.change,
+      change.node_id,
+      change.before_node_id,
+    ]),
+    [
+      ["deleted", a2, b1],
+      ["deleted", b1, c1],
+      ["deleted", c1, c2],
+    ],
+  );
+  const moved = edit(doc, [
+    { op: "move_nodes", node_id: a2, through_node_id: c1, after_node_id: d1 },
+  ]).doc;
+  const changes = projectReadChanges(moved, since).changes;
+  assert.deepEqual(
+    changes.filter((change) => change.change === "deleted").map((change) => change.node_id),
+    [a2, b1, c1],
+  );
+  assert.deepEqual(
+    changes.filter((change) => change.change !== "deleted").map((change) => change.node_id),
+    ids(moved).slice(3),
+  );
+  assert.ok(!changes.some((change) => [a1, c2, d1].includes(change.node_id)));
+});
