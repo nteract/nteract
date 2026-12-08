@@ -3161,6 +3161,10 @@ function App() {
                   setNotice("Page deleted permanently");
                   await refresh().catch(() => {});
                 }}
+                onEmptied={async ({ deletedIds, partial }) => {
+                  if (!partial && deletedIds.length > 0) setNotice("Trash emptied");
+                  await refresh().catch(() => {});
+                }}
               />
             </Suspense>
           ) : (

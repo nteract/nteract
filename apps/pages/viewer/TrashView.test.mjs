@@ -414,3 +414,312 @@ test("failed preview refresh after purge_preview_invalid hides stale counts and 
   );
   await act(() => root.unmount());
 });
+
+test("Trash omits the verbose intro copy and hides Empty Trash when Trash is empty", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  await act(() =>
+    root.render(
+      createElement(TrashView, {
+        tool: async () => ({ pages: [], next_cursor: null }),
+        principal: identity.principal,
+        identity,
+        onOpen: () => {},
+        onRestored: () => {},
+        onPurged: () => {},
+        onBack: () => {},
+        onSelectTab: () => {},
+      }),
+    ),
+  );
+  await settle();
+  assert.doesNotMatch(host.textContent ?? "", /Pages in Trash are hidden from collaborators/);
+  assert.match(host.textContent ?? "", /Trash is empty\./);
+  assert.equal(button(host, "Empty Trash"), undefined);
+  await act(() => root.unmount());
+});
+
+test("Empty Trash confirms, locks while emptying, archives local copies, and returns focus on Cancel or finish", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const pageA = crypto.randomUUID();
+  const pageB = crypto.randomUUID();
+  for (const [id, title] of [
+    [pageA, "First trashed"],
+    [pageB, "Second trashed"],
+  ]) {
+    const doc = A.change(A.from(createPageData({ pageId: id, title })), (d) =>
+      initializePage(d, `Body of ${title}`),
+    );
+    await writeLocalPage(identity, {
+      principal: identity.principal,
+      page_id: id,
+      title,
+      snapshot: encodeSnapshot(A.save(doc)),
+      registered: true,
+      pending: false,
+    });
+  }
+  let trashed = [
+    { page_id: pageA, title: "First trashed", trashed_at: new Date().toISOString() },
+    { page_id: pageB, title: "Second trashed", trashed_at: new Date().toISOString() },
+  ];
+  let releaseFirstConfirm;
+  const emptiedCalls = [];
+  const tool = async (name, args = {}) => {
+    if (name === "list_pages") return { pages: trashed, next_cursor: null };
+    if (name === "purge_page" && args.action === "preview") {
+      return {
+        page_id: args.page_id,
+        preview_token: `tok-${args.page_id}`,
+        comment_count: 0,
+        collaborators: [],
+        pending_invitations: 0,
+      };
+    }
+    if (name === "purge_page" && args.action === "confirm") {
+      if (args.page_id === pageA && !releaseFirstConfirm) {
+        await new Promise((resolve) => {
+          releaseFirstConfirm = resolve;
+        });
+      }
+      trashed = trashed.filter((page) => page.page_id !== args.page_id);
+      return { deleted: true, purged: true };
+    }
+    throw Error(`unexpected ${name}:${args.action}`);
+  };
+
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  await act(() =>
+    root.render(
+      createElement(TrashView, {
+        tool,
+        principal: identity.principal,
+        identity,
+        onOpen: () => {},
+        onRestored: () => {},
+        onPurged: () => {},
+        onEmptied: async (result) => {
+          emptiedCalls.push(result);
+        },
+        onBack: () => {},
+        onSelectTab: () => {},
+      }),
+    ),
+  );
+  await settle();
+  assert.doesNotMatch(host.textContent ?? "", /Pages in Trash are hidden from collaborators/);
+
+  const trigger = button(host, "Empty Trash");
+  assert.ok(trigger, "Empty Trash button renders when Trash is populated");
+  await click(trigger);
+  await settle();
+  const dialog = document.querySelector('.empty-trash-confirmation[role="alertdialog"]');
+  assert.ok(dialog, "Empty Trash confirmation dialog opens");
+  assert.match(dialog.textContent ?? "", /Permanently delete all 2 Pages in Trash\?/);
+
+  await click(button(document, "Cancel", dialog));
+  await settle();
+  assert.equal(document.querySelector(".empty-trash-confirmation"), null);
+  assert.equal(document.activeElement, trigger, "Cancel returns focus to Empty Trash button");
+
+  await click(trigger);
+  await settle();
+  const activeDialog = document.querySelector('.empty-trash-confirmation[role="alertdialog"]');
+  await click(button(document, "Empty Trash", activeDialog));
+  await settle();
+
+  const closeBtn = activeDialog.querySelector('button[aria-label^="Close "]');
+  assert.equal(closeBtn.disabled, true, "close button is disabled while emptying");
+  await act(async () => {
+    activeDialog.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  assert.ok(
+    document.querySelector(".empty-trash-confirmation"),
+    "Escape cannot dismiss mid-flight",
+  );
+
+  releaseFirstConfirm();
+  for (let i = 0; i < 60 && !emptiedCalls.length; i++) await settle();
+  for (let i = 0; i < 10; i++) await settle();
+
+  assert.equal(document.querySelector(".empty-trash-confirmation"), null);
+  assert.equal(emptiedCalls.length, 1);
+  assert.equal(new Set(emptiedCalls[0].deletedIds).size, 2);
+  assert.match(host.textContent ?? "", /Trash is empty\./);
+  assert.equal(button(host, "Empty Trash"), undefined, "Empty Trash hides when Trash is empty");
+  assert.equal((await listLocalRecoveries(identity, pageA)).length, 1);
+  assert.equal((await listLocalRecoveries(identity, pageB)).length, 1);
+  assert.equal(
+    document.activeElement,
+    host.querySelector("h1"),
+    "focus lands on the Trash heading once Trash empties",
+  );
+  await act(() => root.unmount());
+});
+
+test("Empty Trash shows partial failures and retries failed items cleanly", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const pageA = crypto.randomUUID();
+  const pageB = crypto.randomUUID();
+  let trashed = [
+    { page_id: pageA, title: "Alpha", trashed_at: new Date().toISOString() },
+    { page_id: pageB, title: "Beta", trashed_at: new Date().toISOString() },
+  ];
+  let failBeta = true;
+  const emptiedCalls = [];
+  const tool = async (name, args = {}) => {
+    if (name === "list_pages") return { pages: trashed, next_cursor: null };
+    if (name === "purge_page" && args.action === "preview") {
+      return { page_id: args.page_id, preview_token: `tok-${args.page_id}` };
+    }
+    if (name === "purge_page" && args.action === "confirm") {
+      if (args.page_id === pageB && failBeta) {
+        throw Object.assign(Error("Temporary failure"), { status: 503 });
+      }
+      trashed = trashed.filter((page) => page.page_id !== args.page_id);
+      return { deleted: true, purged: true };
+    }
+    throw Error(`unexpected ${name}:${args.action}`);
+  };
+
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  await act(() =>
+    root.render(
+      createElement(TrashView, {
+        tool,
+        principal: identity.principal,
+        identity,
+        onOpen: () => {},
+        onRestored: () => {},
+        onPurged: () => {},
+        onEmptied: async (result) => {
+          emptiedCalls.push(result);
+        },
+        onBack: () => {},
+        onSelectTab: () => {},
+      }),
+    ),
+  );
+  await settle();
+  await click(button(host, "Empty Trash"));
+  await settle();
+  const dialog = document.querySelector('.empty-trash-confirmation[role="alertdialog"]');
+  await click(button(document, "Empty Trash", dialog));
+  for (let i = 0; i < 60 && !emptiedCalls.length; i++) await settle();
+  await settle();
+
+  assert.deepEqual(emptiedCalls, [{ deletedIds: [pageA], partial: true }]);
+  assert.match(dialog.textContent ?? "", /Deleted 1 of 2 Pages\. 1 couldn't be deleted\./);
+  assert.match(dialog.textContent ?? "", /Beta: Temporary failure/);
+
+  failBeta = false;
+  await click(button(document, "Retry failed", dialog));
+  for (let i = 0; i < 60 && emptiedCalls.length < 2; i++) await settle();
+  for (let i = 0; i < 10; i++) await settle();
+
+  assert.equal(document.querySelector(".empty-trash-confirmation"), null);
+  assert.deepEqual(emptiedCalls[1], { deletedIds: [pageA, pageB] });
+  assert.match(host.textContent ?? "", /Trash is empty\./);
+  await act(() => root.unmount());
+});
+
+test("Empty Trash skips pages restored elsewhere without archiving and reports archive failures", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const pageRestored = crypto.randomUUID();
+  const pagePurged = crypto.randomUUID();
+  for (const [id, title] of [
+    [pageRestored, "Restored elsewhere"],
+    [pagePurged, "Still trashed"],
+  ]) {
+    const doc = A.change(A.from(createPageData({ pageId: id, title })), (d) =>
+      initializePage(d, `Body of ${title}`),
+    );
+    await writeLocalPage(identity, {
+      principal: identity.principal,
+      page_id: id,
+      title,
+      snapshot: encodeSnapshot(A.save(doc)),
+      registered: true,
+      pending: false,
+    });
+  }
+  let trashed = [
+    { page_id: pageRestored, title: "Restored elsewhere", trashed_at: new Date().toISOString() },
+    { page_id: pagePurged, title: "Still trashed", trashed_at: new Date().toISOString() },
+  ];
+  const tool = async (name, args = {}) => {
+    if (name === "list_pages") return { pages: trashed, next_cursor: null };
+    if (name === "purge_page" && args.action === "preview") {
+      if (args.page_id === pageRestored) {
+        trashed = trashed.filter((p) => p.page_id !== pageRestored);
+        throw Object.assign(Error("Not in Trash"), { code: "page_not_in_trash", status: 409 });
+      }
+      return { page_id: args.page_id, preview_token: `tok-${args.page_id}` };
+    }
+    if (name === "purge_page" && args.action === "confirm") {
+      trashed = trashed.filter((p) => p.page_id !== args.page_id);
+      return { deleted: true, purged: true };
+    }
+    throw Error(`unexpected ${name}:${args.action}`);
+  };
+
+  const originalTransaction = globalThis.IDBDatabase.prototype.transaction;
+  globalThis.IDBDatabase.prototype.transaction = function (storeNames, mode, ...rest) {
+    if (mode === "readwrite") throw Error("IndexedDB write failed");
+    return originalTransaction.call(this, storeNames, mode, ...rest);
+  };
+
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  try {
+    await act(() =>
+      root.render(
+        createElement(TrashView, {
+          tool,
+          principal: identity.principal,
+          identity,
+          onOpen: () => {},
+          onRestored: () => {},
+          onPurged: () => {},
+          onBack: () => {},
+          onSelectTab: () => {},
+        }),
+      ),
+    );
+    await settle();
+    await click(button(host, "Empty Trash"));
+    await settle();
+    const dialog = document.querySelector('.empty-trash-confirmation[role="alertdialog"]');
+    await click(button(document, "Empty Trash", dialog));
+    for (let i = 0; i < 60 && !host.querySelector('[role="alert"]'); i++) await settle();
+    for (let i = 0; i < 10; i++) await settle();
+
+    assert.equal(host.querySelectorAll(".trash-row").length, 0, "all trashed rows are cleared");
+    assert.match(
+      host.querySelector('[role="alert"]')?.textContent ?? "",
+      /couldn't move 1 copy to the recovery archive/,
+    );
+    assert.equal(
+      (await listLocalRecoveries(identity, pageRestored)).length,
+      0,
+      "restored/skipped page is not moved to recovery archive",
+    );
+    assert.ok(
+      await readLocalPage(identity, pageRestored),
+      "restored/skipped page keeps its active local copy",
+    );
+  } finally {
+    globalThis.IDBDatabase.prototype.transaction = originalTransaction;
+    await act(() => root.unmount());
+  }
+});

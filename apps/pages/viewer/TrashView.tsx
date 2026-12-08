@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.ts";
-import { ContainerDialog } from "./ContainerDialog.tsx";
+import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
+import * as emptyTrashMachine from "./empty-trash-machine.ts";
+import type { EmptyTrashPage } from "./empty-trash-machine.ts";
 import { ListSkeleton } from "./ListSkeleton.tsx";
 import { LIBRARY_TABS } from "./Library.tsx";
 import { ProjectFilterBar } from "./ProjectFilterBar.tsx";
@@ -12,6 +14,7 @@ import {
   confirmPurge,
   listTrash,
   previewPurge,
+  purgeOneTrashedPage,
   purgeSummary,
   purgeGrant,
   restorePage,
@@ -35,6 +38,10 @@ export type TrashViewProps = {
   onOpen: (pageId: string, options?: { slug?: string | null }) => unknown;
   onRestored: (pageId: string) => Promise<void> | void;
   onPurged: (pageId: string) => Promise<void> | void;
+  onEmptied?: (result: {
+    deletedIds: readonly string[];
+    partial?: boolean;
+  }) => Promise<void> | void;
   onBack: () => void;
   onSelectTab?: (access: import("../shared/routes.ts").LibraryAccess) => void;
   onSelectProject?: (projectId: string) => void;
@@ -56,6 +63,7 @@ export function TrashView({
   onOpen,
   onRestored,
   onPurged,
+  onEmptied,
   onBack,
   onSelectTab,
   onSelectProject,
@@ -69,7 +77,10 @@ export function TrashView({
   const [stalePreview, setStalePreview] = useState(false);
   const [busy, setBusy] = useState(null as string | null);
   const [preview, setPreview] = useState(null as TrashPurgePreview | null);
+  const [emptyPages, setEmptyPages] = useState(null as EmptyTrashPage[] | null);
   const returnFocus = useRef(null as HTMLElement | null);
+  const emptyReturnFocus = useRef(null as HTMLElement | null);
+  const emptyReportedIds = useRef(new Set<string>());
   const headingRef = useRef(null as HTMLHeadingElement | null);
   const generation = useRef(0);
   const load = async () => {
@@ -82,6 +93,8 @@ export function TrashView({
     }
   };
   useEffect(() => {
+    setPreview(null);
+    setEmptyPages(null);
     void load();
     return () => {
       generation.current++;
@@ -179,6 +192,28 @@ export function TrashView({
       }
     })();
   };
+  const openEmptyTrash = (trigger: HTMLElement) => {
+    if (!pages?.length) return;
+    emptyReturnFocus.current = trigger;
+    emptyReportedIds.current = new Set();
+    setError("");
+    setEmptyPages(
+      pages.map((page) => ({ page_id: page.page_id, title: page.title || "Untitled" })),
+    );
+  };
+  const emptyTrashButton =
+    pages && pages.length > 0 ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="text-destructive hover:bg-destructive/10 hover:text-destructive max-sm:min-h-10"
+        disabled={busy !== null || emptyPages !== null}
+        onClick={(event) => openEmptyTrash(event.currentTarget)}
+      >
+        <Trash2 size={15} aria-hidden="true" /> Empty Trash
+      </Button>
+    ) : null;
   return (
     <main className="page-library index-view library-view trash-view">
       {onSelectTab ? (
@@ -230,6 +265,7 @@ export function TrashView({
                 <Trash2 size={15} aria-hidden="true" /> Trash
               </span>
             </div>
+            {emptyTrashButton && <div className="library-options">{emptyTrashButton}</div>}
           </div>
         </>
       ) : (
@@ -237,16 +273,13 @@ export function TrashView({
           <h1 ref={headingRef} tabIndex={-1}>
             Trash
           </h1>
-          <Button type="button" variant="outline" size="sm" onClick={onBack}>
-            Back to pages
-          </Button>
+          <div className="library-actions">
+            {emptyTrashButton}
+            <Button type="button" variant="outline" size="sm" onClick={onBack}>
+              Back to pages
+            </Button>
+          </div>
         </div>
-      )}
-      {pages?.length !== 0 && (
-        <p className="muted trash-intro">
-          Pages in Trash are hidden from collaborators. Restore a Page to bring it back with its
-          comments and sharing. Pages stay here until you restore or delete them.
-        </p>
       )}
       {error && (
         <p role="alert" className="error">
@@ -281,7 +314,7 @@ export function TrashView({
               type="button"
               variant="ghost"
               size="sm"
-              disabled={busy === page.page_id}
+              disabled={busy === page.page_id || emptyPages !== null}
               onClick={() => restore(page)}
             >
               <RotateCcw size={16} aria-hidden="true" /> Restore
@@ -291,7 +324,7 @@ export function TrashView({
               variant="ghost"
               size="sm"
               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              disabled={busy === page.page_id}
+              disabled={busy === page.page_id || emptyPages !== null}
               onClick={(event) => review(page, event.currentTarget)}
             >
               <Trash2 size={16} aria-hidden="true" /> Delete permanently
@@ -353,6 +386,228 @@ export function TrashView({
           </div>
         </ContainerDialog>
       )}
+      {emptyPages && (
+        <EmptyTrashDialog
+          pages={emptyPages}
+          tool={tool}
+          principal={principal}
+          identity={identity}
+          returnFocus={() =>
+            emptyReturnFocus.current?.isConnected ? emptyReturnFocus.current : headingRef.current
+          }
+          onSyncPartial={async (deletedIds) => {
+            try {
+              if (onEmptied) {
+                await onEmptied({ deletedIds, partial: true });
+              } else {
+                for (const id of deletedIds) {
+                  if (emptyReportedIds.current.has(id)) continue;
+                  emptyReportedIds.current.add(id);
+                  await onPurged(id);
+                }
+              }
+            } catch (cause) {
+              setError(exceptionMessage(cause));
+            } finally {
+              await load();
+            }
+          }}
+          onFinish={async ({ deletedIds, archiveFailures }) => {
+            emptyReturnFocus.current = null;
+            setEmptyPages(null);
+            if (archiveFailures > 0) setError(archiveFailureMessage(archiveFailures));
+            try {
+              if (onEmptied) {
+                await onEmptied({ deletedIds });
+              } else {
+                for (const id of deletedIds) {
+                  if (emptyReportedIds.current.has(id)) continue;
+                  emptyReportedIds.current.add(id);
+                  await onPurged(id);
+                }
+              }
+            } catch (cause) {
+              setError(exceptionMessage(cause));
+            } finally {
+              await load();
+            }
+          }}
+          onDismiss={({ archiveFailures, skippedCount }) => {
+            setEmptyPages(null);
+            if (archiveFailures > 0) setError(archiveFailureMessage(archiveFailures));
+            if (skippedCount > 0) void load();
+          }}
+        />
+      )}
     </main>
+  );
+}
+
+const archiveFailureMessage = (count: number) =>
+  count === 1
+    ? "Deleted Pages were removed, but this browser couldn't move 1 copy to the recovery archive."
+    : `Deleted Pages were removed, but this browser couldn't move ${count} copies to the recovery archive.`;
+
+type EmptyTrashDialogProps = {
+  pages: readonly EmptyTrashPage[];
+  tool: import("./trash.ts").ToolCaller;
+  principal: string;
+  identity: Parameters<typeof purgeGrant>[0];
+  returnFocus: () => HTMLElement | null | undefined;
+  onSyncPartial: (deletedIds: readonly string[]) => Promise<void> | void;
+  onFinish: (result: {
+    deletedIds: readonly string[];
+    archiveFailures: number;
+  }) => Promise<void> | void;
+  onDismiss: (result: { archiveFailures: number; skippedCount: number }) => void;
+};
+
+function EmptyTrashDialog({
+  pages,
+  tool,
+  principal,
+  identity,
+  returnFocus,
+  onSyncPartial,
+  onFinish,
+  onDismiss,
+}: EmptyTrashDialogProps) {
+  const [state, dispatch] = useContainerDialog(
+    emptyTrashMachine.initialEmptyTrash(pages),
+    (effect, send) => {
+      if (effect.type === "purgePage") {
+        void purgeOneTrashedPage(tool, identity, effect.pageId, principal).then(
+          (outcome) => {
+            if (outcome.status === "deleted") {
+              send({
+                type: "pageSucceeded",
+                pageId: effect.pageId,
+                archiveFailed: outcome.archiveFailed,
+              });
+            } else if (outcome.status === "skipped") {
+              send({ type: "pageSkipped", pageId: effect.pageId });
+            } else {
+              send({
+                type: "pageFailed",
+                pageId: effect.pageId,
+                message: outcome.message,
+                retryable: outcome.retryable,
+              });
+            }
+          },
+          (cause) => {
+            send({
+              type: "pageFailed",
+              pageId: effect.pageId,
+              message: exceptionMessage(cause),
+              retryable: true,
+            });
+          },
+        );
+      } else if (effect.type === "syncPartial") {
+        void onSyncPartial(effect.deletedIds);
+      } else if (effect.type === "finish") {
+        void onFinish({
+          deletedIds: effect.deletedIds,
+          archiveFailures: effect.archiveFailures,
+        });
+      } else if (effect.type === "dismiss") {
+        onDismiss(
+          state.name === "partial"
+            ? { archiveFailures: state.archiveFailures, skippedCount: state.skippedCount }
+            : { archiveFailures: 0, skippedCount: 0 },
+        );
+      }
+    },
+    emptyTrashMachine,
+  );
+
+  if (state.name === "completed" || state.name === "dismissed") return null;
+
+  const busy = state.name === "emptying";
+  const count = state.name === "confirming" ? state.pages.length : state.total;
+  const pageWord = state.name === "partial" && state.total === 1 ? "Page" : "Pages";
+  const description =
+    state.name === "partial" ? (
+      state.deletedIds.length > 0 ? (
+        <>
+          Deleted <strong>{state.deletedIds.length}</strong> of <strong>{state.total}</strong>{" "}
+          {pageWord}. {state.failed.length} couldn&apos;t be deleted.
+        </>
+      ) : (
+        <>
+          Couldn&apos;t delete {state.failed.length} {state.failed.length === 1 ? "Page" : "Pages"}.
+        </>
+      )
+    ) : (
+      <>
+        Permanently delete <strong>{count === 1 ? "1 Page" : `all ${count} Pages`}</strong> in
+        Trash? This cannot be undone.
+      </>
+    );
+
+  return (
+    <ContainerDialog
+      title="Empty Trash"
+      className="empty-trash-confirmation max-w-[460px]"
+      role="alertdialog"
+      description={description}
+      busy={busy}
+      returnFocus={returnFocus}
+      dispatch={dispatch}
+    >
+      <div className="container-form">
+        {state.name === "emptying" && (
+          <p role="status" className="muted">
+            Deleting{" "}
+            {Math.min(
+              state.total,
+              state.deletedIds.length + state.failed.length + state.skippedCount + 1,
+            )}{" "}
+            of {state.total}…
+          </p>
+        )}
+        {state.name === "partial" && (
+          <ul role="alert" className="dialog-impact-list">
+            {state.failed.slice(0, 5).map((item) => (
+              <li key={item.page_id}>
+                {item.title}: {item.message}
+              </li>
+            ))}
+            {state.failed.length > 5 && <li>and {state.failed.length - 5} more.</li>}
+          </ul>
+        )}
+        <div className="container-actions">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => dispatch({ type: "close" })}
+          >
+            {state.name === "partial" ? "Close" : "Cancel"}
+          </Button>
+          {state.name === "partial" ? (
+            state.failed.some((item) => item.retryable) && (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => dispatch({ type: "retryFailed" })}
+              >
+                <Trash2 size={16} aria-hidden="true" /> Retry failed
+              </Button>
+            )
+          ) : (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => dispatch({ type: "confirm" })}
+            >
+              <Trash2 size={16} aria-hidden="true" /> {busy ? "Emptying…" : "Empty Trash"}
+            </Button>
+          )}
+        </div>
+      </div>
+    </ContainerDialog>
   );
 }
