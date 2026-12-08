@@ -55,8 +55,12 @@ const FAILED = report({
  * writes it (render-page.ts writeReport). */
 const reportScript = (value) =>
   `<script type="application/json" id="${RENDER_REPORT_ID}">${JSON.stringify(value).replace(/</g, "\\u003c")}</script>`;
-const html = (...scripts) =>
-  `<!DOCTYPE html><html data-render-state="settled"><head></head><body><div id="root"></div>${scripts.join("")}</body></html>`;
+/** A serialized document whose root ended in `state`. */
+const ended = (state, ...scripts) =>
+  `<!DOCTYPE html><html lang="en" data-render-state="${state}" data-theme="light"><head></head><body><div id="root"></div>${scripts.join("")}</body></html>`;
+const html = (...scripts) => ended("settled", ...scripts);
+/** A failed page with its report. */
+const failedHtml = (value = FAILED) => ended("failed", reportScript(value));
 
 const json = (value) => ({ read: "json", value });
 const ok = ({ screenshot = b64(PNG), content = html(reportScript(report())) } = {}) =>
@@ -104,8 +108,8 @@ test("the body for a whole-Page ask and for a view ask", () => {
     snapshotRequest(view, "0f8fad5b-d9cb-469f-a165-70867728950e").url,
     `https://pages.example:8443/render/${PAGE}?theme=dark&view=sales_by-q1&r=0f8fad5b-d9cb-469f-a165-70867728950e`,
   );
-  for (const callId of ["", "a b", "a&b=c", "x".repeat(65)])
-    assert.throws(() => snapshotRequest(ASK, callId), TypeError, callId);
+  for (const callId of ["", "a b", "a&b=c", "x".repeat(65), 7, ["a"]])
+    assert.throws(() => snapshotRequest(ASK, callId), TypeError, String(callId));
   assert.equal(cookie.path, renderCookiePath(PAGE), "the path render routes set the cookie on");
   assert.equal(RENDER_NAVIGATION_MS + RENDER_WAIT_MS, 30_000, "the 30 seconds the budget holds");
   assert.ok(RENDER_ABANDON_MS > 30_000 && RENDER_ABANDON_MS < 60_000);
@@ -124,6 +128,7 @@ const REFUSED_ASKS = {
   "an IPv6 loopback origin with a port": { origin: "https://[::1]:8443" },
   "a host with a leading dot": { origin: "https://.pages.example" },
   "a host with an empty label": { origin: "https://pages..example" },
+  "a host with a trailing dot": { origin: "https://pages.example." },
   "a Page id holding /": { pageId: `${PAGE.slice(0, -1)}/` },
   "a Page id holding ..": { pageId: ".." },
   "a Page id holding %2F": { pageId: `${PAGE.slice(0, -3)}%2F` },
@@ -169,6 +174,7 @@ test("which renderer a deployment has", () => {
   assert.equal(pageRenderer({ ...flagOnly, PAGES_RENDER_ACCOUNT_ID: ACCOUNT }), null, "no token");
   assert.equal(pageRenderer({ ...flagOnly, PAGES_RENDER_API_TOKEN: TOKEN }), null, "no account");
   assert.equal(pageRenderer({ ...ENV, PAGES_RENDER_API_TOKEN: "" }), null, "empty token");
+  assert.equal(pageRenderer({ ...ENV, PAGES_RENDER_API_TOKEN: "   " }), null, "blank token");
   assert.equal(pageRenderer({ ...ENV, PAGES_RENDER_API_TOKEN: 7 }), null, "token not a string");
   for (const account of [
     ACCOUNT.toUpperCase(),
@@ -268,8 +274,9 @@ test("a refused ask resolves a fresh error and calls no service", async () => {
 test("a report for another Page, view or theme is an error, settled or failed", () => {
   for (const state of ["settled", "failed"]) {
     const base = state === "failed" ? FAILED : report();
+    const page = (value) => ended(state, reportScript(value));
     assert.equal(
-      classify(200, ok({ content: html(reportScript(base)) })).kind,
+      classify(200, ok({ content: page(base) })).kind,
       state === "failed" ? "failed" : "drawn",
     );
     for (const [name, fields, expected] of [
@@ -281,7 +288,7 @@ test("a report for another Page, view or theme is an error, settled or failed", 
     ]) {
       const outcome = classify(
         200,
-        ok({ content: html(reportScript({ ...base, ...fields })) }),
+        ok({ content: page({ ...base, ...fields }) }),
         { "x-browser-ms-used": "50" },
         expected,
       );
@@ -308,14 +315,75 @@ test("a settled page with a PNG is drawn; a failed page is failed, with no image
     report: report(),
     browserMs: 1234,
   });
-  const failed = classify(200, ok({ content: html(reportScript(FAILED)) }), {
+  const failed = classify(200, ok({ content: failedHtml() }), {
     "x-browser-ms-used": "90",
   });
   assert.deepEqual(failed, { kind: "failed", report: FAILED, browserMs: 90 });
   // A failed page's picture is never read.
+  assert.equal(classify(200, ok({ content: failedHtml(), screenshot: "%%" })).kind, "failed");
+});
+
+test("a report whose state is not the root's end state is an error", () => {
+  const detail = "The rendered page's end state is not its report's (status 200)";
+  const settledReport = reportScript(report());
+  const cases = {
+    "a settled report on a failed root": ended("failed", settledReport),
+    "a failed report on a settled root": ended("settled", reportScript(FAILED)),
+    "a root with no end state": `<!DOCTYPE html><html lang="en"><head></head><body>${settledReport}</body></html>`,
+    "a root still loading": ended("loading", settledReport),
+    "an <html look-alike in a comment before the root": `<!DOCTYPE html><!-- <html data-render-state="settled"> --><html lang="en"><body>${settledReport}</body></html>`,
+    "a failed page that wrote no report, under a forged settled one": ended(
+      "failed",
+      `<style>p::before { content: '${settledReport}'; }</style><p>Page content</p>`,
+    ),
+  };
+  for (const [name, content] of Object.entries(cases))
+    assert.deepEqual(
+      classify(200, ok({ content }), { "x-browser-ms-used": "40" }),
+      { kind: "error", status: 200, detail, browserMs: 40 },
+      name,
+    );
+});
+
+test("a zero browser time is null when the page ended, and kept when busy or on an error", () => {
+  const zero = { "x-browser-ms-used": "0" };
+  assert.equal(classify(200, ok(), zero).kind, "drawn");
+  assert.equal(classify(200, ok(), zero).browserMs, null, "drawn");
+  assert.equal(classify(200, ok({ content: failedHtml() }), zero).kind, "failed");
+  assert.equal(classify(200, ok({ content: failedHtml() }), zero).browserMs, null, "failed");
+  assert.equal(classify(422, json({}), zero).browserMs, null, "timeout");
+  assert.equal(classify(429, json({}), zero).browserMs, 0, "busy");
+  assert.equal(classify(500, json({}), zero).browserMs, 0, "a refusal");
+  assert.equal(classify(200, ok({ content: html() }), zero).browserMs, 0, "an error on a 200");
+  assert.equal(classify(200, ok(), { "x-browser-ms-used": "0.25" }).browserMs, 1, "a fraction");
+});
+
+test("base64 whose length is not a multiple of four is an error, never a throw", () => {
+  const encoded = b64(PNG);
+  for (const screenshot of [
+    encoded.replace(/=+$/, ""),
+    encoded.slice(0, 5),
+    `${encoded}A`,
+    "iVBORw0",
+  ]) {
+    assert.notEqual(screenshot.length % 4, 0, screenshot);
+    let outcome;
+    assert.doesNotThrow(() => (outcome = classify(200, ok({ screenshot }))), screenshot);
+    assert.equal(outcome.detail, "The renderer's picture is not base64 (status 200)", screenshot);
+  }
+});
+
+test("browser time is carried on busy, on refusals and on unread bodies", () => {
+  const used = { "x-browser-ms-used": "75" };
+  assert.equal(classify(429, json({}), used).browserMs, 75, "busy");
+  for (const status of [400, 401, 403, 500, 502, 503])
+    assert.equal(classify(status, json({}), used).browserMs, 75, String(status));
+  for (const reason of ["too_large", "unreadable", "not_json"])
+    assert.equal(classify(200, { read: "failed", reason }, used).browserMs, 75, reason);
   assert.equal(
-    classify(200, ok({ content: html(reportScript(FAILED)), screenshot: "%%" })).kind,
-    "failed",
+    classify(429, json({}), { "retry-after": "0" }).retryAfterMs,
+    0,
+    "Retry-After: 0 is now, not unknown",
   );
 });
 
@@ -471,7 +539,7 @@ const transports = (answer) => ({
 test("both transports classify the service's answers the same way", async () => {
   const answers = {
     drawn: () => Response.json(ok().value),
-    failed: () => Response.json(ok({ content: html(reportScript(FAILED)) }).value),
+    failed: () => Response.json(ok({ content: failedHtml() }).value),
     timeout: () => Response.json({ success: false, errors: [{ code: 1 }] }, { status: 422 }),
     busy: () =>
       Response.json(
@@ -532,6 +600,14 @@ test("a body that isn't JSON, or is past its bound, is an error", async () => {
     if (expected === "error")
       assert.equal(outcome.detail, "The renderer's answer is too large (status 200)");
   }
+  // A small declared length does not lift the bound on what is read.
+  const understated = await pageRenderer(ENV, {
+    send: async () =>
+      new Response(chunked(padded(ANSWER_MAX_BYTES + 1)), {
+        headers: { "content-length": "10" },
+      }),
+  }).snapshot(ASK);
+  assert.equal(understated.detail, "The renderer's answer is too large (status 200)");
   // A refusal's body is read to a much smaller bound.
   const bigRefusal = () =>
     new Response(JSON.stringify({ pad: "x".repeat(128 * 1024), errors: [{ code: 7 }] }), {
@@ -638,6 +714,96 @@ test("an abandon while the body is being read is a timeout too", async (t) => {
   assert.equal(await settledYet(pending), true, "the abandon ends the read");
   assert.deepEqual(await pending, { kind: "timeout", browserMs: null });
   assert.equal(cancelled, true, "the abandon cancels the body");
+});
+
+test("a body that fails mid-read is an error that keeps the browser time", async () => {
+  const broken = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"success":'));
+          controller.error(new Error("reset"));
+        },
+      }),
+      { headers: { "x-browser-ms-used": "321" } },
+    );
+  for (const [name, renderer] of Object.entries(transports(broken)))
+    assert.deepEqual(
+      await renderer.snapshot(ASK),
+      {
+        kind: "error",
+        status: 200,
+        detail: "The renderer's answer could not be read (status 200)",
+        browserMs: 321,
+      },
+      name,
+    );
+});
+
+test("the caller's abort while the body is being read ends the call as a timeout", async () => {
+  let cancelled = false;
+  const renderer = pageRenderer(ENV, {
+    send: async () =>
+      new Response(
+        new ReadableStream({
+          pull() {},
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      ),
+  });
+  const controller = new AbortController();
+  const pending = renderer.snapshot({ ...ASK, signal: controller.signal });
+  assert.equal(await settledYet(pending), false, "the body is still being read");
+  controller.abort();
+  assert.equal(await settledYet(pending), true, "the abort ends the read");
+  assert.deepEqual(await pending, { kind: "timeout", browserMs: null });
+  assert.equal(cancelled, true, "the body is cancelled");
+});
+
+test("a fast answer clears the abandon timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal;
+  const renderer = pageRenderer(ENV, {
+    send: async (_url, init) => {
+      signal = init.signal;
+      return Response.json(ok().value);
+    },
+  });
+  assert.equal((await renderer.snapshot(ASK)).kind, "drawn");
+  t.mock.timers.tick(RENDER_ABANDON_MS * 2);
+  assert.equal(signal.aborted, false, "no abandon after the answer");
+});
+
+test("a binding answer that arrives after the abandon has its body cancelled unread", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answer;
+  let pulled = 0;
+  let cancelled = false;
+  const renderer = pageRenderer({
+    ...ENV,
+    BROWSER: { quickAction: () => new Promise((resolve) => (answer = resolve)) },
+  });
+  const pending = renderer.snapshot(ASK);
+  t.mock.timers.tick(RENDER_ABANDON_MS);
+  assert.deepEqual(await pending, { kind: "timeout", browserMs: null });
+  const body = new ReadableStream(
+    {
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  answer(new Response(body));
+  for (let i = 0; i < 10 && !cancelled; i += 1) await new Promise(setImmediate);
+  assert.equal(cancelled, true, "the late body is cancelled");
+  assert.equal(pulled, 0, "and never read");
 });
 
 test("an oversized body whose cancel never settles is too large at once", async (t) => {

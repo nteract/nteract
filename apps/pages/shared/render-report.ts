@@ -40,10 +40,11 @@ export type RenderReport = {
 /**
  * Matches the root element once the render page has ended, settled or
  * failed. Only the render page's own code sets the root's
- * `data-render-state` (render-page.ts, and render-route.ts `renderFailed`),
- * and it sets the final state after it writes the report, for a settled page
- * and a failed one alike. An element id is no such signal: a Page's content
- * can also put one in the document.
+ * `data-render-state` (render-page.ts, and render-route.ts `renderFailed`).
+ * It sets `settled` only after the report is written. It sets `failed` after
+ * it tries to write the report, whether or not that worked, so a failed page
+ * may hold no report of its own. An element id is no such signal: a Page's
+ * content can also put one in the document.
  */
 export const RENDER_ENDED_SELECTOR =
   'html[data-render-state="settled"], html[data-render-state="failed"]';
@@ -198,10 +199,13 @@ const REPORT_END = "</script>";
  * in the text, text longer than RENDER_REPORT_LIMITS.text, or text that is
  * not a report (`parseRenderReport`).
  *
- * Finding a report does not show that the page ended: a Page's content can
- * forge an element the reader would take when the real one is missing. The
- * renderer waits for RENDER_ENDED_SELECTOR, which only the render page sets,
- * and that wait is what shows the page wrote its report.
+ * Finding a report does not show that it is the page's own: a Page's content
+ * can forge an element the reader would take when the real one is missing,
+ * and a failed page can end without its report, since the render page sets
+ * the failed state whether or not the write worked. The renderer takes a
+ * report only when its `state` equals the root's `data-render-state`
+ * (`rootRenderState`), which only the render page sets. A forged report then
+ * passes only as the state the page really ended in.
  */
 export function renderReportIn(html: string): RenderReport | null {
   let start = -1;
@@ -222,5 +226,73 @@ export function renderReportIn(html: string): RenderReport | null {
     return parseRenderReport(JSON.parse(text));
   } catch {
     return null;
+  }
+}
+
+/** The most characters read for the root's start tag and what precedes it. */
+const ROOT_TAG_MAX = 64 * 1024;
+const SPACE = /[\t\n\f\r ]/;
+const NAME_END = /[\t\n\f\r />=]/;
+
+/**
+ * The value of `data-render-state` on the root `<html>` start tag of `html`,
+ * a serialized document, or null when there is no such tag within
+ * ROOT_TAG_MAX characters or it has no such attribute.
+ *
+ * Only whitespace, a doctype and comments may come before the root's start
+ * tag, as a DOM serializer writes them; anything else there is no root tag,
+ * so an `<html` inside a comment or later text is never read. Attributes are
+ * taken in any order, their names in any case, their values double-quoted,
+ * single-quoted or bare. The first `data-render-state` counts, as an HTML
+ * parser keeps the first of a repeated attribute. Values are compared raw: an
+ * end state has no character a serializer escapes.
+ */
+export function rootRenderState(html: string): string | null {
+  const head = html.slice(0, ROOT_TAG_MAX);
+  let at = 0;
+  for (;;) {
+    while (at < head.length && SPACE.test(head[at])) at += 1;
+    if (head.startsWith("<!--", at)) {
+      const end = head.indexOf("-->", at + 4);
+      if (end === -1) return null;
+      at = end + 3;
+    } else if (head.slice(at, at + 9).toLowerCase() === "<!doctype") {
+      const end = head.indexOf(">", at);
+      if (end === -1) return null;
+      at = end + 1;
+    } else break;
+  }
+  if (head.slice(at, at + 5).toLowerCase() !== "<html" || !NAME_END.test(head[at + 5] ?? ""))
+    return null;
+  at += 5;
+  let state: string | null = null;
+  for (;;) {
+    while (at < head.length && (SPACE.test(head[at]) || head[at] === "/")) at += 1;
+    if (at >= head.length) return null;
+    if (head[at] === ">") return state;
+    const nameStart = at;
+    // An attribute name runs to whitespace, `/`, `>` or `=`; a leading `=`
+    // belongs to the name, as an HTML parser reads it.
+    at += 1;
+    while (at < head.length && !NAME_END.test(head[at])) at += 1;
+    const name = head.slice(nameStart, at).toLowerCase();
+    while (at < head.length && SPACE.test(head[at])) at += 1;
+    let value = "";
+    if (head[at] === "=") {
+      at += 1;
+      while (at < head.length && SPACE.test(head[at])) at += 1;
+      const quote = head[at];
+      if (quote === '"' || quote === "'") {
+        const end = head.indexOf(quote, at + 1);
+        if (end === -1) return null;
+        value = head.slice(at + 1, end);
+        at = end + 1;
+      } else {
+        const valueStart = at;
+        while (at < head.length && !SPACE.test(head[at]) && head[at] !== ">") at += 1;
+        value = head.slice(valueStart, at);
+      }
+    }
+    if (name === "data-render-state" && state === null) state = value;
   }
 }

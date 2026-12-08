@@ -50,8 +50,13 @@ dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { PageReaderRefused } = await import("./page-reader.ts");
 const { ASK_FOR_A_NEW_LINK, renderPage, savedView } = await import("./render-page.ts");
-const { RENDER_ENDED_SELECTOR, RENDER_REPORT_ID, RENDER_REPORT_LIMITS, renderReportIn } =
-  await import("../shared/render-report.ts");
+const {
+  RENDER_ENDED_SELECTOR,
+  RENDER_REPORT_ID,
+  RENDER_REPORT_LIMITS,
+  renderReportIn,
+  rootRenderState,
+} = await import("../shared/render-report.ts");
 const { RENDER_POLL_MS } = await import("./render-machine.ts");
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
@@ -127,6 +132,11 @@ async function render({
     renderReportIn(document.documentElement.outerHTML),
     report,
     "the worker's reader takes the report back out of the serialized document",
+  );
+  assert.equal(
+    rootRenderState(document.documentElement.outerHTML),
+    report.state,
+    "the serialized root's end state is the report's",
   );
   assert.equal(
     document.querySelector(RENDER_ENDED_SELECTOR),

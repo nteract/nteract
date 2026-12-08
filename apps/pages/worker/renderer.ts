@@ -19,8 +19,10 @@
  * than the one asked for. The two transports only carry the body there and
  * the answer back. Every call resolves to a SnapshotOutcome and never
  * rejects. `browserMs` is the browser time the service reports for the call,
- * or null when it reports none: the caller settles its budget reservation
- * only on a reported number.
+ * or null when it reports none or reports a zero that can't be true: a
+ * timeout, or a page that reached its end state. The caller settles its
+ * budget reservation only on a number, and keeps the whole reservation on
+ * null.
  *
  * Nothing that leaves this module carries the API token, the session token or
  * the service's response body: an outcome's `detail` is a fixed phrase with
@@ -30,6 +32,7 @@ import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import {
   RENDER_ENDED_SELECTOR,
   renderReportIn,
+  rootRenderState,
   type RenderReport,
   type RenderTheme,
 } from "../shared/render-report.ts";
@@ -95,8 +98,9 @@ export const RENDER_NAVIGATION_MS = 5_000;
 /** The service's limit on waiting for the page to end. With the navigation
  * limit it makes the 30 seconds the budget reserves for a call (Decision 7).
  * The render page settles at most 20 seconds after it draws
- * (render-machine.ts RENDER_DEADLINE_MS), so a Page with a widget that never
- * draws still answers with a picture inside this wait. */
+ * (render-machine.ts RENDER_DEADLINE_MS). A Page with a widget that never
+ * draws answers with a picture inside this wait only when the page loads and
+ * draws within about five seconds; a slower one runs out the wait. */
 export const RENDER_WAIT_MS = 25_000;
 /** When this client stops waiting for the service, and answers `timeout`
  * itself. A render that ends inside the service's limits answers before
@@ -109,8 +113,8 @@ export const RENDER_ABANDON_MS = 35_000;
 export const RENDER_IMAGE_MAX_BYTES = IMAGE_MAX_BYTES;
 /**
  * What the service waits for: the render page's end state, settled or
- * failed, which only the render page's code sets, after it writes the
- * report. A page that fails answers at once instead of running out the wait.
+ * failed, which only the render page's code sets (RENDER_ENDED_SELECTOR). A
+ * page that fails answers at once instead of running out the wait.
  */
 export const RENDER_WAIT_SELECTOR = RENDER_ENDED_SELECTOR;
 
@@ -133,7 +137,8 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * no longer than a render route reads (render-links.ts). */
 const SESSION_TOKEN = /^[A-Za-z0-9._-]{1,4096}$/;
 
-/** What a call's `r` value can be: a UUID's characters. */
+/** What a call's `r` value can be: 1 to 64 ASCII letters, digits and
+ * hyphens, which covers a UUID. */
 const CALL_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** One render a caller asks for. */
@@ -188,9 +193,14 @@ export function snapshotRequest(ask: RenderAsk, callId?: string): SnapshotReques
   if (host.protocol !== "https:" || host.origin !== origin)
     throw new TypeError("The render origin must be a bare https origin");
   // The cookie's domain is the hostname, so it must be a host a cookie can
-  // name: not an IPv6 literal, and no leading dot or empty label.
+  // name: not an IPv6 literal, and no leading or trailing dot or empty label.
   const { hostname } = host;
-  if (hostname.startsWith("[") || hostname.startsWith(".") || hostname.includes(".."))
+  if (
+    hostname.startsWith("[") ||
+    hostname.startsWith(".") ||
+    hostname.endsWith(".") ||
+    hostname.includes("..")
+  )
     throw new TypeError("The render origin's host can't carry a cookie");
   if (!validPageId(pageId)) throw new TypeError("The render Page id is malformed");
   if (viewId !== null && !validViewId(viewId))
@@ -198,7 +208,7 @@ export function snapshotRequest(ask: RenderAsk, callId?: string): SnapshotReques
   if (theme !== "light" && theme !== "dark") throw new TypeError("The render theme is unknown");
   if (typeof session !== "string" || !SESSION_TOKEN.test(session))
     throw new TypeError("The render session is malformed");
-  if (callId !== undefined && !CALL_ID.test(callId))
+  if (callId !== undefined && (typeof callId !== "string" || !CALL_ID.test(callId)))
     throw new TypeError("The render call id is malformed");
   const view = viewId === null ? "" : `&view=${encodeURIComponent(viewId)}`;
   const call = callId === undefined ? "" : `&r=${callId}`;
@@ -323,7 +333,13 @@ const isPng = (bytes: Uint8Array) =>
  * A report for another Page, view or theme is an error, settled or failed. A
  * failed page is `failed` whatever its picture holds, since no picture of a
  * failed page is returned. A page whose HTML holds no render report is an
- * error: the picture can't be trusted to show the render page.
+ * error: the picture can't be trusted to show the render page. So is a report
+ * whose `state` is not the root's `data-render-state`: the report is then
+ * not the page's own, or the page ended without writing it.
+ *
+ * A page that reached its end state used browser time, so a `drawn` or
+ * `failed` outcome never carries a zero: it carries null, as a timeout does,
+ * and the caller keeps its whole reservation.
  */
 export function classifySnapshot(
   status: number,
@@ -358,13 +374,16 @@ export function classifySnapshot(
     return failure("The renderer's answer holds no page", status, browserMs);
   const report = renderReportIn(result.content);
   if (!report) return failure("The rendered page holds no render report", status, browserMs);
+  if (rootRenderState(result.content) !== report.state)
+    return failure("The rendered page's end state is not its report's", status, browserMs);
   if (
     report.page_id !== expected.pageId ||
     report.view_id !== expected.viewId ||
     report.theme !== expected.theme
   )
     return failure("The rendered page reports another Page, view or theme", status, browserMs);
-  if (report.state === "failed") return { kind: "failed", report, browserMs };
+  const endedMs = browserMs || null;
+  if (report.state === "failed") return { kind: "failed", report, browserMs: endedMs };
   const image = pictureOf(result.screenshot);
   if (image === "missing")
     return failure("The renderer's answer holds no picture", status, browserMs);
@@ -373,7 +392,7 @@ export function classifySnapshot(
   if (image === "too_large")
     return failure("The renderer's picture is over the image limit", status, browserMs);
   if (!isPng(image)) return failure("The renderer's picture is not a PNG", status, browserMs);
-  return { kind: "drawn", image, mediaType: "image/png", report, browserMs };
+  return { kind: "drawn", image, mediaType: "image/png", report, browserMs: endedMs };
 }
 
 /** Read `response`'s body within its bound: a successful answer's or a

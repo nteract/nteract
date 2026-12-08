@@ -10,6 +10,7 @@ import {
   RENDER_REPORT_LIMITS,
   parseRenderReport,
   renderReportIn,
+  rootRenderState,
 } from "../shared/render-report.ts";
 import {
   RENDER_LOAD_FAILED,
@@ -85,6 +86,7 @@ test("renderFailed ends the page failed, with a report the reader takes back", (
   });
   assert.equal(document.querySelector(RENDER_ENDED_SELECTOR), document.documentElement);
   assert.deepEqual(renderReportIn(document.documentElement.outerHTML), report);
+  assert.equal(rootRenderState(document.documentElement.outerHTML), "failed");
 });
 
 test("renderFailed cuts a long cause, Page id and view id to the reader's limits", () => {
@@ -99,6 +101,7 @@ test("renderFailed cuts a long cause, Page id and view id to the reader's limits
   assert.equal(report.error.message.length, RENDER_REPORT_LIMITS.message);
   assert.deepEqual(parseRenderReport(report), report);
   assert.deepEqual(renderReportIn(document.documentElement.outerHTML), report);
+  assert.equal(rootRenderState(document.documentElement.outerHTML), "failed");
 });
 
 const ROUTE = { pageId: PAGE, token: null };

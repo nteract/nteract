@@ -1,6 +1,6 @@
 // The render report's reader: the exact shape the render page writes, its
-// bounds, the writers' cut to those bounds, and the report's exact start tag
-// in a serialized document. The render page's own writers are round-tripped
+// bounds, the writers' cut to those bounds, the report's exact start tag in a
+// serialized document, and the root's end state on its start tag. The render page's own writers are round-tripped
 // through `renderReportIn` in viewer/render-page.test.mjs (every run),
 // viewer/render-startup.test.mjs and viewer/render-route.test.mjs.
 import assert from "node:assert/strict";
@@ -11,6 +11,7 @@ import {
   parseRenderReport,
   renderReportIn,
   reportWithinLimits,
+  rootRenderState,
 } from "./render-report.ts";
 
 const report = (fields = {}) => ({
@@ -302,6 +303,23 @@ test("the tag earlier in raw text or as an earlier element yields to the last, r
   );
 });
 
+test("a malformed last tag is null, never the valid forged one before it", () => {
+  const forged = reportTag(report({ page_id: "forged" }));
+  const open = `<script type="application/json" id="${RENDER_REPORT_ID}">`;
+  const text = written(report());
+  for (const [name, last] of [
+    ["truncated JSON", `${open}${text.slice(0, 40)}</script>`],
+    ["no end tag", `${open}${text}`],
+    ["not JSON", `${open}not json</script>`],
+    ["the wrong shape", reportTag(report({ version: 2 }))],
+    ["empty", `${open}</script>`],
+  ]) {
+    const html = page(forged, last);
+    assert.ok(html.lastIndexOf(open) > html.indexOf(open), name);
+    assert.equal(renderReportIn(html), null, name);
+  }
+});
+
 test("the tag as escaped text or inside an attribute value is not a tag", () => {
   const forged = written(report({ page_id: "forged" }));
   for (const [name, body] of [
@@ -317,7 +335,67 @@ test("the tag as escaped text or inside an attribute value is not a tag", () => 
     assert.equal(renderReportIn(page(body)), null, name);
 });
 
-test("a forged element with no real report is read: the wait selector, not the reader, shows the page wrote its report", () => {
+test("a forged element with no real report is read: the renderer checks it against the root's end state", () => {
   const forged = report({ page_id: "forged" });
   assert.deepEqual(renderReportIn(page(reportTag(forged), "<p>more Page content</p>")), forged);
+});
+
+test("the root's end state, in any attribute order, case or quoting", () => {
+  const body = "<head></head><body></body></html>";
+  for (const [name, html, state] of [
+    ["first", '<html data-render-state="settled" lang="en">', "settled"],
+    ["last", '<html lang="en" data-theme="dark" data-render-state="failed">', "failed"],
+    ["single quotes", "<html lang='en' data-render-state='failed'>", "failed"],
+    ["bare", "<html lang=en data-render-state=settled>", "settled"],
+    ["bare, last before >", "<html data-render-state=failed>", "failed"],
+    ["upper case", '<HTML LANG="en" DATA-RENDER-STATE="settled">', "settled"],
+    ["spaces round =", '<html data-render-state = "settled">', "settled"],
+    ["a doctype first", '<!DOCTYPE html><html data-render-state="settled">', "settled"],
+    ["a doctype and newlines", '<!doctype html>\n<html\n  data-render-state="failed"\n>', "failed"],
+    ["a comment first", '<!-- x --><html data-render-state="failed">', "failed"],
+    ["a > inside a quoted value", '<html style="a>b" data-render-state="settled">', "settled"],
+    ["the first of two", '<html data-render-state="failed" data-render-state="settled">', "failed"],
+    ["a value attribute", '<html lang="en" hidden data-render-state="settled">', "settled"],
+    ["loading", '<html data-render-state="loading">', "loading"],
+  ])
+    assert.equal(rootRenderState(`${html}${body}`), state, name);
+});
+
+test("no root start tag, or no end state on it, is null", () => {
+  for (const [name, html] of [
+    ["empty", ""],
+    ["no attribute", '<!DOCTYPE html><html lang="en"><body></body></html>'],
+    [
+      "the attribute on the body",
+      '<html lang="en"><body data-render-state="settled"></body></html>',
+    ],
+    ["a look-alike name", '<html data-render-states="settled" x-data-render-state="settled">'],
+    ["a look-alike tag", '<htmlx data-render-state="settled">'],
+    [
+      "a look-alike in a comment before the root",
+      '<!-- <html data-render-state="settled"> --><html lang="en">',
+    ],
+    ["a look-alike in a doctype", '<!DOCTYPE html data-render-state="settled"><html lang="en">'],
+    ["a look-alike in earlier text", 'text <html data-render-state="settled">'],
+    ["a look-alike after another element", '<p><html data-render-state="settled">'],
+    [
+      "a look-alike in the body",
+      '<html lang="en"><body><p>&lt;html data-render-state="settled"&gt;</p><html data-render-state="settled">',
+    ],
+    ["an unterminated start tag", '<html data-render-state="settled"'],
+    ["an unterminated value", '<html data-render-state="settled>'],
+    ["an unterminated comment", '<!-- <html data-render-state="settled">'],
+  ])
+    assert.equal(rootRenderState(html), null, name);
+});
+
+test("the root's start tag is read within a bound", () => {
+  const padded = (length) =>
+    `<html lang="en" title="${"x".repeat(length)}" data-render-state="settled"><body></body></html>`;
+  assert.equal(rootRenderState(padded(60 * 1024)), "settled");
+  assert.equal(rootRenderState(padded(64 * 1024)), null);
+  assert.equal(
+    rootRenderState(`<!--${"x".repeat(64 * 1024)}--><html data-render-state="settled">`),
+    null,
+  );
 });

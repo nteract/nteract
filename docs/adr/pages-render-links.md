@@ -239,8 +239,10 @@ No tool is added. `read_page` gains one optional argument.
   `read_asset` returns images today, with the report as text. It needs a
   renderer (Decision 6). Without one it is refused with `render_unavailable`,
   and the refusal says to use `render: "link"`.
-- A renderer that has not answered in 30 seconds is abandoned, well inside the
-  60 second tool deadline (`apps/pages/worker/tool-deadline.ts`). The refusal
+- A renderer that has not answered in 35 seconds (`RENDER_ABANDON_MS`,
+  `apps/pages/worker/renderer.ts`) is abandoned: past the 30 seconds the
+  request sets, and well inside the 60 second tool deadline
+  (`apps/pages/worker/tool-deadline.ts`). The refusal
   is `render_timeout` and is not marked retryable: a retry spends again. For
   the same reason `read_page` with `render: "image"` is left out of the reads
   the gateway marks safe to repeat (`safeToRepeat`,
