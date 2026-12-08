@@ -202,6 +202,26 @@ test("a deployment that still holds the shared secret and sets no scoped flag ke
   assert.deepEqual(sts.mints, []);
 });
 
+test("a scoped callback finishes on an isolate whose bundle still lists the legacy secret", async (t) => {
+  const { kilo, env, begin, finish } = await deployment(t, { secrets: {} });
+  const started = await begin();
+  assert.match(started.enter.searchParams.get("state"), /^s1_/);
+
+  // A rolling retirement leaves an isolate reading a bundle that still carries
+  // the secret for up to five minutes. That isolate would start a new sign-in
+  // on the secret, but this handoff is already scoped by its state, its
+  // browser binding and the challenge Kilo recorded, so it finishes scoped.
+  env.STS = broker({
+    NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+    PAGES_KILO_EXCHANGE_SECRET: RETIRED_SECRET,
+  });
+  assert.equal(kiloClient(await withPagesSecrets(env)).exchange, "secret");
+
+  const done = await finish(started);
+  assert.equal(done.status, 303);
+  assert.equal(kilo.exchanges().at(-1).authorization, `Bearer ${SERVICE_TOKENS[EXCHANGE_SCOPE]}`);
+});
+
 test("a legacy sign-in already at Kilo finishes after scoped sign-in is turned on, and stops once the secret is retired", async (t) => {
   const { kilo, env, begin, finish } = await deployment(t, {
     secrets: { PAGES_KILO_EXCHANGE_SECRET: RETIRED_SECRET },

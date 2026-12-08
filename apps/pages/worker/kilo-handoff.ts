@@ -57,6 +57,7 @@ import {
 import { html } from "./oauth.ts";
 import { safeReturnTo } from "./http-safety.ts";
 import { recordProfilePicture } from "./profile-pictures.ts";
+import { canMintServiceTokens } from "./sts-tokens.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
@@ -232,12 +233,14 @@ function signInFailed(status: number, reason: string, returnTo: string = "/"): R
 }
 
 /**
- * How a callback finishes the sign-in it names. A scoped handoff finishes on a
- * deployment that still starts one, naming this site's origin. A legacy
- * handoff finishes while this deployment still holds the shared secret, even
- * if it turned scoped sign-in on in the meantime: the person started that
- * sign-in, and Kilo still accepts the secret until it is retired. The
- * callback is refused only once the secret is actually gone.
+ * How a callback finishes the sign-in it names. A scoped handoff is already
+ * committed to the scoped exchange by its `s1_` state, the browser binding and
+ * the challenge Kilo recorded, so it finishes on whatever isolate receives it
+ * as long as that isolate can mint the token and answers at this site's
+ * origin: a stale bundle that still lists the legacy secret only says how that
+ * isolate would start a *new* sign-in. A legacy handoff finishes while this
+ * deployment still holds the shared secret, even if it turned scoped sign-in
+ * on in the meantime; it is refused only once the secret is actually gone.
  */
 function completionFor(
   env: PagesEnv,
@@ -247,7 +250,7 @@ function completionFor(
 ): { kind: "scoped"; origin: string } | { kind: "secret"; secret: string } | null {
   if (prefixed) {
     const origin = new URL(request.url).origin;
-    if (config.exchange !== "scoped" || origin !== config.origin) return null;
+    if (origin !== config.origin || !canMintServiceTokens(env.STS)) return null;
     return { kind: "scoped", origin };
   }
   const secret = kiloExchangeSecret(env);
