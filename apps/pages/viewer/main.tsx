@@ -621,12 +621,12 @@ function App() {
    * when a request is in flight, after a create or move this tab made. Page
    * listings belong to their screens: the library lists its own view, and
    * the picker walks every Page only while it is open. */
-  const refresh = async ({ fresh = false } = {}) => {
+  const refresh = async ({ fresh = false, listProjects = true } = {}) => {
     const identity = authentication.current?.identity;
     if (!identity) return;
     const revision = ++catalogRevision.current;
     // A failure leaves the Project filter empty and everything else usable.
-    void projectList.request(identity.principal, { fresh }).catch(() => {});
+    if (listProjects) void projectList.request(identity.principal, { fresh }).catch(() => {});
     const closing = host.closingPages();
     const local = await listLocalPages(identity).catch(() => []);
     const stillCurrent = () =>
@@ -1204,7 +1204,9 @@ function App() {
       setOpening(false);
       setError("This Page link is not valid.");
     }
-    void refresh().catch((error) => {
+    // The Projects index requests its first page through the same ProjectList
+    // after its route chunk mounts, even if the local catalog has finished.
+    void refresh({ listProjects: route.kind !== "projects" }).catch((error) => {
       if (!host.current) showError(error);
     });
   }
