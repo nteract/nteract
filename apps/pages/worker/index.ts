@@ -6534,18 +6534,13 @@ export class Page {
       this.unwatchContent();
       this.contentHandle = this.handle;
       this.activeNodes = new ActiveNodes();
-      this.contentListener ??= ({ patches, beforeHeads }) => {
+      this.contentListener ??= ({ patches, heads, beforeHeads }) => {
         this.readProjection.invalidate();
         if (changesContent(patches)) {
           loadedPageValue(this.contentActivity, "content activity").changed();
           this.cardDueWanted = true;
           if (this.plain?.hostActorPrefix)
-            this.activeNodes?.changed(
-              pageDocument(loadedPageValue(this.handle, "document handle").doc()),
-              beforeHeads,
-              patches,
-              this.plain.hostActorPrefix,
-            );
+            this.activeNodes?.changed(heads, beforeHeads, patches, this.plain.hostActorPrefix);
         }
       };
       this.handle.on("change", this.contentListener);

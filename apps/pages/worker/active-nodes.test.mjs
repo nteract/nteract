@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
 import { nodeIds } from "../model/node-ids.ts";
 import { textPath } from "../model/richtext.ts";
-import { ActiveNodes, ACTIVE_NODE_LIMIT } from "./active-nodes.ts";
+import { ActiveNodes, ACTIVE_NODE_LIMIT, fitActiveNodes } from "./active-nodes.ts";
 
 const prefix = "aabbccdd";
 function fixture(markdown = "First paragraph.\n\nSecond paragraph.") {
@@ -19,7 +19,7 @@ function fixture(markdown = "First paragraph.\n\nSecond paragraph.") {
     const authored = A.clone(doc, { author });
     const clone = A.clone(authored, { actor });
     doc = A.change(clone, fn);
-    activity.changed(doc, before, A.diff(doc, before, A.getHeads(doc)), prefix);
+    activity.changed(A.getHeads(doc), before, A.diff(doc, before, A.getHeads(doc)), prefix);
     return doc;
   };
   return {
@@ -157,7 +157,7 @@ test("one repaired publication keeps concurrent human and tool edits on their ow
   );
   const merged = A.merge(A.merge(human, agent), maintenance);
   f.activity.changed(
-    merged,
+    A.getHeads(merged),
     A.getHeads(base),
     A.diff(merged, A.getHeads(base), A.getHeads(merged)),
     prefix,
@@ -191,7 +191,7 @@ test("an observation counts its own changes, not the ones committed after it", (
       }),
       (d) => A.splice(d, f.path, end, 0, "y"),
     );
-  f.activity.changed(doc, before, A.diff(doc, before, A.getHeads(doc)), prefix);
+  f.activity.changed(A.getHeads(doc), before, A.diff(doc, before, A.getHeads(doc)), prefix);
   assert.deepEqual(f.activity.read(doc), {
     active_nodes: [
       { node_id: first, seconds_since_edit: 0, author_kind: "human" },
@@ -225,4 +225,39 @@ test("an unexpected history projection failure yields an incomplete hint for the
   assert.deepEqual(f.activity.read(f.doc()), { active_nodes_truncated: true });
   f.time(130_000);
   assert.deepEqual(f.activity.read(f.doc()), {});
+});
+
+test("the hint gives way to content: entries first, then the incomplete flag", () => {
+  const size = (body) => JSON.stringify(body).length;
+  const entry = (i) => ({ node_id: `${i}@ab`, seconds_since_edit: 1, author_kind: "human" });
+  const content = { markdown: "x".repeat(100) };
+  // Room for one entry and the flag.
+  const some = { ...content, active_nodes: [entry(1), entry(2), entry(3)] };
+  const roomForOne = size({ ...content, active_nodes: [entry(1)], active_nodes_truncated: true });
+  fitActiveNodes(some, (body) => size(body) <= roomForOne);
+  assert.deepEqual(some, { ...content, active_nodes: [entry(1)], active_nodes_truncated: true });
+  // Room for the content alone: no entry and no flag, so the read still fits.
+  const none = { ...content, active_nodes: [entry(1)] };
+  fitActiveNodes(none, (body) => size(body) <= size(content));
+  assert.deepEqual(none, content);
+  // A summary that is only the flag gives way too.
+  const flagOnly = { ...content, active_nodes_truncated: true };
+  fitActiveNodes(flagOnly, (body) => size(body) <= size(content));
+  assert.deepEqual(flagOnly, content);
+  // With room, the flag stays.
+  const roomy = { ...content, active_nodes_truncated: true };
+  fitActiveNodes(roomy, () => true);
+  assert.deepEqual(roomy, { ...content, active_nodes_truncated: true });
+});
+
+test("a commit is recorded by its heads, with no document", () => {
+  const f = fixture();
+  const before = A.getHeads(f.doc());
+  const doc = A.change(A.clone(f.doc(), { actor: "99887766" }), (d) =>
+    A.splice(d, f.path, 2, 0, "x"),
+  );
+  const heads = A.getHeads(doc);
+  f.activity.changed(heads, before, A.diff(doc, before, heads), prefix);
+  assert.equal(f.activity.read(doc).active_nodes.length, 1);
+  assert.equal(f.activity.changed.length, 4, "heads, beforeHeads, patches and the host prefix");
 });
