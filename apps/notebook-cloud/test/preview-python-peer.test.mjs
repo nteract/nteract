@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
 import { RuntimeStatePeerHandle } from "../src/runtimed-wasm.ts";
 import { initializeTestRuntimedWasm } from "./runtimed-wasm-test-loader.ts";
-import { PythonRuntimePeer } from "../../preview-python/src/runtime-peer.js";
-import { createOutputPreparer } from "../../preview-python/src/output-manifests.js";
+import { PythonRuntimePeer } from "../../preview-python/src/runtime-peer.ts";
+import { createOutputPreparer } from "../../preview-python/src/output-manifests.ts";
 import { prepare_output_content } from "../../notebook/src/wasm/runtimed-wasm/runtimed_wasm.js";
 before(initializeTestRuntimedWasm);
 

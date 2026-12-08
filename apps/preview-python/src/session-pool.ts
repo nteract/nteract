@@ -1,20 +1,83 @@
+import type { PackageManifest, PackageResult } from "./package-service.ts";
+import type { PythonExecution, PythonExecutionResult, PythonLiveEvent } from "./runtime-peer.ts";
+
+export interface PoolRuntimeInfo {
+  instanceId?: string;
+  linearMemory?: number;
+  installed?: string[];
+  included?: string[];
+  startupMs?: number;
+  [key: string]: unknown;
+}
+
+export interface PoolRuntime {
+  info: PoolRuntimeInfo;
+  execute(
+    execution: PythonExecution,
+    options?: { onLive?: (event: PythonLiveEvent) => void },
+  ): Promise<PythonExecutionResult>;
+  install?(payload: unknown): Promise<unknown>;
+  dispose(): Promise<void>;
+}
+
+export interface SessionPoolOptions {
+  create: () => Promise<PoolRuntime>;
+  maxSessions?: number;
+  warmCount?: number;
+  idleMs?: number;
+  clock?: () => number;
+  maxSessionsPerOwner?: number;
+}
+
+type CandidateResult =
+  | { runtime: PoolRuntime; error?: undefined }
+  | { runtime?: undefined; error: unknown };
+
+interface SessionEntry {
+  owner: string;
+  releaseOwner: () => void;
+  runtime: PoolRuntime | null;
+  ready: Promise<PoolRuntimeInfo> | null;
+  lastUsed: number;
+  busy: boolean;
+  executions: Set<string>;
+  packageOperations: Set<string>;
+  installed: string[];
+  included: string[];
+  packageManifest?: PackageManifest;
+  packageDamaged?: boolean;
+  packageAbort: AbortController | null;
+  cancelled: boolean;
+  cleanupComplete: boolean;
+  closing: Promise<void> | undefined;
+}
+
+function isRetainedError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    (error as { runtimeRetained?: unknown }).runtimeRetained === true
+  );
+}
+
 /** Only these failures prove this session generation cannot be resumed. */
 export class SessionLostError extends Error {}
 
 /** Clean runtimes are assigned once; released tenant state is always destroyed. */
 export class SessionPool {
-  #create;
-  #sessions = new Map();
-  #warm = [];
+  #create: () => Promise<PoolRuntime>;
+  #sessions = new Map<string, SessionEntry>();
+  #warm: Promise<CandidateResult>[] = [];
   #warmQuarantined = false;
   #closed = false;
-  #clock;
-  #maxSessions;
-  #warmCount;
-  #idleMs;
+  #clock: () => number;
+  #maxSessions: number;
+  #warmCount: number;
+  #idleMs: number;
   #runtimeCount = 0;
-  #ownerCounts = new Map();
-  #maxSessionsPerOwner;
+  #ownerCounts = new Map<string, number>();
+  #maxSessionsPerOwner: number;
+  onRelease?: (key: string) => Promise<void> | void;
 
   constructor({
     create,
@@ -23,7 +86,7 @@ export class SessionPool {
     idleMs = 15 * 60_000,
     clock = Date.now,
     maxSessionsPerOwner = maxSessions,
-  }) {
+  }: SessionPoolOptions) {
     if (!Number.isInteger(maxSessions) || maxSessions < 1) throw new Error("Invalid session limit");
     if (!Number.isInteger(warmCount) || warmCount < 0 || warmCount > maxSessions)
       throw new Error("Invalid warm pool size");
@@ -42,7 +105,7 @@ export class SessionPool {
     this.#idleMs = idleMs;
   }
 
-  #fresh() {
+  #fresh(): Promise<CandidateResult> {
     // Settled failures are retained for admission to report, never unhandled.
     if (this.#runtimeCount >= this.#maxSessions)
       throw new Error("Python (sandboxed) capacity reached");
@@ -50,13 +113,17 @@ export class SessionPool {
     return Promise.resolve()
       .then(this.#create)
       .then(
-        (runtime) => {
-          let disposal;
+        (runtime): CandidateResult => {
+          let disposal: Promise<void> | undefined;
           return {
             runtime: {
               info: runtime.info,
               execute: (execution, options) => runtime.execute(execution, options),
-              install: (payload) => runtime.install(payload),
+              install: (payload) => {
+                if (!runtime.install)
+                  return Promise.reject(new Error("Package installation is unsupported"));
+                return runtime.install(payload);
+              },
               dispose: () =>
                 (disposal ??= Promise.resolve()
                   .then(async () => {
@@ -70,23 +137,23 @@ export class SessionPool {
             },
           };
         },
-        (error) => {
+        (error): CandidateResult => {
           // Trusted factory reports uncertain host cleanup; quarantine the
           // reservation rather than admitting beyond the deployment limit.
-          if (error?.runtimeRetained !== true) this.#runtimeCount--;
+          if (!isRetainedError(error)) this.#runtimeCount--;
           return { error };
         },
       );
   }
 
-  warm() {
+  warm(): void {
     if (this.#closed || this.#warmQuarantined) return;
     while (this.#warm.length < this.#warmCount && this.#runtimeCount < this.#maxSessions) {
       const candidate = this.#fresh();
       this.#warm.push(candidate);
       void candidate.then((result) => {
-        if (result.error) {
-          if (result.error.runtimeRetained === true) this.#warmQuarantined = true;
+        if ("error" in result && result.error !== undefined) {
+          if (isRetainedError(result.error)) this.#warmQuarantined = true;
           const index = this.#warm.indexOf(candidate);
           if (index !== -1) this.#warm.splice(index, 1);
           // A normal startup failure can retry on later discovery. Unconfirmed
@@ -97,19 +164,25 @@ export class SessionPool {
     }
   }
 
-  async prewarm() {
+  async prewarm(): Promise<PoolRuntimeInfo[]> {
     this.warm();
     const results = await Promise.all(this.#warm);
-    for (const result of results) if (result.error) throw result.error;
-    return results.map((result) => result.runtime.info);
+    for (const result of results) {
+      if ("error" in result && result.error !== undefined) throw result.error;
+    }
+    return results.map((result) => (result as { runtime: PoolRuntime }).runtime.info);
   }
 
-  has(key) {
+  has(key: string): boolean {
     const session = this.#sessions.get(key);
     return !this.#closed && !!session && !session.cancelled;
   }
 
-  async open(key, owner = key, { resumeOnly = false } = {}) {
+  async open(
+    key: string,
+    owner = key,
+    { resumeOnly = false }: { resumeOnly?: boolean } = {},
+  ): Promise<PoolRuntimeInfo> {
     if (this.#closed) throw new Error("Provider is closed");
     if (typeof key !== "string" || !key) throw new Error("Missing session identity");
     if (typeof owner !== "string" || !owner) throw new Error("Missing session owner");
@@ -117,6 +190,7 @@ export class SessionPool {
     if (session) {
       if (session.owner !== owner) throw new Error("Session owner mismatch");
       if (session.cancelled) throw new SessionLostError("Session is being released");
+      if (!session.ready) throw new Error("Session initialization missing");
       return session.ready;
     }
     if (resumeOnly) throw new SessionLostError("Session expired; allocate a new runtime session");
@@ -134,8 +208,8 @@ export class SessionPool {
     const releaseOwner = () => {
       if (!reserved) return;
       reserved = false;
-      const remaining = this.#ownerCounts.get(owner) - 1;
-      if (remaining) this.#ownerCounts.set(owner, remaining);
+      const remaining = (this.#ownerCounts.get(owner) ?? 0) - 1;
+      if (remaining > 0) this.#ownerCounts.set(owner, remaining);
       else this.#ownerCounts.delete(owner);
     };
     session = {
@@ -155,15 +229,16 @@ export class SessionPool {
       closing: undefined,
     };
     this.#sessions.set(key, session);
-    session.ready = candidate.then(async ({ runtime, error }) => {
-      if (error) {
-        if (warmCandidate || error?.runtimeRetained !== true) {
+    session.ready = candidate.then(async (settled) => {
+      if (!settled.runtime) {
+        if (warmCandidate || !isRetainedError(settled.error)) {
           releaseOwner();
           session.cleanupComplete = true;
           if (this.#sessions.get(key) === session) this.#sessions.delete(key);
         }
-        throw error;
+        throw settled.error;
       }
+      const runtime = settled.runtime;
       session.runtime = runtime;
       session.installed = runtime.info.installed ?? [];
       session.included = runtime.info.included ?? [];
@@ -180,11 +255,15 @@ export class SessionPool {
     return session.ready;
   }
 
-  async execute(key, execution, options) {
+  async execute(
+    key: string,
+    execution: PythonExecution,
+    options?: { onLive?: (event: PythonLiveEvent) => void },
+  ): Promise<PythonExecutionResult> {
     const session = this.#sessions.get(key);
     if (!session) throw new Error("Session expired; allocate a new runtime session");
     await session.ready;
-    if (this.#sessions.get(key) !== session || session.cancelled)
+    if (this.#sessions.get(key) !== session || session.cancelled || !session.runtime)
       throw new Error("Session was replaced");
     if (session.busy) throw new Error("Session is already executing");
     if (session.packageDamaged) throw new Error("Package state is uncertain; restart Python");
@@ -210,7 +289,7 @@ export class SessionPool {
     }
   }
 
-  async release(key, expected = this.#sessions.get(key)) {
+  async release(key: string, expected = this.#sessions.get(key)): Promise<void> {
     if (!expected || this.#sessions.get(key) !== expected) return;
     expected.cancelled = true;
     expected.packageAbort?.abort();
@@ -223,7 +302,7 @@ export class SessionPool {
         }
       }
       if (!expected.cleanupComplete) {
-        await expected.runtime.dispose();
+        await expected.runtime?.dispose();
         expected.releaseOwner();
         expected.cleanupComplete = true;
       }
@@ -235,11 +314,19 @@ export class SessionPool {
     return expected.closing;
   }
 
-  async packages(key, operationId, operation) {
+  async packages(
+    key: string,
+    operationId: unknown,
+    operation: (session: {
+      runtime: PoolRuntime;
+      installed: string[];
+      signal: AbortSignal;
+    }) => Promise<PackageResult>,
+  ): Promise<PackageResult> {
     const session = this.#sessions.get(key);
     if (!session) throw new Error("Session expired; start a new Python session");
     await session.ready;
-    if (this.#sessions.get(key) !== session || session.cancelled)
+    if (this.#sessions.get(key) !== session || session.cancelled || !session.runtime)
       throw new Error("Session was replaced");
     if (session.busy) throw new Error("Python is busy. Wait for the current operation and retry.");
     if (session.packageDamaged) throw new Error("Package state is uncertain; restart Python");
@@ -268,7 +355,7 @@ export class SessionPool {
         session.installed = result.installed;
         session.packageManifest = result.manifest;
       }
-      if (result.needs_restart) session.packageDamaged = true;
+      if (result.status === "error" && result.needs_restart) session.packageDamaged = true;
       return result;
     } finally {
       session.busy = false;
@@ -277,7 +364,11 @@ export class SessionPool {
     }
   }
 
-  packageInventory(key) {
+  packageInventory(key: string): {
+    installed: string[];
+    included: string[];
+    manifest: PackageManifest | null;
+  } {
     const session = this.#sessions.get(key);
     if (!session || session.cancelled) throw new SessionLostError("Python session is unavailable");
     if (!session.runtime) throw new Error("Python session is still starting");
@@ -290,7 +381,11 @@ export class SessionPool {
     };
   }
 
-  inspect(key) {
+  inspect(
+    key: string,
+  ):
+    | { phase: "absent"; busy?: undefined; lastUsed?: undefined }
+    | { phase: "releasing" | "ready" | "allocating"; busy: boolean; lastUsed: number } {
     const session = this.#sessions.get(key);
     if (!session) return { phase: "absent" };
     return {
@@ -300,16 +395,18 @@ export class SessionPool {
     };
   }
 
-  async expire() {
+  async expire(): Promise<void> {
     const now = this.#clock();
-    const pending = [];
+    const pending: Promise<void>[] = [];
     for (const [key, session] of this.#sessions) {
       if (session.cancelled || (!session.busy && now - session.lastUsed >= this.#idleMs))
         pending.push(this.release(key, session));
     }
     const results = await Promise.allSettled(pending);
     this.warm();
-    const failures = results.filter((result) => result.status === "rejected");
+    const failures = results.filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
     if (failures.length)
       throw new AggregateError(
         failures.map((result) => result.reason),
@@ -317,7 +414,7 @@ export class SessionPool {
       );
   }
 
-  async close() {
+  async close(): Promise<void> {
     this.#closed = true;
     const results = await Promise.allSettled([
       ...Array.from(this.#sessions.keys(), (key) => this.release(key)),
@@ -326,7 +423,9 @@ export class SessionPool {
         await runtime?.dispose();
       }),
     ]);
-    const failures = results.filter((result) => result.status === "rejected");
+    const failures = results.filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
     if (failures.length)
       throw new AggregateError(
         failures.map((result) => result.reason),

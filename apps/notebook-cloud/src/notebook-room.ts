@@ -16,12 +16,12 @@ import {
   type WorkstationLeaseRecord,
 } from "./compute-session-index.ts";
 import { identityDisplayLabel } from "./display-label.ts";
-import { CLOUD_RUNTIME_IDLE_MS } from "../../preview-python/src/lifecycle-policy.js";
+import { CLOUD_RUNTIME_IDLE_MS } from "../../preview-python/src/lifecycle-policy.ts";
 import { ManagedPythonRoom, ManagedPythonSessionLostError } from "./managed-python-room.ts";
 import {
   packageManifest,
   removeSavedRequirement,
-} from "../../preview-python/src/package-service.js";
+} from "../../preview-python/src/package-service.ts";
 import {
   ensureManagedPythonWorkstation,
   managedPythonStub,

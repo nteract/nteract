@@ -2,39 +2,69 @@ import {
   PackageAcquisition,
   validateLockedWheel,
   validateRequirements,
-} from "./package-resolver.js";
-import { PACKAGE_ACQUISITION_MS } from "./package-limits.js";
+  type DownloadedWheel,
+  type LockedWheel,
+  type PackageResolver,
+} from "./package-resolver.ts";
+import { PACKAGE_ACQUISITION_MS } from "./package-limits.ts";
+
+export type { LockedWheel };
+
+export interface PackageManifest {
+  version: 1;
+  pyodide: string;
+  requirements: string[];
+  wheels: LockedWheel[];
+}
+
+export type PackageResult =
+  | { status: "ready"; installed: string[]; manifest: PackageManifest }
+  | { status: "error"; code?: string; error: string; needs_restart: boolean };
+
+export interface PackageInstallRuntime {
+  install?(payload: { wheels: DownloadedWheel[]; requirements: string[] }): Promise<unknown>;
+}
+
+export interface PackageOperationInput {
+  operation: string;
+  manifest?: unknown;
+  requirement?: unknown;
+}
 
 export const PACKAGE_RUNTIME_VERSION = "0.29.4";
-export const packageName = (requirement) =>
+
+export const packageName = (requirement: string): string | undefined =>
   requirement
     .match(/^[A-Za-z0-9][A-Za-z0-9._-]*/)?.[0]
     .toLowerCase()
     .replace(/[-_.]+/g, "-");
 
-export function packageManifest(value) {
+export function packageManifest(value: unknown): PackageManifest {
   if (value == null)
     return { version: 1, pyodide: PACKAGE_RUNTIME_VERSION, requirements: [], wheels: [] };
+  const candidate = typeof value === "object" ? (value as Record<string, unknown>) : undefined;
   if (
-    value.version !== 1 ||
+    !candidate ||
+    candidate.version !== 1 ||
     // Both releases use Python 3.13. Only verified py3-none-any wheels can be
     // restored, and install() must still prove all requirements against the new
     // bundled inventory before a migrated manifest can be published.
-    !["0.28.3", PACKAGE_RUNTIME_VERSION].includes(value.pyodide) ||
-    !Array.isArray(value.wheels) ||
-    value.wheels.length > 32
+    typeof candidate.pyodide !== "string" ||
+    !["0.28.3", PACKAGE_RUNTIME_VERSION].includes(candidate.pyodide) ||
+    !Array.isArray(candidate.wheels) ||
+    candidate.wheels.length > 32
   )
     throw new Error(
       "This notebook's package lock is incompatible with this Python runtime. Clear saved packages, restart Python, then add the packages again.",
     );
-  const requirements = validateRequirements(value.requirements);
-  const wheels = value.wheels.map(validateLockedWheel);
+  const requirements = validateRequirements(candidate.requirements);
+  const wheels = candidate.wheels.map(validateLockedWheel);
   if (new Set(wheels.map((wheel) => wheel.name)).size !== wheels.length)
     throw new Error("Duplicate locked package");
   return { version: 1, pyodide: PACKAGE_RUNTIME_VERSION, requirements, wheels };
 }
 
-export function removeRequirement(manifest, requirement) {
+export function removeRequirement(manifest: PackageManifest, requirement: string): PackageManifest {
   const name = packageName(requirement);
   const requirements = manifest.requirements.filter((req) => packageName(req) !== name);
   const retained = new Set(requirements.map(packageName));
@@ -50,20 +80,22 @@ export function removeRequirement(manifest, requirement) {
 }
 
 /** Recovery never has to validate or download artifacts that it removes. */
-export function removeSavedRequirement(value, requirement) {
+export function removeSavedRequirement(value: unknown, requirement: string): PackageManifest {
   try {
     return removeRequirement(packageManifest(value), requirement);
   } catch {
-    const requirements = validateRequirements(value?.requirements);
+    const candidate =
+      value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+    const requirements = validateRequirements(candidate?.requirements);
     const remaining = requirements.filter((req) => packageName(req) !== packageName(requirement));
     if (!remaining.length) return packageManifest(null);
     // Retain user intent and the stale lock marker. A remaining stale lock must
     // still block execution until the owner removes all requirements or clears them.
-    return { ...value, requirements: remaining };
+    return { ...candidate, requirements: remaining } as PackageManifest;
   }
 }
 
-function inventory(value) {
+function inventory(value: unknown): string[] {
   if (
     !Array.isArray(value) ||
     value.length > 256 ||
@@ -75,22 +107,44 @@ function inventory(value) {
     )
   )
     throw new Error("Invalid package inventory");
-  return value;
+  return value as string[];
 }
 
 /** Trusted provider operation, executed under the tenant pool's busy guard. */
-export async function installPackageManifest({ key, runtime, installed, signal }, input, resolver) {
+export async function installPackageManifest(
+  {
+    key,
+    runtime,
+    installed,
+    signal,
+  }: {
+    key: string;
+    runtime: PackageInstallRuntime;
+    installed: string[];
+    signal: AbortSignal;
+  },
+  input: PackageOperationInput,
+  resolver?: PackageResolver,
+): Promise<PackageResult> {
   const sessionSignal = signal;
   signal = AbortSignal.any([signal, AbortSignal.timeout(PACKAGE_ACQUISITION_MS)]);
   const previous = packageManifest(input.manifest);
-  const lockedFor = input.operation === "restore" ? input.manifest?.pyodide : undefined;
-  let plan;
+  const rawManifest =
+    input.manifest && typeof input.manifest === "object"
+      ? (input.manifest as Record<string, unknown>)
+      : undefined;
+  const lockedFor =
+    input.operation === "restore" && typeof rawManifest?.pyodide === "string"
+      ? rawManifest.pyodide
+      : undefined;
+  let plan: { requirements: string[]; wheels: DownloadedWheel[] };
   if (input.operation === "restore") {
     const acquisition = new PackageAcquisition({ signal });
-    const wheels = [];
+    const wheels: DownloadedWheel[] = [];
     for (const wheel of previous.wheels) wheels.push(await acquisition.download(wheel));
     plan = { requirements: previous.requirements, wheels };
   } else if (input.operation === "add") {
+    if (!resolver) throw new Error("Package resolver unavailable");
     const [requirement] = validateRequirements([input.requirement]);
     const name = packageName(requirement);
     const requirements = [
@@ -123,7 +177,12 @@ export async function installPackageManifest({ key, runtime, installed, signal }
       needs_restart: false,
     };
   }
-  const current = new Map(inventory(installed).map((spec) => spec.split("==")));
+  const current = new Map(
+    inventory(installed).map((spec) => {
+      const [pkgName, pkgVersion] = spec.split("==");
+      return [pkgName, pkgVersion] as const;
+    }),
+  );
   if (
     plan.wheels.some(
       (wheel) => current.has(wheel.name) && current.get(wheel.name) !== wheel.version,
@@ -137,11 +196,12 @@ export async function installPackageManifest({ key, runtime, installed, signal }
     };
   }
   const wheels = plan.wheels.filter((wheel) => !current.has(wheel.name));
-  let result;
+  let resultInstalled: string[];
   try {
     // Even an empty/malformed saved lock must prove its requirements against
     // the interpreter. An empty wheel list is not evidence of restoration.
-    result = await runtime.install({
+    if (!runtime.install) throw new Error("Package installation is unsupported");
+    const raw = await runtime.install({
       wheels,
       requirements: [
         ...plan.requirements,
@@ -151,7 +211,8 @@ export async function installPackageManifest({ key, runtime, installed, signal }
     // Acquisition has finished. Installation has its own terminating deadline;
     // a late acquisition timer cannot negate an already confirmed result.
     sessionSignal.throwIfAborted();
-    if (result.status !== "ready")
+    const result = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+    if (result?.status !== "ready")
       return {
         status: "error",
         error:
@@ -160,8 +221,8 @@ export async function installPackageManifest({ key, runtime, installed, signal }
             : "Installation failed. Some packages may have changed; saved requirements are unchanged.",
         needs_restart: true,
       };
-    inventory(result.installed);
-    if (plan.wheels.some((wheel) => !result.installed.includes(`${wheel.name}==${wheel.version}`)))
+    resultInstalled = inventory(result.installed);
+    if (plan.wheels.some((wheel) => !resultInstalled.includes(`${wheel.name}==${wheel.version}`)))
       throw new Error("Package inventory does not confirm installation");
   } catch {
     return {
@@ -172,7 +233,7 @@ export async function installPackageManifest({ key, runtime, installed, signal }
   }
   return {
     status: "ready",
-    installed: result.installed,
+    installed: resultInstalled,
     manifest: {
       version: 1,
       pyodide: PACKAGE_RUNTIME_VERSION,

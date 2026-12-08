@@ -1,22 +1,32 @@
-import { installPackageManifest } from "./package-service.js";
-import { safePackageFailure } from "./package-resolver.js";
-import { SessionLostError } from "./session-pool.js";
-import { PackageAdmission } from "./package-admission.js";
+import { installPackageManifest, type PackageOperationInput } from "./package-service.ts";
+import { safePackageFailure, type PackageResolver } from "./package-resolver.ts";
+import { SessionLostError, type SessionPool } from "./session-pool.ts";
+import { PackageAdmission } from "./package-admission.ts";
+import type { PythonExecution } from "./runtime-peer.ts";
+
+export interface ProviderFenceStorage {
+  get(key: string): Promise<unknown>;
+  put(key: string, value: unknown): Promise<void>;
+}
 
 /** Internal service-binding protocol. Never mount this on a public route. */
-export function createProviderService(pool, storage, packageResolver) {
+export function createProviderService(
+  pool: SessionPool,
+  storage?: ProviderFenceStorage,
+  packageResolver?: PackageResolver,
+): { fetch(request: Request): Promise<Response> } {
   const packageAdmission = new PackageAdmission();
   // Only admission/fencing is serialized. Never hold this queue while Python
   // initializes or executes: close must be able to interrupt either operation.
-  let mutations = Promise.resolve();
-  const closed = new Set();
-  const mutate = (fn) => {
+  let mutations: Promise<unknown> = Promise.resolve();
+  const closed = new Set<string>();
+  const mutate = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = mutations.then(fn);
     mutations = next.catch(() => undefined);
     return next;
   };
   return {
-    async fetch(request) {
+    async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname;
       if (path === "/health" && request.method === "GET") {
         return Response.json({
@@ -41,7 +51,7 @@ export function createProviderService(pool, storage, packageResolver) {
       // dimension to prevent sessions crossing owners/notebooks/generations.
       const body = await request.text();
       if (body.length > 1_100_000) return new Response("Request too large", { status: 413 });
-      let input;
+      let input: unknown;
       try {
         input = JSON.parse(body);
       } catch {
@@ -49,12 +59,14 @@ export function createProviderService(pool, storage, packageResolver) {
       }
       if (!input || typeof input !== "object" || Array.isArray(input))
         return new Response("Invalid request", { status: 400 });
-      const parts = [input.ownerPrincipal, input.notebookId, input.sessionId];
+      const payload = input as Record<string, unknown>;
+      const parts = [payload.ownerPrincipal, payload.notebookId, payload.sessionId];
       if (
         parts.some((part) => typeof part !== "string" || part.length === 0 || part.length > 512)
       ) {
         return new Response("Invalid session identity", { status: 400 });
       }
+      const ownerPrincipal = payload.ownerPrincipal as string;
       const key = JSON.stringify(parts);
       try {
         // Inspect only the in-memory interpreter. Saved release fences and
@@ -73,15 +85,18 @@ export function createProviderService(pool, storage, packageResolver) {
               if (storage) await storage.put(fence, true);
               else closed.add(key);
               return {
-                operation: Promise.all([pool.release(key), packageResolver?.disposeSession?.(key)]),
+                operation: Promise.all([
+                  pool.release(key),
+                  packageResolver?.disposeSession?.(key),
+                ]) as Promise<unknown>,
               };
             }
             if (storage ? await storage.get(fence) : closed.has(key))
               throw new SessionLostError("Session was released; allocate a new runtime session");
             return {
-              operation: pool.open(key, input.ownerPrincipal, {
-                resumeOnly: input.resumeOnly === true,
-              }),
+              operation: pool.open(key, ownerPrincipal, {
+                resumeOnly: payload.resumeOnly === true,
+              }) as Promise<unknown>,
             };
           });
           // Attach rejection handling before yielding the admission queue.
@@ -92,9 +107,13 @@ export function createProviderService(pool, storage, packageResolver) {
         if (path === "/packages") {
           try {
             return Response.json(
-              await pool.packages(key, input.operation_id, (session) =>
-                packageAdmission.run(input.ownerPrincipal, session.signal, () =>
-                  installPackageManifest({ ...session, key }, input, packageResolver),
+              await pool.packages(key, payload.operation_id, (session) =>
+                packageAdmission.run(ownerPrincipal, session.signal, () =>
+                  installPackageManifest(
+                    { ...session, key },
+                    payload as unknown as PackageOperationInput,
+                    packageResolver,
+                  ),
                 ),
               ),
             );
@@ -104,17 +123,18 @@ export function createProviderService(pool, storage, packageResolver) {
             return Response.json(safePackageFailure(error));
           }
         }
-        if (input.stream === true) {
+        const execution = payload.execution as PythonExecution;
+        if (payload.stream === true) {
           // NDJSON: advisory live events, then one {"type":"result"} line or a
           // terminal {"type":"error"} line (the HTTP status is already sent).
-          const { readable, writable } = new TransformStream();
+          const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
           const writer = writable.getWriter();
           const encoder = new TextEncoder();
-          const line = (event) =>
+          const line = (event: unknown) =>
             writer.write(encoder.encode(JSON.stringify(event) + "\n")).catch(() => undefined);
           void (async () => {
             try {
-              const result = await pool.execute(key, input.execution, {
+              const result = await pool.execute(key, execution, {
                 onLive: (event) => void line(event),
               });
               await line({ type: "result", result });
@@ -126,7 +146,7 @@ export function createProviderService(pool, storage, packageResolver) {
           })();
           return new Response(readable, { headers: { "content-type": "application/x-ndjson" } });
         }
-        return Response.json(await pool.execute(key, input.execution));
+        return Response.json(await pool.execute(key, execution));
       } catch (error) {
         return Response.json(
           {

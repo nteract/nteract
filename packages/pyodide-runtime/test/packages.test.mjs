@@ -4,13 +4,13 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPyodide } from "pyodide";
-import { includedPackageInventory } from "../runtime/package-inventory.js";
+import { includedPackageInventory } from "../runtime/package-inventory.ts";
 import {
   PackageResolver,
   PackageAcquisition,
   validateRequirements,
   validateLockedWheel,
-} from "../../../apps/preview-python/src/package-resolver.js";
+} from "../../../apps/preview-python/src/package-resolver.ts";
 
 const root = new URL("../", import.meta.url);
 async function pythonPackages() {

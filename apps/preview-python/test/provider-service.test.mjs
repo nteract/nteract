@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SessionPool } from "../src/session-pool.js";
-import { createProviderService } from "../src/provider-service.js";
+import { SessionPool } from "../src/session-pool.ts";
+import { createProviderService } from "../src/provider-service.ts";
 
 test("only confirmed missing or released generations carry a session_lost code", async (t) => {
   let storageFails = false;

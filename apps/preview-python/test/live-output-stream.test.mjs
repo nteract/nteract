@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { concatMap, takeUntil } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
-import { liveOutputBatches } from "../src/live-output-stream.js";
+import { liveOutputBatches } from "../src/live-output-stream.ts";
 
 const stdout = (text) => ({ type: "stream", name: "stdout", text });
 const stderr = (text) => ({ type: "stream", name: "stderr", text });

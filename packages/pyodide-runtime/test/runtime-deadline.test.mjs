@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runWithDeadline } from "../src/runtime-deadline.js";
+import { runWithDeadline } from "../src/runtime-deadline.ts";
 
 test("deadline waits for host termination and normalizes invalidation rejection", async () => {
   let invalidate;

@@ -2,7 +2,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeTestRuntimedWasm } from "./runtimed-wasm-test-loader.ts";
 import { prepare_output_content } from "../../notebook/src/wasm/runtimed-wasm/runtimed_wasm.js";
-import { createOutputPreparer } from "../../preview-python/src/output-manifests.js";
+import { createOutputPreparer } from "../../preview-python/src/output-manifests.ts";
 before(initializeTestRuntimedWasm);
 
 test("rich Python outputs use canonical MIME decoding and uploaded content references", async () => {

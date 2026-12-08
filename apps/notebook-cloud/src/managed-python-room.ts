@@ -10,13 +10,13 @@ import {
   type PythonExecution,
   type PythonExecutionResult,
   type PythonLiveEvent,
-} from "../../preview-python/src/runtime-peer.js";
-import { createOutputPreparer } from "../../preview-python/src/output-manifests.js";
+} from "../../preview-python/src/runtime-peer.ts";
+import { createOutputPreparer } from "../../preview-python/src/output-manifests.ts";
 import {
   packageManifest,
   type PackageManifest,
   type PackageResult,
-} from "../../preview-python/src/package-service.js";
+} from "../../preview-python/src/package-service.ts";
 
 /** The provider definitively refused to reopen or use this session generation. */
 export class ManagedPythonSessionLostError extends Error {}

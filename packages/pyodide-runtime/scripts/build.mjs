@@ -37,7 +37,7 @@ for (const name of ["_traceback.py", "_redact.py", "_format.py"])
 await writeFile(resolve(root, "dist/bootstrap.json"), JSON.stringify(bootstrap));
 await build({
   absWorkingDir: root,
-  entryPoints: ["runtime/worker.js"],
+  entryPoints: ["runtime/worker.ts"],
   outfile: "dist/session.js",
   bundle: true,
   format: "esm",
@@ -60,7 +60,7 @@ await build({
     "globalThis.self": "self",
     "globalThis.importScripts": "importScripts",
   },
-  inject: ["runtime/assets.js"],
+  inject: ["runtime/assets.ts"],
   plugins: [
     {
       name: "pinned-sentinel",
