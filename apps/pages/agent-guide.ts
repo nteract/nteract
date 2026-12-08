@@ -261,9 +261,9 @@ ${part.authErrorItems}
   list beside a list of the same kind: start the new content with another kind
   of node or insert after another node.
 - invalid_delete (400): delete_node can't delete this run as named: node_id and
-  through_node_id span incompatible containers or tables, mix row and top-level ids,
-  are out of order, or include a table's header row (delete the table's node_id
-  to remove the whole table).
+  through_node_id name rows of different tables or items of different lists,
+  mix a row or item id with a top-level id, are out of order, or include a
+  table's header row (delete the table's node_id to remove the whole table).
 - table_column_mismatch (400): insert_markdown after a table row received a row
   whose cell count doesn't match the table's header width.
 - invalid_replace (400): replace_nodes received empty Markdown (use delete_node
@@ -859,8 +859,8 @@ refuses with markdownless_node any range containing a dataframe; exclude it
 from the range, move it with move_nodes, change its source or title with
 set_node, or remove it with delete_node using the node_id read_page's outline
 reports. replace_match and set_node edit around a dataframe without touching
-it. When a dataframe was its block's only node, delete_node leaves one empty
-paragraph in its place. A missing asset is dataset_not_found (404).
+it. Deleting a dataframe can leave one empty paragraph in its place; delete
+that paragraph by its node_id if you don't want it. A missing asset is dataset_not_found (404).
 
 ${part.datasetReaderParagraph}
 

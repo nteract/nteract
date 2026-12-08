@@ -14,6 +14,7 @@ import {
 import { blockMarkdown } from "./richtext.ts";
 import { nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
+import { projectReadComments } from "./read-comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { applyCommentRewrites, moveComments } from "./move-nodes.ts";
 import { markedNode, writeTargets } from "./agent-presence.ts";
@@ -371,4 +372,80 @@ test("read_page_changes reports a run across blocks node by node, removed blocks
     ids(moved).slice(3),
   );
   assert.ok(!changes.some((change) => [a1, c2, d1].includes(change.node_id)));
+});
+
+test("move_nodes with a null anchor lands a cross-block run before the Page's first node, in its own first block", () => {
+  const doc = four();
+  const [a1, a2, , c1, c2, d1] = ids(doc);
+  const { doc: after } = edit(doc, [
+    { op: "move_nodes", node_id: a2, through_node_id: c1, after_node_id: null },
+  ]);
+  assert.deepEqual(read(after).blocks, ["A2\n\nB1\n\nC1\n\nA1", "C2", "D1"]);
+  assert.deepEqual(ids(after).slice(3), [a1, c2, d1]);
+});
+
+test("a whole-block comment on a block a deleted or replaced run removes reads as detached", () => {
+  const doc = four();
+  const [, a2, , c1] = ids(doc);
+  const { comments } = comment(doc, newCommentsDoc(), {
+    action: "add",
+    block_id: "b1",
+    body: "On the whole block",
+  });
+  for (const op of [
+    { op: "delete_node", node_id: a2, through_node_id: c1 },
+    { op: "replace_nodes", node_id: a2, through_node_id: c1, markdown: "X" },
+  ]) {
+    const { doc: after } = edit(doc, [op]);
+    const [thread] = projectReadComments(after, { state: "open" }, comments);
+    assert.equal(thread.node_id, null, op.op);
+    assert.deepEqual(thread.selectionContext, { status: "detached" }, op.op);
+  }
+});
+
+test("read_page_changes reports a replaced run across blocks as its nodes deleted and the new ones inserted", async () => {
+  const { projectReadChanges } = await import("./read-changes.ts");
+  const doc = four();
+  const [a1, a2, b1, c1, c2, d1] = ids(doc);
+  const { doc: after, result } = edit(doc, [
+    { op: "replace_nodes", node_id: a2, through_node_id: c1, markdown: "X\n\nY" },
+  ]);
+  const { changes } = projectReadChanges(after, { since_heads: A.getHeads(doc) });
+  assert.deepEqual(
+    changes.filter((change) => change.change === "deleted").map((change) => change.node_id),
+    [a2, b1, c1],
+  );
+  assert.deepEqual(
+    changes.filter((change) => change.change !== "deleted").map((change) => change.node_id),
+    result.edits[0].nodes,
+  );
+  assert.ok(!changes.some((change) => [a1, c2, d1].includes(change.node_id)));
+});
+
+test("a run that reaches content this build can't place is refused whole", () => {
+  const S = (value) => new A.ImmutableString(value);
+  const base = page("A1", "| a | b |\n| --- | --- |\n| After | 2 |", "C1");
+  const doc = A.change(base, (draft) =>
+    A.splitBlock(
+      draft,
+      ["blocks", "b1", "richText"],
+      draft.blocks.b1.richText.indexOf("After") + 2,
+      {
+        type: S("future-chart"),
+        parents: [S("table"), S("table-row"), S("table-cell")],
+        attrs: {},
+        isEmbed: false,
+      },
+    ),
+  );
+  const a1 = nodeAddresses(doc, "b0")[0];
+  const c1 = nodeAddresses(doc, "b2")[0];
+  for (const op of [
+    { op: "delete_node", node_id: a1, through_node_id: c1 },
+    { op: "replace_nodes", node_id: a1, through_node_id: c1, markdown: "X" },
+    { op: "move_nodes", node_id: a1, through_node_id: c1, after_node_id: null },
+  ]) {
+    refused(doc, [op], "node_not_found", /reads differently from how it's stored/);
+    blockFree(doc, [op]);
+  }
 });

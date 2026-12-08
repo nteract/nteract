@@ -22,8 +22,7 @@ export type Doc = import("@automerge/automerge/slim").Doc<PageDoc>;
  * the block's top-level nodes, and its text range from its marker. */
 export type RangeEnd = { key: string; index: number; start: number; end: number };
 /** The part of a run that one block holds: nodes `index` through `through`
- * of block `key`, over the text `[start, end)`. `whole` when they are all
- * the block's nodes. */
+ * of block `key`, over the text `[start, end)`. */
 export type RangeSegment = {
   key: string;
   index: number;
@@ -31,7 +30,6 @@ export type RangeSegment = {
   start: number;
   end: number;
   count: number;
-  whole: boolean;
 };
 
 /**
@@ -69,7 +67,6 @@ export function rangeSegments(
   };
   if (first.key === last.key) {
     if (last.index < first.index) throw reversed();
-    const count = last.index - first.index + 1;
     return [
       {
         key: first.key,
@@ -77,8 +74,7 @@ export function rangeSegments(
         through: last.index,
         start: first.start,
         end: last.end,
-        count,
-        whole: count === nodeCount(first.key),
+        count: last.index - first.index + 1,
       },
     ];
   }
@@ -98,7 +94,6 @@ export function rangeSegments(
       start: i === 0 ? first.start : 0,
       end: i === keys.length - 1 ? last.end : doc.blocks[key].richText.length,
       count: through - index + 1,
-      whole: index === 0 && through === nodes - 1,
     };
   });
 }

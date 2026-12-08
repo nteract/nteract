@@ -1,10 +1,13 @@
 // replace_nodes: replace a run of top-level nodes (node_id through
-// through_node_id, or node_id alone) in one block with Markdown, keeping
-// every node outside the run, its node_id and its comment anchors intact.
+// through_node_id, or node_id alone) with Markdown, keeping every node
+// outside the run, its node_id and its comment anchors intact. The run may
+// reach several blocks (model/node-range.ts); the new nodes are written in
+// its first.
 //
-// The write is targeted: one A.splice removes [first.start, last.end), then
-// one A.splitBlock per marker and one A.splice per text run writes the new
-// spans at first.start. Marks inherited across [start, end) are cleared with
+// The write is targeted: in the run's first block one A.splice removes the
+// run's segment [first.start, last.end), then one A.splitBlock per marker
+// and one A.splice per text run writes the new spans at first.start. One
+// A.splice removes the run's segment from each block after. Marks inherited across [start, end) are cleared with
 // expand: "after" and each run's marks are applied with markExpand(name), as
 // in model/insert-in-place.ts.
 //

@@ -18,7 +18,7 @@
 import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.ts";
 import { nativeReadSpans, readKind } from "./native-read.ts";
-import { rangeSegments } from "./node-range.ts";
+import { rangeSegments, retireEmptied } from "./node-range.ts";
 import { insertInPlace, spendInPlaceRead } from "./insert-in-place.ts";
 import { selectionContext } from "./comments.ts";
 import { orderedBlockIds } from "./order.ts";
@@ -234,9 +234,9 @@ export function moveNodes(
     A.splice(doc, textPath(segment.key), segment.start, piece.length);
     reads.wrote(segment.key);
     if (!doc.blocks[segment.key].richText.length) {
-      delete doc.blocks[segment.key];
+      // The block the run lands in is still there, so this one is removed.
+      if (retireEmptied(doc, segment.key, true)) emptied.set(segment.key, piece);
       reads.wrote(segment.key);
-      emptied.set(segment.key, piece);
       continue;
     }
     if (reads.tree(segment.key).nodes.length < before.nodes.length - segment.count) {
