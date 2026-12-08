@@ -100,6 +100,12 @@ test("the body for a whole-Page ask and for a view ask", () => {
     url: `https://pages.example:8443/render/${PAGE}?theme=dark&view=sales_by-q1`,
     ...fixed,
   });
+  assert.equal(
+    snapshotRequest(view, "0f8fad5b-d9cb-469f-a165-70867728950e").url,
+    `https://pages.example:8443/render/${PAGE}?theme=dark&view=sales_by-q1&r=0f8fad5b-d9cb-469f-a165-70867728950e`,
+  );
+  for (const callId of ["", "a b", "a&b=c", "x".repeat(65)])
+    assert.throws(() => snapshotRequest(ASK, callId), TypeError, callId);
   assert.equal(cookie.path, renderCookiePath(PAGE), "the path render routes set the cookie on");
   assert.equal(RENDER_NAVIGATION_MS + RENDER_WAIT_MS, 30_000, "the 30 seconds the budget holds");
   assert.ok(RENDER_ABANDON_MS > 30_000 && RENDER_ABANDON_MS < 60_000);
@@ -192,7 +198,18 @@ test("the binding receives the action and the body, and no token", async () => {
   assert.equal(outcome.mediaType, "image/png");
   assert.deepEqual(outcome.report, report());
   assert.equal(outcome.browserMs, 2100);
-  assert.deepEqual(calls, [["snapshot", snapshotRequest(ASK)]]);
+  assert.equal(calls.length, 1);
+  const [[action, sentBody]] = calls;
+  assert.equal(action, "snapshot");
+  const callId = new URL(sentBody.url).searchParams.get("r");
+  assert.match(callId, /^[0-9a-f-]{36}$/, "a random value in the address");
+  assert.deepEqual(sentBody, snapshotRequest(ASK, callId));
+  await renderer.snapshot(ASK);
+  assert.notEqual(
+    calls[1][1].url,
+    sentBody.url,
+    "a repeat is a different body, so no cached answer",
+  );
   assert.ok(!JSON.stringify(calls).includes(TOKEN));
 });
 
@@ -201,8 +218,9 @@ test("the HTTPS call: URL, method, headers, redirect and body", async () => {
   const renderer = pageRenderer(ENV, {
     send: async (url, init) => {
       sent.push({ url, init });
-      return Response.json(ok().value, { headers: { "x-browser-ms-used": "800" } });
+      return Response.json(ok().value, { headers: { "x-browser-ms-used": "799.25" } });
     },
+    callId: () => "call-1",
   });
   const outcome = await renderer.snapshot(ASK);
   assert.equal(outcome.kind, "drawn");
@@ -220,7 +238,11 @@ test("the HTTPS call: URL, method, headers, redirect and body", async () => {
   });
   assert.equal(init.redirect, "error");
   assert.ok(init.signal instanceof AbortSignal);
-  assert.deepEqual(JSON.parse(init.body), snapshotRequest(ASK));
+  assert.deepEqual(JSON.parse(init.body), snapshotRequest(ASK, "call-1"));
+  assert.equal(
+    JSON.parse(init.body).url,
+    `https://pages.example/render/${PAGE}?theme=light&r=call-1`,
+  );
   assert.ok(!init.body.includes(TOKEN), "the token is in the header alone");
 });
 
@@ -372,6 +394,11 @@ test("422 is a timeout, 429 is busy, any other status is an error", () => {
     kind: "timeout",
     browserMs: 30000,
   });
+  assert.deepEqual(
+    classify(422, refusal(6002), { "x-browser-ms-used": "0" }),
+    { kind: "timeout", browserMs: null },
+    "the service reports no time for a wait that ran out; zero is not believed",
+  );
   assert.deepEqual(classify(429, refusal(2001), { "retry-after": "12" }), {
     kind: "busy",
     retryAfterMs: 12_000,
@@ -397,7 +424,7 @@ test("422 is a timeout, 429 is busy, any other status is an error", () => {
   assert.equal(classify(204, ok()).kind, "error", "only 200 is a picture");
 });
 
-test("X-Browser-Ms-Used is believed only as a sane whole number", () => {
+test("X-Browser-Ms-Used is believed only as a sane decimal, rounded up", () => {
   const ms = (value) =>
     browserMsFrom(headers(value === undefined ? {} : { "x-browser-ms-used": value }));
   assert.equal(ms(undefined), null);
@@ -405,7 +432,22 @@ test("X-Browser-Ms-Used is believed only as a sane whole number", () => {
   assert.equal(ms("0"), 0);
   assert.equal(ms(" 1234 "), 1234);
   assert.equal(ms("600000"), 600000);
-  for (const value of ["12.5", "-1", "abc", "", "1e3", "600001", "99999999999999999999"])
+  assert.equal(ms("267.263671875"), 268, "what the live service sends");
+  assert.equal(ms("12.0"), 12);
+  assert.equal(ms("0.001"), 1, "a cost is never rounded down");
+  assert.equal(ms("599999.5"), 600000);
+  for (const value of [
+    "600000.5",
+    "12.",
+    ".5",
+    "1.2.3",
+    "-1",
+    "abc",
+    "",
+    "1e3",
+    "600001",
+    "99999999999999999999",
+  ])
     assert.equal(ms(value), null, value);
 });
 

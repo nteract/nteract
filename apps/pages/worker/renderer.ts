@@ -46,24 +46,33 @@ import { RENDER_COOKIE, renderCookiePath, renderLinksEnabled } from "./render-li
  *
  * - The binding is called as `quickAction("snapshot", body)`. The docs'
  *   examples return its result from a fetch handler, so it is taken to be a
- *   Response; anything else is an error. How the binding takes `cacheTTL` is
- *   not documented, so the binding call does not send it.
+ *   Response; anything else is an error. Live: it is a Response.
+ * - The body's schema is strict. Live: an unknown key answers 400
+ *   `unrecognized_keys`, so the body can carry no field of this module's own.
  * - Over HTTPS the call is a POST to `endpoint` with a bearer token and a
  *   JSON body. `cacheTTL` defaults to five seconds; `endpoint` sets 0, which
  *   turns the service's response cache off.
- * - The response cache, five seconds by default and not switched off on the
- *   binding path, cannot hand a caller a stale picture while the caller keeps
- *   the budget's gap of one render a minute per Page, target and theme
- *   (Decision 7). The report's Page, view and theme are also checked against
- *   the ask (`classifySnapshot`).
+ * - The binding caches too. Live: a repeat of one body answered in
+ *   milliseconds with the first call's picture and the first call's browser
+ *   time. The binding takes no `cacheTTL`, so each call's address carries a
+ *   fresh `r` value (`snapshotRequest`), which the render page ignores. A
+ *   cached answer would be an old picture and its time counted twice.
  * - Success is HTTP 200 with `{ success: true, result: { screenshot, content
- *   } }`: the screenshot base64-encoded, the content the page's HTML.
+ *   } }`: the screenshot base64-encoded, the content the page's HTML. Live:
+ *   as documented.
  * - Every Quick Action response is documented to carry `X-Browser-Ms-Used`,
- *   the browser milliseconds the call used. Whether a failure or a binding
- *   call carries it is not stated, so a missing header is not an error.
+ *   the browser milliseconds the call used. Live: the binding's answers
+ *   carry it, as a decimal such as `267.263671875`, and a call whose wait ran
+ *   out carries `0`.
  * - A 429 means the account is at its limit; it carries `Retry-After` and
- *   `{ success: false, errors: [{ code: 2001 }] }`. A 422 "most often" means
- *   the page did not load or the wait ran out, and is read as a timeout.
+ *   `{ success: false, errors: [{ code: 2001 }] }`. Not seen live.
+ * - A 422 is read as a timeout. Live: a wait that runs out answers 422 with
+ *   error code 6002, after about twice the wait (17 seconds for an 8 second
+ *   wait, 52 for 25).
+ *
+ * "Live" is what twelve calls through a `browser` binding answered on
+ * 2026-12-07, against a public page. A render page, the cookie's arrival and
+ * a 429 are not checked.
  */
 export const BROWSER_RUN = {
   action: "snapshot",
@@ -89,9 +98,12 @@ export const RENDER_NAVIGATION_MS = 5_000;
  * (render-machine.ts RENDER_DEADLINE_MS), so a Page with a widget that never
  * draws still answers with a picture inside this wait. */
 export const RENDER_WAIT_MS = 25_000;
-/** When this client stops waiting for the service. The service needs time
- * past its own 30 seconds of limits to answer; the tool deadline is 60
- * seconds (tool-deadline.ts), and the caller needs some of what is left. */
+/** When this client stops waiting for the service, and answers `timeout`
+ * itself. A render that ends inside the service's limits answers before
+ * this. A wait that runs out does not: the service answers it after about
+ * twice the wait (BROWSER_RUN's notes), past this and close to the tool
+ * deadline of 60 seconds (tool-deadline.ts), so the client never waits for
+ * that answer. */
 export const RENDER_ABANDON_MS = 35_000;
 /** The largest picture taken: the limit on any image asset. */
 export const RENDER_IMAGE_MAX_BYTES = IMAGE_MAX_BYTES;
@@ -120,6 +132,9 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * `signCapability` writes it, `<prefix>.<payload>.<signature>` in base64url,
  * no longer than a render route reads (render-links.ts). */
 const SESSION_TOKEN = /^[A-Za-z0-9._-]{1,4096}$/;
+
+/** What a call's `r` value can be: a UUID's characters. */
+const CALL_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** One render a caller asks for. */
 export type RenderAsk = {
@@ -157,8 +172,12 @@ export type SnapshotRequest = {
  * TypeError that names no value unless the origin is a bare https origin
  * whose host a cookie can name, the Page and view ids have their shapes, the theme is light or dark, and
  * the session can be a render session token.
+ *
+ * `callId`, when given, goes in the address as `r`. A different value makes
+ * a different body, which the service's response cache cannot answer from
+ * an earlier call. The render page reads `theme` and `view` only.
  */
-export function snapshotRequest(ask: RenderAsk): SnapshotRequest {
+export function snapshotRequest(ask: RenderAsk, callId?: string): SnapshotRequest {
   const { origin, pageId, viewId, theme, session } = ask;
   let host: URL;
   try {
@@ -179,9 +198,12 @@ export function snapshotRequest(ask: RenderAsk): SnapshotRequest {
   if (theme !== "light" && theme !== "dark") throw new TypeError("The render theme is unknown");
   if (typeof session !== "string" || !SESSION_TOKEN.test(session))
     throw new TypeError("The render session is malformed");
+  if (callId !== undefined && !CALL_ID.test(callId))
+    throw new TypeError("The render call id is malformed");
   const view = viewId === null ? "" : `&view=${encodeURIComponent(viewId)}`;
+  const call = callId === undefined ? "" : `&r=${callId}`;
   return {
-    url: `${origin}/render/${pageId}?theme=${theme}${view}`,
+    url: `${origin}/render/${pageId}?theme=${theme}${view}${call}`,
     formats: ["content", "screenshot"],
     viewport: { ...RENDER_VIEWPORT },
     cookies: [
@@ -229,12 +251,14 @@ export type ExpectedReport = Pick<RenderAsk, "pageId" | "viewId" | "theme">;
 const plainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-/** The header's browser milliseconds, or null unless it is a whole number
- * no larger than BROWSER_MS_MAX. */
+/** The header's browser milliseconds, rounded up to a whole one, or null
+ * unless it is a plain decimal number no larger than BROWSER_MS_MAX. The
+ * service sends a fraction (`267.263671875`); a budget counts whole
+ * milliseconds and never rounds a cost down. */
 export function browserMsFrom(headers: Headers): number | null {
   const raw = headers.get(BROWSER_RUN.browserMsHeader)?.trim() ?? "";
-  if (!/^\d{1,9}$/.test(raw)) return null;
-  const ms = Number(raw);
+  if (!/^\d{1,9}(\.\d{1,20})?$/.test(raw)) return null;
+  const ms = Math.ceil(Number(raw));
   return ms <= BROWSER_MS_MAX ? ms : null;
 }
 
@@ -310,7 +334,11 @@ export function classifySnapshot(
   const browserMs = browserMsFrom(headers);
   if (status === BROWSER_RUN.busyStatus)
     return { kind: "busy", retryAfterMs: retryAfterMs(headers), browserMs };
-  if (status === BROWSER_RUN.timeoutStatus) return { kind: "timeout", browserMs };
+  // A wait that ran out reports no browser time (`0`), though the browser
+  // ran for the whole wait. A zero is not believed here, so the caller keeps
+  // its full reservation for the call.
+  if (status === BROWSER_RUN.timeoutStatus)
+    return { kind: "timeout", browserMs: browserMs || null };
   if (status !== 200) return failure("The renderer refused", status, browserMs, serviceCode(body));
   if (body.read === "failed")
     return failure(
@@ -444,6 +472,7 @@ const presentString = (value: unknown): string => (typeof value === "string" ? v
  */
 function snapshotWith(
   ask: RenderAsk & { signal?: AbortSignal },
+  callId: () => string,
   transport: (
     request: SnapshotRequest,
     body: string,
@@ -453,7 +482,7 @@ function snapshotWith(
   let request: SnapshotRequest;
   let body: string;
   try {
-    request = snapshotRequest(ask);
+    request = snapshotRequest(ask, callId());
     body = JSON.stringify(request);
   } catch {
     return Promise.resolve(failure("The render request was refused", null, null));
@@ -470,11 +499,15 @@ function snapshotWith(
  * The deployment's renderer, or null when render links are off or it names
  * none. A `BROWSER` binding with `quickAction` wins; otherwise both
  * `PAGES_RENDER_ACCOUNT_ID` and `PAGES_RENDER_API_TOKEN` must be set, and the
- * account id must look like one. `send` stands in for `fetch` in tests.
+ * account id must look like one. `send` stands in for `fetch` in tests, and
+ * `callId` for the random value each call's address carries.
  */
 export function pageRenderer(
   env: RendererEnv,
-  { send = fetch }: { send?: typeof fetch } = {},
+  {
+    send = fetch,
+    callId = () => crypto.randomUUID(),
+  }: { send?: typeof fetch; callId?: () => string } = {},
 ): PageRenderer | null {
   if (!renderLinksEnabled(env)) return null;
   const binding = bindingOf(env.BROWSER);
@@ -482,7 +515,7 @@ export function pageRenderer(
     return {
       transport: "binding",
       snapshot: (ask) =>
-        snapshotWith(ask, async (request) => {
+        snapshotWith(ask, callId, async (request) => {
           let answer: unknown;
           try {
             answer = await binding.quickAction(BROWSER_RUN.action, request);
@@ -499,7 +532,7 @@ export function pageRenderer(
   return {
     transport: "https",
     snapshot: (ask) =>
-      snapshotWith(ask, async (_request, body, signal) => {
+      snapshotWith(ask, callId, async (_request, body, signal) => {
         let response: unknown;
         try {
           response = await send(endpoint, {
