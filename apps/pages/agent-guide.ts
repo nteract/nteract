@@ -1045,7 +1045,7 @@ A result's url may add the title after the id; the id alone identifies the Page.
 read_page also returns schema_features, the non-baseline features the Page uses (new
 Pages list "comments-doc"); if Pages doesn't support one of them, edits fail with code
 unsupported_schema_feature and the Page stays readable.
-Where a deployment turns it on, read_page and read_page_changes also return
+Unless a deployment turns it off, read_page and read_page_changes also return
 active_nodes when the host observed node edits within the last 30 seconds: {node_id, seconds_since_edit, author_kind}.
 author_kind is "human" for browser sync and "agent" for tool edits. Defer edits
 on recently human-edited nodes; an idle cursor, read, or comment does not renew
