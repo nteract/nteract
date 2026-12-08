@@ -5,15 +5,18 @@
 
 import { isLoopbackHost } from "./http-safety.ts";
 import { validProfilePictureUrl } from "./profile-pictures.ts";
+import { canMintServiceTokens } from "./sts-tokens.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type AuthenticatedConnection = import("@nteract/identity").AuthenticatedConnection;
+/** What every server-to-server call to Kilo needs. `exchange` says how this
+ * deployment proves the call comes from it: the shared secret it configures,
+ * or an STS service token it mints per call. */
 export type KiloClientConfig = {
   appUrl: string;
   audience: string;
   namespace: string;
-  secret: string;
-};
+} & ({ exchange: "secret"; secret: string } | { exchange: "scoped" });
 export type KiloSignInConfig = KiloClientConfig & { origin: string };
 export type KiloIdentityAccount = {
   id: string;
@@ -65,9 +68,11 @@ export function kiloAccountId(namespace: string, principal: unknown): string | n
  * `PAGES_KILO_APP_URL` turns it on and must be a bare `https:` origin; a
  * loopback `http:` origin is accepted only beside the local test issuer flag.
  * `PAGES_KILO_AUDIENCE` is the name Kilo holds this deployment under, and
- * `PAGES_KILO_EXCHANGE_SECRET` is what Kilo checks at the exchange. A set but
- * unusable value, or a missing audience or secret, throws, so a misconfigured
- * deployment fails loudly and never falls back to another sign-in.
+ * `PAGES_KILO_EXCHANGE_SECRET` is what Kilo checks at the exchange while the
+ * deployment still sends one. A set but unusable value, a missing audience,
+ * or no way to prove a call (neither a secret nor a minting `STS` binding)
+ * throws, so a misconfigured deployment fails loudly and never falls back to
+ * another sign-in.
  */
 export function kiloSignIn(
   env: PagesEnv | null | undefined,
@@ -83,11 +88,28 @@ export function kiloSignIn(
 }
 
 /**
- * What a server-to-server call to Kilo needs, `{ appUrl, audience, secret,
- * namespace }`, or null when this deployment doesn't use Kilo. The same
- * checks as `kiloSignIn`, without the sign-in's own origin. A deployment that
- * also lists Tailscale logins is misconfigured: every Kilo path, including
- * agent tokens, refuses rather than admit accounts the list doesn't name.
+ * The usable shared exchange secret this deployment holds, or undefined when
+ * it has none: absent, empty, or shorter than Kilo's minimum.
+ */
+export function kiloExchangeSecret(env: PagesEnv | null | undefined): string | undefined {
+  const secret = env?.PAGES_KILO_EXCHANGE_SECRET;
+  return typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH ? secret : undefined;
+}
+
+/**
+ * What a server-to-server call to Kilo needs, `{ appUrl, audience, namespace,
+ * exchange }`, or null when this deployment doesn't use Kilo. The same checks
+ * as `kiloSignIn`, without the sign-in's own origin. A deployment that also
+ * lists Tailscale logins is misconfigured: every Kilo path, including agent
+ * tokens, refuses rather than admit accounts the list doesn't name.
+ *
+ * `PAGES_KILO_EXCHANGE_SECRET` is optional. When it is usable and
+ * `PAGES_KILO_SCOPED_EXCHANGE` is not `"true"`, calls send it (`exchange:
+ * "secret"`). Otherwise every call mints an STS service token (`exchange:
+ * "scoped"`), which needs the `STS` binding: without it no call can be
+ * proved, so the deployment refuses at configuration time rather than at
+ * the first sign-in. A secret that is set but unusable is a fault, never a
+ * silent switch to scoped calls.
  */
 export function kiloClient(env: PagesEnv | null | undefined): KiloClientConfig | null {
   const configured = env?.PAGES_KILO_APP_URL;
@@ -104,7 +126,8 @@ export function kiloClient(env: PagesEnv | null | undefined): KiloClientConfig |
     isLoopbackHost(app.hostname) &&
     env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true";
   const audience = env.PAGES_KILO_AUDIENCE;
-  const secret = env.PAGES_KILO_EXCHANGE_SECRET;
+  const declared = env.PAGES_KILO_EXCHANGE_SECRET;
+  const secret = kiloExchangeSecret(env);
   if (
     (app.protocol !== "https:" && !loopback) ||
     String(configured).replace(/\/$/, "") !== app.origin ||
@@ -112,16 +135,13 @@ export function kiloClient(env: PagesEnv | null | undefined): KiloClientConfig |
     app.password ||
     typeof audience !== "string" ||
     !AUDIENCE.test(audience) ||
-    typeof secret !== "string" ||
-    secret.length < MIN_SECRET_LENGTH
+    (declared !== undefined && secret === undefined)
   )
     throw new Error("Kilo sign-in is misconfigured");
-  return {
-    appUrl: app.origin,
-    audience,
-    namespace: kiloPrincipalNamespace(env),
-    secret,
-  };
+  const scoped = env.PAGES_KILO_SCOPED_EXCHANGE === "true" || secret === undefined;
+  if (scoped && !canMintServiceTokens(env.STS)) throw new Error("Kilo sign-in is misconfigured");
+  const base = { appUrl: app.origin, audience, namespace: kiloPrincipalNamespace(env) };
+  return scoped ? { ...base, exchange: "scoped" } : { ...base, exchange: "secret", secret };
 }
 
 /**

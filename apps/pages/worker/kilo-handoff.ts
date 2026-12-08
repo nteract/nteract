@@ -41,7 +41,7 @@ import { browserSessionOptions } from "./browser-account.ts";
 import { recordOidcEvent } from "./auth-events.ts";
 import { migrateSchema } from "./catalog-index.ts";
 import { isolateSetup } from "./isolate-setup.ts";
-import { kiloIdentity, kiloSignIn } from "./kilo-config.ts";
+import { kiloExchangeSecret, kiloIdentity, kiloSignIn } from "./kilo-config.ts";
 import {
   organizationDirectory,
   recordOrganizationMemberships,
@@ -57,6 +57,7 @@ import {
 import { html } from "./oauth.ts";
 import { safeReturnTo } from "./http-safety.ts";
 import { recordProfilePicture } from "./profile-pictures.ts";
+import { canMintServiceTokens } from "./sts-tokens.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
@@ -178,7 +179,7 @@ async function beginHandoff(
   )
     return noStore(new Response("Start sign-in from this Pages site.", { status: 403 }));
   const returnTo = safeReturnTo(new URL(request.url).searchParams.get("return_to"), config.origin);
-  const scoped = env.PAGES_KILO_SCOPED_EXCHANGE === "true";
+  const scoped = config.exchange === "scoped";
   const state = `${scoped ? SCOPED_STATE_PREFIX : ""}${randomSecret()}`;
   const binding = bindingOf(request) ?? randomSecret();
   const challenge = scoped ? await secretHash(await codeVerifier(binding, state)) : undefined;
@@ -232,6 +233,31 @@ function signInFailed(status: number, reason: string, returnTo: string = "/"): R
 }
 
 /**
+ * How a callback finishes the sign-in it names. A scoped handoff is already
+ * committed to the scoped exchange by its `s1_` state, the browser binding and
+ * the challenge Kilo recorded, so it finishes on whatever isolate receives it
+ * as long as that isolate can mint the token and answers at this site's
+ * origin: a stale bundle that still lists the legacy secret only says how that
+ * isolate would start a *new* sign-in. A legacy handoff finishes while this
+ * deployment still holds the shared secret, even if it turned scoped sign-in
+ * on in the meantime; it is refused only once the secret is actually gone.
+ */
+function completionFor(
+  env: PagesEnv,
+  config: KiloSignInConfig,
+  request: Request,
+  prefixed: boolean,
+): { kind: "scoped"; origin: string } | { kind: "secret"; secret: string } | null {
+  if (prefixed) {
+    const origin = new URL(request.url).origin;
+    if (origin !== config.origin || !canMintServiceTokens(env.STS)) return null;
+    return { kind: "scoped", origin };
+  }
+  const secret = kiloExchangeSecret(env);
+  return secret === undefined ? null : { kind: "secret", secret };
+}
+
+/**
  * `GET` on the callback: finishes the sign-in Kilo sent back.
  */
 async function completeHandoff(
@@ -242,22 +268,20 @@ async function completeHandoff(
   const params = new URL(request.url).searchParams;
   const state = params.get("state");
   const code = params.get("code");
-  const scoped = state !== null && SCOPED_STATE.test(state);
+  const prefixed = state !== null && SCOPED_STATE.test(state);
   if (params.has("error")) return signInFailed(400, "provider_error");
   if (
     !state ||
-    (!SECRET.test(state) && !scoped) ||
+    (!SECRET.test(state) && !prefixed) ||
     !code ||
     code.length > MAX_CODE_LENGTH ||
     params.getAll("state").length !== 1 ||
     params.getAll("code").length !== 1
   )
     return signInFailed(400, "callback_malformed");
-  if (
-    scoped &&
-    (env.PAGES_KILO_SCOPED_EXCHANGE !== "true" || new URL(request.url).origin !== config.origin)
-  )
-    return signInFailed(400, "callback_malformed");
+  const completion = completionFor(env, config, request, prefixed);
+  if (completion === null) return signInFailed(400, "callback_malformed");
+  const scoped = completion.kind === "scoped";
   const now = Math.floor(Date.now() / 1000);
   const db = env.DB as PagesD1Database;
   const stateHash = await secretHash(state);
@@ -292,13 +316,14 @@ async function completeHandoff(
   const sentAt = Date.now();
   try {
     const input = { appUrl: config.appUrl, code, audience: config.audience, state };
-    account = scoped
-      ? await exchangeScopedKiloCode(fetch, env.STS, {
-          ...input,
-          origin: config.origin,
-          verifier: await codeVerifier(binding, state),
-        })
-      : await exchangeKiloCode(fetch, { ...input, secret: config.secret });
+    account =
+      completion.kind === "scoped"
+        ? await exchangeScopedKiloCode(fetch, env.STS, {
+            ...input,
+            origin: completion.origin,
+            verifier: await codeVerifier(binding, state),
+          })
+        : await exchangeKiloCode(fetch, { ...input, secret: completion.secret });
   } catch (error) {
     if (error instanceof KiloUnavailable) return signInFailed(503, "kilo_unavailable", returnTo);
     if (error instanceof KiloProtocolError)

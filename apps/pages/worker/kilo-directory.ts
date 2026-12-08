@@ -12,8 +12,9 @@
  * Search and resolve are one route, server to server, plus the searcher's
  * proof. The bearer says which deployment asks; the proof says on whose
  * behalf. By default the bearer is the deployment secret, as for the
- * exchange. With `PAGES_KILO_SCOPED_DIRECTORY` set to `"true"` it is a
- * short-lived STS service token for `web:pages-auth.organization-members.read`
+ * exchange. With `PAGES_KILO_SCOPED_DIRECTORY` set to `"true"`, or on a
+ * deployment that holds no exchange secret at all, it is a short-lived STS
+ * service token for `web:pages-auth.organization-members.read`
  * (sts-tokens.ts), and the secret is never sent. Kilo checks the searcher's
  * membership live on every call.
  *
@@ -38,6 +39,7 @@ import {
   KILO_MEMBERSHIP_SECONDS,
   kiloAccountId,
   kiloClient,
+  kiloExchangeSecret,
   kiloPrincipal,
   kiloPrincipalNamespace,
 } from "./kilo-config.ts";
@@ -211,6 +213,20 @@ export function kiloDirectory(
     return config;
   };
 
+  /** The scoped directory credential: one STS token for member search, or
+   * DirectoryUnavailable when minting fails. */
+  const memberSearchToken = async () => {
+    try {
+      return await mintServiceToken(env.STS, {
+        audience: "web",
+        scope: "web:pages-auth.organization-members.read",
+      });
+    } catch (error) {
+      if (error instanceof KiloUnavailable) throw new DirectoryUnavailable();
+      throw error;
+    }
+  };
+
   const common = async ({
     principal,
     organizationId,
@@ -220,21 +236,18 @@ export function kiloDirectory(
     organizationId: string;
     credential: string;
   }) => {
-    const { appUrl, secret, audience } = client();
+    const config = client();
+    const { appUrl, audience } = config;
     const searcherId = kiloAccountId(namespace, principal);
     if (searcherId === null) throw new DirectoryProtocolError();
-    let bearer = secret;
-    if (env.PAGES_KILO_SCOPED_DIRECTORY === "true") {
-      try {
-        bearer = await mintServiceToken(env.STS, {
-          audience: "web",
-          scope: "web:pages-auth.organization-members.read",
-        });
-      } catch (error) {
-        if (error instanceof KiloUnavailable) throw new DirectoryUnavailable();
-        throw error;
-      }
-    }
+    // Member search follows its own flag, and falls back to STS only when the
+    // deployment holds no shared secret at all: the exchange's choice never
+    // moves this call.
+    const secret = kiloExchangeSecret(env);
+    const bearer =
+      env.PAGES_KILO_SCOPED_DIRECTORY === "true" || secret === undefined
+        ? await memberSearchToken()
+        : secret;
     return {
       appUrl,
       bearer,
