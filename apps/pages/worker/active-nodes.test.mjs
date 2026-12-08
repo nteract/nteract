@@ -803,8 +803,10 @@ test("unread edits to a block's text go with the text a later commit replaces", 
     },
     { actor: prefix + "01", author: "aabb0011" },
   );
+  const read = f.activity.read(f.doc());
+  assert.equal(read.active_nodes_truncated, undefined);
   assert.deepEqual(
-    entries(f.activity.read(f.doc())),
+    entries(read),
     f
       .ids()
       .map(({ id }) => `agent:${id}`)
@@ -829,8 +831,10 @@ test("two concurrent text objects arriving in one commit mark the winner's nodes
     prefix,
   );
   f.adopt(merged);
+  const read = f.activity.read(merged);
+  assert.equal(read.active_nodes_truncated, undefined);
   assert.deepEqual(
-    entries(f.activity.read(merged)),
+    entries(read),
     f
       .ids()
       .map(({ id }) => `human:${id}`)
