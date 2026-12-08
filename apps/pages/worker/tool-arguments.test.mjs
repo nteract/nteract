@@ -226,6 +226,7 @@ test("every /api/tools operation declares the arguments it takes", () => {
     "page_cards",
     "read_page_presence",
     "reply_page_comment",
+    "report_comment_activity",
     "report_page_progress",
   ]);
   for (const name of schemaless) assert.ok(allowedArguments(name, "http-tools").size > 0, name);

@@ -501,3 +501,121 @@ test("read can exclude the caller's own agent entry while keeping other sessions
   // A browser session caller excludes no API agent.
   assert.equal(f.activity.read(f.doc, { excludeAgent: identity() }).agents.length, 2);
 });
+
+test("comment activity supports structured states, short messages, stale/expiry, commenter access, and reply clear", (t) => {
+  const f = fixture(t);
+  const commentsDoc = { threads: { "thread-1": { messages: {} } } };
+  f.metadata.acl.members["user:commenter"] = { role: "commenter", generation: 1 };
+  f.metadata.acl.members["user:viewer"] = { role: "viewer", generation: 1 };
+  const activity = new PageActivity({
+    ...f.options,
+    commentAccess: (who) => pageAccess(f.metadata, who),
+  });
+  const commenter = identity({
+    principal: "user:commenter",
+    displayName: "Pat",
+    driver: "Chalkie",
+    actor: { id: "agent:chalkie" },
+    expiresAt: 600_000,
+  });
+  const viewer = identity({
+    principal: "user:viewer",
+    displayName: "Val",
+    driver: "API",
+    expiresAt: 600_000,
+  });
+
+  // Viewers cannot report comment activity; unknown threads are 404.
+  assert.throws(
+    () =>
+      activity.reportCommentActivity(commentsDoc, viewer, {
+        page_id: pageId,
+        thread_id: "thread-1",
+        state: "thinking",
+      }),
+    { status: 403 },
+  );
+  assert.throws(
+    () =>
+      activity.reportCommentActivity(commentsDoc, commenter, {
+        page_id: pageId,
+        thread_id: "missing-thread",
+        state: "thinking",
+      }),
+    { status: 404, code: "comment_thread_not_found" },
+  );
+  // Invalid state or message on idle is rejected.
+  assert.throws(
+    () =>
+      activity.reportCommentActivity(commentsDoc, commenter, {
+        page_id: pageId,
+        thread_id: "thread-1",
+        state: "bogus",
+      }),
+    { status: 400 },
+  );
+  assert.throws(
+    () =>
+      activity.reportCommentActivity(commentsDoc, commenter, {
+        page_id: pageId,
+        thread_id: "thread-1",
+        state: "idle",
+        message: "should fail",
+      }),
+    { status: 400 },
+  );
+
+  // Commenter reports searching with a short message; broadcast carries stale_at (45s) and expires_at (5m).
+  const reported = activity.reportCommentActivity(commentsDoc, commenter, {
+    page_id: pageId,
+    thread_id: "thread-1",
+    state: "searching",
+    message: "querying scc-rpttf-panel",
+  });
+  assert.equal(reported.state, "searching");
+  assert.equal(reported.message, "querying scc-rpttf-panel");
+  assert.equal(reported.actor.id, "agent:chalkie");
+  assert.equal(Date.parse(reported.stale_at) - Date.parse(reported.updated_at), 45_000);
+  assert.equal(Date.parse(reported.expires_at) - Date.parse(reported.updated_at), 300_000);
+  assert.equal(f.broadcasts.at(-1).thread_activity.length, 1);
+  assert.equal(activity.read(f.doc).thread_activity.length, 1);
+
+  // Updating the same (actor, thread_id) refreshes in place without adding a duplicate.
+  const typing = activity.reportCommentActivity(commentsDoc, commenter, {
+    page_id: pageId,
+    thread_id: "thread-1",
+    state: "typing",
+  });
+  assert.equal(typing.activity_id, reported.activity_id);
+  assert.equal(typing.state, "typing");
+  assert.equal(typing.message, undefined);
+  assert.equal(activity.snapshot().thread_activity.length, 1);
+
+  // clearCommentActivity (called on reply commit) removes it immediately and broadcasts.
+  assert.equal(activity.clearCommentActivity(commenter, "thread-1"), true);
+  assert.equal(activity.snapshot().thread_activity.length, 0);
+  assert.equal(f.broadcasts.at(-1).thread_activity.length, 0);
+
+  // 5-minute TTL expires lazily on prune() without a host timer.
+  activity.reportCommentActivity(commentsDoc, commenter, {
+    page_id: pageId,
+    thread_id: "thread-1",
+    state: "computing",
+    message: "running DuckDB sql()",
+  });
+  t.mock.timers.tick(300_000);
+  assert.equal(activity.snapshot().thread_activity.length, 0);
+
+  // Browser peer comment-typing frames appear in read() and clear on null or expiry.
+  f.profiles({ peer1: identity({ driver: "Browser" }) });
+  activity.receive({
+    senderId: "peer1",
+    message: { kind: "comment-typing", value: { thread_id: "thread-1" } },
+  });
+  assert.equal(activity.read(f.doc).participants[0].typing_thread_id, "thread-1");
+  activity.receive({
+    senderId: "peer1",
+    message: { kind: "comment-typing", value: null },
+  });
+  assert.equal(activity.read(f.doc).participants[0].typing_thread_id, undefined);
+});

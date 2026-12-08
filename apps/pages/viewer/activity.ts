@@ -3,6 +3,13 @@ import {
   resolvePeerSelection,
   validatePeerSelection,
 } from "../model/presence.ts";
+import {
+  COMMENT_ACTIVITY,
+  commentActivityFreshness,
+  isCommentActivityState,
+  validateCommentActivityMessage,
+  validateThreadId,
+} from "../model/comment-activity.ts";
 import { AGENT_PRESENCE, STATES } from "../model/agent-presence.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { actorIdOf, agentDisplayName } from "./agent-identity.ts";
@@ -15,6 +22,7 @@ export type PeerSelectionPayload = import("../model/presence.ts").PeerSelectionP
 export type ResolvedPeerSelection = import("../model/presence.ts").ResolvedPeerSelection;
 export type PresencePageDoc = import("../model/presence.ts").PresencePageDoc;
 export type AgentPresenceState = import("../model/agent-presence.ts").AgentPresenceState;
+export type CommentActivityState = import("../model/comment-activity.ts").CommentActivityState;
 export type AgentTextTargetKind = "text" | "hit" | "passage";
 export type ActivityAgentTarget =
   | { kind: "block"; block_id: string }
@@ -46,11 +54,34 @@ export type ActivityAgentItem = {
   until: number;
   fadesAt: number | null;
 };
+export type ActivityThreadItem = {
+  activity_id: string;
+  thread_id: string;
+  principal: string;
+  displayName: string;
+  driver: string;
+  actor: string | null;
+  agent: string | null;
+  session: string | null;
+  state: CommentActivityState;
+  message: string | null;
+  updated: number;
+  staleAt: number;
+  until: number;
+};
+export type PeerCommentTypingItem = {
+  thread_id: string;
+  at: number;
+  until: number;
+  displayName: string;
+  profile: { principal?: string; displayName?: string; driver?: string };
+};
 export type ActivitySnapshot = {
   epoch: string;
   revision: number;
   progress: Map<string, ActivityProgressItem>;
   agents: Map<string, ActivityAgentItem>;
+  threadActivity: Map<string, ActivityThreadItem>;
 };
 export type AgentParticipant = {
   key: string;
@@ -73,6 +104,8 @@ export type ActivitySessionLike = {
   doc: PresencePageDoc;
   agentProgress?: Map<string, ActivityProgressItem>;
   agentPresence?: Map<string, ActivityAgentItem>;
+  threadActivity?: Map<string, ActivityThreadItem>;
+  commentTypingPeers?: Map<string, PeerCommentTypingItem>;
   peers?: Iterable<[string, PeerActivityRecord]>;
 };
 
@@ -200,7 +233,67 @@ export function activitySnapshot(
     revision: msg.revision,
     progress,
     agents: agentSnapshot(msg.agents, observedAt, now),
+    threadActivity: threadActivitySnapshot(msg.thread_activity, observedAt, now),
   };
+}
+
+function threadActivitySnapshot(
+  items: unknown,
+  observedAt: number,
+  now: number,
+): Map<string, ActivityThreadItem> {
+  const result: Map<string, ActivityThreadItem> = new Map();
+  if (!Array.isArray(items)) return result;
+  for (const rawItem of items.slice(0, COMMENT_ACTIVITY.maxEntries)) {
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const item = rawItem as Record<string, unknown>;
+    const threadId = validateThreadId(item.thread_id);
+    if (
+      !bounded(item.activity_id, 128) ||
+      result.has(item.activity_id) ||
+      !threadId ||
+      !bounded(item.principal, 512) ||
+      !bounded(item.displayName, 256) ||
+      !bounded(item.driver, 128) ||
+      !isCommentActivityState(item.state)
+    )
+      continue;
+    const expiresAt = typeof item.expires_at === "string" ? Date.parse(item.expires_at) : NaN;
+    const remaining = expiresAt - observedAt;
+    if (!Number.isFinite(remaining) || remaining > COMMENT_ACTIVITY.ttlMs || remaining <= 0)
+      continue;
+    const staleRaw = typeof item.stale_at === "string" ? Date.parse(item.stale_at) : NaN;
+    const staleRemaining = Number.isFinite(staleRaw)
+      ? Math.min(remaining, Math.max(0, staleRaw - observedAt))
+      : Math.min(remaining, COMMENT_ACTIVITY.staleMs);
+    const updatedAt = typeof item.updated_at === "string" ? Date.parse(item.updated_at) : NaN;
+    const age = observedAt - updatedAt;
+    const message =
+      item.message === undefined || item.message === null
+        ? null
+        : validateCommentActivityMessage(item.message);
+    result.set(item.activity_id, {
+      activity_id: item.activity_id,
+      thread_id: threadId,
+      principal: item.principal,
+      displayName: item.displayName,
+      driver: item.driver,
+      actor: actorIdOf(item),
+      agent:
+        item.agent === null || item.agent === undefined
+          ? null
+          : bounded(item.agent, 128)
+            ? item.agent
+            : null,
+      session: sessionTagOf(item.session),
+      state: item.state,
+      message,
+      updated: now - (Number.isFinite(age) && age >= 0 ? age : 0),
+      staleAt: now + staleRemaining,
+      until: now + remaining,
+    });
+  }
+  return result;
 }
 
 const TEXT_KINDS: readonly AgentTextTargetKind[] = ["text", "hit", "passage"];
@@ -456,4 +549,87 @@ export function pageActivity(
       ...(resolveSelections ? { selection: resolvePeerSelection(session.doc, item.value) } : {}),
     }));
   return { progress, agents, peers };
+}
+
+export type ThreadActivityLine = {
+  key: string;
+  kind: "peer" | "agent";
+  text: string;
+  stale: boolean;
+};
+
+function commentActorLabel(item: ActivityThreadItem): string {
+  // Always derive the displayed principal from host-verified actor or
+  // authenticated account displayName, never a self-asserted label.
+  if (item.actor) return agentDisplayName(item.actor);
+  return activityIdentity(item).name;
+}
+
+const STATE_VERB: Record<CommentActivityState, string> = {
+  thinking: "is thinking…",
+  searching: "is searching…",
+  computing: "is computing…",
+  typing: "is typing…",
+};
+
+/**
+ * Display lines for ephemeral activity in one comment thread at `now`:
+ * active/stale agent tool-call status lines plus collapsed human typing.
+ */
+export function threadActivityLines(
+  session: Pick<ActivitySessionLike, "now" | "threadActivity" | "commentTypingPeers">,
+  threadId: string,
+  now: number = sessionNow(session),
+): ThreadActivityLine[] {
+  const lines: ThreadActivityLine[] = [];
+  const agents = [...(session.threadActivity?.values() ?? [])]
+    .filter((item) => item.thread_id === threadId && item.until > now)
+    .sort((a, b) => b.updated - a.updated || a.activity_id.localeCompare(b.activity_id));
+  for (const item of agents) {
+    const freshness = commentActivityFreshness(item, now);
+    if (freshness === "expired") continue;
+    const stale = freshness === "stale";
+    const who = commentActorLabel(item);
+    const base = item.message ? `${who} — ${item.message}` : `${who} ${STATE_VERB[item.state]}`;
+    lines.push({
+      key: `agent:${item.activity_id}`,
+      kind: "agent",
+      text: stale ? `${base} (no recent update)` : base,
+      stale,
+    });
+  }
+
+  const peerNames: string[] = [];
+  const seenPeers = new Set<string>();
+  for (const item of session.commentTypingPeers?.values() ?? []) {
+    if (item.thread_id !== threadId || item.until <= now) continue;
+    const dedupeKey = item.profile.principal ?? item.displayName;
+    if (seenPeers.has(dedupeKey)) continue;
+    seenPeers.add(dedupeKey);
+    peerNames.push(item.displayName);
+  }
+  if (peerNames.length === 1) {
+    lines.push({
+      key: "peers",
+      kind: "peer",
+      text: `${peerNames[0]} is typing…`,
+      stale: false,
+    });
+  } else if (peerNames.length === 2) {
+    lines.push({
+      key: "peers",
+      kind: "peer",
+      text: `${peerNames[0]} and ${peerNames[1]} are typing…`,
+      stale: false,
+    });
+  } else if (peerNames.length > 2) {
+    const rest = peerNames.length - 2;
+    lines.push({
+      key: "peers",
+      kind: "peer",
+      text: `${peerNames[0]}, ${peerNames[1]}, and ${rest} ${rest === 1 ? "other" : "others"} are typing…`,
+      stale: false,
+    });
+  }
+  return lines;
 }

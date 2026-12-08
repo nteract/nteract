@@ -248,3 +248,44 @@ test("restrictive ACL barrier removes progress before storage awaits and failed 
   assert.equal(f.page.activity.snapshot().progress.length, 0);
   assert.equal(f.broadcasts.at(-1).progress.length, 0);
 });
+
+test("report_comment_activity works over /api/tools for commenters, broadcasts, and refuses viewers", async (t) => {
+  const f = await fixture(t, "commenter");
+  const threadId = "thread-1";
+  f.page.commentsHandle = {
+    doc: () => ({ threads: { [threadId]: { messages: {} } } }),
+    broadcast: () => {},
+  };
+
+  const reported = await f.call("report_comment_activity", {
+    thread_id: threadId,
+    state: "computing",
+    message: "querying scc-rpttf-panel",
+  });
+  assert.equal(reported.status, 200);
+  const body = await reported.json();
+  assert.equal(body.thread_id, threadId);
+  assert.equal(body.state, "computing");
+  assert.equal(body.message, "querying scc-rpttf-panel");
+  assert.equal(f.broadcasts.at(-1).kind, "page-activity");
+  assert.equal(f.broadcasts.at(-1).thread_activity.length, 1);
+
+  // Sending state: "idle" clears immediately.
+  const cleared = await f.call("report_comment_activity", {
+    thread_id: threadId,
+    state: "idle",
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json()).cleared, true);
+  assert.equal(f.page.activity.snapshot().thread_activity.length, 0);
+  assert.equal(f.broadcasts.at(-1).thread_activity.length, 0);
+
+  // Viewers are refused with 403.
+  const v = await fixture(t, "viewer");
+  v.page.commentsHandle = f.page.commentsHandle;
+  const denied = await v.call("report_comment_activity", {
+    thread_id: threadId,
+    state: "thinking",
+  });
+  assert.equal(denied.status, 403);
+});

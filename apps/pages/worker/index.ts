@@ -7342,6 +7342,8 @@ export class Page {
     this.activity ??= new PageActivity({
       pageId: loadedPageValue(this.metadata, "metadata").pageId,
       access: (identity) => loadedPageValue(this.policy, "access policy").account(identity, true),
+      commentAccess: (identity) =>
+        loadedPageValue(this.policy, "access policy").account(identity, "comment"),
       readAccess: (identity) => loadedPageValue(this.policy, "access policy").account(identity),
       profiles: () => this.plain?.profiles() ?? {},
       onChange: (snapshot) => this.broadcastActivity(snapshot),
@@ -8921,6 +8923,17 @@ export class Page {
         }
         if (["manage_page_comment", "reply_page_comment"].includes(body.operation))
           return json(await this.writeComment(request, identity, body));
+        if (body.operation === "report_comment_activity") {
+          loadedPageValue(this.policy, "access policy").account(identity, "comment");
+          const commentsDoc = this.commentsView();
+          return json(
+            this.activityState().reportCommentActivity(
+              commentsDoc ? commentsDocument(commentsDoc) : null,
+              identity,
+              body.arguments,
+            ),
+          );
+        }
         loadedPageValue(this.policy, "access policy").account(identity, true);
         if (body.operation === "put_page_tag" || body.operation === "delete_page_tag") {
           if (state === "trashed")
@@ -9512,6 +9525,8 @@ export class Page {
       heads: applied,
       comments: true,
     });
+    if (operation === "reply_page_comment" || args.action === "reply")
+      this.activity?.clearCommentActivity(identity, args.thread_id);
     return receipt;
   }
 

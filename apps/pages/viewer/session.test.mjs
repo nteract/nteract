@@ -887,3 +887,75 @@ test("the viewer snapshot never decodes a block; Markdown waits for markdownProj
   session.handle = { doc: () => doc };
   assert.equal(session.markdownProjection().blocks[0].markdown, "# Plan\n\nWe ship on **Friday**.");
 });
+
+test("session tracks thread activity stale/expiry transitions and browser comment-typing frames", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  const broadcasts = [];
+  const session = new PageSession("fixture");
+  session.now = () => Date.now();
+  session.canComment = true;
+  session.connection = { serverSenderId: "host" };
+  session.senderId = "me";
+  session.handle = { broadcast: (msg) => broadcasts.push(msg) };
+  session.profiles = {
+    peer1: { principal: "user:alice", displayName: "Alice", driver: "Browser" },
+  };
+  let notifications = 0;
+  session.watchPresence(() => notifications++);
+
+  // Outbound human comment typing throttles heartbeats and clears immediately on null.
+  session.publishCommentTyping("t1");
+  session.publishCommentTyping("t1");
+  assert.deepEqual(broadcasts, [{ kind: "comment-typing", value: { thread_id: "t1" } }]);
+  t.mock.timers.tick(4_000);
+  session.publishCommentTyping("t1");
+  assert.equal(broadcasts.length, 2);
+  session.publishCommentTyping(null);
+  assert.deepEqual(broadcasts.at(-1), { kind: "comment-typing", value: null });
+
+  // Inbound peer comment-typing expires after 12s.
+  session.ephemeral({
+    senderId: "peer1",
+    message: { kind: "comment-typing", value: { thread_id: "t1" } },
+  });
+  assert.equal(session.commentTypingPeers.get("peer1").thread_id, "t1");
+  t.mock.timers.tick(12_000);
+  assert.equal(session.commentTypingPeers.size, 0);
+
+  // Inbound host thread_activity notifies at staleAt (45s) and clears at expiresAt (5m).
+  const observed = new Date(Date.now()).toISOString();
+  const staleAt = new Date(Date.now() + 45_000).toISOString();
+  const expiresAt = new Date(Date.now() + 300_000).toISOString();
+  session.receiveActivity(
+    {
+      kind: "page-activity",
+      epoch: "e1",
+      revision: 1,
+      observed_at: observed,
+      progress: [],
+      agents: [],
+      thread_activity: [
+        {
+          activity_id: "ta1",
+          thread_id: "t1",
+          principal: "user:kyle",
+          displayName: "Kyle",
+          driver: "Chalkie",
+          actor: { id: "agent:chalkie" },
+          state: "thinking",
+          updated_at: observed,
+          stale_at: staleAt,
+          expires_at: expiresAt,
+        },
+      ],
+    },
+    { initial: true },
+  );
+  assert.equal(session.threadActivity.size, 1);
+  const beforeStale = notifications;
+  t.mock.timers.tick(45_000);
+  assert.ok(notifications > beforeStale, "stale transition notifies observers");
+  assert.equal(session.threadActivity.size, 1);
+  t.mock.timers.tick(255_000);
+  assert.equal(session.threadActivity.size, 0, "5m expiry clears thread activity");
+});
