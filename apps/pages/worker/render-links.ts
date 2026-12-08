@@ -160,13 +160,13 @@ export const renderUnavailable = (image = false) =>
 export const renderLinkRefusal = () =>
   new HttpError(
     401,
-    "This render link is invalid or expired. Save the view or retry the set_view edit for a new preview link.",
+    "This render link is invalid or expired. For a new link, retry the set_view edit or call read_page with render again.",
     "render_link_invalid",
   );
 export const renderLinkUsed = () =>
   new HttpError(
     409,
-    "This render link was already opened, and a link opens once. Save the view or retry the set_view edit for a new preview link.",
+    "This render link was already opened, and a link opens once. For a new link, retry the set_view edit or call read_page with render again.",
     "render_link_used",
   );
 export const renderLinkLimit = () =>
@@ -178,7 +178,7 @@ export const renderLinkLimit = () =>
 export const renderSessionRefusal = () =>
   new HttpError(
     401,
-    "No render session for this Page. Save the view or retry the set_view edit for a new preview link and open it.",
+    "No render session for this Page. For a new link, retry the set_view edit or call read_page with render again, and open it.",
     "render_session_invalid",
   );
 

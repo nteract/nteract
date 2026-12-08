@@ -4288,7 +4288,9 @@ runs only when `PAGES_RENDER_LINKS` is `true`
     `read_page` argument is `invalid_read_selector`, `project_id` is
     `invalid_arguments`, and a key `read_page` doesn't take is refused as
     `invalid_arguments` by the argument check every tool call gets. A Page
-    in Trash is 410 `page_trashed`. `render: "image"` answers 404
+    in Trash mints no link: its owner's agent gets 410 `page_trashed`, and
+    any other caller gets the refusal its read of a trashed Page gets.
+    `render: "image"` answers 404
     `render_unavailable`. With the flag off, `read_page` doesn't list
     `render`. A call with it still meets authentication and the argument
     check first; past them the gateway answers 404 `render_unavailable` and
@@ -4389,7 +4391,8 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   caller holds an eligible agent credential, aimed at the saved `view_id`
   whether or not it is placed on the Page. The Page host mints it when
   answering the write, first or replayed, from the flag at that moment; the
-  journal never stores it. Project content receives no `preview`. For the
+  journal never stores it. Project content addressed by `project_id`
+  receives no `preview`, and `read_page` refuses `render` with `project_id`. For the
   whole Page, prose, math, tables and placed views together, an agent calls
   `read_page` with `render: "link"`. `/llms/views.txt` has a "See what a view
   draws" section ([`agent-media-guides.ts`](agent-media-guides.ts)) that

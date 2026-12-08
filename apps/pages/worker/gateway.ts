@@ -497,8 +497,9 @@ async function invoke(
   }
   // A render link is for one Page, and its arguments name nothing else
   // (render-links.ts). With the feature off no Page host is asked; the host
-  // checks the flag again.
-  const render = operation === "read_page" && Object.hasOwn(args, "render");
+  // checks the flag again. `render: undefined` is no render: the forwarded
+  // JSON drops it, so the host answers an ordinary read.
+  const render = operation === "read_page" && args.render !== undefined;
   if (render && !renderLinksEnabled(env)) throw renderUnavailable();
   if (render && Object.hasOwn(args, "project_id"))
     throw new HttpError(400, "render applies to a Page. Pass page_id.", "invalid_arguments");
@@ -1207,7 +1208,7 @@ function toolUsage(
           latencyMs: Date.now() - started,
         };
         logUsage({ action: "tool.call", ...common, ...failure, bytes: length || undefined }, env);
-        if (name === "read_page" && response.ok && isMap(args) && Object.hasOwn(args, "render"))
+        if (name === "read_page" && response.ok && isMap(args) && args.render !== undefined)
           logUsage({ action: "render.link", ...common }, env);
         if (
           name === "edit_page" &&

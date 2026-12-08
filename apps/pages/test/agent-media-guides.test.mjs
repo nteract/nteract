@@ -417,7 +417,7 @@ const RENDER_GUIDE_FACTS = [
   'The answer is { kind: "render_link", page_id, url, expires_at, hint }. Add view_id to draw that one saved view instead.',
   "With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument",
   "A view_id the Page doesn't hold is refused as view_not_found.",
-  "Both are opt-in. Only set_view and read_page with render mint a link. Ordinary reads carry no link, and Project content addressed by project_id gets none.",
+  "render is opt-in: a read_page call mints a link only when it passes render. Only set_view and read_page with render mint links. Ordinary reads carry no link, and Project content addressed by project_id gets none.",
   "The link is read-only and needs no sign-in.",
   "It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends.",
   "It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it",

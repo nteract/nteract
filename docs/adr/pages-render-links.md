@@ -8,9 +8,11 @@ ways. A successful `edit_page` `set_view` on a Page carries
 `preview: { url, expires_at, hint }`; the URL draws that saved view. `read_page`
 with `render: "link"` answers a link to the whole Page, or to one view with
 `view_id`, so an agent can check prose, math, tables and placed views together.
-That argument is opt-in: an ordinary read mints nothing. It refuses what the
-preview leaves out silently: an ineligible credential, a Page in Trash and
-Project content. The server-rendered image flow remains a proposal, and
+That argument is opt-in: an ordinary read mints nothing. An ineligible
+credential saves a view with no `preview`, but `read_page` refuses it a link
+with `access_denied`. Both leave out Project content addressed by
+`project_id`: `set_view` answers with no `preview`, and `read_page` refuses
+`render`. Neither mints a link for a Page in Trash. The server-rendered image flow remains a proposal, and
 `render: "image"` is refused with `render_unavailable`. See
 [the Pages reference](../../apps/pages/REFERENCE.md) for the current contract.
 

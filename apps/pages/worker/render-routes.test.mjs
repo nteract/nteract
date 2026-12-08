@@ -821,6 +821,16 @@ test("read_page with render: link answers a whole-Page link over /mcp and /api/t
     view.body.hint,
     "Open this one-time link in your own browser to check what the saved view drew.",
   );
+  const renderLinks = () =>
+    lines.filter(
+      (line) =>
+        typeof line === "string" &&
+        line.includes("pages.usage.v1") &&
+        JSON.parse(line).action === "render.link",
+    ).length;
+  // The set_view preview, the two whole-Page links and the view link.
+  const minted = renderLinks();
+  assert.equal(minted, 4);
   for (const [view_id, status, code] of [
     ["missing", 404, "view_not_found"],
     ["not a view id!", 400, "invalid_view"],
@@ -834,6 +844,20 @@ test("read_page with render: link answers a whole-Page link over /mcp and /api/t
     assert.equal(refused.body.code, code, view_id);
     assert.equal(refused.body.url, undefined);
   }
+  // Refused render calls and ordinary reads record no render.link.
+  for (const args of [
+    { page_id: pageId, render: "image" },
+    { page_id: pageId, render: "link", comments: "none" },
+    { page_id: pageId },
+    { page_id: pageId, include_content: false },
+    { page_id: pageId, views: true },
+    { page_id: pageId, view_id: "chart" },
+  ]) {
+    await w.call("owner", "read_page", args);
+    await w.mcp("owner", "read_page", args);
+  }
+  await w.call("stranger", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(renderLinks(), minted);
 });
 
 test("read_page refuses a render it can't make, and arguments render doesn't take", async (t) => {
@@ -855,10 +879,38 @@ test("read_page refuses a render it can't make, and arguments render doesn't tak
   }
   const image = await w.call("owner", "read_page", { page_id: pageId, render: "image" });
   assert.match(image.body.error, /render: "link"/);
-  // A principal without access gets the usual refusal, and no link.
-  const stranger = await w.call("stranger", "read_page", { page_id: pageId, render: "link" });
-  assert.equal(stranger.status, 403, JSON.stringify(stranger.body));
-  assert.equal(stranger.body.url, undefined);
+  // A principal without access gets the usual refusal, and no link. Read
+  // access runs before the view lookup, so a view_id the Page holds and one
+  // it doesn't answer the same.
+  const saved = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: await pageRevision(w, pageId),
+    nonce: w.key(),
+    operations: [inlineChart()],
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const strangerRefusal = await w.call("stranger", "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.equal(strangerRefusal.status, 403, JSON.stringify(strangerRefusal.body));
+  for (const view_id of [undefined, "missing", "chart"]) {
+    const stranger = await w.call("stranger", "read_page", {
+      page_id: pageId,
+      render: "link",
+      ...(view_id && { view_id }),
+    });
+    assert.equal(stranger.status, strangerRefusal.status, String(view_id));
+    assert.equal(stranger.body.code, strangerRefusal.body.code, String(view_id));
+    assert.equal(stranger.body.url, undefined);
+  }
+  // A reader with the viewer role is an agent that can read the Page, so it
+  // can mint a link.
+  await setRole(w, pageId, "viewer", 0);
+  const viewer = await w.call("member", "read_page", { page_id: pageId, render: "link" });
+  assert.equal(viewer.status, 200, JSON.stringify(viewer.body));
+  assert.equal(viewer.body.kind, "render_link");
+  assert.equal((await exchange(w, pageId, tokenOf(viewer.body.url))).status, 200);
   // A Page in Trash makes none.
   await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
   const trashed = await w.call("owner", "read_page", { page_id: pageId, render: "link" });
@@ -942,7 +994,7 @@ test("the Page host checks the flag and the credential itself, before the view",
   assert.equal(minted.kind, "render_link");
   // An ineligible credential is refused before the view is looked up: an
   // unknown view_id answers 403, not 404 view_not_found.
-  for (const credentialKind of ["oidc", "upload-capability", undefined])
+  for (const credentialKind of ["oidc", "upload-capability", "render-capability", undefined])
     assert.deepEqual(
       await refusal({ ...agent, credentialKind }, { view_id: "missing" }),
       { status: 403, code: "access_denied" },
@@ -1064,10 +1116,29 @@ test("an OAuth preview link ends when its grant is revoked", async (t) => {
     operations: [inlineChart("chart", 2, "1")],
   });
   assert.notEqual(updated.isError, true, JSON.stringify(updated));
+  // A whole-Page link from read_page holds the same grant.
+  const pageLink = await mcpAs(w, `Bearer ${token}`, "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.notEqual(pageLink.isError, true, JSON.stringify(pageLink));
+  assert.equal(pageLink.structuredContent.kind, "render_link");
+  const pageCookie = await opened(w, pageId, pageLink.structuredContent.url);
+  assert.equal((await read(w, pageId, pageCookie)).status, 200);
+  const unopened = await mcpAs(w, `Bearer ${token}`, "read_page", {
+    page_id: pageId,
+    render: "link",
+  });
+  assert.notEqual(unopened.isError, true, JSON.stringify(unopened));
   await revokeOAuthToken(w.env, { token, clientId });
-  const revoked = await read(w, pageId, cookie);
-  assert.equal(revoked.status, 401);
-  assert.equal((await body(revoked)).code, "render_session_invalid");
+  for (const ended of [cookie, pageCookie]) {
+    const revoked = await read(w, pageId, ended);
+    assert.equal(revoked.status, 401);
+    assert.equal((await body(revoked)).code, "render_session_invalid");
+  }
+  const unopenedExchange = await exchange(w, pageId, tokenOf(unopened.structuredContent.url));
+  assert.equal(unopenedExchange.status, 401);
+  assert.equal((await body(unopenedExchange)).code, "render_link_invalid");
   const exchanged = await exchange(w, pageId, tokenOf(updated.structuredContent.preview.url));
   assert.equal(exchanged.status, 401);
   assert.equal((await body(exchanged)).code, "render_link_invalid");
