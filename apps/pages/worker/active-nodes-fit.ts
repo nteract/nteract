@@ -2,9 +2,12 @@
 // that computes it: mcp.ts applies it to the MCP envelope and must not load
 // Automerge to do so.
 
+const OFF_VALUES = new Set(["false", "0", "off", "no"]);
+
 /**
- * Whether a Page host records and reports `active_nodes`. Off unless
- * PAGES_ACTIVE_NODES is `true`. With it on, a commit costs microseconds,
+ * Whether a Page host records and reports `active_nodes`. On unless
+ * PAGES_ACTIVE_NODES is `false`, `0`, `off` or `no`, in any letter case
+ * (the off values of PAGES_SEARCH_INDEX). With it on, a commit costs microseconds,
  * about 0.15 ms for one that edits hundreds of places and, as measured, a
  * few for the largest. A read after a burst of commits resolves node ids once per edited
  * block on the live document: about 4 ms per hundred paragraphs edited, near
@@ -16,7 +19,7 @@ export function activeNodesEnabled(
   env: { PAGES_ACTIVE_NODES?: unknown } | null | undefined,
 ): boolean {
   const raw = env?.PAGES_ACTIVE_NODES;
-  return typeof raw === "string" && raw.trim() === "true";
+  return typeof raw !== "string" || !OFF_VALUES.has(raw.trim().toLowerCase());
 }
 
 /** Advisory metadata must fit inside the existing envelope budget without

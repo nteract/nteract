@@ -251,15 +251,19 @@ test("recent node edits reach both reads through real sync and tools, then expir
   );
 });
 
-test("a Page host records recent node edits only where PAGES_ACTIVE_NODES is true", async (t) => {
+test("a Page host records recent node edits unless PAGES_ACTIVE_NODES is an off value", async (t) => {
   const f = await fixture(t);
   await tool(f, "read_page", { comments: "none" });
-  assert.equal(f.host.activeNodes, undefined, "off by default");
+  assert.equal(f.host.activeNodes instanceof ActiveNodes, true, "on by default");
   for (const [value, on] of [
     ["true", true],
-    [" true ", true],
+    ["1", true],
+    ["", true],
     ["false", false],
-    ["1", false],
+    [" False ", false],
+    ["0", false],
+    ["off", false],
+    ["no", false],
   ]) {
     f.env.PAGES_ACTIVE_NODES = value;
     const host = f.page();

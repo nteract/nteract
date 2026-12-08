@@ -5995,7 +5995,7 @@ it has loaded ([body-search-loader.ts](viewer/body-search-loader.ts)).
 
 ### Progress and presence
 
-On a deployment with `PAGES_ACTIVE_NODES` set to `true`
+Unless a deployment sets `PAGES_ACTIVE_NODES` to `false`
 ([Recent edit activity](DEPLOYMENT.md#recent-edit-activity)),
 `read_page` and `read_page_changes` include `active_nodes` for addressable nodes
 whose content or formatting changed in a host-observed commit within 30 seconds.

@@ -158,7 +158,7 @@ The comment inbox push is on by default
 
 ## Recent edit activity
 
-The `active_nodes` hint on `read_page` and `read_page_changes` is off by
+The `active_nodes` hint on `read_page` and `read_page_changes` is on by
 default ([Progress and presence](REFERENCE.md#progress-and-presence)). With it
 on, a commit adds microseconds; one of 10,000 patches stays near a millisecond,
 since a commit records at most 256 edits per block. A read that follows a
@@ -170,8 +170,8 @@ positions per Page.
 
 | `PAGES_ACTIVE_NODES` | The `active_nodes` hint |
 | --- | --- |
-| `true`, after trimming | On |
-| Unset, or anything else | Off |
+| Unset, or anything else | On |
+| `false`, `0`, `off` or `no`, in any letter case, after trimming | Off |
 
 ## Render links
 
