@@ -1040,18 +1040,26 @@ without them:
   under, such as `pages-dev`. Pages sends it in place of its own address, and
   Kilo sends the browser back to the address it holds for that name.
 - `PAGES_KILO_EXCHANGE_SECRET`, a Worker secret of 32 characters or more: what
-  Kilo checks when Pages trades a sign-in code or an agent token. On a
-  deployment that binds `STS`, the bundle supplies it.
+  Kilo checks when Pages trades a sign-in code or an agent token, and when it
+  searches an organization's members. On a deployment that binds `STS`, the
+  bundle supplies it. The name is optional there: a bundle that omits it
+  leaves the deployment with no shared secret, and Pages proves every Kilo
+  call with an STS service token instead. Dropping the name from the grant is
+  how the secret is retired; sign-in, agent tokens and member search keep
+  working. A secret that is set but unusable is a misconfiguration, never a
+  silent switch to scoped calls.
 
 Two optional variables move Pages' server-to-server calls from that shared
-secret to short-lived STS service tokens. An enabled flag requires the `STS` binding; if minting is
-unavailable the call fails rather than falling back to the shared secret.
-Leave a flag unset or false to keep that call on the shared secret.
+secret to short-lived STS service tokens. A call is scoped when its flag is
+enabled, or when the deployment has no shared secret at all; either way it
+requires the `STS` binding, and if minting is unavailable the call fails rather
+than falling back to the shared secret. Leave both flags unset to keep every
+call on the shared secret.
 
-- `PAGES_KILO_SCOPED_EXCHANGE=true`: the browser code exchange sends a token
-  for `web:pages-auth.exchange`, plus the callback `origin` and the
-  `verifier` that matches the `challenge` Kilo recorded at sign-in. The
-  callback state is prefixed `s1_`.
+- `PAGES_KILO_SCOPED_EXCHANGE=true`: the browser code exchange and the agent
+  token exchange send a token for `web:pages-auth.exchange`. The browser
+  callback also sends its `origin` and the `verifier` that matches the
+  `challenge` Kilo recorded at sign-in, and its state is prefixed `s1_`.
 - `PAGES_KILO_SCOPED_DIRECTORY=true`: member search and resolve send a token
   for `web:pages-auth.organization-members.read` instead of the secret. The
   searcher's proof is unchanged.
@@ -1125,11 +1133,13 @@ treats a bearer as a Kilo token when it is a three-part JWT whose unverified
 `aud` is `PAGES_KILO_AUDIENCE` and whose `tokenPurpose` is
 `delegated-workload` ([worker/kilo-token.ts](worker/kilo-token.ts)). Those
 claims only choose the check; they never become identity. Pages trades the
-token at Kilo's exchange, the same call the browser sign-in makes:
+token at Kilo's exchange, the same call the browser sign-in makes, with the
+shared secret, or with a service token for `web:pages-auth.exchange` when the
+deployment has no secret or `PAGES_KILO_SCOPED_EXCHANGE=true`:
 
 ```http
 POST <PAGES_KILO_APP_URL>/api/pages-auth/exchange
-Authorization: Bearer <PAGES_KILO_EXCHANGE_SECRET>
+Authorization: Bearer <PAGES_KILO_EXCHANGE_SECRET or the STS service token>
 Content-Type: application/json
 
 {"token": "<token>", "audience": "<PAGES_KILO_AUDIENCE>"}
@@ -1808,8 +1818,10 @@ A deployment can have the Worker read its Pages runtime secrets from the
 
 `services` is a deployment's own field, like the D1 and R2 bindings, so it is
 not in the package. Binding it is the whole switch: a Worker with `env.STS`
-always requires `PAGES_KILO_EXCHANGE_SECRET` and `NOTEBOOK_CLOUD_APP_SESSION_KEYS`
-from the bundle. Slack previews are optional. Leave `PAGES_SLACK_TEAM_ID` unset
+always requires `NOTEBOOK_CLOUD_APP_SESSION_KEYS` from the bundle, and takes
+`PAGES_KILO_EXCHANGE_SECRET` when the grant holds it (see Kilo sign-in above:
+without it every Kilo call mints an STS service token). Slack previews are
+optional. Leave `PAGES_SLACK_TEAM_ID` unset
 or empty to keep previews off (404); no Slack credentials are required or
 passed to handlers. Before setting the team ID, provision `PAGES_SLACK_BOT_TOKEN`
 and `PAGES_SLACK_SIGNING_SECRET` in the deployment's STS grant. Both then
@@ -1817,8 +1829,12 @@ become mandatory, even for requests unrelated to Slack.
 
 Each required name must be a non-empty string. If it is absent or listed as
 `missing`, the request fails with `500 server_misconfigured`. Logs name the
-missing keys, never their values. STS is authoritative: local copies cannot
-mask a broken grant. Deployments without STS continue to use their own values.
+missing keys, never their values. The keyring is the only required name; the
+Kilo exchange secret is optional, and a grant without it leaves the
+deployment minting STS service tokens for every Kilo call. STS is
+authoritative: local copies cannot mask a broken grant, and a Worker that
+binds it never reads its own copy of a bundled name. Deployments without STS
+continue to use their own values.
 
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;

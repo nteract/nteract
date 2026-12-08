@@ -178,7 +178,7 @@ async function beginHandoff(
   )
     return noStore(new Response("Start sign-in from this Pages site.", { status: 403 }));
   const returnTo = safeReturnTo(new URL(request.url).searchParams.get("return_to"), config.origin);
-  const scoped = env.PAGES_KILO_SCOPED_EXCHANGE === "true";
+  const scoped = config.exchange === "scoped";
   const state = `${scoped ? SCOPED_STATE_PREFIX : ""}${randomSecret()}`;
   const binding = bindingOf(request) ?? randomSecret();
   const challenge = scoped ? await secretHash(await codeVerifier(binding, state)) : undefined;
@@ -242,21 +242,22 @@ async function completeHandoff(
   const params = new URL(request.url).searchParams;
   const state = params.get("state");
   const code = params.get("code");
-  const scoped = state !== null && SCOPED_STATE.test(state);
+  const prefixed = state !== null && SCOPED_STATE.test(state);
+  const scoped = config.exchange === "scoped";
   if (params.has("error")) return signInFailed(400, "provider_error");
   if (
     !state ||
-    (!SECRET.test(state) && !scoped) ||
+    (!SECRET.test(state) && !prefixed) ||
     !code ||
     code.length > MAX_CODE_LENGTH ||
     params.getAll("state").length !== 1 ||
     params.getAll("code").length !== 1
   )
     return signInFailed(400, "callback_malformed");
-  if (
-    scoped &&
-    (env.PAGES_KILO_SCOPED_EXCHANGE !== "true" || new URL(request.url).origin !== config.origin)
-  )
+  // A callback finishes the sign-in its own mode started: only a scoped one
+  // names the origin and carries a challenge, and this deployment sends one
+  // kind or the other.
+  if (prefixed !== scoped || (scoped && new URL(request.url).origin !== config.origin))
     return signInFailed(400, "callback_malformed");
   const now = Math.floor(Date.now() / 1000);
   const db = env.DB as PagesD1Database;

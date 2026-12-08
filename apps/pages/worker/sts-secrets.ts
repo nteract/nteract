@@ -10,14 +10,20 @@
 
 import { assertSessionKeyring } from "@nteract/session";
 
-/** The exact names the Pages STS grant covers. */
-const CORE_SECRET_NAMES = [
-  "NOTEBOOK_CLOUD_APP_SESSION_KEYS",
-  "PAGES_KILO_EXCHANGE_SECRET",
-] as const;
+/** The exact names the Pages STS grant covers. Only the session keyring is
+ * required: a deployment retires the shared Kilo exchange secret from its
+ * grant when it moves every Kilo call to STS tokens (kilo-config.ts), and
+ * Pages then proves those calls with the `STS` binding it already has. */
+const CORE_SECRET_NAMES = ["NOTEBOOK_CLOUD_APP_SESSION_KEYS"] as const;
+/** The shared Kilo exchange secret, while the grant still supplies it. */
+const EXCHANGE_SECRET_NAMES = ["PAGES_KILO_EXCHANGE_SECRET"] as const;
 const SLACK_SECRET_NAMES = ["PAGES_SLACK_BOT_TOKEN", "PAGES_SLACK_SIGNING_SECRET"] as const;
 
-const PAGES_SECRET_NAMES = [...CORE_SECRET_NAMES, ...SLACK_SECRET_NAMES] as const;
+const PAGES_SECRET_NAMES = [
+  ...CORE_SECRET_NAMES,
+  ...EXCHANGE_SECRET_NAMES,
+  ...SLACK_SECRET_NAMES,
+] as const;
 
 type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
 
@@ -259,16 +265,27 @@ function applyBundle<T extends object>(env: T, binding: BundleBinding, bundle: C
   }
   const secured: T = Object.assign({}, env);
   Reflect.deleteProperty(secured, "NOTEBOOK_CLOUD_APP_SESSION_SECRET");
+  // STS is the authority on the exchange secret too: a deployment that binds
+  // it never falls back to a copy of its own, and a grant that omits the name
+  // leaves the deployment with none (kilo-config.ts).
+  Reflect.deleteProperty(secured, "PAGES_KILO_EXCHANGE_SECRET");
   if (!slackEnabled) {
     for (const name of SLACK_SECRET_NAMES) Reflect.deleteProperty(secured, name);
   }
-  for (const name of slackEnabled ? PAGES_SECRET_NAMES : CORE_SECRET_NAMES)
+  // An optional name the grant omits is left absent, not set to undefined: a
+  // deployment without the Kilo exchange secret signs in with STS tokens.
+  for (const name of slackEnabled
+    ? PAGES_SECRET_NAMES
+    : [...CORE_SECRET_NAMES, ...EXCHANGE_SECRET_NAMES]) {
+    const value = bundle.values.get(name);
+    if (value === undefined) continue;
     Object.defineProperty(secured, name, {
-      value: bundle.values.get(name),
+      value,
       configurable: true,
       enumerable: true,
       writable: true,
     });
+  }
   return secured;
 }
 

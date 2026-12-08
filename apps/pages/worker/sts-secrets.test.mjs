@@ -125,14 +125,13 @@ test("a bundle read in flight is not shared with another request", async () => {
 test("a bundle that lacks a governed name refuses the read and names only that name", async () => {
   const calls = { count: 0, requests: [] };
   const sts = binding(
-    (request, count) =>
-      count === 1 ? bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING }) : full(),
+    (request, count) => (count === 1 ? bundle({ PAGES_KILO_EXCHANGE_SECRET: EXCHANGE }) : full()),
     calls,
   );
   const env = legacyEnv({ STS: sts });
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
-    assert.match(error.message, /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
+    assert.match(error.message, /bundle lacks NOTEBOOK_CLOUD_APP_SESSION_KEYS/);
     assert.equal(error.message.includes(KEYRING), false);
     assert.equal(error.message.includes(EXCHANGE), false);
     return true;
@@ -145,19 +144,40 @@ test("a bundle that lacks a governed name refuses the read and names only that n
 
 test("a name the bundle lists as missing refuses the read the same way", async () => {
   const env = legacyEnv({
-    STS: binding(full({ PAGES_KILO_EXCHANGE_SECRET: "" })),
+    STS: binding(full({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: "" })),
   });
-  await assert.rejects(withPagesSecrets(env), /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
+  await assert.rejects(withPagesSecrets(env), /bundle lacks NOTEBOOK_CLOUD_APP_SESSION_KEYS/);
 
   const listed = legacyEnv({
     STS: binding(
       bundle(
         { NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING, PAGES_KILO_EXCHANGE_SECRET: EXCHANGE },
-        { missing: ["PAGES_KILO_EXCHANGE_SECRET"] },
+        { missing: ["NOTEBOOK_CLOUD_APP_SESSION_KEYS"] },
       ),
     ),
   });
-  await assert.rejects(withPagesSecrets(listed), /bundle lacks PAGES_KILO_EXCHANGE_SECRET/);
+  await assert.rejects(withPagesSecrets(listed), /bundle lacks NOTEBOOK_CLOUD_APP_SESSION_KEYS/);
+});
+
+test("a grant without the Kilo exchange secret is served, and the deployment keeps none", async () => {
+  // The retirement: the grant drops the shared secret, so every Kilo call
+  // mints an STS service token (kilo-config.ts) and a copy of the Worker's
+  // own is not read in its place.
+  const env = legacyEnv({
+    STS: binding(bundle({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING })),
+  });
+  const secured = await withPagesSecrets(env);
+  assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+  assert.equal(Object.hasOwn(secured, "PAGES_KILO_EXCHANGE_SECRET"), false);
+  assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, undefined);
+  assert.equal(Object.hasOwn(secured, "NOTEBOOK_CLOUD_APP_SESSION_SECRET"), false);
+});
+
+test("a grant that still supplies the Kilo exchange secret replaces the deployment's copy", async () => {
+  const env = legacyEnv({ STS: binding(full()) });
+  const secured = await withPagesSecrets(env);
+  assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+  assert.notEqual(secured.PAGES_KILO_EXCHANGE_SECRET, env.PAGES_KILO_EXCHANGE_SECRET);
 });
 
 test("the bundle replaces both Slack preview keys the deployment still holds", async () => {

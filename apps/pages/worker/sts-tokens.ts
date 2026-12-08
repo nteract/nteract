@@ -68,6 +68,12 @@ function asMintBinding(binding: unknown): MintBinding | null {
   return binding as MintBinding;
 }
 
+/** True when `binding` exposes the broker's mint entrypoint, so a deployment
+ * can prove its Kilo calls with service tokens. */
+export function canMintServiceTokens(binding: unknown): boolean {
+  return asMintBinding(binding) !== null;
+}
+
 function withMintTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,

@@ -28,7 +28,15 @@
 // advertises search only while it is on. A test can send any list, or `null`
 // for no `directory` field (a Kilo from before capabilities), to pull the
 // two apart.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+//
+// `serviceTokens` are the bearers Pages mints at STS, as Kilo's live receiver
+// admits them (apps/web `pages-auth-caller.ts`, `legacy-and-sts`): a call
+// carrying one needs no shared secret, and a code exchange on it must name the
+// deployment's `origin` and the `verifier` whose SHA-256 is the `challenge`
+// recorded at sign-in. A code exchange on the shared secret accepts neither
+// field, and a `token` exchange is the same body on either credential. The
+// member route admits both credentials too.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
 const CODE_SECONDS = 60;
@@ -57,8 +65,29 @@ export async function startLocalKiloHandoff({
   now = Date.now,
   memberSearch = false,
   capabilities = memberSearch ? ["member_search"] : [],
+  serviceTokens = [],
 }) {
   const codes = new Map();
+  const services = new Set(serviceTokens);
+  /** Which credential `req` carries: the shared secret (`"secret"`), an STS
+   * service token (`"sts"`), or neither. */
+  const credentialOf = (req) => {
+    const header = req.headers.authorization;
+    if (header === `Bearer ${secret}`) return "secret";
+    const bearer =
+      typeof header === "string" && header.startsWith("Bearer ") ? header.slice(7) : "";
+    return services.has(bearer) ? "sts" : null;
+  };
+  const wellFormed = (credential, body, { code }) => {
+    if (!body || typeof body !== "object" || typeof body.audience !== "string") return false;
+    if ("token" in body === "code" in body) return false;
+    const fields = code
+      ? credential === "sts"
+        ? ["code", "audience", "state", "origin", "verifier"]
+        : ["code", "audience", "state"]
+      : ["token", "audience"];
+    return Object.keys(body).every((key) => fields.includes(key));
+  };
   const exchanges = [];
   // Accounts Kilo can mint an agent token for, by id, and the key it signs
   // them with. Pages never sees the key.
@@ -138,7 +167,14 @@ export async function startLocalKiloHandoff({
       // The real page sends a browser without a session to sign in first.
       if (!account) return send(res, 401, { error: "signed_out" });
       const code = randomBytes(32).toString("base64url");
-      codes.set(code, { audience, state, account, expiresAt: now() + CODE_SECONDS * 1000 });
+      const challenge = url.searchParams.get("challenge");
+      codes.set(code, {
+        audience,
+        state,
+        account,
+        expiresAt: now() + CODE_SECONDS * 1000,
+        ...(challenge && { challenge }),
+      });
       const callback = new URL("/api/auth/kilo/callback", deployments[audience]);
       callback.search = new URLSearchParams({ code, state }).toString();
       return res.writeHead(302, { location: callback.href }).end();
@@ -164,6 +200,8 @@ export async function startLocalKiloHandoff({
               authorization: req.headers.authorization,
               audience: body?.audience,
               state: body?.state,
+              ...(typeof body?.origin === "string" && { origin: body.origin }),
+              ...(typeof body?.verifier === "string" && { verifier: body.verifier }),
             },
       );
       if (override) {
@@ -171,23 +209,13 @@ export async function startLocalKiloHandoff({
         override = null;
         return answer(req, res, body);
       }
+      const credential = credentialOf(req);
       if (
-        !body ||
-        typeof body !== "object" ||
-        typeof body.audience !== "string" ||
-        "token" in body === "code" in body ||
-        Object.keys(body).some(
-          (key) =>
-            !("token" in body ? ["token", "audience"] : ["code", "audience", "state"]).includes(
-              key,
-            ),
-        )
+        typeof body?.audience !== "string" ||
+        !wellFormed(credential, body, { code: "code" in body })
       )
         return send(res, 400, { error: "invalid_request" });
-      if (
-        req.headers.authorization !== `Bearer ${secret}` ||
-        !Object.hasOwn(deployments, body.audience)
-      )
+      if (credential === null || !Object.hasOwn(deployments, body.audience))
         return send(res, 401, { error: "invalid_client" });
       if ("token" in body) {
         const claims = verifyToken(body.token);
@@ -197,12 +225,30 @@ export async function startLocalKiloHandoff({
         if (!holder || holder.blocked) return send(res, 403, { error: "account_unavailable" });
         return send(res, 200, answerFor(holder, body.audience));
       }
+      // A service token proves the deployment, and the browser binding Kilo
+      // recorded; the shared secret proves only the deployment.
+      if (
+        credential === "sts" &&
+        (typeof body.origin !== "string" ||
+          typeof body.verifier !== "string" ||
+          body.origin !== deployments[body.audience])
+      )
+        return send(res, 400, { error: "invalid_request" });
       const issued = codes.get(body?.code);
       if (
         !issued ||
         issued.audience !== body.audience ||
         issued.state !== body.state ||
         issued.expiresAt <= now()
+      )
+        return send(res, 400, { error: "invalid_code" });
+      if (credential === "sts" && issued.challenge === undefined)
+        return send(res, 400, { error: "invalid_code" });
+      if (
+        issued.challenge !== undefined &&
+        createHash("sha256")
+          .update(body.verifier ?? "")
+          .digest("base64url") !== issued.challenge
       )
         return send(res, 400, { error: "invalid_code" });
       if (issued.account.blocked) return send(res, 403, { error: "account_unavailable" });
@@ -247,10 +293,7 @@ export async function startLocalKiloHandoff({
         ("member_id" in body && (typeof body.member_id !== "string" || !body.member_id))
       )
         return send(res, 400, { error: "invalid_request" });
-      if (
-        req.headers.authorization !== `Bearer ${secret}` ||
-        !Object.hasOwn(deployments, body.audience)
-      )
+      if (credentialOf(req) === null || !Object.hasOwn(deployments, body.audience))
         return send(res, 401, { error: "invalid_client" });
       if (!verifyProof(body.proof, body.searcher_id, body.audience))
         return send(res, 401, { error: "invalid_proof" });

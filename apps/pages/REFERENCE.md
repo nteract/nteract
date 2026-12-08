@@ -1371,9 +1371,10 @@ headless Kilo harnesses without a browser
   `pages_` and `pu1.` prefixes are checked first; Kilo deployments have no API
   keys, and non-Kilo deployments never read JWT claims). Pages exchanges the
   token at Kilo's `POST /api/pages-auth/exchange` with `{token, audience}` and
-  the deployment's exchange secret (the same endpoint browser sign-in uses,
-  yielding the same principal), requiring only the three `PAGES_KILO_*`
-  settings.
+  the deployment's exchange credential: its shared secret, or an STS service
+  token for `web:pages-auth.exchange` when it has no secret or
+  `PAGES_KILO_SCOPED_EXCHANGE=true` (the same endpoint browser sign-in uses,
+  yielding the same principal).
 - **Routes & behavior:** admitted on `/mcp`, `/api/tools`, and `GET /whoami`
   (plus their forwarded internal hops) with `credentialKind: "kilo-token"` and
   API-key driver rules; all other routes return `403` before contacting Kilo.

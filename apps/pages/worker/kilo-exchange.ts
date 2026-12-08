@@ -244,6 +244,42 @@ export function exchangeKiloToken(
 }
 
 /**
+ * Trades a token Kilo minted for an agent for the person it names, with an
+ * STS service token proving this deployment instead of the shared secret.
+ * Kilo's answer is read exactly as `exchangeKiloToken` reads it: a Pages
+ * token already names its deployment, so the exchange carries no other
+ * field.
+ */
+export async function exchangeScopedKiloToken(
+  fetcher: KiloFetcher,
+  binding: unknown,
+  {
+    appUrl,
+    token,
+    audience,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    mintTimeoutMs = DEFAULT_MINT_TIMEOUT_MS,
+  }: {
+    appUrl: string | URL;
+    token: string;
+    audience: string;
+    timeoutMs?: number;
+    mintTimeoutMs?: number;
+  },
+): Promise<KiloTokenExchangeResult> {
+  const credential = await mintServiceToken(
+    binding,
+    { audience: "web", scope: "web:pages-auth.exchange" },
+    mintTimeoutMs,
+  );
+  return exchange(
+    fetcher,
+    { appUrl, secret: credential, body: { token, audience }, timeoutMs },
+    "token",
+  ) as Promise<KiloTokenExchangeResult>;
+}
+
+/**
  * The token exchange's 4xx: a refusal Kilo named, or `KiloProtocolError`.
  */
 async function tokenRefusal(response: Response): Promise<KiloTokenRefusal> {
