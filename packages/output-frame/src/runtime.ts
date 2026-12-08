@@ -56,6 +56,7 @@ type HostMessage =
       context?: OutputHostContext;
       payload: PreparedPayload;
       files?: Record<string, unknown>;
+      hostTooltips?: boolean;
     };
 
 // The boot message: {type, runtime, connect, nonce} with the mount's port
@@ -226,6 +227,12 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
                 if (snapshotHandler === handler) snapshotHandler = null;
               };
             },
+            ...(data.hostTooltips && {
+              setTooltip(tooltip) {
+                if (lifetime.signal.aborted || state !== "ready") return;
+                send({ type: "tooltip", tooltip: tooltip ?? null });
+              },
+            }),
           },
         },
       );

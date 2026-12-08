@@ -612,6 +612,52 @@
 .pages-chart-message[hidden] {
   display: none;
 }
+.pages-output-tooltip {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pages-output-tooltip[hidden] {
+  display: none;
+}
+.pages-output-tooltip h2 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--popover-foreground);
+}
+.pages-output-tooltip p {
+  margin: 0;
+}
+.pages-output-tooltip table {
+  border-collapse: collapse;
+}
+.pages-output-tooltip td {
+  padding: 1px 4px;
+  vertical-align: top;
+}
+.pages-output-tooltip td.key {
+  color: var(--muted-foreground);
+  text-align: right;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+.pages-output-tooltip td.value {
+  color: var(--popover-foreground);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
 /* A view node's embed (viewer/wordgard-views.ts, viewer/view-embed.ts):
    the chart above, or the chart's own frame with one sentence while there is
    no chart to show. A sentence naming a source the chart couldn't read sits

@@ -14,6 +14,7 @@ import type {
   Awaitable,
   Cleanup,
   OutputRuntimeHost,
+  OutputTooltip,
   WidgetDefinition,
   WidgetHandle,
 } from "./types.ts";
@@ -47,6 +48,7 @@ export interface SessionHost {
   getContext?: OutputRuntimeHost["getContext"];
   onContextChange: OutputRuntimeHost["onContextChange"];
   onSnapshot: NonNullable<OutputRuntimeHost["onSnapshot"]>;
+  setTooltip?: NonNullable<OutputRuntimeHost["setTooltip"]>;
   getModel(ref: string): Promise<ScopedModel>;
   getWidget(ref: string): Promise<WidgetHandle<object | undefined>>;
 }
@@ -275,7 +277,9 @@ export function createWidgetSession(
   }: {
     document: Document;
     signal: AbortSignal;
-    contextHost?: Partial<Pick<OutputRuntimeHost, "getContext" | "onContextChange" | "onSnapshot">>;
+    contextHost?: Partial<
+      Pick<OutputRuntimeHost, "getContext" | "onContextChange" | "onSnapshot" | "setTooltip">
+    >;
     loadModule?: typeof importModule;
     timeoutMs?: number;
     scheduler?: SchedulerLike;
@@ -459,6 +463,12 @@ export function createWidgetSession(
           cleanup(lifetime.signal, remove, diagnostic);
           return remove;
         },
+        ...(typeof contextHost.setTooltip === "function" && {
+          setTooltip(tooltip: OutputTooltip | null) {
+            if (lifetime.signal.aborted) return;
+            contextHost.setTooltip?.(tooltip);
+          },
+        }),
         async getModel(ref: string) {
           lifetime.signal.throwIfAborted();
           return modelFor(resolve(ref));

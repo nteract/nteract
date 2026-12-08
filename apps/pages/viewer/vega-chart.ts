@@ -9,6 +9,7 @@ import { CHART_MAX_CELLS, CHART_MAX_ROWS, checkChartSpec } from "../shared/chart
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { liveViewMaximize } from "./live-view-maximize.ts";
+import { createOutputTooltip } from "./output-tooltip.ts";
 import { pngDataUrl, registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
@@ -303,7 +304,10 @@ export function mount(
   let mountSeq = 0;
   let destroyed = false;
 
+  const hostTooltip = card ? null : createOutputTooltip(doc, () => outputHandle?.frame ?? null);
+
   const teardownOutput = () => {
+    hostTooltip?.update(null);
     unregisterChartSnapshot(canvas);
     const handle = outputHandle;
     const hostEl = snapshotHost;
@@ -326,6 +330,7 @@ export function mount(
 
   const cleanup = () => {
     destroyed = true;
+    hostTooltip?.destroy();
     expanded.destroy();
     teardownOutput();
     figure.remove();
@@ -430,6 +435,12 @@ export function mount(
             hostContext: readHostContext(canvas, pageTheme(doc)),
             files,
             libraryOrigin,
+            ...(hostTooltip && {
+              onTooltip(tooltip) {
+                if (destroyed || seq !== mountSeq) return;
+                hostTooltip.update(tooltip);
+              },
+            }),
             onState(state, error) {
               if (destroyed || seq !== mountSeq) return;
               if (state === "failed") {

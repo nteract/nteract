@@ -215,6 +215,30 @@ export interface OutputOptions {
    * `/catalog/<revision>/<file>.js`. Default: the embedding document's origin.
    */
   libraryOrigin?: string;
+  /**
+   * Called when the frame requests a host-rendered tooltip (or `null` to hide
+   * it). Coordinates `x` and `y` are in the iframe's CSS pixel space. When
+   * provided, the frame runtime exposes `host.setTooltip` to views.
+   */
+  onTooltip?: (tooltip: OutputTooltip | null) => void;
+}
+
+export interface OutputTooltipRow {
+  readonly key: string;
+  readonly value: string;
+}
+
+export interface OutputTooltip {
+  /** Cursor X in the iframe's CSS pixel coordinate space. */
+  readonly x: number;
+  /** Cursor Y in the iframe's CSS pixel coordinate space. */
+  readonly y: number;
+  /** Optional plain-text heading. */
+  readonly title?: string;
+  /** Plain-text body when there is no key/value table. */
+  readonly text?: string;
+  /** Ordered plain-text key/value rows. */
+  readonly rows?: readonly OutputTooltipRow[];
 }
 
 export interface OutputSnapshot {
@@ -284,6 +308,11 @@ export interface OutputRuntimeHost {
   onSnapshot?(
     handler: (options: { scale: number }) => Awaitable<OutputSnapshot | null>,
   ): () => void;
+  /**
+   * Show or hide a plain-text tooltip rendered by the embedding host above the
+   * iframe boundary. Present only when the embedder provides `onTooltip`.
+   */
+  setTooltip?(tooltip: OutputTooltip | null): void;
   getWidget<T = unknown>(ref: string): Promise<WidgetHandle<T>>;
   getModel<T extends Record<string, unknown> = Record<string, unknown>>(
     ref: string,

@@ -17,6 +17,7 @@ import { DATA_NAME, MAX_DATA_NAMES, bufferNames } from "./data.ts";
 import { createWholeFiles } from "./whole-file-total.ts";
 import { preparePayload, type WidgetPayload } from "./payload.ts";
 import { normalizeHostContext } from "./context.ts";
+import { validTooltip } from "./tooltip.ts";
 import type {
   DataInput,
   ModuleOutput,
@@ -27,6 +28,7 @@ import type {
 } from "./types.ts";
 
 export { readHostContext, OUTPUT_STYLE_VARIABLES } from "./context.ts";
+export { computeTooltipPosition, validTooltip } from "./tooltip.ts";
 export type * from "./types.ts";
 
 const MAX_DATA_BYTES = 5 * 1024 * 1024;
@@ -147,6 +149,7 @@ export function mountModuleOutput(
     scheduler,
     onState = () => {},
     onUnhandledData = () => {},
+    onTooltip,
     libraryOrigin,
   } = options ?? ({} as Partial<OutputOptions>);
   if (!frameUrl) throw Error("An output frame URL is required.");
@@ -210,6 +213,12 @@ export function mountModuleOutput(
     { timeout: Subscription; resolve: (snapshot: OutputSnapshot | null) => void }
   >();
   let snapshotIds = 0;
+  let tooltipActive = false;
+  const clearTooltip = () => {
+    if (!tooltipActive) return;
+    tooltipActive = false;
+    onTooltip?.(null);
+  };
   const settleSnapshots = () => {
     for (const pending of pendingSnapshots.values()) {
       pending.timeout.unsubscribe();
@@ -266,6 +275,7 @@ export function mountModuleOutput(
         }),
       );
     if (state === "failed" || state === "disposed") {
+      clearTooltip();
       settleSnapshots();
       lifetime.abort();
       subscriptions.unsubscribe();
@@ -354,9 +364,16 @@ export function mountModuleOutput(
             described[name] = input;
             transfers.push(...transfer);
           }
-          channel.port1.postMessage({ type: "mount", payload, context, files: described }, [
-            ...new Set(transfers),
-          ]);
+          channel.port1.postMessage(
+            {
+              type: "mount",
+              payload,
+              context,
+              files: described,
+              ...(onTooltip && { hostTooltips: true }),
+            },
+            [...new Set(transfers)],
+          );
         } catch (error) {
           step("fail", error instanceof Error ? error.message : String(error));
         }
@@ -393,6 +410,14 @@ export function mountModuleOutput(
         pendingSnapshots.delete(data.id);
         pending.timeout.unsubscribe();
         pending.resolve(state === "ready" ? validSnapshot(data.snapshot) : null);
+      } else if (data.type === "tooltip" && state === "ready" && onTooltip) {
+        const next = data.tooltip == null ? null : validTooltip(data.tooltip);
+        if (next) {
+          tooltipActive = true;
+          onTooltip(next);
+        } else {
+          clearTooltip();
+        }
       }
     }),
   );

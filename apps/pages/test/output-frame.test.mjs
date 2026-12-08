@@ -501,3 +501,137 @@ test("the frame answers a snapshot with the view's handler, else the rasterizer 
   assert.ok(await answer({ handler: null, rasterizer: "draw", scale: 2, root }));
   assert.deepEqual(imported, ["draw", "draw"]);
 });
+
+test("validTooltip and computeTooltipPosition bound untrusted payloads and keep tips inside viewport", async () => {
+  const { validTooltip, computeTooltipPosition, MAX_TOOLTIP_ROWS, MAX_TOOLTIP_TEXT } =
+    await import("@nteract/output-frame/tooltip");
+
+  // Rejects empty, malformed, and out-of-range coordinates.
+  assert.equal(validTooltip(null), null);
+  assert.equal(validTooltip({ x: Number.NaN, y: 10, text: "hi" }), null);
+  assert.equal(validTooltip({ x: 10, y: 200_000, text: "hi" }), null);
+  assert.equal(validTooltip({ x: 10, y: 10 }), null);
+  assert.equal(validTooltip({ x: 10, y: 10, text: "" }), null);
+
+  // Preserves valid title + rows and clamps row count and string length.
+  const manyRows = Array.from({ length: MAX_TOOLTIP_ROWS + 10 }, (_, i) => ({
+    key: `k${i}`,
+    value: "v".repeat(MAX_TOOLTIP_TEXT + 50),
+  }));
+  const checked = validTooltip({
+    x: 42,
+    y: 18,
+    title: "T".repeat(MAX_TOOLTIP_TEXT + 20),
+    rows: [...manyRows, { key: 123, value: "bad" }],
+  });
+  assert.ok(checked);
+  assert.equal(checked.x, 42);
+  assert.equal(checked.y, 18);
+  assert.equal(checked.title.length, MAX_TOOLTIP_TEXT);
+  assert.ok(checked.title.endsWith("…"));
+  assert.equal(checked.rows.length, MAX_TOOLTIP_ROWS);
+  assert.equal(checked.rows[0].value.length, MAX_TOOLTIP_TEXT);
+
+  // Default placement is bottom-right of cursor.
+  assert.deepEqual(
+    computeTooltipPosition({
+      cursorX: 100,
+      cursorY: 100,
+      tipWidth: 160,
+      tipHeight: 120,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    }),
+    { left: 110, top: 110 },
+  );
+
+  // Flips left and up near the bottom-right corner.
+  assert.deepEqual(
+    computeTooltipPosition({
+      cursorX: 950,
+      cursorY: 750,
+      tipWidth: 160,
+      tipHeight: 120,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    }),
+    { left: 780, top: 620 },
+  );
+
+  // Clamps inside the viewport when flipping above would otherwise go negative.
+  assert.deepEqual(
+    computeTooltipPosition({
+      cursorX: 50,
+      cursorY: 80,
+      tipWidth: 160,
+      tipHeight: 150,
+      viewportWidth: 400,
+      viewportHeight: 200,
+    }),
+    { left: 60, top: 8 },
+  );
+});
+
+test("mountModuleOutput forwards validated host tooltips in ready and clears on destroy", async (t) => {
+  const { JSDOM } = await import("jsdom");
+  const { mountModuleOutput } = await import("@nteract/output-frame");
+  const dom = new JSDOM("<main></main>", { url: "https://host.example/" });
+  t.after(() => dom.window.close());
+  const received = [];
+  let framePort;
+  let mountMsg;
+  const output = mountModuleOutput(
+    dom.window.document.querySelector("main"),
+    {
+      kind: "module",
+      assets: {
+        entry: {
+          bytes: new TextEncoder().encode("export function render(){}"),
+          mediaType: ESM_MEDIA_TYPE,
+        },
+      },
+    },
+    {
+      frameUrl: "https://outputs.example/frame/v2/",
+      runtime: "/* runtime */",
+      hostContext: { theme: "light" },
+      onTooltip: (tip) => received.push(tip),
+    },
+  );
+
+  Object.defineProperty(output.frame, "contentWindow", {
+    value: {
+      postMessage(_data, _origin, ports) {
+        framePort = ports[0];
+        framePort.onmessage = ({ data }) => {
+          if (data?.type === "mount") mountMsg = data;
+        };
+        framePort.start();
+        framePort.postMessage({ type: "connected" });
+      },
+    },
+  });
+  output.frame.dispatchEvent(new dom.window.Event("load"));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mountMsg?.hostTooltips, true);
+
+  // Ignored before ready.
+  framePort.postMessage({ type: "tooltip", tooltip: { x: 10, y: 10, text: "early" } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(received, []);
+
+  for (const event of ["loaded", "initialized", "rendered"])
+    framePort.postMessage({ type: "phase", event });
+  framePort.postMessage({
+    type: "tooltip",
+    tooltip: { x: 25, y: 30, title: "Cell", rows: [{ key: "Errors", value: "1" }] },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(received, [
+    { x: 25, y: 30, title: "Cell", rows: [{ key: "Errors", value: "1" }] },
+  ]);
+
+  // Destroying clears the active tooltip automatically.
+  output.destroy();
+  assert.deepEqual(received.at(-1), null);
+});

@@ -22,7 +22,8 @@
     "./file-object": "./src/file-object.ts",
     "./whole-file-total": "./src/whole-file-total.ts",
     "./read-budget": "./src/read-budget.ts",
-    "./snapshot": "./src/snapshot.ts"
+    "./snapshot": "./src/snapshot.ts",
+    "./tooltip": "./src/tooltip.ts"
   },
   "dependencies": {
     "rxjs": "^7.8.2"
