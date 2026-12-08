@@ -452,3 +452,31 @@ test("the offline checker exposes the pinned optional libraries' ESM exports", a
     assert.equal(result.code, 0, result.stderr + result.stdout);
   }
 });
+
+test("check-view.mjs stubs host.setTooltip and rejects malformed tooltip shapes", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-tooltip-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const validEntry = path.join(dir, "valid.js");
+  writeFileSync(
+    validEntry,
+    `export function render({ host }) {
+      host.setTooltip?.({ x: 12, y: 24, title: "Row", rows: [{ key: "Count", value: "3" }] });
+      return () => host.setTooltip?.(null);
+    }`,
+  );
+  const ok = await runChecker(checker, [validEntry, "--json"]);
+  assert.equal(ok.code, 0, ok.stderr + ok.stdout);
+
+  const badEntry = path.join(dir, "bad.js");
+  writeFileSync(
+    badEntry,
+    `export function render({ host }) {
+      host.setTooltip?.({ x: 12, y: 24, rows: [{ key: "Count", value: 3 }] });
+    }`,
+  );
+  const bad = await runChecker(checker, [badEntry, "--json"]);
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.stdout + bad.stderr, /string key and string value/);
+});

@@ -185,3 +185,24 @@ test("a focused Semiotic catalog carries its React peers and exposes only the re
     }
   }
 });
+
+test("compiled view-components.css resets inline button primitives and includes accordion animations", async () => {
+  const { files } = await buildLibraryCatalog(app, {
+    entries: ["@/components/ui/radio-group", "@/components/ui/toggle", "@/components/ui/accordion"],
+  });
+  const combined = [...files.entries()]
+    .filter(([name]) => name.endsWith(".js"))
+    .map(([, bytes]) => new TextDecoder().decode(bytes))
+    .join("\n");
+  for (const pattern of [
+    /button\[role=\\?["']?radio\\?["']?\]/,
+    /button\[aria-pressed\]/,
+    /button\[aria-expanded\]/,
+    /animate-accordion-down/,
+    /animate-accordion-up/,
+    /@keyframes accordion-down/,
+    /@keyframes accordion-up/,
+  ]) {
+    assert.match(combined, pattern, `compiled view-components bundle missing ${pattern}`);
+  }
+});

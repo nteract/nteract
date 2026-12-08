@@ -6,9 +6,12 @@
   :where(
     button[data-slot="button"],
     button[role="checkbox"],
+    button[role="radio"],
     button[role="switch"],
     button[role="tab"],
     button[role="combobox"],
+    button[aria-pressed],
+    button[aria-expanded],
     button[data-slot="dialog-close"]
   ) {
     justify-content: normal;
@@ -22,15 +25,24 @@
   :where(
     button[data-slot="button"]:hover,
     button[role="checkbox"]:hover,
+    button[role="radio"]:hover,
     button[role="switch"]:hover,
     button[role="tab"]:hover,
     button[role="combobox"]:hover,
+    button[aria-pressed]:hover,
+    button[aria-expanded]:hover,
     button[data-slot="dialog-close"]:hover
   ) {
     filter: none;
   }
+  :where(h3:has(> button[aria-expanded])) {
+    margin: 0;
+  }
   :where(.border) {
     border-style: solid;
+    border-color: var(--border);
+  }
+  :where(.border-t, .border-r, .border-b, .border-l) {
     border-color: var(--border);
   }
 }

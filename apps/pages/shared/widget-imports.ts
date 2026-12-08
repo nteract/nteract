@@ -63,6 +63,22 @@ export const viewComponents = {
   ],
   "@/components/ui/switch": ["Switch"],
   "@/components/ui/tabs": ["Tabs", "TabsList", "TabsTrigger", "TabsContent"],
+  "@/components/ui/radio-group": ["RadioGroup", "RadioGroupItem"],
+  "@/components/ui/toggle": ["Toggle", "toggleVariants"],
+  "@/components/ui/toggle-group": ["ToggleGroup", "ToggleGroupItem"],
+  "@/components/ui/textarea": ["Textarea"],
+  "@/components/ui/accordion": [
+    "Accordion",
+    "AccordionItem",
+    "AccordionTrigger",
+    "AccordionContent",
+  ],
+  "@/components/ui/collapsible": ["Collapsible", "CollapsibleTrigger", "CollapsibleContent"],
+  "@/components/ui/separator": ["Separator"],
+  "@/components/ui/progress": ["Progress"],
+  "@/components/ui/skeleton": ["Skeleton"],
+  "@/components/ui/spinner": ["Spinner", "spinnerVariants"],
+  "@/components/ui/notice": ["Notice"],
 };
 
 export const maplibreExports = [

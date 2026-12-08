@@ -339,7 +339,9 @@ Use PopoverTrigger with asChild around a Button that reports the selection count
 
 For keyboard search, compose CommandInput, CommandList, CommandEmpty and CommandItem inside a Command. Give each item a stable value and use onSelect to update the selected ID. Use Select for a fixed single-choice layer, Dialog with DialogTitle for details, and TooltipProvider around labeled toolbar buttons with TooltipTrigger asChild.
 
-Floating panels stay within the iframe. Give the chart or its container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
+Floating panels stay within the iframe. Prefer inline controls (\`RadioGroup\`, \`Toggle\`, \`ToggleGroup\`, \`Tabs\`, \`Accordion\`, \`Collapsible\`, \`Textarea\`, \`Separator\`, \`Progress\`, and \`Notice\` with default \`variant="card"\`) when a compact view does not need a floating overlay; use \`Skeleton\` for known loading shapes and \`Spinner\` only in tight spaces. \`CollapsibleTrigger\` is unstyled by default, so wrap a \`Button\` with \`asChild\` or style it directly.
+
+When a view does use \`Popover\`, \`Select\`, \`DropdownMenu\`, or \`Dialog\`, give the container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. For hover tooltips that must overhang a short iframe, use \`host.setTooltip?.(...)\` as shown in ${link(origin, "/llms/views.txt", "Rendering and views")}. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
 
 ## A bookmark button
 
@@ -533,6 +535,15 @@ Use the Page's appearance control to try Light and Dark while the chart is open.
 Before the view first runs, and again on every switch, the frame sets data-theme, a dark or light class and color-scheme on <html>, and sets each token there as a CSS variable. CSS that uses the variables follows the theme with no code. The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}. --radius is a length and the three --output-*-font tokens are font stacks; the rest are colors, and arrive as oklch() strings. There are no chart, success, warning or info colors: a view that needs categorical colors brings its own for both themes.
 
 host.getContext() returns { theme: "light" or "dark", styles: { variables } } with the current token values. host.onContextChange(listener) calls the listener after each switch, once the CSS has changed, and returns an unsubscribe function. A view that draws to canvas or WebGL redraws there. A library that can't parse oklch() needs each color converted first; a one-pixel canvas does it, and gives the comma form every color parser reads. Pass it a color token only: a value a canvas can't read as a color comes back black.
+
+To render a plain-text hover tooltip above the iframe boundary (so short charts never clip it), call \`host.setTooltip?.(...)\` with iframe CSS pixel coordinates (\`event.clientX\`, \`event.clientY\`), optional \`title\` or \`text\` strings, and optional \`rows: [{ key, value }]\` (both strings; non-string values are dropped; capped at 32 rows / 240 chars). Guard with optional chaining because card snapshots omit \`setTooltip\`, and clear with \`host.setTooltip?.(null)\` on \`pointerleave\` and cleanup:
+
+\`\`\`js
+el.addEventListener("pointermove", (e) => {
+  host.setTooltip?.({ x: e.clientX, y: e.clientY, title: "Row", rows: [{ key: "Value", value: String(v) }] });
+}, { signal });
+el.addEventListener("pointerleave", () => host.setTooltip?.(null), { signal });
+\`\`\`
 
 \`\`\`js
 import Plotly from "plotly.js";
