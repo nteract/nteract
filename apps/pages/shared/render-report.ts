@@ -232,7 +232,25 @@ export function renderReportIn(html: string): RenderReport | null {
 /** The most characters read for the root's start tag and what precedes it. */
 const ROOT_TAG_MAX = 64 * 1024;
 const SPACE = /[\t\n\f\r ]/;
+/** What ends a tag name; an attribute name also ends at `=`. */
+const TAG_NAME_END = /[\t\n\f\r />]/;
 const NAME_END = /[\t\n\f\r />=]/;
+
+/**
+ * Where a comment whose text starts at `from` ends, just past its `>`, or -1
+ * when it doesn't end. An HTML tokenizer ends `<!-->` and `<!--->` at once,
+ * and ends a comment at the first `-->` or `--!>`.
+ */
+function commentEnd(html: string, from: number): number {
+  if (html.startsWith(">", from)) return from + 1;
+  if (html.startsWith("->", from)) return from + 2;
+  for (let dashes = html.indexOf("--", from); dashes !== -1; ) {
+    if (html[dashes + 2] === ">") return dashes + 3;
+    if (html.startsWith("!>", dashes + 2)) return dashes + 4;
+    dashes = html.indexOf("--", dashes + 1);
+  }
+  return -1;
+}
 
 /**
  * The value of `data-render-state` on the root `<html>` start tag of `html`,
@@ -253,16 +271,15 @@ export function rootRenderState(html: string): string | null {
   for (;;) {
     while (at < head.length && SPACE.test(head[at])) at += 1;
     if (head.startsWith("<!--", at)) {
-      const end = head.indexOf("-->", at + 4);
-      if (end === -1) return null;
-      at = end + 3;
+      at = commentEnd(head, at + 4);
+      if (at === -1) return null;
     } else if (head.slice(at, at + 9).toLowerCase() === "<!doctype") {
       const end = head.indexOf(">", at);
       if (end === -1) return null;
       at = end + 1;
     } else break;
   }
-  if (head.slice(at, at + 5).toLowerCase() !== "<html" || !NAME_END.test(head[at + 5] ?? ""))
+  if (head.slice(at, at + 5).toLowerCase() !== "<html" || !TAG_NAME_END.test(head[at + 5] ?? ""))
     return null;
   at += 5;
   let state: string | null = null;

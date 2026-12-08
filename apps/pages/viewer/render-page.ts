@@ -328,8 +328,9 @@ function drawFailure(document: Document, mount: HTMLElement, error: RenderError)
   mount.replaceChildren(main);
 }
 
-/** Write `report`, cut to the reader's limits, and return what was written. */
-function writeReport(document: Document, report: RenderReport): RenderReport {
+/** Write `report`, cut to the reader's limits, and return what was written.
+ * Exported for the reader's property tests (shared/render-report-property.test.mjs). */
+export function writeReport(document: Document, report: RenderReport): RenderReport {
   const written = reportWithinLimits(report);
   document.getElementById(RENDER_REPORT_ID)?.remove();
   const script = document.createElement("script");
