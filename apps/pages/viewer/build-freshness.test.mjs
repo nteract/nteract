@@ -17,7 +17,7 @@ import { SessionHost } from "./session-host.ts";
 import { FakeSession, deferred, manualTimers } from "./session-fixture.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { closeTrashedSessions } from "./trash.ts";
+import { closeTrashedSessions } from "./trash-core.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc");
