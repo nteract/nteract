@@ -9,6 +9,7 @@ import {
   SESSION_URL,
   connectUrl,
   earlyConnectAnswer,
+  projectConnectUrl,
   requestConnect,
   requestSession,
   startEarlyConnect,
@@ -353,21 +354,28 @@ test("an early 401 is the first refresh's answer, through normal error handling"
 
 const PAGE = "5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70";
 const OTHER = "6a1d5b6f-7d2f-4c1f-8b9a-1e1e5d6f7a81";
+const PROJECT = `prj_${PAGE}`;
+const LEGACY_PROJECT = `sp_${PAGE}`;
 const connection = { documentId: "doc", serverSenderId: "host" };
 
-test("the head script starts a Page's connection discovery on its route only", () => {
-  for (const [pathname, pageId] of [
-    [`/p/${PAGE}`, PAGE],
-    [`/?page=${PAGE}`, PAGE],
+test("the head script starts connection discovery on Page and Project routes only", () => {
+  for (const [pathname, expected] of [
+    [`/p/${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
+    [`/?page=${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
+    [`/project/${PROJECT}`, { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` }],
+    [
+      `/s/${LEGACY_PROJECT}`,
+      { key: LEGACY_PROJECT, url: `${projectConnectUrl(LEGACY_PROJECT)}&preview=1` },
+    ],
     ["/", null],
     ["/projects", null],
-    [`/project/prj_${PAGE}`, null],
+    ["/project/not-a-project", null],
     ["/p/not-a-page", null],
     ["/connect", null],
   ]) {
     const { win, calls } = browser(pathname, () => new Promise(() => {}));
     startEarlyConnect(win);
-    if (!pageId) {
+    if (!expected) {
       assert.equal(calls.length, 0, pathname);
       assert.equal(EARLY_CONNECT in win, false, pathname);
       continue;
@@ -376,7 +384,8 @@ test("the head script starts a Page's connection discovery on its route only", (
     assert.equal(calls.length, 1, pathname);
     const [url, init] = calls[0];
     // Plus the preview the shell shows while the editor loads.
-    assert.equal(url, `${connectUrl(pageId)}&preview=1`);
+    assert.equal(url, expected.url);
+    assert.equal(win[EARLY_CONNECT].key, expected.key);
     assert.deepEqual(Object.keys(init), ["signal"]);
   }
 });
@@ -568,4 +577,40 @@ test("only the tab dropping the early request invalidates it, once", async (t) =
   taken.win.document.visibilityState = "visible";
   taken.win.document.dispatch("visibilitychange");
   assert.deepEqual(calls, ["kept"]);
+});
+
+test("requestConnect adopts a Project route's early discovery via earlyKey", async (t) => {
+  const preview = { title: "Launch", blocks: [], truncated: false };
+  const body = { ...connection, identity, access: { canRead: true }, preview };
+  const { win } = browser(`/project/${PROJECT}`, () =>
+    Promise.resolve(sessionResponse(body, { build: "early" })),
+  );
+  startEarlyConnect(win);
+  assert.equal(earlyConnectAnswer(PAGE, win), null);
+  const early = earlyConnectAnswer(PROJECT, win);
+  assert.ok(early);
+  assert.deepEqual(await early.answer, { ok: true, principal: "one", preview });
+  const fetched = stubFetch(t, () => sessionResponse(connection, { build: "later" }));
+  assert.deepEqual(await requestConnect(PAGE, request, { win, earlyKey: PROJECT }), body);
+  assert.equal(fetched.length, 0);
+  assert.equal(EARLY_CONNECT in win, false);
+  // A subsequent discovery fetches the resolved Page directly.
+  assert.deepEqual(await requestConnect(PAGE, request, { win, earlyKey: PROJECT }), connection);
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0][0], connectUrl(PAGE));
+});
+
+test("requestConnect without matching earlyKey drops a Project early discovery and fetches", async (t) => {
+  const { win, listening } = browser(`/project/${PROJECT}`, () => new Promise(() => {}));
+  startEarlyConnect(win);
+  const { controller } = win[EARLY_CONNECT];
+  const fetched = stubFetch(t, () => sessionResponse(connection));
+  assert.deepEqual(await requestConnect(PAGE, request, { win }), connection);
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(EARLY_CONNECT in win, false);
+  assert.equal(listening(), 0);
+  assert.deepEqual(
+    fetched.map(([url]) => url),
+    [connectUrl(PAGE)],
+  );
 });

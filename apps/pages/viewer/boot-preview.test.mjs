@@ -20,6 +20,7 @@ test("the boot-preview table covers every state × event through the pure machin
 
 const PAGE = "5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70";
 const OTHER = "6a1d5b6f-7d2f-4c1f-8b9a-1e1e5d6f7a81";
+const PROJECT = `prj_${PAGE}`;
 const preview = {
   title: "Private plan",
   blocks: [{ id: "b1", content: [["p", {}, "Only Alice can read this."]] }],
@@ -32,8 +33,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-/** A tab on /p/PAGE whose head script's discovery waits on `response`. */
-function tab(response = deferred()) {
+/** A tab on `path` whose head script's discovery waits on `response`. */
+function tab(response = deferred(), { path = `/p/${PAGE}`, key = PAGE } = {}) {
   const target = () => {
     const listeners = new Map();
     return {
@@ -48,7 +49,7 @@ function tab(response = deferred()) {
   };
   const signals = [];
   const win = {
-    location: { href: `https://pages.example/p/${PAGE}` },
+    location: { href: `https://pages.example${path}` },
     document: { visibilityState: "hidden", ...target() },
     ...target(),
     fetch: (_url, init) => {
@@ -58,7 +59,7 @@ function tab(response = deferred()) {
   };
   startEarlyConnect(win);
   const boot = new BootPreview();
-  boot.start(PAGE, earlyConnectAnswer(PAGE, win));
+  boot.start(key, earlyConnectAnswer(key, win));
   return { win, boot, response, signals, state: () => boot.store.snapshot() };
 }
 const answer = (principal, body = {}) =>
@@ -240,4 +241,22 @@ test("only the projection's shape counts as a preview", () => {
     { title: "x", blocks: [{ id: 1, content: [] }] },
   ])
     assert.equal(isPagePreview(bad), false);
+});
+
+test("a Project route shows its boot preview and keeps it while opening that Project", async () => {
+  const t = tab(deferred(), { path: `/project/${PROJECT}`, key: PROJECT });
+  assert.equal(t.state().name, "pending");
+  t.response.resolve(answer("alice"));
+  await flush();
+  t.boot.dispatch({ type: "session", principal: "alice" });
+  assert.deepEqual(shownTo(t, "alice", PROJECT), preview);
+  assert.equal(shownTo(t, "alice", PAGE), null);
+  assert.equal(shownTo(t, "bob", PROJECT), null);
+  // openProject() dispatches navigated with projectId, which does not retire the preview.
+  assert.equal(t.boot.dispatch({ type: "navigated", pageId: PROJECT }), false);
+  assert.deepEqual(shownTo(t, "alice", PROJECT), preview);
+  // Navigating to another Page or home retires it.
+  t.boot.dispatch({ type: "navigated", pageId: OTHER });
+  assert.deepEqual(t.state(), { name: "retired", reason: "navigated" });
+  assert.equal(shownTo(t, "alice", PROJECT), null);
 });

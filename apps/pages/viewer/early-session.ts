@@ -71,6 +71,13 @@ const VIEWER_ROUTES = new Set(["home", "page", "project", "projects", "pages", "
 export const connectUrl = (pageId: string): string =>
   `/api/connect?page=${encodeURIComponent(pageId)}&sync=automerge`;
 
+/**
+ * The discovery request the head script makes for a Project's content
+ * document before the viewer resolves its `document_id`.
+ */
+export const projectConnectUrl = (projectId: string): string =>
+  `/api/connect?project=${encodeURIComponent(projectId)}&sync=automerge`;
+
 const monotonic = () => globalThis.performance.now();
 
 type EarlySlotName = typeof EARLY_SESSION | typeof EARLY_CONNECT;
@@ -164,26 +171,25 @@ export function startEarlySession(win: EarlyWindowLike, now: () => number = mono
 }
 
 /**
- * Start the Page's connection discovery from the head script, on a Page
- * route only. It runs beside the session check, so a Page this device has
- * never opened doesn't wait for the session answer before it asks. It also
- * asks for the Page's read-only preview (model/page-preview.ts), which the
- * shell may show while the editor loads (boot-preview.ts); openConnection
+ * Start the Page or Project's connection discovery from the head script, on a
+ * Page or Project route only. It runs beside the session check, so a document
+ * this device has never opened doesn't wait for the session answer before it
+ * asks. It also asks for the read-only preview (model/page-preview.ts), which
+ * the shell may show while the editor loads (boot-preview.ts); openConnection
  * ignores that field.
  */
 export function startEarlyConnect(win: EarlyWindowLike, now: () => number = monotonic) {
   const route = readPageRoute(win.location.href);
-  if (route.kind !== "page") return;
+  const target =
+    route.kind === "page"
+      ? { key: route.pageId, url: `${connectUrl(route.pageId)}&preview=1` }
+      : route.kind === "project"
+        ? { key: route.projectId, url: `${projectConnectUrl(route.projectId)}&preview=1` }
+        : null;
+  if (!target) return;
   // Otherwise identical to openConnection's request: a GET with default
   // credentials, no headers, and only a signal added.
-  const slot = startEarly(
-    win,
-    EARLY_CONNECT,
-    route.pageId,
-    `${connectUrl(route.pageId)}&preview=1`,
-    {},
-    now,
-  );
+  const slot = startEarly(win, EARLY_CONNECT, target.key, target.url, {}, now);
   // Tee the body before the session reads it. This reader is registered
   // first, so it clones before openConnection's request() consumes the
   // original.
@@ -308,10 +314,14 @@ export function requestConnect<T>(
     options?: RequestInit,
     runtime?: import("./request.ts").RequestRuntimeOptions,
   ) => Promise<T>,
-  { win = globalThis, now = monotonic }: { win?: EarlySlotHost; now?: () => number } = {},
+  {
+    win = globalThis,
+    now = monotonic,
+    earlyKey = pageId,
+  }: { win?: EarlySlotHost; now?: () => number; earlyKey?: string | null } = {},
 ): Promise<T> {
   const url = connectUrl(pageId);
-  const early = takeEarly(win, EARLY_CONNECT, pageId, now, EARLY_CONNECT_MAX_AGE_MS);
+  const early = takeEarly(win, EARLY_CONNECT, earlyKey ?? pageId, now, EARLY_CONNECT_MAX_AGE_MS);
   if (!early) return request(url);
   return request(
     url,
