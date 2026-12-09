@@ -245,7 +245,7 @@ Remote machines offer compute to hosted notebook rooms via `runtimed cloud-runti
 
 ```bash
 RUNT_CLOUD_TOKEN=<token> runtimed cloud-runtime-agent \
-  --cloud-url https://app.runt.run \
+  --cloud-url https://notebooks.example.com \
   --notebook-id <id>
 ```
 

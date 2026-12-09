@@ -387,7 +387,7 @@ describe("dev identity", () => {
     assert.throws(
       () =>
         authenticateRequest(
-          new Request("https://preview.runt.run/n/demo/sync?user=alice&operator=desktop:a", {
+          new Request("https://notebooks.example.com/n/demo/sync?user=alice&operator=desktop:a", {
             headers: {
               "CF-Connecting-IP": "127.0.0.1",
             },
@@ -400,7 +400,7 @@ describe("dev identity", () => {
 
   it("allows dev credentials from trusted Wrangler local requests behind a custom-domain URL", () => {
     const identity = authenticateRequest(
-      new Request("https://preview.runt.run/n/demo/sync?user=alice&operator=desktop:a", {
+      new Request("https://notebooks.example.com/n/demo/sync?user=alice&operator=desktop:a", {
         headers: {
           "CF-Connecting-IP": "127.0.0.1",
         },

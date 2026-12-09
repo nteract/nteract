@@ -353,14 +353,14 @@ describe("cloud workstations client", () => {
 
   it("builds the workstation pairing command from origin and code", () => {
     assert.equal(
-      cloudWorkstationConnectCommand("https://preview.runt.run", "ABCD-EFGH-JKMN"),
-      "nteract workstation connect https://preview.runt.run --code ABCD-EFGH-JKMN",
+      cloudWorkstationConnectCommand("https://notebooks.example.com", "ABCD-EFGH-JKMN"),
+      "nteract workstation connect https://notebooks.example.com --code ABCD-EFGH-JKMN",
     );
   });
 
   it("builds copyable workstation setup commands from origin and code", () => {
     assert.deepEqual(
-      cloudWorkstationPairingCommands("https://preview.runt.run", "ABCD-EFGH-JKMN"),
+      cloudWorkstationPairingCommands("https://notebooks.example.com", "ABCD-EFGH-JKMN"),
       [
         {
           id: "debian-prep",
@@ -382,7 +382,8 @@ describe("cloud workstations client", () => {
         {
           id: "connect",
           label: "Pair this workstation",
-          command: "nteract workstation connect https://preview.runt.run --code ABCD-EFGH-JKMN",
+          command:
+            "nteract workstation connect https://notebooks.example.com --code ABCD-EFGH-JKMN",
         },
         {
           id: "run",

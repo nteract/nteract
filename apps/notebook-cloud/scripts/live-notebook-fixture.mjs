@@ -423,7 +423,7 @@ async function createLetsEditNotebook(rt) {
       [
         "# Let's edit",
         "",
-        "This is a small shared notebook for trying the hosted editor flow on preview.runt.run.",
+        "This is a small shared notebook for trying the hosted editor flow.",
       ].join("\n"),
       { cellType: "markdown" },
     );

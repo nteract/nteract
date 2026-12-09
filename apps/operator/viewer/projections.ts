@@ -11,7 +11,7 @@ export interface Series {
   points: Point[];
 }
 export const measured = (row?: Observation) => row && ["ok", "partial"].includes(row.status);
-export const endpointName = (id: string) => (id === "app" ? "app.runt.run" : id);
+export const endpointName = (id: string) => id;
 export const fleetKnown = (data: Metrics, id: string) =>
   !data.stale &&
   !!data.latest &&

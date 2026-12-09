@@ -1,7 +1,7 @@
 # Hosted Direct OIDC Anaconda Demo Runbook
 
 **Status:** Runbook, updated 2026-05-28.
-**Review trigger:** Re-check before changing the `preview.runt.run` route,
+**Review trigger:** Re-check before changing the `notebooks.example.com` route,
 direct-OIDC Worker variables, or Anaconda-backed hosted demo.
 
 This runbook covers the notebook-cloud direct OIDC demo. Cloudflare hosts the
@@ -20,11 +20,11 @@ Related architecture:
 Notebook-cloud owns the staging lane formerly used by `runtimed/intheloop`:
 
 ```text
-Notebook host:  https://preview.runt.run
-OIDC callback:  https://preview.runt.run/oidc
+Notebook host:  https://notebooks.example.com
+OIDC callback:  https://notebooks.example.com/oidc
 OIDC issuer:    https://auth.stage.anaconda.com/api/auth
 OIDC client id: cec4781f-853c-4267-bf09-4bc59a2a3750
-Output origin:  https://preview.runtusercontent.com
+Output origin:  https://outputs.example.com
 ```
 
 Retired `runtimed/intheloop` route (for reference when verifying route
@@ -33,10 +33,10 @@ ownership):
 ```toml
 [env.preview]
 name = "anode-docworker-preview"
-routes = [{ pattern = "preview.runt.run", custom_domain = true }]
+routes = [{ pattern = "notebooks.example.com", custom_domain = true }]
 ```
 
-Do not move the production `app.runt.run` route for this demo; it remains an
+Do not move the production `notebooks.example.com` route for this demo; it remains an
 existing production OIDC lane.
 
 ## Worker Runtime Variables
@@ -48,9 +48,9 @@ Configure the direct-OIDC Worker with provider-neutral variable names:
 NOTEBOOK_CLOUD_OIDC_ISSUER = "https://auth.stage.anaconda.com/api/auth"
 NOTEBOOK_CLOUD_OIDC_CLIENT_ID = "cec4781f-853c-4267-bf09-4bc59a2a3750"
 NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE = "user:anaconda"
-NOTEBOOK_CLOUD_OIDC_REDIRECT_URI = "https://preview.runt.run/oidc"
+NOTEBOOK_CLOUD_OIDC_REDIRECT_URI = "https://notebooks.example.com/oidc"
 NOTEBOOK_CLOUD_OIDC_AUDIENCE = "anaconda,cec4781f-853c-4267-bf09-4bc59a2a3750"
-NOTEBOOK_CLOUD_ALLOWED_ORIGINS = "https://preview.runt.run"
+NOTEBOOK_CLOUD_ALLOWED_ORIGINS = "https://notebooks.example.com"
 ```
 
 ### Audience, discovery, and JWKS
@@ -152,7 +152,7 @@ seconds on a hot isolate.
 1. Store the host URL and publish token in your environment or `.env`:
 
    ```bash
-   NTERACT_CLOUD_URL=https://preview.runt.run
+   NTERACT_CLOUD_URL=https://notebooks.example.com
    NTERACT_API_KEY=...
    ```
 
@@ -168,7 +168,7 @@ Key behaviors:
   target and reads `notebook_id` and the viewer URL from the response. There is
   no `--id` flag; `--vanity-name` only adds an optional path segment to the
   reported viewer URL.
-- **Defaults and `.env`**: Defaults to `https://preview.runt.run` and loads
+- **Defaults and `.env`**: Defaults to `https://notebooks.example.com` and loads
   publish keys from `.env`. Set `NTERACT_CLOUD_URL` for another deployment, or
   pass `--env-file path/to/.env` when running from another checkout.
 - **Auth and scopes**: Sends `X-Notebook-Cloud-Auth-Provider: anaconda-api-key`
@@ -181,13 +181,13 @@ Key behaviors:
 ## Viewer Runtime OIDC Config
 
 The Worker injects OIDC config into the first-party HTML shell from runtime
-variables so one viewer bundle serves both `workers.dev` and `preview.runt.run`
+variables so one viewer bundle serves both `workers.dev` and `notebooks.example.com`
 while the Worker owns the active redirect URI:
 
 ```toml
 NOTEBOOK_CLOUD_OIDC_ISSUER = "https://auth.stage.anaconda.com/api/auth"
 NOTEBOOK_CLOUD_OIDC_CLIENT_ID = "cec4781f-853c-4267-bf09-4bc59a2a3750"
-NOTEBOOK_CLOUD_OIDC_REDIRECT_URI = "https://preview.runt.run/oidc"
+NOTEBOOK_CLOUD_OIDC_REDIRECT_URI = "https://notebooks.example.com/oidc"
 ```
 
 Browser session flow:
@@ -219,7 +219,7 @@ user:anaconda:<encoded-sub>
 
 ## Deployment Validation Sequence
 
-1. Deploy notebook-cloud's main Worker to `preview.runt.run`.
+1. Deploy notebook-cloud's main Worker to `notebooks.example.com`.
 2. Verify token validation and ACL behavior with a scripted bearer token or
    browser callback flow.
 3. Deploy and verify renderer asset and output-document Workers. Do not put the

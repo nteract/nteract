@@ -467,10 +467,8 @@ async function patchAttachJob(jobId, patch) {
 }
 
 async function loadOptionalEnvFile() {
-  const envFile =
-    process.env.PREVIEW_RUNT_ENV ??
-    process.env.NOTEBOOK_CLOUD_ENV_FILE ??
-    path.join(os.homedir(), "preview.runt.run", ".env");
+  const envFile = process.env.NOTEBOOK_CLOUD_ENV_FILE;
+  if (!envFile) return;
   try {
     const raw = await readFile(envFile, "utf8");
     for (const line of raw.split(/\r?\n/)) {

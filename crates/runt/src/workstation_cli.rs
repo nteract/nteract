@@ -33,7 +33,7 @@ pub const CLOUD_URL_ENV: &str = "RUNT_CLOUD_URL";
 pub enum WorkstationCommands {
     /// Pair this machine with a hosted cloud using a pairing code
     Connect {
-        /// Base URL of the hosted nteract cloud (e.g. https://app.runt.run)
+        /// Base URL of the hosted nteract cloud (e.g. https://notebooks.example.com)
         url: String,
         /// Pairing code from the workstation panel (XXXX-XXXX-XXXX);
         /// prompts on stdin when omitted
@@ -1343,7 +1343,7 @@ mod tests {
 
     fn sample_credentials() -> WorkstationCredentialFile {
         WorkstationCredentialFile {
-            cloud_url: "https://preview.runt.run".to_string(),
+            cloud_url: "https://notebooks.example.com".to_string(),
             token: "nwc_secret".to_string(),
             credential_id: "cred-1".to_string(),
             workstation_id: "ws-lab2".to_string(),
@@ -1468,7 +1468,7 @@ mod tests {
     #[test]
     fn workstation_agent_args_include_python_path_override_without_token() {
         let resolved = ResolvedCredentials {
-            cloud_url: "https://preview.runt.run".to_string(),
+            cloud_url: "https://notebooks.example.com".to_string(),
             token: "nwc_secret".to_string(),
             workstation_id: "ws-lab2".to_string(),
             display_name: "lab2".to_string(),
@@ -1489,7 +1489,7 @@ mod tests {
             vec![
                 "workstation-agent",
                 "--cloud-url",
-                "https://preview.runt.run",
+                "https://notebooks.example.com",
                 "--workstation-id",
                 "ws-lab2",
                 "--display-name",
@@ -1504,7 +1504,7 @@ mod tests {
     #[test]
     fn workstation_agent_args_omit_python_path_when_not_overridden() {
         let resolved = ResolvedCredentials {
-            cloud_url: "https://preview.runt.run".to_string(),
+            cloud_url: "https://notebooks.example.com".to_string(),
             token: "nwc_secret".to_string(),
             workstation_id: "ws-lab2".to_string(),
             display_name: "lab2".to_string(),
@@ -1523,7 +1523,7 @@ mod tests {
     #[test]
     fn workstation_agent_args_include_working_directory_without_token() {
         let resolved = ResolvedCredentials {
-            cloud_url: "https://preview.runt.run".to_string(),
+            cloud_url: "https://notebooks.example.com".to_string(),
             token: "nwc_secret".to_string(),
             workstation_id: "ws-lab2".to_string(),
             display_name: "lab2".to_string(),
@@ -1544,7 +1544,7 @@ mod tests {
             vec![
                 "workstation-agent",
                 "--cloud-url",
-                "https://preview.runt.run",
+                "https://notebooks.example.com",
                 "--workstation-id",
                 "ws-lab2",
                 "--display-name",
@@ -1666,9 +1666,9 @@ mod tests {
     #[test]
     fn cloud_url_normalization() {
         assert_eq!(
-            normalize_cloud_url("https://app.runt.run/").unwrap(),
-            "https://app.runt.run"
+            normalize_cloud_url("https://notebooks.example.com/").unwrap(),
+            "https://notebooks.example.com"
         );
-        assert!(normalize_cloud_url("app.runt.run").is_err());
+        assert!(normalize_cloud_url("notebooks.example.com").is_err());
     }
 }

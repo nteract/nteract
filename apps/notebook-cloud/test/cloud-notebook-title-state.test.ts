@@ -83,20 +83,20 @@ describe("cloud notebook title state", () => {
   it("updates the vanity path after rename while preserving mode and hash", () => {
     assert.equal(
       cloudNotebookUrlAfterRename(
-        "https://preview.runt.run/n/abc/old-title?mode=edit#intro",
+        "https://notebooks.example.com/n/abc/old-title?mode=edit#intro",
         "https://worker.example/n/abc/New%20Title",
       ),
-      "https://preview.runt.run/n/abc/New%20Title?mode=edit#intro",
+      "https://notebooks.example.com/n/abc/New%20Title?mode=edit#intro",
     );
   });
 
   it("ignores non-notebook rename URLs", () => {
     assert.equal(
       cloudNotebookUrlAfterRename(
-        "https://preview.runt.run/n/abc/old-title?mode=view",
+        "https://notebooks.example.com/n/abc/old-title?mode=view",
         "https://worker.example/dashboard",
       ),
-      "https://preview.runt.run/n/abc/old-title?mode=view",
+      "https://notebooks.example.com/n/abc/old-title?mode=view",
     );
   });
 });

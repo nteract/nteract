@@ -56,7 +56,7 @@ Pairing requires no externally issued credential
    `XXXX-XXXX-XXXX`, expire in 10 minutes, and are single use. Prefer copying
    the pre-filled commands from the panel's "Connect a machine" dialog.
 2. **Pair the workstation** against the cloud host you signed in to (currently
-   `https://preview.runt.run`):
+   `https://notebooks.example.com`):
 
    ```bash
    nteract workstation connect https://<cloud-host> --code XXXX-XXXX-XXXX

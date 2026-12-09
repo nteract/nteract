@@ -35,7 +35,7 @@ async function main() {
   await loadOptionalEnvFile();
 
   const baseUrl =
-    process.env.NTERACT_CLOUD_URL ?? process.env.NOTEBOOK_CLOUD_URL ?? "https://preview.runt.run";
+    process.env.NTERACT_CLOUD_URL ?? process.env.NOTEBOOK_CLOUD_URL ?? "http://127.0.0.1:8787";
   const authKind = normalizeWorkstationAuthKind(
     process.env.NOTEBOOK_CLOUD_WORKSTATION_TOOLBAR_SMOKE_AUTH_KIND ??
       process.env.NOTEBOOK_CLOUD_WORKSTATION_AUTH_KIND ??
@@ -1173,10 +1173,8 @@ async function fetchJson({
 }
 
 async function loadOptionalEnvFile() {
-  const envFile =
-    process.env.PREVIEW_RUNT_ENV ??
-    process.env.NOTEBOOK_CLOUD_ENV_FILE ??
-    path.join(os.homedir(), "preview.runt.run", ".env");
+  const envFile = process.env.NOTEBOOK_CLOUD_ENV_FILE;
+  if (!envFile) return;
   try {
     const raw = await readFile(envFile, "utf8");
     for (const line of raw.split(/\r?\n/)) {
@@ -1249,7 +1247,7 @@ function isBenignPageError(text) {
 export function isIgnorableRequestFailure(url, failure) {
   if (/cdn-cgi\/rum|favicon/.test(url)) return true;
   if (url.endsWith("/api/workstations") && failure === "net::ERR_ABORTED") return true;
-  return /preview\.runtusercontent\.com\/frame\//.test(url) && failure === "net::ERR_ABORTED";
+  return /\/frame\//.test(url) && failure === "net::ERR_ABORTED";
 }
 
 export function redactDiagnosticUrl(url) {

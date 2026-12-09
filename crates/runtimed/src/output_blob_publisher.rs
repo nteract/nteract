@@ -351,8 +351,8 @@ mod tests {
     #[test]
     fn blob_upload_url_percent_encodes_path_segments() {
         assert_eq!(
-            blob_upload_url("https://preview.runt.run/", "room/id", "ab cd"),
-            "https://preview.runt.run/api/n/room%2Fid/blobs/ab%20cd"
+            blob_upload_url("https://notebooks.example.com/", "room/id", "ab cd"),
+            "https://notebooks.example.com/api/n/room%2Fid/blobs/ab%20cd"
         );
     }
 

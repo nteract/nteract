@@ -309,7 +309,10 @@ mod tests {
             ("notebook-abc12345", test_context(None, "env-uuid-1234")),
             (
                 "notebook-cloud-12345678",
-                test_hosted_context("https://app.runt.run/n/cloud-123", "daemon-room-id"),
+                test_hosted_context(
+                    "https://notebooks.example.com/n/cloud-123",
+                    "daemon-room-id",
+                ),
             ),
         ]);
 
@@ -346,7 +349,7 @@ mod tests {
         assert!(hosted.env_id.is_none());
         assert_eq!(
             hosted.hosted_locator.as_deref(),
-            Some("https://app.runt.run/n/cloud-123")
+            Some("https://notebooks.example.com/n/cloud-123")
         );
     }
 
@@ -526,13 +529,13 @@ mod tests {
             label: "notebook-old".to_string(),
             path: None,
             env_id: None,
-            hosted_locator: Some("https://app.runt.run/n/cloud-123".to_string()),
+            hosted_locator: Some("https://notebooks.example.com/n/cloud-123".to_string()),
             runtime: "python".to_string(),
             scale_factor: None,
         };
         assert_eq!(
             window_label_for_session(&session),
-            crate::hosted_notebook_window_label("https://app.runt.run/n/cloud-123")
+            crate::hosted_notebook_window_label("https://notebooks.example.com/n/cloud-123")
         );
     }
 

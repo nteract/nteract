@@ -607,7 +607,7 @@ function FullShellTitle() {
         MathNet topic visualization
       </span>
       <span className="truncate text-[11px] leading-4 text-muted-foreground max-[900px]:hidden">
-        Hosted preview - preview.runt.run/n/topic-viz/topic-viz
+        Hosted preview - notebooks.example.com/n/topic-viz/topic-viz
       </span>
     </div>
   );

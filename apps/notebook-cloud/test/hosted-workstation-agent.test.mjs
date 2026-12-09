@@ -28,7 +28,7 @@ describe("hosted workstation agent launch contract", () => {
       },
       pythonPath: "/opt/k/bin/python",
       agentRoot: "/tmp/agent",
-      baseUrl: "https://preview.runt.run",
+      baseUrl: "https://notebooks.example.com",
       workingDirectory: "/home/ubuntu/project",
       workstationId: "ws-lab2",
       displayName: "lab2 workstation",
@@ -42,7 +42,7 @@ describe("hosted workstation agent launch contract", () => {
       "--auth-kind",
       "anaconda-key",
       "--cloud-url",
-      "https://preview.runt.run",
+      "https://notebooks.example.com",
       "--notebook-id",
       "nb-1",
       "--scope",
@@ -71,7 +71,7 @@ describe("hosted workstation agent launch contract", () => {
       },
       pythonPath: "/opt/k/bin/python",
       agentRoot: "/tmp/agent",
-      baseUrl: "https://preview.runt.run",
+      baseUrl: "https://notebooks.example.com",
       workingDirectory: "/home/ubuntu/project",
       workstationId: "ws-lab2",
       displayName: "lab2 workstation",
@@ -92,7 +92,7 @@ describe("hosted workstation agent launch contract", () => {
       },
       pythonPath: "/opt/k/bin/python",
       agentRoot: "/tmp/agent",
-      baseUrl: "https://preview.runt.run",
+      baseUrl: "https://notebooks.example.com",
       workingDirectory: "/home/ubuntu/project",
       workstationId: "ws-lab2",
       displayName: "lab2 workstation",
@@ -113,7 +113,7 @@ describe("hosted workstation agent launch contract", () => {
       },
       pythonPath: "/opt/k/bin/python",
       agentRoot: "/tmp/agent",
-      baseUrl: "https://preview.runt.run",
+      baseUrl: "https://notebooks.example.com",
       workingDirectory: "/home/ubuntu/project",
       workstationId: "ws-lab2",
       displayName: "lab2 workstation",
@@ -222,13 +222,13 @@ describe("hosted workstation agent launch contract", () => {
       assert.equal(plan.args.includes("local-loopback-dev-token"), false);
     }
 
-    assert.throws(() => spawn("https://preview.runt.run"), /only allowed against a loopback/);
+    assert.throws(() => spawn("https://notebooks.example.com"), /only allowed against a loopback/);
     assert.throws(
-      () => assertWorkstationAuthKindAllowedForBaseUrl("dev", "https://preview.runt.run"),
-      /refusing https:\/\/preview\.runt\.run/,
+      () => assertWorkstationAuthKindAllowedForBaseUrl("dev", "https://notebooks.example.com"),
+      /refusing https:\/\/notebooks\.example\.com/,
     );
     assert.equal(
-      assertWorkstationAuthKindAllowedForBaseUrl("anaconda-key", "https://preview.runt.run"),
+      assertWorkstationAuthKindAllowedForBaseUrl("anaconda-key", "https://notebooks.example.com"),
       "anaconda-key",
     );
   });

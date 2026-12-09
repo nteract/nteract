@@ -457,7 +457,7 @@ function BrowserFrame() {
       </div>
       <div className="ml-2 flex h-7 min-w-0 flex-1 items-center rounded-full bg-background px-3">
         <Globe2 className="mr-2 size-3.5 shrink-0" aria-hidden="true" />
-        <span className="truncate">preview.runt.run/n/topic-viz/topic-viz</span>
+        <span className="truncate">notebooks.example.com/n/topic-viz/topic-viz</span>
       </div>
     </div>
   );

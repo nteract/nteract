@@ -13,12 +13,12 @@ describe("hosted live room matrix smoke helpers", () => {
   it("parses pipe and newline separated URL lists", () => {
     assert.deepEqual(
       parseLiveRoomMatrixEntries(
-        "https://preview.runt.run/n/one/notebook | https://preview.runt.run/n/two/notebook\nhttps://preview.runt.run/n/three/notebook",
+        "https://notebooks.example.com/n/one/notebook | https://notebooks.example.com/n/two/notebook\nhttps://notebooks.example.com/n/three/notebook",
       ),
       [
-        { url: "https://preview.runt.run/n/one/notebook" },
-        { url: "https://preview.runt.run/n/two/notebook" },
-        { url: "https://preview.runt.run/n/three/notebook" },
+        { url: "https://notebooks.example.com/n/one/notebook" },
+        { url: "https://notebooks.example.com/n/two/notebook" },
+        { url: "https://notebooks.example.com/n/three/notebook" },
       ],
     );
   });
@@ -28,7 +28,7 @@ describe("hosted live room matrix smoke helpers", () => {
       parseLiveRoomMatrixEntries(
         JSON.stringify([
           {
-            url: "https://preview.runt.run/n/topic-viz/topic-viz",
+            url: "https://notebooks.example.com/n/topic-viz/topic-viz",
             label: "topic-viz",
             auth: "anonymous",
             scope: "viewer",
@@ -44,7 +44,7 @@ describe("hosted live room matrix smoke helpers", () => {
       ),
       [
         {
-          url: "https://preview.runt.run/n/topic-viz/topic-viz",
+          url: "https://notebooks.example.com/n/topic-viz/topic-viz",
           label: "topic-viz",
           auth: "anonymous",
           scope: "viewer",
@@ -62,7 +62,7 @@ describe("hosted live room matrix smoke helpers", () => {
 
   it("builds permissive catalog-sweep defaults", () => {
     const env = smokeEnvForMatrixEntry(
-      { url: "https://preview.runt.run/n/empty/notebook" },
+      { url: "https://notebooks.example.com/n/empty/notebook" },
       {
         NOTEBOOK_CLOUD_LIVE_ROOM_MATRIX_MIN_CELLS: "0",
         NOTEBOOK_CLOUD_LIVE_ROOM_MATRIX_REQUIRE_BLOB_FETCH: "0",
@@ -79,7 +79,7 @@ describe("hosted live room matrix smoke helpers", () => {
   it("applies strict per-entry output expectations", () => {
     const env = smokeEnvForMatrixEntry(
       {
-        url: "https://preview.runt.run/n/topic-viz/topic-viz",
+        url: "https://notebooks.example.com/n/topic-viz/topic-viz",
         auth: "anonymous",
         scope: "viewer",
         expectedText: "import plotly.graph_objects as go",
@@ -105,7 +105,7 @@ describe("hosted live room matrix smoke helpers", () => {
   });
 
   it("derives stable labels and screenshot filenames", () => {
-    const entry = { url: "https://preview.runt.run/n/01ABC/notebook" };
+    const entry = { url: "https://notebooks.example.com/n/01ABC/notebook" };
 
     assert.equal(entryLabel(entry, 0), "01ABC");
     assert.equal(safeScreenshotName("Topic Viz / Old Output", 2), "03-topic-viz-old-output.png");
@@ -115,7 +115,7 @@ describe("hosted live room matrix smoke helpers", () => {
     const report = buildMatrixFailureReport(new Error("token expired"));
 
     assert.equal(report.ok, false);
-    assert.equal(report.baseUrl, "https://preview.runt.run");
+    assert.equal(report.baseUrl, "http://127.0.0.1:8787");
     assert.equal(report.source, "catalog");
     assert.equal(report.checked, 0);
     assert.equal(report.failed, 1);

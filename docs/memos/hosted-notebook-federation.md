@@ -23,7 +23,7 @@ they use, while keeping notebook hosting and compute placement separate.
 The first deployment shapes are:
 
 1. `n.anaconda.com`, a multitenant nteract service that replaces
-   `preview.runt.run`;
+   `notebooks.example.com`;
 2. private deployments such as `n.someinfra.com`, where members collaborate
    inside one organization and public access is disabled; and
 3. existing JupyterHub deployments used primarily as compute providers for an
@@ -424,11 +424,11 @@ Allocation and attachment are separate because a Hub server may be ready while
 no runtime peer is attached to a room. Retry must be idempotent by allocation
 operation and attachment session id.
 
-## `preview.runt.run` migration
+## `notebooks.example.com` migration
 
 Desktop session persistence stores the literal room locator. Daemon bridge
 reuse indexes its in-memory, ephemeral bridges by that same locator. Replacing
-`preview.runt.run` with `n.anaconda.com` therefore needs an explicit
+`notebooks.example.com` with `n.anaconda.com` therefore needs an explicit
 compatibility plan; changing a display label is insufficient.
 
 Viable mechanisms include:
@@ -511,7 +511,7 @@ Hub smoke test can follow after the contract is stable.
 
 1. Which machine-local store owns stable account ids and credential references,
    and how are keychain records migrated?
-2. Does `n.anaconda.com` preserve old room ids from `preview.runt.run`, or does
+2. Does `n.anaconda.com` preserve old room ids from `notebooks.example.com`, or does
    migration create new room identities?
 3. Which server-side policy represents a private-only deployment, and which
    invitation domains or groups may it admit?

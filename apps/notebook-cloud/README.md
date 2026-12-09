@@ -317,10 +317,10 @@ the cloud to allocate the hosted notebook id.
 ### Hosted render smokes (`smoke:hosted`, `smoke:hosted:live`, `smoke:hosted:source-room`)
 
 `smoke:hosted` runs a headless Chromium check against the deployed
-`preview.runt.run` topic-viz notebook by default:
+`notebooks.example.com` topic-viz notebook by default:
 
 ```text
-https://preview.runt.run/n/topic-viz/topic-viz
+https://notebooks.example.com/n/topic-viz/topic-viz
 ```
 
 Install the Chromium browser once before running the hosted smoke from a fresh
@@ -369,7 +369,7 @@ Sift output.
 `publish:live`, reads the returned viewer URL and exported notebook/runtime
 heads, then runs `smoke:hosted` against that exact notebook while asserting the
 catalog latest revision still points at those heads. Use
-`NTERACT_CLOUD_URL=https://preview.runt.run` and `NOTEBOOK_CLOUD_DEV_TOKEN=...`
+`NTERACT_CLOUD_URL=https://notebooks.example.com` and `NOTEBOOK_CLOUD_DEV_TOKEN=...`
 only for the deployed smoke run, or leave the defaults to target local Wrangler.
 
 `smoke:hosted:source-room` covers the already-open room path. It creates and
@@ -388,7 +388,7 @@ pnpm --dir apps/notebook-cloud auth:preview:health
 ```
 
 The command checks the `preview-oidc-refresh.timer`/service state, token cache
-freshness, `${PREVIEW_RUNT_ENV:-$HOME/preview.runt.run/.env}`, and a harmless
+freshness, `${PREVIEW_RUNT_ENV:-$HOME/notebooks.example.com/.env}`, and a harmless
 API-key request to `/api/n?limit=1`. It writes a non-secret status summary to
 `${NTERACT_PREVIEW_AUTH_HEALTH_PATH:-$HOME/.cache/nteract/preview-auth-health.json}`.
 The summary records only statuses, expiry timing, and response codes/counts; it
@@ -408,7 +408,7 @@ after cells and output payloads materialize:
 NOTEBOOK_CLOUD_LIVE_ROOM_MIN_CELLS=20 \
 NOTEBOOK_CLOUD_LIVE_ROOM_REQUIRE_BLOB_FETCH=1 \
 pnpm --dir apps/notebook-cloud smoke:hosted:live-room \
-  https://preview.runt.run/n/topic-viz/topic-viz
+  https://notebooks.example.com/n/topic-viz/topic-viz
 ```
 
 This smoke reads the token JSON from
@@ -433,7 +433,7 @@ NOTEBOOK_CLOUD_LIVE_ROOM_AUTH=anonymous \
 NOTEBOOK_CLOUD_LIVE_ROOM_SCOPE=viewer \
 NOTEBOOK_CLOUD_LIVE_ROOM_MIN_CELLS=20 \
 pnpm --dir apps/notebook-cloud smoke:hosted:live-room \
-  https://preview.runt.run/n/topic-viz/topic-viz
+  https://notebooks.example.com/n/topic-viz/topic-viz
 ```
 
 Anonymous mode does not read the OIDC token cache or seed `localStorage`. Keep
@@ -466,7 +466,7 @@ per-notebook page/frame text, visible iframe, image, and blob requirements:
 NOTEBOOK_CLOUD_LIVE_ROOM_MATRIX_URLS='[
   {
     "label": "topic-viz",
-    "url": "https://preview.runt.run/n/topic-viz/topic-viz",
+    "url": "https://notebooks.example.com/n/topic-viz/topic-viz",
     "auth": "anonymous",
     "scope": "viewer",
     "expectedText": "import plotly.graph_objects as go",
@@ -605,7 +605,7 @@ first on a separate deployment, especially when changing issuer or principal
 namespace, since those settings determine notebook ownership. Unset the flow
 setting to retain the existing browser PKCE integration described below.
 
-`preview.runt.run` uses direct OIDC against Anaconda stage only to bootstrap a
+`notebooks.example.com` uses direct OIDC against Anaconda stage only to bootstrap a
 first-party app session. The Worker injects the issuer, client id, and redirect
 URI into the viewer shell, the browser completes an Authorization Code + PKCE
 flow through `/oidc`, and `/api/auth/session` exchanges the validated OIDC bearer
@@ -640,7 +640,7 @@ X-Notebook-Cloud-Auth-Provider: anaconda-api-key  # optional selector
 ```
 
 `runt publish` treats this as publish bearer auth. It defaults to the current
-hosted staging URL, `https://preview.runt.run`, accepts `NTERACT_CLOUD_URL` for
+hosted staging URL, `https://notebooks.example.com`, accepts `NTERACT_CLOUD_URL` for
 a different deployment, loads publish-related values from `.env`, and maps
 `NTERACT_API_KEY` to the current provider header automatically. The hosted
 Worker also recognizes Anaconda API keys by their JWT `ver: "api:1"` shape and
@@ -654,7 +654,7 @@ public publish env name. `NOTEBOOK_CLOUD_PUBLISH_BEARER_TOKEN` remains accepted
 as a compatibility alias:
 
 ```bash
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NTERACT_API_KEY=... \
 runt publish --vanity-name topic-viz ./topic-viz.ipynb
 ```
@@ -667,7 +667,7 @@ session's `NotebookDoc`, `RuntimeStateDoc`, and `CommsDoc` snapshot set, so
 executed outputs and widget/runtime state are included:
 
 ```bash
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NTERACT_API_KEY=... \
 runt publish --source-notebook-id <open-notebook-uuid> --vanity-name markdown-harness
 ```
@@ -810,9 +810,9 @@ Disposable Cloudflare resources currently wired in `wrangler.toml`:
 - Worker: `nteract-notebook-cloud`
 - Renderer asset Worker: `nteract-notebook-cloud-assets`
 - Output document Worker: `nteract-notebook-cloud-outputs`
-- URL: `https://preview.runt.run`
+- URL: `https://notebooks.example.com`
 - Renderer assets URL: `https://nteract-notebook-cloud-assets.rgbkrk.workers.dev/renderer-assets/`
-- Output document URL: `https://preview.runtusercontent.com/frame/`
+- Output document URL: `https://outputs.example.com/frame/`
 - D1: `nteract-notebook-cloud-prototype-db`
 - R2: `nteract-notebook-cloud-prototype`
 
@@ -921,28 +921,28 @@ Useful events while debugging collaboration:
 
 ## Deployed smoke runbooks
 
-Run the prototype diagnostic smokes against `preview.runt.run` with
+Run the prototype diagnostic smokes against `notebooks.example.com` with
 `NOTEBOOK_CLOUD_DEV_TOKEN` (see [Local dev](#local-dev) for full script
 documentation and options):
 
 ```bash
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NOTEBOOK_CLOUD_DEV_TOKEN=... \
 pnpm --dir apps/notebook-cloud smoke
 
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NOTEBOOK_CLOUD_DEV_TOKEN=... \
 pnpm --dir apps/notebook-cloud wasm:roundtrip
 
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NOTEBOOK_CLOUD_DEV_TOKEN=... \
 pnpm --dir apps/notebook-cloud smoke:hosted:live
 
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NOTEBOOK_CLOUD_DEV_TOKEN=... \
 pnpm --dir apps/notebook-cloud smoke:hosted:collab
 
-NOTEBOOK_CLOUD_HOSTED_URL=https://preview.runt.run/n/<id>/<vanity-name> \
+NOTEBOOK_CLOUD_HOSTED_URL=https://notebooks.example.com/n/<id>/<vanity-name> \
 NOTEBOOK_CLOUD_REQUIRE_SIFT_WASM=0 \
 pnpm --dir apps/notebook-cloud smoke:hosted
 ```
@@ -974,12 +974,12 @@ grants. In a healthy throwaway collaboration run:
 ```bash
 cargo xtask artifacts ensure sift,renderer
 cargo build --release -p runtimed
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 pnpm --dir apps/notebook-cloud smoke:hosted:runtime-peer
 ```
 
 The smoke script reads `NTERACT_API_KEY` from the environment. On lab2 it also
-loads `${PREVIEW_RUNT_ENV:-$HOME/preview.runt.run/.env}` when present. It
+loads `${PREVIEW_RUNT_ENV:-$HOME/notebooks.example.com/.env}` when present. It
 creates a private room, grants `runtime_peer` to the owner principal, starts the
 real `runtimed cloud-runtime-agent`, then runs `runtimed cloud-peer` as an owner
 that adds a cell and sends hosted `execute_cell`. The JSON result includes the
@@ -1045,7 +1045,7 @@ browser smokes.
 
 ```bash
 cargo build --release -p runtimed
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 NOTEBOOK_CLOUD_WORKSTATION_ID=lab2 \
 NOTEBOOK_CLOUD_WORKSTATION_DISPLAY_NAME="lab2 workstation" \
 NOTEBOOK_CLOUD_WORKSTATION_CWD="$PWD" \
@@ -1053,7 +1053,7 @@ pnpm --dir apps/notebook-cloud smoke:hosted:workstation-agent
 ```
 
 - **Credentials and auth modes:** Reads `NTERACT_API_KEY` from the environment
-  and loads `${PREVIEW_RUNT_ENV:-$HOME/preview.runt.run/.env}` when present.
+  and loads `${PREVIEW_RUNT_ENV:-$HOME/notebooks.example.com/.env}` when present.
   API-key auth is the default (`NOTEBOOK_CLOUD_WORKSTATION_AUTH_KIND=anaconda-key`);
   prefer it for long-lived tmux/systemd workstations because browser OIDC token
   refresh depends on an active browser session. Set
@@ -1099,7 +1099,7 @@ pnpm --dir apps/notebook-cloud smoke:hosted:workstation-toolbar
 ```
 
 The smoke reads the API key from the environment or
-`${PREVIEW_RUNT_ENV:-$HOME/preview.runt.run/.env}` and reads the browser OIDC
+`${PREVIEW_RUNT_ENV:-$HOME/notebooks.example.com/.env}` and reads the browser OIDC
 token cache from `${NTERACT_PREVIEW_OIDC_TOKEN_PATH:-$HOME/token.preview.json}`.
 Set `NOTEBOOK_CLOUD_WORKSTATION_TOOLBAR_SMOKE_AUTH_KIND=oidc` (or the shared
 `NOTEBOOK_CLOUD_WORKSTATION_AUTH_KIND=oidc`) to use that OIDC token for setup
@@ -1113,7 +1113,7 @@ scope, keeps that room's runtime peer alive, clicks execution through Chromium
 for `owner` scope by default, then stops each peer it started:
 
 ```bash
-NTERACT_CLOUD_URL=https://preview.runt.run \
+NTERACT_CLOUD_URL=https://notebooks.example.com \
 pnpm --dir apps/notebook-cloud smoke:hosted:runtime-browser-execute
 ```
 
@@ -1131,7 +1131,7 @@ NOTEBOOK_CLOUD_BROWSER_EXECUTE_BUTTON_INDEX=1 \
 NOTEBOOK_CLOUD_BROWSER_EXECUTE_EXPECTED_TEXT=blob-line-1499 \
 NOTEBOOK_CLOUD_BROWSER_EXECUTE_REQUIRE_BLOB_IMAGE=1 \
 pnpm --dir apps/notebook-cloud smoke:hosted:browser-execute \
-  https://preview.runt.run/n/<id>/<vanity-name>
+  https://notebooks.example.com/n/<id>/<vanity-name>
 ```
 
 The smoke reads the token JSON from
@@ -1188,7 +1188,7 @@ curl "$NOTEBOOK_CLOUD_LOCAL_URL/api/n/demo/runtime-snapshots/{runtimeHeadsHash}"
 
 ## Next integration steps
 
-1. Verify `preview.runt.run` topic-viz, lets-edit, and hosted smoke paths after
+1. Verify `notebooks.example.com` topic-viz, lets-edit, and hosted smoke paths after
    each live-sync or auth change.
 2. Keep the notebook page viewer-first: sign-in should not request edit by
    default, and public-read fallback should keep signed-in users out of

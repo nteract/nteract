@@ -82,7 +82,7 @@ const CHILD_TICK_MS: u64 = 250;
 /// the credential travels separately.
 #[derive(Debug, Clone)]
 pub struct WorkstationAgentOptions {
-    /// Base URL of the notebook cloud (e.g. `https://app.runt.run`).
+    /// Base URL of the notebook cloud (e.g. `https://notebooks.example.com`).
     pub cloud_url: String,
     /// Stable workstation id presented to the cloud (`ws-<hostname slug>`).
     pub workstation_id: String,
@@ -1725,7 +1725,7 @@ mod tests {
 
     fn options() -> WorkstationAgentOptions {
         WorkstationAgentOptions {
-            cloud_url: "https://preview.runt.run".to_string(),
+            cloud_url: "https://notebooks.example.com".to_string(),
             workstation_id: "ws-lab2".to_string(),
             display_name: "lab2 workstation".to_string(),
             working_dir: PathBuf::from("/home/ubuntu/project"),
@@ -1979,9 +1979,9 @@ mod tests {
     #[test]
     fn workstation_event_url_uses_websocket_scheme() {
         assert_eq!(
-            workstation_events_ws_url("https://preview.runt.run/api/workstations/ws/events")
+            workstation_events_ws_url("https://notebooks.example.com/api/workstations/ws/events")
                 .unwrap(),
-            "wss://preview.runt.run/api/workstations/ws/events"
+            "wss://notebooks.example.com/api/workstations/ws/events"
         );
         assert_eq!(
             workstation_events_ws_url("http://localhost:8787/api/workstations/ws/events").unwrap(),
@@ -2148,7 +2148,7 @@ mod tests {
                 "--auth-kind".to_string(),
                 "workstation".to_string(),
                 "--cloud-url".to_string(),
-                "https://preview.runt.run".to_string(),
+                "https://notebooks.example.com".to_string(),
                 "--notebook-id".to_string(),
                 "nb-1".to_string(),
                 "--scope".to_string(),

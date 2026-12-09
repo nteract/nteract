@@ -118,7 +118,7 @@ is the desktop product lifecycle.
 New connection handshake channel (`crates/notebook-protocol/src/connection/handshake.rs:62-81`):
 
 ```json
-{"channel":"open_hosted_notebook","url":"https://preview.runt.run/n/01KT...","operator":"desktop"}
+{"channel":"open_hosted_notebook","url":"https://notebooks.example.com/n/01KT...","operator":"desktop"}
 ```
 
 The daemon resolves the URL against the registry, creates or joins the

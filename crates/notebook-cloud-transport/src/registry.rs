@@ -1,6 +1,6 @@
 //! Machine-local cloud domain registry.
 //!
-//! Maps hosted nteract origins (e.g. `https://preview.runt.run`) to credential
+//! Maps hosted nteract origins (e.g. `https://notebooks.example.com`) to credential
 //! references and a default operator, per
 //! `docs/adr/cloud-connected-local-mcp.md` Decision 2. The registry stores
 //! routing metadata and credential *references* only; secret values are
