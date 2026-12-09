@@ -144,7 +144,7 @@ mod tests {
 
     fn args(kind: CloudAuthKind) -> CloudAgentArgs {
         CloudAgentArgs {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "nb-123".into(),
             scope: "runtime_peer".into(),
             auth_kind: kind,
@@ -254,7 +254,7 @@ mod tests {
 
     fn valid_cache(path: &std::path::Path) {
         super::super::oidc_refresh::RefreshTokenCache {
-            cloud_origin: "https://preview.runt.run".to_string(),
+            cloud_origin: "https://notebooks.example.com".to_string(),
             issuer: "https://issuer.example".to_string(),
             client_id: "client".to_string(),
             scope: None,
@@ -371,7 +371,7 @@ mod tests {
         let cache = super::super::oidc_refresh::RefreshTokenCache::load(&cache_path)
             .unwrap()
             .unwrap();
-        assert_eq!(cache.cloud_origin, "https://preview.runt.run");
+        assert_eq!(cache.cloud_origin, "https://notebooks.example.com");
         assert_eq!(cache.refresh_token, "seed");
     }
 }

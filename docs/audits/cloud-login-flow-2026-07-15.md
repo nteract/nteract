@@ -1,6 +1,6 @@
 # Cloud login and notebook-open flow audit
 
-Evidence from a Chrome performance trace of preview.runt.run recorded 2026-07-15: logout, sign in with Anaconda (staging Ory), open a notebook in edit mode. Emulated network: 1 MB/s down, 165 ms RTT. Recorder flow and trace live with the analysis notebook in the maintainer's recording archive; the request waterfall, long-task extraction, and websocket timeline are reproducible from `login-flow-analysis.ipynb` against the trace.
+Evidence from a Chrome performance trace of notebooks.example.com recorded 2026-07-15: logout, sign in with Anaconda (staging Ory), open a notebook in edit mode. Emulated network: 1 MB/s down, 165 ms RTT. Recorder flow and trace live with the analysis notebook in the maintainer's recording archive; the request waterfall, long-task extraction, and websocket timeline are reproducible from `login-flow-analysis.ipynb` against the trace.
 
 ## Headline
 
@@ -29,7 +29,7 @@ Full document navigations at 0.01 s (`/n`), 7.89 s (post-OIDC return to `/n`), a
 ### 4. Small dedup bugs
 
 - OIDC discovery (`.well-known/openid-configuration`) fetched twice per flow (before redirect and at callback).
-- Three output blobs each fetched twice during notebook load; the iframe theme frame (`runtusercontent.com/frame/?nteract_theme=light`) loaded three times.
+- Three output blobs each fetched twice during notebook load; the iframe theme frame (`outputs.example.com/frame/?nteract_theme=light`) loaded three times.
 
 ### 5. The signed-out page design
 

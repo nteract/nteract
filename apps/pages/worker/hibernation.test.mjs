@@ -1141,31 +1141,37 @@ test("Space -> Catalog -> Page push delivers /internal/project-access-changed on
     "Space also notifies the Project content document directly",
   );
 
-  // Moving a Page out of a Project to Your items notifies the Page directly from Catalog.
-  const moveProj = await w.call("owner", "create_project", {
-    title: "Move Push Project",
+  // Moving a Page out of a shared Project to another owned Project or Your items
+  // notifies the moved Page directly from Catalog.
+  const targetProj = await w.call("owner", "create_project", {
+    title: "Move Target Project",
     nonce: "push-proj-move-1",
   });
-  assert.equal(moveProj.status, 200);
-  const movePageRes = await w.createPage({
-    title: "Moved Page",
-    markdown: "Will leave project",
-    project_id: moveProj.body.project_id,
-  });
-  assert.equal(movePageRes.status, 200);
-  const movePageId = movePageRes.body.page_id;
-  await w.settle();
+  assert.equal(targetProj.status, 200);
   pushes.length = 0;
-  const moved = await w.call("owner", "move_page", {
-    page_id: movePageId,
+  const movedAcross = await w.call("owner", "move_page", {
+    page_id: pageId,
+    project_id: targetProj.body.project_id,
+    nonce: "push-move-shared-1",
+  });
+  assert.equal(movedAcross.status, 200);
+  await w.settle();
+  assert.ok(
+    pushes.includes(pageId),
+    "Catalog notifies moved Page immediately when moving out of a shared Project",
+  );
+
+  pushes.length = 0;
+  const movedOut = await w.call("owner", "move_page", {
+    page_id: pageId,
     project_id: null,
     nonce: "push-move-1",
   });
-  assert.equal(moved.status, 200);
+  assert.equal(movedOut.status, 200);
   await w.settle();
   assert.ok(
-    pushes.includes(movePageId),
-    "Catalog notifies moved Page immediately when leaving a Project",
+    pushes.includes(pageId),
+    "Catalog notifies moved Page immediately when leaving a Project for Your items",
   );
 });
 

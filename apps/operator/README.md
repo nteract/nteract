@@ -24,8 +24,8 @@ enumerate raw Durable Object identities, or call a model.
 - **Presence semantics:** Presence is application-reported per half hour, not
   simultaneous occupancy or unique people; absent reports do not establish zero
   users.
-- **Standalone fleet:** The collector may also supply metric ID `app` for the
-  `app.runt.run` fleet. It is labeled as observed outside the preview lifecycle,
+- **Standalone fleet:** The collector may also supply metric ID `app` for a
+  standalone fleet. It is labeled as observed outside the preview lifecycle,
   with no deployment controls or invented revision. The UI stays compatible with
   older readers that omit coverage, presence, or process-change fields and
   describes unavailable panels.

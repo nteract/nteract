@@ -3324,7 +3324,7 @@ mod tests {
     #[tokio::test]
     async fn track_session_preserves_hosted_target_across_save() {
         let proxy = McpProxy::new(test_config(), None);
-        let hosted_target = "https://preview.runt.run/n/01KTZA152886TK1WAHYA48G7HJ";
+        let hosted_target = "https://notebooks.example.com/n/01KTZA152886TK1WAHYA48G7HJ";
         proxy.state.write().await.last_notebook_id = Some(hosted_target.to_string());
         proxy.state.write().await.last_notebook_handle = Some("recovery-owner".into());
 

@@ -512,50 +512,45 @@ test("the list reads a Project with both a member hint and an opened hint once",
   assert.deepEqual(reads, [project_id]);
 });
 
-test("a Project with an organization grant refuses a move into it", async (t) => {
-  const w = await world(t, { kilo: { owner: [acme] } });
+test("moving a Page into an organization-shared Project grants organization members access", async (t) => {
+  const w = await world(t, { kilo: { owner: [acme], member: [acme] } });
   const { project_id } = await w.createProject("Guild");
   const page = (await w.createPage({ title: "Personal" })).body;
   assert.equal((await share(w, project_id, acme.id, "viewer", 0)).status, 200);
+  assert.equal((await w.call("member", "read_page", { page_id: page.page_id })).status, 403);
   const moved = await w.call("owner", "move_page", {
     page_id: page.page_id,
     project_id,
     nonce: crypto.randomUUID(),
   });
-  assert.equal(moved.body.code, "shared_project_move_unsupported", JSON.stringify(moved.body));
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal((await w.call("member", "read_page", { page_id: page.page_id })).status, 200);
 });
 
-test("a Page moved out of the Project no longer grants through its organization", async (t) => {
+test("a Page moved out of an organization-shared Project no longer grants through its organization", async (t) => {
   const w = await world(t, { kilo: { owner: [acme], member: [acme] } });
   const { project_id } = await w.createProject("Guild");
+  const privateProject = await w.createProject("Private");
   const child = (await w.createPage({ title: "Child", project_id })).body;
+  const sibling = (await w.createPage({ title: "Sibling", project_id })).body;
   assert.equal((await share(w, project_id, acme.id, "viewer", 0)).status, 200);
   assert.equal((await w.call("member", "read_page", { page_id: child.page_id })).status, 200);
-  // A shared Project refuses a move across its boundary, so the grant clears
-  // first and returns after the move.
-  assert.equal((await share(w, project_id, null, undefined, 1)).status, 200);
-  const moved = await w.call("owner", "move_page", {
+  assert.equal((await w.call("member", "read_page", { page_id: sibling.page_id })).status, 200);
+  const movedToYourItems = await w.call("owner", "move_page", {
     page_id: child.page_id,
     project_id: null,
     nonce: crypto.randomUUID(),
   });
-  assert.equal(moved.status, 200, JSON.stringify(moved.body));
-  assert.equal((await share(w, project_id, acme.id, "viewer", 2)).status, 200);
+  assert.equal(movedToYourItems.status, 200, JSON.stringify(movedToYourItems.body));
+  const movedToPrivate = await w.call("owner", "move_page", {
+    page_id: sibling.page_id,
+    project_id: privateProject.project_id,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(movedToPrivate.status, 200, JSON.stringify(movedToPrivate.body));
   assert.equal((await w.call("member", "get_project", { project_id })).status, 200);
   assert.equal((await w.call("member", "read_page", { page_id: child.page_id })).status, 403);
-});
-
-test("a Project shared only with an organization is a shared Project boundary for moves", async (t) => {
-  const w = await world(t, { kilo: { owner: [acme] } });
-  const { project_id } = await w.createProject("Guild");
-  const child = (await w.createPage({ title: "Child", project_id })).body;
-  assert.equal((await share(w, project_id, acme.id, "viewer", 0)).status, 200);
-  const moved = await w.call("owner", "move_page", {
-    page_id: child.page_id,
-    project_id: null,
-    nonce: crypto.randomUUID(),
-  });
-  assert.equal(moved.body.code, "shared_project_move_unsupported", JSON.stringify(moved.body));
+  assert.equal((await w.call("member", "read_page", { page_id: sibling.page_id })).status, 403);
 });
 
 test("removing a member row from a Project with an organization grant swaps their member hint for an opened one", async (t) => {

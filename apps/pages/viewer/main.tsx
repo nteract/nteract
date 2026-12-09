@@ -244,6 +244,15 @@ function routedDocument() {
   return route.kind === "page" ? route.pageId : undefined;
 }
 
+function routedPreviewId(href: string = location.href) {
+  const route = readPageRoute(href);
+  return route.kind === "page"
+    ? route.pageId
+    : route.kind === "project"
+      ? route.projectId
+      : undefined;
+}
+
 const IDLE_COMPOSER_STORE = new Store(
   Object.freeze({ state: Object.freeze({ name: "idle" }), composer: null, body: "" }),
 );
@@ -301,8 +310,8 @@ if (editorBoot(readPageRoute(location.href)).start) editor.start();
 // to it; once retired it stays retired for this load.
 const bootPreview = new BootPreview();
 {
-  const route = readPageRoute(location.href);
-  if (route.kind === "page") bootPreview.start(route.pageId, earlyConnectAnswer(route.pageId));
+  const previewId = routedPreviewId();
+  if (previewId) bootPreview.start(previewId, earlyConnectAnswer(previewId));
 }
 // The scroll to the address's heading, and Back and Forward's scroll
 // positions (heading-scroll.ts). It starts at boot so that the reader
@@ -928,7 +937,7 @@ function App() {
         thread,
       });
     headingScroll.navigated(projectId ?? id);
-    bootPreview.dispatch({ type: "navigated", pageId: id });
+    bootPreview.dispatch({ type: "navigated", pageId: projectId ?? id });
     picker.close();
     setNotice("");
     setUnopened(null);
@@ -980,6 +989,7 @@ function App() {
       const next = await openPageWithRetry(
         () =>
           PageSession.open(pageId, {
+            projectId,
             authentication: authentication.current,
             refreshSession: () => auth.current!.refresh(),
           }),
@@ -1571,7 +1581,7 @@ function App() {
   const shownPreview = page
     ? null
     : visiblePreview(bootPreviewState, {
-        pageId: routedDocument(),
+        pageId: routedPreviewId(),
         principal: account?.principal,
       });
   // The screen's one banner region (screenBanners). The sign-in prompt,

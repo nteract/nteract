@@ -50,20 +50,20 @@ test("honors explicit local port and host overrides", () => {
 
 test("prefers NTERACT_CLOUD_URL when a script targets a deployed host", () => {
   const baseUrl = notebookCloudBaseUrl({
-    env: { NTERACT_CLOUD_URL: "https://preview.runt.run" },
+    env: { NTERACT_CLOUD_URL: "https://notebooks.example.com" },
     workspaceRoot: "/tmp/nteract/worktrees/cloud-c/desktop",
   });
 
-  assert.equal(baseUrl, "https://preview.runt.run");
+  assert.equal(baseUrl, "https://notebooks.example.com");
 });
 
 test("keeps NOTEBOOK_CLOUD_URL as a deployed host alias", () => {
   const baseUrl = notebookCloudBaseUrl({
-    env: { NOTEBOOK_CLOUD_URL: "https://preview.runt.run" },
+    env: { NOTEBOOK_CLOUD_URL: "https://notebooks.example.com" },
     workspaceRoot: "/tmp/nteract/worktrees/cloud-c/desktop",
   });
 
-  assert.equal(baseUrl, "https://preview.runt.run");
+  assert.equal(baseUrl, "https://notebooks.example.com");
 });
 
 test("builds a loopback Browser auth bootstrap URL", () => {

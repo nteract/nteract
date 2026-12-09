@@ -183,7 +183,7 @@ describe("cloud notebook dashboard projection", () => {
   it("opens newly created notebooks in edit mode on the current browser origin", () => {
     assert.equal(
       cloudNotebookOpenUrlWithMode(
-        "https://preview.runt.run/n/new-notebook/Exploration%20Notes",
+        "https://notebooks.example.com/n/new-notebook/Exploration%20Notes",
         "edit",
         { browserOrigin: "http://localhost:45320" },
       ),
@@ -199,7 +199,7 @@ describe("cloud notebook dashboard projection", () => {
       updatedAt: "2026-06-07T15:00:00.000Z",
       latestRevisionId: null,
     });
-    owned.viewer_url = "https://preview.runt.run/n/owned-notebook/Owned%20notebook?mode=view";
+    owned.viewer_url = "https://notebooks.example.com/n/owned-notebook/Owned%20notebook?mode=view";
 
     assert.equal(
       cloudNotebookDashboardOpenUrl(owned, { browserOrigin: "http://localhost:45316" }),

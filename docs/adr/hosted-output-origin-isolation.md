@@ -19,8 +19,8 @@ The older `runtimed/intheloop` deployment established a useful origin-separation
 
 | `runtimed/intheloop` | `notebook-cloud` equivalent |
 |----------------------|-----------------------------|
-| `https://app.runt.run` unified app/API Worker | Notebook application origin |
-| `https://runtusercontent.com` (preview: `https://preview.runtusercontent.com`) iframe output Worker | Output document origin |
+| `https://notebooks.example.com` unified app/API Worker | Notebook application origin |
+| `https://outputs.example.com` (preview: `https://outputs.example.com`) iframe output Worker | Output document origin |
 | `VITE_IFRAME_OUTPUT_URI` | Deploy-time output-document base URL config |
 | Separate iframe-output deploy script | Dedicated output-document Worker deploy |
 | Cloudflare Worker assets for iframe shell | Renderer and output shell assets |
@@ -118,7 +118,7 @@ Attribution and ACL decisions stay server-side; output JavaScript never self-ide
 
 ## Decision 6: The Anaconda demo authenticates only the app origin
 
-The Anaconda-friendly hosted demo uses direct OIDC on the notebook application host, starting with `preview.runt.run`. That browser credential belongs exclusively to the app origin.
+The Anaconda-friendly hosted demo uses direct OIDC on the notebook application host, starting with `notebooks.example.com`. That browser credential belongs exclusively to the app origin.
 
 Never place the output document origin or renderer asset origin behind the same browser auth surface. If those origins require access control, use capability URLs or output-specific validation that never shares the app's ambient browser credentials. This prevents the main issue #2645 failure mode: untrusted output code becoming same-site with the authenticated app.
 
@@ -156,6 +156,6 @@ The output document Worker stays narrow: it serves the shared isolated output sh
 
 - GitHub issue #2645, "Design hosted web output-origin isolation."
 - `runtimed/intheloop/DEPLOYMENT.md`, "Iframe Outputs Service."
-- `runtimed/intheloop/iframe-outputs/worker/wrangler.toml`, which routes the iframe output Worker to `runtusercontent.com` and `preview.runtusercontent.com`.
+- `runtimed/intheloop/iframe-outputs/worker/wrangler.toml`, which routes the iframe output Worker to `outputs.example.com` and `outputs.example.com`.
 - `runtimed/intheloop/iframe-outputs/worker/worker.ts`, which serves the output frame shell with output-specific response headers.
 - `src/components/isolated/AGENTS.md`, which documents the current desktop and browser output-frame security invariants.

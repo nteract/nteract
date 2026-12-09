@@ -33,10 +33,7 @@ function Fleet({ data }: { data: Metrics }) {
         </p>
       )}
       {!data.previews.some((p) => p.id === "app") && (
-        <p className="caption">
-          This collector currently covers managed main and PR deployments. The original app.runt.run
-          fleet is not included.
-        </p>
+        <p className="caption">This collector currently covers managed main and PR deployments.</p>
       )}
       {groups.current.length ? (
         <div className="fleet-grid">

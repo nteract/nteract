@@ -107,7 +107,7 @@ The phase machine needs its own simplification.
 
 Celld-hosted deployments (`main.runtimed.run`, PR previews, and Pages) run on
 [celld](https://github.com/denoland/celld), self-hosted on AWS with S3,
-alongside Cloudflare (`preview.runt.run`, see
+alongside Cloudflare (`notebooks.example.com`, see
 [`deployment-topology.md`](../adr/deployment-topology.md) Decision 1). On
 celld, each Durable Object cell has its own SQLite database, one epoch-fenced
 writer, and LTX replication to the bucket. The cost there is EC2 nodes, S3

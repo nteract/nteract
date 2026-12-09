@@ -12,7 +12,7 @@ import {
 } from "./hosted-live-room-matrix.mjs";
 import { smokeJsonReportPath, writeSmokeJsonReport } from "./smoke-paths.mjs";
 
-const DEFAULT_BASE_URL = "https://preview.runt.run";
+const DEFAULT_BASE_URL = "http://127.0.0.1:8787";
 const scriptPath = fileURLToPath(new URL("./hosted-live-room-smoke.mjs", import.meta.url));
 const appDir = path.dirname(path.dirname(scriptPath));
 const baseUrl =

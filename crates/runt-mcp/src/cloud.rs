@@ -334,11 +334,11 @@ mod tests {
     #[test]
     fn parses_hosted_url_target() {
         let target =
-            "https://preview.runt.run/n/01KTZA152886TK1WAHYA48G7HJ/view-only-quill?mode=edit";
+            "https://notebooks.example.com/n/01KTZA152886TK1WAHYA48G7HJ/view-only-quill?mode=edit";
         assert_eq!(
             parse_connect_target(Some(target), None, None, None).unwrap(),
             NotebookTarget::Hosted {
-                domain: "https://preview.runt.run".to_string(),
+                domain: "https://notebooks.example.com".to_string(),
                 notebook_id: "01KTZA152886TK1WAHYA48G7HJ".to_string(),
                 source: HostedTargetSource::Url,
             }
@@ -352,11 +352,11 @@ mod tests {
                 None,
                 None,
                 Some("01KTZA152886TK1WAHYA48G7HJ"),
-                Some("https://preview.runt.run")
+                Some("https://notebooks.example.com")
             )
             .unwrap(),
             NotebookTarget::Hosted {
-                domain: "https://preview.runt.run".to_string(),
+                domain: "https://notebooks.example.com".to_string(),
                 notebook_id: "01KTZA152886TK1WAHYA48G7HJ".to_string(),
                 source: HostedTargetSource::NotebookIdWithDomain,
             }
@@ -405,10 +405,10 @@ mod tests {
     fn registry_validates_default_domain() {
         let registry: CloudRegistry = toml::from_str(
             r#"
-default_domain = "https://preview.runt.run/"
+default_domain = "https://notebooks.example.com/"
 
 [[domains]]
-url = "https://preview.runt.run"
+url = "https://notebooks.example.com"
 operator = "agent:codex"
 credential = { kind = "anaconda-api-key-env", env = "NTERACT_TEST_TOKEN" }
 "#,
@@ -418,10 +418,10 @@ credential = { kind = "anaconda-api-key-env", env = "NTERACT_TEST_TOKEN" }
         registry.validate().unwrap();
         assert_eq!(
             registry.default_domain().unwrap(),
-            Some("https://preview.runt.run".to_string())
+            Some("https://notebooks.example.com".to_string())
         );
         assert!(registry
-            .domain("https://preview.runt.run/n/abc")
+            .domain("https://notebooks.example.com/n/abc")
             .unwrap()
             .is_some());
     }
@@ -433,10 +433,10 @@ credential = { kind = "anaconda-api-key-env", env = "NTERACT_TEST_TOKEN" }
         std::fs::write(
             &path,
             r#"
-default_domain = "https://preview.runt.run"
+default_domain = "https://notebooks.example.com"
 
 [[domains]]
-url = "https://preview.runt.run/"
+url = "https://notebooks.example.com/"
 operator = "agent:codex"
 credential = { kind = "anaconda-api-key-env", env = "NTERACT_TEST_ANACONDA_KEY" }
 "#,
@@ -445,10 +445,10 @@ credential = { kind = "anaconda-api-key-env", env = "NTERACT_TEST_ANACONDA_KEY" 
 
         let registry = CloudRegistry::load_from_path(&path).unwrap().unwrap();
         let domain = registry
-            .domain("https://preview.runt.run/n/demo")
+            .domain("https://notebooks.example.com/n/demo")
             .unwrap()
             .unwrap();
-        assert_eq!(domain.base_url, "https://preview.runt.run");
+        assert_eq!(domain.base_url, "https://notebooks.example.com");
         assert_eq!(domain.operator.as_deref(), Some("agent:codex"));
     }
 

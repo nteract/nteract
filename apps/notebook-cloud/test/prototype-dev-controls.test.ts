@@ -7,7 +7,7 @@ describe("prototype dev controls visibility", () => {
     assert.equal(
       shouldShowPrototypeDevControls({
         oidcConfigured: false,
-        hostname: "preview.runt.run",
+        hostname: "notebooks.example.com",
         search: "",
       }),
       true,
@@ -18,7 +18,7 @@ describe("prototype dev controls visibility", () => {
     assert.equal(
       shouldShowPrototypeDevControls({
         oidcConfigured: true,
-        hostname: "preview.runt.run",
+        hostname: "notebooks.example.com",
         search: "",
       }),
       false,
@@ -30,7 +30,7 @@ describe("prototype dev controls visibility", () => {
       assert.equal(
         shouldShowPrototypeDevControls({
           oidcConfigured: true,
-          hostname: "preview.runt.run",
+          hostname: "notebooks.example.com",
           search,
         }),
         true,

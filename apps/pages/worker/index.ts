@@ -2670,9 +2670,9 @@ export class Catalog {
     if (entry.state === "pending") return refuse("page_not_found", "Page not found");
     if (parentId && !(await parentActive(storage, parentId)))
       return refuse("parent_unavailable", "The parent Page is missing, pending or in Trash");
-    // Placement supplies inherited access. Keep direct grants unchanged, but
-    // refuse cross-boundary moves after membership or invitation history;
-    // within-Project moves preserve the audience and remain available.
+    // Placement supplies inherited Project access; direct Page grants stay on
+    // the Page. Both source and destination belong to this owner's Catalog,
+    // and cross-container moves notify moved Pages to refresh their lease.
     const derivedParent = parentId ? deriveLocation(entries, parentId) : null;
     const destinationSpace =
       typeof spaceId === "string" ? spaceId : derivedParent?.ok ? derivedParent.space_id : null;
@@ -2682,30 +2682,6 @@ export class Catalog {
         return refuse("project_not_found", "Project not found");
     }
     const sourceSpace = projectOf(entries, pageId);
-    if (sourceSpace !== destinationSpace) {
-      for (const id of [sourceSpace, destinationSpace].filter((id) => id !== null)) {
-        const response = await this.env.PROJECTS.getByName(id).fetch(
-          new Request("https://pages.internal/internal/space/policy", {
-            method: "POST",
-            body: JSON.stringify({ space_id: id, owner: this.ctx.id.name }),
-          }),
-        );
-        if (!response.ok)
-          return refuse("project_policy_unavailable", "Project access cannot be verified");
-        const policy = await response.json();
-        // A Project with members, invitations or an organization grant is
-        // shared: someone besides its owner reaches the Pages in it.
-        if (
-          Object.keys(policy.acl?.members ?? {}).length ||
-          Object.keys(policy.acl?.invites ?? {}).length ||
-          policy.acl?.organizationAccess
-        )
-          return refuse(
-            "shared_project_move_unsupported",
-            "Moving across a shared Project boundary is not available; move within the Project instead",
-          );
-      }
-    }
     const destination = {
       ...(spaceId !== undefined && { project_id: spaceId }),
       ...(parentId && { parent_id: parentId }),

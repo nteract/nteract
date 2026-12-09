@@ -23,7 +23,7 @@ JupyterHub runtime sidecar / compute
 
 Cloudflare Workers and Durable Objects serve as the primary hosted document
 engine and collaboration surface. Direct Anaconda OIDC authenticates users on
-`preview.runt.run`. JupyterHub attaches compute as a scoped `runtime_peer`
+`notebooks.example.com`. JupyterHub attaches compute as a scoped `runtime_peer`
 rather than becoming document authority.
 
 Core nouns and authority boundaries:
@@ -60,7 +60,7 @@ Neighbors:
 - `docs/audits/runtime-peer-and-blob-authority-audit.md`: `runtime_peer` role
   vs local `RuntimeAgent` machinery and `PutBlob` transfer semantics.
 - `docs/adr/remote-workstation-doc-agents.md`: dial-home workstation and doc
-  agent path for JupyterHub, Outerbounds Workstations, and `preview.runt.run`.
+  agent path for JupyterHub, Outerbounds Workstations, and `notebooks.example.com`.
 
 ## Decision 1: Cloudflare is the hosted document engine
 
@@ -238,7 +238,7 @@ remains the primary topology described in Decision 1.
 
 | Deployment | App | Substrate | Identity | Source |
 |------------|-----|-----------|----------|--------|
-| `preview.runt.run` | `apps/notebook-cloud` | Cloudflare Workers, Durable Objects, D1, R2 | Anaconda stage OIDC | `apps/notebook-cloud/wrangler.toml`, `apps/notebook-cloud/DEPLOY.md` |
+| `notebooks.example.com` | `apps/notebook-cloud` | Cloudflare Workers, Durable Objects, D1, R2 | Anaconda stage OIDC | `apps/notebook-cloud/wrangler.toml`, `apps/notebook-cloud/DEPLOY.md` |
 | `main.runtimed.run` and `<id>.runtimed.run` PR previews | `apps/notebook-cloud` | celld on EC2, run by private `nteract/preview-infra` controller | Controller-owned | `.github/preview/README.md`, `celld-local.mjs export` in `.github/workflows/build.yml` and `preview-reusable.yml` |
 
 Pages is a separate application, not a notebook room host. It ships as a
@@ -291,7 +291,7 @@ Hub, and Hub access scopes govern compute access. Those scopes authorize Hub
 compute only; the nteract room ACL still grants `runtime_peer`, `editor`, or
 `owner`.
 
-On the hosted room side, `preview.runt.run` authenticates users via direct
+On the hosted room side, `notebooks.example.com` authenticates users via direct
 Anaconda stage OIDC; the Worker validates Anaconda-issued bearer JWTs before
 checking the room ACL.
 

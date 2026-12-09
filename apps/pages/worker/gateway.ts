@@ -153,6 +153,7 @@ import {
 } from "./server-timing.ts";
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { isProjectId } from "../shared/routes.ts";
 import { validPageId } from "./registration.ts";
 import {
   readPageImage,
@@ -1884,9 +1885,20 @@ const gateway = {
         let identity;
         try {
           identity = await authenticate(request, env);
-          const id = url.searchParams.get("page");
-          if (!validPageId(id)) throw new HttpError(400, "Invalid page");
-          return await env.PAGES.getByName(id).fetch(request);
+          const page = url.searchParams.get("page");
+          const project = url.searchParams.get("project");
+          if (url.pathname === "/api/connect" && project !== null) {
+            if (page !== null || !isProjectId(project)) throw new HttpError(400, "Invalid project");
+            await requireProjectReader(withOwnOrigin(request, env), env, project);
+            const target = await resolveProjectContent(
+              env,
+              { project_id: project },
+              request.signal,
+            );
+            return await env.PAGES.getByName(requirePageIdArgument(target.page_id)).fetch(request);
+          }
+          if (!validPageId(page)) throw new HttpError(400, "Invalid page");
+          return await env.PAGES.getByName(page).fetch(request);
         } catch (error) {
           if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
             logFailure(error, "gateway");

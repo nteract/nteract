@@ -395,23 +395,26 @@ describe("HTML script serialization", () => {
 
   it("redirects the root path to the notebook list shell", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/?source=bookmark"),
+      new Request("https://notebooks.example.com/?source=bookmark"),
       fakeEnv({
         NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "client-id",
         NOTEBOOK_CLOUD_OIDC_ISSUER: "https://auth.stage.anaconda.com/api/auth",
         NOTEBOOK_CLOUD_OIDC_PROVIDER_LABEL: "Anaconda",
-        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://preview.runt.run/oidc",
+        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://notebooks.example.com/oidc",
       }),
       fakeContext(),
     );
 
     assert.equal(response.status, 302);
-    assert.equal(response.headers.get("Location"), "https://preview.runt.run/n?source=bookmark");
+    assert.equal(
+      response.headers.get("Location"),
+      "https://notebooks.example.com/n?source=bookmark",
+    );
   });
 
   it("redirects stale preview index requests to the notebook list shell", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/index.html?source=stale-bookmark"),
+      new Request("https://notebooks.example.com/index.html?source=stale-bookmark"),
       fakeEnv(),
       fakeContext(),
     );
@@ -419,18 +422,18 @@ describe("HTML script serialization", () => {
     assert.equal(response.status, 302);
     assert.equal(
       response.headers.get("Location"),
-      "https://preview.runt.run/n?source=stale-bookmark",
+      "https://notebooks.example.com/n?source=stale-bookmark",
     );
   });
 
   it("injects OIDC runtime config without exposing it through health", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/n/demo/example"),
+      new Request("https://notebooks.example.com/n/demo/example"),
       fakeEnv({
         NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "client-id",
         NOTEBOOK_CLOUD_OIDC_ISSUER: "https://auth.stage.anaconda.com/api/auth",
         NOTEBOOK_CLOUD_OIDC_PROVIDER_LABEL: "Anaconda",
-        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://preview.runt.run/oidc",
+        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://notebooks.example.com/oidc",
       }),
       fakeContext(),
     );
@@ -440,7 +443,7 @@ describe("HTML script serialization", () => {
     assert.match(html, /"issuer":"https:\/\/auth\.stage\.anaconda\.com\/api\/auth"/);
     assert.match(html, /"clientId":"client-id"/);
     assert.match(html, /"providerLabel":"Anaconda"/);
-    assert.match(html, /"redirectUri":"https:\/\/preview\.runt\.run\/oidc"/);
+    assert.match(html, /"redirectUri":"https:\/\/notebooks\.example\.com\/oidc"/);
     assert.match(
       response.headers.get("Content-Security-Policy") ?? "",
       /connect-src 'self' ws: wss: https:\/\/auth\.stage\.anaconda\.com/,
@@ -454,7 +457,7 @@ describe("HTML script serialization", () => {
         NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "client-id",
         NOTEBOOK_CLOUD_OIDC_ISSUER: "https://auth.stage.anaconda.com/api/auth",
         NOTEBOOK_CLOUD_OIDC_PROVIDER_LABEL: "Anaconda",
-        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://preview.runt.run/oidc",
+        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://notebooks.example.com/oidc",
       }),
       fakeContext(),
     );
@@ -473,11 +476,11 @@ describe("HTML script serialization", () => {
 
   it("serves the OIDC callback shell without a notebook runtime config", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/oidc?code=abc&state=def"),
+      new Request("https://notebooks.example.com/oidc?code=abc&state=def"),
       fakeEnv({
         NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "client-id",
         NOTEBOOK_CLOUD_OIDC_ISSUER: "https://auth.stage.anaconda.com/api/auth",
-        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://preview.runt.run/oidc",
+        NOTEBOOK_CLOUD_OIDC_REDIRECT_URI: "https://notebooks.example.com/oidc",
       }),
       fakeContext(),
     );

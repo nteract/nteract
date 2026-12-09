@@ -21,7 +21,6 @@ use url::Url;
 const ARROW_STREAM_MANIFEST_MIME: &str = "application/vnd.nteract.arrow-stream-manifest+json";
 const DEFAULT_BLOB_CONTENT_TYPE: &str = "application/octet-stream";
 const ARROW_STREAM_CONTENT_TYPE: &str = "application/vnd.apache.arrow.stream";
-const DEFAULT_CLOUD_URL: &str = "https://preview.runt.run";
 const ANACONDA_API_KEY_AUTH_PROVIDER: &str = "anaconda-api-key";
 const NTERACT_CLOUD_URL_ENV: &str = "NTERACT_CLOUD_URL";
 const NTERACT_CLOUD_AUTH_PROVIDER_ENV: &str = "NTERACT_CLOUD_AUTH_PROVIDER";
@@ -62,8 +61,8 @@ struct Args {
     source_notebook_id: Option<String>,
 
     /// Hosted notebook-cloud base URL.
-    #[arg(long = "url", env = "NTERACT_CLOUD_URL", default_value = DEFAULT_CLOUD_URL)]
-    cloud_url: String,
+    #[arg(long = "url", env = "NTERACT_CLOUD_URL")]
+    cloud_url: Option<String>,
 
     /// Load publishing env vars from a KEY=VALUE file before resolving credentials.
     #[arg(long = "env-file", value_name = "PATH")]
@@ -343,7 +342,7 @@ async fn create_publish_target(
     publish_auth: &PublishAuth,
     source: &PublishSourceDescriptor,
 ) -> Result<PublishTarget> {
-    let base_url = cloud_base_url(&args.cloud_url)?;
+    let base_url = require_cloud_base_url(&args.cloud_url)?;
     let url = endpoint(&base_url, &["api", "n"])?;
     let body = CreatePublishTargetRequest {
         vanity_name: &source.vanity_name,
@@ -518,7 +517,7 @@ impl Publisher {
         blob_base_url: Option<String>,
         blob_store_path: Option<PathBuf>,
     ) -> Result<Self> {
-        let base_url = cloud_base_url(&args.cloud_url)?;
+        let base_url = require_cloud_base_url(&args.cloud_url)?;
         Ok(Self {
             client: cloud_http_client()?,
             base_url,
@@ -792,9 +791,9 @@ fn resolve_publish_auth_with_env(
     let dev_token = resolve_dev_token(args, &mut env);
     let bearer = resolve_bearer_token(args, &mut env);
 
-    if matches!(dev_token, Some((_, DevTokenSource::Explicit)))
-        && !is_loopback_cloud_url(&args.cloud_url)
-    {
+    let is_loopback = args.cloud_url.as_deref().is_some_and(is_loopback_cloud_url);
+
+    if matches!(dev_token, Some((_, DevTokenSource::Explicit))) && !is_loopback {
         bail!("--dev-token is only for local notebook-cloud development; use {NTERACT_API_KEY_ENV} for hosted publishing");
     }
 
@@ -807,7 +806,7 @@ fn resolve_publish_auth_with_env(
     }
 
     let Some((bearer_token, source)) = bearer else {
-        if dev_token.is_none() && !is_loopback_cloud_url(&args.cloud_url) {
+        if dev_token.is_none() && !is_loopback {
             bail!(
                 "hosted publishing requires {NTERACT_API_KEY_ENV} or --bearer-token; use a loopback URL for local dev publishing"
             );
@@ -885,6 +884,13 @@ fn env_var_nonempty(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .and_then(|value| nonempty_string(&value).map(ToOwned::to_owned))
+}
+
+fn require_cloud_base_url(value: &Option<String>) -> Result<Url> {
+    let raw = value.as_deref().and_then(nonempty_string).ok_or_else(|| {
+        anyhow!("missing hosted notebook-cloud URL: pass --url or set {NTERACT_CLOUD_URL_ENV}")
+    })?;
+    cloud_base_url(raw)
 }
 
 fn is_loopback_cloud_url(value: &str) -> bool {
@@ -1886,12 +1892,13 @@ mod tests {
     }
 
     #[test]
-    fn default_cloud_url_targets_preview() {
+    fn cloud_url_requires_explicit_flag_or_env() {
         let args = with_env_var_removed(NTERACT_CLOUD_URL_ENV, || {
             Args::try_parse_from(["runt-publish", "topic.ipynb"]).unwrap()
         });
 
-        assert_eq!(args.cloud_url, DEFAULT_CLOUD_URL);
+        assert_eq!(args.cloud_url, None);
+        assert!(require_cloud_base_url(&args.cloud_url).is_err());
     }
 
     #[test]
@@ -2059,10 +2066,10 @@ mod tests {
             Some((NTERACT_API_KEY_ENV.to_string(), "abc.def".to_string()))
         );
         assert_eq!(
-            parse_env_line("NTERACT_CLOUD_URL=https://preview.runt.run # preview"),
+            parse_env_line("NTERACT_CLOUD_URL=https://notebooks.example.com # hosted"),
             Some((
                 NTERACT_CLOUD_URL_ENV.to_string(),
-                "https://preview.runt.run".to_string()
+                "https://notebooks.example.com".to_string()
             ))
         );
     }

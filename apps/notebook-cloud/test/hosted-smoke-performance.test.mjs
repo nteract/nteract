@@ -14,40 +14,40 @@ import { summarizeCollabPerformanceTimings } from "../scripts/hosted-collab-smok
 
 describe("hosted smoke performance diagnostics", () => {
   const origins = {
-    targetOrigin: "https://preview.runt.run",
+    targetOrigin: "https://notebooks.example.com",
     rendererAssetOrigin: "https://nteract-notebook-cloud-assets.rgbkrk.workers.dev",
-    runtimeWasmOrigin: "https://preview.runt.run",
-    outputDocumentOrigin: "https://preview.runtusercontent.com",
+    runtimeWasmOrigin: "https://notebooks.example.com",
+    outputDocumentOrigin: "https://outputs.example.com",
   };
 
   it("classifies hosted notebook resources by load-path role", () => {
     assert.equal(
-      classifyPerformanceResource("https://preview.runt.run/api/n/topic-viz", origins),
+      classifyPerformanceResource("https://notebooks.example.com/api/n/topic-viz", origins),
       "catalog_api",
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runt.run/api/n/topic-viz/snapshots/heads-a",
+        "https://notebooks.example.com/api/n/topic-viz/snapshots/heads-a",
         origins,
       ),
       "notebook_snapshot",
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runt.run/api/n/topic-viz/runtime-snapshots/heads-b",
+        "https://notebooks.example.com/api/n/topic-viz/runtime-snapshots/heads-b",
         origins,
       ),
       "runtime_snapshot",
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runt.run/api/n/topic-viz/blobs/sha256-abc",
+        "https://notebooks.example.com/api/n/topic-viz/blobs/sha256-abc",
         origins,
       ),
       "notebook_blob",
     );
     assert.equal(
-      classifyPerformanceResource("https://preview.runt.run/n/topic-viz/topic-viz", origins),
+      classifyPerformanceResource("https://notebooks.example.com/n/topic-viz/topic-viz", origins),
       "viewer_document",
     );
     assert.equal(
@@ -59,14 +59,14 @@ describe("hosted smoke performance diagnostics", () => {
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runt.run/assets/runtimed_wasm_bg.0123456789abcdef.wasm",
+        "https://notebooks.example.com/assets/runtimed_wasm_bg.0123456789abcdef.wasm",
         origins,
       ),
       "runtimed_wasm_binary",
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runt.run/assets/runtimed_wasm.fedcba9876543210.js",
+        "https://notebooks.example.com/assets/runtimed_wasm.fedcba9876543210.js",
         origins,
       ),
       "runtimed_wasm_js",
@@ -94,24 +94,24 @@ describe("hosted smoke performance diagnostics", () => {
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runt.run/renderer-assets/isolated-renderer.js",
+        "https://notebooks.example.com/renderer-assets/isolated-renderer.js",
         origins,
       ),
       "renderer_asset_js",
     );
     assert.equal(
       classifyPerformanceResource(
-        "https://preview.runtusercontent.com/frame/?nteract_theme=light",
+        "https://outputs.example.com/frame/?nteract_theme=light",
         origins,
       ),
       "output_document_frame",
     );
     assert.equal(
-      classifyPerformanceResource("https://preview.runtusercontent.com/assets/frame.js", origins),
+      classifyPerformanceResource("https://outputs.example.com/assets/frame.js", origins),
       "output_document_js",
     );
     assert.equal(
-      classifyPerformanceResource("https://preview.runtusercontent.com/assets/frame.css", origins),
+      classifyPerformanceResource("https://outputs.example.com/assets/frame.css", origins),
       "output_document_css",
     );
   });
@@ -120,24 +120,24 @@ describe("hosted smoke performance diagnostics", () => {
     assert.deepEqual(
       refinePerformanceResourceKind({
         kind: "notebook_blob",
-        url: "https://preview.runt.run/api/n/topic-viz/blobs/arrow",
+        url: "https://notebooks.example.com/api/n/topic-viz/blobs/arrow",
         contentType: "application/vnd.apache.arrow.stream",
       }),
       {
         kind: "arrow_stream_blob",
-        url: "https://preview.runt.run/api/n/topic-viz/blobs/arrow",
+        url: "https://notebooks.example.com/api/n/topic-viz/blobs/arrow",
         contentType: "application/vnd.apache.arrow.stream",
       },
     );
     assert.deepEqual(
       refinePerformanceResourceKind({
         kind: "notebook_blob",
-        url: "https://preview.runt.run/api/n/topic-viz/blobs/manifest",
+        url: "https://notebooks.example.com/api/n/topic-viz/blobs/manifest",
         contentType: "application/vnd.nteract.arrow-stream-manifest+json",
       }),
       {
         kind: "arrow_manifest_blob",
-        url: "https://preview.runt.run/api/n/topic-viz/blobs/manifest",
+        url: "https://notebooks.example.com/api/n/topic-viz/blobs/manifest",
         contentType: "application/vnd.nteract.arrow-stream-manifest+json",
       },
     );
@@ -152,7 +152,7 @@ describe("hosted smoke performance diagnostics", () => {
       [
         {
           kind: "catalog_api",
-          url: "https://preview.runt.run/api/n/topic-viz",
+          url: "https://notebooks.example.com/api/n/topic-viz",
           start_ms: 1,
           end_ms: 6,
           status: 200,
@@ -160,7 +160,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "notebook_snapshot",
-          url: "https://preview.runt.run/api/n/topic-viz/snapshots/heads-a",
+          url: "https://notebooks.example.com/api/n/topic-viz/snapshots/heads-a",
           start_ms: 5,
           end_ms: 15,
           status: 200,
@@ -168,7 +168,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "runtime_snapshot",
-          url: "https://preview.runt.run/api/n/topic-viz/runtime-snapshots/heads-b",
+          url: "https://notebooks.example.com/api/n/topic-viz/runtime-snapshots/heads-b",
           start_ms: 6,
           end_ms: 18,
           status: 200,
@@ -176,7 +176,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "viewer_js",
-          url: "https://preview.runt.run/assets/notebook-cloud-viewer.js",
+          url: "https://notebooks.example.com/assets/notebook-cloud-viewer.js",
           start_ms: 2,
           end_ms: 12,
           status: 200,
@@ -184,7 +184,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "runtimed_wasm_binary",
-          url: "https://preview.runt.run/renderer-assets/runtimed_wasm_bg.wasm",
+          url: "https://notebooks.example.com/renderer-assets/runtimed_wasm_bg.wasm",
           start_ms: 8,
           end_ms: 44,
           status: 200,
@@ -192,7 +192,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "arrow_stream_blob",
-          url: "https://preview.runt.run/api/n/topic-viz/blobs/arrow",
+          url: "https://notebooks.example.com/api/n/topic-viz/blobs/arrow",
           start_ms: 24,
           end_ms: 70,
           status: 200,
@@ -200,7 +200,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "output_document_frame",
-          url: "https://preview.runtusercontent.com/frame/",
+          url: "https://outputs.example.com/frame/",
           start_ms: 10,
           end_ms: 30,
           status: 200,
@@ -208,7 +208,7 @@ describe("hosted smoke performance diagnostics", () => {
         },
         {
           kind: "output_document_frame",
-          url: "https://preview.runtusercontent.com/frame/?two",
+          url: "https://outputs.example.com/frame/?two",
           start_ms: 20,
           end_ms: 50,
           status: 200,
@@ -249,7 +249,7 @@ describe("hosted smoke performance diagnostics", () => {
     });
     assert.deepEqual(summary.resources_by_kind.output_document_frame.slowest, [
       {
-        url: "https://preview.runtusercontent.com/frame/?two",
+        url: "https://outputs.example.com/frame/?two",
         start_ms: 20,
         end_ms: 50,
         duration_ms: 30,
@@ -257,7 +257,7 @@ describe("hosted smoke performance diagnostics", () => {
         failure: null,
       },
       {
-        url: "https://preview.runtusercontent.com/frame/",
+        url: "https://outputs.example.com/frame/",
         start_ms: 10,
         end_ms: 30,
         duration_ms: 20,
@@ -274,7 +274,7 @@ describe("hosted smoke performance diagnostics", () => {
     const summary = summarizePerformanceResources([
       {
         kind: "viewer_js",
-        url: "https://preview.runt.run/assets/notebook-cloud-viewer.js",
+        url: "https://notebooks.example.com/assets/notebook-cloud-viewer.js",
         start_ms: 1,
         end_ms: 2,
         status: 200,
@@ -282,7 +282,7 @@ describe("hosted smoke performance diagnostics", () => {
       },
       {
         kind: "viewer_css",
-        url: "https://preview.runt.run/assets/notebook-cloud-viewer.css",
+        url: "https://notebooks.example.com/assets/notebook-cloud-viewer.css",
         start_ms: 1,
         end_ms: 3,
         status: 200,
@@ -297,17 +297,17 @@ describe("hosted smoke performance diagnostics", () => {
     const resources = [
       {
         kind: "viewer_js",
-        url: "https://preview.runt.run/assets/notebook-cloud-viewer.js",
+        url: "https://notebooks.example.com/assets/notebook-cloud-viewer.js",
         contentLength: 123,
       },
       {
         kind: "output_document_frame",
-        url: "https://preview.runtusercontent.com/frame/",
+        url: "https://outputs.example.com/frame/",
         contentLength: null,
       },
       {
         kind: "output_document_frame",
-        url: "https://preview.runtusercontent.com/frame/",
+        url: "https://outputs.example.com/frame/",
         contentLength: null,
       },
       {
@@ -324,15 +324,15 @@ describe("hosted smoke performance diagnostics", () => {
 
     applyResourceTimingSizes(resources, [
       {
-        name: "https://preview.runt.run/assets/notebook-cloud-viewer.js",
+        name: "https://notebooks.example.com/assets/notebook-cloud-viewer.js",
         encodedBodySize: 999,
       },
       {
-        name: "https://preview.runtusercontent.com/frame/",
+        name: "https://outputs.example.com/frame/",
         encodedBodySize: 512,
       },
       {
-        name: "https://preview.runtusercontent.com/frame/",
+        name: "https://outputs.example.com/frame/",
         encodedBodySize: 768,
       },
       {

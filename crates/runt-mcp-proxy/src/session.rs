@@ -204,12 +204,12 @@ mod tests {
             "connect_notebook",
             serde_json::json!({
                 "notebook_id": "01KTZA152886TK1WAHYA48G7HJ",
-                "domain": "https://preview.runt.run/"
+                "domain": "https://notebooks.example.com/"
             }),
         );
         assert_eq!(
             extract_session_id(&params, &success_result()),
-            Some("https://preview.runt.run/n/01KTZA152886TK1WAHYA48G7HJ".to_string())
+            Some("https://notebooks.example.com/n/01KTZA152886TK1WAHYA48G7HJ".to_string())
         );
     }
 
@@ -233,7 +233,7 @@ mod tests {
         let params = make_params(
             "connect_notebook",
             serde_json::json!({
-                "target": "https://preview.runt.run/n/01KTZA152886TK1WAHYA48G7HJ/view-only-quill",
+                "target": "https://notebooks.example.com/n/01KTZA152886TK1WAHYA48G7HJ/view-only-quill",
                 "notebook_id": "550e8400-e29b-41d4-a716-446655440000",
                 "path": "/tmp/test.ipynb"
             }),
@@ -241,7 +241,8 @@ mod tests {
         assert_eq!(
             extract_session_id(&params, &success_result()),
             Some(
-                "https://preview.runt.run/n/01KTZA152886TK1WAHYA48G7HJ/view-only-quill".to_string()
+                "https://notebooks.example.com/n/01KTZA152886TK1WAHYA48G7HJ/view-only-quill"
+                    .to_string()
             )
         );
     }
@@ -303,7 +304,7 @@ mod tests {
             "connect_notebook",
             serde_json::json!({
                 "notebook_id": "01KTZA152886TK1WAHYA48G7HJ",
-                "domain": "https://preview.runt.run/"
+                "domain": "https://notebooks.example.com/"
             }),
         );
         let result = CallToolResult::success(vec![ContentBlock::text(
@@ -311,7 +312,7 @@ mod tests {
         )]);
         assert_eq!(
             extract_session_id(&params, &result),
-            Some("https://preview.runt.run/n/01KTZA152886TK1WAHYA48G7HJ".to_string())
+            Some("https://notebooks.example.com/n/01KTZA152886TK1WAHYA48G7HJ".to_string())
         );
     }
 

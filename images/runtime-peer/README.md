@@ -68,7 +68,7 @@ nteract workstation run --python-path "$(command -v python3)"
 # --auth-kind defaults to oidc, and also accepts workstation or anaconda-key)
 echo "RUNT_CLOUD_TOKEN=<token>" > runt.env   # chmod 600; delete after use
 docker run --rm --env-file runt.env nteract-runtime-peer:<tag> \
-  cloud-runtime-agent --cloud-url https://app.runt.run --notebook-id <id> \
+  cloud-runtime-agent --cloud-url https://notebooks.example.com --notebook-id <id> \
   --python-path /usr/local/bin/python3 --auth-kind oidc
 ```
 

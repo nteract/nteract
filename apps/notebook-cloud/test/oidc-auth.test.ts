@@ -23,7 +23,7 @@ import {
 const authConfig: CloudOidcAuthConfig = {
   issuer: "https://auth.stage.anaconda.com/api/auth",
   clientId: "client-id",
-  redirectUri: "https://preview.runt.run/oidc",
+  redirectUri: "https://notebooks.example.com/oidc",
   scope: "openid email profile offline_access",
 };
 
@@ -34,13 +34,13 @@ describe("cloud OIDC browser auth", () => {
         issuer: " https://auth.stage.anaconda.com/api/auth ",
         clientId: " client-id ",
         providerLabel: " Anaconda ",
-        redirectUri: " https://preview.runt.run/oidc ",
+        redirectUri: " https://notebooks.example.com/oidc ",
       }),
       {
         issuer: "https://auth.stage.anaconda.com/api/auth",
         clientId: "client-id",
         providerLabel: "Anaconda",
-        redirectUri: "https://preview.runt.run/oidc",
+        redirectUri: "https://notebooks.example.com/oidc",
         scope: "openid email profile offline_access",
       },
     );
@@ -59,12 +59,12 @@ describe("cloud OIDC browser auth", () => {
     const url = await beginOidcLogin(
       { ...authConfig, flow: "server" },
       {
-        currentUrl: "https://preview.runt.run/n/demo/Notebook?mode=edit#cell-123",
+        currentUrl: "https://notebooks.example.com/n/demo/Notebook?mode=edit#cell-123",
         storage: { getItem: fail, setItem: fail, removeItem: fail },
         fetchImpl: fail,
       },
     );
-    assert.equal(url.origin, "https://preview.runt.run");
+    assert.equal(url.origin, "https://notebooks.example.com");
     assert.equal(url.pathname, "/api/auth/oidc/login");
     assert.equal(url.searchParams.get("return_to"), "/n/demo/Notebook?mode=edit#cell-123");
     assert.deepEqual([...url.searchParams.keys()], ["return_to"]);
@@ -74,15 +74,15 @@ describe("cloud OIDC browser auth", () => {
     for (const currentUrl of [
       "https://other.test/n/demo",
       "//other.test/n/demo",
-      "https://preview.runt.run//other.test/n/demo",
-      "https://preview.runt.run/\\\\other.test/n/demo",
+      "https://notebooks.example.com//other.test/n/demo",
+      "https://notebooks.example.com/\\\\other.test/n/demo",
       "javascript:alert(1)",
     ]) {
       const url = await beginOidcLogin(
         { ...authConfig, flow: "server" },
         { currentUrl, storage: new MemoryStorage() },
       );
-      assert.equal(url.origin, "https://preview.runt.run");
+      assert.equal(url.origin, "https://notebooks.example.com");
       assert.equal(url.searchParams.get("return_to"), "/", currentUrl);
     }
   });
@@ -95,7 +95,7 @@ describe("cloud OIDC browser auth", () => {
     const config = { ...authConfig, flow: "server" as const };
     await assert.rejects(
       completeOidcRedirect(config, {
-        callbackUrl: "https://preview.runt.run/oidc?code=code&state=state",
+        callbackUrl: "https://notebooks.example.com/oidc?code=code&state=state",
         storage,
         fetchImpl: fail,
       }),
@@ -119,7 +119,7 @@ describe("cloud OIDC browser auth", () => {
       challenge: "challenge",
       verifier: "verifier",
       state: "state-123",
-      returnUrl: "https://preview.runt.run/n/demo/example",
+      returnUrl: "https://notebooks.example.com/n/demo/example",
     };
 
     const url = buildOidcAuthorizationUrl(
@@ -134,7 +134,7 @@ describe("cloud OIDC browser auth", () => {
     assert.equal(url.searchParams.get("client_id"), "client-id");
     assert.equal(url.searchParams.get("code_challenge"), "challenge");
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-    assert.equal(url.searchParams.get("redirect_uri"), "https://preview.runt.run/oidc");
+    assert.equal(url.searchParams.get("redirect_uri"), "https://notebooks.example.com/oidc");
     assert.equal(url.searchParams.get("response_type"), "code");
     assert.equal(url.searchParams.get("state"), "state-123");
     assert.equal(url.searchParams.get("scope"), "openid email profile offline_access");
@@ -146,7 +146,7 @@ describe("cloud OIDC browser auth", () => {
       challenge: "challenge",
       verifier: "verifier",
       state: "state-123",
-      returnUrl: "https://preview.runt.run/n/demo",
+      returnUrl: "https://notebooks.example.com/n/demo",
     };
     const endpoints = {
       authorizationEndpoint: "https://auth.stage.anaconda.com/api/auth/authorize",
@@ -204,7 +204,7 @@ describe("cloud OIDC browser auth", () => {
     // Production issuer (no localOidc marker): the URL param must NOT reach the
     // real IdP.
     const prodUrl = await beginOidcLogin(authConfig, {
-      currentUrl: "https://preview.runt.run/n?login_hint=alice@localhost",
+      currentUrl: "https://notebooks.example.com/n?login_hint=alice@localhost",
       storage: new MemoryStorage(),
       fetchImpl: discovery("https://auth.stage.anaconda.com/api/auth"),
     });
@@ -217,11 +217,11 @@ describe("cloud OIDC browser auth", () => {
       {
         issuer: "https://auth.anaconda.com/tenants/dev/oidc/api/auth",
         clientId: "client-id",
-        redirectUri: "https://preview.runt.run/oidc",
+        redirectUri: "https://notebooks.example.com/oidc",
         scope: "openid profile email",
       },
       {
-        currentUrl: "https://preview.runt.run/n?login_hint=alice@localhost",
+        currentUrl: "https://notebooks.example.com/n?login_hint=alice@localhost",
         storage: new MemoryStorage(),
         fetchImpl: discovery("https://auth.anaconda.com/tenants/dev/oidc/api/auth"),
       },
@@ -251,7 +251,7 @@ describe("cloud OIDC browser auth", () => {
         challenge: "challenge",
         verifier: "verifier",
         state: "state-123",
-        returnUrl: "https://preview.runt.run/n/private-demo",
+        returnUrl: "https://notebooks.example.com/n/private-demo",
       } satisfies CloudOidcRequestState),
     );
     const accessToken = jwt({
@@ -263,7 +263,7 @@ describe("cloud OIDC browser auth", () => {
     const seenRequests: string[] = [];
 
     const result = await completeOidcRedirect(authConfig, {
-      callbackUrl: "https://preview.runt.run/oidc?code=code-123&state=state-123",
+      callbackUrl: "https://notebooks.example.com/oidc?code=code-123&state=state-123",
       storage,
       fetchImpl: async (input, init) => {
         const url = String(input);
@@ -601,14 +601,14 @@ describe("cloud OIDC browser auth", () => {
         challenge: "challenge",
         verifier: "verifier",
         state: "state-123",
-        returnUrl: "https://preview.runt.run/n/private-demo",
+        returnUrl: "https://notebooks.example.com/n/private-demo",
       } satisfies CloudOidcRequestState),
     );
 
     await assert.rejects(
       () =>
         completeOidcRedirect(authConfig, {
-          callbackUrl: "https://preview.runt.run/oidc?code=code-123&state=wrong",
+          callbackUrl: "https://notebooks.example.com/oidc?code=code-123&state=wrong",
           storage,
           fetchImpl: async () => {
             throw new Error("fetch should not be called");
@@ -626,7 +626,7 @@ describe("cloud OIDC browser auth", () => {
     await assert.rejects(
       () =>
         completeOidcRedirect(authConfig, {
-          callbackUrl: "https://preview.runt.run/oidc?code=code-123&state=state-123",
+          callbackUrl: "https://notebooks.example.com/oidc?code=code-123&state=state-123",
           storage,
           fetchImpl: stalledFetch(seenSignals),
           timeoutSignal: microtaskTimeoutSignal,
@@ -649,7 +649,7 @@ describe("cloud OIDC browser auth", () => {
     await assert.rejects(
       () =>
         completeOidcRedirect(authConfig, {
-          callbackUrl: "https://preview.runt.run/oidc?code=code-123&state=state-123",
+          callbackUrl: "https://notebooks.example.com/oidc?code=code-123&state=state-123",
           storage,
           fetchImpl: async (input, init) => {
             seenSignals.push(init?.signal as AbortSignal);
@@ -679,7 +679,7 @@ describe("cloud OIDC browser auth", () => {
     const seenSignals: unknown[] = [];
 
     await completeOidcRedirect(authConfig, {
-      callbackUrl: "https://preview.runt.run/oidc?code=code-123&state=state-123",
+      callbackUrl: "https://notebooks.example.com/oidc?code=code-123&state=state-123",
       storage,
       fetchImpl: async (input, init) => {
         seenSignals.push(init?.signal);
@@ -706,7 +706,7 @@ describe("cloud OIDC browser auth", () => {
     await assert.rejects(
       () =>
         beginOidcLogin(authConfig, {
-          currentUrl: "https://preview.runt.run/n/private-demo",
+          currentUrl: "https://notebooks.example.com/n/private-demo",
           storage,
           fetchImpl: stalledFetch(seenSignals),
           timeoutSignal: microtaskTimeoutSignal,
@@ -736,10 +736,10 @@ describe("cloud OIDC browser auth", () => {
         challenge: "challenge",
         verifier: "verifier",
         state: "state-123",
-        returnUrl: "https://preview.runt.run/n/private-demo",
+        returnUrl: "https://notebooks.example.com/n/private-demo",
       } satisfies CloudOidcRequestState),
     );
-    assert.equal(peekOidcReturnUrl(storage), "https://preview.runt.run/n/private-demo");
+    assert.equal(peekOidcReturnUrl(storage), "https://notebooks.example.com/n/private-demo");
   });
 });
 
@@ -775,7 +775,7 @@ function storageWithRequestState(): MemoryStorage {
       challenge: "challenge",
       verifier: "verifier",
       state: "state-123",
-      returnUrl: "https://preview.runt.run/n/private-demo",
+      returnUrl: "https://notebooks.example.com/n/private-demo",
     } satisfies CloudOidcRequestState),
   );
   return storage;

@@ -42,27 +42,27 @@ describe("hosted render smoke viewer CSS assets", () => {
   it("checks the hosted manifest, primary stylesheet size, and supplemental headers", async () => {
     const responses = new Map([
       [
-        "https://preview.runt.run/assets/notebook-cloud-viewer-css.json",
+        "https://notebooks.example.com/assets/notebook-cloud-viewer-css.json",
         Response.json({
           primary: "/assets/notebook-cloud-viewer.css",
           supplemental: ["/assets/katex-options-D_EmowkL.css"],
         }),
       ],
       [
-        "https://preview.runt.run/assets/notebook-cloud-viewer.css",
+        "https://notebooks.example.com/assets/notebook-cloud-viewer.css",
         new Response("css", {
           headers: { "content-type": "text/css" },
         }),
       ],
       [
-        "HEAD https://preview.runt.run/assets/katex-options-D_EmowkL.css",
+        "HEAD https://notebooks.example.com/assets/katex-options-D_EmowkL.css",
         new Response(null, {
           headers: { "content-type": "text/css" },
         }),
       ],
     ]);
 
-    const check = await checkViewerCssSplit("https://preview.runt.run/n/topic-viz/topic-viz", {
+    const check = await checkViewerCssSplit("https://notebooks.example.com/n/topic-viz/topic-viz", {
       fetchImpl: fakeFetch(responses),
       maxPrimaryBytes: 250_000,
     });
@@ -76,27 +76,27 @@ describe("hosted render smoke viewer CSS assets", () => {
   it("reports when the primary stylesheet grows back into the large render-blocking bundle", async () => {
     const responses = new Map([
       [
-        "https://preview.runt.run/assets/notebook-cloud-viewer-css.json",
+        "https://notebooks.example.com/assets/notebook-cloud-viewer-css.json",
         Response.json({
           primary: "/assets/notebook-cloud-viewer.css",
           supplemental: ["/assets/katex-options-D_EmowkL.css"],
         }),
       ],
       [
-        "https://preview.runt.run/assets/notebook-cloud-viewer.css",
+        "https://notebooks.example.com/assets/notebook-cloud-viewer.css",
         new Response("x".repeat(251_000), {
           headers: { "content-type": "text/css" },
         }),
       ],
       [
-        "HEAD https://preview.runt.run/assets/katex-options-D_EmowkL.css",
+        "HEAD https://notebooks.example.com/assets/katex-options-D_EmowkL.css",
         new Response(null, {
           headers: { "content-type": "text/css" },
         }),
       ],
     ]);
 
-    const check = await checkViewerCssSplit("https://preview.runt.run/n/topic-viz/topic-viz", {
+    const check = await checkViewerCssSplit("https://notebooks.example.com/n/topic-viz/topic-viz", {
       fetchImpl: fakeFetch(responses),
       maxPrimaryBytes: 250_000,
     });
