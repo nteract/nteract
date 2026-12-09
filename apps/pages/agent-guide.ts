@@ -261,19 +261,18 @@ ${part.authErrorItems}
   list beside a list of the same kind: start the new content with another kind
   of node or insert after another node.
 - invalid_delete (400): delete_node can't delete this run as named: node_id and
-  through_node_id span incompatible containers or tables, mix row and top-level ids,
-  are out of order, or include a table's header row (delete the table's node_id
-  to remove the whole table).
+  through_node_id name rows of different tables or items of different lists,
+  mix a row or item id with a top-level id, are out of order, or include a
+  table's header row (delete the table's node_id to remove the whole table).
 - table_column_mismatch (400): insert_markdown after a table row received a row
   whose cell count doesn't match the table's header width.
 - invalid_replace (400): replace_nodes received empty Markdown (use delete_node
-  to remove nodes), or node_id and through_node_id cannot be replaced as a run
-  or are out of order. Read the outline again and name the run's first and last
-  nodes.
-- invalid_move (400): move_nodes can't move this run as named: node_id and
-  through_node_id cannot move as one run or are out of order, after_node_id is
-  inside the run, or the run is already where after_node_id puts it. Read
-  the outline again and name the run's first and last nodes.
+  to remove nodes), or through_node_id names a node before node_id. Read the
+  outline again and name the run's first and last nodes.
+- invalid_move (400): move_nodes can't move this run as named: through_node_id
+  names a node before node_id, after_node_id is inside the run, or the run is
+  already where after_node_id puts it. Read the outline again and name the
+  run's first and last nodes.
 - stored_form_unsupported (409): part of this Page is stored in a form from an
   earlier version of Pages that this build doesn't read. Retrying doesn't
   help; tell the person, since the Page needs an operator.
@@ -860,8 +859,8 @@ refuses with markdownless_node any range containing a dataframe; exclude it
 from the range, move it with move_nodes, change its source or title with
 set_node, or remove it with delete_node using the node_id read_page's outline
 reports. replace_match and set_node edit around a dataframe without touching
-it. When a dataframe was its block's only node, delete_node leaves one empty
-paragraph in its place. A missing asset is dataset_not_found (404).
+it. Deleting a dataframe can leave one empty paragraph in its place; delete
+that paragraph by its node_id if you don't want it. A missing asset is dataset_not_found (404).
 
 ${part.datasetReaderParagraph}
 
@@ -1304,7 +1303,9 @@ after_node_id omitted the content goes after the Page's last node, and with
 null before its first.
 delete_node takes a node's id (and optional through_node_id for a run),
 replace_nodes takes node_id (and optional through_node_id) with markdown to
-rewrite those nodes in place, and set_image takes an image's id. move_nodes
+rewrite those nodes in place, and set_image takes an image's id. A run is
+every top-level node from node_id through through_node_id in the outline's
+order, any two nodes of the Page with the first no later than the second. move_nodes
 takes node ids for node_id, through_node_id and after_node_id; see Move a
 section. replace_match, format_match and set_node take a node's id to match
 inside that node (or a table row's or list item's id where supported). Another
@@ -1321,7 +1322,10 @@ Use it to reorder sections: name a heading as node_id and the last node
 before the next heading of that level as through_node_id. Every character,
 mark and attribute moves as stored, and comment threads on the moved text
 stay attached. The moved nodes get new ids, which the result's nodes lists in
-order; every other node keeps its id. A thread that only partly overlaps the
+order; every other node keeps its id. Two lists of the same kind can't sit side
+by side, so a run that would bring two together is refused with
+nodes_would_join: move each list to a place of its own, with another kind of
+node between them. A thread that only partly overlaps the
 run loses its anchor and is listed in the receipt's comments.detached. Text
 someone types into a moved node while the move lands is kept, at the end of
 the node before the run's old place: on a Page someone has open, read the
@@ -1378,7 +1382,7 @@ Explicit read options use a default response budget of 131072 JSON bytes;
 max_bytes can be 4096–262144. On a mixed read it covers the text payload and
 image references. Image attachments have a separate combined limit of 5 MiB
 before base64 encoding. Outline-only reads list references. To receive image
-bytes, omit include_content:false. A plain read_page({page_id}) returns every block whole, the outline, and all
+bytes, omit include_content:false. A plain read_page({page_id}) returns the whole Page, the outline, and all
 comments without a budget cap. The outline page may
 contain fewer than outline_limit entries to fit the budget; follow next_offset.
 An oversized read returns read_budget_exceeded plus a bounded, explicitly paginated

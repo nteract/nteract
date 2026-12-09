@@ -36,7 +36,13 @@ import {
 } from "wordgard/command";
 import { history, undo, redo, undoDepth, redoDepth } from "wordgard/history";
 import { tables, addRow, addColumn, deleteRow, deleteColumn } from "wordgard/table";
-import { insertTable, tablePresentation, tableKeys, selectedTable } from "./wordgard-tables.ts";
+import {
+  insertTable,
+  pasteWholeTables,
+  tablePresentation,
+  tableKeys,
+  selectedTable,
+} from "./wordgard-tables.ts";
 import { TableMenu } from "./TableMenu.tsx";
 
 // The phone bar's table actions, by MobileBar TABLE_ACTIONS name.
@@ -103,6 +109,7 @@ import {
   insertPlainLineBreak,
   remoteEditorPosition,
   wordgardHistory,
+  wordgardListJoins,
   wordgardListStarts,
 } from "./wordgard-binding.ts";
 import {
@@ -733,6 +740,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         wordgardCodeNewlines,
         wordgardForeignMarks,
         wordgardListStarts,
+        wordgardListJoins,
         codeHighlighting,
         displaySymbols,
         uploadPreviews,
@@ -748,6 +756,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         ),
         // A pasted URL becomes a bare link.
         bareLinkPaste(),
+        pasteWholeTables,
         Wordgard.domEventObserver("focusout", (event, wg) => {
           collapseAtomOnLeave(wg, event);
         }),

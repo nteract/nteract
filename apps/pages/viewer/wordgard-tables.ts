@@ -1,6 +1,6 @@
-import { ChangeSet } from "wordgard/doc";
+import { ChangeSet, Plot, Slice } from "wordgard/doc";
 import { GardSelection } from "wordgard/state";
-import { KeyBinding, Decoration } from "wordgard/editor";
+import { KeyBinding, Decoration, Wordgard as WordgardView } from "wordgard/editor";
 import { addRow } from "wordgard/table";
 import { Table, TableRow, Cell, HeaderCell } from "wordgard/types";
 import { Alignment } from "./wordgard-model.ts";
@@ -15,6 +15,39 @@ export const selectedTable = (state: GardState): PosPlot | null =>
 
 const selectedCell = (state: GardState): PosPlot | null =>
   state.sel.head.matchingParent((node) => node.type === Cell.type || node.type === HeaderCell.type);
+
+const isCell = (type: unknown) => type === Cell.type || type === HeaderCell.type;
+
+// A pasted slice that starts with a table arrives open down to its first
+// cell's text: the cell, row and table tags are its context, not its
+// content. Fitted after text in a paragraph, that first cell's text joins
+// the paragraph and the table lands without it. Outside a table, put the
+// context's tags back in front, so the table pastes whole after the text.
+// A table that is also the end of the copy is open there too, and gets its
+// end tokens, so text after the caret stays out of its last cell.
+// Inside a table the open slice stays: it fills cells from the caret's.
+// A slice with no second cell or row is text copied from one cell, and
+// pastes as text.
+export const pasteWholeTables = WordgardView.clipboardInputFilter.of((slice, state) => {
+  const table = slice.context.findIndex((tag) => tag.type === Table.type);
+  if (table < 0 || selectedTable(state)) return slice;
+  if (
+    !slice.content.some(
+      (token) => "type" in token && (isCell(token.type) || token.type === TableRow.type),
+    )
+  )
+    return slice;
+  const content = [...slice.context.slice(0, table + 1).reverse(), ...slice.content];
+  // Tags open a level and end tokens close one; whole nodes and text do neither.
+  let depth = 0;
+  for (const token of content) {
+    if (token === Plot.End) depth--;
+    else if (token instanceof Plot.Tag) depth++;
+    if (!depth) break;
+  }
+  for (; depth > 0; depth--) content.push(Plot.End);
+  return Slice.of(content, slice.context.slice(table + 1));
+});
 
 // Header appearance follows the first row without replacing shared cell markers.
 // Concurrent row insertion must never turn the same retained header text into

@@ -543,6 +543,29 @@ export const CATALOG_MIGRATIONS = Object.freeze([
         ON pages_catalog_spaces (owner, updated_at DESC, space_id DESC)`,
     ]),
   }),
+  // Version 9 is skipped: a pre-release build recorded it for `page_tags`,
+  // which has its own chain now (page-tags-store.ts), so some databases hold it.
+  // How each Page document is split into storage blocks, written by its
+  // Page host (block-stats.ts). A projection: counts only, rebuilt by the
+  // hourly backfill when cleared.
+  Object.freeze({
+    version: 10,
+    name: "page_block_stats",
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS pages_catalog_page_blocks (
+        page_id TEXT PRIMARY KEY,
+        stats_version INTEGER NOT NULL,
+        content_updated_at TEXT NOT NULL,
+        blocks INTEGER NOT NULL,
+        nodes INTEGER NOT NULL,
+        max_block_nodes INTEGER NOT NULL,
+        blank_blocks INTEGER NOT NULL,
+        one_node_per_block INTEGER NOT NULL,
+        nodes_per_block TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    ]),
+  }),
 ]);
 
 const DIRTY = "host/index/dirty";
@@ -1258,6 +1281,7 @@ function tombstoneStatements(
       )
       .bind(pageId, owner, now, now, lifecycle),
     db.prepare("DELETE FROM pages_catalog_access WHERE page_id = ?").bind(pageId),
+    db.prepare("DELETE FROM pages_catalog_page_blocks WHERE page_id = ?").bind(pageId),
   ];
 }
 

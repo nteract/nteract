@@ -4,12 +4,21 @@ import {
   validatePeerSelection,
   resolvePeerSelection,
 } from "../model/presence.ts";
+import {
+  COMMENT_ACTIVITY,
+  isCommentActivityInputState,
+  validateCommentActivityMessage,
+  validatePeerCommentTyping,
+  validateThreadId,
+} from "../model/comment-activity.ts";
 import { HttpError } from "./auth.ts";
 import { nodeAt } from "../model/addresses.ts";
 import { AGENT_PRESENCE, expiry, idleAt, markedNode, transition } from "../model/agent-presence.ts";
 import { requireActor } from "../model/author.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
+export type CommentsDoc = import("../model/comments-doc.ts").CommentsDoc;
+export type CommentActivityState = import("../model/comment-activity.ts").CommentActivityState;
 export type ProgressAnchor = import("../model/presence.ts").ProgressAnchor;
 export type ResolvedProgressTarget = import("../model/presence.ts").ResolvedProgressTarget;
 export type PeerSelectionPayload = import("../model/presence.ts").PeerSelectionPayload;
@@ -30,8 +39,27 @@ export type ActivityIdentity = {
 };
 export type ActivityAccessDecision = {
   canWrite?: boolean;
+  canComment?: boolean;
   canRead?: boolean;
   generation: number | string;
+};
+export type CommentActivityRecord = {
+  activity_id: string;
+  thread_id: string;
+  identity: ActivityIdentity;
+  generation: number | string;
+  state: CommentActivityState;
+  message: string | null;
+  updatedAt: number;
+  staleAt: number;
+  expiresAt: number;
+};
+export type PeerCommentTypingRecord = {
+  thread_id: string;
+  principal?: string;
+  driver?: string;
+  observedAt: number;
+  expiresAt: number;
 };
 export type ProgressRecord = {
   progress_id: string;
@@ -155,13 +183,49 @@ const publicAgent = ({ agent_id, identity, record }: AgentEntry) => {
   };
 };
 
-const assertSize = (value: unknown, limit: number = ACTIVITY_LIMITS.snapshotBytes): void => {
+const publicCommentActivity = ({
+  activity_id,
+  thread_id,
+  identity,
+  state,
+  message,
+  updatedAt,
+  staleAt,
+  expiresAt,
+}: CommentActivityRecord) => ({
+  activity_id,
+  thread_id,
+  ...identityView(identity),
+  ...actorView(identity),
+  agent: identity.agent ?? null,
+  session: identity.session ?? null,
+  state,
+  ...(message ? { message } : {}),
+  updated_at: iso(updatedAt),
+  stale_at: iso(staleAt),
+  expires_at: iso(expiresAt),
+});
+
+const commentActivityKey = (identity: ActivityIdentity, threadId: string): string =>
+  [
+    identity.principal,
+    identity.driver ?? "",
+    identity.actor?.id ?? identity.agent ?? "",
+    identity.session ?? "",
+    threadId,
+  ].join("\u0000");
+
+const commentActivityKeys = new Set(["page_id", "thread_id", "state", "message"]);
+
+const assertSize = (
+  value: unknown,
+  limit: number = ACTIVITY_LIMITS.snapshotBytes,
+  code = "progress_budget_exceeded",
+): void => {
   if (byteSize(value) > limit)
     throw Object.assign(
       new HttpError(413, `Page activity exceeds its ${limit / 1024} KiB response budget`),
-      {
-        code: "progress_budget_exceeded",
-      },
+      { code },
     );
 };
 
@@ -202,6 +266,7 @@ const keys = new Set([
 export class PageActivity {
   declare pageId;
   declare access;
+  declare commentAccess;
   declare readAccess;
   declare profiles;
   declare onChange;
@@ -211,10 +276,13 @@ export class PageActivity {
   declare progress: Map<string, ProgressRecord>;
   declare selections: Map<string, PeerSelectionRecord>;
   declare agents: Map<string, AgentEntry>;
+  declare threadActivity: Map<string, CommentActivityRecord>;
+  declare peerCommentTyping: Map<string, PeerCommentTypingRecord>;
 
   constructor({
     pageId,
     access,
+    commentAccess = access,
     readAccess = access,
     profiles,
     onChange = () => {},
@@ -224,6 +292,7 @@ export class PageActivity {
   }: {
     pageId: string;
     access: (identity: ActivityIdentity) => ActivityAccessDecision;
+    commentAccess?: (identity: ActivityIdentity) => ActivityAccessDecision;
     readAccess?: (identity: ActivityIdentity) => ActivityAccessDecision;
     profiles: () => Record<string, PeerProfile>;
     onChange?: (snapshot: ReturnType<PageActivity["snapshotOf"]>) => void;
@@ -233,6 +302,7 @@ export class PageActivity {
   }) {
     this.pageId = pageId;
     this.access = access;
+    this.commentAccess = commentAccess;
     this.readAccess = readAccess;
     this.profiles = profiles;
     this.onChange = onChange;
@@ -246,6 +316,10 @@ export class PageActivity {
     // API agents by principal and driver. Records follow agent-presence.ts.
 
     this.agents = new Map();
+    // Comment-thread activity from /api/tools (e.g. streaming harnesses).
+    this.threadActivity = new Map();
+    // Browser peers typing in a comment thread (from ephemeral frames).
+    this.peerCommentTyping = new Map();
   }
 
   permitted(record: ProgressRecord, now: number): boolean {
@@ -258,11 +332,24 @@ export class PageActivity {
     }
   }
 
+  commentActivityPermitted(record: CommentActivityRecord, now: number): boolean {
+    if (record.expiresAt <= now) return false;
+    try {
+      const access = this.commentAccess(record.identity);
+      const allowed =
+        access.canComment !== undefined ? access.canComment : Boolean(access.canWrite);
+      return allowed && access.generation === record.generation;
+    } catch {
+      return false;
+    }
+  }
+
   snapshotOf(
     progress: Map<string, ProgressRecord> = this.progress,
     revision: number = this.revision,
     now: number = this.now(),
     agents: Map<string, AgentEntry> = this.agents,
+    threadActivity: Map<string, CommentActivityRecord> = this.threadActivity,
   ) {
     return {
       kind: "page-activity" as const,
@@ -271,6 +358,7 @@ export class PageActivity {
       observed_at: iso(now),
       progress: [...progress.values()].map(publicProgress),
       agents: [...agents.values()].map(publicAgent),
+      thread_activity: [...threadActivity.values()].map(publicCommentActivity),
     };
   }
 
@@ -386,6 +474,11 @@ export class PageActivity {
       this.progress.delete(id);
       changed = true;
     }
+    for (const [key, record] of this.threadActivity) {
+      if (this.commentActivityPermitted(record, now)) continue;
+      this.threadActivity.delete(key);
+      changed = true;
+    }
     for (const [key, entry] of this.agents) {
       const record = this.agentVisible(entry, now)
         ? (transition(entry.record, { type: "tick", at: now }) as AgentPresenceRecord | null)
@@ -405,6 +498,16 @@ export class PageActivity {
         record.driver !== profile.driver
       )
         this.selections.delete(senderId);
+    }
+    for (const [senderId, record] of this.peerCommentTyping) {
+      const profile = Object.hasOwn(profiles, senderId) ? profiles[senderId] : null;
+      if (
+        record.expiresAt <= now ||
+        !profile ||
+        record.principal !== profile.principal ||
+        record.driver !== profile.driver
+      )
+        this.peerCommentTyping.delete(senderId);
     }
     if (changed) {
       this.revision++;
@@ -541,19 +644,172 @@ export class PageActivity {
     };
   }
 
-  receive({ senderId, message }: { senderId: string; message?: unknown }): void {
+  /**
+   * Report ephemeral comment-thread activity from /api/tools (e.g. a streaming
+   * harness reporting what tools it is running for a thread). Keyed by
+   * `(actor, thread_id)`, idempotent, no lease token, no document history.
+   */
+  reportCommentActivity(
+    commentsDoc: CommentsDoc | null | undefined,
+    identity: ActivityIdentity,
+    args: unknown,
+  ) {
+    if (identity && identity.actor !== undefined) requireActor(identity);
+    const input = (
+      args && typeof args === "object" && !Array.isArray(args) ? args : null
+    ) as Record<string, unknown> | null;
     if (
-      !message ||
-      typeof message !== "object" ||
-      !("kind" in message) ||
-      message.kind !== "selection" ||
-      !("value" in message)
+      !input ||
+      Object.keys(input).some((key) => !commentActivityKeys.has(key)) ||
+      input.page_id !== this.pageId
     )
+      throw new HttpError(400, "Invalid comment activity arguments", "invalid_arguments");
+    const threadId = validateThreadId(input.thread_id);
+    if (!threadId)
+      throw new HttpError(400, "thread_id must be a non-empty string", "invalid_arguments");
+    if (!isCommentActivityInputState(input.state))
+      throw new HttpError(
+        400,
+        'state must be "thinking", "searching", "computing", "typing", or "idle"',
+        "invalid_arguments",
+      );
+    if (input.state === "idle" && input.message !== undefined)
+      throw new HttpError(400, "message is not allowed when state is idle", "invalid_arguments");
+    let message: string | null = null;
+    if (input.message !== undefined) {
+      message = validateCommentActivityMessage(input.message);
+      if (!message)
+        throw new HttpError(
+          400,
+          `message must be plain text between 1 and ${COMMENT_ACTIVITY.maxMessageLength} characters`,
+          "invalid_arguments",
+        );
+    }
+    const access = this.commentAccess(identity);
+    const allowed = access.canComment !== undefined ? access.canComment : Boolean(access.canWrite);
+    if (!allowed) throw new HttpError(403, "Commenting is not allowed on this Page");
+    if (
+      typeof identity.expiresAt !== "number" ||
+      !Number.isFinite(identity.expiresAt) ||
+      identity.expiresAt <= this.now()
+    )
+      throw new HttpError(403, "Activity credential has expired");
+
+    const identityLimits: Array<[string, number]> = [
+      ["principal", 512],
+      ["displayName", 256],
+      ["driver", 128],
+    ];
+    for (const [field, max] of identityLimits) {
+      const value = identity[field];
+      if (typeof value !== "string" || !value || value.length > max)
+        throw new HttpError(400, `Activity identity ${field} exceeds its display limit`);
+    }
+    if (
+      identity.agent !== undefined &&
+      (typeof identity.agent !== "string" || !identity.agent || identity.agent.length > 128)
+    )
+      throw new HttpError(400, "Activity identity agent exceeds its display limit");
+    if (identity.session !== undefined && !/^[0-9a-f]{16}$/.test(identity.session))
+      throw new HttpError(400, "Activity identity session is invalid");
+
+    this.prune();
+    const key = commentActivityKey(identity, threadId);
+    if (input.state === "idle") {
+      if (this.threadActivity.delete(key)) {
+        this.revision++;
+        this.onChange(this.snapshotOf());
+      }
+      return { page_id: this.pageId, thread_id: threadId, cleared: true };
+    }
+    if (!commentsDoc || !Object.hasOwn(commentsDoc.threads ?? {}, threadId))
+      throw new HttpError(404, "Comment thread not found", "comment_thread_not_found");
+
+    const previous = this.threadActivity.get(key);
+    if (
+      !previous &&
+      (this.threadActivity.size >= COMMENT_ACTIVITY.maxEntries ||
+        [...this.threadActivity.values()].filter(
+          (record) => record.identity.principal === identity.principal,
+        ).length >= COMMENT_ACTIVITY.perPrincipal)
+    )
+      throw new HttpError(
+        429,
+        "Page comment activity capacity reached",
+        "comment_activity_capacity_exceeded",
+      );
+
+    const now = this.now();
+    const expiresAt = Math.min(now + COMMENT_ACTIVITY.ttlMs, identity.expiresAt);
+    const staleAt = Math.min(now + COMMENT_ACTIVITY.staleMs, expiresAt);
+    const record: CommentActivityRecord = {
+      activity_id: previous?.activity_id ?? crypto.randomUUID(),
+      thread_id: threadId,
+      identity: { ...identity },
+      generation: access.generation,
+      state: input.state,
+      message,
+      updatedAt: now,
+      staleAt,
+      expiresAt,
+    };
+    const candidate = new Map(this.threadActivity).set(key, record);
+    assertSize(
+      this.snapshotOf(this.progress, this.revision + 1, now, this.agents, candidate),
+      ACTIVITY_LIMITS.snapshotBytes,
+      "comment_activity_budget_exceeded",
+    );
+    this.threadActivity = candidate;
+    this.revision++;
+    this.onChange(this.snapshotOf());
+    return {
+      page_id: this.pageId,
+      ...publicCommentActivity(record),
+    };
+  }
+
+  /** Clear an actor's thread activity after a committed reply. Never throws. */
+  clearCommentActivity(identity: ActivityIdentity | null | undefined, threadId: unknown): boolean {
+    if (!identity || typeof identity.principal !== "string" || !identity.principal) return false;
+    const validThread = validateThreadId(threadId);
+    if (!validThread) return false;
+    const key = commentActivityKey(identity, validThread);
+    if (!this.threadActivity.delete(key)) return false;
+    this.revision++;
+    this.onChange(this.snapshotOf());
+    return true;
+  }
+
+  receive({ senderId, message }: { senderId: string; message?: unknown }): void {
+    if (!message || typeof message !== "object" || !("kind" in message) || !("value" in message))
       return;
+    if (message.kind !== "selection" && message.kind !== "comment-typing") return;
     this.prune();
     const profiles = this.profiles();
     if (!Object.hasOwn(profiles, senderId)) return;
     const profile = profiles[senderId];
+    if (message.kind === "comment-typing") {
+      if (message.value === null) {
+        this.peerCommentTyping.delete(senderId);
+        return;
+      }
+      const value = validatePeerCommentTyping(message.value);
+      if (!value) return;
+      if (
+        !this.peerCommentTyping.has(senderId) &&
+        this.peerCommentTyping.size >= ACTIVITY_LIMITS.peers
+      )
+        return;
+      const now = this.now();
+      this.peerCommentTyping.set(senderId, {
+        thread_id: value.thread_id,
+        principal: profile.principal,
+        driver: profile.driver,
+        observedAt: now,
+        expiresAt: now + COMMENT_ACTIVITY.peerTypingTtlMs,
+      });
+      return;
+    }
     if (message.value === null) {
       this.selections.delete(senderId);
       return;
@@ -583,10 +839,12 @@ export class PageActivity {
           const record = this.selections.get(peer_id);
           const resolved = record && resolvePeerSelection(doc, record.value);
           const selection = resolved && agentView(doc, resolved);
+          const typing = this.peerCommentTyping.get(peer_id);
           return {
             peer_id,
             ...identityView(profile),
             ...(selection && record && { last_seen: iso(record.observedAt), selection }),
+            ...(typing && { typing_thread_id: typing.thread_id }),
           };
         }),
       progress: [...this.progress.values()].map((record) => ({
@@ -612,6 +870,9 @@ export class PageActivity {
                 },
           ),
         })),
+      ...(this.threadActivity.size > 0 && {
+        thread_activity: [...this.threadActivity.values()].map(publicCommentActivity),
+      }),
     };
     assertSize(result, ACTIVITY_LIMITS.readBytes);
     return result;
@@ -619,8 +880,10 @@ export class PageActivity {
 
   close() {
     this.selections.clear();
+    this.peerCommentTyping.clear();
     this.progress.clear();
     this.agents.clear();
+    this.threadActivity.clear();
     this.revision++;
     this.onChange(this.snapshotOf());
   }

@@ -164,7 +164,7 @@ export function insertListItems(
   const decoded = r.decoded(key);
   if (decoded.lossy && decoded.newer)
     throw newerContent(
-      "This block holds content from a newer version of Pages that this version can't read, so insert_markdown can't write inside it.",
+      "This section holds content from a newer version of Pages that this version can't read, so insert_markdown can't write inside it.",
     );
 
   const beforeAddresses = r.addresses(key);
@@ -275,7 +275,7 @@ export function deleteListItems(
   const decoded = r.decoded(key);
   if (decoded.lossy && decoded.newer)
     throw newerContent(
-      "This block holds content from a newer version of Pages that this version can't read, so delete_node can't remove an item inside it.",
+      "This section holds content from a newer version of Pages that this version can't read, so delete_node can't remove an item inside it.",
     );
 
   const beforeItems = listItemsInBlock(doc, key, r.addresses(key)).byList.get(first.listIndex);

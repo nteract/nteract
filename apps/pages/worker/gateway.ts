@@ -253,6 +253,7 @@ const operations = new Set([
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
+  "report_comment_activity",
   "report_page_progress",
   ASSET_UPLOAD_OPERATION,
   "edit_page",
@@ -382,6 +383,7 @@ const safeToRepeat = (operation: string, args: Args) => {
   if (operation === ASSET_UPLOAD_OPERATION) return true;
   // Tags are a set: adding or removing one twice changes nothing.
   if (REST_OPERATIONS.has(operation)) return true;
+  if (operation === "report_comment_activity") return true;
   if (operation === "report_page_progress")
     return typeof args?.progress_id === "string" && typeof args?.lease_token === "string"
       ? true
@@ -406,7 +408,11 @@ async function invoke(
     throw unknownOperation(operation, operations);
   if (!isMap(input)) throw invalidArguments();
   let args = hostArguments(operation, input);
-  const identity = await authenticate(request, env);
+  const identity = await authenticate(
+    request,
+    env,
+    operation === "report_comment_activity" ? { oauthRoutes: ["/api/tools"] } : undefined,
+  );
   if (seen) seen.identity = identity;
   if (
     [

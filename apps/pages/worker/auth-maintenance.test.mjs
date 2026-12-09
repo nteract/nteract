@@ -563,9 +563,9 @@ test("scheduled tasks run independently and the handler still reports failure", 
 });
 
 test("cron selection keeps the daily usage rollup on any non-auth trigger", () => {
-  assert.deepEqual(scheduledTasks(USAGE_CRON), { usage: true, auth: true });
-  assert.deepEqual(scheduledTasks(AUTH_CRON), { usage: false, auth: true });
-  assert.deepEqual(scheduledTasks(undefined), { usage: true, auth: true });
+  assert.deepEqual(scheduledTasks(USAGE_CRON), { usage: true, auth: true, blockStats: false });
+  assert.deepEqual(scheduledTasks(AUTH_CRON), { usage: false, auth: true, blockStats: true });
+  assert.deepEqual(scheduledTasks(undefined), { usage: true, auth: true, blockStats: false });
 });
 
 test("a Worker without the auth database skips the sweep", async () => {

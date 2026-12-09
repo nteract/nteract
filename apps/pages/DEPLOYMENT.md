@@ -29,6 +29,7 @@ state, find out which kind it is.
 | --- | --- | --- | --- |
 | Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Backup only |
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
+| Projection, in D1 | `pages_catalog_page_blocks` | How each Page document is split into storage blocks: counts only (blocks, top-level nodes per block, blank blocks), written by its Page host. Needs `PAGES_CATALOG_INDEX`; nothing writes it with `PAGES_BLOCK_STATS=false` | Rebuild: clear it and the hourly backfill asks each active Page host again, at most 24 per hour |
 | Normative, in D1 only | `page_tags` | Every Page's tags | Backup only. Nothing can rebuild it |
 | Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the search label the index was last brought current under. Written while search is on, the default; nothing writes them with `PAGES_SEARCH_INDEX=false` | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Backup only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
@@ -172,6 +173,27 @@ positions per Page.
 | --- | --- |
 | Unset, empty, `true`, `1`, `on` or `yes`, in any letter case | On |
 | Anything else, such as `false` | Off |
+
+## Block census
+
+Each Page host writes how its document is split into storage blocks into the
+catalog D1 table `pages_catalog_page_blocks`: the block count, top-level nodes
+per block and blank blocks. Counts only, never titles or text. A host writes
+its row with each content-activity flush. The hourly cron asks up to 24 active
+Pages without a current row to write theirs, four at a time, so a deployment of
+N Pages fills in about N / 24 hours after the build lands. Catalog migration 10
+adds the table; older builds ignore it. `PAGES_BLOCK_STATS=false` turns off
+the writes and the backfill.
+
+`scripts/block-census.ts` reads the table and prints a table and a summary,
+and writes a JSON file. It never writes to the deployment.
+
+```bash
+# Local celld: reads a copy of the catalog D1 file.
+tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts --celld <celld state dir>
+# Cloudflare: wrangler d1 execute --remote, under the login its environment selects.
+tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts --wrangler <catalog database name> --config <wrangler file>
+```
 
 ## Render links
 

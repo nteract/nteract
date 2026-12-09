@@ -415,7 +415,21 @@ export class PlainSync {
         canRead: (conn, doc) => this.#canRead(conn, doc),
         canWrite: (conn, doc) => this.#canWrite(conn, doc),
         // A connection outside presence sends none: its frames are dropped.
-        ephemeral: (conn) => conn.ephemeral !== false,
+        // Comment typing frames also require comment permission so a viewer
+        // cannot spoof "typing…" in a thread.
+        ephemeral: (conn, _doc, envelope) => {
+          if (conn.ephemeral === false) return false;
+          if (!conn.canComment) {
+            try {
+              const decoded = cbor.decode(envelope.payload) as { kind?: unknown } | null;
+              if (decoded && typeof decoded === "object" && decoded.kind === "comment-typing")
+                return false;
+            } catch {
+              return false;
+            }
+          }
+          return true;
+        },
         admit: async (conn, doc, live, fresh, preview, actorPrincipal) => {
           const module = this.#moduleOf(doc);
           if (!module) throw noModule(doc);

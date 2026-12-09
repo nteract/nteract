@@ -358,7 +358,7 @@ export function insertTableRows(
   const decoded = r.decoded(key);
   if (decoded.lossy && decoded.newer)
     throw newerContent(
-      "This block holds content from a newer version of Pages that this version can't read, so insert_markdown can't write inside it.",
+      "This section holds content from a newer version of Pages that this version can't read, so insert_markdown can't write inside it.",
     );
 
   const beforeAddresses = r.addresses(key);
@@ -489,7 +489,7 @@ export function deleteTableRows(
   const decoded = r.decoded(key);
   if (decoded.lossy && decoded.newer)
     throw newerContent(
-      "This block holds content from a newer version of Pages that this version can't read, so delete_node can't remove a row inside it.",
+      "This section holds content from a newer version of Pages that this version can't read, so delete_node can't remove a row inside it.",
     );
 
   const beforeRows = tableRowsInBlock(doc, key, r.addresses(key)).byTable.get(first.tableIndex);

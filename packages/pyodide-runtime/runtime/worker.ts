@@ -6,20 +6,61 @@ import lockFileContents from "pyodide/pyodide-lock.json";
 import source from "./session.py";
 import packageSource from "./packages.py";
 import bootstrap from "nteract:python-bootstrap";
-import { includedPackageInventory } from "./package-inventory.js";
+import { includedPackageInventory } from "./package-inventory.ts";
+
+interface PyProxyLike<T = unknown> extends PromiseLike<T> {
+  toJs(): T;
+  destroy(): void;
+}
+
+interface PyodideWorkerEnv {
+  PACKAGES: {
+    fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  };
+}
+
+interface PyodideSessionGlobals {
+  python: {
+    _api: { loadDynlib(path: string): Promise<void> };
+    _module: { HEAPU8: Uint8Array };
+    globals: {
+      set(name: string, value: unknown): void;
+      get(name: string): unknown;
+    };
+    FS: {
+      mkdirTree(path: string): void;
+      writeFile(path: string, contents: string): void;
+    };
+    unpackArchive(bytes: Uint8Array, format: string, options: { extractDir: string }): void;
+    runPython(code: string): unknown;
+  };
+  evaluate: (
+    source: string,
+    executionId: string,
+    cellId: string,
+    sink?: (line: string) => void,
+  ) => PyProxyLike<string>;
+  plan: (payloadJson: string) => PyProxyLike<string>;
+  install: (payloadJson: string) => PyProxyLike<string>;
+  inventory: () => PyProxyLike<string[]>;
+  included: string[];
+}
 
 // The supervisor serializes this session. The guard also rejects accidental
 // concurrent admission rather than mixing Python globals/output attribution.
-let ready;
+let ready: Promise<PyodideSessionGlobals> | undefined;
 let busy = false;
 const instanceId = crypto.randomUUID();
-async function initialize(env) {
-  const python = await loadPyodide({
+
+async function initialize(env: PyodideWorkerEnv): Promise<PyodideSessionGlobals> {
+  const python = (await loadPyodide({
     indexURL: "https://python-runtime.invalid/",
-    lockFileContents,
+    lockFileContents: lockFileContents as unknown as NonNullable<
+      Parameters<typeof loadPyodide>[0]
+    >["lockFileContents"],
     stdout: () => {},
     stderr: () => {},
-  });
+  })) as unknown as PyodideSessionGlobals["python"];
   python.globals.set("pyodide_lock_json", JSON.stringify(lockFileContents));
   for (const wheel of wheels) {
     const response = await env.PACKAGES.fetch("https://packages.invalid/" + wheel.filename);
@@ -39,9 +80,9 @@ async function initialize(env) {
     python.FS.writeFile(`/packages/site-packages/nteract_kernel_launcher/${name}`, contents);
   python.runPython(source);
   python.runPython(packageSource);
-  const inventory = python.globals.get("inventory");
+  const inventory = python.globals.get("inventory") as PyodideSessionGlobals["inventory"];
   const initial = inventory();
-  let included;
+  let included: string[];
   try {
     included = includedPackageInventory(wheels, initial.toJs());
   } finally {
@@ -49,16 +90,18 @@ async function initialize(env) {
   }
   return {
     python,
-    evaluate: python.globals.get("evaluate"),
-    plan: python.globals.get("plan_packages"),
-    install: python.globals.get("install_packages"),
+    evaluate: python.globals.get("evaluate") as PyodideSessionGlobals["evaluate"],
+    plan: python.globals.get("plan_packages") as PyodideSessionGlobals["plan"],
+    install: python.globals.get("install_packages") as PyodideSessionGlobals["install"],
     inventory,
     included,
   };
 }
-let role;
+
+let role: "planner" | "tenant" | undefined;
+
 export default {
-  async fetch(request, env) {
+  async fetch(request: Request, env: PyodideWorkerEnv): Promise<Response> {
     const { python, evaluate, plan, install, inventory, included } = await (ready ??=
       initialize(env));
     const path = new URL(request.url).pathname;
@@ -76,7 +119,9 @@ export default {
       }
     }
     if (path === "/planner-artifacts" && import.meta.env?.DEV) {
-      const urls = python.globals.get("planner_artifact_urls");
+      const urls = python.globals.get("planner_artifact_urls") as (() => PyProxyLike<unknown>) & {
+        destroy(): void;
+      };
       try {
         return Response.json(urls().toJs());
       } finally {
@@ -88,7 +133,7 @@ export default {
     busy = true;
     let streamOwnsBusy = false;
     try {
-      const payload = await request.json();
+      const payload = (await request.json()) as Record<string, unknown>;
       if (path === "/plan" || path === "/install") {
         const roleForPath = path === "/plan" ? "planner" : "tenant";
         if (role && role !== roleForPath)
@@ -112,21 +157,24 @@ export default {
       ) {
         return new Response("Expected accepted source, execution_id and cell_id", { status: 400 });
       }
+      const cellSource = payload.source;
+      const executionId = payload.execution_id;
+      const cellId = payload.cell_id;
       if (payload.stream === true) {
         // NDJSON: live {"type":"stream"|"boundary"|"live_stopped"} events as the
         // guest event loop flushes them, then one {"type":"result"} line with
         // the authoritative batch. The request stays busy until evaluate ends.
-        const { readable, writable } = new TransformStream();
+        const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         const writer = writable.getWriter();
         const encoder = new TextEncoder();
-        const sink = (line) => {
+        const sink = (line: string) => {
           void writer.write(encoder.encode(line + "\n")).catch(() => undefined);
         };
         streamOwnsBusy = true;
         void (async () => {
-          let pending;
+          let pending: PyProxyLike<string> | undefined;
           try {
-            pending = evaluate(payload.source, payload.execution_id, payload.cell_id, sink);
+            pending = evaluate(cellSource, executionId, cellId, sink);
             const result = await pending;
             await writer.write(encoder.encode(`{"type":"result","result":${result}}\n`));
             await writer.close();
@@ -139,7 +187,7 @@ export default {
         })();
         return new Response(readable, { headers: { "content-type": "application/x-ndjson" } });
       }
-      const pending = evaluate(payload.source, payload.execution_id, payload.cell_id);
+      const pending = evaluate(cellSource, executionId, cellId);
       try {
         return new Response(await pending, { headers: { "content-type": "application/json" } });
       } finally {
@@ -154,12 +202,12 @@ export default {
 // Only the supervisor holds this named entrypoint. No URL parsing, global
 // constructors, Python callbacks or guest-controlled error text participate.
 export class RuntimeControl extends WorkerEntrypoint {
-  terminate() {
+  terminate(): never {
     while (true) {
       /* celld's host CPU limiter invalidates the isolate */
     }
   }
-  isAlive() {
+  isAlive(): boolean {
     return true;
   }
 }

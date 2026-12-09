@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { retryableTermination, terminateLoadedPython } from "../src/host-termination.js";
+import { retryableTermination, terminateLoadedPython } from "../src/host-termination.ts";
 const marker = "Python runtime invalidated after execution termination; recreate the worker";
 for (const probe of [
   true,

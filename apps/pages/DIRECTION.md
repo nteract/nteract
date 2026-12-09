@@ -94,8 +94,6 @@ Merge invariants every reader follows:
 3. **Cross-block seams.** Blocks are hidden from the agent contract, so multi-block
    Pages need no migration and the host never joins blocks on its own. Fix the
    seams that still stop at an internal block edge:
-   - Allow `delete_node`, `replace_nodes`, and `move_nodes` ranges (`node_id`
-     through `through_node_id`) to span across internal block boundaries.
    - Allow browser selections and comment selections to cross an internal block
      edge.
    - Start a new block on append only when a block grows large, keeping existing

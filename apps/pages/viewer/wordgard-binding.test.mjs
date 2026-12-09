@@ -68,6 +68,7 @@ import {
   wordgardCodeNewlines,
   wordgardForeignMarks,
   wordgardHistory,
+  wordgardListJoins,
   wordgardListStarts,
 } from "./wordgard-binding.ts";
 import { projectChanges } from "./wordgard-projection.ts";
@@ -642,6 +643,7 @@ function editorFor(replica, id) {
       wordgardCodeNewlines,
       wordgardForeignMarks,
       wordgardListStarts,
+      wordgardListJoins,
       undoHistory.extension,
     ],
   });
@@ -822,6 +824,20 @@ test("Enter at the start of a block keeps the empty paragraph it creates", () =>
   assert.equal(editor.run(enter), true);
   assertInSync(editor, replica, "one", "Enter at start");
   assert.equal(editor.state.doc.content.length, 2);
+  editor.binding.destroy();
+});
+
+// Two lists of one type with nothing between them are stored as one list,
+// so the editor joins them in the transaction that brings them together.
+test("deleting the paragraph between two lists joins them", () => {
+  const replica = fixture("- a\n\nmid\n\n- b"),
+    editor = editorFor(replica, "one");
+  assert.equal(editor.state.doc.content.length, 3);
+  const from = editor.state.doc.content[0].length;
+  editor.dispatch({ changes: { from, to: from + editor.state.doc.content[1].length } });
+  assertInSync(editor, replica, "one", "after the deletion");
+  assert.equal(editor.state.doc.content.length, 1);
+  assert.equal(editor.state.doc.content[0].content.length, 2, "one list of two items");
   editor.binding.destroy();
 });
 

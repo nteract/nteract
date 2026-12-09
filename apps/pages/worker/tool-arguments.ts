@@ -120,6 +120,7 @@ export const API_ARGUMENTS: Readonly<Record<string, readonly string[]>> = Object
   // Presence and explicit progress leases are served over /api/tools rather
   // than the MCP tool catalog.
   read_page_presence: ["page_id", "project_id"],
+  report_comment_activity: ["page_id", "project_id", "thread_id", "state", "message"],
   report_page_progress: [
     "page_id",
     "project_id",

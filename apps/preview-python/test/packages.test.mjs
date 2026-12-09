@@ -6,22 +6,22 @@ import {
   PackageAcquisition,
   PackageOperationError,
   safePackageFailure,
-} from "../src/package-resolver.js";
+} from "../src/package-resolver.ts";
 import {
   PACKAGE_RUNTIME_VERSION,
   installPackageManifest,
   packageManifest,
   removeRequirement,
   removeSavedRequirement,
-} from "../src/package-service.js";
-import { SessionPool } from "../src/session-pool.js";
-import { PackageAdmission } from "../src/package-admission.js";
+} from "../src/package-service.ts";
+import { SessionPool } from "../src/session-pool.ts";
+import { PackageAdmission } from "../src/package-admission.ts";
 import {
   PACKAGE_ACQUISITION_MS,
   PACKAGE_INSTALL_MS,
   PACKAGE_MAX_WAITING,
   PACKAGE_QUEUE_WAIT_MS,
-} from "../src/package-limits.js";
+} from "../src/package-limits.ts";
 
 const wheel = (name, dependencies = []) => ({
   name,

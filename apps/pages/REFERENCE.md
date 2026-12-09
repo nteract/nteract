@@ -3857,13 +3857,18 @@ and compact comment changes. Stable native identity avoids treating later
 paragraphs as changed when an earlier one is inserted. An inserted, moved or
 deleted node carries `before_node_id`, the next node that has an id: at the
 current revision for an inserted or moved node, at the baseline for a deleted
-one, null when none follows. Two nodes that have ids never name the same
-successor, so a caller rebuilds the order of the Page's nodes that have ids from
-its baseline and the delta. A paragraph of unmarked text has no id and isn't
+one, null when none follows. A caller rebuilds the order of the Page's nodes
+that have ids from its baseline and the delta: remove the deleted and moved
+nodes, then place each inserted or moved node before its successor. Two nodes
+of the current revision never name the same successor. A deleted node and a
+current one can: the node that replaced it names the node the deleted one
+named. A paragraph of unmarked text has no id and isn't
 placed among them. Each change names its block's writers since the baseline
 ([Edit writers](#edit-writers)). It is not an event/audit log and does not
 supply deleted message bodies. A revision the host no longer knows returns
-`resync_required`; oversized deltas return `changes_budget_exceeded`, never
+`resync_required`, and so does a change in content the host can't name by
+node id (text stored in a form this build doesn't index): one such change
+withholds the whole delta until that content is rewritten or removed; oversized deltas return `changes_budget_exceeded`, never
 partial success. Advance a saved revision only after consuming a successful
 response or resynchronizing with focused reads.
 
@@ -4689,28 +4694,62 @@ still replay the recorded receipt; these guards run only for new intents.
 - **Concurrency & receipts:** validation runs only on the write's own change, so
   two concurrent writers inserting same-kind lists after one node can merge into
   one list (no text is lost, though one receipt's node ID becomes obsolete).
-  In-place receipts report `block` and `nodes` (no `node_id`), and agent
+  In-place receipts report `nodes` (no `node_id`), and agent
   presence marks the inserted text range. Content warnings, `result.edits` IDs,
   and other receipt fields are captured at the operation's heads and replayed
   unchanged on retry.
+
+A run, `node_id` through `through_node_id`, is every top-level node between
+the two in the Page's order, whatever blocks store them
+([model/node-range.ts](model/node-range.ts)). `delete_node`, `replace_nodes`
+and `move_nodes` take one:
+
+- **Segments:** a run is one segment for each block it reaches: the tail of
+  the first block, every block between whole, and the head of the last. The
+  batch repairs the markers of every block in the run first. Each operation
+  checks every segment before it writes any, then writes one block at a time.
+  A run that ends before it starts, by the Page's order, refuses with the
+  operation's `invalid_delete`, `invalid_replace` or `invalid_move`. A run
+  that reaches a block whose nodes this build can't place refuses with
+  `node_not_found`.
+- **Writes:** `delete_node` splices each segment out. `replace_nodes` writes
+  the new nodes over the segment in the run's first block and splices the
+  others out; a node with no Markdown form anywhere in the run refuses the
+  whole replacement. `move_nodes` joins the segments' stored spans into one
+  sequence and writes it after the anchor.
+- **Emptied blocks:** a run that reaches more than one block removes each
+  block it empties, so no empty paragraph stands in for nodes the caller
+  named. The Page keeps one block: a run over every node leaves it with one
+  empty paragraph. A run inside one block that takes all of its nodes keeps
+  the block with one empty paragraph. Removing a block's map entry discards
+  what a peer writes into that block at the same time; text a peer types into
+  a deleted node of a block that stays is kept, at the run's old place.
+- **Joins:** a segment that opens or closes a block has no node of its own
+  block on that side, so a run across blocks never joins the lists around it.
+  Two lists of one kind that close one block and open the next read as two
+  nodes; in one block they are one list, so `move_nodes` refuses a run that
+  holds such a pair with `nodes_would_join`.
+- **Presence:** after a `delete_node` run across blocks the agent's marker
+  names the node that followed the run, or the node before it when the run
+  ended the Page.
 
 `move_nodes { node_id, through_node_id?, after_node_id }` moves a run of
 top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
 
 - **Addresses:** `node_id` through `through_node_id` (omitted: `node_id`
-  alone) are top-level nodes of one block, in order. `after_node_id` is
-  required: a top-level node's id, in any block, or `null` for the start of
-  the Page. A run across blocks or out of order, an anchor inside the run, a
-  move that changes nothing and an omitted `after_node_id` refuse with
-  `400 invalid_move`.
+  alone) name a run of top-level nodes. `after_node_id` is required: a
+  top-level node's id, or `null` for the start of the Page. A run out of
+  order, an anchor inside the run, a move that changes nothing (the anchor is
+  already the node before the run in the Page, in the run's block or the one
+  before it) and an omitted `after_node_id` refuse with `400 invalid_move`.
 - **Write:** the run's stored spans are sliced, deleted and written after the
   anchor with `insertInPlace`, so characters, marks and attributes come back
   as stored. The moved nodes get new ids, which the edit's `nodes` lists in
   order; every other node keeps its id. A delete that would join the lists
-  around the run refuses with `nodes_would_join`. An emptied source block,
-  when the run lands in another block, is removed internally. A move needs the
+  around the run refuses with `nodes_would_join`. A source block the run
+  empties is removed. A move needs the
   current revision; target conflict scope refuses it. Before it reads
-  anything, a move counts the block it leaves and the block it lands in once
+  anything, a move counts each block it leaves and the block it lands in once
   each against `MAX_BATCH_IN_PLACE_UNITS`, so twice for a move inside one
   block; over it, the batch refuses with the reason `in_place_budget`.
 - **Comments:** a selection thread wholly inside the run is re-anchored on

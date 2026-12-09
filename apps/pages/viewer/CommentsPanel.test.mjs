@@ -1149,3 +1149,65 @@ test("Next waiting thread opens a thread on this Page over an unsent comment wit
   assert.deepEqual(f.opened, [{ id: "page-a", thread: "t2", slug: "Plan-page-a" }]);
   assert.deepEqual(answers, [], "the draft stays, so nothing is asked");
 });
+
+test("thread view renders typing/thinking/stale activity and emits browser typing heartbeats", async (t) => {
+  const f = await fixture(t);
+  const typingCalls = [];
+  const listeners = new Set();
+  const now = 10_000;
+  f.props.session.now = () => now;
+  f.props.session.watchPresence = (fn) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  };
+  f.props.session.publishCommentTyping = (threadId) => typingCalls.push(threadId);
+  f.props.session.threadActivity = new Map([
+    [
+      "ta1",
+      {
+        activity_id: "ta1",
+        thread_id: "next",
+        principal: "user:kyle",
+        displayName: "Kyle",
+        driver: "Chalkie",
+        actor: "agent:chalkie",
+        agent: null,
+        session: null,
+        state: "computing",
+        message: "querying RPTTF schedule",
+        updated: now,
+        staleAt: now + 45_000,
+        until: now + 300_000,
+      },
+    ],
+  ]);
+  f.props.session.commentTypingPeers = new Map([
+    [
+      "peer1",
+      {
+        thread_id: "next",
+        at: now,
+        until: now + 12_000,
+        displayName: "Alice",
+        profile: { principal: "user:alice", displayName: "Alice", driver: "Browser" },
+      },
+    ],
+  ]);
+
+  await f.open("next");
+  const lines = [...f.view().querySelectorAll(".thread-activity-line")].map((el) => el.textContent);
+  assert.deepEqual(lines, ["Agent agent: — querying RPTTF schedule", "Alice is typing…"]);
+
+  // Typing in the reply composer emits thread_id; cancelling clears with null.
+  await f.click(f.view().querySelector(".thread-reply-button"));
+  await f.type(f.view().querySelector("textarea"), "Working on it");
+  assert.equal(typingCalls.at(-1), "next");
+  await f.click(
+    f
+      .view()
+      .querySelector(
+        'button[aria-label="Hide reply"], .comment-reply-form button[type="button"]:last-of-type',
+      ),
+  );
+  assert.equal(typingCalls.at(-1), null);
+});

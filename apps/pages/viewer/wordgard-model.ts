@@ -4,7 +4,14 @@
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.ts";
 import { VIEW_ATTR } from "../shared/views.ts";
-import { normalizePastedHTML, unwrapPastedAsides } from "./clipboard-html.ts";
+import {
+  breakPastedCellBlocks,
+  dropEmptyPastedHeadings,
+  highlightDocsBackgrounds,
+  normalizePastedHTML,
+  squarePastedTables,
+  unwrapPastedAsides,
+} from "./clipboard-html.ts";
 import { COPY_ATTR, stripCopyMarkers } from "./copy-registry.ts";
 
 export * from "../model/wordgard-doc.ts";
@@ -86,8 +93,10 @@ export function filterPastedDataframes(
 
 /**
  * Pasted or dropped HTML as a Page block reads it: <b> and <i> as bold and
- * italic, no aside from outside Pages, and no dataframe from another Page
- * but those in `copied` (filterPastedDataframes).
+ * italic, a Google Docs highlight as a highlight, no aside from outside
+ * Pages, no empty heading, one cell for each position a spanning cell
+ * covered, a line for each block in a table cell, and no dataframe from
+ * another Page but those in `copied` (filterPastedDataframes).
  */
 export const pastedPageHTML = (
   html: string,
@@ -96,7 +105,14 @@ export const pastedPageHTML = (
   copied?: ReadonlyMap<string, string>,
 ): string =>
   filterPastedDataframes(
-    unwrapPastedAsides(normalizePastedHTML(html, parser), parser),
+    [
+      normalizePastedHTML,
+      highlightDocsBackgrounds,
+      unwrapPastedAsides,
+      dropEmptyPastedHeadings,
+      squarePastedTables,
+      breakPastedCellBlocks,
+    ].reduce((value, filter) => filter(value, parser), html),
     pageId,
     parser,
     copied,

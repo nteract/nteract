@@ -1,13 +1,58 @@
 // Guest output is data, never a document patch or a blob-reference authority.
 // Construct fresh records rather than forwarding arbitrary guest properties.
-function record(value) {
+
+export interface ExecutionProvenance {
+  cellId: string;
+  sourceHash: string;
+}
+
+export type StreamOutput = {
+  output_type: "stream";
+  name: "stdout" | "stderr";
+  text: string;
+};
+
+export type ErrorOutput = {
+  output_type: "error";
+  ename: string;
+  evalue: string;
+  traceback: string[];
+};
+
+export type ClearOutput = {
+  output_type: "clear_output";
+  wait: boolean;
+};
+
+export type RichOutput = {
+  output_type: "display_data" | "update_display_data" | "execute_result";
+  data: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+  execution_count?: number;
+  transient?: { display_id: string };
+};
+
+export type ValidatedOutput = StreamOutput | ErrorOutput | ClearOutput | RichOutput;
+
+export interface ValidatedExecutionResult {
+  execution_id: string;
+  cell_id?: string;
+  source_hash?: string;
+  execution_count: number;
+  success: boolean;
+  outputs: ValidatedOutput[];
+}
+
+function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function text(value) {
+
+function text(value: unknown): string {
   if (typeof value !== "string") throw new Error("Expected Python output text");
   return value;
 }
-function bundle(value) {
+
+function bundle(value: unknown): Record<string, unknown> {
   if (!record(value) || Object.keys(value).length > 64)
     throw new Error("Invalid Python MIME bundle");
   const entries = Object.entries(value);
@@ -24,18 +69,25 @@ function bundle(value) {
   }
   return Object.fromEntries(entries);
 }
-function metadata(value) {
+
+function metadata(value: unknown): Record<string, unknown> {
   if (value === undefined) return {};
   if (!record(value)) throw new Error("Invalid Python output metadata");
   return value;
 }
-export function validateExecutionResult(value, executionId, provenance) {
+
+export function validateExecutionResult(
+  value: unknown,
+  executionId: string,
+  provenance?: ExecutionProvenance,
+): ValidatedExecutionResult {
   if (
     !record(value) ||
     value.execution_id !== executionId ||
     (provenance &&
       (value.cell_id !== provenance.cellId || value.source_hash !== provenance.sourceHash)) ||
     typeof value.success !== "boolean" ||
+    typeof value.execution_count !== "number" ||
     !Number.isSafeInteger(value.execution_count) ||
     value.execution_count < 1 ||
     !Array.isArray(value.outputs) ||
@@ -43,7 +95,8 @@ export function validateExecutionResult(value, executionId, provenance) {
   ) {
     throw new Error("Invalid Python execution result");
   }
-  const outputs = value.outputs.map((output) => {
+  const executionCount = value.execution_count;
+  const outputs: ValidatedOutput[] = value.outputs.map((output) => {
     if (!record(output)) throw new Error("Invalid Python output");
     switch (output.output_type) {
       case "stream":
@@ -64,14 +117,15 @@ export function validateExecutionResult(value, executionId, provenance) {
       case "display_data":
       case "update_display_data":
       case "execute_result": {
-        const result = {
+        const result: RichOutput = {
           output_type: output.output_type,
           data: bundle(output.data),
           metadata: metadata(output.metadata),
         };
-        if (output.output_type === "execute_result") result.execution_count = value.execution_count;
-        if (output.transient?.display_id !== undefined)
-          result.transient = { display_id: text(output.transient.display_id) };
+        if (output.output_type === "execute_result") result.execution_count = executionCount;
+        const transient = record(output.transient) ? output.transient : undefined;
+        if (transient?.display_id !== undefined)
+          result.transient = { display_id: text(transient.display_id) };
         if (output.output_type === "update_display_data" && !result.transient?.display_id)
           throw new Error("Display update needs a display ID");
         return result;
@@ -83,7 +137,7 @@ export function validateExecutionResult(value, executionId, provenance) {
   return {
     execution_id: executionId,
     ...(provenance ? { cell_id: provenance.cellId, source_hash: provenance.sourceHash } : {}),
-    execution_count: value.execution_count,
+    execution_count: executionCount,
     success: value.success,
     outputs,
   };

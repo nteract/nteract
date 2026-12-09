@@ -1,15 +1,90 @@
-import { retryableTermination, terminateLoadedPython } from "./host-termination.js";
-import { runWithDeadline } from "./runtime-deadline.js";
-import { validateExecutionResult } from "./execution-result.js";
+import {
+  retryableTermination,
+  terminateLoadedPython,
+  type LoadedPythonStub,
+} from "./host-termination.ts";
+import { runWithDeadline } from "./runtime-deadline.ts";
+import { validateExecutionResult, type ValidatedExecutionResult } from "./execution-result.ts";
 import source from "../dist/session.js";
 import interpreter from "../dist/pyodide.asm.wasm";
 import sentinel from "../dist/sentinel.wasm";
 import libraries from "../dist/library-modules.js";
 
+export type LiveExecutionEvent =
+  | { type: "stream"; name: "stdout" | "stderr"; text: string }
+  | { type: "clear"; wait: boolean }
+  | { type: "boundary" }
+  | { type: "live_stopped" };
+
+export interface AcceptedExecution {
+  execution_id: string;
+  cell_id: string;
+  source: string;
+}
+
+export type CelldRuntimeInfo = {
+  instanceId: string;
+  linearMemory: number;
+  installed: string[];
+  included: string[];
+  startupMs: number;
+};
+
+export interface CelldRuntimeOptions {
+  cpuMs?: number;
+  wallMs?: number;
+  startupWallMs?: number;
+  maxOutputBytes?: number;
+}
+
+export interface PackageFetcherBinding {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface CelldRuntimeEnv {
+  PACKAGES: PackageFetcherBinding;
+  LOADER: {
+    load(config: {
+      mainModule: string;
+      compatibilityDate: string;
+      compatibilityFlags: string[];
+      globalOutbound: null;
+      env: { PACKAGES: PackageFetcherBinding };
+      modules: Record<string, string | { wasm: Uint8Array }>;
+    }): LoadedPythonStub;
+  };
+}
+
+export interface CelldRuntime {
+  info: CelldRuntimeInfo;
+  dispose(): Promise<void>;
+  plan(payload: unknown): Promise<unknown>;
+  install(payload: unknown): Promise<unknown>;
+  execute(
+    execution: AcceptedExecution,
+    options?: { onLive?: (event: LiveExecutionEvent) => void },
+  ): Promise<ValidatedExecutionResult>;
+}
+
+interface WasmAssetDescriptor {
+  asset: string;
+  sha256: string;
+  size: number;
+}
+
+function isWasmAssetDescriptor(value: unknown): value is WasmAssetDescriptor {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "asset" in value &&
+    typeof (value as { asset?: unknown }).asset === "string"
+  );
+}
+
 // Live output is advisory and bounded apart from the result batch.
 const MAX_LIVE_BYTES = 1024 * 1024;
 
-function safely(deliver, event) {
+function safely(deliver: (event: LiveExecutionEvent) => void, event: LiveExecutionEvent): void {
   try {
     deliver(event);
   } catch {
@@ -19,7 +94,7 @@ function safely(deliver, event) {
 
 /** Called only by the trusted supervisor, never directly by a browser. */
 export async function createCelldRuntime(
-  env,
+  env: CelldRuntimeEnv,
   // Python admits 128 MiB of rich output; leave room for provenance and a
   // reserved diagnostic. The host still enforces this independently of Python.
   {
@@ -27,16 +102,18 @@ export async function createCelldRuntime(
     wallMs = 30_000,
     startupWallMs = 60_000,
     maxOutputBytes = 129 * 1024 * 1024,
-  } = {},
-) {
+  }: CelldRuntimeOptions = {},
+): Promise<CelldRuntime> {
   if (!Number.isFinite(wallMs) || wallMs <= 0) throw new Error("Invalid execution deadline");
   if (!Number.isFinite(startupWallMs) || startupWallMs <= 0)
     throw new Error("Invalid startup deadline");
   // Deployment bundles carry hashed asset descriptors rather than megabytes of
   // base64 JS in every notebook-room isolate. Only this compute factory loads
   // the immutable bytes, and the Dynamic Worker API requires bytes, not modules.
-  const loadBytes = async (value) => {
-    if (!value?.asset) return value;
+  const loadBytes = async (
+    value: Uint8Array | WebAssembly.Module | WasmAssetDescriptor,
+  ): Promise<Uint8Array> => {
+    if (!isWasmAssetDescriptor(value)) return value as Uint8Array;
     const response = await env.PACKAGES.fetch(
       new Request(`https://python-assets.invalid/${value.asset}`),
     );
@@ -91,13 +168,14 @@ export async function createCelldRuntime(
   };
   try {
     const started = Date.now();
-    const info = await runWithDeadline(
+    const info = await runWithDeadline<CelldRuntimeInfo>(
       async () => {
         const response = await stub
           .getEntrypoint(null, { limits: { cpuMs: 30_000, subRequests: 100 } })
           .fetch("https://session.invalid/ready");
         if (!response.ok) throw new Error("Python initialization failed");
-        return { ...(await response.json()), startupMs: Date.now() - started };
+        const readyInfo = (await response.json()) as Omit<CelldRuntimeInfo, "startupMs">;
+        return { ...readyInfo, startupMs: Date.now() - started };
       },
       {
         timeoutMs: startupWallMs,
@@ -105,7 +183,7 @@ export async function createCelldRuntime(
         message: "Preview Python initialization deadline exceeded",
       },
     );
-    const packageOperation = async (path, payload) => {
+    const packageOperation = async (path: "plan" | "install", payload: unknown) => {
       if (active) throw new Error("Python session is already busy");
       if (disposed) throw new Error("Python session was disposed");
       active = true;
@@ -119,8 +197,9 @@ export async function createCelldRuntime(
                 body: JSON.stringify(payload),
               });
             if (!response.ok) throw new Error("Python package operation failed");
+            if (!response.body) throw new Error("Python package operation returned no body");
             const reader = response.body.getReader();
-            const chunks = [];
+            const chunks: Uint8Array[] = [];
             let size = 0;
             try {
               for (;;) {
@@ -142,7 +221,7 @@ export async function createCelldRuntime(
               bytes.set(chunk, offset);
               offset += chunk.length;
             }
-            return JSON.parse(new TextDecoder().decode(bytes));
+            return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
           },
           {
             timeoutMs: wallMs,
@@ -179,7 +258,7 @@ export async function createCelldRuntime(
           throw new Error("Invalid accepted execution");
         }
         active = true;
-        const invoke = async () => {
+        const invoke = async (): Promise<ValidatedExecutionResult> => {
           const response = await stub
             .getEntrypoint(null, { limits: { cpuMs, subRequests: 0 } })
             .fetch("https://session.invalid/execute", {
@@ -190,10 +269,11 @@ export async function createCelldRuntime(
             });
           if (!response.ok) throw new Error(`Python execution failed (${response.status})`);
           if (typeof onLive === "function") return readLive(response, onLive);
+          if (!response.body) throw new Error("Python execution returned no body");
           // Python's own bounds improve behavior; the supervisor independently
           // bounds untrusted bytes before accepting its result into room state.
           const reader = response.body.getReader();
-          const chunks = [];
+          const chunks: Uint8Array[] = [];
           let size = 0;
           try {
             while (true) {
@@ -215,25 +295,29 @@ export async function createCelldRuntime(
             bytes.set(chunk, offset);
             offset += chunk.byteLength;
           }
-          return accept(JSON.parse(new TextDecoder().decode(bytes)));
+          return accept(JSON.parse(new TextDecoder().decode(bytes)) as unknown);
         };
-        const readLive = async (response, deliver) => {
+        const readLive = async (
+          response: Response,
+          deliver: (event: LiveExecutionEvent) => void,
+        ): Promise<ValidatedExecutionResult> => {
+          if (!response.body) throw new Error("Python execution returned no body");
           // NDJSON from the guest. Live events are untrusted and separately
           // bounded; the result line keeps the batch byte limit and validation.
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
           const encoder = new TextEncoder();
-          let fragments = [];
+          let fragments: string[] = [];
           let bufferedBytes = 0;
           let liveBytes = 0;
           let live = true;
-          let result;
-          const handle = (line) => {
+          let result: unknown;
+          const handle = (line: string) => {
             if (!line) return;
             if (result !== undefined) throw new Error("Python output continued after its result");
             if (encoder.encode(line).byteLength > maxOutputBytes + 64)
               throw new Error("Python output limit exceeded");
-            const event = JSON.parse(line);
+            const event = JSON.parse(line) as Record<string, unknown> | null;
             if (event?.type === "result") {
               result = event.result;
               return;
@@ -294,7 +378,7 @@ export async function createCelldRuntime(
           if (result === undefined) throw new Error("Python execution ended without a result");
           return accept(result);
         };
-        const accept = async (result) => {
+        const accept = async (result: unknown): Promise<ValidatedExecutionResult> => {
           const digest = new Uint8Array(
             await crypto.subtle.digest("SHA-256", new TextEncoder().encode(execution.source)),
           );
@@ -320,11 +404,12 @@ export async function createCelldRuntime(
     try {
       await dispose();
     } catch (cleanupError) {
-      const retained = new Error(
-        "Python initialization failed and the host could not confirm termination",
-        { cause: cleanupError },
+      const retained = Object.assign(
+        new Error("Python initialization failed and the host could not confirm termination", {
+          cause: cleanupError,
+        }),
+        { runtimeRetained: true as const },
       );
-      retained.runtimeRetained = true;
       throw retained;
     }
     throw error;

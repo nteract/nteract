@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ManagedPythonRoom } from "../src/managed-python-room.ts";
-import { SessionPool } from "../../preview-python/src/session-pool.js";
-import { createProviderService } from "../../preview-python/src/provider-service.js";
-import { PACKAGE_RUNTIME_VERSION } from "../../preview-python/src/package-service.js";
+import { SessionPool } from "../../preview-python/src/session-pool.ts";
+import { createProviderService } from "../../preview-python/src/provider-service.ts";
+import { PACKAGE_RUNTIME_VERSION } from "../../preview-python/src/package-service.ts";
 import { initializeTestRuntimedWasm } from "./runtimed-wasm-test-loader.ts";
 import { fixture, sync } from "./preview-python-helpers.mjs";
 import { RuntimeStatePeerHandle } from "../src/runtimed-wasm.ts";

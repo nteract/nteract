@@ -1698,6 +1698,25 @@ async function main() {
       contextListeners.add(listener);
       return () => contextListeners.delete(listener);
     },
+    setTooltip(tooltip) {
+      if (tooltip == null) return;
+      if (typeof tooltip !== "object") {
+        throw new TypeError("host.setTooltip expects null or an object");
+      }
+      if (typeof tooltip.x !== "number" || !Number.isFinite(tooltip.x) || typeof tooltip.y !== "number" || !Number.isFinite(tooltip.y)) {
+        throw new TypeError("host.setTooltip requires finite numeric x and y coordinates");
+      }
+      if (tooltip.rows !== undefined) {
+        if (!Array.isArray(tooltip.rows)) {
+          throw new TypeError("host.setTooltip rows must be an array of { key, value } strings");
+        }
+        for (const row of tooltip.rows) {
+          if (!row || typeof row !== "object" || typeof row.key !== "string" || typeof row.value !== "string") {
+            throw new TypeError("host.setTooltip rows entries require string key and string value");
+          }
+        }
+      }
+    },
   };
   const env = installBrowserGlobals(currentContext, opts.allowNetwork);
   const dataRegistry = new Map();

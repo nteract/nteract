@@ -1,5 +1,101 @@
-import { EMPTY, Subject, catchError, concatMap, defer, ignoreElements, lastValueFrom } from "rxjs";
-import { liveOutputBatches } from "./live-output-stream.js";
+import {
+  EMPTY,
+  Subject,
+  catchError,
+  concatMap,
+  defer,
+  ignoreElements,
+  lastValueFrom,
+  type SchedulerLike,
+} from "rxjs";
+import { liveOutputBatches, type LiveBatchEvent } from "./live-output-stream.ts";
+
+export interface PythonExecution {
+  execution_id: string;
+  cell_id: string;
+  source: string;
+}
+
+export interface PythonExecutionResult {
+  execution_count: number;
+  success: boolean;
+  outputs: Record<string, unknown>[];
+}
+
+export type PythonLiveEvent =
+  | { type: "stream"; name: "stdout" | "stderr"; text: string }
+  | { type: "clear"; wait: boolean }
+  | { type: "boundary" }
+  | { type: "live_stopped" };
+
+export interface PythonRuntimePeerTarget {
+  get_runtime_state(): unknown;
+  set_execution_running(id: string): void;
+  set_execution_count(id: string, count: number): void;
+  set_execution_done(id: string, success: boolean): void;
+  set_execution_cancelled(id: string): void;
+  refresh_execution_queue(): void;
+  set_kernel_error(details: string): void;
+  clear_execution_outputs(id: string): boolean;
+  update_display_data_json(displayId: string, data: string, metadata: string): number;
+  append_output_json(id: string, manifest: string): unknown;
+  replace_output_json(id: string, outputId: string, manifest: string): boolean;
+}
+
+export interface PythonRuntimePeerPool {
+  execute(
+    key: string,
+    execution: PythonExecution,
+    options?: { onLive?(event: PythonLiveEvent): void },
+  ): Promise<PythonExecutionResult>;
+  release(key: string): Promise<void>;
+}
+
+export interface PythonRuntimePeerOptions {
+  peer: PythonRuntimePeerTarget;
+  pool: PythonRuntimePeerPool;
+  sessionKey: string;
+  isCurrent(state: unknown): boolean;
+  publish(): Promise<void>;
+  /** Sync live output to peers without a storage checkpoint; enables live output. */
+  publishLive?(): Promise<void>;
+  prepareOutputs(outputs: Record<string, unknown>[]): Promise<Record<string, unknown>[]>;
+  /** Clock for live output windows. */
+  scheduler?: SchedulerLike;
+  /** Consume only the active queue owned by the colocated room. */
+  roomOwnedQueue?: boolean;
+}
+
+interface LiveRecord {
+  name: "stdout" | "stderr";
+  text: string;
+  outputId: string | null;
+}
+
+interface LiveState {
+  executionId: string;
+  events: Subject<PythonLiveEvent>;
+  record: LiveRecord | null;
+  records: number;
+  writes: number;
+  clearBeforeNext: boolean;
+  written: boolean;
+  stopped: boolean;
+  closed: boolean;
+  completion?: Promise<void>;
+}
+
+interface QueuedExecutionRecord {
+  status?: string;
+  seq?: number;
+  source?: string;
+  cell_id?: string;
+}
+
+interface RuntimeStateShape {
+  executions?: Record<string, QueuedExecutionRecord | undefined>;
+  queue?: { queued?: { execution_id: string }[] };
+}
 
 /**
  * Execute only room-accepted entries from RuntimeStateDoc. The connection owns
@@ -18,12 +114,12 @@ const LIVE_MAX_RECORDS = 48;
 const LIVE_MAX_WRITES = 400;
 const utf8 = new TextEncoder();
 
-function utf8Length(text) {
+function utf8Length(text: string): number {
   return utf8.encode(text).length;
 }
 
 /** Split `text` so the first part is at most `maxBytes` UTF-8 bytes. */
-function splitUtf8(text, maxBytes) {
+function splitUtf8(text: string, maxBytes: number): [string, string] {
   if (maxBytes <= 0) return ["", text];
   let bytes = 0;
   let index = 0;
@@ -37,19 +133,19 @@ function splitUtf8(text, maxBytes) {
 }
 
 export class PythonRuntimePeer {
-  #peer;
-  #pool;
-  #key;
-  #current;
-  #publish;
-  #prepare;
+  #peer: PythonRuntimePeerTarget;
+  #pool: PythonRuntimePeerPool;
+  #key: string;
+  #current: (state: unknown) => boolean;
+  #publish: () => Promise<void>;
+  #prepare: (outputs: Record<string, unknown>[]) => Promise<Record<string, unknown>[]>;
   #closed = false;
   #halted = false;
-  #draining;
-  #publishLive;
-  #live;
-  #scheduler;
-  #roomOwnedQueue;
+  #draining: Promise<void> | undefined;
+  #publishLive: (() => Promise<void>) | undefined;
+  #live: LiveState | undefined;
+  #scheduler: SchedulerLike | undefined;
+  #roomOwnedQueue: boolean;
 
   constructor({
     peer,
@@ -61,7 +157,7 @@ export class PythonRuntimePeer {
     prepareOutputs,
     scheduler,
     roomOwnedQueue = false,
-  }) {
+  }: PythonRuntimePeerOptions) {
     this.#peer = peer;
     this.#pool = pool;
     this.#key = sessionKey;
@@ -81,16 +177,16 @@ export class PythonRuntimePeer {
    * replaces every live record before the execution becomes terminal; if the
    * session fails mid-cell, the partial live output stays with the error.
    */
-  #onLive(executionId, event) {
+  #onLive(executionId: string, event: PythonLiveEvent): void {
     const live = this.#live;
     if (!live || live.executionId !== executionId || live.closed || live.stopped) return;
     live.events.next(event);
   }
 
-  #startLive(executionId) {
-    const live = {
+  #startLive(executionId: string): void {
+    const live: LiveState = {
       executionId,
-      events: new Subject(),
+      events: new Subject<PythonLiveEvent>(),
       record: null,
       records: 0,
       writes: 0,
@@ -122,7 +218,7 @@ export class PythonRuntimePeer {
     this.#live = live;
   }
 
-  #clearLive(live) {
+  #clearLive(live: LiveState): void {
     this.#peer.clear_execution_outputs(live.executionId);
     live.record = null;
     live.records = 0;
@@ -131,13 +227,13 @@ export class PythonRuntimePeer {
     live.writes++;
   }
 
-  async #flushLive(live, pending) {
+  async #flushLive(live: LiveState, pending: LiveBatchEvent[]): Promise<void> {
     if (live.closed || live.stopped || this.#closed || !pending.length) return;
     if (!this.#current(this.#peer.get_runtime_state())) {
       live.stopped = true;
       return;
     }
-    const touched = new Set();
+    const touched = new Set<LiveRecord>();
     for (const op of pending) {
       if (live.writes >= LIVE_MAX_WRITES) {
         live.stopped = true;
@@ -197,7 +293,9 @@ export class PythonRuntimePeer {
         manifest.output_id = record.outputId;
         this.#peer.replace_output_json(live.executionId, record.outputId, JSON.stringify(manifest));
       } else {
-        record.outputId = this.#peer.append_output_json(live.executionId, JSON.stringify(manifest));
+        record.outputId = String(
+          this.#peer.append_output_json(live.executionId, JSON.stringify(manifest)),
+        );
       }
       live.written = true;
       live.writes++;
@@ -205,7 +303,7 @@ export class PythonRuntimePeer {
     if (live.written && this.#publishLive) await this.#publishLive();
   }
 
-  async #closeLive() {
+  async #closeLive(): Promise<boolean> {
     const live = this.#live;
     if (!live) return false;
     live.closed = true;
@@ -217,12 +315,13 @@ export class PythonRuntimePeer {
     return live.written;
   }
 
-  #assertCurrent() {
+  #assertCurrent(): void {
     if (this.#closed || !this.#current(this.#peer.get_runtime_state())) {
       throw new Error("Preview Python runtime peer session expired");
     }
   }
-  drain() {
+
+  drain(): Promise<void> {
     this.#draining ??= this.#drain()
       .catch((error) => {
         this.#halted = true;
@@ -234,21 +333,22 @@ export class PythonRuntimePeer {
     return this.#draining;
   }
 
-  #queuedEntries(state) {
+  #queuedEntries(rawState: unknown): [string, QueuedExecutionRecord][] {
+    const state = rawState && typeof rawState === "object" ? (rawState as RuntimeStateShape) : {};
     // A room-owned queue is an active-session view. Historical queued records
     // alone are never instructions to this runtime, including after reconnect.
     const executions = state.executions ?? {};
-    const entries = this.#roomOwnedQueue
+    const entries: [string, QueuedExecutionRecord | undefined][] = this.#roomOwnedQueue
       ? (state.queue?.queued ?? []).map(({ execution_id: id }) => [id, executions[id]])
       : Object.entries(executions);
     return entries
-      .filter(([, execution]) => execution?.status === "queued")
+      .filter((entry): entry is [string, QueuedExecutionRecord] => entry[1]?.status === "queued")
       .sort(
         ([idA, a], [idB, b]) => (a.seq ?? Infinity) - (b.seq ?? Infinity) || idA.localeCompare(idB),
       );
   }
 
-  async #drain() {
+  async #drain(): Promise<void> {
     while (!this.#closed && !this.#halted) {
       this.#assertCurrent();
       const entry = this.#queuedEntries(this.#peer.get_runtime_state())[0];
@@ -267,7 +367,7 @@ export class PythonRuntimePeer {
       this.#peer.refresh_execution_queue();
       await this.#publish();
       this.#assertCurrent();
-      let result;
+      let result: PythonExecutionResult;
       if (this.#publishLive) this.#startLive(executionId);
       try {
         result = await this.#pool.execute(
@@ -320,8 +420,12 @@ export class PythonRuntimePeer {
           clearBeforeNextOutput = false;
         }
         if (manifest.output_type === "update_display_data") {
+          const transient =
+            manifest.transient && typeof manifest.transient === "object"
+              ? (manifest.transient as { display_id: string })
+              : { display_id: "" };
           this.#peer.update_display_data_json(
-            manifest.transient.display_id,
+            transient.display_id,
             JSON.stringify(manifest.data),
             JSON.stringify(manifest.metadata),
           );
@@ -344,7 +448,7 @@ export class PythonRuntimePeer {
     }
   }
 
-  async close({ preserveSession = false } = {}) {
+  async close({ preserveSession = false }: { preserveSession?: boolean } = {}): Promise<void> {
     this.#closed = true;
     await this.#closeLive();
     if (!preserveSession) await this.#pool.release(this.#key);

@@ -203,7 +203,7 @@ function twoBlocks(first, second) {
 }
 
 test("moving every node of a block into another removes it; its block comment covers the moved text", () => {
-  const { doc, second } = twoBlocks("First block.", "Second block.\n\nMore.");
+  const { doc, second } = twoBlocks("First block.\n\nTail.", "Second block.\n\nMore.");
   const [secondFirst, secondLast] = nodeAddresses(doc, second);
   const [first] = ids(doc);
   const { comments } = comment(doc, newCommentsDoc(), {
@@ -221,7 +221,7 @@ test("moving every node of a block into another removes it; its block comment co
     comments,
   );
   assert.deepEqual(orderedBlockIds(after), [KEY]);
-  assert.equal(markdown(after), "First block.\n\nSecond block.\n\nMore.");
+  assert.equal(markdown(after), "First block.\n\nSecond block.\n\nMore.\n\nTail.");
   assert.deepEqual(Object.keys(result.edits[0]).sort(), ["comments_moved", "nodes", "op"]);
   const [thread] = projectComments(after, nextComments);
   assert.equal(thread.target.kind, "selection");
@@ -238,7 +238,7 @@ test("a block comment on a moved run keeps an opening rule, image or list inside
     ["![Cat](https://example.com/cat.png)\n\nTail", "Tail"],
     ["- a\n- b\n\nTail", "Tail"],
   ]) {
-    const { doc, second } = twoBlocks("First block.", source);
+    const { doc, second } = twoBlocks("First block.\n\nLast.", source);
     const run = nodeAddresses(doc, second);
     const { comments } = comment(doc, newCommentsDoc(), {
       action: "add",
@@ -293,7 +293,7 @@ test("a move inside a large block fits the batch; too many are refused as moves"
     (error) =>
       error.code === undefined &&
       error.editReason === "in_place_budget" &&
-      /moves nodes inside blocks too many times/.test(error.message) &&
+      /moves nodes in large sections of the Page too many times/.test(error.message) &&
       error.editAt.index === 2,
   );
 });

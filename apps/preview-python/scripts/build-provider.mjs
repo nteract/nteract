@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 await assembleRuntimeAssets(new URL("../dist/", import.meta.url));
 await build({
   absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
-  entryPoints: ["src/provider.js"],
+  entryPoints: ["src/provider.ts"],
   outfile: "dist/provider.js",
   bundle: true,
   format: "esm",

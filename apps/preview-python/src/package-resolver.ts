@@ -1,5 +1,5 @@
-import { defer, firstValueFrom, ReplaySubject, share } from "rxjs";
-import { PACKAGE_ACQUISITION_MS } from "./package-limits.js";
+import { defer, firstValueFrom, ReplaySubject, share, type Observable } from "rxjs";
+import { PACKAGE_ACQUISITION_MS } from "./package-limits.ts";
 
 const MAX_WHEEL_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 24 * 1024 * 1024;
@@ -28,14 +28,74 @@ const PACKAGE_ERRORS = Object.freeze({
   resolution_limit: "Package resolution limit exceeded. Try fewer requirements at a time.",
 });
 
+export type PackageErrorCode = keyof typeof PACKAGE_ERRORS;
+
+export interface LockedWheel {
+  name: string;
+  version: string;
+  filename: string;
+  url: string;
+  sha256: string;
+  size: number;
+  dependencies: string[];
+}
+
+export interface DownloadedWheel extends LockedWheel {
+  body: string;
+}
+
+export interface SafePackageFailure {
+  status: "error";
+  code: PackageErrorCode | "acquisition_failed";
+  needs_restart: false;
+  error: string;
+}
+
+export interface PlannerRuntime {
+  plan(payload: {
+    requirements: string[];
+    constraints: string[];
+    artifact: { url: string; body: string } | undefined;
+    reset: boolean;
+  }): Promise<unknown>;
+  dispose(): Promise<void>;
+}
+
+interface StrayPlanner {
+  dispose: (() => Promise<void>) | undefined;
+  since: number;
+  attempts: number;
+}
+
+interface PlannerSession {
+  planner: PlannerRuntime | undefined;
+  busy: boolean;
+  stray: StrayPlanner | undefined;
+  recovering: Promise<void> | undefined;
+  closing?: Promise<void>;
+  quarantined?: boolean;
+  closed: boolean;
+}
+
+interface RuntimeRetentionError {
+  runtimeRetained?: boolean;
+  retryTermination?: () => Promise<void>;
+  cause?: { runtimeInvalidated?: boolean };
+}
+
+function asRetentionError(error: unknown): RuntimeRetentionError | undefined {
+  return error && typeof error === "object" ? (error as RuntimeRetentionError) : undefined;
+}
+
 export class PackageOperationError extends Error {
-  constructor(code) {
+  readonly code: PackageErrorCode;
+  constructor(code: PackageErrorCode) {
     super(PACKAGE_ERRORS[code]);
     this.code = code;
   }
 }
 
-export function safePackageFailure(error) {
+export function safePackageFailure(error: unknown): SafePackageFailure {
   const code =
     error instanceof PackageOperationError && Object.hasOwn(PACKAGE_ERRORS, error.code)
       ? error.code
@@ -45,12 +105,13 @@ export function safePackageFailure(error) {
     code,
     needs_restart: false,
     error:
-      PACKAGE_ERRORS[code] ??
-      "Packages could not be resolved or downloaded. Check compatibility and try again.",
+      code !== "acquisition_failed"
+        ? PACKAGE_ERRORS[code]
+        : "Packages could not be resolved or downloaded. Check compatibility and try again.",
   };
 }
 
-export function validateRequirements(value) {
+export function validateRequirements(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > MAX_REQUIREMENTS)
     throw new PackageOperationError("invalid_requirement");
   // Full PEP 508 syntax is parsed by micropip's pinned packaging parser.
@@ -67,10 +128,10 @@ export function validateRequirements(value) {
   ) {
     throw new PackageOperationError("invalid_requirement");
   }
-  return [...value];
+  return [...(value as string[])];
 }
 
-function cleanUrl(value, host) {
+function cleanUrl(value: string, host: string): URL {
   const url = new URL(value);
   if (
     url.protocol !== "https:" ||
@@ -86,9 +147,10 @@ function cleanUrl(value, host) {
   return url;
 }
 
-export function validateLockedWheel(value) {
+export function validateLockedWheel(value: unknown): LockedWheel {
   if (!value || typeof value !== "object") throw new Error("Invalid package lock");
-  const { name, version, filename, url, sha256, size } = value;
+  const candidate = value as Record<string, unknown>;
+  const { name, version, filename, url, sha256, size } = candidate;
   if (
     typeof name !== "string" ||
     !/^[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?$/.test(name) ||
@@ -97,7 +159,10 @@ export function validateLockedWheel(value) {
     !/^[a-zA-Z0-9.!+_-]{1,80}$/.test(version) ||
     typeof filename !== "string" ||
     !/^[A-Za-z0-9_.+-]+-py[23](?:\.py[23])*-none-any\.whl$/.test(filename) ||
+    typeof url !== "string" ||
+    typeof sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
+    typeof size !== "number" ||
     !Number.isSafeInteger(size) ||
     size < 1 ||
     size > MAX_WHEEL_BYTES
@@ -114,23 +179,34 @@ export function validateLockedWheel(value) {
     filename.split("-")[1] !== version
   )
     throw new Error("Wheel identity mismatch");
-  const dependencies = value.dependencies ?? [];
+  const dependencies = candidate.dependencies ?? [];
   if (
     !Array.isArray(dependencies) ||
     dependencies.length > 128 ||
-    dependencies.some(
-      (name) => typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,127}$/.test(name),
-    )
+    dependencies.some((dep) => typeof dep !== "string" || !/^[a-z0-9][a-z0-9-]{0,127}$/.test(dep))
   )
     throw new Error("Invalid wheel dependencies");
-  return { name, version, filename, url, sha256, size, dependencies };
+  return {
+    name,
+    version,
+    filename,
+    url,
+    sha256,
+    size,
+    dependencies: dependencies as string[],
+  };
 }
 
-async function readBounded(response, limit, oversized) {
+async function readBounded(
+  response: Response,
+  limit: number,
+  oversized: Error,
+): Promise<Uint8Array> {
   if (!response.ok || response.redirected) throw new Error("Package download failed");
   if (Number(response.headers.get("content-length")) > limit) throw oversized;
+  if (!response.body) throw new Error("Package download returned no body");
   const reader = response.body.getReader();
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
@@ -155,7 +231,7 @@ async function readBounded(response, limit, oversized) {
   return bytes;
 }
 
-function base64(bytes) {
+function base64(bytes: Uint8Array): string {
   let result = "";
   for (let i = 0; i < bytes.length; i += 8192)
     result += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -164,17 +240,25 @@ function base64(bytes) {
 
 /** A request-scoped acquisition budget; only the trusted provider owns fetch. */
 export class PackageAcquisition {
-  #fetch;
-  #signal;
+  #fetch: typeof fetch;
+  #signal: AbortSignal | undefined;
   #used = 0;
-  #approved = new Map();
-  #wheels = new Map();
-  constructor({ fetchImpl = fetch, signal } = {}) {
+  #approved = new Map<string, LockedWheel>();
+  #wheels = new Map<string, DownloadedWheel>();
+
+  constructor({
+    fetchImpl = fetch,
+    signal,
+  }: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {}) {
     this.#fetch = fetchImpl;
     this.#signal = signal;
   }
 
-  async #read(url, limit, { metadata = false } = {}) {
+  async #read(
+    url: string,
+    limit: number,
+    { metadata = false }: { metadata?: boolean } = {},
+  ): Promise<Uint8Array> {
     this.#signal?.throwIfAborted();
     const response = await this.#fetch(url, {
       method: "GET",
@@ -195,15 +279,15 @@ export class PackageAcquisition {
     return bytes;
   }
 
-  async acquire(url) {
+  async acquire(url: string): Promise<{ url: string; body: string }> {
     const metadata = /^https:\/\/pypi\.org\/pypi\/([a-z0-9][a-z0-9-]{0,127})\/json$/.exec(url);
     if (metadata) {
       cleanUrl(url, "pypi.org");
-      let source;
+      let source: { releases?: Record<string, unknown> };
       try {
         source = JSON.parse(
           new TextDecoder().decode(await this.#read(url, MAX_METADATA_BYTES, { metadata: true })),
-        );
+        ) as { releases?: Record<string, unknown> };
         if (
           !source?.releases ||
           typeof source.releases !== "object" ||
@@ -216,21 +300,27 @@ export class PackageAcquisition {
         throw new PackageOperationError("metadata_failed");
       }
       const name = metadata[1];
-      const releases = {};
+      const releases: Record<string, unknown[]> = {};
       let distributions = 0;
       for (const [version, entries] of Object.entries(source.releases ?? {})) {
         if (!Array.isArray(entries)) continue;
         distributions += entries.length;
-        const accepted = [];
+        const accepted: unknown[] = [];
         for (const entry of entries) {
+          if (!entry || typeof entry !== "object") continue;
+          const record = entry as Record<string, unknown>;
+          const digests =
+            record.digests && typeof record.digests === "object"
+              ? (record.digests as Record<string, unknown>)
+              : undefined;
           try {
             const wheel = validateLockedWheel({
               name,
               version,
-              filename: entry.filename,
-              url: entry.url,
-              sha256: entry.digests?.sha256,
-              size: entry.size,
+              filename: record.filename,
+              url: record.url,
+              sha256: digests?.sha256,
+              size: record.size,
             });
             this.#approved.set(wheel.url, wheel);
             accepted.push({
@@ -238,8 +328,8 @@ export class PackageAcquisition {
               url: wheel.url,
               size: wheel.size,
               digests: { sha256: wheel.sha256 },
-              requires_python: entry.requires_python,
-              yanked: entry.yanked,
+              requires_python: record.requires_python,
+              yanked: record.yanked,
             });
           } catch {
             /* Native, source, oversized and foreign-origin artifacts are unsupported. */
@@ -259,9 +349,10 @@ export class PackageAcquisition {
     return this.download(wheel);
   }
 
-  async download(value) {
+  async download(value: unknown): Promise<DownloadedWheel> {
     const wheel = validateLockedWheel(value);
-    if (this.#wheels.has(wheel.url)) return this.#wheels.get(wheel.url);
+    const existing = this.#wheels.get(wheel.url);
+    if (existing) return existing;
     if (this.#wheels.size >= MAX_WHEELS) throw new Error("Package count limit exceeded");
     const bytes = await this.#read(wheel.url, wheel.size);
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
@@ -269,21 +360,24 @@ export class PackageAcquisition {
     ).join("");
     if (bytes.length !== wheel.size || hash !== wheel.sha256)
       throw new Error("Package integrity check failed");
-    const result = { ...wheel, body: base64(bytes) };
+    const result: DownloadedWheel = { ...wheel, body: base64(bytes) };
     this.#wheels.set(wheel.url, result);
     return result;
   }
 
-  selected(wheels) {
+  selected(wheels: unknown): DownloadedWheel[] {
     if (!Array.isArray(wheels) || wheels.length > MAX_WHEELS)
       throw new Error("Invalid package plan");
     return wheels.map((planned) => {
-      const verified = this.#wheels.get(planned.url);
-      if (!verified || planned.name !== verified.name || planned.version !== verified.version)
+      const candidate =
+        planned && typeof planned === "object" ? (planned as Record<string, unknown>) : undefined;
+      const url = typeof candidate?.url === "string" ? candidate.url : "";
+      const verified = this.#wheels.get(url);
+      if (!verified || candidate?.name !== verified.name || candidate?.version !== verified.version)
         throw new Error("Package plan does not match verified artifacts");
       return {
         ...verified,
-        dependencies: validateLockedWheel({ ...verified, dependencies: planned.dependencies })
+        dependencies: validateLockedWheel({ ...verified, dependencies: candidate.dependencies })
           .dependencies,
       };
     });
@@ -297,20 +391,30 @@ const PLANNER_RECOVERY_TTL_MS = 300_000;
 const PLANNER_RECOVERY_ATTEMPTS = 5;
 
 export class PackageResolver {
-  #create;
-  #fetch;
-  #clock;
-  #sessions = new Map();
-  get status() {
+  #create: () => Promise<PlannerRuntime>;
+  #fetch: typeof fetch;
+  #clock: () => number;
+  #sessions = new Map<string, PlannerSession>();
+
+  get status(): "busy" | "ready" {
     return [...this.#sessions.values()].some((session) => session.busy) ? "busy" : "ready";
   }
-  constructor({ create, fetchImpl = fetch, clock = Date.now }) {
+
+  constructor({
+    create,
+    fetchImpl = fetch,
+    clock = Date.now,
+  }: {
+    create: () => Promise<PlannerRuntime>;
+    fetchImpl?: typeof fetch;
+    clock?: () => number;
+  }) {
     this.#create = create;
     this.#fetch = fetchImpl;
     this.#clock = clock;
   }
 
-  #session(sessionKey) {
+  #session(sessionKey: string): PlannerSession {
     let session = this.#sessions.get(sessionKey);
     if (!session) {
       const activeSessions = [...this.#sessions.values()].filter(
@@ -330,7 +434,7 @@ export class PackageResolver {
     return session;
   }
 
-  async #recover(sessionKey, session) {
+  async #recover(sessionKey: string, session: PlannerSession): Promise<void> {
     const stray = session.stray;
     if (!stray) return;
     if (session.recovering) return session.recovering;
@@ -372,7 +476,7 @@ export class PackageResolver {
     return session.recovering;
   }
 
-  async recover() {
+  async recover(): Promise<void> {
     await Promise.all(
       [...this.#sessions.entries()].map(([sessionKey, session]) =>
         this.#recover(sessionKey, session),
@@ -380,12 +484,12 @@ export class PackageResolver {
     );
   }
 
-  async expireClosedSessions() {
+  async expireClosedSessions(): Promise<void> {
     for (const [sessionKey, session] of this.#sessions)
       if (session.closed && !session.busy) await this.disposeSession(sessionKey);
   }
 
-  async disposeSession(sessionKey) {
+  async disposeSession(sessionKey: string): Promise<void> {
     const session = this.#sessions.get(sessionKey);
     if (!session) return;
     session.closed = true;
@@ -418,7 +522,11 @@ export class PackageResolver {
     return session.closing;
   }
 
-  async resolve(sessionKey, requirements, { constraints = [], signal } = {}) {
+  async resolve(
+    sessionKey: string,
+    requirements: string[],
+    { constraints = [], signal }: { constraints?: string[]; signal?: AbortSignal } = {},
+  ): Promise<{ requirements: string[]; wheels: DownloadedWheel[] }> {
     validateRequirements(requirements);
     validateRequirements(constraints);
     const session = this.#session(sessionKey);
@@ -439,11 +547,11 @@ export class PackageResolver {
     if (session.busy || session.closed) throw new PackageOperationError("planner_busy");
     session.busy = true;
     let planner = session.planner;
-    let cleanup$;
+    let cleanup$: Observable<void> | undefined;
     const disposeOnce = () => {
       cleanup$ ??= defer(() => (planner ? planner.dispose() : Promise.resolve())).pipe(
         share({
-          connector: () => new ReplaySubject(1),
+          connector: () => new ReplaySubject<void>(1),
           resetOnError: true,
           resetOnComplete: false,
           resetOnRefCountZero: false,
@@ -470,9 +578,10 @@ export class PackageResolver {
           planner = await this.#create();
           session.planner = planner;
         } catch (error) {
-          if (error?.runtimeRetained)
+          const retained = asRetentionError(error);
+          if (retained?.runtimeRetained)
             session.stray = {
-              dispose: error.retryTermination,
+              dispose: retained.retryTermination,
               since: this.#clock(),
               attempts: 0,
             };
@@ -481,32 +590,35 @@ export class PackageResolver {
       }
       combined.throwIfAborted();
       const acquisition = new PackageAcquisition({ fetchImpl: this.#fetch, signal: combined });
-      let artifact;
+      let artifact: { url: string; body: string } | undefined;
       for (let step = 0; step < MAX_STEPS; step++) {
         combined.throwIfAborted();
-        const result = await planner.plan({
+        const raw = await planner.plan({
           requirements,
           constraints,
           artifact,
           reset: step === 0,
         });
         combined.throwIfAborted();
-        if (result.status === "ready")
+        const result =
+          raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+        if (result?.status === "ready")
           return { requirements, wheels: acquisition.selected(result.wheels) };
-        if (result.status === "error")
+        if (result?.status === "error")
           throw new PackageOperationError(
             result.code === "incompatible" ? "incompatible" : "unavailable",
           );
-        if (result.status !== "fetch" || typeof result.url !== "string")
+        if (result?.status !== "fetch" || typeof result.url !== "string")
           throw new Error("Invalid package resolver response");
         artifact = await acquisition.acquire(result.url);
       }
       throw new PackageOperationError("resolution_limit");
     } catch (error) {
-      if (error?.runtimeRetained || error?.cause?.runtimeInvalidated) {
+      const retained = asRetentionError(error);
+      if (retained?.runtimeRetained || retained?.cause?.runtimeInvalidated) {
         if (session.planner === planner) session.planner = undefined;
         session.stray = {
-          dispose: planner ? () => disposeOnce() : error.retryTermination,
+          dispose: planner ? () => disposeOnce() : retained.retryTermination,
           since: this.#clock(),
           attempts: 0,
         };
@@ -537,7 +649,7 @@ export class PackageResolver {
     }
   }
 
-  #logCleanupFailure(sessionKey) {
+  #logCleanupFailure(sessionKey: string): void {
     console.warn(
       JSON.stringify({
         event: "python.package_planner.cleanup_unconfirmed",
