@@ -3786,7 +3786,7 @@ is a compact (~2K-token) index and quick start. Its directory links to focused
 guides under `/llms/` so connected agents load only what their task needs:
 `/llms/connect.txt` (with per-client recipes `/llms/connect/kilo.txt`,
 `/llms/connect/claude.txt`, `/llms/connect/codex.txt`, and
-`/llms/connect/chatgpt.txt`), `/llms/reading.txt`, `/llms/editing.txt`,
+`/llms/connect/chatgpt.txt`), `/llms/reading.txt`, `/llms/tags.txt`, `/llms/editing.txt`,
 `/llms/comments.txt`, `/llms/projects.txt`, `/llms/sharing.txt`,
 `/llms/rich-content.txt`, `/llms/images-and-datasets.txt`, `/llms/errors.txt`,
 `/llms/mcp.txt`, `/llms/search.txt` (when search is enabled),

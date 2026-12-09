@@ -370,7 +370,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_pages",
-    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted. Tags syntax: /llms/reading.txt.",
+    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted. Tags syntax: /llms/tags.txt.",
     {
       query: { ...string, description: "Title substring." },
       cursor: string,
@@ -382,7 +382,7 @@ export const tools: McpToolDescriptor[] = [
       access: { ...choice("owned", "shared"), description: "shared excludes in_trash/project_id." },
       sort: choice("activity", "created", "title"),
       include_tags: boolean,
-      tags: { ...string, description: "AND/OR/NOT tag filter; /llms/reading.txt." },
+      tags: { ...string, description: "AND/OR/NOT tag filter; /llms/tags.txt." },
     },
     [],
     READ,

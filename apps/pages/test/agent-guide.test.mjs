@@ -104,6 +104,13 @@ test("GET llms.txt is a compact index and every sub-guide is readable without au
     );
     const body = await sub.text();
     assert.ok(body.includes(`${origin}/llms.txt`), `${path} missing link back to /llms.txt`);
+    // Every operational sub-guide fits in a single 14 KB fetch with zero paging.
+    if (path !== "/llms/connect.txt") {
+      assert.ok(
+        Buffer.byteLength(body) <= 14_000,
+        `${path} is ${Buffer.byteLength(body)} bytes, over the 14 KB single-fetch budget`,
+      );
+    }
     for (const [, example] of body.matchAll(/```json\n([\s\S]*?)\n```/g))
       assert.doesNotThrow(() => JSON.parse(example), path);
     served[path] = body;
