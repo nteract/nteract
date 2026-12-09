@@ -886,11 +886,54 @@ function agentQueue(body: unknown, origin: string): Record<string, unknown> {
 }
 
 /**
+ * Optional top-level string fields whose empty string has meaning or guards a
+ * destructive write, so MCP normalization keeps `""` intact instead of
+ * treating it as omitted.
+ */
+const PRESERVE_EMPTY_OPTIONAL_STRINGS: Readonly<Record<string, ReadonlySet<string>>> =
+  Object.freeze({
+    create_page: new Set(["markdown"]),
+    delete_page: new Set(["revision"]),
+    manage_project: new Set(["description"]),
+    search_pages: new Set(["query"]),
+  });
+
+const schemaAllowsString = (schema: JsonSchema | undefined): boolean =>
+  schema?.type === "string" || (Array.isArray(schema?.type) && schema.type.includes("string"));
+
+/**
+ * Treat `""` as omitted for optional top-level string arguments at the MCP
+ * boundary. Strict-schema tool callers often populate every optional string
+ * field with `""` instead of omitting it. Required fields, unknown keys,
+ * `null` values, nested operation fields, and fields in
+ * `PRESERVE_EMPTY_OPTIONAL_STRINGS` are left untouched.
+ */
+function stripEmptyOptionalStrings(
+  descriptor: McpToolDescriptor,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const { properties, required } = descriptor.inputSchema;
+  const preserve = PRESERVE_EMPTY_OPTIONAL_STRINGS[descriptor.name];
+  const shouldStrip = (key: string, value: unknown): boolean =>
+    value === "" &&
+    Object.hasOwn(properties, key) &&
+    !required.includes(key) &&
+    !preserve?.has(key) &&
+    schemaAllowsString(properties[key]);
+  if (!Object.entries(args).some(([key, value]) => shouldStrip(key, value))) return args;
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (!shouldStrip(key, value)) normalized[key] = value;
+  }
+  return normalized;
+}
+
+/**
  * Translate a consolidated MCP tool call into the underlying host operation
  * and arguments, or throw a 400 invalid_arguments refusal.
  */
 function translateMcpToolCall(
-  name: string,
+  descriptor: McpToolDescriptor,
   rawArgs: unknown,
 ): { operation: string; args: Record<string, unknown> } {
   if (
@@ -901,7 +944,8 @@ function translateMcpToolCall(
       code: "invalid_arguments",
     });
   }
-  const args = (rawArgs ?? {}) as Record<string, unknown>;
+  const name = descriptor.name;
+  const args = stripEmptyOptionalStrings(descriptor, (rawArgs ?? {}) as Record<string, unknown>);
   if (name === "list_page_comments") return listPageComments(args);
   if (name === "get_access" || name === "manage_access") {
     const hasPage = args["page_id"] !== undefined;
@@ -1131,7 +1175,7 @@ export async function handleMcp(
         };
       } else {
         try {
-          dispatched = translateMcpToolCall(params.name, params.arguments);
+          dispatched = translateMcpToolCall(descriptor, params.arguments);
         } catch (error) {
           const err = error as Error & { code?: string };
           return failed({ error: err.message, code: err.code ?? "invalid_arguments" });
