@@ -59,6 +59,7 @@ import {
   libraryBase,
   libraryPath,
   copyLinkPath,
+  pageTitleSlug,
   readPageRoute,
   savedScroll,
   shownThread,
@@ -776,7 +777,11 @@ function App() {
         if (value.kind === "project" && value.project_id) {
           // Only disclosed Project metadata may canonicalize a legacy document link.
           setProjectOpen(value.project_id);
-          writePageRoute(value.project_id, { replace: true });
+          writePageRoute(value.project_id, {
+            replace: true,
+            slug: pageTitleSlug(sessionTitle(next)) ?? pageTitleSlug(project?.title),
+            thread: shownThread(next.pageId, location.href),
+          });
         }
       },
     });
@@ -906,16 +911,21 @@ function App() {
     // passage is brought into view unless this history entry has a scroll
     // position of its own to restore (Back, Forward): a pushed entry has none.
     const linked =
-      thread && id
-        ? { pageId: id, id: thread, reveal: historyMode === "push" || savedScroll() === null }
+      thread && (id || projectId)
+        ? {
+            ...(id ? { pageId: id } : {}),
+            ...(projectId ? { projectId } : {}),
+            id: thread,
+            reveal: historyMode === "push" || savedScroll() === null,
+          }
         : { id: null };
     if (historyMode !== "none" || linked.id) setLinkedThread(linked);
     if (historyMode !== "none")
       writePageRoute(projectId ?? id, {
         replace: historyMode === "replace",
         anchor,
-        slug: projectId ? null : slug,
-        thread: projectId ? null : thread,
+        slug: slug ?? pageTitleSlug(initialProject?.title),
+        thread,
       });
     headingScroll.navigated(projectId ?? id);
     bootPreview.dispatch({ type: "navigated", pageId: id });
@@ -928,7 +938,11 @@ function App() {
       const placed = screen.current?.placement;
       if (placed?.kind === "project" && placed.project_id) {
         setProjectOpen(placed.project_id);
-        writePageRoute(placed.project_id, { replace: true });
+        writePageRoute(placed.project_id, {
+          replace: true,
+          slug: pageTitleSlug(sessionTitle(host.current)),
+          thread: thread ?? shownThread(id, location.href),
+        });
       }
       return;
     }
@@ -1039,25 +1053,43 @@ function App() {
   }
   function openProject(
     projectId: string,
-    { historyMode = "push", anchor = null, project = null }: OpenOptions = {},
+    {
+      historyMode = "push",
+      anchor = null,
+      project = null,
+      slug = null,
+      thread = null,
+    }: OpenOptions = {},
   ) {
     if (host.current && placement?.kind === "project" && placement.project_id === projectId) {
+      const linked = thread
+        ? { projectId, id: thread, reveal: historyMode === "push" || savedScroll() === null }
+        : { id: null };
+      if (historyMode !== "none" || linked.id) setLinkedThread(linked);
       if (historyMode !== "none")
-        writePageRoute(projectId, { replace: historyMode === "replace", anchor });
+        writePageRoute(projectId, {
+          replace: historyMode === "replace",
+          anchor,
+          slug: slug ?? pageTitleSlug(sessionTitle(host.current) ?? project?.title),
+          thread,
+        });
       headingScroll.navigated(projectId);
       setProjectOpen(projectId);
       return;
     }
-    return open(null, { projectId, project, historyMode, anchor });
+    return open(null, { projectId, project, historyMode, anchor, slug, thread });
   }
   /** A link in Page content to another Page or Project (HeadingAnchors). */
-  function openRoute(route: import("./PageLinkCard.tsx").PageLinkRoute, anchor?: string | null) {
+  function openRoute(
+    route: import("./PageLinkCard.tsx").PageLinkRoute & { slug?: string | null },
+    anchor?: string | null,
+  ) {
     if (route.kind === "page") {
       headingScroll.request(route.pageId, anchor);
-      void open(route.pageId, { anchor });
+      void open(route.pageId, { anchor, slug: route.slug ?? null });
     } else if (route.kind === "project") {
       headingScroll.request(route.projectId, anchor);
-      void openProject(route.projectId, { anchor });
+      void openProject(route.projectId, { anchor, slug: route.slug ?? null });
     }
   }
   /** Show an index route (readPageRoute's `projects`, `pages` or `inbox`). */
@@ -1192,7 +1224,11 @@ function App() {
         thread: shownThread(route.pageId, location.href),
       });
     // Replace keeps the address canonical when an older /s/ link opened it.
-    else if (route.kind === "project") openProject(route.projectId, { historyMode: "replace" });
+    else if (route.kind === "project")
+      openProject(route.projectId, {
+        historyMode: "replace",
+        thread: shownThread(route.projectId, location.href),
+      });
     // Replace drops a trailing slash or an empty search from the address.
     else if (isIndexRoute(route)) openIndex(route, { historyMode: "replace" });
     // Replace drops unknown or default parameters from the address.
@@ -1476,19 +1512,32 @@ function App() {
   );
   const [linkedThread, setLinkedThread] = useState<{
     pageId?: string;
+    projectId?: string;
     id: string | null;
     reveal?: boolean;
-  }>(() => ({
-    pageId: routedDocument(),
-    id: new URL(location.href).searchParams.get("thread"),
-    reveal: savedScroll() === null,
-  }));
-  // The linked thread opens once its Page's comments are in. With `reveal`,
-  // its passage comes into view once: the block editor holding it scrolls to
-  // it when it draws (WordgardEditor), and a block thread or a detached one
-  // scrolls to its block here.
+  }>(() => {
+    const route = readPageRoute(location.href);
+    return {
+      pageId: route.kind === "page" ? route.pageId : undefined,
+      projectId: route.kind === "project" ? route.projectId : undefined,
+      id: new URL(location.href).searchParams.get("thread"),
+      reveal: savedScroll() === null,
+    };
+  });
+  // The linked thread opens once its Page or Project's comments are in. With
+  // `reveal`, its passage comes into view once: the block editor holding it
+  // scrolls to it when it draws (WordgardEditor), and a block thread or a
+  // detached one scrolls to its block here.
   useEffect(() => {
-    if (!linkedThread.id || linkedThread.pageId !== session?.pageId) return;
+    if (
+      !linkedThread.id ||
+      !session ||
+      !(
+        (linkedThread.pageId && linkedThread.pageId === session.pageId) ||
+        (linkedThread.projectId && linkedThread.projectId === projectOpen)
+      )
+    )
+      return;
     const thread = threads.find((item) => item.id === linkedThread.id);
     if (!thread) return;
     const { reveal } = linkedThread;
@@ -1502,7 +1551,7 @@ function App() {
     if (reveal) revealBlock(thread);
     setCommentsOpen(true);
     setLinkedThread({ id: null });
-  }, [linkedThread, session?.pageId, threads]);
+  }, [linkedThread, projectOpen, session, threads]);
   const targetedThreadState = target && threads.find((thread) => thread.id === target.id)?.state;
   // Resolving clears the passage. Reopening a selected thread from history
   // keeps it highlighted until it is resolved again or another thread is selected.
@@ -1553,8 +1602,11 @@ function App() {
   // The owner's tab draws the Page's grid card images (card-capture.ts);
   // it watches the session for the owner's access itself.
   useEffect(() => (session ? editor.module?.captureCards?.(session) : undefined), [session]);
-  // The address carries the open Page's title as its slug (address-slug.ts).
-  useEffect(() => (session ? followTitleInAddress(session) : undefined), [session]);
+  // The address carries the open Page or Project's title as its slug (address-slug.ts).
+  useEffect(
+    () => (session ? followTitleInAddress(session, { projectId: projectOpen }) : undefined),
+    [session, projectOpen],
+  );
   function composing() {
     const state = titleCompositionRef.current;
     return !!state && !!editor.module?.composingTitle(state, session);

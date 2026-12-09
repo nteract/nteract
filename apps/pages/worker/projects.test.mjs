@@ -157,10 +157,10 @@ test("JSON create_project, create_page and read_page receipts carry browser link
   assert.equal(project.url, undefined, "no configured origin, no link");
   w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = "https://pages.invalid";
   const linked = await w.createProject("Links");
-  assert.equal(linked.url, `https://pages.invalid/project/${linked.project_id}`);
+  assert.equal(linked.url, `https://pages.invalid/project/${linked.project_id}/Links`);
   assert.equal(linked.home_page_url, undefined);
   const content = await w.call("owner", "read_page", { project_id: linked.project_id });
-  assert.equal(content.body.url, `https://pages.invalid/project/${linked.project_id}`);
+  assert.equal(content.body.url, `https://pages.invalid/project/${linked.project_id}/Links`);
   const created = await w.createPage({ title: "Linked", project_id: linked.project_id });
   assert.equal(created.status, 200);
   // A result that has the Page's title carries its slug.
@@ -186,10 +186,10 @@ test("every JSON result for a live Page carries its url, as MCP results do", asy
   const projects = await w.call("owner", "list_projects");
   assert.equal(
     projects.body.projects[0].url,
-    `https://pages.invalid/project/${project.project_id}`,
+    `https://pages.invalid/project/${project.project_id}/Links`,
   );
   const fetched = await w.call("owner", "get_project", { project_id: project.project_id });
-  assert.equal(fetched.body.url, `https://pages.invalid/project/${project.project_id}`);
+  assert.equal(fetched.body.url, `https://pages.invalid/project/${project.project_id}/Links`);
   assert.equal(fetched.body.document_id, project.document_id);
   // The owner can still open a trashed Page, so its receipt keeps the link.
   const trashed = await w.call("owner", "delete_page", {
@@ -2074,14 +2074,14 @@ test("Page tools address Project content by project_id with the caller's own acc
   // The receipt names the Project as read_page does: the content document's
   // page_id beside project_id and kind, so its link is the Project's.
   assert.equal(edited.status, 200, JSON.stringify(edited.body));
-  for (const body of [read.body, edited.body]) {
+  for (const [body, expectedUrl] of [
+    [read.body, `https://pages.invalid/project/${project.project_id}/Content`],
+    [edited.body, `https://pages.invalid/project/${project.project_id}`],
+  ]) {
     assert.equal(body.kind, "project");
     assert.equal(body.project_id, project.project_id);
     assert.equal(body.page_id, project.document_id);
-    assert.equal(
-      withBrowserLinks(body, "https://pages.invalid").url,
-      `https://pages.invalid/project/${project.project_id}`,
-    );
+    assert.equal(withBrowserLinks(body, "https://pages.invalid").url, expectedUrl);
   }
   assert.equal(routed.length, 1);
   assert.equal(routed[0].name, project.document_id);

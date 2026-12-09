@@ -133,7 +133,7 @@ test("Project content reads as the Project for a reader, by project_id or docume
   );
   const mcp = await w.mcp("owner", "read_page", { project_id: project.project_id });
   assert.equal(mcp.isError, false, JSON.stringify(mcp.body));
-  assert.equal(mcp.body.url, `https://pages.invalid/project/${project.project_id}`);
+  assert.equal(mcp.body.url, `https://pages.invalid/project/${project.project_id}/Catalog-title`);
   assert.equal(mcp.body.project_id, project.project_id);
 });
 

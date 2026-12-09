@@ -28,6 +28,7 @@ test("Project links resolve and stay distinct from Page links", () => {
     kind: "project",
     projectId,
     path: `/project/${projectId}`,
+    slug: null,
   });
   assert.equal(readPageRoute(`/project/${page(1)}`).kind, "missing");
   assert.equal(readPageRoute(`/p/${projectId}`).kind, "missing");
@@ -42,7 +43,12 @@ test("Project links resolve and stay distinct from Page links", () => {
 
 test("Project IDs from before the rename and /s/ links still open the Project", () => {
   const legacyId = "sp_1a160b47-6df1-4983-81eb-489ca5a26812";
-  const expected = { kind: "project", projectId: legacyId, path: `/project/${legacyId}` };
+  const expected = {
+    kind: "project",
+    projectId: legacyId,
+    path: `/project/${legacyId}`,
+    slug: null,
+  };
   assert.deepEqual(readPageRoute(`/project/${legacyId}`), expected);
   assert.deepEqual(readPageRoute(`/s/${legacyId}`), expected);
   assert.deepEqual(readPageRoute(`/s/${projectId}`).path, `/project/${projectId}`);

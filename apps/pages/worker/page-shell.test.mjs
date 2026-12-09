@@ -144,6 +144,45 @@ test("a slugged Page link's shell carries the slug's words as its title and og:t
   assert.equal(answer.headers["x-content-type-options"], "nosniff");
 });
 
+test("a slugged Project link's shell carries the slug's words without looking up any Durable Object", async (t) => {
+  const { send, previewLookups } = harness(t);
+  const project = `prj_${known}`;
+  const otherProject = `prj_${unknown}`;
+  const legacy = `sp_${known}`;
+  for (const path of [`/project/${project}/My-Project`, `/s/${legacy}/My-Project`]) {
+    const answer = await send(path);
+    assert.equal(answer.status, 200, path);
+    assert.ok(answer.body.includes("<title>My Project · Pages</title>"), path);
+    assert.ok(answer.body.includes('<meta property="og:title" content="My Project">'), path);
+    assert.ok(answer.body.includes('<meta name="twitter:title" content="My Project">'), path);
+    assert.equal(answer.body, titledShell(SHELL, "My-Project", origin, COMMITTED_CARD), path);
+    assert.equal(answer.headers.etag, undefined, path);
+    assert.equal(answer.headers["cache-control"], "no-store", path);
+    assert.equal(answer.headers["x-robots-tag"], "noindex", path);
+    assert.equal(answer.headers.link, '</llms.txt>; rel="describedby"; type="text/plain"', path);
+  }
+  assert.equal(previewLookups.length, 0);
+  // Same bytes for any Project ID, signed in or not.
+  assert.deepEqual(
+    await send(`/project/${project}/Plan`),
+    await send(`/project/${otherProject}/Plan`, { headers: { cookie: "session=fixture" } }),
+  );
+  // HEAD answers headers, POST gets the asset's own answer.
+  const head = await send(`/project/${project}/Plan`, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers["cache-control"], "no-store");
+  assert.equal((await send(`/project/${project}/Plan`, { method: "POST" })).body, SHELL);
+  // Invalid or reserved slugs fall through to the plain site shell.
+  for (const path of [
+    `/project/${project}/view`,
+    `/project/${project}/My.Project`,
+    `/s/${legacy}/%3Cscript%3E`,
+  ]) {
+    const plain = await send(path);
+    assert.equal(plain.body, siteShell(), path);
+  }
+});
+
 test("the shell is the same bytes for a Page that exists and one that doesn't", async (t) => {
   const { send } = harness(t);
   for (const slug of ["My-Dashboard", "q3_plan--v2", "x"]) {

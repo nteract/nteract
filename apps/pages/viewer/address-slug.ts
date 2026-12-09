@@ -1,5 +1,6 @@
-// The open Page's title in the address bar: `/p/<id>/<slug>`, with the slug
-// pageTitleSlug derives from the title (shared/routes.ts).
+// The open Page or Project's title in the address bar: `/p/<id>/<slug>` or
+// `/project/<id>/<slug>`, with the slug pageTitleSlug derives from the title
+// (shared/routes.ts).
 //
 // The address follows the title, a rename typed here or one arriving from
 // another tab or person, once ADDRESS_SLUG_DEBOUNCE_MS pass with no further
@@ -14,7 +15,13 @@
 // This module reaches neither Automerge nor the editor, so the shell
 // (main.tsx) imports it directly.
 import { EMPTY, Subject, distinctUntilChanged, map, switchMap, timer } from "rxjs";
-import { pagePath, pageTitleSlug, readPageRoute } from "../shared/routes.ts";
+import {
+  isProjectId,
+  pagePath,
+  pageTitleSlug,
+  projectPath,
+  readPageRoute,
+} from "../shared/routes.ts";
 
 export type TitleSessionLike = {
   pageId: string;
@@ -23,6 +30,7 @@ export type TitleSessionLike = {
   subscribe: (listener: () => void) => () => void;
 };
 export type FollowTitleOptions = {
+  projectId?: string | null;
   history?: import("../shared/routes.ts").HistoryLike;
   location?: { readonly href: string };
   scheduler?: import("rxjs").SchedulerLike;
@@ -32,25 +40,31 @@ export type FollowTitleOptions = {
 export const ADDRESS_SLUG_DEBOUNCE_MS = 1_000;
 
 /**
- * The address to show for Page `pageId` titled `title`, with `href` the
- * address showing now, or null to leave it alone. Only a `/p/<id>` address
- * for that same Page changes, and only its path: the title's slug replaces
- * whatever slug it shows, and its search and fragment stay. Null when the
- * title gives no slug, or the path already carries it.
+ * The address to show for Page or Project `id` titled `title`, with `href` the
+ * address showing now, or null to leave it alone. Only a `/p/<id>` address for
+ * that Page, or a `/project/<id>` or `/s/<id>` address for that Project,
+ * changes, and only its path: the title's slug replaces whatever slug it shows
+ * (and `/s/<id>` canonicalizes to `/project/<id>/<slug>`), and its search and
+ * fragment stay. Null when the title gives no slug, or the path already
+ * carries it.
  */
 export function addressSlugPath(
   href: unknown,
-  pageId: string | null | undefined,
+  id: string | null | undefined,
   title: unknown,
 ): string | null {
-  if (typeof href !== "string" || !pageId) return null;
+  if (typeof href !== "string" || !id) return null;
   const url = new URL(href, "https://pages.invalid");
   const route = readPageRoute(url.href);
-  if (route.kind !== "page" || route.pageId !== pageId || !url.pathname.startsWith("/p/"))
+  const project = isProjectId(id);
+  if (project) {
+    if (route.kind !== "project" || route.projectId !== id) return null;
+  } else if (route.kind !== "page" || route.pageId !== id || !url.pathname.startsWith("/p/")) {
     return null;
+  }
   const slug = pageTitleSlug(title);
   if (slug === null) return null;
-  const path = pagePath(pageId, slug);
+  const path = project ? projectPath(id, slug) : pagePath(id, slug);
   return url.pathname === path ? null : `${path}${url.search}${url.hash}`;
 }
 
@@ -63,12 +77,15 @@ export const sessionTitle = (session: TitleSessionLike | null | undefined): stri
 
 /**
  * Keep the address on `session`'s title while the session is open. `session`
- * is a PageSession: its `pageId`, `doc`, `hidden` and `subscribe`. Returns the
- * stop function; nothing is written after it runs.
+ * is a PageSession: its `pageId`, `doc`, `hidden` and `subscribe`. When
+ * `projectId` is given, the address follows the open Project route instead of
+ * its content document's Page route. Returns the stop function; nothing is
+ * written after it runs.
  */
 export function followTitleInAddress(
   session: TitleSessionLike,
   {
+    projectId = null,
     history = globalThis.history,
     location = globalThis.location,
     scheduler,
@@ -85,7 +102,7 @@ export function followTitleInAddress(
       ),
     )
     .subscribe((title) => {
-      const path = addressSlugPath(location.href, session.pageId, title);
+      const path = addressSlugPath(location.href, projectId ?? session.pageId, title);
       if (path !== null) history.replaceState(history.state, "", path);
     });
   const report = () => titles.next(sessionTitle(session));

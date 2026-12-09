@@ -468,7 +468,7 @@ test("every Page tool takes project_id in place of page_id for Project content",
   assert.equal(result.isError, undefined);
   assert.deepEqual(result.structuredContent, {
     ...body,
-    url: `https://pages.example/project/${projectId}`,
+    url: `https://pages.example/project/${projectId}/Project-content`,
   });
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
   const both = await handleMcp(

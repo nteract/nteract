@@ -154,6 +154,9 @@ const PROJECT_ROWS = [
   [`/project/${project}`, projectAt(project)],
   [`/project/${project}/`, projectAt(project)],
   [`/project/${project}#guidance`, projectAt(project, "guidance")],
+  [`/project/${project}/My-Project`, projectAt(project)],
+  [`/project/${project}/My-Project/`, projectAt(project)],
+  [`/project/${project}/My-Project#guidance`, projectAt(project, "guidance")],
   [`https://page12.runtimed.run/project/${project}`, projectAt(project)],
   [`HTTPS://PAGE12.RUNTIMED.RUN:443/project/${project}`, projectAt(project)],
   [`//page12.runtimed.run/project/${project}`, projectAt(project)],
@@ -161,8 +164,14 @@ const PROJECT_ROWS = [
   [`/project/${legacy}`, projectAt(legacy)],
   // The older /s/ route reads as the same Project.
   [`/s/${project}`, projectAt(project)],
+  [`/s/${project}/My-Project`, projectAt(project)],
   [`/s/${legacy}`, projectAt(legacy)],
   [`https://page12.runtimed.run/s/${legacy}#plan`, projectAt(legacy, "plan")],
+  // Invalid or reserved slugs on Project routes are not Project links.
+  [`/project/${project}/view`, null],
+  [`/project/${project}/My.Project`, null],
+  [`/project/${project}/My-Project/more`, null],
+  [`/project/${project}/%3Cscript%3E`, null],
   // A Page is a Page.
   [`/p/${id}`, { kind: "page", pageId: id, anchor: null }],
   // Look-alikes and other deployments.
@@ -229,8 +238,10 @@ test("links to what's open now are dropped: the open Page, and the open Project'
     projectAt(project),
   );
   // On the Project's route its content is open: its own links are dropped,
-  // by the address or by name, in either route form.
+  // by the address or by name, in either route form, with or without a slug.
   assert.equal(linkedTarget(`/project/${project}`, projectBase), null);
+  assert.equal(linkedTarget(`/project/${project}/My-Project`, projectBase), null);
+  assert.equal(linkedTarget(`/project/${project}`, `${projectBase}/My-Project`), null);
   assert.equal(linkedTarget(`/s/${project}#plan`, projectBase), null);
   assert.equal(linkedTarget(`/project/${project}`, pageBase, { currentProjectId: project }), null);
   assert.deepEqual(linkedTarget(`/project/${other}`, projectBase), projectAt(other));

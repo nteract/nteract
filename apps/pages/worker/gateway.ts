@@ -184,6 +184,7 @@ import { checkArguments, hostArguments } from "./tool-arguments.ts";
 import { handleLinkPreview, readLinkRoute } from "./link-previews.ts";
 import { agentShellResponse } from "./agent-shell.ts";
 import { pageShellSlug, slugShellResponse } from "./page-shell.ts";
+import { readPageRoute } from "../shared/routes.ts";
 import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
 import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.ts";
 import { outputFrameAssets } from "./output-frame-config.ts";
@@ -1931,22 +1932,21 @@ const gateway = {
         );
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
         return json({ error: "Not found" }, 404);
-      // A Page link with a slug: the shell titled with the slug's words, for
-      // link previews (page-shell.ts).
+      // A Page or Project link with a slug: the shell titled with the slug's
+      // words, for link previews (page-shell.ts).
       const publicOrigin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
       const card = socialCard(env);
       const slug = pageShellSlug(request, url);
-      if (slug)
-        return await decorateHtmlResponse(
-          agentShellResponse(
-            request,
-            await publicPreviewResponse(request, env, url.pathname.split("/")[2], null, () =>
-              slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
-            ),
-          ),
-          env,
-          url,
-        );
+      if (slug) {
+        const route = readPageRoute(url.href);
+        const shell =
+          route.kind === "page"
+            ? await publicPreviewResponse(request, env, route.pageId, null, () =>
+                slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
+              )
+            : await slugShellResponse(request, env.ASSETS, slug, publicOrigin, card);
+        return await decorateHtmlResponse(agentShellResponse(request, shell), env, url);
+      }
       return await decorateHtmlResponse(
         agentShellResponse(
           request,

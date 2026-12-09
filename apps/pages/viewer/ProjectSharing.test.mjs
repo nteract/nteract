@@ -619,3 +619,60 @@ test("Project sharing rows render profile pictures and fall back to the person i
   assert.equal(rows[1].querySelector("img[data-sharing-avatar]"), null);
   assert.ok(rows[1].querySelector("svg"), "errored avatar falls back to the person icon");
 });
+
+test("Project sharing copies the link with the session title's slug, falling back to project title and address slug", async (t) => {
+  const projectId = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
+  const dom = new JSDOM("<div id='root'></div>", {
+    url: `http://localhost/project/${projectId}/From-address?thread=t1#goals`,
+  });
+  const saved = new Map();
+  const copied = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+    navigator: { clipboard: { writeText: async (value) => copied.push(value) } },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  const tool = async () => ({ revision: 1, members: {}, invites: [] });
+  const renderAndCopy = async (project, session) => {
+    await act(async () =>
+      root.render(
+        createElement(ProjectSharing, {
+          project: { project_id: projectId, role: "owner", ...project },
+          tool,
+          session,
+          open: true,
+          onOpenChange() {},
+        }),
+      ),
+    );
+    await act(async () => document.querySelector('button[aria-label="Copy Project link"]').click());
+  };
+  await renderAndCopy(
+    { title: "Catalog title" },
+    { identity: { principal: "owner" }, doc: { title: "Live doc title" }, hidden: false },
+  );
+  await renderAndCopy(
+    { title: "Catalog title" },
+    { identity: { principal: "owner" }, doc: { title: "Hidden title" }, hidden: true },
+  );
+  await renderAndCopy({ title: "日本語" }, { identity: { principal: "owner" } });
+  assert.deepEqual(copied, [
+    `http://localhost/project/${projectId}/Live-doc-title`,
+    `http://localhost/project/${projectId}/Catalog-title`,
+    `http://localhost/project/${projectId}/From-address`,
+  ]);
+});

@@ -1288,6 +1288,52 @@ test("Back to an address with ?thread= opens that thread, as a direct load does"
   assert.equal(await until(() => panel()), "t1", "Back opens it again");
   assert.equal(location.search, "?thread=t1");
 });
+test("a Project link with ?thread= opens that thread on direct load, Back, and legacy canonicalization", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) =>
+      open ? createElement("div", { id: "page-comments" }, target?.id ?? "") : null,
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Project threads");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
+    return session;
+  };
+  const projectAnswers = {
+    ...catalog,
+    get_project: {
+      project_id: PROJECT,
+      document_id: ROADMAP,
+      title: "Project threads",
+      role: "owner",
+    },
+    read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
+    list_pages: { principal: "one", pages: [], next_cursor: null },
+  };
+  const panel = () => document.querySelector("#page-comments")?.textContent;
+  history.replaceState(null, "", `/project/${PROJECT}/Project-threads?thread=t1`);
+  await boot(signedIn, projectAnswers);
+  assert.equal(await until(() => panel()), "t1", "direct load opens Project thread");
+  assert.equal(location.pathname, `/project/${PROJECT}/Project-threads`);
+  assert.equal(location.search, "?thread=t1");
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.back();
+  await until(() => location.search === "?thread=t1" || null);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  assert.equal(await until(() => panel()), "t1", "Back opens Project thread again");
+  assert.equal(location.search, "?thread=t1");
+  // Legacy /p/<docId>?thread=t1 canonicalizes to /project/<prjId>/<slug>?thread=t1.
+  history.replaceState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await boot(signedIn, projectAnswers);
+  assert.equal(await until(() => panel()), "t1", "legacy link opens Project thread");
+  assert.equal(location.pathname, `/project/${PROJECT}/Project-threads`);
+  assert.equal(location.search, "?thread=t1");
+});
 test("a linked thread reveals its passage on a load, and not on a Back that restores a position", async (t) => {
   t.after(() => {
     delete globalThis.__openPage;
@@ -1592,7 +1638,7 @@ test("Project and legacy links open the existing document editor and tree", asyn
     });
     await until(() => document.querySelector(".project-pages a"));
     assert.equal(opened.at(-1), ROADMAP);
-    assert.equal(location.pathname, `/project/${PROJECT}`);
+    assert.equal(location.pathname, `/project/${PROJECT}/Existing-project-content`);
     assert.equal(
       document.querySelector(".document-print-title")?.textContent,
       "Existing project content",
@@ -1608,12 +1654,12 @@ test("Project and legacy links open the existing document editor and tree", asyn
     await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
     assert.equal(
       location.pathname,
-      `/project/${PROJECT}`,
+      `/project/${PROJECT}/Existing-project-content`,
       "same-document navigation canonicalizes too",
     );
     assert.equal(opened.length, count, "canonicalization never reopens the content document");
     await click(pageAction("Copy link"));
-    assert.equal(copied.at(-1), `http://localhost/project/${PROJECT}`);
+    assert.equal(copied.at(-1), `http://localhost/project/${PROJECT}/Existing-project-content`);
     assert.equal(!!pageAction("Move to Trash"), false);
   }
 });
@@ -1784,7 +1830,7 @@ test("a content document's failed Project lookup offers retry and ignores its la
   assert.equal(document.querySelector(".document-print-title")?.textContent, "Project content");
   assert.equal(
     location.pathname,
-    `/project/${PROJECT}`,
+    `/project/${PROJECT}/Project-content`,
     "disclosed content canonicalizes its legacy link",
   );
   assert.ok(app.banners().length);

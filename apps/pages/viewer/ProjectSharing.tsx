@@ -3,7 +3,8 @@ import { useContext, useEffect, useEffectEvent, useId, useReducer, useRef, useSt
 import { defer } from "rxjs";
 import { Share2 } from "lucide-react";
 import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
-import { projectPath } from "../shared/routes.ts";
+import { copyLinkPath } from "../shared/routes.ts";
+import { sessionTitle, type TitleSessionLike } from "./address-slug.ts";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 import {
   type DirectMemberNameEntry,
@@ -76,6 +77,7 @@ export type ProjectSharingEvent =
 export type ProjectSharingProject = {
   project_id: string;
   role: string;
+  title?: string | null;
 };
 export type ProjectSharingSession = {
   identity?: {
@@ -345,8 +347,10 @@ export function ProjectSharing({
   };
   const copyLink = async () => {
     try {
+      const title =
+        sessionTitle(session as TitleSessionLike | null | undefined) ?? project.title ?? null;
       await navigator.clipboard.writeText(
-        new URL(projectPath(project.project_id), location.origin).href,
+        new URL(copyLinkPath(project.project_id, location.href, title), location.origin).href,
       );
       setCopyStatus("Project link copied.");
     } catch {
