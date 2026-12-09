@@ -77,3 +77,185 @@ export function unwrapPastedAsides(html: string, parser: DOMParser = new DOMPars
   }
   return doc.body.innerHTML;
 }
+
+/**
+ * A Page table cell holds one run of inline content. A cell from another
+ * app can hold paragraphs and lists, and Wordgard reads those end to end
+ * with nothing between them. Each block in such a cell becomes a line:
+ * its inline content stays, with a <br> between one block's and the next's.
+ * A block with no text and no image adds no line.
+ * A cell holding a table is left alone, since its lines belong to the inner
+ * table's cells. If cells ever hold block content, this goes.
+ */
+export function breakPastedCellBlocks(html: string, parser: DOMParser = new DOMParser()): string {
+  if (!/<t[dh][\s>]/i.test(html)) return html;
+  const doc = parser.parseFromString(html, "text/html");
+  let changed = false;
+  for (const cell of doc.body.querySelectorAll("td, th")) {
+    if (cell.querySelector("table")) continue;
+    if (![...cell.querySelectorAll("*")].some((element) => BLOCK_ELEMENTS.has(element.tagName)))
+      continue;
+    const lines: Node[][] = [];
+    let line: Node[] | null = null;
+    const visit = (parent: Node) => {
+      for (const child of [...parent.childNodes]) {
+        if (child.nodeType === 1 && BLOCK_ELEMENTS.has((child as Element).tagName)) {
+          line = null;
+          visit(child);
+          line = null;
+          continue;
+        }
+        if (!line) {
+          if (child.nodeType === 3 && !(child.textContent ?? "").trim()) continue;
+          lines.push((line = []));
+        }
+        line.push(child);
+      }
+    };
+    visit(cell);
+    while (cell.firstChild) cell.firstChild.remove();
+    // A block holding nothing to read (Docs writes spacing as an empty
+    // paragraph around an empty span) is no line.
+    const shown = lines.filter((nodes) =>
+      nodes.some(
+        (node) =>
+          (node.textContent ?? "").trim() ||
+          (node.nodeType === 1 &&
+            ((node as Element).tagName === "IMG" || (node as Element).querySelector("img"))),
+      ),
+    );
+    shown.forEach((nodes, index) => {
+      if (index) cell.append(doc.createElement("br"));
+      cell.append(...nodes);
+    });
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
+// A CSS color as #rrggbb, or null for one that isn't an opaque hex or
+// rgb() color.
+function hexColor(value: string): string | null {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(value);
+  if (hex) return hex[1].length === 6 ? `#${hex[1]}` : `#${[...hex[1]].map((c) => c + c).join("")}`;
+  const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(value);
+  if (!rgb) return null;
+  const channels = rgb.slice(1).map(Number);
+  if (channels.some((channel) => channel > 255)) return null;
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * Google Docs writes a text highlight as a background-color on the span
+ * around the text. Each such span's content becomes a custom-color
+ * highlight, which Wordgard reads from <mark>. Only a Docs copy is read
+ * this way: on a web page a span's background is page styling as often as
+ * a highlight. White is the page, and reads as no highlight.
+ */
+export function highlightDocsBackgrounds(
+  html: string,
+  parser: DOMParser = new DOMParser(),
+): string {
+  if (!html.includes("docs-internal-guid") || !/background-color/i.test(html)) return html;
+  const doc = parser.parseFromString(html, "text/html");
+  let changed = false;
+  for (const span of doc.body.querySelectorAll("span[style]") as NodeListOf<HTMLElement>) {
+    const color = hexColor(span.style.getPropertyValue("background-color").trim().toLowerCase());
+    if (!color || color === "#ffffff" || !span.firstChild) continue;
+    const mark = doc.createElement("mark");
+    mark.setAttribute("data-highlight", "custom");
+    mark.setAttribute("style", `--pages-highlight-custom: ${color}`);
+    mark.append(...span.childNodes);
+    span.append(mark);
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
+// The most positions one pasted cell may span, and the most empty cells one
+// table may gain: spans are numbers a stranger wrote.
+const MAX_SPAN = 100,
+  MAX_ADDED_CELLS = 10_000;
+
+/**
+ * A Page table is a grid of single cells. A cell from another app can span
+ * columns or rows, and read as written it shifts every cell after it into
+ * the wrong column. Each spanning cell keeps its content in its first
+ * position, and an empty cell fills each other position it covered, so the
+ * rows stay aligned. If cells ever span, this goes.
+ */
+export function squarePastedTables(html: string, parser: DOMParser = new DOMParser()): string {
+  if (!/(?:col|row)span\s*=/i.test(html)) return html;
+  const doc = parser.parseFromString(html, "text/html");
+  let changed = false;
+  const span = (cell: Element, name: string) => {
+    if (!cell.hasAttribute(name)) return 1;
+    const value = Number.parseInt(cell.getAttribute(name) ?? "", 10);
+    cell.removeAttribute(name);
+    // A table wider or taller than this is not one a person pastes whole.
+    if (!(value > 1)) return 1;
+    changed = true;
+    return Math.min(value, MAX_SPAN);
+  };
+  for (const table of doc.body.querySelectorAll("table")) {
+    // A cell spans rows within its own row group only (thead, tbody, tfoot,
+    // or the rows written straight in the table).
+    const groups = new Map<Element | null, Element[]>();
+    for (const row of table.querySelectorAll("tr")) {
+      if (row.closest("table") !== table) continue;
+      const rows = groups.get(row.parentElement);
+      if (rows) rows.push(row);
+      else groups.set(row.parentElement, [row]);
+    }
+    let added = 0;
+    for (const rows of groups.values()) {
+      // Columns a cell from an earlier row still covers, by row index.
+      const covered: Map<number, string>[] = rows.map(() => new Map());
+      rows.forEach((row, index) => {
+        const cells = [...row.children].filter(
+          (cell) => cell.tagName === "TD" || cell.tagName === "TH",
+        );
+        const empty = (tag: string, before: Node | null) => {
+          if (added++ < MAX_ADDED_CELLS) row.insertBefore(doc.createElement(tag), before);
+          changed = true;
+        };
+        let column = 0;
+        for (const cell of cells) {
+          for (let tag = covered[index].get(column); tag; tag = covered[index].get(++column))
+            empty(tag, cell);
+          const columns = span(cell, "colspan"),
+            depth = span(cell, "rowspan"),
+            tag = cell.tagName.toLowerCase();
+          for (let extra = 1; extra < columns; extra++) empty(tag, cell.nextSibling);
+          for (let below = 1; below < depth && index + below < rows.length; below++)
+            for (let offset = 0; offset < columns; offset++)
+              covered[index + below].set(column + offset, tag);
+          column += columns;
+        }
+        // Past the row's own cells, every column still covered gets a cell,
+        // and so does any gap before it.
+        const last = Math.max(-1, ...covered[index].keys());
+        for (; column <= last; column++) empty(covered[index].get(column) ?? "td", null);
+      });
+    }
+  }
+  return changed ? doc.body.innerHTML : html;
+}
+
+/**
+ * Google Docs leaves a heading with nothing to read after a rule, or where
+ * a styled line was emptied. Pasted, it is an empty entry in the Page's
+ * outline, so it is dropped; one holding an image stays. This reads a Docs
+ * copy only: an empty heading copied from a Page is a block its writer made.
+ */
+export function dropEmptyPastedHeadings(html: string, parser: DOMParser = new DOMParser()): string {
+  if (!html.includes("docs-internal-guid") || !/<h[1-6][\s>]/i.test(html)) return html;
+  const doc = parser.parseFromString(html, "text/html");
+  let changed = false;
+  for (const heading of doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    if ((heading.textContent ?? "").trim() || heading.querySelector("img")) continue;
+    heading.remove();
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : html;
+}
