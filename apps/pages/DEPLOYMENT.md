@@ -1062,8 +1062,19 @@ authsu rather than running its own `/oauth/*` authorization server:
   `/.well-known/oauth-protected-resource/mcp` advertises
   `resource: <origin>/mcp`, both pointing `authorization_servers` at authsu
   with scopes `pages:read`, `pages:write`, and `pages:share`.
-- `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, and
-  `/.well-known/oauth-authorization-server` return `404`.
+- `/oauth/authorize` and `/.well-known/oauth-authorization-server` return
+  `404`. The token and revocation endpoints also return `404` by default.
+- Set `PAGES_AUTHSU_OAUTH_MODE=pages` to retain Pages-issued agent OAuth
+  while using authsu for browser sign-in. This lets a deployment upgrade
+  before its issuer accepts the Pages MCP resource.
+- When the issuer is ready, set `PAGES_AUTHSU_OAUTH_MODE=transition`. New
+  clients discover and authorize with authsu. The old `/oauth/token` stays
+  available for refresh and `/oauth/revoke` for revocation of existing
+  Pages-issued grants. Their original expiration dates still apply, and
+  Connected agents links people with an older grant to the reconnection
+  guide. Remove the variable (or set `PAGES_AUTHSU_OAUTH_MODE=authsu`) once
+  those grants are retired. Any other value fails closed with `500`
+  `server_misconfigured`.
 - `Authorization: Bearer susu_at_...` tokens on `/mcp`, `/api/tools`,
   `/api/pages`, page tag routes, and `GET /whoami` are introspected live
   against `<issuer>/oauth/introspect` using the same HTTP Basic credential

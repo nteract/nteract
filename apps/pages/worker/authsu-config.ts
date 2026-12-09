@@ -88,6 +88,28 @@ export function authsuIssuer(env: PagesEnv | null | undefined): string | null {
   return issuer.origin;
 }
 
+export type AuthsuOAuthMode = "authsu" | "pages" | "transition";
+
+/** Which OAuth authorization server handles agent grants when browser sign-in
+ * uses authsu. Unset, empty, or `authsu` uses authsu only; `pages` keeps Pages
+ * as the agent OAuth server; `transition` advertises authsu for new clients
+ * while keeping refresh and revocation available for existing Pages grants. */
+export function authsuOAuthMode(env: PagesEnv | null | undefined): AuthsuOAuthMode {
+  const raw = env?.PAGES_AUTHSU_OAUTH_MODE;
+  if (raw === undefined) return "authsu";
+  if (typeof raw !== "string")
+    throw new AuthsuConfigError("PAGES_AUTHSU_OAUTH_MODE must be authsu, pages, or transition");
+  const mode = raw.trim();
+  if (!mode || mode === "authsu") return "authsu";
+  if (mode === "pages" || mode === "transition") return mode;
+  throw new AuthsuConfigError("PAGES_AUTHSU_OAUTH_MODE must be authsu, pages, or transition");
+}
+
+/** Allow a deployment switching to authsu to drain its existing Pages grants. */
+export function authsuLegacyGrantsEnabled(env: PagesEnv): boolean {
+  return authsuIssuer(env) !== null && authsuOAuthMode(env) === "transition";
+}
+
 /**
  * The one resource Pages names to authsu: its own public origin, in the
  * spelling authsu compares (scheme and host, no path, no trailing slash). authsu
@@ -154,9 +176,10 @@ export function authsuSignIn(
 
 /**
  * A 500 for every request past the library route while `PAGES_AUTHSU_URL` is
- * unusable, while `PAGES_AUTHSU_SIGNING_ALGORITHMS` is invalid, or while
- * `PAGES_AUTHSU_RESOURCE` differs from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`; null
- * otherwise, including for a deployment without authsu. It reads `env` alone,
+ * unusable, while `PAGES_AUTHSU_OAUTH_MODE` or `PAGES_AUTHSU_SIGNING_ALGORITHMS`
+ * is invalid, or while `PAGES_AUTHSU_RESOURCE` differs from
+ * `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`; null otherwise, including for a deployment
+ * without authsu. It reads `env` alone,
  * as `sessionKeysFailure` does: a deployment that takes its origin from each
  * request has no single origin to compare, so its resource is checked only by
  * the sign-in that meets it. Checking here turns a bad setting into a failed
@@ -167,6 +190,7 @@ export function authsuSignIn(
 export function authsuConfigFailure(env: PagesEnv): Response | null {
   try {
     if (!authsuIssuer(env)) return null;
+    authsuOAuthMode(env);
     authsuSigningAlgorithms(env);
     const rawOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
     const publicOrigin = typeof rawOrigin === "string" ? rawOrigin.trim() : "";

@@ -19,6 +19,7 @@ import {
 import { withAdmissionReason } from "./admission-reasons.ts";
 import { logAuthEvent, sessionRowPrincipal } from "./auth-events.ts";
 import { HttpError, json, logFailure, requireSameOrigin } from "./auth.ts";
+import { authsuLegacyGrantsEnabled } from "./authsu-config.ts";
 import { oauthClientName } from "./oauth-clients.ts";
 import { listGrantsFor, revokeGrantFor, revokeGrantsFor } from "./oauth-store.ts";
 import { forgetPrincipalSessions } from "./session-memo.ts";
@@ -107,6 +108,7 @@ async function signOutEverywhere(request: Request, env: PagesEnv): Promise<Respo
 async function connectedAgents(request: Request, env: PagesEnv): Promise<Response> {
   const principal = await sessionPrincipal(request, env, { fresh: true });
   const grants = await listGrantsFor(env, principal);
+  const legacy = authsuLegacyGrantsEnabled(env);
   return json({
     agents: grants.map((grant) => ({
       id: grant.handle,
@@ -114,6 +116,7 @@ async function connectedAgents(request: Request, env: PagesEnv): Promise<Respons
       scope: grant.scope,
       created_at: iso(grant.createdAt),
       expires_at: iso(grant.expiresAt),
+      ...(legacy && { reconnect_recommended: true }),
     })),
   });
 }

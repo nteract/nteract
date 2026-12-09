@@ -1,6 +1,7 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import {
+  authsuIssuesAgentOAuth,
   identityProvider,
   type IdentityProvider,
   type IdentityProviderEnvironment,
@@ -199,12 +200,7 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
 }
 
 // The page for a provider with no API keys. Every client connects by OAuth.
-function oauthOnlyContent(
-  setup: ConnectionSetup,
-  metadataEnabled: boolean,
-  provider: IdentityProvider,
-) {
-  const susu = provider.id === "authsu";
+function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean, susu: boolean) {
   const clientDiscovery = susu || metadataEnabled;
   const otherClientsParagraph = susu
     ? `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. The authorization server reads the document and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because there is no registration step.</p>`
@@ -219,7 +215,7 @@ function oauthOnlyContent(
     <pre class="setup-value"><code id="mcp-endpoint">${escapeHtml(setup.endpoint)}</code></pre>
     <details class="setup-details" id="kilo"><summary>Kilo Desktop / CLI</summary>
       <p>Merge into <code>~/.config/kilo/kilo.jsonc</code>, the global config (or your customized XDG config directory), preserving other settings. This is the Desktop/CLI format. Project configs and the older VS Code extension use different rules.</p>
-      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled, provider))}</code></pre>
+      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled, susu))}</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-config" data-copy-message="Kilo OAuth config copied. Merge it into global config, then run kilo mcp auth pages." hidden>Copy Kilo config</button>
       <p>If you already have a Pages entry for this deployment, remove its <code>Authorization</code> header and replace its <code>oauth</code> setting with the one above. Leave any key file alone; entries for other deployments may still read it.</p>
       <p>Then sign in from your terminal:</p>
@@ -285,7 +281,7 @@ function connectPage(
 ) {
   const { intro, sections } = provider.apiKey
     ? apiKeyContent(setup, provider, metadataEgressConfigured(env))
-    : oauthOnlyContent(setup, metadataEgressConfigured(env), provider);
+    : oauthOnlyContent(setup, metadataEgressConfigured(env), authsuIssuesAgentOAuth(env));
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(tabTitle("Connect an agent"))}</title>

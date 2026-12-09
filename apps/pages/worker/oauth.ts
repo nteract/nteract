@@ -13,6 +13,7 @@ import {
   OAuthStoreError,
 } from "./oauth-store.ts";
 import { browserSessionOptions } from "./browser-account.ts";
+import { authsuLegacyGrantsEnabled } from "./authsu-config.ts";
 import { AUTHSU_APP_SCOPES, authsuResource } from "./authsu-resource.ts";
 import { logAuthEvent } from "./auth-events.ts";
 import { holdUntilSettled } from "./request-hold.ts";
@@ -652,6 +653,7 @@ async function token(
   request: Request,
   env: PagesEnv,
   context: OAuthRequestContext,
+  legacyOnly: boolean,
 ): Promise<Response> {
   if (request.method !== "POST") return methodResponse("POST");
   const params = await form(request);
@@ -659,6 +661,11 @@ async function token(
   context.clientId = client.id;
   const grant = single(params, "grant_type");
   if (GRANT_TYPES.includes(grant)) context.grantType = grant;
+  if (legacyOnly && grant !== "refresh_token")
+    throw new OAuthError(
+      "unsupported_grant_type",
+      "Connect new agents through the current issuer.",
+    );
   if (grant === "authorization_code") {
     const resource = tokenResource(params, env, true);
     const redirectUri = single(params, "redirect_uri");
@@ -719,9 +726,14 @@ export async function handleOAuth(
       ? json({ error: "not_found" }, 404)
       : null;
   }
-  // authsu issues and revokes the tokens for `/mcp`, so Pages serves none of
-  // an authorization server's endpoints and its metadata names none.
-  if (!PROTECTED_RESOURCE_ROUTES.has(url.pathname) && authsuResource(env, request))
+  // Discovery always sends new clients to authsu. An opt-in transition keeps
+  // the old token and revocation URLs usable for grants Pages already issued.
+  const legacyOnly = authsuLegacyGrantsEnabled(env);
+  if (
+    !PROTECTED_RESOURCE_ROUTES.has(url.pathname) &&
+    authsuResource(env, request) &&
+    !(legacyOnly && (url.pathname === "/oauth/token" || url.pathname === "/oauth/revoke"))
+  )
     return json({ error: "not_found" }, 404);
 
   const context: OAuthRequestContext = {};
@@ -745,7 +757,7 @@ export async function handleOAuth(
         await authorize(request, env, context, ctx, sessionProvider),
         context.cookie,
       );
-    if (url.pathname === "/oauth/token") return await token(request, env, context);
+    if (url.pathname === "/oauth/token") return await token(request, env, context, legacyOnly);
     return await revoke(request, env);
   } catch (error) {
     const known = error instanceof OAuthError || error instanceof OAuthStoreError;

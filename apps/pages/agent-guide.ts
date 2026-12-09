@@ -8,6 +8,7 @@ import {
   mediaGuideIndex,
 } from "./agent-media-guides.ts";
 import {
+  authsuIssuesAgentOAuth,
   identityProvider,
   type IdentityProvider,
   type IdentityProviderEnvironment,
@@ -86,6 +87,7 @@ const searchGuideSection = (env: OnboardingEnvironment, origin: string) =>
 export function agentGuide(env: OnboardingEnvironment) {
   const origin = pagesPublicOrigin(env);
   const provider = identityProvider(env);
+  const authsuOAuth = authsuIssuesAgentOAuth(env);
   const options = {
     origin,
     acceptedClients: acceptedOAuthClients,
@@ -93,7 +95,7 @@ export function agentGuide(env: OnboardingEnvironment) {
   };
   const part = provider.apiKey
     ? keyedParts({ ...options, provider })
-    : provider.id === "authsu"
+    : authsuOAuth
       ? authsuParts({ ...options, provider })
       : oauthOnlyParts({ ...options, provider });
   const emailInviteNote = !provider.emailInvitationsClaimable
@@ -525,7 +527,7 @@ labels is a conflict.
 
 ### ChatGPT / cloud connection (OAuth)
 
-${provider.id === "authsu" || metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe below, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}Add a custom MCP server in the client's connection or plugin settings:
+${authsuOAuth || metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe below, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}Add a custom MCP server in the client's connection or plugin settings:
 
 - Server URL: ${origin}/mcp
 - Authentication: OAuth with discovery / client metadata (CIMD)
@@ -564,7 +566,7 @@ XDG_CONFIG_HOME if customized). Preserve all other servers and settings. This
 is the Desktop/CLI format, not the older VS Code extension's mcpServers format.
 
 \`\`\`json
-${kiloConfig(origin, metadataEgressConfigured(env), provider)}
+${kiloConfig(origin, metadataEgressConfigured(env), authsuOAuth)}
 \`\`\`
 
 ${part.kiloConfigMigration}
@@ -572,7 +574,7 @@ ${part.kiloConfigMigration}
 ${part.kiloAuthorizeParagraph}
 
 ${
-  provider.id === "authsu"
+  authsuOAuth
     ? part.kiloClientParagraph
     : `${
         metadataEgressConfigured(env)

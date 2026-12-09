@@ -220,6 +220,13 @@ export function identityProvider(env?: IdentityProviderEnvironment | null): Iden
   return anacondaProvider(env ?? {});
 }
 
+/** Browser sign-in can use authsu before the deployment moves agent OAuth there. */
+export function authsuIssuesAgentOAuth(env: IdentityProviderEnvironment): boolean {
+  const mode =
+    typeof env.PAGES_AUTHSU_OAUTH_MODE === "string" ? env.PAGES_AUTHSU_OAUTH_MODE.trim() : "";
+  return mode !== "pages" && identityProvider(env).id === "authsu";
+}
+
 function anacondaProvider(env: IdentityProviderEnvironment) {
   const createUrl = ANACONDA_PRODUCTION_USERINFO.includes(
     env.NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL ?? "",

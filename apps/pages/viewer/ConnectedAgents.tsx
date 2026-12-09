@@ -129,6 +129,13 @@ export function ConnectedAgents({
         {list.status === "ready" && list.agents.length === 0 && (
           <p className="muted">No agents are connected.</p>
         )}
+        {list.status === "ready" &&
+          list.agents.some((agent) => agent.reconnect_recommended === true) && (
+            <p className="muted container-note">
+              Existing connections keep working until their grants expire. When you're ready,{" "}
+              <a href="/connect">reconnect through the new sign-in</a>.
+            </p>
+          )}
         {list.status === "ready" && list.agents.length > 0 && (
           <ul className="connected-agents" aria-label="Connected agents">
             {list.agents.map((agent) => {

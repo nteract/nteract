@@ -18,7 +18,13 @@ import {
   isAuthsuAccessToken,
   scopesFor,
 } from "./authsu-resource.ts";
-import { authsuIdentity } from "./authsu-config.ts";
+import {
+  AuthsuConfigError,
+  authsuConfigFailure,
+  authsuIdentity,
+  authsuLegacyGrantsEnabled,
+  authsuOAuthMode,
+} from "./authsu-config.ts";
 import { membershipRecord, resetMembershipCache } from "./organization-memberships.ts";
 import worker from "./index.ts";
 
@@ -771,6 +777,7 @@ test("an unusable authsu setting answers a named 500 before any token is read, n
     { PAGES_AUTHSU_URL: "not a url" },
     { PAGES_AUTHSU_URL: "http://auth.example" },
     { PAGES_AUTHSU_RESOURCE: "https://elsewhere.example" },
+    { PAGES_AUTHSU_OAUTH_MODE: "bogus-mode" },
   ]) {
     const response = await worker.fetch(mcp(token), { ...f.env, ...bad });
     // A setting only the operator can repair is a 500 that names the setting
@@ -780,6 +787,96 @@ test("an unusable authsu setting answers a named 500 before any token is read, n
     assert.equal((await response.json()).code, "server_misconfigured");
   }
   const events = logged.mock.calls.map((call) => call.arguments[1]?.event);
-  assert.deepEqual(events, Array(3).fill("config.authsu_invalid"));
+  assert.deepEqual(events, Array(4).fill("config.authsu_invalid"));
+  assert.match(logged.mock.calls.at(-1).arguments[1]?.reason, /PAGES_AUTHSU_OAUTH_MODE/);
+  assert.ok(!logged.mock.calls.at(-1).arguments[1]?.reason.includes("bogus-mode"));
   assert.equal(f.authsu.introspections().length, 0);
+});
+
+test("PAGES_AUTHSU_OAUTH_MODE=pages keeps Pages OAuth active and refuses authsu bearer tokens locally", async (t) => {
+  const f = await fixture(t, { PAGES_AUTHSU_OAUTH_MODE: "pages" });
+  assert.equal(authsuOAuthMode(f.env), "pages");
+  assert.equal(authsuResource(f.env, new Request(`${origin}/`)), null);
+  assert.equal(authsuLegacyGrantsEnabled(f.env), false);
+
+  for (const path of [
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+  ]) {
+    const response = await handleOAuth(new Request(origin + path), f.env);
+    assert.equal(response.status, 200, path);
+    const body = await response.json();
+    assert.equal(body.resource, `${origin}/mcp`, path);
+    assert.deepEqual(body.authorization_servers, [origin], path);
+  }
+  const asMetadata = await handleOAuth(
+    new Request(`${origin}/.well-known/oauth-authorization-server`),
+    f.env,
+  );
+  assert.equal(asMetadata.status, 200);
+  assert.equal((await asMetadata.json()).issuer, origin);
+
+  const { token } = f.authsu.appToken(ada, { agentId: "agent-7", scope: "pages:read pages:write" });
+  const refused = await worker.fetch(mcp(token), f.env);
+  assert.equal(refused.status, 401);
+  assert.equal((await refused.json()).code, "api_keys_unsupported");
+  assert.equal(
+    refused.headers.get("www-authenticate"),
+    `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+  );
+  assert.equal(f.authsu.introspections().length, 0);
+});
+
+test("PAGES_AUTHSU_OAUTH_MODE=transition authenticates authsu tokens while keeping protected resource metadata on authsu", async (t) => {
+  const f = await fixture(t, { PAGES_AUTHSU_OAUTH_MODE: "transition" });
+  assert.equal(authsuOAuthMode(f.env), "transition");
+  assert.equal(authsuLegacyGrantsEnabled(f.env), true);
+
+  const bare = await handleOAuth(
+    new Request(`${origin}/.well-known/oauth-protected-resource`),
+    f.env,
+  );
+  assert.deepEqual(await bare.json(), expectedMetadata(f));
+  const mcpMeta = await handleOAuth(
+    new Request(`${origin}/.well-known/oauth-protected-resource/mcp`),
+    f.env,
+  );
+  assert.deepEqual(await mcpMeta.json(), { ...expectedMetadata(f), resource: `${origin}/mcp` });
+
+  const { token } = f.authsu.appToken(ada, { agentId: "agent-7", scope: "pages:read pages:write" });
+  const listed = await listedToolNames(f, token);
+  assert.ok(listed.includes("read_page"));
+  assert.equal(f.authsu.introspections().length, 1);
+});
+
+test("PAGES_AUTHSU_OAUTH_MODE validates eagerly and accepts only authsu, pages, or transition", async (t) => {
+  const f = await fixture(t);
+  for (const [value, expected] of [
+    [undefined, "authsu"],
+    ["", "authsu"],
+    ["  ", "authsu"],
+    ["authsu", "authsu"],
+    ["pages", "pages"],
+    ["transition", "transition"],
+  ]) {
+    const env = { ...f.env, PAGES_AUTHSU_OAUTH_MODE: value };
+    assert.equal(authsuOAuthMode(env), expected, String(value));
+    assert.equal(authsuConfigFailure(env), null, String(value));
+  }
+  for (const invalid of ["page", "PAGES", "legacy", "true", 1]) {
+    const env = { ...f.env, PAGES_AUTHSU_OAUTH_MODE: invalid };
+    assert.throws(() => authsuOAuthMode(env), AuthsuConfigError, String(invalid));
+    assert.throws(
+      () => authsuResource(env, new Request(`${origin}/`)),
+      AuthsuConfigError,
+      String(invalid),
+    );
+    assert.throws(() => authsuLegacyGrantsEnabled(env), AuthsuConfigError, String(invalid));
+    assert.equal(authsuConfigFailure(env)?.status, 500, String(invalid));
+  }
+  // Ignored when authsu sign-in is off.
+  assert.equal(
+    authsuConfigFailure({ ...f.env, PAGES_AUTHSU_URL: undefined, PAGES_AUTHSU_OAUTH_MODE: "bad" }),
+    null,
+  );
 });

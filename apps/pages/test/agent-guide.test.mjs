@@ -583,6 +583,11 @@ test("the Pages-issued OAuth guides still describe the Pages authorization serve
   for (const env of [
     { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_KILO_APP_URL: "https://kilo.example" },
     { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_TAILSCALE_LOGINS: "a@example.com" },
+    {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_AUTHSU_URL: "https://auth.example",
+      PAGES_AUTHSU_OAUTH_MODE: "pages",
+    },
   ]) {
     const guide = agentGuide(env);
     assert.match(guide, /\/\.well-known\/oauth-authorization-server/);
@@ -590,4 +595,22 @@ test("the Pages-issued OAuth guides still describe the Pages authorization serve
     assert.match(guide, /pages:read pages:write offline_access/);
     assert.doesNotMatch(guide, /kilo\.ai\/docs\/oauth\/kilo\/client\.json/);
   }
+  const pagesWithEgress = agentGuide({
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth.example",
+    PAGES_AUTHSU_OAUTH_MODE: "pages",
+    PAGES_OAUTH_METADATA_EGRESS: "public-https",
+  });
+  assert.match(pagesWithEgress, /\/\.well-known\/oauth-authorization-server/);
+  assert.match(pagesWithEgress, /pages:read pages:write offline_access/);
+  assert.match(pagesWithEgress, /Email invitations cannot be claimed here/);
+  assert.doesNotMatch(pagesWithEgress, /kilo\.ai\/docs\/oauth\/kilo\/client\.json/);
+
+  const transition = agentGuide({
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth.example",
+    PAGES_AUTHSU_OAUTH_MODE: "transition",
+  });
+  assert.match(transition, /"clientId": "https:\/\/kilo\.ai\/docs\/oauth\/kilo\/client\.json"/);
+  assert.match(transition, /"scope": "pages:read pages:write"/);
 });
