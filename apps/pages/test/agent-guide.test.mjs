@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import worker from "../worker/index.ts";
-import { agentGuide, guidePartNames, guideUploadCommand } from "../agent-guide.ts";
+import {
+  agentGuide,
+  agentSubGuide,
+  CONNECT_CLIENT_GUIDES,
+  CORE_GUIDES,
+  guidePartNames,
+  guideUploadCommand,
+} from "../agent-guide.ts";
 import { issueAssetUpload } from "../worker/asset-uploads.ts";
 import { MCP_ERROR_CODES, tools } from "../mcp.ts";
 import { CLIENT_ERROR_CODES, RETRYABLE_SERVER_CODES } from "../worker/auth.ts";
@@ -48,7 +55,16 @@ const env = {
   },
 };
 
-test("GET llms.txt is readable without authentication and explains the supported tools", async (t) => {
+const ALL_SUB_GUIDES = [...CORE_GUIDES, ...CONNECT_CLIENT_GUIDES];
+
+function allGuideText(config) {
+  return [
+    agentGuide(config),
+    ...ALL_SUB_GUIDES.map(({ path }) => agentSubGuide(path, config)),
+  ].join("\n");
+}
+
+test("GET llms.txt is a compact index and every sub-guide is readable without authentication", async (t) => {
   t.mock.method(globalThis, "fetch", () => {
     throw Error("Public instructions must not verify a credential");
   });
@@ -58,17 +74,52 @@ test("GET llms.txt is readable without authentication and explains the supported
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("cache-control"), "public, max-age=300");
   assert.equal(response.headers.get("set-cookie"), null);
-  const guide = await response.text();
-  assert.ok(guide.startsWith(`# ${PRODUCT_NAME}\n`));
-  assert.ok(guide.startsWith("# Pages\n"));
-  // A fetch that truncates the guide still gets the quick start and the codes.
-  for (const marker of ["## Quick start", "## Error codes", "auth_required", "invalid_nonce"])
-    assert.ok(guide.indexOf(marker) < 12_000, marker);
-  // Every code a client can receive is in the error list, ahead of setup.
-  const codeList = guide.slice(
-    guide.indexOf("## Error codes"),
-    guide.indexOf("## Connect your agent"),
+  const index = await response.text();
+  assert.ok(index.startsWith(`# ${PRODUCT_NAME}\n`));
+  assert.ok(index.startsWith("# Pages\n"));
+  // Keep /llms.txt compact (~2K tokens) so connected agents do not pay a
+  // 34K-token tax for connection recipes and full reference catalogs.
+  assert.ok(
+    Buffer.byteLength(index) < 10_000,
+    `/llms.txt is ${Buffer.byteLength(index)} bytes, over the 10 KB budget`,
   );
+  assert.ok(index.includes("## Guides"));
+  assert.ok(index.includes("## Quick start"));
+  assert.ok(index.includes("## Documents and permissions"));
+  // Every core and connect sub-guide is linked from /llms.txt and served with
+  // matching headers and valid JSON examples.
+  const served = { "/llms.txt": index };
+  for (const { path } of ALL_SUB_GUIDES) {
+    assert.ok(index.includes(`(${origin}${path})`), `/llms.txt missing link to ${path}`);
+    const sub = await worker.fetch(new Request(origin + path), env);
+    assert.equal(sub.status, 200, path);
+    assert.equal(sub.headers.get("content-type"), "text/plain; charset=utf-8", path);
+    assert.equal(sub.headers.get("x-content-type-options"), "nosniff", path);
+    assert.equal(sub.headers.get("cache-control"), "public, max-age=300", path);
+    assert.equal(sub.headers.get("set-cookie"), null, path);
+    assert.equal(
+      sub.headers.get("link"),
+      `<${path}>; rel="self"; type="text/plain", </llms.txt>; rel="index"; type="text/plain"`,
+      path,
+    );
+    const body = await sub.text();
+    assert.ok(body.includes(`${origin}/llms.txt`), `${path} missing link back to /llms.txt`);
+    // Every operational sub-guide fits in a single 14 KB fetch with zero paging.
+    if (path !== "/llms/connect.txt") {
+      assert.ok(
+        Buffer.byteLength(body) <= 14_000,
+        `${path} is ${Buffer.byteLength(body)} bytes, over the 14 KB single-fetch budget`,
+      );
+    }
+    for (const [, example] of body.matchAll(/```json\n([\s\S]*?)\n```/g))
+      assert.doesNotThrow(() => JSON.parse(example), path);
+    served[path] = body;
+  }
+  const guide = Object.values(served).join("\n");
+  // Every code a client can receive is in /llms/errors.txt.
+  const codeList = served["/llms/errors.txt"];
+  for (const marker of ["auth_required", "invalid_nonce"])
+    assert.ok(codeList.includes(marker), marker);
   // api_keys_unsupported and the Kilo agent token's refusals belong to a
   // Kilo deployment; the Kilo guide's error list holds them.
   const kiloOnly = [
@@ -104,32 +155,19 @@ test("GET llms.txt is readable without authentication and explains the supported
     assert.equal(guide.includes(stale), false, stale);
   assert.doesNotMatch(guide, /\b(replace_block_markdown|delete_block|move_block)\b/);
   for (const { name } of tools) assert.ok(guide.includes(name), name);
+  const kiloGuide = served["/llms/connect/kilo.txt"];
   assert.ok(
-    guide.indexOf("Ask the human for their step early") < guide.indexOf("### Kilo Desktop"),
+    kiloGuide.indexOf("Ask the human for their step early") < kiloGuide.indexOf("### Kilo Desktop"),
   );
-  assert.ok(guide.includes(kiloConfig(origin)));
-  assert.ok(guide.includes(kiloApiKeyConfig(origin)));
-  assert.ok(guide.includes(codexConfig(origin)));
-  assert.ok(guide.includes(claudeCodeHeaderHelper));
-  assert.ok(guide.includes(claudeCodeAddCommand(origin)));
+  assert.ok(kiloGuide.includes(kiloConfig(origin)));
+  assert.ok(kiloGuide.includes(kiloApiKeyConfig(origin)));
   assert.ok(
-    guide.indexOf("### Codex Desktop / CLI") <
-      guide.indexOf("### Claude Code (local HTTP connection)"),
+    kiloGuide.indexOf("### Kilo Desktop / CLI (API key, recommended)") <
+      kiloGuide.indexOf("### Kilo Desktop / CLI (OAuth)"),
   );
-  assert.ok(
-    guide.indexOf("### Claude Code (local HTTP connection)") <
-      guide.indexOf("### Other MCP clients (API key)"),
-  );
-  // API keys lead; OAuth follows for interactive clients, with its lifecycle
-  // and how processes share one connection.
-  assert.ok(
-    guide.indexOf("### Kilo Desktop / CLI (API key, recommended)") <
-      guide.indexOf("### ChatGPT / cloud connection (OAuth)"),
-  );
-  assert.ok(
-    guide.indexOf("### ChatGPT / cloud connection (OAuth)") <
-      guide.indexOf("### Kilo Desktop / CLI (OAuth)"),
-  );
+  assert.ok(served["/llms/connect/codex.txt"].includes(codexConfig(origin)));
+  assert.ok(served["/llms/connect/claude.txt"].includes(claudeCodeHeaderHelper));
+  assert.ok(served["/llms/connect/claude.txt"].includes(claudeCodeAddCommand(origin)));
   const prose = guide.replace(/\s+/g, " ");
   for (const fact of [
     "access tokens expire after 10 minutes",
@@ -195,8 +233,33 @@ test("GET llms.txt is readable without authentication and explains the supported
     "never by a raw or truncated page_id",
   ])
     assert.ok(guide.includes(value), value);
-  for (const [, example] of guide.matchAll(/```json\n([\s\S]*?)\n```/g))
+  for (const [, example] of index.matchAll(/```json\n([\s\S]*?)\n```/g))
     assert.doesNotThrow(() => JSON.parse(example));
+
+  // Unknown /llms/* paths 404 with a complete list of valid paths, and every
+  // /llms/* link across all guides resolves with 200.
+  const notFound = await worker.fetch(new Request(origin + "/llms/does-not-exist.txt"), env);
+  assert.equal(notFound.status, 404);
+  const notFoundBody = await notFound.text();
+  const validPaths = notFoundBody.split("\n").filter((line) => line.startsWith("/llms"));
+  assert.ok(validPaths.includes("/llms.txt"));
+  for (const validPath of validPaths) {
+    const check = await worker.fetch(new Request(origin + validPath), env);
+    assert.equal(check.status, 200, `404 list entry ${validPath} did not return 200`);
+  }
+  const linkedPaths = new Set();
+  for (const text of Object.values(served)) {
+    for (const [, linkPath] of text.matchAll(
+      new RegExp(
+        `${origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/llms(?:/[a-z0-9./-]+)?\\.txt)`,
+        "g",
+      ),
+    ))
+      linkedPaths.add(linkPath);
+  }
+  for (const linkedPath of linkedPaths) {
+    assert.ok(validPaths.includes(linkedPath), `linked path ${linkedPath} missing from 404 list`);
+  }
 });
 
 test("guide URLs use deployment configuration instead of request headers or credentials", async (t) => {
@@ -233,7 +296,7 @@ test("guide URLs use deployment configuration instead of request headers or cred
 });
 
 test("guide has callers send their own nonce and name revisions, never heads or tokens", () => {
-  const guide = agentGuide(env);
+  const guide = allGuideText(env);
   const prose = guide.replace(/\s+/g, " ");
   assert.doesNotMatch(
     guide,
@@ -254,7 +317,7 @@ test("guide has callers send their own nonce and name revisions, never heads or 
 });
 
 test("guide documents account-safe onboarding and truthful listing metadata", () => {
-  const prose = agentGuide(env).replace(/\s+/g, " ");
+  const prose = allGuideText(env).replace(/\s+/g, " ");
   for (const fact of [
     "Inspect filenames, not secrets, in ~/.config/pages",
     "Ask before reusing or replacing an existing key",
@@ -277,7 +340,7 @@ test("guide documents account-safe onboarding and truthful listing metadata", ()
     "User Resources is an Anaconda account scope",
   ])
     assert.ok(prose.includes(fact), fact);
-  assert.ok(agentGuide(env).includes(checkAccountCommand(origin)));
+  assert.ok(agentSubGuide("/llms/connect.txt", env).includes(checkAccountCommand(origin)));
   for (const fact of [
     "GET " + origin + "/whoami",
     "email is included only when the provider supplies a verified email",
@@ -290,7 +353,7 @@ test("guide documents account-safe onboarding and truthful listing metadata", ()
 });
 
 test("guide offers metadata OAuth to every client without an admission setting", () => {
-  const guide = agentGuide(env).replace(/\s+/g, " ");
+  const guide = allGuideText(env).replace(/\s+/g, " ");
   assert.match(
     guide,
     /this deployment accepts a client whose client ID is the https URL of its client ID metadata document, and the configured Kilo client/,
@@ -301,7 +364,7 @@ test("guide offers metadata OAuth to every client without an admission setting",
 });
 
 test("guide teaches project_id content addressing and document_id with no home concept", () => {
-  const guide = agentGuide(env);
+  const guide = allGuideText(env);
   const prose = guide.replace(/\s+/g, " ");
   assert.match(prose, /A Project has editable content and a hierarchy of Pages/);
   assert.match(
@@ -338,7 +401,7 @@ test("guide teaches project_id content addressing and document_id with no home c
 });
 
 test("guide distinguishes whole Project sharing from direct Page grants and editing consent", () => {
-  const prose = agentGuide(env).replace(/\s+/g, " ");
+  const prose = agentSubGuide("/llms/sharing.txt", env).replace(/\s+/g, " ");
   assert.match(
     prose,
     /Both access tools \(get_access, manage_access\) require separately approved pages:share for OAuth/,
@@ -410,7 +473,7 @@ test("guide permits loopback development but refuses missing or unsafe public-or
 
 /** The guide's Images section, up to the next top-level section. */
 function imagesSection() {
-  const guide = agentGuide(env);
+  const guide = agentSubGuide("/llms/images-and-datasets.txt", env);
   const start = guide.indexOf("\n## Images\n");
   assert.notEqual(start, -1);
   return guide.slice(start, guide.indexOf("\n## ", start + 1));
@@ -479,7 +542,9 @@ test("the guide's curl line and create_page_asset_upload's example send the same
     .replace(pageId, "<page_id>")
     .replace("@path/to/file.png", "@mockup.png");
   assert.equal(example, guideUploadCommand(origin));
-  assert.ok(agentGuide(env).includes(guideUploadCommand(origin)));
+  assert.ok(
+    agentSubGuide("/llms/images-and-datasets.txt", env).includes(guideUploadCommand(origin)),
+  );
   // Every -H value is a whole header: curl drops one without a colon.
   for (const [, value] of example.matchAll(/-H '([^']*)'/g)) assert.match(value, /^[A-Za-z-]+: \S/);
   assert.match(example, /-H 'Authorization: Pages-Upload <token>'/);
@@ -492,12 +557,13 @@ test("the guide for a deployment with no API keys lists every client error code 
   };
   const keyed = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
   const guide = agentGuide(kilo);
-  for (const marker of ["## Quick start", "## Error codes", "auth_required", "invalid_nonce"])
-    assert.ok(guide.indexOf(marker) < 12_000, marker);
-  const codeList = guide.slice(
-    guide.indexOf("## Error codes"),
-    guide.indexOf("## Connect your agent"),
+  assert.ok(
+    Buffer.byteLength(guide) < 10_000,
+    `kilo /llms.txt is ${Buffer.byteLength(guide)} bytes`,
   );
+  const codeList = agentSubGuide("/llms/errors.txt", kilo);
+  for (const marker of ["auth_required", "invalid_nonce"])
+    assert.ok(codeList.includes(marker), marker);
   // invalid_api_key is the keyed provider's refusal; the Kilo list holds
   // api_keys_unsupported in its place.
   for (const code of [
@@ -506,20 +572,9 @@ test("the guide for a deployment with no API keys lists every client error code 
   ])
     assert.match(codeList, new RegExp(`\\b${code}\\b`), code);
   assert.doesNotMatch(codeList, /invalid_api_key/);
-  // Every top-level section is in both variants, in the same order.
+  // Every top-level section of /llms.txt is in both variants, in the same order.
   const sections = (text) => [...text.matchAll(/^## .+$/gm)].map(([heading]) => heading);
   assert.deepEqual(sections(guide), sections(agentGuide(keyed)));
-  // The OAuth sections keep their order.
-  const order = [
-    "### Name each session",
-    "### ChatGPT / cloud connection (OAuth)",
-    "### Kilo Desktop / CLI (OAuth)",
-  ].map((heading) => guide.indexOf(heading));
-  assert.ok(order.every((index) => index > 0));
-  assert.deepEqual(
-    [...order].sort((a, b) => a - b),
-    order,
-  );
 });
 
 test("both variants name where instructions come from before any setup step", () => {
@@ -558,10 +613,12 @@ test("both provider variants of the guide define the same passages", () => {
 
 test("the authsu guide sends a client to authsu through this resource's metadata", () => {
   const origin = "https://pages.example";
-  const guide = agentGuide({
+  const authsuEnv = {
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
     PAGES_AUTHSU_URL: "https://auth.example",
-  });
+  };
+  assert.ok(Buffer.byteLength(agentGuide(authsuEnv)) < 10_000);
+  const guide = allGuideText(authsuEnv);
   const prose = guide.replace(/\s+/g, " ");
   assert.match(prose, new RegExp(`Discovery starts at ${origin}/mcp`));
   assert.match(
@@ -589,13 +646,13 @@ test("the Pages-issued OAuth guides still describe the Pages authorization serve
       PAGES_AUTHSU_OAUTH_MODE: "pages",
     },
   ]) {
-    const guide = agentGuide(env);
+    const guide = allGuideText(env);
     assert.match(guide, /\/\.well-known\/oauth-authorization-server/);
     assert.match(guide, /pages-kilo/);
     assert.match(guide, /pages:read pages:write offline_access/);
     assert.doesNotMatch(guide, /kilo\.ai\/docs\/oauth\/kilo\/client\.json/);
   }
-  const pagesWithEgress = agentGuide({
+  const pagesWithEgress = allGuideText({
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
     PAGES_AUTHSU_URL: "https://auth.example",
     PAGES_AUTHSU_OAUTH_MODE: "pages",
@@ -606,7 +663,7 @@ test("the Pages-issued OAuth guides still describe the Pages authorization serve
   assert.match(pagesWithEgress, /Email invitations cannot be claimed here/);
   assert.doesNotMatch(pagesWithEgress, /kilo\.ai\/docs\/oauth\/kilo\/client\.json/);
 
-  const transition = agentGuide({
+  const transition = allGuideText({
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
     PAGES_AUTHSU_URL: "https://auth.example",
     PAGES_AUTHSU_OAUTH_MODE: "transition",

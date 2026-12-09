@@ -277,10 +277,21 @@ test("authsu setup and the agent guide describe this Pages account and its shari
   };
   const setup = await worker.fetch(new Request(origin + "/connect"), deployment);
   const guide = await worker.fetch(new Request(origin + "/llms.txt"), deployment);
+  const connectGuide = await worker.fetch(new Request(origin + "/llms/connect.txt"), deployment);
+  const kiloGuide = await worker.fetch(new Request(origin + "/llms/connect/kilo.txt"), deployment);
+  const sharingGuide = await worker.fetch(new Request(origin + "/llms/sharing.txt"), deployment);
   assert.equal(setup.status, 200);
   assert.equal(guide.status, 200);
+  assert.equal(connectGuide.status, 200);
+  assert.equal(kiloGuide.status, 200);
+  assert.equal(sharingGuide.status, 200);
   const dom = new JSDOM(await setup.text()).window.document;
-  const instructions = await guide.text();
+  const instructions = [
+    await guide.text(),
+    await connectGuide.text(),
+    await kiloGuide.text(),
+    await sharingGuide.text(),
+  ].join("\n");
   for (const text of [dom.body.textContent, instructions]) {
     assert.match(text, /OAuth/);
     assert.match(text, /kilo mcp auth pages/);
@@ -311,16 +322,18 @@ test("authsu with PAGES_AUTHSU_OAUTH_MODE=pages keeps Pages OAuth recipes on /co
       ...(egress && { PAGES_OAUTH_METADATA_EGRESS: "public-https" }),
     };
     const setup = await worker.fetch(new Request(origin + "/connect"), deployment);
-    const guide = await worker.fetch(new Request(origin + "/llms.txt"), deployment);
+    const guide = await worker.fetch(new Request(origin + "/llms/connect.txt"), deployment);
+    const sharing = await worker.fetch(new Request(origin + "/llms/sharing.txt"), deployment);
     assert.equal(setup.status, 200);
     assert.equal(guide.status, 200);
+    assert.equal(sharing.status, 200);
     const dom = new JSDOM(await setup.text()).window.document;
     const kilo = JSON.parse(dom.getElementById("kilo-config").textContent).mcp.pages.oauth;
     assert.equal(kilo.clientId, egress ? undefined : "pages-kilo");
     assert.equal(kilo.scope, "pages:read pages:write offline_access");
     assert.match(dom.body.textContent, /Access tokens last 10 minutes/);
     assert.doesNotMatch(dom.body.textContent, /kilo\.ai\/docs\/oauth\/kilo\/client\.json/);
-    const instructions = await guide.text();
+    const instructions = `${await guide.text()}\n${await sharing.text()}`;
     assert.match(instructions, /\/\.well-known\/oauth-authorization-server/);
     assert.match(instructions, /Email invitations cannot be claimed here/);
     assert.match(instructions, /your organization appears under Link access/);

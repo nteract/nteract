@@ -23,11 +23,13 @@ test("a deployment with search off serves no search guide and links none", async
   assert.doesNotMatch(index, /search\.txt|## Search guide/);
   const guide = await get(SEARCH_GUIDE_PATH, env);
   assert.equal(guide.status, 404);
-  assert.equal(await guide.text(), "Unknown guide. Start at /llms.txt.\n");
-  // The index is the one a deployment with search serves, less its section.
+  const missing = await guide.text();
+  assert.ok(missing.startsWith("Unknown guide. Start at /llms.txt.\n"));
+  assert.doesNotMatch(missing, /search\.txt/);
+  // The index is the one a deployment with search serves, less its line.
   const withSearch = await (await get("/llms.txt", config())).text();
-  const section = `\n## Search guide\n\n- [Search](${origin}${SEARCH_GUIDE_PATH}): Find Pages by words in their text with search_pages.\n`;
-  assert.equal(withSearch.replace(section, ""), index);
+  const line = `- [Search](${origin}${SEARCH_GUIDE_PATH}): Find Pages by words in their text with search_pages.\n`;
+  assert.equal(withSearch.replace(line, ""), index);
 });
 
 test("by default /llms.txt links the search guide and it covers the tool", async () => {
