@@ -40,6 +40,32 @@ test("the address takes the title's slug for the Page it shows, and nothing else
   assert.equal(addressSlugPath(at(`/p/${id}/a.b`), id, "Plan"), null);
   assert.equal(addressSlugPath(at(`/p/${id}`), null, "Plan"), null);
   assert.equal(addressSlugPath(undefined, id, "Plan"), null);
+  // Project routes follow the same rules when given a Project ID.
+  const projectId = `prj_${id}`;
+  const otherProject = `prj_${other}`;
+  assert.equal(
+    addressSlugPath(at(`/project/${projectId}`), projectId, "Quarterly plan"),
+    `/project/${projectId}/Quarterly-plan`,
+  );
+  assert.equal(
+    addressSlugPath(at(`/project/${projectId}/Old-name?thread=t1#goals`), projectId, "New name"),
+    `/project/${projectId}/New-name?thread=t1#goals`,
+  );
+  assert.equal(
+    addressSlugPath(at(`/s/${projectId}?thread=t1#goals`), projectId, "Quarterly plan"),
+    `/project/${projectId}/Quarterly-plan?thread=t1#goals`,
+  );
+  assert.equal(
+    addressSlugPath(at(`/s/${projectId}/Quarterly-plan`), projectId, "Quarterly plan"),
+    `/project/${projectId}/Quarterly-plan`,
+  );
+  assert.equal(
+    addressSlugPath(at(`/project/${projectId}/Quarterly-plan#goals`), projectId, "Quarterly plan"),
+    null,
+  );
+  assert.equal(addressSlugPath(at(`/project/${projectId}`), projectId, "日本語"), null);
+  assert.equal(addressSlugPath(at(`/project/${otherProject}`), projectId, "Plan"), null);
+  assert.equal(addressSlugPath(at(`/p/${id}`), projectId, "Plan"), null);
 });
 
 test("a session's title is read only while it shows its Page", () => {
@@ -227,4 +253,26 @@ test("a title that changes during the quiet time writes only the last one, once"
     [`/p/${id}/Plan-C`],
   );
   stop();
+});
+
+test("followTitleInAddress follows a Project's title when projectId is given", () => {
+  const projectId = `prj_${id}`;
+  const scheduler = new VirtualTimeScheduler();
+  const { writes, location, history } = browser(`/project/${projectId}?thread=t1#goals`);
+  const page = session("Plan");
+  const stop = followTitleInAddress(page, { projectId, history, location, scheduler });
+  advance(scheduler, ADDRESS_SLUG_DEBOUNCE_MS);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, `/project/${projectId}/Plan?thread=t1#goals`);
+  page.retitle("Annual review");
+  advance(scheduler, ADDRESS_SLUG_DEBOUNCE_MS);
+  assert.deepEqual(
+    writes.map((write) => write.path),
+    [
+      `/project/${projectId}/Plan?thread=t1#goals`,
+      `/project/${projectId}/Annual-review?thread=t1#goals`,
+    ],
+  );
+  stop();
+  assert.equal(page.listeners, 0);
 });

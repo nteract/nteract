@@ -131,7 +131,12 @@ import { setResponseHeaders } from "./response-headers.ts";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
-import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
+import {
+  PREVIEW_MANAGE,
+  publicPreviewResponse,
+  publicProjectPreviewResponse,
+} from "./published-preview.ts";
+import { isProjectId } from "../shared/routes.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
 import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
@@ -148,7 +153,6 @@ import {
 } from "./server-timing.ts";
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
-import { isProjectId } from "../shared/routes.ts";
 import { validPageId } from "./registration.ts";
 import {
   readPageImage,
@@ -185,6 +189,7 @@ import { checkArguments, hostArguments } from "./tool-arguments.ts";
 import { handleLinkPreview, readLinkRoute } from "./link-previews.ts";
 import { agentShellResponse } from "./agent-shell.ts";
 import { pageShellSlug, slugShellResponse } from "./page-shell.ts";
+import { readPageRoute } from "../shared/routes.ts";
 import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
 import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.ts";
 import { outputFrameAssets } from "./output-frame-config.ts";
@@ -1941,24 +1946,35 @@ const gateway = {
           env,
           url,
         );
-      if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
-        return json({ error: "Not found" }, 404);
-      // A Page link with a slug: the shell titled with the slug's words, for
-      // link previews (page-shell.ts).
-      const publicOrigin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
-      const card = socialCard(env);
-      const slug = pageShellSlug(request, url);
-      if (slug)
+      const projectPreview =
+        /^\/(?:project|s)\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(url.pathname);
+      if (projectPreview && isProjectId(projectPreview[1]))
         return await decorateHtmlResponse(
           agentShellResponse(
             request,
-            await publicPreviewResponse(request, env, url.pathname.split("/")[2], null, () =>
-              slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
-            ),
+            await publicProjectPreviewResponse(request, env, projectPreview[1], projectPreview[2]),
           ),
           env,
           url,
         );
+      if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
+        return json({ error: "Not found" }, 404);
+      // A Page or Project link with a slug: the shell titled with the slug's
+      // words, for link previews (page-shell.ts).
+      const publicOrigin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
+      const card = socialCard(env);
+      const slug = pageShellSlug(request, url);
+      if (slug) {
+        const route = readPageRoute(url.href);
+        const fallback = () => slugShellResponse(request, env.ASSETS, slug, publicOrigin, card);
+        const shell =
+          route.kind === "page"
+            ? await publicPreviewResponse(request, env, route.pageId, null, fallback)
+            : route.kind === "project"
+              ? await publicProjectPreviewResponse(request, env, route.projectId, null, fallback)
+              : await fallback();
+        return await decorateHtmlResponse(agentShellResponse(request, shell), env, url);
+      }
       return await decorateHtmlResponse(
         agentShellResponse(
           request,

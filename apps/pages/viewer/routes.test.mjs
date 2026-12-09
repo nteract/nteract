@@ -8,6 +8,10 @@ import {
   pageTitleSlug,
   pageLinkPath,
   pageUrl,
+  projectPath,
+  projectLinkPath,
+  projectUrl,
+  projectThreadUrl,
   sameScrollAddress,
   readPageRoute,
   shownThread,
@@ -205,12 +209,12 @@ test("a push carries the slug its caller gives; a replace keeps the shown one un
   writePageRoute(other, { history, location, slug: "Launch-plan" });
   writePageRoute(other, { history, location });
   writePageRoute(id, { history, location, replace: true, slug: "Renamed" });
-  writePageRoute(`prj_${id}`, { history, location, slug: "Ignored" });
+  writePageRoute(`prj_${id}`, { history, location, slug: "Project-plan" });
   assert.deepEqual(calls, [
     ["push", `/p/${other}/Launch-plan`],
     ["push", `/p/${other}`],
     ["replace", `/p/${id}/Renamed`],
-    ["push", `/project/prj_${id}`],
+    ["push", `/project/prj_${id}/Project-plan`],
   ]);
 });
 test("a copied link carries the title's slug, and falls back to the address's", () => {
@@ -223,10 +227,29 @@ test("a copied link carries the title's slug, and falls back to the address's", 
   assert.equal(copyLinkPath(id, at(`/p/${id}/Old-name`), "日本語"), `/p/${id}/Old-name`);
   assert.equal(copyLinkPath(id, at(`/p/${id}/Old-name`), ""), `/p/${id}/Old-name`);
   assert.equal(copyLinkPath(id, at(`/p/${other}/Old-name`), "view"), `/p/${id}`);
-  // A Project link takes no slug.
-  assert.equal(copyLinkPath(`prj_${id}`, at(`/p/${id}`), "Quarterly plan"), `/project/prj_${id}`);
+  // A Project link carries its title's slug, and falls back to its own address's slug.
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/p/${id}`), "Quarterly plan"),
+    `/project/prj_${id}/Quarterly-plan`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${id}/Old-name#goals`), "New name"),
+    `/project/prj_${id}/New-name`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${id}/Old-name`), "日本語"),
+    `/project/prj_${id}/Old-name`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/s/prj_${id}/Old-name`), ""),
+    `/project/prj_${id}/Old-name`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${other}/Old-name`), "view"),
+    `/project/prj_${id}`,
+  );
 });
-test("a copied link without a title keeps the slug the address shows for that Page", () => {
+test("a copied link without a title keeps the slug the address shows for that Page or Project", () => {
   const other = "2b160b47-6df1-4983-81eb-489ca5a26812";
   const at = (path) => `https://pages.example${path}`;
   assert.equal(copyLinkPath(id, at(`/p/${id}`)), `/p/${id}`);
@@ -238,6 +261,22 @@ test("a copied link without a title keeps the slug the address shows for that Pa
   assert.equal(copyLinkPath(id, at(`/p/${id}/%3Cscript%3E`)), `/p/${id}`);
   assert.equal(copyLinkPath(id, at("/")), `/p/${id}`);
   assert.equal(copyLinkPath(`prj_${id}`, at(`/p/${id}/My-Dashboard`)), `/project/prj_${id}`);
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${id}/My-Project#goals`)),
+    `/project/prj_${id}/My-Project`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/s/prj_${id}/My-Project/`)),
+    `/project/prj_${id}/My-Project`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${other}/My-Project`)),
+    `/project/prj_${id}`,
+  );
+  assert.equal(
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${id}/My.Project`)),
+    `/project/prj_${id}`,
+  );
 });
 test("a replace keeps the slug the address shows for the same Page; a push or another Page drops it", () => {
   const calls = [];
@@ -331,11 +370,11 @@ test("a Page's JSON routes are the Worker's, never a Page the app opens", () => 
     for (const path of [`/p/${id}/${file}`, `/p/${id}/${file}/`, `/p/${id}/${file}?v=1`])
       assert.equal(readPageRoute(path).kind, "missing", path);
 });
-test("a Project's JSON routes are the Worker's, never a Project the app opens", () => {
+test("a Project's JSON and preview routes are the Worker's, never a Project the app opens", () => {
   // The gateway answers /project/<id>/meta.json and /card.json; the older
   // /s/ form has no JSON routes and stays the app's, read as missing too.
   for (const projectId of [`prj_${id}`, `sp_${id}`])
-    for (const file of ["meta.json", "card.json"])
+    for (const file of ["meta.json", "card.json", "preview.json", "preview.png"])
       for (const path of [
         `/project/${projectId}/${file}`,
         `/project/${projectId}/${file}/`,
@@ -343,6 +382,99 @@ test("a Project's JSON routes are the Worker's, never a Project the app opens", 
         `/s/${projectId}/${file}`,
       ])
         assert.equal(readPageRoute(path).kind, "missing", path);
+});
+test("Project slugs, links, threads, and scroll identity match Page route parity", () => {
+  const projectId = `prj_${id}`;
+  const otherProject = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";
+  const project = (slug) => ({ kind: "project", projectId, path: `/project/${projectId}`, slug });
+  for (const [path, slug] of [
+    [`/project/${projectId}`, null],
+    [`/project/${projectId}/`, null],
+    [`/project/${projectId}/My-Project`, "My-Project"],
+    [`/project/${projectId}/My-Project/`, "My-Project"],
+    [`/project/${projectId}/My-Project#goals`, "My-Project"],
+    [`/project/${projectId}/My-Project?thread=t1`, "My-Project"],
+    [`/s/${projectId}/My-Project`, "My-Project"],
+    [`https://pages.example/project/${projectId}/Notes`, "Notes"],
+  ])
+    assert.deepEqual(readPageRoute(path), project(slug), path);
+  for (const bad of ["view", "View", "My.Project", "a".repeat(81), "%3Cscript%3E", "a/b"]) {
+    assert.equal(readPageRoute(`/project/${projectId}/${bad}`).kind, "missing", bad);
+    assert.equal(readPageRoute(`/s/${projectId}/${bad}`).kind, "missing", bad);
+  }
+  assert.equal(projectPath(projectId, "My-Project"), `/project/${projectId}/My-Project`);
+  assert.equal(projectPath(projectId, null), `/project/${projectId}`);
+  assert.throws(() => projectPath(projectId, "view"), /Invalid Project slug/);
+  assert.equal(
+    projectLinkPath({ project_id: projectId, title: "Launch plan" }),
+    `/project/${projectId}/Launch-plan`,
+  );
+  assert.equal(
+    projectLinkPath({ project_id: projectId, title: "日本語" }),
+    `/project/${projectId}`,
+  );
+  assert.equal(
+    projectUrl("https://pages.example", { project_id: projectId, title: "Launch plan" }),
+    `https://pages.example/project/${projectId}/Launch-plan`,
+  );
+  assert.equal(
+    projectUrl("https://pages.example", { project_id: projectId }),
+    `https://pages.example/project/${projectId}`,
+  );
+  assert.equal(
+    projectThreadUrl(
+      "https://pages.example",
+      { project_id: projectId, title: "Launch plan" },
+      "t 1",
+    ),
+    `https://pages.example/project/${projectId}/Launch-plan?thread=t%201`,
+  );
+  assert.equal(
+    sameScrollAddress(`/project/${projectId}`, `/project/${projectId}/Launch-plan`),
+    true,
+  );
+  assert.equal(sameScrollAddress(`/project/${projectId}/Old`, `/project/${projectId}/New`), true);
+  assert.equal(sameScrollAddress(`/s/${projectId}/Old`, `/project/${projectId}/New`), true);
+  assert.equal(sameScrollAddress(`/project/${projectId}`, `/project/${otherProject}`), false);
+
+  const calls = [];
+  const location = {};
+  const at = (path) => {
+    const url = new URL(path, "https://pages.example");
+    Object.assign(location, {
+      href: url.href,
+      pathname: url.pathname,
+      search: url.search,
+      hash: url.hash,
+    });
+  };
+  const history = Object.fromEntries(
+    ["pushState", "replaceState"].map((method) => [
+      method,
+      (state, _, path) => {
+        calls.push({ method, path });
+        at(path);
+      },
+    ]),
+  );
+  at("/inbox");
+  writePageRoute(projectId, { history, location, slug: "Launch", thread: "t 1" });
+  assert.equal(shownThread(projectId, location.href), "t 1");
+  assert.equal(shownThread(otherProject, location.href), null);
+  assert.equal(shownThread(id, location.href), null);
+  writePageRoute(projectId, { history, location, replace: true, slug: "Launch-B" });
+  at(`/s/${projectId}/Legacy?thread=t2#intro`);
+  assert.equal(shownThread(projectId, location.href), "t2");
+  writePageRoute(projectId, { history, location, replace: true });
+  writePageRoute(otherProject, { history, location, replace: true });
+  assert.deepEqual(calls, [
+    { method: "pushState", path: `/project/${projectId}/Launch?thread=t%201` },
+    { method: "replaceState", path: `/project/${projectId}/Launch-B?thread=t%201` },
+    { method: "replaceState", path: `/project/${projectId}/Legacy?thread=t2#intro` },
+    { method: "replaceState", path: `/project/${otherProject}#intro` },
+  ]);
+  at(`/project/${projectId}/Launch?thread=t1#goals`);
+  assert.equal(copyLinkPath(projectId, location.href, "Launch"), `/project/${projectId}/Launch`);
 });
 test("page and home navigation push history; canonicalization replaces without duplicating", () => {
   const calls = [];

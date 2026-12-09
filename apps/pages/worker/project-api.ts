@@ -12,7 +12,7 @@
  * no nonce is consumed and a retry with the new names applies once.
  */
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
-import { pageUrl, projectPath } from "../shared/routes.ts";
+import { pageUrl, projectUrl } from "../shared/routes.ts";
 import { HttpError } from "./auth.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
 
@@ -154,10 +154,10 @@ export function toProjectBody(operation: string, body: unknown): unknown {
  * Browser links for a successful result, the same over JSON and MCP: url for
  * a Page that still exists (a purge receipt carries `deleted`), url for a
  * Project, and url on each listed Page, search result or Project. Project content read with
- * read_page links to its Project. A Page's url carries its title's slug
- * (pageUrl) when the result has the title, and is `/p/<id>` when it doesn't:
- * nothing reads a title just to build a link, and the id alone opens the Page
- * either way.
+ * read_page links to its Project. A Page or Project's url carries its title's
+ * slug (pageUrl / projectUrl) when the result has the title, and is its bare
+ * path when it doesn't: nothing reads a title just to build a link, and the id
+ * alone opens the document either way.
  */
 export function withBrowserLinks(body: unknown, origin: string): unknown {
   if (!body || typeof body !== "object" || Array.isArray(body)) return body;
@@ -166,14 +166,20 @@ export function withBrowserLinks(body: unknown, origin: string): unknown {
   // A render link (render-links.ts) is its own address.
   if (out.kind === "render_link") return out;
   if (out.kind === "project" && typeof out.project_id === "string" && out.project_id)
-    out.url = new URL(projectPath(out.project_id), origin).href;
+    out.url = projectUrl(origin, {
+      project_id: out.project_id,
+      title: typeof out.title === "string" ? out.title : undefined,
+    });
   else if (typeof out.page_id === "string" && out.page_id && !out.deleted)
     out.url = pageUrl(origin, {
       page_id: out.page_id,
       title: typeof out.title === "string" ? out.title : undefined,
     });
   else if (typeof out.project_id === "string" && out.project_id && out.document_id)
-    out.url = new URL(projectPath(out.project_id), origin).href;
+    out.url = projectUrl(origin, {
+      project_id: out.project_id,
+      title: typeof out.title === "string" ? out.title : undefined,
+    });
   if (Array.isArray(out.pages))
     out.pages = out.pages.map((page) => ({
       ...(page && typeof page === "object" ? page : {}),
@@ -186,10 +192,14 @@ export function withBrowserLinks(body: unknown, origin: string): unknown {
     }));
   if (Array.isArray(out.projects))
     out.projects = out.projects.map((entry) => {
-      const record = entry as { project_id: string; [key: string]: unknown };
+      const record = entry as {
+        project_id: string;
+        title?: string | null;
+        [key: string]: unknown;
+      };
       return {
         ...record,
-        url: new URL(projectPath(record.project_id), origin).href,
+        url: projectUrl(origin, record),
       };
     });
   return out;

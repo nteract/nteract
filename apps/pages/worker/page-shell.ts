@@ -30,14 +30,19 @@ const CONDITIONAL = [
 ];
 
 /**
- * The slug `request` names a Page by, for a GET or HEAD of a Page route
- * that carries one; null otherwise.
+ * The slug `request` names a Page or Project by, for a GET or HEAD of a Page
+ * or Project route that carries one; null otherwise.
  */
 export function pageShellSlug(request: Request, url: URL = new URL(request.url)): string | null {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  if (!url.pathname.startsWith("/p/")) return null;
+  if (
+    !url.pathname.startsWith("/p/") &&
+    !url.pathname.startsWith("/project/") &&
+    !url.pathname.startsWith("/s/")
+  )
+    return null;
   const route = readPageRoute(url.href);
-  return route.kind === "page" ? route.slug : null;
+  return route.kind === "page" || route.kind === "project" ? route.slug : null;
 }
 
 /**

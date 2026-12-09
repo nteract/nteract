@@ -43,6 +43,7 @@ export type PublishedPreviewSession = {
 };
 export type PublishedPreviewProps = {
   session: PublishedPreviewSession;
+  projectId?: string | null;
   onBack?: () => void;
 };
 
@@ -52,7 +53,7 @@ const COVER_LAYOUTS: readonly [PreviewLayout, string][] = [
   ["caption", "Title below"],
 ];
 
-export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
+export function PublishedPreview({ session, projectId, onBack }: PublishedPreviewProps) {
   const id = useId();
   const visuals = useMemo(() => previewVisuals(), []);
   const [state, dispatch] = useReducer(
@@ -61,7 +62,7 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
     (): PreviewEditorState => ({
       name: "loading",
       draft: {
-        title: session.snapshot?.()?.title || "Untitled Page",
+        title: session.snapshot?.()?.title || (projectId ? "Untitled Project" : "Untitled Page"),
         author: "",
         description: "",
         visual: "text",
@@ -170,6 +171,9 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
     typeof state.value?.revision === "string" || typeof state.value?.revision === "number"
       ? String(state.value.revision)
       : "";
+  const publishedImagePath = projectId
+    ? `/project/${projectId}/preview.png?v=${publishedRevision}`
+    : `/p/${session.pageId}/preview.png?v=${publishedRevision}`;
   const errorText =
     typeof state.error === "string" ? state.error : state.error ? String(state.error) : "";
   return (
@@ -217,7 +221,7 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
               ) : showPublished ? (
                 <img
                   className="published-preview-image"
-                  src={`/p/${session.pageId}/preview.png?v=${publishedRevision}`}
+                  src={publishedImagePath}
                   alt="Currently published preview"
                 />
               ) : (
@@ -269,7 +273,7 @@ export function PublishedPreview({ session, onBack }: PublishedPreviewProps) {
                     <a
                       target="_blank"
                       rel="noreferrer"
-                      href={`/p/${session.pageId}/preview.png?v=${publishedRevision}`}
+                      href={publishedImagePath}
                       aria-label="Open published image"
                     >
                       <ArrowUpRight size={15} />

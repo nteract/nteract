@@ -38,7 +38,20 @@ test("links to this app's Pages and Projects open in place; everything else does
     [
       `/project/${project}#intro`,
       {
-        route: { kind: "project", projectId: project, path: `/project/${project}` },
+        route: { kind: "project", projectId: project, path: `/project/${project}`, slug: null },
+        anchor: "intro",
+        samePage: false,
+      },
+    ],
+    [
+      `/project/${project}/Launch-plan#intro`,
+      {
+        route: {
+          kind: "project",
+          projectId: project,
+          path: `/project/${project}`,
+          slug: "Launch-plan",
+        },
         anchor: "intro",
         samePage: false,
       },

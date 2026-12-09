@@ -39,7 +39,7 @@ export type PageRoute =
   | { kind: "projects"; path: string }
   | { kind: "inbox"; inbox: InboxView; path: string }
   | { kind: "pages"; library: LibraryView; path: string }
-  | { kind: "project"; projectId: string; path: string }
+  | { kind: "project"; projectId: string; path: string; slug: string | null }
   | { kind: "page"; pageId: string; path: string; slug: string | null }
   | { kind: "home"; library: LibraryView; path: string }
   | { kind: "missing" };
@@ -183,10 +183,38 @@ export const projectIdPattern =
 export const isProjectId = (id: unknown): id is string =>
   typeof id === "string" && projectIdPattern.test(id);
 
-export function projectPath(id: string): string {
+export function projectPath(id: string, slug: string | null = null): string {
   if (!isProjectId(id)) throw Error("Invalid Project ID");
-  return `/project/${id}`;
+  if (slug === null) return `/project/${id}`;
+  if (!isPageSlug(slug)) throw Error("Invalid Project slug");
+  return `/project/${id}/${slug}`;
 }
+
+/**
+ * The address a link to `project` (`{ project_id, title }`) carries: its
+ * title's slug after the id when the title gives one, else `/project/<id>`.
+ */
+export const projectLinkPath = (project: { project_id: string; title?: string | null }): string =>
+  projectPath(project.project_id, pageTitleSlug(project.title));
+
+/**
+ * The full URL of a link to `project` (`{ project_id, title }`) at `origin`. A
+ * caller without the title passes none and gets `/project/<id>`.
+ */
+export const projectUrl = (
+  origin: string | URL,
+  project: { project_id: string; title?: string | null },
+): string => new URL(projectLinkPath(project), origin).href;
+
+/**
+ * The full URL that opens comment thread `threadId` on `project` (`?thread=`,
+ * which shownThread reads).
+ */
+export const projectThreadUrl = (
+  origin: string | URL,
+  project: { project_id: string; title?: string | null },
+  threadId: string,
+): string => `${projectUrl(origin, project)}?thread=${encodeURIComponent(threadId)}`;
 
 // The index routes list what the account can open. /projects lists every
 // Project. The Pages library lists Pages at two addresses, / and /pages,
@@ -420,11 +448,13 @@ export function readPageRoute(input: string | URL): PageRoute {
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };
   }
   // /s/<id> links predate the Project name; they open the Project's own path.
-  const project = /^\/(?:project|s)\/([^/]+)\/?$/.exec(url.pathname);
-  if (project)
-    return isProjectId(project[1])
-      ? { kind: "project", projectId: project[1], path: projectPath(project[1]) }
-      : { kind: "missing" };
+  const project = /^\/(?:project|s)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+  if (project) {
+    const slug = project[2] ?? null;
+    if (!isProjectId(project[1]) || (slug !== null && !isPageSlug(slug)))
+      return { kind: "missing" };
+    return { kind: "project", projectId: project[1], path: projectPath(project[1]), slug };
+  }
   // `path` is the Page's canonical address, without the slug; `slug` is the
   // one the address carries (isPageSlug), or null.
   const match = /^\/p\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
@@ -442,32 +472,37 @@ export function readPageRoute(input: string | URL): PageRoute {
 
 /**
  * The path a "Copy link" action copies for Page or Project `id`, with `href`
- * the address showing now and `title` the Page's title when the caller has
- * it. A Page link carries the title's slug (pageTitleSlug). When the title
- * gives none, or no title is passed, it keeps the slug the address shows for
- * that same Page, read through readPageRoute; with neither it is `/p/<id>`.
- * Either way the slug is one isPageSlug admits.
+ * the address showing now and `title` the document's title when the caller has
+ * it. The link carries the title's slug (pageTitleSlug). When the title gives
+ * none, or no title is passed, it keeps the slug the address shows for that
+ * same Page or Project, read through readPageRoute; with neither it is the bare
+ * `/p/<id>` or `/project/<id>` path. Either way the slug is one isPageSlug
+ * admits.
  */
 export function copyLinkPath(
   id: string,
   href: string = globalThis.location?.href,
   title: string | null = null,
 ): string {
-  if (isProjectId(id)) return projectPath(id);
-  return pagePath(id, pageTitleSlug(title) ?? shownSlug(id, href));
+  const slug = pageTitleSlug(title) ?? shownSlug(id, href);
+  return isProjectId(id) ? projectPath(id, slug) : pagePath(id, slug);
 }
 
 /**
- * The thread `href` opens on Page `id` (`?thread=`), or null when it names
- * none or shows something else. Like a heading fragment, it names what the
- * visit opened; a Page's canonical path and its copied link never carry it.
+ * The thread `href` opens on Page or Project `id` (`?thread=`), or null when
+ * it names none or shows something else. Like a heading fragment, it names
+ * what the visit opened; a canonical path and its copied link never carry it.
  */
 export function shownThread(id: string, href: string = globalThis.location?.href): string | null {
   if (!href) return null;
   const url = new URL(href, "https://pages.invalid");
   const route = readPageRoute(url.href);
   const thread = url.searchParams.get("thread");
-  return route.kind === "page" && route.pageId === id && thread ? thread : null;
+  if (!thread) return null;
+  return (route.kind === "page" && route.pageId === id) ||
+    (route.kind === "project" && route.projectId === id)
+    ? thread
+    : null;
 }
 
 const FOCUS_RESERVED = new Set(["constructor", "prototype", "__proto__"]);
@@ -528,12 +563,14 @@ export function focusUrl(href: string, focus: FocusTarget | null): string {
 }
 
 /**
- * The slug address `href` shows for Page `id`, or null when it shows none
- * or shows something else.
+ * The slug address `href` shows for Page or Project `id`, or null when it
+ * shows none or shows something else.
  */
 function shownSlug(id: string, href: string | undefined): string | null {
   const shown = href ? readPageRoute(href) : null;
-  return shown?.kind === "page" && shown.pageId === id ? shown.slug : null;
+  if (shown?.kind === "page" && shown.pageId === id) return shown.slug;
+  if (shown?.kind === "project" && shown.projectId === id) return shown.slug;
+  return null;
 }
 
 // Modified and auxiliary clicks retain normal browser link behavior.
@@ -584,14 +621,10 @@ export function writePageRoute(id: string | null | undefined, options: WritePage
     location = globalThis.location,
     ...rest
   } = options;
-  const slug =
-    id && !isProjectId(id)
-      ? (given ?? (rest.replace ? shownSlug(id, location?.href) : null))
-      : null;
-  const thread =
-    id && !isProjectId(id)
-      ? (givenThread ?? (rest.replace ? shownThread(id, location?.href) : null))
-      : null;
+  const slug = id ? (given ?? (rest.replace ? shownSlug(id, location?.href) : null)) : null;
+  const thread = id
+    ? (givenThread ?? (rest.replace ? shownThread(id, location?.href) : null))
+    : null;
   const focus = id
     ? givenFocus !== undefined
       ? givenFocus
@@ -606,7 +639,7 @@ export function writePageRoute(id: string | null | undefined, options: WritePage
   const search = queryParts.length ? `?${queryParts.join("&")}` : "";
   const path = id
     ? isProjectId(id)
-      ? `${projectPath(id)}${search}`
+      ? `${projectPath(id, slug)}${search}`
       : `${pagePath(id, slug)}${search}`
     : "/";
   const fragment = !id
@@ -653,11 +686,11 @@ function readScrollState(state: unknown): ScrollEntry | null {
 
 /**
  * The part of `path` (pathname and search) a scroll position belongs to: a
- * Page route's canonical path, or `path` itself for any other route.
+ * Page or Project route's canonical path, or `path` itself for any other route.
  */
 const scrollAddress = (path: string): string => {
   const route = readPageRoute(path);
-  return route.kind === "page" ? route.path : path;
+  return route.kind === "page" || route.kind === "project" ? route.path : path;
 };
 /**
  * Whether a position measured at `a` counts at `b`.

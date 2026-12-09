@@ -1,16 +1,77 @@
-import { readPageRoute } from "../shared/routes.ts";
+import { isPageSlug, isProjectId, readPageRoute } from "../shared/routes.ts";
 // Optional, single-workspace Slack app. This adapter only consumes the public
 // publication envelope. Slack identity is never a Pages credential. Until an
 // account-linking flow exists, the flexpane shows that same public snapshot;
 // opening the Page uses Pages' normal access checks.
 import { HttpError } from "./auth.ts";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.ts";
-import { readPublishedPreview, previewImageUrl, previewDescription } from "./published-preview.ts";
+import {
+  readPublishedPreview,
+  readPublishedProjectPreview,
+  previewImageUrl,
+  projectPreviewImageUrl,
+  previewDescription,
+} from "./published-preview.ts";
 import { validPageId } from "./registration.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PublishedPreviewPublic = import("./published-preview.ts").PublishedPreviewPublic;
+export type SlackTarget = { kind: "page"; pageId: string } | { kind: "project"; projectId: string };
+
+function buildSlackEntity({
+  url,
+  sharedUrl,
+  externalRef,
+  displayType,
+  imageUrl,
+  fallbackDescription,
+  preview,
+}: {
+  url: string;
+  sharedUrl: string;
+  externalRef: { id: string; type: string };
+  displayType: string;
+  imageUrl: string | null;
+  fallbackDescription: string;
+  preview: PublishedPreviewPublic | null | undefined;
+}) {
+  return {
+    app_unfurl_url: sharedUrl,
+    url,
+    external_ref: externalRef,
+    entity_type: "slack#/entities/content_item",
+    entity_payload: {
+      attributes: {
+        title: { text: preview?.title ?? PRODUCT_NAME },
+        display_type: displayType,
+        ...(preview &&
+          imageUrl && {
+            metadata_last_modified: Math.floor(Date.parse(preview.published_at) / 1000),
+            full_size_preview: {
+              is_supported: true,
+              preview_url: imageUrl,
+              mime_type: preview.mime_type,
+            },
+          }),
+      },
+      fields: {
+        description: {
+          value: previewDescription(preview, fallbackDescription),
+        },
+        ...(preview &&
+          imageUrl && {
+            preview: {
+              type: "slack#/types/image",
+              alt_text: preview.title,
+              image_url: imageUrl,
+            },
+          }),
+      },
+      display_order: preview ? ["preview", "description"] : ["description"],
+    },
+  };
+}
 
 export function slackPreviewEntity(
   origin: string,
@@ -18,57 +79,57 @@ export function slackPreviewEntity(
   preview: PublishedPreviewPublic | null | undefined,
   sharedUrl: string = `${origin}/p/${pageId}`,
 ) {
-  return {
-    app_unfurl_url: sharedUrl,
+  return buildSlackEntity({
     url: `${origin}/p/${pageId}`,
-    external_ref: { id: pageId, type: "pages.page" },
-    entity_type: "slack#/entities/content_item",
-    entity_payload: {
-      attributes: {
-        title: { text: preview?.title ?? PRODUCT_NAME },
-        display_type: "Page",
-        ...(preview && {
-          metadata_last_modified: Math.floor(Date.parse(preview.published_at) / 1000),
-          full_size_preview: {
-            is_supported: true,
-            preview_url: previewImageUrl(origin, pageId, preview.revision),
-            mime_type: preview.mime_type,
-          },
-        }),
-      },
-      fields: {
-        description: {
-          value: previewDescription(preview),
-        },
-        ...(preview && {
-          preview: {
-            type: "slack#/types/image",
-            alt_text: preview.title,
-            image_url: previewImageUrl(origin, pageId, preview.revision),
-          },
-        }),
-      },
-      display_order: preview ? ["preview", "description"] : ["description"],
-    },
-  };
+    sharedUrl,
+    externalRef: { id: pageId, type: "pages.page" },
+    displayType: "Page",
+    imageUrl: preview ? previewImageUrl(origin, pageId, preview.revision) : null,
+    fallbackDescription: "Open this Page. Sign in to check your access.",
+    preview,
+  });
 }
 
-export function slackPageId(value: unknown, origin: string): string | null {
+export function slackProjectPreviewEntity(
+  origin: string,
+  projectId: string,
+  preview: PublishedPreviewPublic | null | undefined,
+  sharedUrl: string = `${origin}/project/${projectId}`,
+) {
+  return buildSlackEntity({
+    url: `${origin}/project/${projectId}`,
+    sharedUrl,
+    externalRef: { id: projectId, type: "pages.project" },
+    displayType: "Project",
+    imageUrl: preview ? projectPreviewImageUrl(origin, projectId, preview.revision) : null,
+    fallbackDescription: "Open this Project. Sign in to check your access.",
+    preview,
+  });
+}
+
+export function slackTarget(value: unknown, origin: string): SlackTarget | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
-    const route = readPageRoute(url.href);
-    return url.origin === origin &&
-      !url.username &&
-      !url.password &&
-      url.pathname.startsWith("/p/") &&
-      route.kind === "page" &&
-      validPageId(route.pageId)
-      ? route.pageId
-      : null;
+    if (url.origin !== origin || url.username || url.password) return null;
+    if (url.pathname.startsWith("/p/")) {
+      const route = readPageRoute(url.href);
+      return route.kind === "page" && validPageId(route.pageId)
+        ? { kind: "page", pageId: route.pageId }
+        : null;
+    }
+    const project = /^\/(?:project|s)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+    if (project && isProjectId(project[1]) && (project[2] === undefined || isPageSlug(project[2])))
+      return { kind: "project", projectId: project[1] };
+    return null;
   } catch {
     return null;
   }
+}
+
+export function slackPageId(value: unknown, origin: string): string | null {
+  const target = slackTarget(value, origin);
+  return target?.kind === "page" ? target.pageId : null;
 }
 
 export async function verifySlackSignature(
@@ -174,10 +235,18 @@ export async function handleSlackPreview(
       await Promise.all(
         links.slice(0, 5).map(async (link) => {
           const url = link && typeof link === "object" ? (link as { url?: unknown }).url : null;
-          const id = slackPageId(url, origin);
-          return id && typeof url === "string"
-            ? slackPreviewEntity(origin, id, await readPublishedPreview(env, id, 750), url)
-            : null;
+          const target = slackTarget(url, origin);
+          if (!target || typeof url !== "string") return null;
+          if (target.kind === "project") {
+            const resolved = await readPublishedProjectPreview(env, target.projectId, 750);
+            return slackProjectPreviewEntity(origin, target.projectId, resolved?.preview, url);
+          }
+          return slackPreviewEntity(
+            origin,
+            target.pageId,
+            await readPublishedPreview(env, target.pageId, 750),
+            url,
+          );
         }),
       )
     ).filter(Boolean);
@@ -190,9 +259,20 @@ export async function handleSlackPreview(
       await present("chat.unfurl", { ...target, metadata: { entities } });
     }
   } else if (event?.type === "entity_details_requested") {
-    const id = slackPageId(event.entity_url, origin);
-    if (id && typeof event.trigger_id === "string") {
-      const entity = slackPreviewEntity(origin, id, await readPublishedPreview(env, id, 750));
+    const target = slackTarget(event.entity_url, origin);
+    if (target && typeof event.trigger_id === "string") {
+      const entity =
+        target.kind === "project"
+          ? slackProjectPreviewEntity(
+              origin,
+              target.projectId,
+              (await readPublishedProjectPreview(env, target.projectId, 750))?.preview,
+            )
+          : slackPreviewEntity(
+              origin,
+              target.pageId,
+              await readPublishedPreview(env, target.pageId, 750),
+            );
       const { app_unfurl_url: _url, ...metadata } = entity;
       await present("entity.presentDetails", { trigger_id: event.trigger_id, metadata });
     }
