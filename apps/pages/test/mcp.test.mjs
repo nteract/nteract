@@ -801,7 +801,7 @@ test("MCP initialization guides title authoring and successful receipts preserve
     /Projects have editable content[\s\S]*url field; in chat, use \[Title\]\(url\) or bare url, never raw\/truncated page_id[\s\S]*opening_heading_repeats_title/,
   );
   const createTool = listedTools({}).find((tool) => tool.name === "create_page");
-  assert.match(createTool.description, /url with title slug[\s\S]*by title or url, never page_id/);
+  assert.match(createTool.description, /in chat, refer to it by title or url, never page_id/);
   const receipt = {
     page_id: pageId,
     heads: ["b".repeat(64)],

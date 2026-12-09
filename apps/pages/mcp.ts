@@ -389,7 +389,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "create_page",
-    "Create Page (returns url with title slug, revision; refer to it for people by title or url, never page_id). Omit project_id/parent_id for Your items.",
+    "Create Page (returns url, revision; in chat, refer to it by title or url, never page_id). Omit project_id/parent_id for Your items.",
     {
       title: string,
       markdown: string,
