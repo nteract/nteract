@@ -10,6 +10,7 @@ import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { chartSnapshot, mount, toColumnSet } from "./vega-chart.ts";
 import {
+  checkLayoutCollapse,
   cleanItem,
   compileChart,
   deniedLoader,
@@ -717,4 +718,267 @@ test("vega-frame compiles and renders interactive Vega-Lite with expressionInter
   assert.equal(el.querySelectorAll('path[role="graphics-symbol"]').length, 3);
 
   teardown();
+});
+
+test("compileChart clips truncated quantitative domains so horizontal bars, lines, and layered text do not collapse fit-x", async () => {
+  const vega = await import("vega");
+  const { expressionInterpreter } = await import("vega-interpreter");
+  const theme = { dark: false, text: "#111", muted: "#666", line: "#ddd", font: "sans-serif" };
+
+  const cases = [
+    [
+      "horizontal bar with truncated domain and cornerRadiusEnd",
+      {
+        $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+        width: 620,
+        height: 340,
+        data: {
+          values: [
+            { model: "gemini-4-neon (low)", family: "Google", v2: 0.948 },
+            { model: "claude-opus-5.5", family: "Anthropic", v2: 0.942 },
+            { model: "pinkling-2-small-v10-grpo (med)", family: "Pinkling v10", v2: 0.915 },
+          ],
+        },
+        mark: { type: "bar", cornerRadiusEnd: 4 },
+        encoding: {
+          x: { field: "v2", type: "quantitative", scale: { domain: [0.6, 1.0] } },
+          y: { field: "model", type: "nominal" },
+          color: { field: "family", type: "nominal", legend: { orient: "top", title: null } },
+        },
+      },
+    ],
+    [
+      "horizontal bar with domainMin and point selection",
+      {
+        width: 500,
+        height: 150,
+        data: {
+          values: [
+            { m: "alpha", v: 0.9 },
+            { m: "beta", v: 0.8 },
+          ],
+        },
+        params: [{ name: "pick", select: "point" }],
+        mark: "bar",
+        encoding: {
+          x: { field: "v", type: "quantitative", scale: { domainMin: 0.6 } },
+          y: { field: "m", type: "nominal" },
+          opacity: { condition: { param: "pick", value: 1 }, value: 0.3 },
+        },
+      },
+    ],
+    [
+      "layered bar + text with truncated domain",
+      {
+        width: 620,
+        height: 200,
+        data: {
+          values: [
+            { model: "alpha", v2: 0.98, lbl: "0.980" },
+            { model: "beta", v2: 0.85, lbl: "0.850" },
+          ],
+        },
+        encoding: { y: { field: "model", type: "nominal" } },
+        layer: [
+          {
+            mark: { type: "bar", cornerRadiusEnd: 4 },
+            encoding: { x: { field: "v2", type: "quantitative", scale: { domain: [0.6, 1.0] } } },
+          },
+          {
+            mark: { type: "text", align: "left", dx: 4 },
+            encoding: { x: { field: "v2", type: "quantitative" }, text: { field: "lbl" } },
+          },
+        ],
+      },
+    ],
+    [
+      "line with out-of-domain data",
+      {
+        width: 620,
+        height: 200,
+        data: {
+          values: [
+            { x: 0, y: 1 },
+            { x: 10, y: 2 },
+            { x: 15, y: 5 },
+            { x: 20, y: 4 },
+          ],
+        },
+        mark: "line",
+        encoding: {
+          x: { field: "x", type: "quantitative", scale: { domain: [10, 20] } },
+          y: { field: "y", type: "quantitative" },
+        },
+      },
+    ],
+    [
+      "horizontal bar with explicit autosize fit-x and truncated domain",
+      {
+        width: 500,
+        height: 150,
+        autosize: "fit-x",
+        data: {
+          values: [
+            { m: "alpha", v: 0.9 },
+            { m: "beta", v: 0.8 },
+          ],
+        },
+        mark: { type: "bar", cornerRadiusEnd: 4 },
+        encoding: {
+          x: { field: "v", type: "quantitative", scale: { domain: [0.6, 1.0] } },
+          y: { field: "m", type: "nominal" },
+        },
+      },
+    ],
+    [
+      "point with interval brush and truncated domain",
+      {
+        width: 500,
+        height: 150,
+        data: {
+          values: [
+            { x: 0, y: 1 },
+            { x: 12, y: 2 },
+            { x: 18, y: 5 },
+          ],
+        },
+        params: [{ name: "brush", select: "interval" }],
+        mark: "point",
+        encoding: {
+          x: { field: "x", type: "quantitative", scale: { domain: [10, 20] } },
+          y: { field: "y", type: "quantitative" },
+        },
+      },
+    ],
+  ];
+
+  for (const [label, spec] of cases) {
+    const compiled = compileChart(spec, 640, themeConfig(theme, textLimits(spec, 640)));
+    const view = new vega.View(vega.parse(compiled, undefined, { ast: true }), {
+      expr: expressionInterpreter,
+      renderer: "none",
+    });
+    await view.runAsync();
+    assert.ok(view.width() > 100, `${label}: expected positive plot width, got ${view.width()}`);
+    assert.ok(
+      view.origin()[0] < spec.width,
+      `${label}: expected origin inside viewBox, got ${view.origin()[0]}`,
+    );
+    assert.doesNotThrow(() => checkLayoutCollapse(compiled, view), label);
+    if (spec.params?.some((p) => p.select === "interval")) {
+      const brushMarks = (compiled.marks ?? []).filter(
+        (m) =>
+          typeof m.name === "string" && (m.name.endsWith("_brush") || m.name.endsWith("_brush_bg")),
+      );
+      assert.equal(brushMarks.length, 2, `${label}: expected brush overlay marks preserved`);
+    }
+    if (spec.layer) {
+      const textMarks = (compiled.marks ?? []).filter((m) => m.type === "text");
+      assert.equal(textMarks.length, 1, `${label}: expected text layer mark`);
+      assert.equal(textMarks[0].clip, undefined, `${label}: text mark should stay unclipped`);
+    }
+    view.finalize();
+  }
+});
+
+test("mountVegaChart fails with an error instead of reporting ready when fit-x collapses to zero width", async (t) => {
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+    url: "https://pages.test/",
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    SVGElement: globalThis.SVGElement,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    SVGElement: dom.window.SVGElement,
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+    dom.window.close();
+  });
+
+  const el = dom.window.document.getElementById("root");
+  el.getBoundingClientRect = () => ({
+    width: 600,
+    height: 300,
+    top: 0,
+    left: 0,
+    right: 600,
+    bottom: 300,
+  });
+
+  const collapsedSpec = {
+    width: 40,
+    height: 120,
+    data: { values: [{ category: "very long category label that exceeds 40px", value: 10 }] },
+    mark: "bar",
+    encoding: {
+      x: { field: "value", type: "quantitative" },
+      y: { field: "category", type: "nominal" },
+    },
+  };
+  const model = { get: () => null, on() {} };
+  const host = {
+    getContext: () => ({ theme: "light", styles: { variables: {} } }),
+    onContextChange: () => () => {},
+  };
+
+  await assert.rejects(
+    () =>
+      mountVegaChart(collapsedSpec)({
+        model,
+        el,
+        signal: new AbortController().signal,
+        host,
+      }),
+    /collapsed to 0px width/,
+  );
+});
+
+test("checkLayoutCollapse ignores composite specs whose top-level width/height are zero", async () => {
+  const vega = await import("vega");
+  const { expressionInterpreter } = await import("vega-interpreter");
+  const theme = { dark: false, text: "#111", muted: "#666", line: "#ddd", font: "sans-serif" };
+  const composite = {
+    data: {
+      values: [
+        { g: "g1", a: "x", b: 1 },
+        { g: "g2", a: "y", b: 2 },
+      ],
+    },
+    mark: "bar",
+    encoding: {
+      column: { field: "g", type: "nominal" },
+      x: { field: "a", type: "nominal" },
+      y: { field: "b", type: "quantitative" },
+    },
+  };
+  const compiled = compileChart(composite, 640, themeConfig(theme, textLimits(composite, 640)));
+  const view = new vega.View(vega.parse(compiled, undefined, { ast: true }), {
+    expr: expressionInterpreter,
+    renderer: "none",
+  });
+  await view.runAsync();
+  assert.doesNotThrow(() => checkLayoutCollapse(compiled, view));
+  view.finalize();
+});
+
+test("themeConfig applies theme text and rule colors for dark mode readability", () => {
+  const dark = themeConfig({
+    dark: true,
+    text: "#f3f4f6",
+    muted: "#9ca3af",
+    line: "#374151",
+    font: "sans-serif",
+  });
+  assert.equal(dark.text.fill, "#f3f4f6");
+  assert.equal(dark.rule.color, "#9ca3af");
 });
