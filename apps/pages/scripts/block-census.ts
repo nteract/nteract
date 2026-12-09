@@ -126,13 +126,32 @@ async function newestEpoch(dir: string): Promise<string | null> {
   return null;
 }
 
-/** Copy a live SQLite file and its WAL into `into`, and open the copy. */
-async function openCopy(file: string, into: string): Promise<DatabaseSync> {
-  for (const suffix of ["", "-wal", "-shm"])
-    await copyFile(file + suffix, join(into, `db.sqlite${suffix}`)).catch((error) => {
-      if (suffix === "" || error.code !== "ENOENT") throw error;
-    });
-  return new DatabaseSync(join(into, "db.sqlite"));
+/** Size and modification time of a file and its WAL, to see whether they changed. */
+async function fingerprint(file: string): Promise<string> {
+  const parts = [];
+  for (const suffix of ["", "-wal"]) {
+    const info = await stat(file + suffix).catch(() => null);
+    parts.push(info ? `${info.size}:${info.mtimeMs}` : "-");
+  }
+  return parts.join("/");
+}
+
+/** Copy a live SQLite file and its WAL into `into`, and open the copy. A copy
+ * counts only if neither file changed while it was taken; otherwise a
+ * checkpoint could leave frames in neither copy, so it tries again. SQLite
+ * rebuilds the shared-memory index from the WAL, so that is not copied. */
+async function openCopy(file: string, into: string, attempts = 5): Promise<DatabaseSync> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const before = await fingerprint(file);
+    await rm(join(into, "db.sqlite-wal"), { force: true });
+    for (const suffix of ["", "-wal"])
+      await copyFile(file + suffix, join(into, `db.sqlite${suffix}`)).catch((error) => {
+        if (suffix === "" || error.code !== "ENOENT") throw error;
+      });
+    if ((await fingerprint(file)) === before) return new DatabaseSync(join(into, "db.sqlite"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`${file} kept changing while it was copied; try again`);
 }
 
 /** Rows from the celld D1 database that holds the catalog tables. */

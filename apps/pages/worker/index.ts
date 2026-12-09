@@ -8212,6 +8212,7 @@ export class Page {
         // runs outside the admission queue and writes only its D1 row.
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
+        if (request.method !== "POST") throw new HttpError(405, "Method not allowed");
         if (!blockStatsEnabled(this.env)) throw new HttpError(404, "Not found");
         if (!this.metadata || pageState(this.metadata) !== "active")
           return json({ outcome: "unavailable", state: pageState(this.metadata) });

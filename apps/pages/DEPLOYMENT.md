@@ -181,7 +181,7 @@ catalog D1 table `pages_catalog_page_blocks`: the block count, top-level nodes
 per block and blank blocks. Counts only, never titles or text. A host writes
 its row with each content-activity flush. The hourly cron asks up to 24 active
 Pages without a current row to write theirs, four at a time, so a deployment of
-N Pages fills in about N / 24 hours after the build lands. Catalog migration 9
+N Pages fills in about N / 24 hours after the build lands. Catalog migration 10
 adds the table; older builds ignore it. `PAGES_BLOCK_STATS=false` turns off
 the writes and the backfill.
 

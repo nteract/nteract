@@ -83,7 +83,8 @@ export function blockStatsStatement(
       `INSERT INTO pages_catalog_page_blocks
         (page_id, stats_version, content_updated_at, blocks, nodes, max_block_nodes,
           blank_blocks, one_node_per_block, nodes_per_block, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+      WHERE EXISTS (SELECT 1 FROM pages_catalog_pages WHERE page_id = ?1 AND state != 'deleted')
       ON CONFLICT (page_id) DO UPDATE SET
         stats_version = excluded.stats_version,
         content_updated_at = excluded.content_updated_at,

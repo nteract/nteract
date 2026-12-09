@@ -3577,6 +3577,7 @@ test("a Page host writes its block stats with a content report and when the back
     appendBlock(draft, "Three.", "block-b");
   });
   host.handle = { doc: () => doc, broadcast() {} };
+  await host.reportIndex({ title: "Plan", observedAt: at(1) });
   const row = () =>
     f.db.rows(
       "SELECT blocks, nodes_per_block, content_updated_at FROM pages_catalog_page_blocks WHERE page_id = ?",
@@ -3595,6 +3596,8 @@ test("a Page host writes its block stats with a content report and when the back
     host.fetch(
       new Request(`https://pages.internal${BLOCK_STATS_ROUTE}`, { method: "POST", headers }),
     );
+  const get = await host.fetch(new Request(`https://pages.internal${BLOCK_STATS_ROUTE}`));
+  assert.equal(get.status, 405);
   const refused = await ask({ authorization: "Bearer token" });
   assert.equal(refused.status, 403, "only the backfill reaches the route");
   assert.equal(row(), undefined);

@@ -37,7 +37,8 @@ async function catalog(t, extra = {}) {
 }
 
 test("a later content time replaces a row and an earlier one does not", async (t) => {
-  const { env, row } = await catalog(t);
+  const { env, addPage, row } = await catalog(t);
+  addPage(1);
   const write = (blocks, contentUpdatedAt) =>
     reportBlockStats(env, testCtx, { pageId: id(1), report: report(blocks), contentUpdatedAt });
   await write(2, "2026-12-08T10:00:00.000Z");
@@ -52,7 +53,8 @@ test("a later content time replaces a row and an earlier one does not", async (t
 });
 
 test("a newer stats version replaces a row whatever its content time", async (t) => {
-  const { db, env, row } = await catalog(t);
+  const { db, env, addPage, row } = await catalog(t);
+  addPage(1);
   await reportBlockStats(env, testCtx, {
     pageId: id(1),
     report: report(2),
@@ -66,6 +68,29 @@ test("a newer stats version replaces a row whatever its content time", async (t)
   }).run();
   assert.equal(row(1).blocks, 5);
   assert.equal(row(1).stats_version, BLOCK_STATS_VERSION);
+
+  // A row from a newer build keeps it against this build, even at a later time.
+  db.sqlite.exec(`UPDATE pages_catalog_page_blocks SET stats_version = ${BLOCK_STATS_VERSION + 1}`);
+  await reportBlockStats(env, testCtx, {
+    pageId: id(1),
+    report: report(7),
+    contentUpdatedAt: "2026-12-09T00:00:00.000Z",
+  });
+  assert.equal(row(1).blocks, 5);
+  assert.equal(row(1).stats_version, BLOCK_STATS_VERSION + 1);
+});
+
+test("no row is written for a deleted or unlisted Page", async (t) => {
+  const { env, addPage, row } = await catalog(t);
+  addPage(1, "deleted");
+  for (const n of [1, 2])
+    await reportBlockStats(env, testCtx, {
+      pageId: id(n),
+      report: report(2),
+      contentUpdatedAt: null,
+    });
+  assert.equal(row(1), undefined, "a write that lands after the tombstone");
+  assert.equal(row(2), undefined, "a Page the catalog does not list");
 });
 
 test("the backfill asks a bounded number of active Pages without a current row", async (t) => {
