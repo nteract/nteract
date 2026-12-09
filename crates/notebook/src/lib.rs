@@ -2132,7 +2132,7 @@ mod tests {
     fn hosted_notebook_locator_is_canonical_and_secret_free() {
         assert_eq!(
             normalize_hosted_notebook_locator(
-                "  https://Preview.Runt.Run/n/cloud-123/edit?token=secret#cell-1  "
+                "  https://Notebooks.Example.Com/n/cloud-123/edit?token=secret#cell-1  "
             )
             .expect("valid hosted notebook URL"),
             "https://notebooks.example.com/n/cloud-123"

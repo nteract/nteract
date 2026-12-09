@@ -1514,7 +1514,7 @@ mod tests {
     #[test]
     fn cloud_origin_normalizes_to_scheme_host_port() {
         assert_eq!(
-            cloud_origin("https://Preview.Runt.Run/some/path?x=1").unwrap(),
+            cloud_origin("https://Notebooks.Example.Com/some/path?x=1").unwrap(),
             "https://notebooks.example.com"
         );
         assert_eq!(
