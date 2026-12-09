@@ -298,3 +298,43 @@ test("authsu setup and the agent guide describe this Pages account and its shari
   assert.match(instructions, /your organization appears under Link access/);
   assert.doesNotMatch(instructions, /email is the sharing entry point/);
 });
+
+test("authsu with PAGES_AUTHSU_OAUTH_MODE=pages keeps Pages OAuth recipes on /connect and /llms.txt", async () => {
+  const base = {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth.example.org",
+    PAGES_AUTHSU_OAUTH_MODE: "pages",
+  };
+  for (const egress of [false, true]) {
+    const deployment = {
+      ...base,
+      ...(egress && { PAGES_OAUTH_METADATA_EGRESS: "public-https" }),
+    };
+    const setup = await worker.fetch(new Request(origin + "/connect"), deployment);
+    const guide = await worker.fetch(new Request(origin + "/llms.txt"), deployment);
+    assert.equal(setup.status, 200);
+    assert.equal(guide.status, 200);
+    const dom = new JSDOM(await setup.text()).window.document;
+    const kilo = JSON.parse(dom.getElementById("kilo-config").textContent).mcp.pages.oauth;
+    assert.equal(kilo.clientId, egress ? undefined : "pages-kilo");
+    assert.equal(kilo.scope, "pages:read pages:write offline_access");
+    assert.match(dom.body.textContent, /Access tokens last 10 minutes/);
+    assert.doesNotMatch(dom.body.textContent, /kilo\.ai\/docs\/oauth\/kilo\/client\.json/);
+    const instructions = await guide.text();
+    assert.match(instructions, /\/\.well-known\/oauth-authorization-server/);
+    assert.match(instructions, /Email invitations cannot be claimed here/);
+    assert.match(instructions, /your organization appears under Link access/);
+  }
+
+  const transition = await worker.fetch(new Request(origin + "/connect"), {
+    ...base,
+    PAGES_AUTHSU_OAUTH_MODE: "transition",
+  });
+  assert.equal(transition.status, 200);
+  const transitionDom = new JSDOM(await transition.text()).window.document;
+  assert.equal(
+    JSON.parse(transitionDom.getElementById("kilo-config").textContent).mcp.pages.oauth.clientId,
+    "https://kilo.ai/docs/oauth/kilo/client.json",
+  );
+  assert.match(transitionDom.body.textContent, /Access tokens last 15 minutes/);
+});

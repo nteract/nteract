@@ -8,6 +8,7 @@ import {
   randomSecret,
   sealServerSecret,
   secretHash,
+  serializeServerSession,
   serverSessionContext,
   serverSessionId,
   SERVER_SESSION_COOKIE,
@@ -76,13 +77,15 @@ async function signIn(env, principal = person) {
   const token = randomSecret(),
     id = await serverSessionId(env, token);
   const context = serverSessionContext(env, origin);
+  const namespace = env.PAGES_AUTHSU_URL ? "user:authsu" : "user:anaconda";
+  const bundle = env.PAGES_AUTHSU_URL ? { kind: "authsu" } : {};
   const app = await createServerAppSession(
     env,
     {
       principal,
       metadata: {
         provider: "oidc",
-        principalNamespace: "user:anaconda",
+        principalNamespace: namespace,
         displayName: "Example Person",
         email: "person@example.invalid",
         emailVerified: true,
@@ -98,8 +101,8 @@ async function signIn(env, principal = person) {
     .bind(
       id,
       context,
-      JSON.stringify(app),
-      await sealServerSecret(env, {}, `session:${id}:${context}`),
+      serializeServerSession(app, bundle),
+      await sealServerSecret(env, bundle, `session:${id}:${context}`),
       now + 3600,
       now + 7200,
       now + 86400,
@@ -131,7 +134,11 @@ async function connectAgent(env, login, clientId = "pages-kilo", redirectUri = k
   });
   const screen = await handleOAuth(get("/oauth/authorize?" + query, { cookie: login.cookie }), env);
   const text = await screen.text();
-  const field = (name) => text.match(new RegExp(`name="${name}" value="([^"]+)"`))[1];
+  const field = (name) => {
+    const match = text.match(new RegExp(`name="${name}" value="([^"]+)"`));
+    assert.ok(match, `Consent screen (${screen.status}) is missing ${name}`);
+    return match[1];
+  };
   const approved = await handleOAuth(
     post(
       "/oauth/authorize",
@@ -413,6 +420,79 @@ test("the connected agents list shows the caller's live connections without secr
     const refused = await call(env, "/api/auth/grants", options);
     assert.equal(refused.status, status, JSON.stringify(options));
   }
+});
+
+test("Pages renews and revokes legacy grants after new connections move to authsu", async (t) => {
+  const env = fixture(t);
+  env.PAGES_AUTHSU_URL = "https://auth.example";
+  env.PAGES_AUTHSU_OAUTH_MODE = "pages";
+  const principal = "user:authsu:person";
+  const login = await signIn(env, principal);
+  const local = await handleOAuth(get("/.well-known/oauth-protected-resource/mcp"), env);
+  assert.deepEqual((await local.json()).authorization_servers, [origin]);
+  const tokens = await connectAgent(env, login);
+  assert.ok(tokens.refresh_token);
+  const whoami = (token) =>
+    call(env, "/whoami", { headers: { Authorization: `Bearer ${token.access_token}` } });
+  assert.equal((await whoami(tokens)).status, 200);
+  const refresh = (token) =>
+    post("/oauth/token", {
+      client_id: "pages-kilo",
+      grant_type: "refresh_token",
+      refresh_token: token.refresh_token,
+    });
+  // In pages mode, grants list without reconnect_recommended and refresh normally.
+  const pagesGrants = await call(env, "/api/auth/grants", { cookie: login.cookie });
+  assert.equal(pagesGrants.status, 200);
+  const pagesAgents = (await pagesGrants.json()).agents;
+  assert.equal(pagesAgents.length, 1);
+  assert.equal(pagesAgents[0].reconnect_recommended, undefined);
+  const refreshedInPages = await worker.fetch(refresh(tokens), env);
+  assert.equal(refreshedInPages.status, 200);
+  const current = await refreshedInPages.json();
+  assert.notEqual(current.refresh_token, tokens.refresh_token);
+  assert.equal((await whoami(current)).status, 200);
+
+  env.PAGES_AUTHSU_OAUTH_MODE = "transition";
+
+  const metadata = await handleOAuth(get("/.well-known/oauth-protected-resource/mcp"), env);
+  assert.deepEqual((await metadata.json()).authorization_servers, [env.PAGES_AUTHSU_URL]);
+  for (const path of ["/.well-known/oauth-authorization-server", "/oauth/authorize"]) {
+    assert.equal((await handleOAuth(get(path), env)).status, 404);
+  }
+  assert.equal((await whoami(current)).status, 200);
+  const code = await handleOAuth(
+    post("/oauth/token", { client_id: "pages-kilo", grant_type: "authorization_code" }),
+    env,
+  );
+  assert.equal(code.status, 400);
+  assert.equal((await code.json()).error, "unsupported_grant_type");
+
+  assert.equal(
+    (await handleOAuth(refresh(current), { ...env, PAGES_AUTHSU_OAUTH_MODE: undefined })).status,
+    404,
+  );
+  const rotated = await worker.fetch(refresh(current), env);
+  assert.equal(rotated.status, 200);
+  const renewed = await rotated.json();
+  assert.notEqual(renewed.refresh_token, current.refresh_token);
+  assert.equal((await whoami(renewed)).status, 200);
+
+  const response = await call(env, "/api/auth/grants", { cookie: login.cookie });
+  assert.equal(response.status, 200);
+  const { agents } = await response.json();
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].reconnect_recommended, true);
+
+  const revoked = await worker.fetch(
+    post("/oauth/revoke", { client_id: "pages-kilo", token: renewed.refresh_token }),
+    env,
+  );
+  assert.equal(revoked.status, 200);
+  assert.equal((await whoami(renewed)).status, 401);
+  const refused = await worker.fetch(refresh(renewed), env);
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).error, "invalid_grant");
 });
 
 test("disconnecting one agent revokes that connection only", async (t) => {

@@ -79,14 +79,13 @@ function oauthSetupPrompt(origin: string) {
  * URL; authsu reads Kilo's callback from the document. */
 export const KILO_CLIENT_METADATA_URL = "https://kilo.ai/docs/oauth/kilo/client.json";
 
-export function kiloConfig(origin: string, metadataEnabled: boolean, provider?: IdentityProvider) {
-  const oauth =
-    provider?.id === "authsu"
-      ? { clientId: KILO_CLIENT_METADATA_URL, scope: "pages:read pages:write" }
-      : {
-          ...(metadataEnabled ? {} : { clientId: "pages-kilo" }),
-          scope: "pages:read pages:write offline_access",
-        };
+export function kiloConfig(origin: string, metadataEnabled: boolean, authsuOAuth = false) {
+  const oauth = authsuOAuth
+    ? { clientId: KILO_CLIENT_METADATA_URL, scope: "pages:read pages:write" }
+    : {
+        ...(metadataEnabled ? {} : { clientId: "pages-kilo" }),
+        scope: "pages:read pages:write offline_access",
+      };
   return JSON.stringify(
     {
       mcp: {

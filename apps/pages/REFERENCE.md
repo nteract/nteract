@@ -3827,7 +3827,10 @@ and `/project/<project_id>/meta.json` and `card.json`
 ([Link previews](#link-previews)). OAuth metadata is public at
 `/.well-known/oauth-protected-resource/mcp` and
 `/.well-known/oauth-authorization-server`; authorization, token exchange/refresh,
-and revocation use `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke`.
+and revocation use `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke`
+when Pages issues the grants. The [authsu resource server](DEPLOYMENT.md#authsu-oauth-resource-server)
+advertises authsu for new connections. A deployment in transition can keep
+refresh and revocation available for already-issued Pages grants.
 
 Every address an agent reads or sends is a `node_id`: the Automerge op id,
 `<counter>@<actor hex>`, of a top-level node's opening marker, a table row's

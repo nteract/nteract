@@ -2144,6 +2144,7 @@ test("the account menu lists connected agents, disconnects one and signs out eve
     {
       id: handle(1),
       name: "Kilo",
+      reconnect_recommended: true,
       scope: "pages:read pages:write",
       created_at: "2026-11-01T12:00:00.000Z",
       expires_at: "2026-12-01T12:00:00.000Z",
@@ -2179,6 +2180,8 @@ test("the account menu lists connected agents, disconnects one and signs out eve
   await click(menuButton("Connected agents"));
   await settle();
   assert.deepEqual(listed(), ["Kilo", "ChatGPT"]);
+  const migration = document.querySelector('.connected-agents-dialog a[href="/connect"]');
+  assert.equal(migration?.textContent, "reconnect through the new sign-in");
   // The list and the sign-out action cover grants approved through Pages.
   const copy = document.querySelector(".connected-agents-dialog").textContent;
   assert.match(copy, /permissions you approved through Pages sign-in/);
@@ -2190,6 +2193,7 @@ test("the account menu lists connected agents, disconnects one and signs out eve
   await click(document.querySelector(`[aria-label="Disconnect Kilo"]`));
   await settle();
   assert.deepEqual(listed(), ["ChatGPT"]);
+  assert.equal(document.querySelector('.connected-agents-dialog a[href="/connect"]'), null);
   assert.ok(app.requests.includes(`/api/auth/grants/${handle(1)}/revoke`));
 
   // Sign out everywhere asks first, and Cancel goes back.

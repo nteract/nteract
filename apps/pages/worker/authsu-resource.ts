@@ -6,8 +6,8 @@
  * its token from authsu directly, for `resource=<origin>` or, for an MCP
  * client, `resource=<origin>/mcp`, and presents it here as
  * `Authorization: Bearer susu_at_...`. Pages is then only a resource server.
- * It runs no authorize, token or revoke endpoint of its own and keeps no grant
- * for these tokens.
+ * Pages keeps no grant for authsu tokens. Its old token and revoke routes
+ * can stay available during a transition for Pages-issued grants only.
  *
  * authsu access tokens are opaque and read live, so Pages can't verify one
  * itself. It asks authsu, with `POST <issuer>/oauth/introspect` (RFC 7662),
@@ -47,7 +47,7 @@
  * for another audience, issuer or expiry is authsu failing the question, not a
  * good token. */
 
-import { authsuPrincipalNamespace, authsuSignIn } from "./authsu-config.ts";
+import { authsuOAuthMode, authsuPrincipalNamespace, authsuSignIn } from "./authsu-config.ts";
 import { authsuOrganizationId } from "./authsu-directory.ts";
 import { authsuClientSecret, basicAuthorization } from "./authsu-http.ts";
 
@@ -164,14 +164,14 @@ export const isPagesAudience = (
 ): boolean => aud === config.resource || aud === config.mcpResource;
 
 /** This deployment's authsu resource-server settings, or null when it doesn't
- * sign in with authsu. The same `PAGES_AUTHSU_URL` checks as sign-in apply,
+ * use authsu for agent OAuth. The same `PAGES_AUTHSU_URL` checks as sign-in apply,
  * and a set but unusable value throws. */
 export function authsuResource(
   env: PagesEnv,
   request: Pick<Request, "url">,
 ): AuthsuResourceConfig | null {
   const config = authsuSignIn(env, request);
-  if (!config) return null;
+  if (!config || authsuOAuthMode(env) === "pages") return null;
   return {
     issuer: config.issuer,
     origin: config.origin,
