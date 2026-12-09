@@ -235,6 +235,31 @@ test("GET llms.txt is a compact index and every sub-guide is readable without au
     assert.ok(guide.includes(value), value);
   for (const [, example] of index.matchAll(/```json\n([\s\S]*?)\n```/g))
     assert.doesNotThrow(() => JSON.parse(example));
+
+  // Unknown /llms/* paths 404 with a complete list of valid paths, and every
+  // /llms/* link across all guides resolves with 200.
+  const notFound = await worker.fetch(new Request(origin + "/llms/does-not-exist.txt"), env);
+  assert.equal(notFound.status, 404);
+  const notFoundBody = await notFound.text();
+  const validPaths = notFoundBody.split("\n").filter((line) => line.startsWith("/llms"));
+  assert.ok(validPaths.includes("/llms.txt"));
+  for (const validPath of validPaths) {
+    const check = await worker.fetch(new Request(origin + validPath), env);
+    assert.equal(check.status, 200, `404 list entry ${validPath} did not return 200`);
+  }
+  const linkedPaths = new Set();
+  for (const text of Object.values(served)) {
+    for (const [, linkPath] of text.matchAll(
+      new RegExp(
+        `${origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/llms(?:/[a-z0-9./-]+)?\\.txt)`,
+        "g",
+      ),
+    ))
+      linkedPaths.add(linkPath);
+  }
+  for (const linkedPath of linkedPaths) {
+    assert.ok(validPaths.includes(linkedPath), `linked path ${linkedPath} missing from 404 list`);
+  }
 });
 
 test("guide URLs use deployment configuration instead of request headers or credentials", async (t) => {

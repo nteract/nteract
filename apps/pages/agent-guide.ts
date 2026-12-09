@@ -283,8 +283,9 @@ ${guideEntry(origin, "/llms/mcp.txt")}
 
 ${part.quickStartConnect}
 
-Then read a Page from that list, or create one. Every write takes a non-empty
-nonce (1–128 non-control characters), new for each request:
+Then read a Page from that list, or create one. In MCP, call the tool named by
+\`operation\` with \`arguments\`. Every write takes a non-empty nonce (1–128
+non-control characters), new for each request:
 
 \`\`\`json
 {"operation":"read_page","arguments":{"page_id":"<page_id from list_pages>","comments":"none"}}
@@ -329,8 +330,8 @@ project_id instead of page_id:
 
 Content tools accept exactly one of page_id or project_id: read_page,
 read_asset, read_page_changes, edit_page, list_page_comments,
-manage_page_comment, reply_page_comment and create_page_asset_upload.
-list_page_comments with neither reads your comment queue.
+manage_page_comment and create_page_asset_upload (the JSON API also accepts
+reply_page_comment). list_page_comments with neither reads your comment queue.
 A project_id address needs read access to the Project and never widens it; the
 content document's own permissions still decide each operation. For retries,
 replace only the selector in the same payload position; keep all other
@@ -374,7 +375,7 @@ ${part.authErrorItems}
 - edit_conflict, resync_required: see ${link(origin, "/llms/editing.txt", "Editing")}.
 - unsupported_schema_feature: Page uses features this build cannot edit (\`unsupported_features\`); stays readable.
 - unsupported_markdown: unrepresentable construct (\`math\`, \`html\`, \`wrapped-image\`, \`wrapped-math\`, \`table-cells\`, \`empty-link\`, \`definition\`, \`unrepresentable\`) with line/column/excerpt; escape \`$\`/\`<\` or wrap in code.
-- markdownless_node: \`replace_nodes\` hit a dataframe/view/aside or \`[Unsupported node: <type>]\`; exclude it or \`delete_node it by its node_id\`.
+- markdownless_node: \`replace_nodes\` hit a dataframe/view/aside or \`[Unsupported node: <type>]\`; exclude it or delete_node it by its node_id.
 - newer_content (409): edit touches a node from a newer Pages version; edit surrounding nodes or \`delete_node\` by \`node_id\`.
 - node_not_found: \`node_id\` not live on this Page; reread outline.
 - wrong_address_kind (400): wrong id kind for the field (e.g. image id in \`delete_node\`/\`node_ids\`).
@@ -401,7 +402,7 @@ ${part.authErrorItems}
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
-- Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413).
+- Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
 - Availability & retries: page_recovery_blocked (tell person), shared_page_unavailable (503, retryable:true), project_policy_unavailable (503, retryable:true), page_busy (503, retryable:true; wait \`retry_after_ms\` + backoff), page_transient_failure (503), request_timeout (60s), read_failed (retryable:true), outcome_unknown (with nonce + \`retryable:true\`, retry exact nonce/payload; otherwise read and reconcile).
 - HTTP status fallbacks: invalid_request (400), unauthenticated (401), access_denied (403), not_found (404), conflict (409), gone (410), request_too_large (413), rate_limited (429), server_error (5xx; treat writes like \`outcome_unknown\`), request_refused.
@@ -1453,7 +1454,7 @@ an 8 MiB wire budget, including base64 and metadata. The manifest itself is
 bounded; narrow with section or node_ids when it reports truncation.
 Other results contain JSON
 in content[].text and the same object in structuredContent. Always check result.isError
-even when HTTP succeeds. Error codes are listed under "Error codes" near the top.
+even when HTTP succeeds. Full error catalog: ${link(origin, "/llms/errors.txt", "Error codes")}.
 
 ${part.toolAnnotationsParagraph}
 
@@ -1692,8 +1693,7 @@ later than that is replay: Pages revokes the whole grant, and the person
 authorizes again. Do not copy a token set to another machine or another store.`,
     oauthRouteParagraph: `OAuth credentials work on /mcp and authenticated GET /whoami, not the JSON API,
 sharing API, or native sync. To add a local image, an OAuth client calls
-create_page_asset_upload and sends the file to the upload URL it returns; see
-Images below.
+create_page_asset_upload and sends the file to the upload URL it returns; see ${origin}/llms/images-and-datasets.txt.
 After authorization, call list_pages from the actual connected chat. A
 configured plugin alone isn't proof.`,
     kiloClientParagraph: `Leave clientId and clientSecret unset. Kilo supplies its published client metadata. Request
@@ -1704,7 +1704,7 @@ result carries url (/project/<project_id>) and document_id, its content
 document's ID; use url when linking the Project. List results carry url on each
 entry. MCP tools take the same names and arguments.`,
     kiloLabelParagraph: `For Kilo, keep one shared config entry with
-"X-Pages-Agent": "{env:PAGES_AGENT}", as in the recipe above. Kilo substitutes
+"X-Pages-Agent": "{env:PAGES_AGENT}" (see ${origin}/llms/connect/kilo.txt). Kilo substitutes
 environment variables when it loads config, and sends an empty header when the
 variable is unset, which Pages treats as no label. Each worktree sets its own
 label, for example in its .envrc:`,
@@ -1800,7 +1800,7 @@ returns the bytes. The table loads with the reader's own session.`,
 delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. API-key clients send an ${provider.label} API
 key; supported OAuth clients send a Pages access token. Both authenticate with
-Authorization: Bearer, using the connection instructions above.`,
+Authorization: Bearer (see ${origin}/llms/connect.txt).`,
     opening: `Shared documents that people and agents edit together. Agents connect over MCP
 at ${origin}/mcp or call the JSON API at ${origin}/api/tools. Human setup:
 ${origin}/connect.`,
@@ -1877,7 +1877,7 @@ Content-Type: application/json
 Use your application's name for X-Pages-Driver (for example Codex or Kilo).
 X-Pages-Agent is an optional session label; omit it or send it blank for no
 label. X-Pages-Client and X-Pages-Model are optional usage labels; see "Name
-your client and model" above. The verified key supplies the account and
+"Session, client and model headers" below. The verified key supplies the account and
 author name; driver and agent labels are self-declared, not proof of a vendor
 or a permission grant. Keys need cloud:read for
 reading or cloud:write for reading and editing. API clients can omit Origin;
@@ -2103,7 +2103,7 @@ ${origin}/api/pages/<page_id>/assets with the client's configured bearer header,
 and answers the same way. GET or HEAD of the returned path requires this Page's
 current read permission.`,
     jsonToolsParagraph: `POST ${origin}/api/tools with {"operation":"<name>","arguments":{...}}, as in
-Quick start above.`,
+POST {"operation":"<tool>","arguments":{...}} to ${origin}/api/tools (see ${origin}/llms.txt).`,
     hostedMcpHeaders: `Endpoint: ${origin}/mcp (Streamable HTTP, POST).
 Use the same authentication headers plus:`,
   };
@@ -2152,7 +2152,7 @@ store.`,
     oauthRouteParagraph: `OAuth credentials work on /mcp, /api/tools, GET /api/pages, Page tag routes, and
 authenticated GET /whoami, not the sharing API or native sync. To add a local
 image, an OAuth client calls create_page_asset_upload and sends the file to the
-upload URL it returns; see Images below.
+upload URL it returns; see ${origin}/llms/images-and-datasets.txt.
 After authorization, call list_pages from the actual connected chat. A
 configured plugin alone isn't proof.`,
     connectRoutes: `MCP endpoint: ${origin}/mcp. Human setup: ${origin}/connect.
@@ -2160,11 +2160,11 @@ This deployment signs people and agents in with ${account} accounts and has no A
 keys. To authorize a client over OAuth, the person signs in with a passkey in
 the browser and approves the requested permissions. Choose the route by client:
 
-- Kilo Desktop and CLI: Kilo's client ID metadata document. See "Kilo Desktop /
-  CLI (OAuth)" below.
+- Kilo Desktop and CLI: Kilo's client ID metadata document. See
+  ${origin}/llms/connect/kilo.txt.
 - Claude (web, desktop and mobile) and Claude Code: their client ID metadata
-  documents. See "ChatGPT / cloud connection (OAuth)" below.
-- ChatGPT: the same section.
+  documents. See ${origin}/llms/connect/claude.txt.
+- ChatGPT and other cloud OAuth clients: see ${origin}/llms/connect/chatgpt.txt.
 - Other clients: this deployment accepts a client whose client ID is the https
   URL of its client ID metadata document. There is no registration step; do not
   try unrelated login flows.
@@ -2257,8 +2257,7 @@ later than that is replay: Pages revokes the whole grant, and the person
 authorizes again. Do not copy a token set to another machine or another store.`,
     oauthRouteParagraph: `OAuth credentials work on /mcp and authenticated GET /whoami, not the JSON API,
 sharing API, or native sync. To add a local image, an OAuth client calls
-create_page_asset_upload and sends the file to the upload URL it returns; see
-Images below.
+create_page_asset_upload and sends the file to the upload URL it returns; see ${origin}/llms/images-and-datasets.txt.
 After authorization, call list_pages from the actual connected chat. A
 configured plugin alone isn't proof.`,
     kiloClientParagraph: `Leave clientId and clientSecret unset. Kilo supplies its published client metadata. Request
@@ -2269,7 +2268,7 @@ Project result carries url (/project/<project_id>) and document_id, its content
 document's ID; use url when linking the Project. List results carry url on each
 entry.`,
     kiloLabelParagraph: `For Kilo, add "X-Pages-Agent": "{env:PAGES_AGENT}" to the headers object of the
-Kilo recipe below. Kilo substitutes environment variables when it loads config,
+${origin}/llms/connect/kilo.txt. Kilo substitutes environment variables when it loads config,
 and sends an empty header when the variable is unset, which Pages treats as no
 label. Each worktree sets its own label, for example in its .envrc:`,
     unlabeledSessionsParagraph: `The Kilo process must start with that variable in its environment, such as from
@@ -2380,11 +2379,11 @@ This deployment signs people and agents in with ${account} accounts and has
 no API keys. To authorize a client over OAuth, the person signs in to Pages
 in the browser and approves the requested permissions. Choose the route by client:
 
-- Kilo Desktop and CLI: use the generated configuration. See "Kilo Desktop / CLI
-  (OAuth)" below.
+- Kilo Desktop and CLI: use the generated configuration. See
+  ${origin}/llms/connect/kilo.txt.
 - Claude (web, desktop and mobile) and Claude Code: their client ID metadata
-  documents. See "ChatGPT / cloud connection (OAuth)" below.
-- ChatGPT: the same section.
+  documents. See ${origin}/llms/connect/claude.txt.
+- ChatGPT and other cloud OAuth clients: see ${origin}/llms/connect/chatgpt.txt.
 - Other clients: this deployment accepts
   ${acceptedClients},
   and the configured Kilo client. Dynamic client registration is not enabled;
@@ -2434,7 +2433,7 @@ X-Pages-Model: anthropic/claude-opus-5.5
 Use your application's name for X-Pages-Driver (for example Kilo or Claude Code).
 X-Pages-Agent is an optional session label; omit it or send it blank for no
 label. X-Pages-Client and X-Pages-Model are optional usage labels; see "Name
-your client and model" above. The signed-in account supplies the account and
+"Session, client and model headers" below. The signed-in account supplies the account and
 author name; driver and agent labels are self-declared, not proof of a vendor
 or a permission grant.`,
     uploadPathItems: "",

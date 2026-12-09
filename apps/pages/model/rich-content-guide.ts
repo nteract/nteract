@@ -139,7 +139,7 @@ Code block languages in the editor's menu: ${CODE_LANGUAGES.join(", ")}. Other
 languages are stored as written. A known language gets syntax highlighting.
 Mermaid diagrams render from the code block's source when people view the
 Page; the rendered SVG is never stored. Upload images to the Page and place
-them with insert_image (see Images below). Its optional dark_asset_id names
+them with insert_image (see /llms/images-and-datasets.txt). Its optional dark_asset_id names
 a second image uploaded to the same Page. summary.images includes bounded
 src, dark_src, asset_id, dark_asset_id, alt, title, optional align and node_id facts;
 images_truncated or truncated explicitly signals omitted data. An image's
@@ -152,7 +152,7 @@ code block, table cell, image and dataframe is a node with typed attributes,
 and formatting is a native mark on its characters. Markdown is one way to read
 and write them; node operations (insert_image, insert_node, set_node, delete_node, replace_nodes, move_nodes) are the
 other. Some nodes have no Markdown form: ${NODE_OPERATIONS.map(([, text]) => text).join("; ")}
-(see Datasets below). They read back as a line of their own: a dataframe's
+(see /llms/images-and-datasets.txt and /llms/views.txt). They read back as a line of their own: a dataframe's
 is a labeled link, a view's the text [View: <view_id>]. Markdown never creates
 or copies them, and replace_nodes refuses with markdownless_node any range
 holding a dataframe, view, aside, or unknown node: exclude the node from the
