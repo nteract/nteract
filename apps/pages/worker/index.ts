@@ -405,6 +405,9 @@ import {
 import { AfterQueue, serialQueue, serialQueueBounds } from "./serial-queue.ts";
 import { opensIndex } from "./account-index-machine.ts";
 import { holdUntilSettled } from "./request-hold.ts";
+import { BLOCK_STATS_ROUTE, blockStatsEnabled, reportBlockStats } from "./block-stats.ts";
+import { blockReport } from "../model/block-stats.ts";
+import type { PageDoc } from "../types/pages.d.ts";
 import { INBOX_OPERATIONS, catalogLane } from "./catalog-lanes.ts";
 import {
   adoptSearchEpoch,
@@ -6901,7 +6904,27 @@ export class Page {
           catalogIndexTimeouts.write,
         ),
       );
+    // Block stats ride along but never fail the flush: a missed row is
+    // rewritten by the next flush or the hourly backfill.
+    if (blockStatsEnabled(this.env))
+      holdUntilSettled(
+        this.ctx,
+        this.reportBlockStats(value).catch((error) => logFailure(error, "block-stats")),
+      );
     await Promise.all(tasks);
+  }
+
+  /** Write this Page's row in the block stats projection (block-stats.ts),
+   * fenced by `contentUpdatedAt`, the content time it reflects. */
+  async reportBlockStats(contentUpdatedAt = this.contentActivity?.value ?? null) {
+    const handle = this.handle;
+    if (!this.metadata || !handle) return;
+    const report = blockReport(handle.doc() as unknown as A.Doc<PageDoc>);
+    await reportBlockStats(this.env, this.ctx, {
+      pageId: this.metadata.pageId,
+      report,
+      contentUpdatedAt,
+    });
   }
 
   /** Open the Page's comments document (model/comments-doc.ts) and finish
@@ -8183,6 +8206,20 @@ export class Page {
         }
         await this.scheduleNextAlarm();
         return new Response(null, { status: 204 });
+      }
+      if (url.pathname === BLOCK_STATS_ROUTE) {
+        // The block stats backfill (block-stats.ts) asks from the cron. It
+        // runs outside the admission queue and writes only its D1 row.
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        if (!blockStatsEnabled(this.env)) throw new HttpError(404, "Not found");
+        if (!this.metadata || pageState(this.metadata) !== "active")
+          return json({ outcome: "unavailable", state: pageState(this.metadata) });
+        await this.documentReady();
+        await this.ensureRehydrated();
+        if (!this.handle) return json({ outcome: "unavailable", state: "active" });
+        await this.reportBlockStats();
+        return json({ outcome: "written", state: "active" });
       }
       if (url.pathname === "/internal/search-sync") {
         // A pass can take seconds, so it runs outside the admission queue.

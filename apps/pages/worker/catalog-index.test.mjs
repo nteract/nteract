@@ -34,6 +34,8 @@ import {
   titleMatches,
 } from "./catalog-index.ts";
 import { plainStub } from "./plain-stub.mjs";
+import { appendBlock, createPageData, initializePage } from "../model/page.ts";
+import { BLOCK_STATS_ROUTE } from "./block-stats.ts";
 
 class Storage {
   values = new Map();
@@ -3565,4 +3567,38 @@ test("schema v8 drops the Project root-Page column from a fresh database and fro
   );
   assert.ok(indexesOf(upgraded).includes("pages_catalog_spaces_listing"));
   assert.equal(await migrateCatalogIndex(upgraded), latest, "applied once");
+});
+
+test("a Page host writes its block stats with a content report and when the backfill asks", async (t) => {
+  const f = await catalogFixture(t);
+  const host = f.addPage(id(1), "Plan");
+  const doc = A.change(A.from(createPageData({ pageId: id(1) })), (draft) => {
+    initializePage(draft, "One.\n\nTwo.", "block-a");
+    appendBlock(draft, "Three.", "block-b");
+  });
+  host.handle = { doc: () => doc, broadcast() {} };
+  const row = () =>
+    f.db.rows(
+      "SELECT blocks, nodes_per_block, content_updated_at FROM pages_catalog_page_blocks WHERE page_id = ?",
+      id(1),
+    )[0];
+
+  await host.reportContent(at(5));
+  await f.settle();
+  assert.deepEqual(
+    { ...row() },
+    { blocks: 2, nodes_per_block: "[2,1]", content_updated_at: at(5) },
+  );
+
+  f.db.sqlite.exec("DELETE FROM pages_catalog_page_blocks");
+  const ask = (headers = {}) =>
+    host.fetch(
+      new Request(`https://pages.internal${BLOCK_STATS_ROUTE}`, { method: "POST", headers }),
+    );
+  const refused = await ask({ authorization: "Bearer token" });
+  assert.equal(refused.status, 403, "only the backfill reaches the route");
+  assert.equal(row(), undefined);
+  const answer = await ask();
+  assert.deepEqual(await answer.json(), { outcome: "written", state: "active" });
+  assert.equal(row().blocks, 2);
 });

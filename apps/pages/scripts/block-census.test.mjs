@@ -1,86 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serialize } from "node:v8";
-import * as A from "@automerge/automerge";
-import { appendBlock, createPageData, initializePage } from "../model/page.ts";
-import { DocStore } from "../sync/doc-store.ts";
-import { hostTreeOf } from "../sync/host-handle.ts";
-import { blockReport, censusFromRows, summarize } from "./block-census.ts";
+import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { migrateCatalogIndex } from "../worker/catalog-index.ts";
+import { reportBlockStats } from "../worker/block-stats.ts";
+import { CENSUS_QUERY, censusFromRow, summarize } from "./block-census.ts";
 
-const PAGE_ID = "00000000-0000-4000-8000-000000000001";
-const DOCUMENT_ID = "38qG5pb6BWSEVj7sSyHcxjZE2AqN";
+const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function fixturePage() {
-  return A.change(A.from(createPageData({ pageId: PAGE_ID, title: "Census" })), (draft) => {
-    initializePage(draft, "# Heading\n\nFirst paragraph.\n\nSecond paragraph.", "block-a");
-    appendBlock(draft, "", "block-b");
-    appendBlock(draft, "Third paragraph.", "block-c");
-  });
-}
+test("the census reads each listed Page's row from the catalog D1", async (t) => {
+  const db = sqliteD1(t).open();
+  await migrateCatalogIndex(db);
+  const env = { DB: db, PAGES_CATALOG_INDEX: "1" };
+  const page = (n, state) =>
+    db.sqlite
+      .prepare(
+        `INSERT INTO pages_catalog_pages (page_id, owner, title, title_search, state, created_at, updated_at)
+        VALUES (?, 'user:test:owner', '', '', ?, '', '')`,
+      )
+      .run(id(n), state);
+  page(1, "active");
+  page(2, "trashed");
+  page(3, "active");
+  page(4, "deleted");
+  const report = { blocks: 2, nodes_per_block: [1, 1], blank_blocks: 1, one_node_per_block: true };
+  for (const n of [1, 2, 4])
+    await reportBlockStats(env, {}, { pageId: id(n), report, contentUpdatedAt: null });
 
-test("blockReport counts blocks, top-level nodes per block and blank blocks", () => {
-  assert.deepEqual(blockReport(fixturePage()), {
-    blocks: 3,
-    nodes_per_block: [3, 1, 1],
-    blank_blocks: 1,
-    one_node_per_block: false,
-  });
-});
-
-test("blockReport marks a multi-block Page stored one node per block", () => {
-  const doc = A.change(A.from(createPageData({ pageId: PAGE_ID })), (draft) => {
-    initializePage(draft, "One.", "block-a");
-    appendBlock(draft, "Two.", "block-b");
-  });
-  assert.equal(blockReport(doc).one_node_per_block, true);
-  const single = A.change(A.from(createPageData({ pageId: PAGE_ID })), (draft) =>
-    initializePage(draft, "One.", "block-a"),
+  const pages = db.rows(CENSUS_QUERY).map(censusFromRow);
+  assert.deepEqual(
+    pages.map((p) => [p.page_id, p.state, p.read]),
+    [
+      [id(1), "active", "ok"],
+      [id(2), "trashed", "ok"],
+      [id(3), "active", "no_row"],
+    ],
   );
-  assert.equal(blockReport(single).one_node_per_block, false);
-});
-
-test("censusFromRows reads a Page from V8-serialized Durable Object rows", async () => {
-  const doc = fixturePage();
-  const rows = new Map();
-  const store = {
-    load: async (key) => rows.get(`plain/${key}`),
-    saveMany: async (entries) => {
-      for (const [key, value] of entries) rows.set(`plain/${key}`, value);
-    },
-    remove: async (key) => void rows.delete(`plain/${key}`),
-    list: async (prefix) =>
-      [...rows.keys()].filter((k) => k.startsWith(`plain/${prefix}`)).map((k) => k.slice(6)),
-  };
-  await new DocStore(store).append(hostTreeOf(DOCUMENT_ID), A.save(doc), A.getHeads(doc));
-  rows.set("host/document", {
-    pageId: PAGE_ID,
-    documentId: DOCUMENT_ID,
-    recordStorage: "automerge",
-  });
-  const serialized = [...rows].map(([k, v]) => ({ k, v: serialize(v) }));
-
-  const census = await censusFromRows("Page:fixture", serialized);
-  assert.deepEqual(census, {
-    object: "Page:fixture",
-    page_id: PAGE_ID,
+  assert.deepEqual(pages[0], {
+    page_id: id(1),
     state: "active",
     read: "ok",
-    ...blockReport(doc),
+    stats_version: 1,
+    ...report,
   });
-
-  const withoutHistory = await censusFromRows(
-    "Page:empty",
-    serialized.filter(({ k }) => !k.startsWith("plain/")),
-  );
-  assert.equal(withoutHistory.read, "no_history");
 });
 
 test("summarize counts multi-block Pages and the blocks-per-Page distribution", () => {
   const page = (blocks, nodes, blank = 0) => ({
-    object: "Page:x",
-    page_id: PAGE_ID,
+    page_id: id(blocks),
     state: "active",
     read: "ok",
+    stats_version: 1,
     blocks,
     nodes_per_block: nodes,
     blank_blocks: blank,
@@ -91,13 +60,13 @@ test("summarize counts multi-block Pages and the blocks-per-Page distribution", 
     page(2, [1, 1]),
     page(2, [3, 1], 1),
     page(10, Array(10).fill(2)),
-    { object: "Page:y", page_id: null, state: null, read: "no_storage" },
+    { page_id: id(99), state: "active", read: "no_row" },
   ]);
   assert.deepEqual(summary, {
     pages: 5,
     read: 4,
-    unread: { no_storage: 1 },
-    by_state: { active: 4, unknown: 1 },
+    unread: { no_row: 1 },
+    by_state: { active: 5 },
     multi_block: 3,
     with_blank_block: 1,
     one_node_per_block: 1,

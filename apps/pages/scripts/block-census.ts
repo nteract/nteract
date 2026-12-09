@@ -1,45 +1,35 @@
-// Count how each stored Page of a local celld deployment is split into storage
-// blocks. Read-only: it copies each Page's Durable Object SQLite file (with its
-// WAL) into a temporary directory and reads the copy, and opens the celld
-// object store as immutable. It never writes to the deployment.
+// Report how a deployment's Pages are split into storage blocks, from the
+// block stats projection each Page host writes into the catalog D1
+// (worker/block-stats.ts). Read-only: one SELECT, and nothing is written.
+//
+// Local celld: copies the catalog D1's SQLite file (and WAL) into a temporary
+// directory and reads the copy.
 //
 //   tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts \
-//     [--data ~/.local/share/pages-tailnet/app/.celld/dev] [--json census.json]
+//     --celld ~/.local/share/pages-tailnet/app/.celld/dev [--json census.json]
 //
-// `--data` is celld's state directory: `objects.sqlite3` plus `runtime/`, where
-// each woken Durable Object keeps its SQLite file at
-// `runtime/<Class>:<hash>/ltx/e<epoch>/db.sqlite`. A Page whose cell is in the
-// object store but has no runtime file (such as a Page id that was looked up but never created) is counted as `no_storage` and
-// left out of the block figures.
+// Cloudflare: runs `wrangler d1 execute --remote --json` against the catalog
+// database (the one bound as DB). Wrangler uses whatever login its
+// environment selects, so set XDG_CONFIG_HOME to the deployment's account
+// first and check `wrangler whoami`.
 //
-// The report holds counts and Page ids only, never titles or text.
+//   tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts \
+//     --wrangler <database name> [--config wrangler.jsonc] [--json census.json]
+//
+// A Page without a row has not been written since this build landed and not
+// yet reached by the hourly backfill; it is counted under `unread`. The report
+// holds counts and Page ids only.
+import { execFile } from "node:child_process";
 import { copyFile, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { deserialize } from "node:v8";
-import * as A from "@automerge/automerge";
-import { nodeAddresses } from "../model/addresses.ts";
-import { orderedBlockIds } from "../model/order.ts";
-import type { PageDoc } from "../types/pages.d.ts";
-import { isBlankBlock } from "../model/richtext-format.ts";
-import { pageState } from "../worker/authz.ts";
-import { concat, DocStore, type ByteStore } from "../sync/doc-store.ts";
-import { hostTreeOf } from "../sync/host-handle.ts";
-
-export type BlockReport = {
-  blocks: number;
-  /** Top-level node count of each block, in flow order. */
-  nodes_per_block: number[];
-  /** Blocks whose only content is an empty paragraph. */
-  blank_blocks: number;
-  /** More than one block, and every block holds exactly one top-level node. */
-  one_node_per_block: boolean;
-};
+import { promisify } from "node:util";
+import type { BlockReport } from "../model/block-stats.ts";
 
 export type PageCensus =
-  | ({ object: string; page_id: string; state: string; read: "ok" } & BlockReport)
-  | { object: string; page_id: string | null; state: string | null; read: string; error?: string };
+  | ({ page_id: string; state: string; read: "ok"; stats_version: number } & BlockReport)
+  | { page_id: string; state: string; read: string };
 
 export type CensusSummary = {
   pages: number;
@@ -53,16 +43,36 @@ export type CensusSummary = {
   blocks_per_page: Record<string, number>;
 };
 
-/** How one Page document is split into storage blocks. */
-export function blockReport(doc: A.Doc<PageDoc>): BlockReport {
-  const ids = orderedBlockIds(doc);
-  const nodes = ids.map((id) => nodeAddresses(doc, id).length);
+export type CensusRow = {
+  page_id: string;
+  state: string;
+  stats_version: number | null;
+  blocks: number | null;
+  blank_blocks: number | null;
+  one_node_per_block: number | null;
+  nodes_per_block: string | null;
+};
+
+export const CENSUS_QUERY = `SELECT p.page_id AS page_id, p.state AS state,
+  b.stats_version AS stats_version, b.blocks AS blocks, b.blank_blocks AS blank_blocks,
+  b.one_node_per_block AS one_node_per_block, b.nodes_per_block AS nodes_per_block
+FROM pages_catalog_pages p
+LEFT JOIN pages_catalog_page_blocks b ON b.page_id = p.page_id
+WHERE p.kind = 'page' AND p.state != 'deleted'
+ORDER BY p.page_id`;
+
+export function censusFromRow(row: CensusRow): PageCensus {
+  if (row.blocks === null || row.stats_version === null)
+    return { page_id: row.page_id, state: row.state, read: "no_row" };
   return {
-    blocks: ids.length,
-    nodes_per_block: nodes,
-    blank_blocks: ids.filter((id) => isBlankBlock(doc.blocks[id] as A.Doc<{ richText: string }>))
-      .length,
-    one_node_per_block: ids.length > 1 && nodes.every((n) => n === 1),
+    page_id: row.page_id,
+    state: row.state,
+    read: "ok",
+    stats_version: row.stats_version,
+    blocks: row.blocks,
+    nodes_per_block: JSON.parse(row.nodes_per_block ?? "[]") as number[],
+    blank_blocks: row.blank_blocks ?? 0,
+    one_node_per_block: row.one_node_per_block === 1,
   };
 }
 
@@ -81,7 +91,7 @@ export function summarize(pages: readonly PageCensus[]): CensusSummary {
     blocks_per_page: {},
   };
   for (const page of pages) {
-    count(summary.by_state, page.state ?? "unknown");
+    count(summary.by_state, page.state);
     if (!("blocks" in page)) {
       count(summary.unread, page.read);
       continue;
@@ -98,65 +108,7 @@ export function summarize(pages: readonly PageCensus[]): CensusSummary {
   return summary;
 }
 
-const PLAIN = "plain/";
-
-/** DocStore's byte store over a Page object's `_cf_KV` rows, under `plain/`. */
-function rowStore(values: ReadonlyMap<string, unknown>): ByteStore {
-  const refuse = () => Promise.reject(new Error("block census is read-only"));
-  return {
-    load: async (key) => {
-      const value = values.get(PLAIN + key);
-      return value === undefined ? undefined : new Uint8Array(value as Uint8Array);
-    },
-    list: async (prefix) =>
-      [...values.keys()]
-        .filter((key) => key.startsWith(PLAIN + prefix))
-        .map((key) => key.slice(PLAIN.length))
-        .sort(),
-    saveMany: refuse,
-    remove: refuse,
-  };
-}
-
-/**
- * Read one Page from its Durable Object storage rows: `host/document` names
- * the Page document, whose history DocStore reads from `plain/sync/`. Values
- * are V8-serialized, as the Durable Object storage API writes them.
- */
-export async function censusFromRows(
-  object: string,
-  rows: Iterable<{ k: string; v: Uint8Array }>,
-): Promise<PageCensus> {
-  const values = new Map<string, unknown>();
-  for (const { k, v } of rows) values.set(k, deserialize(v));
-  const record = values.get("host/document") as
-    | { pageId?: string; documentId?: string; deleted?: boolean; trash?: unknown; purged?: unknown }
-    | undefined;
-  if (!record?.documentId)
-    return { object, page_id: record?.pageId ?? null, state: null, read: "no_host_record" };
-  const base = {
-    object,
-    page_id: String(record.pageId),
-    state: pageState(record as Parameters<typeof pageState>[0]),
-  };
-  const stored = await new DocStore(rowStore(values)).read(hostTreeOf(record.documentId));
-  if (!stored) return { ...base, read: "no_history" };
-  if (stored.manifest.format !== "automerge") return { ...base, read: "not_automerge" };
-  const doc = A.load<PageDoc>(
-    concat([stored.snapshot, ...stored.chunks].filter((p): p is Uint8Array => p !== null)),
-  );
-  return { ...base, read: "ok", ...blockReport(doc) };
-}
-
-/** Copy a live SQLite file and its WAL into `into`, and open the copy. */
-async function openCopy(file: string, into: string): Promise<DatabaseSync> {
-  for (const suffix of ["", "-wal", "-shm"])
-    await copyFile(file + suffix, join(into, `db.sqlite${suffix}`)).catch((error) => {
-      if (suffix === "" || error.code !== "ENOENT") throw error;
-    });
-  return new DatabaseSync(join(into, "db.sqlite"));
-}
-
+/** A celld D1 database's newest SQLite file, by epoch. */
 async function newestEpoch(dir: string): Promise<string | null> {
   const epochs = (await readdir(join(dir, "ltx")).catch(() => []))
     .filter((name) => /^e\d+$/.test(name))
@@ -174,64 +126,60 @@ async function newestEpoch(dir: string): Promise<string | null> {
   return null;
 }
 
-/** Page object names (`Page:<hash>`) that have cells in celld's object store. */
-function storedPageObjects(dataDir: string): string[] {
-  const db = new DatabaseSync(new URL(`file://${join(dataDir, "objects.sqlite3")}?immutable=1`), {
-    readOnly: true,
-  });
-  try {
-    const rows = db
-      .prepare(
-        "SELECT DISTINCT substr(key, 7, instr(substr(key, 7), '/') - 1) AS object FROM objects WHERE key LIKE 'cells/Page:%'",
-      )
-      .all() as Array<{ object: string }>;
-    return rows.map((row) => row.object);
-  } finally {
-    db.close();
-  }
+/** Copy a live SQLite file and its WAL into `into`, and open the copy. */
+async function openCopy(file: string, into: string): Promise<DatabaseSync> {
+  for (const suffix of ["", "-wal", "-shm"])
+    await copyFile(file + suffix, join(into, `db.sqlite${suffix}`)).catch((error) => {
+      if (suffix === "" || error.code !== "ENOENT") throw error;
+    });
+  return new DatabaseSync(join(into, "db.sqlite"));
 }
 
-export async function celldCensus(dataDir: string): Promise<PageCensus[]> {
+/** Rows from the celld D1 database that holds the catalog tables. */
+export async function celldRows(dataDir: string): Promise<CensusRow[]> {
   const runtime = join(dataDir, "runtime");
-  const objects = new Set([
-    ...storedPageObjects(dataDir),
-    ...(await readdir(runtime)).filter((name) => name.startsWith("Page:")),
-  ]);
   const scratch = await mkdtemp(join(tmpdir(), "pages-block-census-"));
-  const pages: PageCensus[] = [];
   try {
-    for (const object of [...objects].sort()) {
-      const file = await newestEpoch(join(runtime, object));
-      if (!file) {
-        pages.push({ object, page_id: null, state: null, read: "no_storage" });
-        continue;
-      }
-      const into = await mkdtemp(join(scratch, "page-"));
-      let db: DatabaseSync | undefined;
+    for (const name of (await readdir(runtime)).filter((n) => n.startsWith("__D1Database:"))) {
+      const file = await newestEpoch(join(runtime, name));
+      if (!file) continue;
+      const db = await openCopy(file, await mkdtemp(join(scratch, "d1-")));
       try {
-        db = await openCopy(file, into);
-        const rows = db
-          .prepare("SELECT k, v FROM _cf_KV WHERE k = 'host/document' OR k LIKE 'plain/sync/%'")
-          .all() as Array<{ k: string; v: Uint8Array }>;
-        pages.push(await censusFromRows(object, rows));
-      } catch (error) {
-        pages.push({ object, page_id: null, state: null, read: "error", error: String(error) });
+        const tables = db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('pages_catalog_pages', 'pages_catalog_page_blocks')",
+          )
+          .all();
+        if (tables.length < 2) continue;
+        return db.prepare(CENSUS_QUERY).all() as CensusRow[];
       } finally {
-        db?.close();
+        db.close();
       }
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  return pages;
+  throw new Error(
+    "No celld D1 database holds pages_catalog_page_blocks; the deployment runs an older build",
+  );
+}
+
+/** Rows from a Cloudflare D1 database through `wrangler d1 execute --remote`. */
+export async function wranglerRows(database: string, config?: string): Promise<CensusRow[]> {
+  const args = ["--no-install", "wrangler", "d1", "execute", database, "--remote", "--json"];
+  if (config) args.push("--config", config);
+  args.push("--command", CENSUS_QUERY.replace(/\s+/g, " "));
+  const { stdout } = await promisify(execFile)("npx", args, { maxBuffer: 64 * 1024 * 1024 });
+  const results = JSON.parse(stdout) as Array<{ results?: CensusRow[] }>;
+  return results.flatMap((result) => result.results ?? []);
 }
 
 export function formatTable(pages: readonly PageCensus[], summary: CensusSummary): string {
   const lines = ["page_id                               state    blocks  blank  nodes per block"];
   for (const page of pages) {
-    const id = (page.page_id ?? page.object.slice(0, 36)).padEnd(36);
+    const id = page.page_id.padEnd(36);
     if (!("blocks" in page)) {
-      lines.push(`${id}  ${(page.state ?? "-").padEnd(7)}  (${page.read})`);
+      lines.push(`${id}  ${page.state.padEnd(7)}  (${page.read})`);
       continue;
     }
     const nodes = page.nodes_per_block.join(",");
@@ -260,12 +208,16 @@ function option(args: readonly string[], name: string): string | undefined {
 }
 
 async function main(args: readonly string[]) {
-  const dataDir =
-    option(args, "--data") ?? join(homedir(), ".local/share/pages-tailnet/app/.celld/dev");
-  const jsonPath = option(args, "--json") ?? "block-census.json";
-  const pages = await celldCensus(dataDir);
+  const celld = option(args, "--celld");
+  const database = option(args, "--wrangler");
+  if (!celld === !database) throw new Error("Pass one of --celld <dir> or --wrangler <database>");
+  const rows = celld
+    ? await celldRows(celld)
+    : await wranglerRows(database as string, option(args, "--config"));
+  const pages = rows.map(censusFromRow);
   const summary = summarize(pages);
   console.log(formatTable(pages, summary));
+  const jsonPath = option(args, "--json") ?? "block-census.json";
   await writeFile(
     jsonPath,
     `${JSON.stringify({ generated_at: new Date().toISOString(), summary, pages }, null, 2)}\n`,
