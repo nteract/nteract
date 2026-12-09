@@ -264,7 +264,8 @@ const docsCopy = (inner) =>
 
 /** Paste `html` over the selection as the editor does: its HTML filters,
  * its parse, its corrections, then each transaction through the binding. */
-function pasteHTML(t, html, { start = "" } = {}) {
+// `back` puts the caret that many positions before the end of the text.
+function pasteHTML(t, html, { start = "", back = 0 } = {}) {
   const dom = new JSDOM();
   t.after(() => dom.window.close());
   const parser = new dom.window.DOMParser();
@@ -285,6 +286,7 @@ function pasteHTML(t, html, { start = "" } = {}) {
   state.doc.iterate((node, pos) => {
     if (node.isText) end = pos + node.length;
   });
+  end -= back;
   state = state.update({ selection: { anchor: end } }).state;
   const slice = pastedSlice(state, pastedPageHTML(html, "page_fixture", parser), {
     document: dom.window.document,
@@ -467,4 +469,51 @@ test("a Google Docs highlight pastes as a highlight in its color", (t) => {
     ["marked", "#00ff00"],
     [" and plain", null],
   ]);
+});
+
+// A closed row is one token in the slice, with its cells inside it.
+test("a one-column table at the start of a paste keeps its first row after text", (t) => {
+  const stored = pasteHTML(
+    t,
+    docsCopy(
+      `<table><tbody><tr><td>${docsP(docsSpan("a"))}</td></tr><tr><td>${docsP(docsSpan("b"))}</td></tr></tbody></table>`,
+    ),
+    { start: "Start" },
+  );
+  assert.equal(stored.content[0].textContent(), "Start");
+  assert.deepEqual(
+    stored.content[1].content.map((row) => row.content.map((cell) => cell.textContent())),
+    [["a"], ["b"]],
+  );
+});
+
+// A copy that is only a table is open at its end as well as its start.
+test("a table pasted in the middle of a paragraph leaves the text after it outside", (t) => {
+  const stored = pasteHTML(
+    t,
+    "<table><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>",
+    { start: "Hello world", back: 5 },
+  );
+  const table = stored.content.find((node) => node.name === "Table");
+  assert.deepEqual(
+    table.content.map((row) => row.content.map((cell) => cell.textContent())),
+    [
+      ["a", "b"],
+      ["c", "d"],
+    ],
+  );
+  assert.deepEqual(
+    stored.content.filter((node) => node !== table).map((node) => node.textContent()),
+    ["Hello ", "world"],
+  );
+});
+
+// The filters that reshape another app's HTML leave a Page's own copy alone.
+test("HTML copied from a Page passes the paste filters unchanged", () => {
+  const dom = new JSDOM();
+  const copied =
+    '<p wg-content="true">Before</p><h2></h2><table><tbody><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></tbody></table>' +
+    '<p><mark data-highlight="custom" style="--pages-highlight-custom: #00ff00">marked</mark></p>';
+  assert.equal(pastedPageHTML(copied, "page_fixture", new dom.window.DOMParser()), copied);
+  dom.window.close();
 });

@@ -172,6 +172,11 @@ export function highlightDocsBackgrounds(
   return changed ? doc.body.innerHTML : html;
 }
 
+// The most positions one pasted cell may span, and the most empty cells one
+// table may gain: spans are numbers a stranger wrote.
+const MAX_SPAN = 100,
+  MAX_ADDED_CELLS = 10_000;
+
 /**
  * A Page table is a grid of single cells. A cell from another app can span
  * columns or rows, and read as written it shifts every cell after it into
@@ -180,52 +185,71 @@ export function highlightDocsBackgrounds(
  * rows stay aligned. If cells ever span, this goes.
  */
 export function squarePastedTables(html: string, parser: DOMParser = new DOMParser()): string {
-  if (!/(?:col|row)span\s*=\s*["']?\s*(?:[2-9]|[1-9]\d)/i.test(html)) return html;
+  if (!/(?:col|row)span\s*=/i.test(html)) return html;
   const doc = parser.parseFromString(html, "text/html");
+  let changed = false;
   const span = (cell: Element, name: string) => {
-    const value = Number.parseInt(cell.getAttribute(name) ?? "1", 10);
+    if (!cell.hasAttribute(name)) return 1;
+    const value = Number.parseInt(cell.getAttribute(name) ?? "", 10);
     cell.removeAttribute(name);
     // A table wider or taller than this is not one a person pastes whole.
-    return Number.isInteger(value) && value > 1 ? Math.min(value, 100) : 1;
+    if (!(value > 1)) return 1;
+    changed = true;
+    return Math.min(value, MAX_SPAN);
   };
   for (const table of doc.body.querySelectorAll("table")) {
-    const rows = [...table.querySelectorAll("tr")].filter((row) => row.closest("table") === table);
-    // Columns a cell from an earlier row still covers, by row index.
-    const covered: Map<number, string>[] = rows.map(() => new Map());
-    rows.forEach((row, index) => {
-      const cells = [...row.children].filter(
-        (cell) => cell.tagName === "TD" || cell.tagName === "TH",
-      );
-      let column = 0;
-      const fill = (before: Element | null) => {
-        for (let tag = covered[index].get(column); tag; tag = covered[index].get(++column))
-          row.insertBefore(doc.createElement(tag), before);
-      };
-      for (const cell of cells) {
-        fill(cell);
-        const columns = span(cell, "colspan"),
-          depth = span(cell, "rowspan"),
-          tag = cell.tagName.toLowerCase();
-        for (let extra = 1; extra < columns; extra++)
-          row.insertBefore(doc.createElement(tag), cell.nextSibling);
-        for (let below = 1; below < depth && index + below < rows.length; below++)
-          for (let offset = 0; offset < columns; offset++)
-            covered[index + below].set(column + offset, tag);
-        column += columns;
-      }
-      fill(null);
-    });
+    // A cell spans rows within its own row group only (thead, tbody, tfoot,
+    // or the rows written straight in the table).
+    const groups = new Map<Element | null, Element[]>();
+    for (const row of table.querySelectorAll("tr")) {
+      if (row.closest("table") !== table) continue;
+      const rows = groups.get(row.parentElement);
+      if (rows) rows.push(row);
+      else groups.set(row.parentElement, [row]);
+    }
+    let added = 0;
+    for (const rows of groups.values()) {
+      // Columns a cell from an earlier row still covers, by row index.
+      const covered: Map<number, string>[] = rows.map(() => new Map());
+      rows.forEach((row, index) => {
+        const cells = [...row.children].filter(
+          (cell) => cell.tagName === "TD" || cell.tagName === "TH",
+        );
+        const empty = (tag: string, before: Node | null) => {
+          if (added++ < MAX_ADDED_CELLS) row.insertBefore(doc.createElement(tag), before);
+          changed = true;
+        };
+        let column = 0;
+        for (const cell of cells) {
+          for (let tag = covered[index].get(column); tag; tag = covered[index].get(++column))
+            empty(tag, cell);
+          const columns = span(cell, "colspan"),
+            depth = span(cell, "rowspan"),
+            tag = cell.tagName.toLowerCase();
+          for (let extra = 1; extra < columns; extra++) empty(tag, cell.nextSibling);
+          for (let below = 1; below < depth && index + below < rows.length; below++)
+            for (let offset = 0; offset < columns; offset++)
+              covered[index + below].set(column + offset, tag);
+          column += columns;
+        }
+        // Past the row's own cells, every column still covered gets a cell,
+        // and so does any gap before it.
+        const last = Math.max(-1, ...covered[index].keys());
+        for (; column <= last; column++) empty(covered[index].get(column) ?? "td", null);
+      });
+    }
   }
-  return doc.body.innerHTML;
+  return changed ? doc.body.innerHTML : html;
 }
 
 /**
- * A heading with nothing to read pastes as an empty heading in the Page's
- * outline. Google Docs leaves one after a rule or where a styled line was
- * emptied. It is dropped; one holding an image stays.
+ * Google Docs leaves a heading with nothing to read after a rule, or where
+ * a styled line was emptied. Pasted, it is an empty entry in the Page's
+ * outline, so it is dropped; one holding an image stays. This reads a Docs
+ * copy only: an empty heading copied from a Page is a block its writer made.
  */
 export function dropEmptyPastedHeadings(html: string, parser: DOMParser = new DOMParser()): string {
-  if (!/<h[1-6][\s>]/i.test(html)) return html;
+  if (!html.includes("docs-internal-guid") || !/<h[1-6][\s>]/i.test(html)) return html;
   const doc = parser.parseFromString(html, "text/html");
   let changed = false;
   for (const heading of doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6")) {

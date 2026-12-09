@@ -44,7 +44,7 @@ import {
 } from "./wordgard-model.ts";
 import { taskLists } from "./wordgard-task-lists.ts";
 import { markdownShortcuts } from "./wordgard-shortcuts.ts";
-import { tablePresentation, tableKeys } from "./wordgard-tables.ts";
+import { pasteWholeTables, tablePresentation, tableKeys } from "./wordgard-tables.ts";
 import { setUploadPreview, uploadPreview, uploadPreviews } from "./upload-preview.ts";
 import { createCommentImageUploader, imageFiles } from "./comment-image.ts";
 import { codeHighlighting } from "./code-highlight.ts";
@@ -52,6 +52,7 @@ import {
   insertPlainLineBreak,
   wordgardCodeNewlines,
   wordgardForeignMarks,
+  wordgardListJoins,
   wordgardListStarts,
 } from "./wordgard-binding.ts";
 import { projectChanges } from "./wordgard-projection.ts";
@@ -143,9 +144,11 @@ function nativeConfig({
     Wordgard.clipboardInputHTMLFilter.of((html) => pastedCommentHTML(html)),
     // A pasted URL becomes a bare link, as in Page blocks.
     bareLinkPaste(),
+    pasteWholeTables,
     wordgardCodeNewlines,
     wordgardForeignMarks,
     wordgardListStarts,
+    wordgardListJoins,
     codeHighlighting,
     KeyBinding.of({ key: "Shift-Enter", run: insertPlainLineBreak }),
     // The same shape as Page blocks: a link to another Page gets its glyph

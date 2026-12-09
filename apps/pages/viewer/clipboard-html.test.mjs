@@ -189,13 +189,67 @@ test("tables without spans are returned unchanged, and an inner table keeps its 
   assert.equal(doc.querySelectorAll("table table td").length, 1);
 });
 
-test("a heading with nothing to read is dropped from a paste", () => {
+test("a heading with nothing to read is dropped from a Google Docs paste", () => {
   const drop = (html) => dropEmptyPastedHeadings(html, new DOMParser());
+  const docs = (inner) => `<b style="font-weight:normal;" id="docs-internal-guid-1">${inner}</b>`;
   assert.equal(
-    drop("<h1>Title</h1><hr><h2><span></span></h2><h2> </h2><h2>Next</h2><p></p>"),
-    "<h1>Title</h1><hr><h2>Next</h2><p></p>",
+    drop(docs("<h1>Title</h1><hr><h2><span></span></h2><h2> </h2><h2>Next</h2><p></p>")),
+    docs("<h1>Title</h1><hr><h2>Next</h2><p></p>"),
   );
-  const image = '<h2><img src="x.png"></h2>';
+  const image = docs('<h2><img src="x.png"></h2>');
   assert.equal(drop(image), image);
-  assert.equal(drop("<p>no heading</p>"), "<p>no heading</p>");
+  // An empty heading in any other copy, a Page's included, is kept.
+  assert.equal(drop("<p>a</p><h2></h2>"), "<p>a</p><h2></h2>");
+});
+
+test("spans stay inside their row group, fill ragged rows, and are bounded", () => {
+  const grid = (html) => {
+    const doc = new DOMParser().parseFromString(
+      squarePastedTables(html, new DOMParser()),
+      "text/html",
+    );
+    return [...doc.querySelectorAll("tr")].map((row) =>
+      [...row.children].map((cell) => `${cell.tagName === "TH" ? "#" : ""}${cell.textContent}`),
+    );
+  };
+  // A header cell's rowspan stops at the end of thead.
+  assert.deepEqual(
+    grid(
+      '<table><thead><tr><th rowspan="2">h</th><th>i</th></tr></thead>' +
+        "<tbody><tr><td>a</td><td>b</td></tr></tbody></table>",
+    ),
+    [
+      ["#h", "#i"],
+      ["a", "b"],
+    ],
+  );
+  // A short row still gets a cell under a tall last column, and the gap before it.
+  assert.deepEqual(
+    grid(
+      '<table><tbody><tr><td>a</td><td>b</td><td rowspan="2">tall</td></tr><tr><td>c</td></tr></tbody></table>',
+    ),
+    [
+      ["a", "b", "tall"],
+      ["c", "", ""],
+    ],
+  );
+  // A leading zero is still a span; zero, a negative and a word are one cell.
+  assert.deepEqual(
+    grid(
+      '<table><tbody><tr><td colspan="02">w</td></tr><tr><td colspan="0">x</td><td colspan="-3">y</td></tr><tr><td colspan="many">z</td><td>q</td></tr></tbody></table>',
+    ),
+    [
+      ["w", ""],
+      ["x", "y"],
+      ["z", "q"],
+    ],
+  );
+  // One cell spans at most a hundred positions, and one table gains at most ten thousand cells.
+  assert.equal(
+    grid('<table><tbody><tr><td colspan="5000">w</td></tr></tbody></table>')[0].length,
+    100,
+  );
+  const wide = '<td colspan="100" rowspan="100">w</td>'.repeat(20);
+  const rows = grid(`<table><tbody>${`<tr>${wide}</tr>`.repeat(20)}</tbody></table>`);
+  assert.ok(rows.flat().length <= 10_000 + 400);
 });
