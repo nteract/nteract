@@ -155,7 +155,7 @@ enum Commands {
     #[command(hide = true, name = "cloud-runtime-agent")]
     CloudRuntimeAgent {
         /// Base URL of the notebook cloud (https/http; swapped to wss/ws).
-        #[arg(long, default_value = "https://notebooks.example.com")]
+        #[arg(long)]
         cloud_url: String,
         /// Notebook id to attach to (room is `/n/<id>/sync`).
         #[arg(long)]
@@ -269,7 +269,7 @@ enum Commands {
     #[command(hide = true, name = "cloud-peer")]
     CloudPeer {
         /// Base URL of the notebook cloud (https/http; swapped to wss/ws).
-        #[arg(long, default_value = "https://notebooks.example.com")]
+        #[arg(long)]
         cloud_url: String,
         /// Notebook id to attach to (room is `/n/<id>/sync`).
         #[arg(long)]
