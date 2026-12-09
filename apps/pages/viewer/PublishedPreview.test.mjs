@@ -315,3 +315,86 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
     }
   }
 });
+
+test("when projectId is set, published image and link use /project/<projectId> while API calls target session.pageId", async (t) => {
+  const dom = new JSDOM("<div id='root'></div>", { url: "https://pages.invalid" });
+  const saved = new Map();
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    renderPreviewForTest: () => new Blob(["project raster"], { type: "image/png" }),
+  })) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const calls = [];
+  const pageId = "12345678-1234-4123-8123-123456789abc";
+  const projectId = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
+  const asset = "a".repeat(64);
+  let server = { revision: 0, snapshot: null };
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method ?? "GET" });
+    if (String(url).endsWith("/assets")) {
+      return Response.json({
+        asset_id: asset,
+        url: `/api/pages/${pageId}/assets/${asset}`,
+        mime_type: "image/png",
+      });
+    }
+    const command = options.body ? JSON.parse(options.body) : null;
+    if (!command) return Response.json(server);
+    server = {
+      revision: server.revision + 1,
+      snapshot: {
+        title: command.title,
+        description: command.description,
+        cover: command.cover,
+        layout: command.layout,
+        asset_id: asset,
+        published_at: "2026-11-14T12:00:00Z",
+      },
+    };
+    return Response.json(server);
+  });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root"));
+  const settle = async (fn = () => {}) =>
+    act(async () => {
+      fn();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  const button = (text) =>
+    [...document.querySelectorAll("button")].find((node) => node.textContent === text);
+  try {
+    await settle(() =>
+      root.render(
+        createElement(PublishedPreview, {
+          session: { pageId, snapshot: () => ({ title: "Project Overview" }) },
+          projectId,
+        }),
+      ),
+    );
+    await settle(() => button("Prepare preview").click());
+    await settle(() => button("Publish preview").click());
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.url}`),
+      [
+        `GET /api/link-preview?page=${pageId}`,
+        `POST /api/pages/${pageId}/assets`,
+        `POST /api/link-preview?page=${pageId}`,
+      ],
+    );
+    const img = document.querySelector("img[alt='Currently published preview']");
+    const link = document.querySelector("a[aria-label='Open published image']");
+    assert.equal(img?.getAttribute("src"), `/project/${projectId}/preview.png?v=1`);
+    assert.equal(link?.getAttribute("href"), `/project/${projectId}/preview.png?v=1`);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});

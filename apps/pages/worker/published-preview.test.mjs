@@ -11,6 +11,8 @@ import {
   publicationTransition,
   publishedSnapshot,
   previewTags,
+  projectPreviewImageUrl,
+  readPublishedProjectPreview,
 } from "./published-preview.ts";
 
 const origin = "https://pages.invalid";
@@ -357,4 +359,139 @@ test("visual-only layouts need a cover and the host restores the published layou
     "caption",
     "a stored preview with no layout reopens as caption",
   );
+});
+
+test("Project previews resolve through host mappings without leaking document_id or unpublished existence", async (t) => {
+  const { w, send, command } = await fixture(t);
+  const project = await w.createProject("Secret Project Title");
+  const projectId = project.project_id;
+  const pageId = project.document_id;
+  const missingProjectId = "prj_00000000-0000-4000-8000-000000000000";
+  assert.ok(projectId && pageId);
+  assert.equal(await readPublishedProjectPreview(w.env, "not-a-project"), null);
+  assert.equal(await readPublishedProjectPreview(w.env, missingProjectId), null);
+
+  // Unpublished and missing Projects produce the exact same generic HTML shell
+  // (modulo their own requested projectId in og:url) and 404 no-store files.
+  const unpublishedHtml = await (await send(`/project/${projectId}`)).text();
+  const missingHtml = await (await send(`/project/${missingProjectId}`)).text();
+  assert.equal(
+    unpublishedHtml.replaceAll(projectId, "PROJECT_ID"),
+    missingHtml.replaceAll(missingProjectId, "PROJECT_ID"),
+  );
+  assert.doesNotMatch(unpublishedHtml, /Secret Project Title/);
+  assert.ok(!unpublishedHtml.includes(pageId), "unpublished HTML must never leak document_id");
+  for (const path of [
+    `/project/${projectId}/preview.json`,
+    `/project/${projectId}/preview.png?v=1`,
+    `/s/${projectId}/preview.json`,
+    `/project/${missingProjectId}/preview.json`,
+    `/project/${missingProjectId}/preview.png?v=1`,
+  ]) {
+    const res = await send(path);
+    assert.equal(res.status, 404, path);
+    assert.equal(res.headers.get("cache-control"), "no-store", path);
+  }
+
+  // Publish a snapshot on the Project's content Page.
+  await w.env.PAGES_ASSETS.put(imageAssetKey(pageId, asset), image);
+  const token = w.auth.apiKey();
+  const manageProject = (body) =>
+    send(`/api/link-preview?page=${pageId}`, {
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    });
+  const published = await manageProject({
+    ...command(0),
+    title: "Project Launch",
+    description: "Public summary",
+    author: "Kyle Kelley",
+  });
+  assert.equal(published.status, 200, await published.clone().text());
+
+  const expectedImageUrl = projectPreviewImageUrl(origin, projectId, 1);
+  assert.equal(expectedImageUrl, `${origin}/project/${projectId}/preview.png?v=1`);
+
+  for (const route of [
+    `/project/${projectId}`,
+    `/s/${projectId}`,
+    `/project/${projectId}/Unapproved-slug`,
+    `/s/${projectId}/Unapproved-slug`,
+  ]) {
+    const html = await (await send(route)).text();
+    assert.match(html, /<title>Project Launch · Pages<\/title>/);
+    assert.doesNotMatch(html, /Unapproved slug/);
+    assert.ok(html.includes(`property="og:url" content="${origin}/project/${projectId}"`), route);
+    assert.ok(html.includes(`property="og:image" content="${expectedImageUrl}"`), route);
+    assert.ok(html.includes(`name="twitter:image" content="${expectedImageUrl}"`), route);
+    assert.doesNotMatch(html, /Secret Project Title/);
+    assert.ok(!html.includes(pageId), `${route} HTML must never expose document_id`);
+  }
+
+  for (const jsonRoute of [`/project/${projectId}/preview.json`, `/s/${projectId}/preview.json`]) {
+    const res = await send(jsonRoute);
+    assert.equal(res.status, 200, jsonRoute);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const raw = await res.text();
+    assert.ok(!raw.includes(pageId), `${jsonRoute} must never expose document_id`);
+    const body = JSON.parse(raw);
+    assert.equal(body.title, "Project Launch");
+    assert.equal(body.description, "Public summary");
+    assert.equal(body.author, "Kyle Kelley");
+    assert.equal(body.image_url, expectedImageUrl);
+  }
+
+  for (const pngRoute of [
+    `/project/${projectId}/preview.png?v=1`,
+    `/s/${projectId}/preview.png?v=1`,
+  ]) {
+    const png = await send(pngRoute);
+    assert.equal(png.status, 200, pngRoute);
+    assert.equal(png.headers.get("content-type"), "image/png");
+    assert.equal(png.headers.get("cache-control"), "no-store");
+    assert.deepEqual(new Uint8Array(await png.arrayBuffer()), image);
+  }
+  assert.equal((await send(`/project/${projectId}/preview.png?v=2`)).status, 404);
+  const head = await send(`/project/${projectId}`, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal(head.headers.has("etag"), false);
+
+  // Unpublishing revokes public Project preview routes.
+  const unpublishedRes = await manageProject({
+    action: "unpublish",
+    expected_revision: 1,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(unpublishedRes.status, 200);
+  assert.equal((await send(`/project/${projectId}/preview.json`)).status, 404);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=1`)).status, 404);
+  const slugFallback = await (await send(`/project/${projectId}/Slug-fallback`)).text();
+  assert.match(slugFallback, /<title>Slug fallback · Pages<\/title>/);
+  assert.doesNotMatch(slugFallback, /Project Launch|Secret Project Title/);
+  assert.ok(!slugFallback.includes(pageId));
+
+  // Re-publish, then delete the Project: deleted Projects must match missing ones.
+  assert.equal((await manageProject(command(2))).status, 200);
+  assert.equal((await send(`/project/${projectId}/preview.json`)).status, 200);
+  const previewDelete = await w.call("owner", "delete_project", {
+    project_id: projectId,
+    action: "preview",
+  });
+  assert.equal(previewDelete.status, 200, JSON.stringify(previewDelete.body));
+  const confirmDelete = await w.call("owner", "delete_project", {
+    project_id: projectId,
+    action: "confirm",
+    preview_token: previewDelete.body.preview_token,
+    nonce: w.key(),
+  });
+  assert.equal(confirmDelete.status, 200, JSON.stringify(confirmDelete.body));
+  const deletedHtml = await (await send(`/project/${projectId}`)).text();
+  assert.equal(
+    deletedHtml.replaceAll(projectId, "PROJECT_ID"),
+    missingHtml.replaceAll(missingProjectId, "PROJECT_ID"),
+  );
+  assert.ok(!deletedHtml.includes(pageId));
+  assert.equal((await send(`/project/${projectId}/preview.json`)).status, 404);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=3`)).status, 404);
 });

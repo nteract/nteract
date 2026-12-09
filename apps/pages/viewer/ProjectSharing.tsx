@@ -1,7 +1,7 @@
 import { exceptionMessage } from "./error-message.ts";
 import { useContext, useEffect, useEffectEvent, useId, useReducer, useRef, useState } from "react";
 import { defer } from "rxjs";
-import { Share2 } from "lucide-react";
+import { ChevronRight, Image, Share2 } from "lucide-react";
 import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
 import { copyLinkPath } from "../shared/routes.ts";
 import { sessionTitle, type TitleSessionLike } from "./address-slug.ts";
@@ -16,6 +16,7 @@ import {
 import { LinkAccess } from "./LinkAccess.tsx";
 import { MemberPicker } from "./MemberPicker.tsx";
 import { ViewerProfile } from "./ProfilePicture.tsx";
+import { PublishedPreview } from "./PublishedPreview.tsx";
 import "./sharing-panel.css";
 
 export type SharingAccessRow = import("@nteract/sharing-panel").SharingAccessRow;
@@ -80,6 +81,8 @@ export type ProjectSharingProject = {
   title?: string | null;
 };
 export type ProjectSharingSession = {
+  pageId?: string | null;
+  snapshot?: () => { title?: string } | null | undefined;
   identity?: {
     principal?: string;
     displayName?: string | null;
@@ -252,6 +255,7 @@ export function ProjectSharing({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<SharingInviteScope>("viewer");
   const [copyStatus, setCopyStatus] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
   const dialogId = useId();
 
   const panel: import("react").RefObject<HTMLElement | null> = useRef(null);
@@ -260,6 +264,12 @@ export function ProjectSharing({
 
   const button: import("react").RefObject<HTMLButtonElement | null> = useRef(null);
   const owner = project.role === "owner" && !session?.authRequired;
+  useEffect(() => {
+    setPreviewOpen(false);
+  }, [project.project_id]);
+  useEffect(() => {
+    if (!open) setPreviewOpen(false);
+  }, [open]);
   useEffect(() => {
     if (open && owner) dispatch({ type: "load" });
     if (open) panel.current?.focus();
@@ -367,6 +377,7 @@ export function ProjectSharing({
       : (request.principal ?? request.invite_id ?? request.action)
     : null;
   const failed = state.name === "failed";
+  const previewPageId = owner && !failed && session?.pageId ? session.pageId : null;
   // Only the owner reads the Project's access, so a loaded value is the
   // owner's: its organization choices are theirs to manage.
   const linkAccess =
@@ -419,102 +430,125 @@ export function ProjectSharing({
             if (panelRef) panelRef.current = node;
           }}
         >
-          <SharingPanel
-            resourceLabel="Project"
-            title="Share Project"
-            description={description(project, owner)}
-            sections={{
-              publicAccess: false,
-              invites: owner && !failed,
-              accessRequests: false,
-              runtimeAccess: false,
-            }}
-            emptyAccessMessage={
-              failed
-                ? "Members could not be loaded."
-                : owner
-                  ? "Only you have access."
-                  : "Members are visible to the Project owner."
-            }
-            accessProjection={{
-              accessRows: owner ? projectAccessRows(state.value, ownerIdentity) : [],
-              accessSummary: null,
-              accessRequestRows: [],
-              accessRequestSummary: null,
-              runtimeAccessRows: [],
-              runtimeAccessSummary: null,
-            }}
-            busyAction={busyAction}
-            copyLinkLabel="Copy Project link"
-            compactCopyLinkLabel="Copy link"
-            onCopyLink={copyLink}
-            formError={null}
-            message={message || null}
-            messageKind={failed ? "error" : "info"}
-            inviteEmail={email}
-            onInviteEmailChange={setEmail}
-            inviteScope={role}
-            onInviteScopeChange={setRole}
-            inviteReady={state.name === "ready" && !!email.trim()}
-            onSubmitInvite={(event) => {
-              event.preventDefault();
-              if (email.trim() && event.currentTarget.checkValidity())
-                save({ action: "invite", email: email.trim(), role });
-            }}
-            onRemoveAccessRow={(accessRow) =>
-              save(
-                accessRow.kind === "invite"
-                  ? { action: "revoke_invite", invite_id: accessRow.id }
-                  : { action: "set_role", principal: accessRow.principal, role: null },
-              )
-            }
-            roleOptions={ROLE_OPTIONS}
-            onChangeAccessRowRole={(accessRow, nextRole) =>
-              save({ action: "set_role", principal: accessRow.principal, role: nextRole })
-            }
-            onResolveAccessRequest={() => {}}
-            onTogglePublicAccess={() => {}}
-            publicBusy={false}
-            publicEnabled={false}
-            showInitialAccessLoading={
-              project.role === "unknown" || (owner && ["idle", "loading"].includes(state.name))
-            }
-            primitives={primitives}
-            concealEmails
-          />
-          {owner && !failed && state.value?.memberSearch && organizations.length > 0 && (
-            <MemberPicker
-              organizations={organizations}
-              preferred={state.value.organizationAccess?.id}
-              busy={state.name !== "ready"}
-              onGrant={pick}
+          {previewPageId && previewOpen ? (
+            <PublishedPreview
+              session={{ pageId: previewPageId, snapshot: session?.snapshot }}
+              projectId={project.project_id}
+              onBack={() => setPreviewOpen(false)}
             />
-          )}
-          {linkAccess && !failed && (
-            <LinkAccess
-              linkAccess={linkAccess}
-              resource="Project"
-              busy={state.name !== "ready"}
-              refreshing={state.name === "loading"}
-              onChange={save}
-              onRefresh={() => dispatch({ type: "load" })}
-            />
-          )}
-          {failed && (
-            <button
-              type="button"
-              className="subtle-button page-sharing-retry"
-              onClick={() => dispatch({ type: "load" })}
-            >
-              Reload members
-            </button>
-          )}
-          {owner && !failed && (
-            <p className="page-sharing-note">
-              {emailInvitationNote(state.value) ??
-                "No email is sent. Share the Project link yourself; access stays pending until they open it signed in with that verified email."}{" "}
-              Changes reach open Pages within 15 seconds.
-            </p>
+          ) : (
+            <>
+              <SharingPanel
+                resourceLabel="Project"
+                title="Share Project"
+                description={description(project, owner)}
+                sections={{
+                  publicAccess: false,
+                  invites: owner && !failed,
+                  accessRequests: false,
+                  runtimeAccess: false,
+                }}
+                emptyAccessMessage={
+                  failed
+                    ? "Members could not be loaded."
+                    : owner
+                      ? "Only you have access."
+                      : "Members are visible to the Project owner."
+                }
+                accessProjection={{
+                  accessRows: owner ? projectAccessRows(state.value, ownerIdentity) : [],
+                  accessSummary: null,
+                  accessRequestRows: [],
+                  accessRequestSummary: null,
+                  runtimeAccessRows: [],
+                  runtimeAccessSummary: null,
+                }}
+                busyAction={busyAction}
+                copyLinkLabel="Copy Project link"
+                compactCopyLinkLabel="Copy link"
+                onCopyLink={copyLink}
+                formError={null}
+                message={message || null}
+                messageKind={failed ? "error" : "info"}
+                inviteEmail={email}
+                onInviteEmailChange={setEmail}
+                inviteScope={role}
+                onInviteScopeChange={setRole}
+                inviteReady={state.name === "ready" && !!email.trim()}
+                onSubmitInvite={(event) => {
+                  event.preventDefault();
+                  if (email.trim() && event.currentTarget.checkValidity())
+                    save({ action: "invite", email: email.trim(), role });
+                }}
+                onRemoveAccessRow={(accessRow) =>
+                  save(
+                    accessRow.kind === "invite"
+                      ? { action: "revoke_invite", invite_id: accessRow.id }
+                      : { action: "set_role", principal: accessRow.principal, role: null },
+                  )
+                }
+                roleOptions={ROLE_OPTIONS}
+                onChangeAccessRowRole={(accessRow, nextRole) =>
+                  save({ action: "set_role", principal: accessRow.principal, role: nextRole })
+                }
+                onResolveAccessRequest={() => {}}
+                onTogglePublicAccess={() => {}}
+                publicBusy={false}
+                publicEnabled={false}
+                showInitialAccessLoading={
+                  project.role === "unknown" || (owner && ["idle", "loading"].includes(state.name))
+                }
+                primitives={primitives}
+                concealEmails
+              />
+              {owner && !failed && state.value?.memberSearch && organizations.length > 0 && (
+                <MemberPicker
+                  organizations={organizations}
+                  preferred={state.value.organizationAccess?.id}
+                  busy={state.name !== "ready"}
+                  onGrant={pick}
+                />
+              )}
+              {previewPageId && (
+                <button
+                  type="button"
+                  className="page-preview-entry"
+                  onClick={() => setPreviewOpen(true)}
+                >
+                  <Image size={18} aria-hidden="true" />
+                  <span>
+                    <strong>Link preview</strong>
+                  </span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              )}
+              {linkAccess && !failed && (
+                <LinkAccess
+                  linkAccess={linkAccess}
+                  resource="Project"
+                  busy={state.name !== "ready"}
+                  refreshing={state.name === "loading"}
+                  onChange={save}
+                  onRefresh={() => dispatch({ type: "load" })}
+                />
+              )}
+              {failed && (
+                <button
+                  type="button"
+                  className="subtle-button page-sharing-retry"
+                  onClick={() => dispatch({ type: "load" })}
+                >
+                  Reload members
+                </button>
+              )}
+              {owner && !failed && (
+                <p className="page-sharing-note">
+                  {emailInvitationNote(state.value) ??
+                    "No email is sent. Share the Project link yourself; access stays pending until they open it signed in with that verified email."}{" "}
+                  Changes reach open Pages within 15 seconds.
+                </p>
+              )}
+            </>
           )}
         </section>
       )}

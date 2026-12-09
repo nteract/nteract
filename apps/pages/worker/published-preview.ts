@@ -9,8 +9,10 @@ import { validAssetId } from "../shared/image-assets.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { publishedLinkDescription } from "../shared/preview-description.ts";
 import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.ts";
+import { isProjectId } from "../shared/routes.ts";
 import { resolveDeploymentBrand } from "./deployment-brand.ts";
 import { withTimeout } from "./catalog-index.ts";
+import { resolveProjectContent, type ProjectContentEnv } from "./project-content.ts";
 import { escapeHtml, renderMetaTags, socialCard, socialCardTags } from "./site-tags.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -309,11 +311,55 @@ export async function readPublishedPreview(
   return response.ok ? (response.json() as Promise<PublishedPreviewPublic>) : null;
 }
 
+export type PublishedProjectPreview = {
+  pageId: string;
+  preview: PublishedPreviewPublic;
+};
+export type PreviewRoutePrefix = "p" | "project";
+
+export async function readPublishedProjectPreview(
+  env: PagesEnv,
+  projectId: string,
+  timeoutMs: number = 2000,
+): Promise<PublishedProjectPreview | null> {
+  if (!isProjectId(projectId)) return null;
+  if (!env.PROJECTS || !env.CATALOGS || !env.PAGES) return null;
+  const controller = new AbortController();
+  let target: Record<string, unknown>;
+  try {
+    target = await withTimeout(
+      resolveProjectContent(env as ProjectContentEnv, { project_id: projectId }, controller.signal),
+      timeoutMs,
+      "Project preview check timed out",
+    );
+  } catch {
+    controller.abort();
+    return null;
+  }
+  const pageId = typeof target.page_id === "string" ? target.page_id : "";
+  if (!validPageId(pageId)) return null;
+  const preview = await readPublishedPreview(env, pageId, timeoutMs);
+  return preview ? { pageId, preview } : null;
+}
+
+const routePreviewImageUrl = (
+  origin: string,
+  prefix: PreviewRoutePrefix,
+  id: string,
+  revision: number | string,
+): string => `${origin}/${prefix}/${id}/preview.png?v=${revision}`;
+
 export const previewImageUrl = (
   origin: string,
   pageId: string,
   revision: number | string,
-): string => `${origin}/p/${pageId}/preview.png?v=${revision}`;
+): string => routePreviewImageUrl(origin, "p", pageId, revision);
+
+export const projectPreviewImageUrl = (
+  origin: string,
+  projectId: string,
+  revision: number | string,
+): string => routePreviewImageUrl(origin, "project", projectId, revision);
 
 export function previewDescription(
   preview: PublishedPreviewPublic | null | undefined,
@@ -324,15 +370,16 @@ export function previewDescription(
 }
 
 /**
- * The tags for `/p/<pageId>`. `card` is socialCard(env), shown when there
- * is no published snapshot.
+ * The tags for `/p/<pageId>` or `/project/<projectId>`. `card` is
+ * socialCard(env), shown when there is no published snapshot.
  */
 export function previewTags(
   origin: string,
   card: SocialCardDescriptor,
-  pageId: string,
+  publicId: string,
   preview: PublishedPreviewPublic | null | undefined,
   brandName: string | null = null,
+  routePrefix: PreviewRoutePrefix = "p",
 ): string {
   const title = preview?.title ?? PRODUCT_NAME;
   const description = previewDescription(preview, card.description);
@@ -341,23 +388,26 @@ export function previewTags(
     "og:site_name": brandName ?? (preview ? null : PRODUCT_NAME),
     "og:title": title,
     "og:description": description,
-    "og:url": `${origin}/p/${pageId}`,
+    "og:url": `${origin}/${routePrefix}/${publicId}`,
     "twitter:title": title,
     "twitter:description": description,
     // Without a snapshot there is no Page image to show, and the caller may
     // not even be able to read the Page: the deployment's card stands in.
-    ...(preview ? snapshotImageTags(origin, pageId, preview, title) : socialCardTags(origin, card)),
+    ...(preview
+      ? snapshotImageTags(origin, routePrefix, publicId, preview, title)
+      : socialCardTags(origin, card)),
   };
   return renderMetaTags(description, tags);
 }
 
 function snapshotImageTags(
   origin: string,
-  pageId: string,
+  routePrefix: PreviewRoutePrefix,
+  publicId: string,
   preview: PublishedPreviewPublic,
   title: string,
 ) {
-  const url = previewImageUrl(origin, pageId, preview.revision);
+  const url = routePreviewImageUrl(origin, routePrefix, publicId, preview.revision);
   return {
     "twitter:card": "summary_large_image",
     "og:image": url,
@@ -371,6 +421,69 @@ function snapshotImageTags(
     "twitter:image": url,
     "twitter:image:alt": title,
   };
+}
+
+async function renderPublicPreviewResponse(
+  request: Request,
+  env: PagesEnv,
+  routePrefix: PreviewRoutePrefix,
+  publicId: string,
+  assetPageId: string | null,
+  preview: PublishedPreviewPublic | null,
+  file: string | null | undefined,
+  fallback?: (() => Promise<Response> | Response) | undefined,
+): Promise<Response> {
+  if (!preview && !file && fallback) return fallback();
+  const configuredOrigin =
+    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string" ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN : "";
+  const origin = new URL(configuredOrigin || request.url).origin;
+  if (file) {
+    if (
+      !preview ||
+      !assetPageId ||
+      (file === "preview.png" &&
+        new URL(request.url).searchParams.get("v") !== String(preview.revision))
+    )
+      return new Response(null, { status: 404, headers });
+    if (file === "preview.json")
+      return new Response(
+        request.method === "HEAD"
+          ? null
+          : JSON.stringify({
+              title: preview.title,
+              description: preview.description,
+              author: preview.author ?? "",
+              image_url: routePreviewImageUrl(origin, routePrefix, publicId, preview.revision),
+              published_at: preview.published_at,
+            }),
+        { headers: { ...headers, "content-type": "application/json" } },
+      );
+    const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
+    const object = await bucket?.get(imageAssetKey(assetPageId, preview.asset_id));
+    if (!object) return new Response(null, { status: 404, headers });
+    return new Response(request.method === "HEAD" ? null : object.body, {
+      headers: { ...headers, "content-type": preview.mime_type },
+    });
+  }
+  // Fetch the canonical shell asset. celld redirects /index.html to /;
+  // passing that redirect through would send every Page link to the library.
+  const assets = env.ASSETS as AssetsFetcher;
+  const shell = await assets.fetch(new Request(new URL("/", request.url)));
+  if (!shell.ok) return shell;
+  const brand = resolveDeploymentBrand({ PAGES_BRAND_NAME: env.PAGES_BRAND_NAME });
+  const tags = previewTags(origin, socialCard(env), publicId, preview, brand.name, routePrefix);
+  const html = (await shell.text())
+    .replace(
+      /<title>[^<]*<\/title>/,
+      () =>
+        `<title>${preview ? `${escapeHtml(preview.title)} · ` : ""}${escapeHtml(PRODUCT_NAME)}</title>`,
+    )
+    .replace("</head>", () => `${tags}\n</head>`);
+  const outputHeaders = new Headers(shell.headers);
+  for (const name of ["content-length", "content-encoding", "etag", "last-modified"])
+    outputHeaders.delete(name);
+  for (const [name, value] of Object.entries(headers)) outputHeaders.set(name, value);
+  return new Response(request.method === "HEAD" ? null : html, { headers: outputHeaders });
 }
 
 /**
@@ -387,54 +500,31 @@ export async function publicPreviewResponse(
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
   const preview = await readPublishedPreview(env, pageId).catch(() => null);
-  if (!preview && !file && fallback) return fallback();
-  const configuredOrigin =
-    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string" ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN : "";
-  const origin = new URL(configuredOrigin || request.url).origin;
-  if (file) {
-    if (
-      !preview ||
-      (file === "preview.png" &&
-        new URL(request.url).searchParams.get("v") !== String(preview.revision))
-    )
-      return new Response(null, { status: 404, headers });
-    if (file === "preview.json")
-      return new Response(
-        request.method === "HEAD"
-          ? null
-          : JSON.stringify({
-              title: preview.title,
-              description: preview.description,
-              author: preview.author ?? "",
-              image_url: previewImageUrl(origin, pageId, preview.revision),
-              published_at: preview.published_at,
-            }),
-        { headers: { ...headers, "content-type": "application/json" } },
-      );
-    const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
-    const object = await bucket?.get(imageAssetKey(pageId, preview.asset_id));
-    if (!object) return new Response(null, { status: 404, headers });
-    return new Response(request.method === "HEAD" ? null : object.body, {
-      headers: { ...headers, "content-type": preview.mime_type },
-    });
-  }
-  // Fetch the canonical shell asset. celld redirects /index.html to /;
-  // passing that redirect through would send every Page link to the library.
-  const assets = env.ASSETS as AssetsFetcher;
-  const shell = await assets.fetch(new Request(new URL("/", request.url)));
-  if (!shell.ok) return shell;
-  const brand = resolveDeploymentBrand({ PAGES_BRAND_NAME: env.PAGES_BRAND_NAME });
-  const tags = previewTags(origin, socialCard(env), pageId, preview, brand.name);
-  const html = (await shell.text())
-    .replace(
-      /<title>[^<]*<\/title>/,
-      () =>
-        `<title>${preview ? `${escapeHtml(preview.title)} · ` : ""}${escapeHtml(PRODUCT_NAME)}</title>`,
-    )
-    .replace("</head>", () => `${tags}\n</head>`);
-  const outputHeaders = new Headers(shell.headers);
-  for (const name of ["content-length", "content-encoding", "etag", "last-modified"])
-    outputHeaders.delete(name);
-  for (const [name, value] of Object.entries(headers)) outputHeaders.set(name, value);
-  return new Response(request.method === "HEAD" ? null : html, { headers: outputHeaders });
+  return renderPublicPreviewResponse(request, env, "p", pageId, pageId, preview, file, fallback);
+}
+
+/**
+ * Public Project routes resolve projectId -> pageId inside the Worker/DO
+ * boundary and emit only `/project/<projectId>` URLs externally.
+ */
+export async function publicProjectPreviewResponse(
+  request: Request,
+  env: PagesEnv,
+  projectId: string,
+  file: string | null | undefined,
+  fallback?: (() => Promise<Response> | Response) | undefined,
+): Promise<Response> {
+  if (!["GET", "HEAD"].includes(request.method))
+    return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  const resolved = await readPublishedProjectPreview(env, projectId).catch(() => null);
+  return renderPublicPreviewResponse(
+    request,
+    env,
+    "project",
+    projectId,
+    resolved?.pageId ?? null,
+    resolved?.preview ?? null,
+    file,
+    fallback,
+  );
 }

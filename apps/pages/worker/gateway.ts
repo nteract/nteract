@@ -131,7 +131,12 @@ import { setResponseHeaders } from "./response-headers.ts";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
-import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
+import {
+  PREVIEW_MANAGE,
+  publicPreviewResponse,
+  publicProjectPreviewResponse,
+} from "./published-preview.ts";
+import { isProjectId } from "../shared/routes.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
 import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
@@ -1930,6 +1935,17 @@ const gateway = {
           env,
           url,
         );
+      const projectPreview =
+        /^\/(?:project|s)\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(url.pathname);
+      if (projectPreview && isProjectId(projectPreview[1]))
+        return await decorateHtmlResponse(
+          agentShellResponse(
+            request,
+            await publicProjectPreviewResponse(request, env, projectPreview[1], projectPreview[2]),
+          ),
+          env,
+          url,
+        );
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
         return json({ error: "Not found" }, 404);
       // A Page or Project link with a slug: the shell titled with the slug's
@@ -1939,12 +1955,13 @@ const gateway = {
       const slug = pageShellSlug(request, url);
       if (slug) {
         const route = readPageRoute(url.href);
+        const fallback = () => slugShellResponse(request, env.ASSETS, slug, publicOrigin, card);
         const shell =
           route.kind === "page"
-            ? await publicPreviewResponse(request, env, route.pageId, null, () =>
-                slugShellResponse(request, env.ASSETS, slug, publicOrigin, card),
-              )
-            : await slugShellResponse(request, env.ASSETS, slug, publicOrigin, card);
+            ? await publicPreviewResponse(request, env, route.pageId, null, fallback)
+            : route.kind === "project"
+              ? await publicProjectPreviewResponse(request, env, route.projectId, null, fallback)
+              : await fallback();
         return await decorateHtmlResponse(agentShellResponse(request, shell), env, url);
       }
       return await decorateHtmlResponse(
