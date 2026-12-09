@@ -2785,7 +2785,12 @@ export class PageSession {
         earlyKey: this.projectId ?? this.pageId,
       });
       if (!this.alive) return;
-      if (!plainObject(answer) || (answer.identity !== null && !publicIdentity(answer.identity)))
+      if (
+        !plainObject(answer) ||
+        (answer.identity !== null && !publicIdentity(answer.identity)) ||
+        (this.projectId && answer.page_id !== this.pageId) ||
+        (typeof answer.page_id === "string" && answer.page_id !== this.pageId)
+      )
         throw Error("Invalid Page connection");
       const access = answer.identity === null ? null : connectionAccess(answer.access);
       if (access && this.localPage && answer.documentId !== this.localPage.document_id)

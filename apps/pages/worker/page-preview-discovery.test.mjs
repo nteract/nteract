@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import {
+  createServerAppSession,
+  oidcDatabase,
+  randomSecret,
+  sealServerSecret,
+  SERVER_SESSION_COOKIE,
+  serverSessionContext,
+  serverSessionId,
+} from "@nteract/session";
+import worker from "./index.ts";
 import { fixture, pageId, trashArgs } from "./trash-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
 
@@ -140,4 +150,109 @@ test("gateway /api/connect?project=<prj_id> returns preview for authorized reade
   assert.equal(syncProject.status, 400, JSON.stringify(syncProject.body));
   const savedProject = await w.rest("owner", "POST", `/api/saved?project=${project.project_id}`);
   assert.equal(savedProject.status, 400, JSON.stringify(savedProject.body));
+
+  // Browser cookie path: same-origin GET with no Origin header succeeds via withOwnOrigin;
+  // cross-site / same-site fetch metadata is refused with 404.
+  const origin = "https://pages.invalid";
+  Object.assign(w.env, {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    NOTEBOOK_CLOUD_OIDC_FLOW: "server",
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: "project-preview-session-fixture-".repeat(2),
+  });
+  await oidcDatabase(w.env);
+  const browserEnv = w.env;
+  const token = randomSecret();
+  const id = await serverSessionId(browserEnv, token);
+  const context = serverSessionContext(browserEnv, origin);
+  const now = Math.floor(Date.now() / 1000);
+  const session = await createServerAppSession(
+    browserEnv,
+    {
+      principal: w.owner,
+      metadata: {
+        provider: "oidc",
+        principalNamespace: "user:anaconda-fixture",
+        displayName: "Owner",
+        email: "owner@example.invalid",
+        emailVerified: true,
+      },
+    },
+    id,
+    now + 3600,
+    now,
+  );
+  await browserEnv.DB.prepare(
+    "INSERT INTO oidc_server_sessions (id,context,session_json,sealed,access_expires_at,idle_expires_at,absolute_expires_at) VALUES (?,?,?,?,?,?,?)",
+  )
+    .bind(
+      id,
+      context,
+      JSON.stringify(session),
+      await sealServerSecret(browserEnv, {}, `session:${id}:${context}`),
+      now + 3600,
+      now + 7200,
+      now + 86400,
+    )
+    .run();
+  const cookie = `${SERVER_SESSION_COOKIE}=${token}`;
+  const browserSameOrigin = await worker.fetch(
+    new Request(`${origin}/api/connect?project=${project.project_id}&sync=automerge&preview=1`, {
+      method: "GET",
+      headers: { cookie, "sec-fetch-site": "same-origin" },
+    }),
+    browserEnv,
+  );
+  assert.equal(browserSameOrigin.status, 200);
+  const browserBody = await browserSameOrigin.json();
+  assert.equal(browserBody.page_id, project.document_id);
+  assert.equal(browserBody.preview.title, "Project Alpha");
+
+  const browserSameSite = await worker.fetch(
+    new Request(`${origin}/api/connect?project=${project.project_id}&sync=automerge&preview=1`, {
+      method: "GET",
+      headers: { cookie, "sec-fetch-site": "same-site" },
+    }),
+    browserEnv,
+  );
+  assert.equal(browserSameSite.status, 404);
+
+  // Unclaimed invitee is refused with 404 without claiming the invite;
+  // once they accept, they receive the preview as a member.
+  const accessBefore = await w.call("owner", "get_project_access", {
+    project_id: project.project_id,
+  });
+  assert.equal(accessBefore.status, 200, JSON.stringify(accessBefore.body));
+  const invited = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "invite",
+    email: "fixture@example.invalid",
+    role: "viewer",
+    expected_revision: accessBefore.body.revision,
+    nonce: w.key(),
+  });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+
+  const unclaimedConnect = await w.rest(
+    "member",
+    "GET",
+    `/api/connect?project=${project.project_id}&sync=automerge&preview=1`,
+  );
+  assert.equal(unclaimedConnect.status, 404, JSON.stringify(unclaimedConnect.body));
+  const accessStillPending = await w.call("owner", "get_project_access", {
+    project_id: project.project_id,
+  });
+  assert.equal(accessStillPending.body.invites.length, 1);
+
+  // Claim the invite via get_project, then member gets 200 + preview.
+  const claimed = await w.call("member", "get_project", { project_id: project.project_id });
+  assert.equal(claimed.status, 200, JSON.stringify(claimed.body));
+  const memberConnect = await w.rest(
+    "member",
+    "GET",
+    `/api/connect?project=${project.project_id}&sync=automerge&preview=1`,
+  );
+  assert.equal(memberConnect.status, 200, JSON.stringify(memberConnect.body));
+  assert.equal(memberConnect.body.page_id, project.document_id);
+  assert.equal(memberConnect.body.identity.principal, w.member);
+  assert.equal(memberConnect.body.preview.title, "Project Alpha");
 });
