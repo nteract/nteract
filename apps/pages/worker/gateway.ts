@@ -153,7 +153,6 @@ import {
 } from "./server-timing.ts";
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
-import { isProjectId } from "../shared/routes.ts";
 import { validPageId } from "./registration.ts";
 import {
   readPageImage,
