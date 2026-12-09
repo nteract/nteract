@@ -52,7 +52,7 @@ The answer is { results, limit, sort, partial, indexing, principal }. Each resul
 
 Each section has heading, heading_path (the headings above it), anchor and node_id as read_page reports them, and snippet { text, marks }. marks are the [start, end] ranges of text that matched.
 
-To read a match in full, call read_page with the result's page_id and section set to the section's heading. A match before the first heading has heading null: read the Page from the top. Refer to a match for a person by its title and result url (e.g. [Title](url) or the bare url), never by page_id.
+To read a match in full, call read_page with the result's page_id and section set to the section's heading. A match before the first heading has heading null: read the Page from the top. Refer to a match for a person by its title and result url (e.g. [Title](url) or the bare url), never by a raw or truncated page_id.
 
 ## When a miss does not prove absence
 

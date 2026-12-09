@@ -1019,7 +1019,7 @@ content; give one, never both
 content's page_id, whose revision it names. Browser link: use the result's url
 (${origin}/p/<page_id>/<title-slug> when titled; the id alone identifies the Page).
 When referring to a Page for a person, name it by its title — e.g. [Title](url) or
-the bare url — never by page_id or a shortened ID.
+the bare url — never by a raw or truncated page_id.
 read_page also returns schema_features, the non-baseline features the Page uses (new
 Pages list "comments-doc"); if Pages doesn't support one of them, edits fail with code
 unsupported_schema_feature and the Page stays readable.
