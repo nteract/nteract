@@ -324,6 +324,7 @@ export async function readPublishedProjectPreview(
 ): Promise<PublishedProjectPreview | null> {
   if (!isProjectId(projectId)) return null;
   if (!env.PROJECTS || !env.CATALOGS || !env.PAGES) return null;
+  const deadline = Date.now() + timeoutMs;
   const controller = new AbortController();
   let target: Record<string, unknown>;
   try {
@@ -338,7 +339,9 @@ export async function readPublishedProjectPreview(
   }
   const pageId = typeof target.page_id === "string" ? target.page_id : "";
   if (!validPageId(pageId)) return null;
-  const preview = await readPublishedPreview(env, pageId, timeoutMs);
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return null;
+  const preview = await readPublishedPreview(env, pageId, remaining);
   return preview ? { pageId, preview } : null;
 }
 

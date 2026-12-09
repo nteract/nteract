@@ -144,7 +144,7 @@ test("a slugged Page link's shell carries the slug's words as its title and og:t
   assert.equal(answer.headers["x-content-type-options"], "nosniff");
 });
 
-test("a slugged Project link's shell carries the slug's words without looking up any Durable Object", async (t) => {
+test("a slugged Project link's shell falls back to the slug's words when no published preview is available", async (t) => {
   const { send, previewLookups } = harness(t);
   const project = `prj_${known}`;
   const otherProject = `prj_${unknown}`;

@@ -62,7 +62,7 @@ export function PublishedPreview({ session, projectId, onBack }: PublishedPrevie
     (): PreviewEditorState => ({
       name: "loading",
       draft: {
-        title: session.snapshot?.()?.title || "Untitled Page",
+        title: session.snapshot?.()?.title || (projectId ? "Untitled Project" : "Untitled Page"),
         author: "",
         description: "",
         visual: "text",
