@@ -521,6 +521,107 @@ const namesAutosizeType = (autosize: unknown): boolean => {
   return record.type !== undefined;
 };
 
+const DISCRETE_SCALE_TYPES = new Set(["band", "point", "ordinal"]);
+
+function hasTruncatedAxisDomain(compiled: vega.Spec): boolean {
+  if (!Array.isArray(compiled.scales)) return false;
+  return compiled.scales.some((scale) => {
+    if (!scale || typeof scale !== "object") return false;
+    const s = scale as unknown as Record<string, unknown>;
+    if (s.name !== "x" && s.name !== "y") return false;
+    if (typeof s.type === "string" && DISCRETE_SCALE_TYPES.has(s.type)) return false;
+    return (
+      Array.isArray(s.domain) ||
+      (typeof s.domain === "object" && s.domain !== null && "signal" in s.domain) ||
+      s.domainMin !== undefined ||
+      s.domainMax !== undefined ||
+      s.domainRaw !== undefined
+    );
+  });
+}
+
+function isStackGroupMark(mark: Record<string, unknown>): boolean {
+  if (mark.type !== "group") return false;
+  const from = mark.from;
+  if (!from || typeof from !== "object") return false;
+  const facet = (from as { facet?: unknown }).facet;
+  if (!facet || typeof facet !== "object") return false;
+  const name = (facet as { name?: unknown }).name;
+  return typeof name === "string" && name.startsWith("stack_group_");
+}
+
+/**
+ * Clip non-text data marks to the `[0, width] x [0, height]` plot area when an
+ * x or y quantitative/temporal scale specifies an explicit or bounded domain.
+ * Prevents unclipped bars (including Vega-Lite's `cornerRadiusEnd` stack
+ * groups) and lines from overflowing the plot bounds and collapsing `fit-x`
+ * autosize to a zero-width off-canvas SVG.
+ */
+function clipTruncatedMarks(compiled: vega.Spec): vega.Spec {
+  if (!hasTruncatedAxisDomain(compiled) || !Array.isArray(compiled.marks)) return compiled;
+  let changed = false;
+  const marks = compiled.marks.map((entry) => {
+    if (!entry || typeof entry !== "object") return entry;
+    const mark = entry as unknown as Record<string, unknown>;
+    if (mark.type === "text") return entry;
+    if (
+      typeof mark.name === "string" &&
+      (mark.name.endsWith("_brush") || mark.name.endsWith("_brush_bg"))
+    ) {
+      return entry;
+    }
+    if (isStackGroupMark(mark)) {
+      changed = true;
+      return {
+        type: "group",
+        clip: true,
+        encode: {
+          update: {
+            x: { value: 0 },
+            y: { value: 0 },
+            width: { signal: "width" },
+            height: { signal: "height" },
+          },
+        },
+        marks: [entry],
+      } as vega.Mark;
+    }
+    if (mark.clip === undefined) {
+      changed = true;
+      return { ...entry, clip: true } as vega.Mark;
+    }
+    return entry;
+  });
+  return changed ? { ...compiled, marks } : compiled;
+}
+
+function autosizeTypeOf(autosize: unknown): string | null {
+  if (typeof autosize === "string") return autosize;
+  if (autosize && typeof autosize === "object") {
+    const type = (autosize as { type?: unknown }).type;
+    return typeof type === "string" ? type : null;
+  }
+  return null;
+}
+
+/**
+ * Fail fast when `fit` / `fit-x` / `fit-y` autosize collapses the plot area to
+ * zero dimensions so blank off-canvas charts never report `ready`.
+ */
+export function checkLayoutCollapse(compiled: vega.Spec, view: vega.View): void {
+  const mode = autosizeTypeOf(compiled.autosize);
+  if ((mode === "fit" || mode === "fit-x") && view.width() <= 0) {
+    throw new Error(
+      "Chart plot area collapsed to 0px width; axes, legends, or marks exceed the available width.",
+    );
+  }
+  if ((mode === "fit" || mode === "fit-y") && view.height() <= 0) {
+    throw new Error(
+      "Chart plot area collapsed to 0px height; axes, legends, or marks exceed the available height.",
+    );
+  }
+}
+
 /**
  * Compile `spec` for a frame `width` px wide. A single or layered chart
  * with a numeric width fits it with its axes and labels inside (`fit-x`); one
@@ -537,11 +638,13 @@ export function compileChart(
   const sized = sizedSpec(spec, width) as unknown as vl.TopLevelSpec;
   // Vega-Lite accepts null for a transparent background at runtime.
   const compiled = vl.compile(sized, { config: config as vl.Config }).spec;
-  if (isComposite(spec) || namesAutosizeType(spec.autosize)) return sanitizeBindings(compiled);
+  if (isComposite(spec)) return sanitizeBindings(compiled);
+  const clipped = clipTruncatedMarks(compiled);
+  if (namesAutosizeType(spec.autosize)) return sanitizeBindings(clipped);
   const type =
-    typeof compiled.width === "number"
+    typeof clipped.width === "number"
       ? "fit-x"
-      : typeof compiled.height === "number"
+      : typeof clipped.height === "number"
         ? "fit-y"
         : "pad";
   const options =
@@ -554,7 +657,7 @@ export function compileChart(
       : undefined;
   const ownPadding = spec.padding !== undefined || specConfig?.padding !== undefined;
   const merged: vega.Spec = {
-    ...compiled,
+    ...clipped,
     autosize: { ...options, type, contains: "padding" },
     ...(!ownPadding && { padding: FRAME_PADDING }),
   };
@@ -622,6 +725,8 @@ export function themeConfig(
     bar: { cornerRadiusEnd: 4 },
     line: { strokeWidth: 2 },
     point: { size: 64 },
+    rule: { color: theme.muted },
+    text: { fill: theme.text },
   };
 }
 
@@ -922,6 +1027,9 @@ export function mountVegaChart(
             }
           }
           await view.runAsync();
+        }
+        if (!signal.aborted && token === generation) {
+          checkLayoutCollapse(compiled, view);
         }
       } catch (error) {
         if (currentView === view) {

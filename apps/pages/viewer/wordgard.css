@@ -609,6 +609,25 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
+.pages-chart[data-chart-status="error"] .pages-chart-message:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--destructive) 30%, var(--border));
+  border-radius: var(--radius-md, 8px);
+  background: color-mix(in oklab, var(--destructive) 8%, var(--background));
+  color: var(--foreground);
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pages-chart[data-chart-status="error"] .pages-chart-message:not([hidden])::before {
+  content: "Chart failed to render";
+  color: var(--destructive);
+  font-size: 12px;
+  font-weight: 600;
+}
 .pages-chart-message[hidden] {
   display: none;
 }
