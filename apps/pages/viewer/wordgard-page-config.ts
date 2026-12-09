@@ -27,6 +27,7 @@ import { displaySymbols } from "./wordgard-symbols.ts";
 import {
   wordgardCodeNewlines,
   wordgardForeignMarks,
+  wordgardListJoins,
   wordgardListStarts,
 } from "./wordgard-binding.ts";
 import { wordgardWidgets } from "./wordgard-widgets.ts";
@@ -127,6 +128,7 @@ export function readOnlyPageConfig({
     wordgardCodeNewlines,
     wordgardForeignMarks,
     wordgardListStarts,
+    wordgardListJoins,
     codeHighlighting,
     displaySymbols,
     GardState.readOnly.of(true),

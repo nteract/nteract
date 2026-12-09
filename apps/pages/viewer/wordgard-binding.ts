@@ -1,7 +1,7 @@
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause).
 import * as A from "@automerge/automerge/slim";
 import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.ts";
-import { ChangeSet, Leaf, Mark, Token } from "wordgard/doc";
+import { ChangeSet, Leaf, Mark, Node, Token } from "wordgard/doc";
 import { Correction, GardSelection, GardState, Transaction } from "wordgard/state";
 import { insertLineBreak } from "wordgard/command";
 import { history } from "wordgard/history";
@@ -13,10 +13,12 @@ import {
   fromMarks,
   toMarks,
   markNames,
+  BulletList,
   CodeBlock,
   LineBreak,
   OrderedList,
   PagesForeignMarks,
+  TaskList,
 } from "./wordgard-model.ts";
 import { projectChanges } from "./wordgard-projection.ts";
 import {
@@ -191,6 +193,29 @@ export const wordgardListStarts = Correction.onContent(OrderedList, (position) =
         insert: [OrderedList.of(1).withMarks(position.node.tag.marks)],
       },
 );
+
+// Pages stores a list as the parents of its items' textblocks, with nothing
+// between one list and the next. Two lists of one type side by side are
+// stored, and decode, as one list. Join them in the editor's tree before
+// encoding: a paste of sibling <ul> elements, or a deletion between two
+// lists, would otherwise leave a tree the Page can't reproduce.
+// OrderedList takes a start number, so the export is its type; the others
+// are singleton tags.
+const JOINED_LISTS: readonly unknown[] = [BulletList.type, OrderedList, TaskList.type];
+
+export const wordgardListJoins = Correction.onChildList(Node.Group.Plot, (position) => {
+  const changes: ChangeSpec[] = [];
+  let at = position.start,
+    previous: import("wordgard/doc").Node | null = null;
+  for (const child of position.node.content) {
+    // The first list's end token and the second's tag sit either side of `at`.
+    if (previous && child.type === previous.type && JOINED_LISTS.includes(child.type))
+      changes.push({ from: at - 1, to: at + 1 });
+    previous = child;
+    at += child.length;
+  }
+  return changes.length ? changes : null;
+});
 
 // Where an editor position lands after a binding change event. Positions are
 // carried through native Automerge cursors, so they follow characters rather

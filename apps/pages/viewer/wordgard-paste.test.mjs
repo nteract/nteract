@@ -6,12 +6,20 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import * as A from "@automerge/automerge";
 import { Leaf, parse, serialize, Slice } from "wordgard/doc";
-import { GardState } from "wordgard/state";
+import { GardState, Transaction } from "wordgard/state";
+import { tables } from "wordgard/table";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { blockMarkdown, parseAgentMarkdown, textPath, validateRich } from "../model/richtext.ts";
 import { markdownCommentSpans } from "../model/comment-content.ts";
 import { markdownlessNode } from "../model/richtext-spans.ts";
-import { createWordgardBinding } from "./wordgard-binding.ts";
+import {
+  createWordgardBinding,
+  wordgardListJoins,
+  wordgardListStarts,
+} from "./wordgard-binding.ts";
+import { pastedSlice } from "./dataframe-copy.ts";
+import { pageNodes } from "./wordgard-page-config.ts";
+import { pasteWholeTables } from "./wordgard-tables.ts";
 import { pasteStrikethroughTags } from "./wordgard-shortcuts.ts";
 import { Wordgard } from "wordgard/editor";
 import {
@@ -25,7 +33,9 @@ import {
   Aside,
   BulletList,
   Paragraph,
+  PagesHighlight,
   PagesView,
+  elements,
   pastedCommentHTML,
   pastedPageHTML,
 } from "./wordgard-model.ts";
@@ -38,9 +48,9 @@ const hasOpaque = (doc) => {
   return found;
 };
 
-function fixture() {
+function fixture(markdown = "Start") {
   let doc = A.change(A.from(createPageData({ pageId: "page_fixture", title: "Paste" })), (d) =>
-    initializePage(d, "Start"),
+    initializePage(d, markdown),
   );
   const id = orderedBlockIds(doc)[0];
   const replica = {
@@ -238,4 +248,223 @@ test("a Page equation pasted into a comment keeps its LaTeX as text", () => {
   const parsed = parser.parseFromString(pastedCommentHTML(html, parser), "text/html");
   assert.equal(parsed.querySelector("[data-pages-tex]"), null);
   assert.equal(parsed.body.textContent, "Try x^2a=b");
+});
+
+// The clipboard HTML Google Docs writes: one wrapper that turns bold off,
+// styled spans in every paragraph, a nested list as a sibling of the item
+// above it, and paragraphs inside list items and table cells.
+const docsSpan = (text, style = "") =>
+  `<span style="font-size:11pt;font-weight:400;white-space:pre-wrap;${style}">${text}</span>`;
+const docsP = (inner) => `<p dir="ltr" style="line-height:1.38;">${inner}</p>`;
+const docsLi = (text, level = 1) =>
+  `<li dir="ltr" aria-level="${level}">${docsP(docsSpan(text)).replace("<p", '<p role="presentation"')}</li>`;
+const docsCopy = (inner) =>
+  `<meta charset='utf-8'><b style="font-weight:normal;" id="docs-internal-guid-1">${inner}</b>` +
+  '<br class="Apple-interchange-newline">';
+
+/** Paste `html` over the selection as the editor does: its HTML filters,
+ * its parse, its corrections, then each transaction through the binding. */
+function pasteHTML(t, html, { start = "" } = {}) {
+  const dom = new JSDOM();
+  t.after(() => dom.window.close());
+  const parser = new dom.window.DOMParser();
+  const f = fixture(start);
+  t.after(() => f.binding.destroy());
+  let state = GardState.create({
+    doc: f.binding.current.doc,
+    config: [
+      ...pageNodes(),
+      tables({ cellContent: "inline", cellSpanning: false }),
+      GardState.schemaElement.of(elements),
+      wordgardListStarts,
+      wordgardListJoins,
+      pasteWholeTables,
+    ],
+  });
+  let end = 1;
+  state.doc.iterate((node, pos) => {
+    if (node.isText) end = pos + node.length;
+  });
+  state = state.update({ selection: { anchor: end } }).state;
+  const slice = pastedSlice(state, pastedPageHTML(html, "page_fixture", parser), {
+    document: dom.window.document,
+    filters: state.facet(Wordgard.clipboardInputFilter.reader),
+  });
+  for (const tr of Transaction.append(
+    state.update({ changes: { from: end, insert: slice, fit: true }, userEvent: "input.paste" }),
+  )) {
+    f.binding.applyEditorTransaction(tr);
+    state = tr.state;
+  }
+  validateRich(f.replica.doc.blocks[f.id]);
+  const stored = decode(A.spans(f.replica.doc, textPath(f.id))).doc;
+  assert.ok(stored.eq(state.doc), `the Page holds the editor's tree: ${state.doc}`);
+  assert.ok(!hasOpaque(stored));
+  return stored;
+}
+const listShape = (doc) =>
+  doc.content
+    // The copy's closing <br> pastes as a paragraph holding a break.
+    .filter((node) => node.textContent().trim())
+    .map((node) => [node.type === Paragraph.type ? "p" : node.name, node.content.length]);
+
+// Pages stores no boundary between two lists of one type, so they paste as
+// one list. Before the correction these pastes were refused whole.
+test("Google Docs lists side by side paste as one list", (t) => {
+  for (const [label, html, expected] of [
+    ["two bullet lists", `<ul>${docsLi("a")}</ul><ul>${docsLi("b")}</ul>`, [["BulletList", 2]]],
+    [
+      "two ordered lists",
+      `<ol>${docsLi("a")}</ol><ol start="2">${docsLi("b")}</ol>`,
+      [["OrderedList", 2]],
+    ],
+    [
+      "a checklist then bullets",
+      `<ul><li role="checkbox" aria-checked="false">${docsP(docsSpan("todo"))}</li></ul><ul>${docsLi("b")}</ul>`,
+      [["BulletList", 2]],
+    ],
+    [
+      "bullets then numbers stay two lists",
+      `<ul>${docsLi("a")}</ul><ol>${docsLi("b")}</ol>`,
+      [
+        ["BulletList", 1],
+        ["OrderedList", 1],
+      ],
+    ],
+    [
+      "lists a paragraph apart stay two lists",
+      `<ul>${docsLi("a")}</ul>${docsP(docsSpan("between"))}<ul>${docsLi("b")}</ul>`,
+      [
+        ["BulletList", 1],
+        ["p", 1],
+        ["BulletList", 1],
+      ],
+    ],
+  ]) {
+    const stored = pasteHTML(t, docsCopy(html));
+    assert.deepEqual(listShape(stored), expected, label);
+  }
+});
+
+// Docs writes a nested list beside the item it belongs under. Pasted after
+// text, the first item joins that text and the rest lands as lists.
+test("a Google Docs nested list pastes into an empty Page and after text", (t) => {
+  const html = docsCopy(
+    `<ul>${docsLi("a")}<ul>${docsLi("b", 2)}<ul>${docsLi("c", 3)}</ul>${docsLi("d", 2)}</ul>${docsLi("e")}</ul>`,
+  );
+  for (const start of ["", "Start", "# Head"]) {
+    const stored = pasteHTML(t, html, { start });
+    assert.match(stored.textContent(), /a.*b.*c.*d.*e/s, start);
+    let lists = 0;
+    stored.content.forEach((node) => {
+      if (node.type === BulletList.type) lists++;
+    });
+    assert.equal(lists, 1, `one top-level list after "${start}": ${stored}`);
+  }
+});
+
+// A Page cell holds inline content. A Docs cell's paragraphs and list items
+// each keep a line of their own.
+test("a Google Docs table keeps each cell's paragraphs and list items on their own lines", (t) => {
+  const td = (inner) => `<td style="vertical-align:top;">${inner}</td>`;
+  const stored = pasteHTML(
+    t,
+    docsCopy(
+      `<h3>${docsSpan("Heading")}</h3><div dir="ltr" align="left"><table><colgroup><col width="120" /><col width="340" /></colgroup><tbody>` +
+        `<tr>${td(docsP(docsSpan("Key", "font-weight:700;")))}${td(docsP(docsSpan("Notes", "font-weight:700;")))}</tr>` +
+        `<tr>${td(docsP(docsSpan("one")))}${td(
+          docsP(docsSpan("First:", "font-weight:700;")) +
+            `<ul>${docsLi("alpha")}${docsLi("beta")}</ul>` +
+            docsP(docsSpan("Second:")) +
+            `<ul>${docsLi("gamma")}</ul>`,
+        )}</tr></tbody></table></div>`,
+    ),
+  );
+  const table = stored.content.find((node) => node.name === "Table");
+  assert.ok(table, String(stored));
+  const notes = table.content[1].content[1];
+  assert.deepEqual(
+    notes.content.filter((node) => node.isText).map((node) => node.param),
+    ["First:", "alpha", "beta", "Second:", "gamma"],
+  );
+  assert.equal(notes.content.filter((node) => !node.isText).length, 4, "a break between lines");
+});
+
+// Docs draws a diagram as a table with cells that span. Each cell lands in
+// the column it started in, and the rows stay one width.
+test("a Google Docs table with spanning cells pastes as an aligned grid", (t) => {
+  const td = (inner, spans = "") => `<td ${spans}>${docsP(docsSpan(inner))}</td>`;
+  const stored = pasteHTML(
+    t,
+    docsCopy(
+      `<h2>${docsSpan("")}</h2><table><tbody>` +
+        `<tr>${td("a")}${td("b")}${td("tall", 'rowspan="3"')}</tr>` +
+        `<tr>${td("c")}${td("d")}</tr>` +
+        `<tr>${td("wide", 'colspan="2"')}</tr>` +
+        "</tbody></table>",
+    ),
+  );
+  const table = stored.content.find((node) => node.name === "Table");
+  assert.deepEqual(
+    table.content.map((row) => row.content.map((cell) => cell.textContent())),
+    [
+      ["a", "b", "tall"],
+      ["c", "d", ""],
+      ["wide", "", ""],
+    ],
+  );
+  // The empty heading before the table pasted as nothing.
+  assert.equal(stored.content[0], table);
+});
+
+// A copy that starts with a table is read open down to its first cell.
+// After text, the table still pastes whole, below the paragraph.
+test("a table at the start of a paste keeps its first cell after text", (t) => {
+  const html = docsCopy(
+    `<div dir="ltr"><table><tbody><tr><td>${docsP(docsSpan("a"))}</td><td>${docsP(docsSpan("b"))}</td></tr>` +
+      `<tr><td>${docsP(docsSpan("c"))}</td><td>${docsP(docsSpan("d"))}</td></tr></tbody></table></div>`,
+  );
+  const cells = (doc) => {
+    const table = doc.content.find((node) => node.name === "Table");
+    return table?.content.map((row) => row.content.map((cell) => cell.textContent()));
+  };
+  const grid = [
+    ["a", "b"],
+    ["c", "d"],
+  ];
+  for (const start of ["", "Start", "# Head"]) {
+    const stored = pasteHTML(t, html, { start });
+    assert.deepEqual(cells(stored), grid, `after "${start}": ${stored}`);
+    if (start) assert.equal(stored.content[0].textContent(), start.replace("# ", ""), start);
+  }
+  // Text from a single cell has no table to keep: it joins the paragraph.
+  const one = pasteHTML(
+    t,
+    docsCopy(`<table><tbody><tr><td>${docsP(docsSpan(" only"))}</td></tr></tbody></table>`),
+    {
+      start: "Start",
+    },
+  );
+  assert.equal(cells(one), undefined);
+  assert.match(one.textContent(), /^Start only/);
+});
+
+test("a Google Docs highlight pastes as a highlight in its color", (t) => {
+  const stored = pasteHTML(
+    t,
+    docsCopy(
+      docsP(
+        docsSpan("marked", "font-weight:700;background-color:#00ff00;") +
+          docsSpan(" and plain", "background-color:transparent;"),
+      ),
+    ),
+  );
+  const colors = [];
+  stored.iterate((node) => {
+    if (node.isText) colors.push([node.param, PagesHighlight.isInSet(node.marks)?.value ?? null]);
+  });
+  assert.deepEqual(colors, [
+    ["marked", "#00ff00"],
+    [" and plain", null],
+  ]);
 });
