@@ -1503,10 +1503,10 @@ mod tests {
 
     #[test]
     fn default_cache_path_is_keyed_by_cloud_origin() {
-        let a = default_cache_path("https://preview.runt.run");
-        let b = default_cache_path("https://app.runt.run");
+        let a = default_cache_path("https://notebooks.example.com");
+        let b = default_cache_path("https://notebooks.example.com");
         assert_ne!(a, b);
-        assert_eq!(a, default_cache_path("https://preview.runt.run"));
+        assert_eq!(a, default_cache_path("https://notebooks.example.com"));
     }
 
     // -- URL policy ---------------------------------------------------------
@@ -1515,7 +1515,7 @@ mod tests {
     fn cloud_origin_normalizes_to_scheme_host_port() {
         assert_eq!(
             cloud_origin("https://Preview.Runt.Run/some/path?x=1").unwrap(),
-            "https://preview.runt.run"
+            "https://notebooks.example.com"
         );
         assert_eq!(
             cloud_origin("http://127.0.0.1:8787/").unwrap(),

@@ -5,7 +5,7 @@ import { chromium } from "@playwright/test";
 import { firstPositionalArg } from "./cli-args.mjs";
 import { saveSmokeScreenshot, smokeOutputPath } from "./smoke-paths.mjs";
 
-const DEFAULT_URL = "https://preview.runt.run/n/topic-viz/topic-viz";
+const DEFAULT_URL = "http://127.0.0.1:8787/n/topic-viz/topic-viz";
 const viewerUrl =
   firstPositionalArg() ??
   process.env.NOTEBOOK_CLOUD_LIVE_ROOM_VIEWER_URL ??
@@ -496,7 +496,7 @@ function isRelevantRequestUrl(value) {
       url.pathname.includes("/api/n/") ||
       url.pathname.includes("/assets/") ||
       url.pathname.includes("/renderer-assets/") ||
-      url.hostname.includes("runtusercontent")
+      url.pathname.startsWith("/frame/")
     );
   } catch {
     return false;

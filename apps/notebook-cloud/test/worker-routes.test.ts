@@ -656,7 +656,7 @@ describe("Worker artifact routes", () => {
 
   it("rejects local dev auth bootstrap on non-loopback hosts", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/local-auth?user=alice&scope=owner"),
+      new Request("https://notebooks.example.com/local-auth?user=alice&scope=owner"),
       fakeEnv(),
       fakeContext(),
     );
@@ -666,7 +666,7 @@ describe("Worker artifact routes", () => {
 
   it("accepts local dev auth bootstrap when Wrangler preserves a loopback Host header", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/local-auth?user=alice&scope=owner", {
+      new Request("https://notebooks.example.com/local-auth?user=alice&scope=owner", {
         headers: { Host: "localhost:45316" },
       }),
       fakeEnv({ NOTEBOOK_CLOUD_TRUST_LOOPBACK_HEADERS: "true" }),
@@ -678,7 +678,7 @@ describe("Worker artifact routes", () => {
 
   it("rejects local dev auth bootstrap when loopback Host headers are not trusted", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/local-auth?user=alice&scope=owner", {
+      new Request("https://notebooks.example.com/local-auth?user=alice&scope=owner", {
         headers: { Host: "localhost:45316" },
       }),
       fakeEnv(),
@@ -690,7 +690,7 @@ describe("Worker artifact routes", () => {
 
   it("accepts local dev auth bootstrap when Wrangler reports a loopback client IP", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/local-auth?user=alice&scope=owner", {
+      new Request("https://notebooks.example.com/local-auth?user=alice&scope=owner", {
         headers: { "CF-Connecting-IP": "127.0.0.1" },
       }),
       fakeEnv({ NOTEBOOK_CLOUD_TRUST_LOOPBACK_HEADERS: "true" }),
@@ -702,7 +702,7 @@ describe("Worker artifact routes", () => {
 
   it("rejects local dev auth bootstrap when loopback client IP headers are not trusted", async () => {
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/local-auth?user=alice&scope=owner", {
+      new Request("https://notebooks.example.com/local-auth?user=alice&scope=owner", {
         headers: { "CF-Connecting-IP": "127.0.0.1" },
       }),
       fakeEnv(),
@@ -2633,7 +2633,7 @@ describe("Worker artifact routes", () => {
     };
 
     const response = await worker.fetch(
-      new Request("https://preview.runt.run/api/n", {
+      new Request("https://notebooks.example.com/api/n", {
         method: "POST",
         headers: localBrowserHeaders,
         body: JSON.stringify({ title: "Local Dev Notes" }),
@@ -2653,7 +2653,7 @@ describe("Worker artifact routes", () => {
     );
 
     const list = await worker.fetch(
-      new Request("https://preview.runt.run/api/n?limit=1", {
+      new Request("https://notebooks.example.com/api/n?limit=1", {
         headers: {
           "CF-Connecting-IP": "127.0.0.1",
           Origin: "http://localhost:45316",

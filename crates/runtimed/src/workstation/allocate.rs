@@ -184,7 +184,7 @@ mod tests {
 
     fn target() -> RoomTarget {
         RoomTarget {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "nb-xyz".into(),
             scope: "runtime_peer".into(),
             operator: "agent:runt".into(),

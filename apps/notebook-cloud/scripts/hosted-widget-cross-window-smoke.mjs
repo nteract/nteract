@@ -437,7 +437,7 @@ function isBenignRequestFailure(url, failure) {
   if (failure !== "net::ERR_ABORTED") return false;
   try {
     const parsed = new URL(url);
-    return parsed.origin === "https://preview.runtusercontent.com" && parsed.pathname === "/frame/";
+    return parsed.pathname === "/frame/";
   } catch {
     return false;
   }

@@ -96,8 +96,8 @@ row-size boundary but does not bound history growth, memory, or I/O costs.
 
 ## Deploying the Cloudflare prototype
 
-`preview.runt.run` is the hosted prototype: this Worker plus its Durable Object
-(`NOTEBOOK_ROOMS`), `DEPLOYMENT_ENV=prototype`, on the `preview.runt.run` custom
+`notebooks.example.com` is the hosted prototype: this Worker plus its Durable Object
+(`NOTEBOOK_ROOMS`), `DEPLOYMENT_ENV=prototype`, on the `notebooks.example.com` custom
 domain. It runs real endpoints and real room logic (`runtimed` compiled to WASM),
 and the live demos run against it, so treat it as practically production.
 
@@ -113,7 +113,7 @@ pnpm run deploy
 renderer plugins, bundles the viewer with Vite, copies assets, and writes
 `/assets/runtime-wasm-assets.json`), deploys `wrangler.renderer-assets.toml`,
 then deploys the main Worker with `wrangler.toml`. Because the top-level
-`wrangler.toml` is the prototype config (custom domain `preview.runt.run`,
+`wrangler.toml` is the prototype config (custom domain `notebooks.example.com`,
 `DEPLOYMENT_ENV=prototype`), no `--env` flag is needed.
 
 Keep the renderer-assets deploy ahead of the main Worker. Shipping only the main
@@ -123,16 +123,16 @@ sidecar WASM.
 ### Verify
 
 ```bash
-pnpm run deploy:check
+curl -fsS https://notebooks.example.com/api/health
 ```
 
-`curl`s `https://preview.runt.run/api/health`. Expect `status: ok`,
-`deployment_env: prototype`, and both auth providers (`anaconda_api_key`, `oidc`)
-`configured`. `wrangler deploy` also prints the new Version ID.
+Expect `status: ok`, `deployment_env: prototype`, and both auth providers
+(`anaconda_api_key`, `oidc`) `configured`. `wrangler deploy` also prints the new
+Version ID.
 
 ### Prerequisites
 
-- `wrangler` authenticated to the Cloudflare account that owns `runt.run`.
+- `wrangler` authenticated to the target Cloudflare account.
   `wrangler whoami` should show `workers (write)`, `d1 (write)`, and
   `workers_routes (write)`.
 - A Rust toolchain and `cargo xtask` for the WASM build.

@@ -20,12 +20,14 @@ describe("hosted render smoke routes", () => {
     );
     assert.equal(catalogApiUrlForViewer("https://example.com/n/foo/"), null);
     assert.equal(
-      catalogApiUrlForViewer("https://preview.runt.run/n/01KSQKEPFJVHV4T4ZDYS9V7T80/lets-edit"),
-      "https://preview.runt.run/api/n/01KSQKEPFJVHV4T4ZDYS9V7T80",
+      catalogApiUrlForViewer(
+        "https://notebooks.example.com/n/01KSQKEPFJVHV4T4ZDYS9V7T80/lets-edit",
+      ),
+      "https://notebooks.example.com/api/n/01KSQKEPFJVHV4T4ZDYS9V7T80",
     );
     assert.equal(
-      catalogApiUrlForViewer("https://preview.runt.run/n/topic-viz/r/heads-pinned"),
-      "https://preview.runt.run/api/n/topic-viz",
+      catalogApiUrlForViewer("https://notebooks.example.com/n/topic-viz/r/heads-pinned"),
+      "https://notebooks.example.com/api/n/topic-viz",
     );
   });
 

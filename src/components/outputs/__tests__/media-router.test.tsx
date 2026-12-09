@@ -536,7 +536,7 @@ describe("MediaRouter component", () => {
     });
 
     it("renders blob URL images without treating them as base64", async () => {
-      const blobUrl = "blob:https://preview.runt.run/protected-image";
+      const blobUrl = "blob:https://notebooks.example.com/protected-image";
 
       render(
         <MediaProvider>

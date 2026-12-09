@@ -8,7 +8,7 @@ nteract's MCP server started local-first: one stdio MCP process talks to a local
 
 Hosted notebooks at configured nteract cloud origins use the same document split (`NotebookDoc`, `RuntimeStateDoc`, and `CommsDoc`) over typed-frame v4 WebSockets. Browser viewers and workstation runtime peers already show that native clients can speak this hosted protocol with explicit credentials, connection scope, principal, and operator attribution.
 
-`preview.runt.run` is a staging deployment and development target. It is neither a built-in Desktop remote nor a default in stable distributions.
+`notebooks.example.com` is a staging deployment and development target. It is neither a built-in Desktop remote nor a default in stable distributions.
 
 Agents should not need to register a separate MCP server per notebook. Instead, a local MCP client should call:
 
@@ -91,7 +91,7 @@ The current `CloudRegistry` rejects duplicate normalized origins. That is an int
 Registry invariants:
 
 - Holds zero, one, or many normalized hosted origins; a missing file or empty registry means no cloud hosts are configured.
-- Starts empty on stable Desktop and MCP installs. Clients never synthesize a host or default (specifically never an implicit `preview.runt.run` entry).
+- Starts empty on stable Desktop and MCP installs. Clients never synthesize a host or default (specifically never an implicit `notebooks.example.com` entry).
 - Requires `https` for all non-loopback origins; cleartext `http` is restricted to explicitly recognized loopback development origins and never used as a silent fallback.
 - `default_domain` is optional, must match a configured entry, and applies only after the caller explicitly chooses a cloud operation (never reinterpreting a bare notebook ID as remote).
 - Stores non-secret routing and domain metadata only. Bearer values are read from environment references today; OS keychain and secret-helper integration remain future work, and `runt config` must never persist plaintext bearer values.
@@ -238,7 +238,7 @@ Evolving the proxy's `NTERACT_MCP_REJOIN_NOTEBOOK` handoff from a bare notebook 
 - **Registry transport safety:** enforce HTTPS-only non-loopback URLs during domain normalization (`normalize_url_domain`) and target resolution before attaching credentials, with tests for non-loopback HTTP rejection and the explicit loopback development exception.
 - **Machine-local registry management:** implement normalized, atomic list/upsert/remove/default operations behind a headless CLI or native surface before shipping stable host-configuration UI.
 - **Per-connection operator precedence:** ensure explicit Desktop and MCP operator descriptors override the registry fallback across both daemon-mediated and direct paths. Test Desktop plus multiple agent/model/harness descriptors sharing one host credential with distinct attribution, and verify unknown future labels round-trip without affecting principal, scope, or authorization.
-- **Explicit stable publish target:** `runt-publish` currently defaults to `preview.runt.run`. Remove that default (or confine it to explicit dev tooling) before exposing publish in stable Desktop so publishing requires an explicit URL or an explicitly configured registry default.
+- **Explicit stable publish target:** `runt-publish` currently defaults to `notebooks.example.com`. Remove that default (or confine it to explicit dev tooling) before exposing publish in stable Desktop so publishing requires an explicit URL or an explicitly configured registry default.
 
 ## Non-Goals
 

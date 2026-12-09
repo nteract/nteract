@@ -8,7 +8,7 @@ describe("hosted render smoke failure reports", () => {
     const report = buildFailureReport(new Error("source text timed out"));
 
     assert.equal(report.ok, false);
-    assert.equal(report.targetUrl, "https://preview.runt.run/n/topic-viz/topic-viz");
+    assert.equal(report.targetUrl, "http://127.0.0.1:8787/n/topic-viz/topic-viz");
     assert.equal(report.error.name, "Error");
     assert.equal(report.error.message, "source text timed out");
     assert.deepEqual(report.failures, [{ kind: "smoke-error", text: "source text timed out" }]);

@@ -102,7 +102,7 @@ describe("hosted live smoke environment", () => {
     const smokeEnv = smokeEnvForPublishResult(
       {},
       {
-        viewerUrl: "https://preview.runt.run/n/live-source/source",
+        viewerUrl: "https://notebooks.example.com/n/live-source/source",
         headsHash: "heads-notebook",
         runtimeHeadsHash: "heads-runtime",
         runtimeStateDocId: "runtime-state-doc",
@@ -125,7 +125,7 @@ describe("hosted live smoke environment", () => {
     const smokeEnv = smokeEnvForPublishResult(
       { NOTEBOOK_CLOUD_LIVE_PRESET: "html-output" },
       {
-        viewerUrl: "https://preview.runt.run/n/live-source/source",
+        viewerUrl: "https://notebooks.example.com/n/live-source/source",
         headsHash: "heads-notebook",
         runtimeHeadsHash: "heads-runtime",
         runtimeStateDocId: "runtime-state-doc",

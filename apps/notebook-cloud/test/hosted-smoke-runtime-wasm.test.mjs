@@ -9,7 +9,7 @@ describe("hosted smoke runtime WASM hints", () => {
       [
         {
           rel: "modulepreload",
-          href: "https://preview.runt.run/assets/runtimed_wasm.0123456789abcdef.js",
+          href: "https://notebooks.example.com/assets/runtimed_wasm.0123456789abcdef.js",
           as: "",
           type: "",
           crossorigin: "",
@@ -17,7 +17,7 @@ describe("hosted smoke runtime WASM hints", () => {
         },
         {
           rel: "prefetch",
-          href: "https://preview.runt.run/assets/runtimed_wasm_bg.fedcba9876543210.wasm",
+          href: "https://notebooks.example.com/assets/runtimed_wasm_bg.fedcba9876543210.wasm",
           as: "fetch",
           type: "application/wasm",
           crossorigin: "",
@@ -25,7 +25,7 @@ describe("hosted smoke runtime WASM hints", () => {
         },
       ],
       {
-        expectedRuntimeWasmOrigin: "https://preview.runt.run",
+        expectedRuntimeWasmOrigin: "https://notebooks.example.com",
       },
     );
 
@@ -40,7 +40,7 @@ describe("hosted smoke runtime WASM hints", () => {
       [
         {
           rel: "prefetch",
-          href: "https://preview.runt.run/assets/runtimed_wasm_bg.wasm",
+          href: "https://notebooks.example.com/assets/runtimed_wasm_bg.wasm",
           as: "script",
           type: "application/octet-stream",
           crossorigin: null,

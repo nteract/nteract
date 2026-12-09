@@ -24,8 +24,8 @@ Key constraints:
   WebSocket clients because cookie auth adds CSRF handling.
 - Anaconda is an OIDC identity provider, so the Worker validates Anaconda-issued
   OIDC tokens directly.
-- `preview.runt.run` uses stage Anaconda OIDC redirecting to `/oidc`, following
-  the `app.runt.run` production OIDC precedent from `runtimed/intheloop`.
+- `notebooks.example.com` uses stage Anaconda OIDC redirecting to `/oidc`, following
+  the `notebooks.example.com` production OIDC precedent from `runtimed/intheloop`.
 
 ## Decision 1: Credential transport is separate from identity provider
 
@@ -100,11 +100,11 @@ but does not own the user's login session.
 | Lane | Host | Issuer | Client ID | Redirect URI | Output origin |
 |------|------|--------|-----------|--------------|---------------|
 | Local dev | `localhost:5173` | `https://auth.stage.anaconda.com/api/auth` | `b7296d39-c1eb-49f4-b9a1-f36e6d5b8b6d` | `http://localhost:5173/oidc` | local |
-| Staging (`notebook-cloud`) | `preview.runt.run` | `https://auth.stage.anaconda.com/api/auth` | `cec4781f-853c-4267-bf09-4bc59a2a3750` | `https://preview.runt.run/oidc` | `https://preview.runtusercontent.com` |
-| Production precedent | `app.runt.run` | `https://auth.anaconda.com/api/auth` | `74a51ff4-5814-48fa-9ae7-6d3ef0aca3e2` | `https://app.runt.run/oidc` | `https://runtusercontent.com` |
+| Staging (`notebook-cloud`) | `notebooks.example.com` | `https://auth.stage.anaconda.com/api/auth` | `cec4781f-853c-4267-bf09-4bc59a2a3750` | `https://notebooks.example.com/oidc` | `https://outputs.example.com` |
+| Production precedent | `notebooks.example.com` | `https://auth.anaconda.com/api/auth` | `74a51ff4-5814-48fa-9ae7-6d3ef0aca3e2` | `https://notebooks.example.com/oidc` | `https://outputs.example.com` |
 
-`preview.runt.run` is the `notebook-cloud` staging lane and preserves the `/oidc`
-redirect URI and deployment variables. `app.runt.run` is production OIDC
+`notebooks.example.com` is the `notebook-cloud` staging lane and preserves the `/oidc`
+redirect URI and deployment variables. `notebooks.example.com` is production OIDC
 precedent, not a `notebook-cloud` target.
 
 ### Principal namespace for direct OIDC login

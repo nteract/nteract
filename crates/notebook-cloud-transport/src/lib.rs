@@ -877,8 +877,8 @@ mod tests {
     #[test]
     fn build_ws_url_swaps_https_to_wss() {
         assert_eq!(
-            build_ws_url("https://preview.runt.run", "abc"),
-            "wss://preview.runt.run/n/abc/sync"
+            build_ws_url("https://notebooks.example.com", "abc"),
+            "wss://notebooks.example.com/n/abc/sync"
         );
     }
 
@@ -893,8 +893,8 @@ mod tests {
     #[test]
     fn build_ws_url_trims_trailing_slash_and_passes_other_schemes() {
         assert_eq!(
-            build_ws_url("https://preview.runt.run/", "n"),
-            "wss://preview.runt.run/n/n/sync"
+            build_ws_url("https://notebooks.example.com/", "n"),
+            "wss://notebooks.example.com/n/n/sync"
         );
         assert_eq!(
             build_ws_url("wss://already.ws", "n"),
@@ -1231,7 +1231,7 @@ mod tests {
     #[test]
     fn principal_is_none_before_connect() {
         let t = CloudWsFrameTransport::new(CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::OidcBearer {
@@ -1239,7 +1239,7 @@ mod tests {
             },
             workstation: None,
         });
-        assert_eq!(t.ws_url(), "wss://preview.runt.run/n/abc/sync");
+        assert_eq!(t.ws_url(), "wss://notebooks.example.com/n/abc/sync");
         assert!(t.principal().is_none());
     }
 
@@ -1248,7 +1248,7 @@ mod tests {
     #[test]
     fn cloud_clean_eof_is_recoverable() {
         let t = CloudWsFrameTransport::new(CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::OidcBearer {
@@ -1262,7 +1262,7 @@ mod tests {
     #[test]
     fn cloud_permission_denied_stream_error_is_terminal() {
         let t = CloudWsFrameTransport::new(CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::OidcBearer {
@@ -1309,7 +1309,7 @@ mod tests {
 
     fn test_config() -> CloudWsConfig {
         CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::OidcBearer {
@@ -1322,7 +1322,7 @@ mod tests {
     #[test]
     fn apply_auth_headers_includes_bounded_workstation_metadata() {
         let t = CloudWsFrameTransport::new(CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::OidcBearer {
@@ -1379,7 +1379,7 @@ mod tests {
     #[test]
     fn apply_auth_headers_workstation_credential_is_plain_bearer() {
         let t = CloudWsFrameTransport::new(CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::WorkstationCredential {

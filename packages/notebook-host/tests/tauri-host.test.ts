@@ -332,7 +332,7 @@ describe("createTauriHost()", () => {
     await expect(host.notebook.getDefaultSaveDirectory()).resolves.toBe("/tmp/notebooks");
     await host.notebook.saveAs("/tmp/notebooks/a.ipynb");
     await host.notebook.openInNewWindow("/tmp/notebooks/a.ipynb");
-    await host.notebook.openHostedInNewWindow("https://app.runt.run/n/cloud-123");
+    await host.notebook.openHostedInNewWindow("https://notebooks.example.com/n/cloud-123");
     await expect(host.notebook.cloneToEphemeral()).resolves.toBe("clone-1");
 
     expect(capturedInvokes.map((x) => x.cmd)).toEqual([
@@ -344,7 +344,7 @@ describe("createTauriHost()", () => {
     ]);
     expect(capturedInvokes[1].args).toEqual({ path: "/tmp/notebooks/a.ipynb" });
     expect(capturedInvokes[2].args).toEqual({ path: "/tmp/notebooks/a.ipynb" });
-    expect(capturedInvokes[3].args).toEqual({ url: "https://app.runt.run/n/cloud-123" });
+    expect(capturedInvokes[3].args).toEqual({ url: "https://notebooks.example.com/n/cloud-123" });
   });
 
   it("system methods route to the correct commands", async () => {

@@ -39,8 +39,12 @@ describe("publish notebook ids", () => {
 
   it("builds canonical vanity viewer URLs", () => {
     assert.equal(
-      canonicalViewerUrl("https://preview.runt.run", "01KSQKEPFJVHV4T4ZDYS9V7T80", "lets-edit"),
-      "https://preview.runt.run/n/01KSQKEPFJVHV4T4ZDYS9V7T80/lets-edit",
+      canonicalViewerUrl(
+        "https://notebooks.example.com",
+        "01KSQKEPFJVHV4T4ZDYS9V7T80",
+        "lets-edit",
+      ),
+      "https://notebooks.example.com/n/01KSQKEPFJVHV4T4ZDYS9V7T80/lets-edit",
     );
   });
 

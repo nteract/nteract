@@ -723,7 +723,7 @@ describe("runtimed WASM source normalization", () => {
 
   it("accepts the same wasm spelled relative then absolute (preview field failure)", async () => {
     (globalThis as { location?: unknown }).location = {
-      href: "https://preview.runt.run/n/topic-viz/Topic%20Visualization",
+      href: "https://notebooks.example.com/n/topic-viz/Topic%20Visualization",
     };
     _setRuntimedWasmModuleImporterForTests(async () => stubModule());
     const { fetch } = okFetch();
@@ -736,15 +736,15 @@ describe("runtimed WASM source normalization", () => {
     // The live path resolves the identical assets to absolute URLs; the
     // single-init guard must treat them as the same resource, not refuse.
     const second = await initializeRuntimedWasmClient(
-      new URL("/assets/runtimed_wasm.716993c935bb1411.js", "https://preview.runt.run/"),
-      new URL("/assets/runtimed_wasm_bg.716993c935bb1411.wasm", "https://preview.runt.run/"),
+      new URL("/assets/runtimed_wasm.716993c935bb1411.js", "https://notebooks.example.com/"),
+      new URL("/assets/runtimed_wasm_bg.716993c935bb1411.wasm", "https://notebooks.example.com/"),
     );
     assert.equal(first, second);
   });
 
   it("still refuses a genuinely different wasm source", async () => {
     (globalThis as { location?: unknown }).location = {
-      href: "https://preview.runt.run/n/x",
+      href: "https://notebooks.example.com/n/x",
     };
     _setRuntimedWasmModuleImporterForTests(async () => stubModule());
     const { fetch } = okFetch();

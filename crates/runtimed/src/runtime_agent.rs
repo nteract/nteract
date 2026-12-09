@@ -3988,7 +3988,7 @@ pub(crate) mod tests {
     fn cloud_actor_resolver_errors_without_principal() {
         use notebook_cloud_transport::{CloudAuth, CloudWsConfig, CloudWsFrameTransport};
         let transport = CloudWsFrameTransport::new(CloudWsConfig {
-            cloud_url: "https://preview.runt.run".into(),
+            cloud_url: "https://notebooks.example.com".into(),
             notebook_id: "abc".into(),
             scope: "runtime_peer".into(),
             auth: CloudAuth::OidcBearer { token: "t".into() },

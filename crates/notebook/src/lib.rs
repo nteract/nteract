@@ -2135,7 +2135,7 @@ mod tests {
                 "  https://Preview.Runt.Run/n/cloud-123/edit?token=secret#cell-1  "
             )
             .expect("valid hosted notebook URL"),
-            "https://preview.runt.run/n/cloud-123"
+            "https://notebooks.example.com/n/cloud-123"
         );
     }
 
@@ -2143,20 +2143,21 @@ mod tests {
     fn hosted_notebook_locator_rejects_non_cloud_targets() {
         assert!(normalize_hosted_notebook_locator("file:///tmp/notebook.ipynb").is_err());
         assert!(
-            normalize_hosted_notebook_locator("https://preview.runt.run/notebooks/123").is_err()
+            normalize_hosted_notebook_locator("https://notebooks.example.com/notebooks/123")
+                .is_err()
         );
     }
 
     #[test]
     fn hosted_notebook_window_label_is_stable_per_locator() {
-        let locator = "https://preview.runt.run/n/cloud-123";
+        let locator = "https://notebooks.example.com/n/cloud-123";
         assert_eq!(
             hosted_notebook_window_label(locator),
             hosted_notebook_window_label(locator)
         );
         assert_ne!(
             hosted_notebook_window_label(locator),
-            hosted_notebook_window_label("https://preview.runt.run/n/cloud-456")
+            hosted_notebook_window_label("https://notebooks.example.com/n/cloud-456")
         );
     }
 
@@ -2185,7 +2186,7 @@ mod tests {
                     None,
                     None,
                     String::new(),
-                    Some("https://preview.runt.run/n/cloud-123".to_string()),
+                    Some("https://notebooks.example.com/n/cloud-123".to_string()),
                     Runtime::Python,
                 );
                 barrier.wait();
@@ -2226,7 +2227,7 @@ mod tests {
             None,
             None,
             String::new(),
-            Some("https://preview.runt.run/n/cloud-123".to_string()),
+            Some("https://notebooks.example.com/n/cloud-123".to_string()),
             Runtime::Python,
         );
         let local =

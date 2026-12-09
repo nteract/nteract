@@ -15,7 +15,7 @@ on [celld](https://github.com/denoland/celld) instead of Cloudflare's own
 Workers runtime. It follows a two-day proof (`~/projects/sandbox/celld-lab`,
 field notes in `NOTES-celld.md`). That proof ran the real `apps/notebook-cloud`
 Workers (app, output-frame shell, and renderer-asset sidecar) on a single lab
-box behind a Cloudflare Tunnel at `app.runt.run`. Anaconda OIDC served as the
+box behind a Cloudflare Tunnel at `notebooks.example.com`. Anaconda OIDC served as the
 identity provider. S3 was the only external *storage* dependency, though the
 proof still depends on Cloudflare Tunnel for public ingress and Anaconda for
 identity.
@@ -44,7 +44,7 @@ At that date, celld hosted notebook-cloud previews and the Page8 QA service.
 | `main.runtimed.run` and `<id>.runtimed.run` PR previews | `apps/notebook-cloud` Workers, packaged by `scripts/celld-local.mjs export` in CI | celld on EC2. The private `nteract/preview-infra` controller owns the runtime version, bindings, storage, and credentials. This repo does not pin that runtime. | `.github/preview/README.md`, `apps/notebook-cloud/DEPLOY.md` |
 | `page8.runtimed.run` | Pages experiment: `Page`, `Catalog`, and `PageRecords` Durable Objects; D1 for server sessions and MCP OAuth state; R2 `PAGES_ASSETS` for images | Official celld 0.6.3 Linux x86_64, SHA-256 pinned in `CELLD_RELEASE`. One profile host, `lab1`. `CELLD_DURABILITY=bucket` against an S3 fleet bucket under `standalone/page8`. Ingress through a dedicated Cloudflare Tunnel. Anaconda production OIDC. | `apps/pages/DEPLOYMENT.md`, `scripts/build.mjs` |
 
-Page7 and earlier Pages services were frozen. `preview.runt.run` stays on Cloudflare.
+Page7 and earlier Pages services were frozen. `notebooks.example.com` stays on Cloudflare.
 
 Both lines still depend on Cloudflare: `runtimed.run` is a Cloudflare DNS
 zone, and Page8 ingress runs through a Cloudflare Tunnel. In `bucket` mode a
@@ -125,7 +125,7 @@ how fixable they are from our side.
 - D1 schema setup on a fleet. See the D1 caveat below.
 
 None of these are blocking for a lab proof. Several are blocking for treating
-`app.runt.run` as more than a demo box. Single-node hosting means
+`notebooks.example.com` as more than a demo box. Single-node hosting means
 unattended-upgrade restarts cause an outage (observed 2026-09-11, 16s down).
 The 3–4s/30s failover numbers are also unmeasured on this deployment's
 Cloudflare Tunnel path. The same single-node limit applies to Page8.
