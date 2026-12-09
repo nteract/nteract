@@ -4,6 +4,8 @@ import {
   handleSlackPreview,
   slackPageId,
   slackPreviewEntity,
+  slackProjectPreviewEntity,
+  slackTarget,
   verifySlackSignature,
 } from "./slack-previews.ts";
 
@@ -142,4 +144,152 @@ test("slugged links resolve to the same published Page and asset paths do not", 
   assert.equal(slackPageId(`${origin}/p/${id}/My-Page`, origin), id);
   assert.equal(slackPageId(`${origin}/p/${id}/preview.png`, origin), null);
   assert.equal(slackPageId(`${origin}/p/${id}/preview.json`, origin), null);
+});
+
+test("slackTarget resolves Pages and Projects (including /s/ and slugs) and rejects asset paths", () => {
+  const projectId = `prj_${id}`;
+  assert.deepEqual(slackTarget(`${origin}/p/${id}`, origin), { kind: "page", pageId: id });
+  assert.deepEqual(slackTarget(`${origin}/p/${id}/My-Page`, origin), { kind: "page", pageId: id });
+  assert.deepEqual(slackTarget(`${origin}/project/${projectId}`, origin), {
+    kind: "project",
+    projectId,
+  });
+  assert.deepEqual(slackTarget(`${origin}/project/${projectId}/Launch-Plan`, origin), {
+    kind: "project",
+    projectId,
+  });
+  assert.deepEqual(slackTarget(`${origin}/s/${projectId}`, origin), {
+    kind: "project",
+    projectId,
+  });
+  assert.deepEqual(slackTarget(`${origin}/s/${projectId}/Launch-Plan#intro`, origin), {
+    kind: "project",
+    projectId,
+  });
+  assert.equal(slackPageId(`${origin}/project/${projectId}`, origin), null);
+  assert.equal(slackTarget(`${origin}/project/${projectId}/preview.json`, origin), null);
+  assert.equal(slackTarget(`${origin}/project/${projectId}/preview.png`, origin), null);
+  assert.equal(slackTarget(`${origin}/s/${projectId}/preview.png`, origin), null);
+  assert.equal(slackTarget(`${origin}.evil/project/${projectId}`, origin), null);
+  assert.equal(slackTarget(`https://user:pass@pages.invalid/project/${projectId}`, origin), null);
+  assert.equal(slackTarget(`${origin}/project/not-a-project`, origin), null);
+});
+
+test("Project Slack unfurls and details emit /project/<id> URLs and never expose document_id", async () => {
+  const projectId = `prj_${id}`;
+  const docPageId = "87654321-4321-4321-8321-cba987654321";
+  const missingProjectId = "prj_00000000-0000-4000-8000-000000000000";
+  const projectEnv = {
+    ...env,
+    PROJECTS: {
+      getByName: (name) => ({
+        fetch: async () =>
+          name === projectId
+            ? Response.json({ owner: "owner-1", page_id: docPageId })
+            : new Response(null, { status: 404 }),
+      }),
+    },
+    CATALOGS: {
+      getByName: () => ({
+        fetch: async () => Response.json({ ok: true }),
+      }),
+    },
+    PAGES: {
+      getByName: (name) => ({
+        fetch: async (req) => {
+          const path = new URL(req.url).pathname;
+          if (path === "/internal/content-target") return Response.json({ ok: true });
+          if (name === docPageId)
+            return Response.json({
+              title: "Project Launch",
+              description: "Approved project summary",
+              author: "Kyle Kelley",
+              revision: 2,
+              mime_type: "image/png",
+              published_at: "2026-11-14T12:00:00Z",
+              owner: "must-not-leak",
+              asset_id: "must-not-leak",
+            });
+          return new Response(null, { status: 404 });
+        },
+      }),
+    },
+  };
+  const calls = [];
+  const send = async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body) });
+    return Response.json({ ok: true });
+  };
+  await handleSlackPreview(
+    await signed({
+      type: "event_callback",
+      team_id: "T_TEST",
+      event: {
+        type: "link_shared",
+        source: "composer",
+        unfurl_id: "composer-project",
+        links: [
+          { url: `${origin}/s/${projectId}` },
+          { url: `${origin}/project/${missingProjectId}` },
+        ],
+      },
+    }),
+    projectEnv,
+    { send },
+  );
+  assert.equal(calls.length, 1);
+  const [publishedEntity, missingEntity] = calls[0].body.metadata.entities;
+  assert.equal(publishedEntity.app_unfurl_url, `${origin}/s/${projectId}`);
+  assert.equal(publishedEntity.url, `${origin}/project/${projectId}`);
+  assert.deepEqual(publishedEntity.external_ref, { id: projectId, type: "pages.project" });
+  assert.equal(publishedEntity.entity_payload.attributes.display_type, "Project");
+  assert.equal(
+    publishedEntity.entity_payload.attributes.full_size_preview.preview_url,
+    `${origin}/project/${projectId}/preview.png?v=2`,
+  );
+  assert.equal(
+    publishedEntity.entity_payload.fields.preview.image_url,
+    `${origin}/project/${projectId}/preview.png?v=2`,
+  );
+  assert.equal(
+    publishedEntity.entity_payload.fields.description.value,
+    "by Kyle Kelley · Approved project summary",
+  );
+  assert.equal(missingEntity.url, `${origin}/project/${missingProjectId}`);
+  assert.deepEqual(missingEntity.external_ref, { id: missingProjectId, type: "pages.project" });
+  assert.equal(missingEntity.entity_payload.attributes.title.text, "Pages");
+  assert.equal(missingEntity.entity_payload.attributes.display_type, "Project");
+  assert.equal(missingEntity.entity_payload.fields.preview, undefined);
+  assert.deepEqual(
+    missingEntity,
+    slackProjectPreviewEntity(
+      origin,
+      missingProjectId,
+      null,
+      `${origin}/project/${missingProjectId}`,
+    ),
+  );
+
+  await handleSlackPreview(
+    await signed({
+      type: "event_callback",
+      team_id: "T_TEST",
+      event: {
+        type: "entity_details_requested",
+        trigger_id: "project-trigger",
+        entity_url: `${origin}/project/${projectId}`,
+      },
+    }),
+    projectEnv,
+    { send },
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "https://slack.com/api/entity.presentDetails");
+  assert.equal(calls[1].body.metadata.url, `${origin}/project/${projectId}`);
+  assert.deepEqual(calls[1].body.metadata.external_ref, { id: projectId, type: "pages.project" });
+  assert.equal(calls[1].body.metadata.app_unfurl_url, undefined);
+
+  const serialized = JSON.stringify(calls);
+  assert.ok(!serialized.includes(docPageId), "Slack payloads must never expose document_id");
+  assert.doesNotMatch(serialized, /must-not-leak/);
 });

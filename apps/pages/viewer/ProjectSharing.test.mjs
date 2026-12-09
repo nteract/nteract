@@ -619,3 +619,125 @@ test("Project sharing rows render profile pictures and fall back to the person i
   assert.equal(rows[1].querySelector("img[data-sharing-avatar]"), null);
   assert.ok(rows[1].querySelector("svg"), "errored avatar falls back to the person icon");
 });
+
+test("Project owner with a session pageId can open Link preview; closing or switching Projects resets it", async (t) => {
+  const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  const saved = new Map();
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+    navigator: { clipboard: { writeText: async () => {} } },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  const projectA = { project_id: "prj_3b160b47-6df1-4983-81eb-489ca5a26812", role: "owner" };
+  const projectB = { project_id: "prj_9b160b47-6df1-4983-81eb-489ca5a26899", role: "owner" };
+  const pageId = "12345678-1234-4123-8123-123456789abc";
+  const fetches = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    fetches.push(String(url));
+    return Response.json({
+      revision: 3,
+      snapshot: {
+        title: "Published Project",
+        description: "Summary",
+        author: "",
+        asset_id: "a".repeat(64),
+        cover: null,
+        layout: "caption",
+        published_at: "2026-11-14T12:00:00Z",
+      },
+    });
+  });
+  const tool = async () => ({ revision: 1, members: {}, invites: [] });
+  const session = {
+    pageId,
+    snapshot: () => ({ title: "Project Title" }),
+    identity: { principal: "owner", displayName: "Owner" },
+  };
+  const render = (props) =>
+    act(async () => {
+      root.render(
+        createElement(ProjectSharing, {
+          project: projectA,
+          tool,
+          session,
+          open: true,
+          onOpenChange() {},
+          ...props,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+  await render({});
+  const entry = document.querySelector("button.page-preview-entry");
+  assert.ok(entry, "owner with session.pageId sees the Link preview entry");
+  assert.match(entry.textContent, /Link preview/);
+
+  await act(async () => {
+    entry.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  assert.deepEqual(fetches, [`/api/link-preview?page=${pageId}`]);
+  assert.equal(
+    document.querySelector("img[alt='Currently published preview']")?.getAttribute("src"),
+    `/project/${projectA.project_id}/preview.png?v=3`,
+  );
+  assert.equal(
+    document.querySelector("a[aria-label='Open published image']")?.getAttribute("href"),
+    `/project/${projectA.project_id}/preview.png?v=3`,
+  );
+
+  // Back returns to the sharing panel.
+  await act(async () => {
+    document.querySelector("button[aria-label='Back to sharing']").click();
+  });
+  assert.ok(document.querySelector("button.page-preview-entry"));
+
+  // Reopen Link preview, then close and reopen Share -> resets to sharing panel.
+  await act(async () => {
+    document.querySelector("button.page-preview-entry").click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  assert.ok(document.querySelector(".published-preview"));
+  await render({ open: false });
+  await render({ open: true });
+  assert.equal(document.querySelector(".published-preview"), null);
+  assert.ok(document.querySelector("button.page-preview-entry"));
+
+  // Reopen Link preview, then switch Projects -> resets to sharing panel.
+  await act(async () => {
+    document.querySelector("button.page-preview-entry").click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  assert.ok(document.querySelector(".published-preview"));
+  await render({ project: projectB });
+  assert.equal(document.querySelector(".published-preview"), null);
+  assert.ok(document.querySelector("button.page-preview-entry"));
+
+  // Non-owners, missing pageId, and failed ACL loads never show Link preview.
+  await render({ project: { ...projectA, role: "editor" } });
+  assert.equal(document.querySelector("button.page-preview-entry"), null);
+  await render({ session: { identity: { principal: "owner", displayName: "Owner" } } });
+  assert.equal(document.querySelector("button.page-preview-entry"), null);
+  await render({
+    key: "failed-preview",
+    tool: async () => {
+      throw new Error("Load failed");
+    },
+  });
+  assert.equal(document.querySelector("button.page-preview-entry"), null);
+});

@@ -131,7 +131,12 @@ import { setResponseHeaders } from "./response-headers.ts";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
-import { PREVIEW_MANAGE, publicPreviewResponse } from "./published-preview.ts";
+import {
+  PREVIEW_MANAGE,
+  publicPreviewResponse,
+  publicProjectPreviewResponse,
+} from "./published-preview.ts";
+import { isProjectId } from "../shared/routes.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
 import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
@@ -1925,6 +1930,17 @@ const gateway = {
           agentShellResponse(
             request,
             await publicPreviewResponse(request, env, publicPreview[1], publicPreview[2]),
+          ),
+          env,
+          url,
+        );
+      const projectPreview =
+        /^\/(?:project|s)\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(url.pathname);
+      if (projectPreview && isProjectId(projectPreview[1]))
+        return await decorateHtmlResponse(
+          agentShellResponse(
+            request,
+            await publicProjectPreviewResponse(request, env, projectPreview[1], projectPreview[2]),
           ),
           env,
           url,
