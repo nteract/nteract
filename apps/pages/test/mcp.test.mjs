@@ -1904,3 +1904,146 @@ test("MCP Events stays unavailable until durable delivery and safe transport are
     assert.equal((await result.json()).error.code, -32601, method);
   }
 });
+
+test("MCP treats empty strings as omitted for optional string arguments without dropping meaningful empties or guards", async () => {
+  const seen = [];
+  const call = async (name, args) => {
+    seen.length = 0;
+    const response = await handleMcp(
+      request("tools/call", { name, arguments: args }),
+      async (operation, forwarded) => {
+        seen.push({ operation, args: forwarded });
+        return Response.json({ ok: true });
+      },
+    );
+    return (await response.json()).result;
+  };
+
+  // Optional selectors, filters, and cursors sent as "" are omitted before routing.
+  await call("list_pages", {
+    access: "owned",
+    cursor: "",
+    in_trash: false,
+    kind: "",
+    limit: 10,
+    project_id: "",
+    query: "",
+    sort: "activity",
+    tags: "",
+  });
+  assert.deepEqual(seen, [
+    {
+      operation: "list_pages",
+      args: { access: "owned", in_trash: false, limit: 10, sort: "activity" },
+    },
+  ]);
+
+  await call("list_projects", { cursor: "", limit: 15, project_id: "" });
+  assert.deepEqual(seen, [{ operation: "list_projects", args: { limit: 15 } }]);
+
+  await call("search_pages", {
+    access: "shared",
+    limit: 10,
+    project_id: "",
+    query: "",
+    sort: "relevance",
+  });
+  assert.deepEqual(seen, [
+    {
+      operation: "search_pages",
+      args: { access: "shared", limit: 10, query: "", sort: "relevance" },
+    },
+  ]);
+
+  await call("read_page", {
+    page_id: pageId,
+    project_id: "",
+    revision: "",
+    section: "",
+    source_id: "",
+    view_id: "",
+  });
+  assert.deepEqual(seen, [{ operation: "read_page", args: { page_id: pageId } }]);
+
+  await call("get_access", { page_id: pageId, project_id: "" });
+  assert.deepEqual(seen, [{ operation: "get_page_access", args: { page_id: pageId } }]);
+
+  await call("list_page_comments", { page_id: "", project_id: "", limit: 5, state: "" });
+  assert.deepEqual(seen, [{ operation: "list_comment_inbox", args: { limit: 5, view: "agents" } }]);
+
+  await call("manage_project", {
+    action: "create",
+    project_id: "",
+    title: "Demo",
+    description: "",
+    nonce: "n1",
+  });
+  assert.deepEqual(seen, [
+    { operation: "create_project", args: { title: "Demo", description: "", nonce: "n1" } },
+  ]);
+
+  // Meaningful empty strings, null values, write guards, required fields, nested ops,
+  // whitespace, and unknown keys stay intact.
+  await call("manage_project", {
+    action: "update",
+    project_id: "prj_1",
+    expected_revision: 2,
+    description: "",
+    nonce: "n2",
+  });
+  assert.deepEqual(seen, [
+    {
+      operation: "update_project",
+      args: { project_id: "prj_1", expected_revision: 2, description: "", nonce: "n2" },
+    },
+  ]);
+
+  await call("create_page", {
+    title: "Blank",
+    markdown: "",
+    project_id: "",
+    parent_id: "",
+    nonce: "n3",
+  });
+  assert.deepEqual(seen, [
+    { operation: "create_page", args: { title: "Blank", markdown: "", nonce: "n3" } },
+  ]);
+
+  await call("delete_page", { page_id: pageId, revision: "", nonce: "n4" });
+  assert.deepEqual(seen, [
+    { operation: "delete_page", args: { page_id: pageId, revision: "", nonce: "n4" } },
+  ]);
+
+  await call("move_page", { page_id: pageId, project_id: null, parent_id: "", nonce: "n5" });
+  assert.deepEqual(seen, [
+    { operation: "move_page", args: { page_id: pageId, project_id: null, nonce: "n5" } },
+  ]);
+
+  await call("edit_page", {
+    page_id: pageId,
+    project_id: "",
+    revision: "",
+    nonce: "",
+    operations: [{ op: "replace_match", node_id: "n1", match_text: "old", replacement: "" }],
+  });
+  assert.deepEqual(seen, [
+    {
+      operation: "edit_page",
+      args: {
+        page_id: pageId,
+        revision: "",
+        nonce: "",
+        operations: [{ op: "replace_match", node_id: "n1", match_text: "old", replacement: "" }],
+      },
+    },
+  ]);
+
+  await call("list_pages", { tags: " ", bogus: "" });
+  assert.deepEqual(seen, [{ operation: "list_pages", args: { tags: " ", bogus: "" } }]);
+
+  // Stripping empty IDs still refuses a call with no target.
+  const emptyAccess = await call("get_access", { page_id: "", project_id: "" });
+  assert.equal(emptyAccess.isError, true);
+  assert.equal(emptyAccess.structuredContent.code, "invalid_arguments");
+  assert.match(emptyAccess.structuredContent.error, /requires page_id or project_id$/);
+});
