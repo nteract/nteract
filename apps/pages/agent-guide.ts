@@ -1016,8 +1016,10 @@ comment_revision. Keep the returned page_id, node_ids and revision. Every tool t
 manage_page_comment, create_page_asset_upload) takes project_id in its place to address a Project's
 content; give one, never both
 (invalid_arguments). Such a read answers with kind "project", project_id and the
-content's page_id, whose revision it names. Browser link: ${origin}/p/<page_id>.
-A result's url may add the title after the id; the id alone identifies the Page.
+content's page_id, whose revision it names. Browser link: use the result's url
+(${origin}/p/<page_id>/<title-slug> when titled; the id alone identifies the Page).
+When referring to a Page for a person, name it by its title — e.g. [Title](url) or
+the bare url — never by page_id or a shortened ID.
 read_page also returns schema_features, the non-baseline features the Page uses (new
 Pages list "comments-doc"); if Pages doesn't support one of them, edits fail with code
 unsupported_schema_feature and the Page stays readable.
@@ -1068,7 +1070,8 @@ principal names the account that answered. At the limit, create_page and restore
 page_quota_exceeded with limit and count; tell the person rather than retrying.
 
 - create_page: title, optional markdown, optional project_id or parent_id, and nonce.
-  Returns page_id and the new Page's revision, so the first edit needs no read_page. A
+  Returns page_id, url (with the title slug), and the new Page's revision, so the first
+  edit needs no read_page. A
   refusal, such as page_trashed, repeats on a retry. create_page takes no tags: tag the
   new Page afterwards (Page tags, below).
 - read_page: page_id (or project_id for a Project's content), optional node_ids,
