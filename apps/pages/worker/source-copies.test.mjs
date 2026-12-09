@@ -3,10 +3,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { world } from "./projects-fixture.mjs";
+import { imageAssetKey, persistPageAsset } from "./image-assets.ts";
 import { MAX_SOURCE_COPIES } from "./source-copies.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const origin = "https://pages.invalid";
+const absentPage = "55555555-5555-4555-8555-555555555555";
 const absentProject = "prj_66666666-6666-4666-8666-666666666666";
+const absentAssetId = "e".repeat(64);
+const parquet = new Uint8Array(
+  Buffer.from(
+    "UEFSMRUEFTgVOEwVBBUAEgAACgAAADIwMjYtMTEtMDEKAAAAMjAyNi0xMS0wMhUAFRIVEiwVBBUQFQYVBhw2ACgKMjAyNi0xMS0wMhgKMjAyNi0xMS0wMRERAAAAAgAAAAQBAQMCFQQVJBUkTBUEFQASAAADAAAAbWNwBwAAAGJyb3dzZXIVABUSFRIsFQQVEBUGFQYcNgAoA21jcBgHYnJvd3NlchERAAAAAgAAAAQBAQMCFQQVIBUgTBUEFQASAAAqAAAAAAAAAAcAAAAAAAAAFQAVEhUSLBUEFRAVBhUGHBgIKgAAAAAAAAAYCAcAAAAAAAAAFgAoCCoAAAAAAAAAGAgHAAAAAAAAABERAAAAAgAAAAQBAQMCFQQZTDUAGAZzY2hlbWEVBgAVDCUCGANkYXklAEwcAAAAFQwlAhgHc3VyZmFjZSUATBwAAAAVBCUCGAZldmVudHMAFgQZHBk8JgAcFQwZNQAGEBkYA2RheRUAFgQWxAEWxAEmXCYIHDYAKAoyMDI2LTExLTAyGAoyMDI2LTExLTAxEREAGSwVBBUAFQIAFQAVEBUCADwWKBkGGSYABAAAACYAHBUMGTUABhAZGAdzdXJmYWNlFQAWBBacARacASaMAibMARw2ACgDbWNwGAdicm93c2VyEREAGSwVBBUAFQIAFQAVEBUCADwWFBkGGSYABAAAACYAHBUEGTUABhAZGAZldmVudHMVABYEFswBFswBJqQDJugCHBgIKgAAAAAAAAAYCAcAAAAAAAAAFgAoCCoAAAAAAAAAGAgHAAAAAAAAABERABksFQQVABUCABUAFRAVAgA8KQYZJgAEAAAAFqwEFgQmCBasBAAZHBgMQVJST1c6c2NoZW1hGKwCLy8vLy85Z0FBQUFRQUFBQUFBQUtBQXdBQmdBRkFBZ0FDZ0FBQUFBQkJBQU1BQUFBQ0FBSUFBQUFCQUFJQUFBQUJBQUFBQU1BQUFCOEFBQUFRQUFBQUFRQUFBQ2cvLy8vQUFBQkFoQUFBQUFnQUFBQUJBQUFBQUFBQUFBR0FBQUFaWFpsYm5SekFBQUlBQXdBQ0FBSEFBZ0FBQUFBQUFBQlFBQUFBTmovLy84QUFBRUZFQUFBQUJnQUFBQUVBQUFBQUFBQUFBY0FBQUJ6ZFhKbVlXTmxBTXovLy84UUFCUUFDQUFHQUFjQURBQUFBQkFBRUFBQUFBQUFBUVVRQUFBQUdBQUFBQVFBQUFBQUFBQUFBd0FBQUdSaGVRQUVBQVFBQkFBQUFBQUFBQUE9ABggcGFycXVldC1jcHAtYXJyb3cgdmVyc2lvbiAyNi4wLjAZPBwAABwAABwAAADYAgAAUEFSMQ==",
+    "base64",
+  ),
+);
+const png = new Uint8Array(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGP07NrPAAZMEIqBgQEAHAoBlkMvCokAAAAASUVORK5CYII=",
+    "base64",
+  ),
+);
 
 const MODULE_V1 = 'export function render({ el }) { el.textContent = "pareto v1"; }\n';
 const MODULE_V2 = 'export function render({ el }) { el.textContent = "pareto v2"; }\n';
@@ -197,6 +213,9 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   });
   assert.equal(externalRead.status, 200, JSON.stringify(externalRead.body));
   assert.equal(externalRead.body.source.text, MODULE_V1);
+  // Provenance IDs travel in the synced sources document, while the upstream
+  // Project itself stays inaccessible to direct-grant readers.
+  assert.equal(externalRead.body.source.upstream.from, projectId);
 
   // Local tailoring ("eject"): update the Page's copy with custom code.
   const tailored = await w.call("member", "edit_page", {
@@ -587,4 +606,169 @@ test("source_from refuses unreadable/absent Projects identically, catches stale_
   });
   assert.equal(tooMany.status, 400, JSON.stringify(tooMany.body));
   assert.equal(tooMany.body.code, "too_many_copies");
+});
+
+test("mixed batch combines source_from, asset_from, and inline text; invalid ordinary asset fails before copying", async (t) => {
+  const { w, bucket } = await setup(t);
+  const libPage = (await w.call("owner", "create_page", { title: "Lib", nonce: w.key() })).body
+    .page_id;
+  const dstPage = (await w.call("owner", "create_page", { title: "Dst", nonce: w.key() })).body
+    .page_id;
+  const libRev = await readRev(w, "owner", { page_id: libPage });
+  const dstRev = await readRev(w, "owner", { page_id: dstPage });
+
+  // Store a Parquet dataset and a JS source on libPage.
+  const storedParquet = await persistPageAsset(bucket, {
+    pageId: libPage,
+    bytes: parquet,
+    contentTypes: [PARQUET_MEDIA_TYPE],
+    expect: { content_type: PARQUET_MEDIA_TYPE },
+  });
+  assert.equal(
+    (
+      await w.call("owner", "edit_page", {
+        page_id: libPage,
+        revision: libRev,
+        nonce: w.key(),
+        operations: [
+          {
+            op: "set_source",
+            source_id: "mod",
+            name: "Mod",
+            text: MODULE_V1,
+            media_type: "text/javascript",
+          },
+          {
+            op: "set_source",
+            source_id: "data",
+            name: "Data",
+            asset_id: storedParquet.asset.asset_id,
+          },
+        ],
+      })
+    ).status,
+    200,
+  );
+
+  // Predictably invalid mixed batch (missing ordinary asset_id + valid source_from)
+  // fails before any bytes are copied to dstPage.
+  const putsBefore = bucket.calls.filter(([op]) => op === "put").length;
+  const badMixed = await w.call("owner", "edit_page", {
+    page_id: dstPage,
+    revision: dstRev,
+    nonce: w.key(),
+    operations: [
+      { op: "set_source", source_id: "mod", source_from: { page_id: libPage, source_id: "mod" } },
+      { op: "set_source", source_id: "missing", asset_id: absentAssetId },
+    ],
+  });
+  assert.equal(badMixed.status, 404, JSON.stringify(badMixed.body));
+  assert.equal(badMixed.body.code, "dataset_not_found");
+  assert.equal(
+    bucket.calls.filter(([op]) => op === "put").length,
+    putsBefore,
+    "no R2 writes when an ordinary asset in the batch is missing",
+  );
+
+  // Valid 3-pass mixed batch: source_from + asset_from (Parquet) + inline text.
+  const mixed = await w.call("owner", "edit_page", {
+    page_id: dstPage,
+    revision: dstRev,
+    nonce: w.key(),
+    operations: [
+      { op: "set_source", source_id: "mod", source_from: { page_id: libPage, source_id: "mod" } },
+      {
+        op: "set_source",
+        source_id: "data",
+        name: "Daily",
+        asset_id: storedParquet.asset.asset_id,
+        asset_from: libPage,
+      },
+      {
+        op: "set_source",
+        source_id: "local-css",
+        name: "Local CSS",
+        text: STYLE_V1,
+        media_type: "text/css",
+      },
+    ],
+  });
+  assert.equal(mixed.status, 200, JSON.stringify(mixed.body));
+  assert.equal(mixed.body.result.edits.length, 3);
+  assert.equal(mixed.body.result.edits[0].upstream.from, libPage);
+  assert.equal(mixed.body.result.edits[1].upstream, undefined);
+  assert.equal(mixed.body.result.edits[2].upstream, undefined);
+});
+
+test("page_id source_from hides unreadable vs absent Pages and refuses image byte collisions with 400", async (t) => {
+  const { w, bucket } = await setup(t);
+  const ownerPage = (await w.call("owner", "create_page", { title: "Private", nonce: w.key() }))
+    .body.page_id;
+  const strangerPage = (await w.call("stranger", "create_page", { title: "S", nonce: w.key() }))
+    .body.page_id;
+  const ownerRev = await readRev(w, "owner", { page_id: ownerPage });
+  const strangerRev = await readRev(w, "stranger", { page_id: strangerPage });
+
+  // Store PNG bytes as an application/octet-stream source on ownerPage.
+  const storedBin = await persistPageAsset(bucket, {
+    pageId: ownerPage,
+    bytes: png,
+    contentTypes: ["application/octet-stream"],
+    expect: { content_type: "application/octet-stream" },
+  });
+  assert.equal(
+    (
+      await w.call("owner", "edit_page", {
+        page_id: ownerPage,
+        revision: ownerRev,
+        nonce: w.key(),
+        operations: [
+          { op: "set_source", source_id: "bin", name: "Bin", asset_id: storedBin.asset.asset_id },
+        ],
+      })
+    ).status,
+    200,
+  );
+
+  // Unreadable Page vs. absent Page return identical 403 source_not_readable,
+  // even when naming a nonexistent source_id on the unreadable Page.
+  const unreadable = await w.call("stranger", "edit_page", {
+    page_id: strangerPage,
+    revision: strangerRev,
+    nonce: w.key(),
+    operations: [
+      { op: "set_source", source_id: "x", source_from: { page_id: ownerPage, source_id: "nope" } },
+    ],
+  });
+  const absent = await w.call("stranger", "edit_page", {
+    page_id: strangerPage,
+    revision: strangerRev,
+    nonce: w.key(),
+    operations: [
+      { op: "set_source", source_id: "x", source_from: { page_id: absentPage, source_id: "nope" } },
+    ],
+  });
+  assert.equal(unreadable.status, 403);
+  assert.equal(absent.status, 403);
+  assert.deepEqual(unreadable.body, absent.body);
+  assert.equal(unreadable.body.code, "source_not_readable");
+
+  // Destination Page already stores the exact same PNG bytes as image/png -> 400 invalid_source (not 500).
+  const dstPage = (await w.call("owner", "create_page", { title: "Dst", nonce: w.key() })).body
+    .page_id;
+  const dstRev = await readRev(w, "owner", { page_id: dstPage });
+  await bucket.put(imageAssetKey(dstPage, storedBin.asset.asset_id), png, {
+    httpMetadata: { contentType: "image/png" },
+    customMetadata: { width: "3", height: "2" },
+  });
+  const collision = await w.call("owner", "edit_page", {
+    page_id: dstPage,
+    revision: dstRev,
+    nonce: w.key(),
+    operations: [
+      { op: "set_source", source_id: "bin", source_from: { page_id: ownerPage, source_id: "bin" } },
+    ],
+  });
+  assert.equal(collision.status, 400, JSON.stringify(collision.body));
+  assert.equal(collision.body.code, "invalid_source");
 });

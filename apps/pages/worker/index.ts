@@ -9643,13 +9643,6 @@ export class Page {
           } catch (error) {
             throw sourceRefusal(error);
           }
-          const resolvedCopies = parseSourceCopies(body.source_copies);
-          const missingSourceCopies = checkedBatch.operations
-            .filter(
-              (op) => op.op === "set_source" && op.source_from && !resolvedCopies.has(op.source_id),
-            )
-            .map((op) => op.source_id);
-          if (missingSourceCopies.length) throw new SourceCopyRequired(missingSourceCopies);
           const checkAsset = async ({ assetId }: { assetId: string }) => {
             const dataset = await requireStoredDatasetAsset(this.env.PAGES_ASSETS, {
               pageId: loadedPageValue(this.metadata, "metadata").pageId,
@@ -9658,6 +9651,24 @@ export class Page {
             });
             mediaTypes.set(assetId, dataset.mime_type);
           };
+          // Validate ordinary (non-inline, non-hinted) assets before asking the
+          // gateway to copy any upstream source so a predictably invalid mixed
+          // batch never publishes copied bytes to destination storage.
+          const hintedSet = new Set(
+            Array.isArray(body.asset_hints)
+              ? body.asset_hints.filter((id): id is string => typeof id === "string")
+              : [],
+          );
+          for (const assetId of checkedBatch.assetIds) {
+            if (!inline.has(assetId) && !hintedSet.has(assetId)) await checkAsset({ assetId });
+          }
+          const resolvedCopies = parseSourceCopies(body.source_copies);
+          const missingSourceCopies = checkedBatch.operations
+            .filter(
+              (op) => op.op === "set_source" && op.source_from && !resolvedCopies.has(op.source_id),
+            )
+            .map((op) => op.source_id);
+          if (missingSourceCopies.length) throw new SourceCopyRequired(missingSourceCopies);
           for (const op of checkedBatch.operations) {
             if (op.op === "set_source" && op.source_from) {
               const copied = resolvedCopies.get(op.source_id);
@@ -9668,7 +9679,7 @@ export class Page {
           // gateway to copy it. Inline text names no asset until it is stored.
           await checkHintedAssets(
             checkedBatch.assetIds
-              .filter((assetId) => !inline.has(assetId))
+              .filter((assetId) => !inline.has(assetId) && hintedSet.has(assetId))
               .map((assetId) => ({ assetId })),
             body.asset_hints,
             checkAsset,

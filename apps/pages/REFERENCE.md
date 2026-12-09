@@ -2931,6 +2931,42 @@ Agents copy datasets through `edit_page` instead
   `source_not_readable` (`403`), and `invalid_arguments` (malformed `asset_from`
   or placed on a non-dataset operation).
 
+Agents copy named sources of any admitted source type (JS, CSS, JSON, CSV,
+Parquet, WAV, or binary) with upstream provenance via `set_source` `source_from`
+([source-copies.ts](worker/source-copies.ts)):
+
+- **Operation syntax:** `set_source` accepts `source_from: { project_id | page_id, source_id, revision? }`
+  mutually exclusive with `text`/`media_type`, `asset_id`, and `asset_from`.
+  Passing the destination's own `project_id` or `page_id` is refused with
+  `invalid_source`. On create, `name` defaults to the upstream source's name; on
+  update, omitting `name` preserves the local name.
+- **Gateway–host handoff:** Pass 1 forwards the caller's original operations
+  intact so journal receipt replay, destination access checks, local
+  `source_revision` / tombstone / cap checks, and ordinary non-hinted asset
+  checks run before consulting upstream. For a new intent, the host answers
+  `409` with `x-pages-source-copy: required`. The gateway groups refs by
+  upstream container, resolves all unpinned refs from a container against one
+  `sources: true` snapshot (and pinned refs via `source_id` history) using the
+  caller's credentials, copies distinct assets via `copySourceAsset` (up to 8
+  per batch, concurrency 2), and forwards the same `arguments` beside a
+  host-only `source_copies` sidecar. A repeated `x-pages-source-copy: required`
+  fails closed with `500`.
+- **Provenance storage and visibility:** `pages.sources` stores
+  `upstream: { from, source_id, revision, asset_id }` on the source entry, and
+  reads derive `upstream.modified` (`current.asset_id !== upstream.asset_id`).
+  Local edits preserve `upstream` and flip `modified` to `true`; re-running
+  `source_from` updates `upstream` and resets `modified` to `false`. Readers
+  ignore unknown additive keys on `upstream` and omit malformed records rather
+  than failing the source. Because `upstream.from` lives in the synced
+  `pages.sources` document, direct-shared readers of the Page see the upstream
+  Project or Page ID as provenance metadata; the upstream itself remains
+  protected by its own access checks (`403 source_not_readable` for both
+  unreadable and absent containers).
+- **Refusal codes:** `source_not_readable` (`403`), `source_not_found` (`404`),
+  `unknown_source_revision` (`400`), `invalid_source` (`400`, including byte
+  collision with a different stored media type or image), `too_many_copies`
+  (`400`), `dataset_too_large` (`413`), and `not_a_dataset` (`415`).
+
 For agents, importing bytes and inserting content are separate operations:
 
 1. Get the bytes into the Page's asset store, by one of three paths:

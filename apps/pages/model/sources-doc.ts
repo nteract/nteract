@@ -106,6 +106,12 @@ export type SourceEditReceipt =
  *         at: string,              // ISO 8601, the host's clock when it wrote
  *         by: { principal, displayName, driver, agent?: { name?, model? } },
  *       },
+ *       upstream?: {               // optional provenance stamped by set_source source_from
+ *         from: string,            // upstream Project ID (prj_…) or Page UUID
+ *         source_id: string,       // upstream source_id at copy time
+ *         revision: string,        // upstream source_revision at copy time
+ *         asset_id: string,        // copied asset_id; reads derive modified = current.asset_id !== upstream.asset_id
+ *       },
  *       history: [                 // oldest first, at most SOURCE_HISTORY_LIMIT
  *         { revision, name, media_type, asset_id, at, by },
  *       ],
@@ -156,7 +162,6 @@ const FIELDS = [
   "source_revision",
 ];
 const DELETE_FIELDS = ["op", "source_id", "source_revision"];
-const UPSTREAM_FIELDS = ["from", "source_id", "revision", "asset_id"];
 const SOURCE_FROM_FIELDS = ["project_id", "page_id", "source_id", "revision"];
 
 const STATUS = { invalid_source: 400, source_not_found: 404, stale_source: 409 };
@@ -323,10 +328,10 @@ const validUpstreamFrom = (value: unknown): value is string =>
   isPageId(value) || isProjectId(value);
 
 function storedUpstreamOf(value: unknown): SourceUpstreamStored | undefined {
+  // Validate required keys and ignore unknown additive keys so older readers
+  // keep opening documents written by newer hosts.
   if (
     !isMap(value) ||
-    Object.keys(value).length !== UPSTREAM_FIELDS.length ||
-    !Object.keys(value).every((key) => UPSTREAM_FIELDS.includes(key)) ||
     !validUpstreamFrom(value.from) ||
     !validSourceId(value.source_id) ||
     !validRevision(value.revision) ||
@@ -398,9 +403,9 @@ function project(id: string, entry: unknown): SourceRecord {
     fail("invalid_source", "Malformed source record");
   let upstream: SourceUpstream | undefined;
   if (entry.upstream !== undefined) {
+    // Provenance is advisory; omit a malformed record rather than breaking source reads.
     const stored = storedUpstreamOf(entry.upstream);
-    if (!stored) fail("invalid_source", "Malformed source upstream");
-    upstream = { ...stored, modified: current.asset_id !== stored.asset_id };
+    if (stored) upstream = { ...stored, modified: current.asset_id !== stored.asset_id };
   }
   const by = writerCopy(producer.by);
   const history = historyOf(entry.history, {

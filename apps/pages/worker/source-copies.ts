@@ -120,22 +120,31 @@ export type UpstreamSourceResolution = {
   resolved: ResolvedSourceCopy;
 };
 
+export type UpstreamContainer =
+  | { project_id: string; page_id?: undefined }
+  | { page_id: string; project_id?: undefined };
+
 /**
- * Resolve every requested `source_from` via `readUpstream` and copy its
- * underlying asset bytes onto `destination.page_id`.
+ * Resolve every requested `source_from` grouped by upstream container so
+ * multiple unpinned refs from the same Project or Page resolve against a
+ * single consistent snapshot, then copy each distinct asset onto
+ * `destination.page_id`.
  */
 export async function resolveAndCopySources({
   sourceIds,
   refs,
   destination,
   bucket,
-  readUpstream,
+  readUpstreamGroup,
 }: {
   sourceIds: string[];
   refs: Map<string, SourceFromRef>;
   destination: { page_id: string; project_id?: string | null };
   bucket: AssetR2Bucket | null | undefined;
-  readUpstream: (ref: SourceFromRef) => Promise<UpstreamSourceResolution>;
+  readUpstreamGroup: (
+    container: UpstreamContainer,
+    items: Array<{ targetId: string; ref: SourceFromRef }>,
+  ) => Promise<Array<{ targetId: string; upstreamPageId: string; resolved: ResolvedSourceCopy }>>;
 }): Promise<Record<string, ResolvedSourceCopy>> {
   const wanted = sourceIds.filter((id) => refs.has(id));
   if (wanted.length > MAX_SOURCE_COPIES)
@@ -146,17 +155,38 @@ export async function resolveAndCopySources({
     );
   if (!bucket) throw new HttpError(503, "Image storage is unavailable");
 
+  // Group by upstream container so all unpinned refs from the same Project or
+  // Page resolve from one consistent snapshot.
+  const groups = new Map<
+    string,
+    { container: UpstreamContainer; items: Array<{ targetId: string; ref: SourceFromRef }> }
+  >();
+  for (const targetId of wanted) {
+    const ref = refs.get(targetId) as SourceFromRef;
+    const key = ref.project_id ? `project:${ref.project_id}` : `page:${ref.page_id}`;
+    let group = groups.get(key);
+    if (!group) {
+      const container: UpstreamContainer = ref.project_id
+        ? { project_id: ref.project_id }
+        : { page_id: ref.page_id as string };
+      group = { container, items: [] };
+      groups.set(key, group);
+    }
+    group.items.push({ targetId, ref });
+  }
+
   const resolvedEntries: Array<{
     targetId: string;
     upstreamPageId: string;
     resolved: ResolvedSourceCopy;
   }> = [];
-  for (const targetId of wanted) {
-    const ref = refs.get(targetId) as SourceFromRef;
-    const { upstreamPageId, resolved } = await readUpstream(ref);
-    if (upstreamPageId === destination.page_id)
-      throw new HttpError(400, "source_from must name another Page or Project", "invalid_source");
-    resolvedEntries.push({ targetId, upstreamPageId, resolved });
+  for (const { container, items } of groups.values()) {
+    const entries = await readUpstreamGroup(container, items);
+    for (const entry of entries) {
+      if (entry.upstreamPageId === destination.page_id)
+        throw new HttpError(400, "source_from must name another Page or Project", "invalid_source");
+      resolvedEntries.push(entry);
+    }
   }
 
   // Deduplicate identical (upstreamPageId, asset_id) copies within one batch.

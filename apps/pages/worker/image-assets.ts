@@ -766,7 +766,12 @@ export async function copySourceAsset(
   const contentType = source.httpMetadata?.contentType as string;
   const stored = await bucket.head(imageAssetKey(pageId, assetId));
   if (stored) {
-    if (!isDataset(stored)) throw new Error("A stored asset's type disagrees with its id");
+    if (!isDataset(stored))
+      throw new HttpError(
+        400,
+        `This Page already stores the same bytes as ${stored.httpMetadata?.contentType ?? "an image"}`,
+        "invalid_source",
+      );
     if (stored.httpMetadata?.contentType !== contentType)
       throw new HttpError(
         400,

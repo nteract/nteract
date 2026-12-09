@@ -1149,9 +1149,18 @@ test("source_from validates cleanly and records upstream provenance through loca
     modified: false,
   });
 
-  // Malformed stored upstream is refused on read.
+  // Extra additive keys on stored upstream are ignored for forward compatibility.
+  const future = A.change(A.clone(doc), (draft) => {
+    draft.sources.pareto.upstream.component_id = "pareto-v5";
+  });
+  assert.deepEqual(readSource(future, "pareto").upstream, upgraded.upstream);
+
+  // Malformed stored upstream is omitted rather than breaking source reads.
   const broken = A.change(A.clone(doc), (draft) => {
     draft.sources.pareto.upstream = { from: "bad" };
   });
-  assert.throws(() => readSource(broken, "pareto"), { code: "invalid_source" });
+  const withoutUpstream = readSource(broken, "pareto");
+  assert.equal(withoutUpstream.asset_id, third);
+  assert.equal(Object.hasOwn(withoutUpstream, "upstream"), false);
+  assert.equal(listSources(broken).length, 1);
 });

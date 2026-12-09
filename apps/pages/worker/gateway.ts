@@ -18,7 +18,7 @@ import {
   authorizeImage,
   authorizeUpload,
   forwarded,
-  readUpstreamSource,
+  readUpstreamSources,
   requireProjectReader,
   withOwnOrigin,
 } from "./gateway-forward.ts";
@@ -657,7 +657,8 @@ async function invoke(
                 refs: sourceRefs,
                 destination,
                 bucket: env.PAGES_ASSETS,
-                readUpstream: (ref) => readUpstreamSource(request, env, ref, signal),
+                readUpstreamGroup: (container, items) =>
+                  readUpstreamSources(request, env, container, items, signal),
               }),
               signal,
             );
@@ -669,6 +670,16 @@ async function invoke(
             source_copies: sourceCopies,
             ...(hints.size ? { asset_hints: [...hints.keys()] } : {}),
           });
+          if (
+            response.status === 409 &&
+            response.headers.get(SOURCE_COPY_REQUIRED_HEADER) === "required"
+          ) {
+            await response.body?.cancel();
+            return Response.json(
+              { error: "Source copy could not be completed", code: "internal_error" },
+              { status: 500 },
+            );
+          }
         }
         if (response.status === 409 && response.headers.get(COPY_REQUIRED_HEADER) === "required") {
           const { asset_ids } = responseRecord(await readResponseJson(response, signal));
