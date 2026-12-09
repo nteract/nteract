@@ -126,7 +126,7 @@ export function richEditOperations() {
  * The rich-content paragraph for the MCP server instructions.
  */
 export function richContentInstructions(origin: string): string {
-  return `${markdownRules()} Full guide: ${origin}/llms.txt.`;
+  return `${markdownRules()} Guide: ${origin}/llms/rich-content.txt.`;
 }
 
 /** The rich-content section of /llms.txt. */

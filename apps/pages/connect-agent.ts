@@ -63,7 +63,7 @@ const CLIENT_MODEL_DETAILS = `<details class="setup-details" id="client-model"><
 
 const LIST_PAGES_NOTE = `<p class="setup-note"><code>quota.count</code> counts active owned Pages, excluding shared Pages; <code>quota.trash_count</code> counts your trashed Pages separately. Counts include pending creations and lifecycle reservations in owned catalog slots. These are account-wide counts, not the number of results shown. A null <code>content_updated_at</code> means no content edit time is recorded, including for new Pages and legacy Pages; don't invent an edit timestamp from other dates.</p>`;
 
-const GUIDE_NOTE = `<p class="setup-note">For CLI setup, tool details, and troubleshooting, read the <a href="/llms.txt">agent guide</a>.</p>`;
+const GUIDE_NOTE = `<p class="setup-note">For CLI setup and troubleshooting, read the <a href="/llms/connect.txt">connection guide</a> (or the <a href="/llms.txt">agent guide index</a>).</p>`;
 
 // Pages people write are served from this origin too, so an agent can't tell
 // official steps from a Page's text by the domain. This names where the
@@ -193,7 +193,7 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Complete the browser sign-in and approve access. Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">${metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms/connect/kilo.txt">Full recipe and troubleshooting</a></p>
     </details>
   </section>`,
   };
@@ -222,7 +222,7 @@ function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean, susu
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">${susu ? `Kilo identifies itself with its published client ID metadata document, <code>${escapeHtml(KILO_CLIENT_METADATA_URL)}</code>. No client secret is needed.` : metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${susu ? `Kilo identifies itself with its published client ID metadata document, <code>${escapeHtml(KILO_CLIENT_METADATA_URL)}</code>. No client secret is needed.` : metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms/connect/kilo.txt">Full recipe and troubleshooting</a></p>
     </details>
     ${
       clientDiscovery
@@ -238,7 +238,7 @@ function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean, susu
         : `<p class="setup-note">Claude and Claude Code require client metadata discovery, which is disabled on this deployment.</p>`
     }
     <details class="setup-details" id="chatgpt"><summary>ChatGPT</summary>
-      <p>Add a custom MCP server in your connection settings, choose <strong>OAuth</strong>, and enter the server URL above. ${clientDiscovery ? "Client metadata and permissions are discovered automatically." : "Client metadata discovery is disabled on this server; enter <code>pages-chatgpt</code> as the client ID and leave the client secret empty."} If ChatGPT reports a different callback, follow the <a href="/llms.txt">agent guide</a>.</p>
+      <p>Add a custom MCP server in your connection settings, choose <strong>OAuth</strong>, and enter the server URL above. ${clientDiscovery ? "Client metadata and permissions are discovered automatically." : "Client metadata discovery is disabled on this server; enter <code>pages-chatgpt</code> as the client ID and leave the client secret empty."} If ChatGPT reports a different callback, follow the <a href="/llms/connect/chatgpt.txt">ChatGPT connection guide</a>.</p>
     </details>
     <details class="setup-details" id="other-client"><summary>Other MCP clients</summary>
       ${otherClientsParagraph}

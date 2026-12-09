@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { agentGuide } from "../agent-guide.ts";
+import { agentGuide, agentSubGuide, CONNECT_CLIENT_GUIDES, CORE_GUIDES } from "../agent-guide.ts";
+
+const allGuidesText = (env) =>
+  [
+    agentGuide(env),
+    ...CORE_GUIDES.map(({ path }) => agentSubGuide(path, env)),
+    ...CONNECT_CLIENT_GUIDES.map(({ path }) => agentSubGuide(path, env)),
+  ].join("\n");
 import { agentConnectionSetup, connectAgentResponse } from "../connect-agent.ts";
 import {
   claudeCodeOAuthCommand,
@@ -88,12 +95,12 @@ test("a registered OIDC client describes Pages sign-in and offers OAuth to agent
   const page = await (
     await connectAgentResponse(new Request("https://pages.example/connect"), env)
   ).text();
-  for (const text of [page, agentGuide(env), credentialRequired(env).message]) {
+  for (const text of [page, allGuidesText(env), credentialRequired(env).message]) {
     assert.match(text, /OAuth/);
     assert.doesNotMatch(text, /Anaconda/i);
   }
   assert.match(
-    agentGuide(env),
+    agentSubGuide("/llms/sharing.txt", env),
     /whose email address the configured identity provider has verified/,
   );
   assert.equal(identityProvider({ ...env, ...production }).id, "anaconda");
@@ -115,7 +122,7 @@ test("only the production account service has a page for creating a key", () => 
 test("the guide, the connect page, the recipes and the refusals say what the provider says", async () => {
   const provider = identityProvider(production);
   const key = provider.apiKey;
-  const guide = agentGuide(production);
+  const guide = allGuidesText(production);
   assert.ok(guide.includes(key.createGuide));
   assert.ok(guide.includes(`Authorization: Bearer <${key.name}>`));
   assert.ok(guide.includes("$" + key.envVar));
@@ -146,7 +153,7 @@ test("authsu sign-in uses the Pages account label and cannot claim email invitat
 
 test("OAuth-only access endpoint instructions gate email invites and company domains on the provider", () => {
   const accessParagraph = (env) => {
-    const guide = agentGuide(env);
+    const guide = agentSubGuide("/llms/sharing.txt", env);
     const start = guide.indexOf("\nget_access with page_id returns your effective access;");
     assert.notEqual(start, -1);
     const end = guide.indexOf("\n\n", start + 1);
@@ -220,7 +227,7 @@ test("PAGES_TAILSCALE_LOGINS selects Tailscale, which has no API key, ahead of K
 
 test("the guide and the connect page for a provider with no API key describe OAuth only", async () => {
   const provider = identityProvider(kilo);
-  const guide = agentGuide(kilo);
+  const guide = allGuidesText(kilo);
   const page = await (
     await connectAgentResponse(new Request("https://pages.example/connect"), kilo)
   ).text();
@@ -265,7 +272,7 @@ test("the guide and the connect page for a provider with no API key describe OAu
     "Save the key privately",
     "Check the account without exposing the key",
     "(API key, recommended)",
-    "Codex Desktop / CLI",
+    "Codex Desktop / CLI (local HTTP connection)",
     "Other MCP clients (API key)",
     "Get an API key",
     "use an API key",
@@ -297,9 +304,9 @@ test("the guide and the connect page for a provider with no API key describe OAu
 });
 
 test("the guide describes only the agent credentials and REST routes available here", () => {
-  const tailscale = agentGuide({ ...origin, PAGES_TAILSCALE_LOGINS: "person@example.test" });
-  const kiloGuide = agentGuide(kilo);
-  const keyed = agentGuide(production);
+  const tailscale = allGuidesText({ ...origin, PAGES_TAILSCALE_LOGINS: "person@example.test" });
+  const kiloGuide = allGuidesText(kilo);
+  const keyed = allGuidesText(production);
 
   assert.match(tailscale, /Use list_pages over MCP/);
   assert.match(tailscale, /kilo mcp auth pages/);
@@ -320,14 +327,20 @@ test("the guide describes only the agent credentials and REST routes available h
 
 test("the guide keeps the same error codes, email note and client list for each provider", () => {
   for (const env of [kilo, production])
-    assert.match(agentGuide(env), /client ID is the https URL of its client ID metadata/);
+    assert.match(
+      agentSubGuide("/llms/connect.txt", env),
+      /client ID is the https URL of its client ID metadata/,
+    );
   // The email note belongs to a provider that doesn't verify every account's
   // email, not to Kilo by name.
-  assert.doesNotMatch(agentGuide(production), /whose email address \w+ has verified/);
-  assert.match(agentGuide(kilo), /whose email address Kilo has verified/);
+  assert.doesNotMatch(
+    agentSubGuide("/llms/sharing.txt", production),
+    /whose email address \w+ has verified/,
+  );
+  assert.match(agentSubGuide("/llms/sharing.txt", kilo), /whose email address Kilo has verified/);
   // Both variants answer every code a client can receive.
-  assert.match(agentGuide(production), /^- invalid_api_key/m);
-  assert.doesNotMatch(agentGuide(production), /api_keys_unsupported/);
+  assert.match(agentSubGuide("/llms/errors.txt", production), /^- invalid_api_key/m);
+  assert.doesNotMatch(agentSubGuide("/llms/errors.txt", production), /api_keys_unsupported/);
 });
 
 test("setup, connection details and refusals for a provider with no API key name no key", () => {
@@ -490,7 +503,7 @@ test("the published Kilo config follows the host's metadata egress setting", asy
         await connectAgentResponse(new Request("https://pages.example/connect"), env)
       ).text();
       const snippet = page.match(/id="kilo-config">([^<]+)<\/code>/)[1].replaceAll("&quot;", '"');
-      const guide = agentGuide(env);
+      const guide = agentSubGuide("/llms/connect/kilo.txt", env);
       const guideConfig = guide
         .split("### Kilo Desktop / CLI (OAuth)")[1]
         .match(/```json\s+([\s\S]*?)```/)[1];

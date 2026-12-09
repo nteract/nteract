@@ -20,7 +20,7 @@ import { LOCATION_REVISION_KEY, MOVE_STATUS, movePage, movePageSpec } from "./mo
 import { CrashStorage } from "./operation-intent-fixture.mjs";
 import { Storage, ids, world } from "./projects-fixture.mjs";
 import { tools } from "../mcp.ts";
-import { agentGuide } from "../agent-guide.ts";
+import { agentSubGuide } from "../agent-guide.ts";
 import { runPageCreation } from "../viewer/page-create-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/move-page.json", import.meta.url);
@@ -38,7 +38,8 @@ test("move-page: the table covers every state and event, and the machine agrees"
 });
 
 test("the move_page tool declares its keys and positions, and the guide its refusals", () => {
-  const guide = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" });
+  const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
+  const guide = `${agentSubGuide("/llms/errors.txt", env)}\n${agentSubGuide("/llms/projects.txt", env)}`;
   const tool = tools.find((entry) => entry.name === "move_page");
   assert.deepEqual(tool.inputSchema.required, ["page_id", "nonce"]);
   assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [

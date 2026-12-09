@@ -8,7 +8,7 @@ import {
   VISUAL_CHOICE_ADVICE,
   mediaGuide,
 } from "../agent-media-guides.ts";
-import { agentGuide } from "../agent-guide.ts";
+import { agentSubGuide, CONNECT_CLIENT_GUIDES, CORE_GUIDES } from "../agent-guide.ts";
 import { validateSourceOperation } from "../model/sources-doc.ts";
 import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
@@ -306,7 +306,9 @@ test("every guide that describes data uploads says which format to choose, Parqu
     assert.ok(DATA_FORMAT_ADVICE.includes(sentence), sentence);
   const views = mediaGuide("/llms/views.txt", origin);
   const assets = mediaGuide("/llms/assets-and-sources.txt", origin);
-  const main = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin });
+  const main = agentSubGuide("/llms/images-and-datasets.txt", {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+  });
   for (const [name, text] of Object.entries({ views, assets, main }))
     assert.ok(text.includes(DATA_FORMAT_ADVICE), name);
   const reference = readFileSync(new URL("../REFERENCE.md", import.meta.url), "utf8").replace(
@@ -341,7 +343,9 @@ test("edit_page and the guides state the inline text form, its types and its cap
   assert.match(operation.text.description, /256 KiB UTF-8/);
   assert.deepEqual(operation.media_type.enum, INLINE_SOURCE_MEDIA_TYPES);
   assert.match(operation.op.description, /\/llms\/views\.txt/);
-  const main = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin });
+  const main = agentSubGuide("/llms/images-and-datasets.txt", {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+  });
   const assets = mediaGuide("/llms/assets-and-sources.txt", origin);
   const views = mediaGuide("/llms/views.txt", origin);
   for (const text of [main, assets, views]) {
@@ -388,7 +392,9 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
     assert.ok(VISUAL_CHOICE_ADVICE.includes(phrase), phrase);
   const views = mediaGuide("/llms/views.txt", origin);
   const assets = mediaGuide("/llms/assets-and-sources.txt", origin);
-  const main = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin });
+  const main = agentSubGuide("/llms/images-and-datasets.txt", {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+  });
   for (const [name, text] of Object.entries({ views, assets, main }))
     assert.ok(text.includes(VISUAL_CHOICE_ADVICE), name);
   const uploadDesc = tools.find(({ name }) => name === "create_page_asset_upload").description;
@@ -442,6 +448,8 @@ async function servedGuides(settings) {
   for (const path of [
     "/llms.txt",
     "/llms/search.txt",
+    ...CORE_GUIDES.map((guide) => guide.path),
+    ...CONNECT_CLIENT_GUIDES.map((guide) => guide.path),
     ...MEDIA_GUIDES.map((guide) => guide.path),
   ]) {
     const response = await worker.fetch(new Request(origin + path), config);
@@ -506,19 +514,19 @@ const TEACHES_RENDER =
 test("with render links off, no media guide, search guide or server instruction teaches preview links", async () => {
   for (const settings of [{}, { PAGES_RENDER_LINKS: "false" }, { PAGES_RENDER_LINKS: "yes" }]) {
     const served = await servedGuides(settings);
-    // /llms.txt's refusal-code list names render_unavailable and the
+    // /llms/errors.txt's refusal-code list names render_unavailable and the
     // render_link_* codes on every deployment, so an agent that meets one
     // can read it. Exactly those two bullets are left out of the sweep.
-    const index = served["/llms.txt"];
-    const start = index.indexOf("- render_unavailable (404):");
-    const end = index.indexOf("\n- dataset_not_found (404):", start);
+    const errors = served["/llms/errors.txt"];
+    const start = errors.indexOf("- render_unavailable (404):");
+    const end = errors.indexOf("\n- dataset_not_found (404):", start);
     assert.ok(start > 0 && end > start);
-    const codes = index.slice(start, end).split("\n");
+    const codes = errors.slice(start, end).split("\n");
     assert.deepEqual(
       codes.map((line) => (line.startsWith("- ") ? line.slice(0, line.indexOf(" (")) : "  …")),
       ["- render_unavailable", "  …", "- render_link_invalid", "  …", "  …", "  …"],
     );
-    served["/llms.txt"] = index.slice(0, start) + index.slice(end + 1);
+    served["/llms/errors.txt"] = errors.slice(0, start) + errors.slice(end + 1);
     for (const [path, text] of Object.entries(served))
       assert.doesNotMatch(text, TEACHES_RENDER, path);
     assert.equal(served["/llms/views.txt"], mediaGuide("/llms/views.txt", origin));

@@ -3782,11 +3782,19 @@ and `PUT|DELETE /api/pages/<page_id>/tags/<tag>` ([Page tags](#page-tags)). MCP 
 token or Anaconda API key in `Authorization: Bearer ...`; `X-Pages-Driver` is an
 optional client label and `X-Pages-Agent` an optional session label. OAuth
 scopes and current Page permissions apply on every call. The public `/llms.txt`
-is the tool usage and authentication reference. Its media-authoring index links to
-`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/libraries.txt`, `/llms/components.txt`, `/llms/anywidget.txt`, and
-`/llms/vega-lite.txt`, plus the standalone zero-dependency Node dry-runner at
-`/llms/check-view.mjs` (`agent-check-view.ts`, served as `text/javascript`). These focused guides contain deployment-supported examples,
-not proposed schemas. They are served from `agent-media-guides.ts` before session
+is a compact (~2K-token) index and quick start. Its directory links to focused
+guides under `/llms/` so connected agents load only what their task needs:
+`/llms/connect.txt` (with per-client recipes `/llms/connect/kilo.txt`,
+`/llms/connect/claude.txt`, `/llms/connect/codex.txt`, and
+`/llms/connect/chatgpt.txt`), `/llms/reading.txt`, `/llms/editing.txt`,
+`/llms/comments.txt`, `/llms/projects.txt`, `/llms/sharing.txt`,
+`/llms/rich-content.txt`, `/llms/images-and-datasets.txt`, `/llms/errors.txt`,
+`/llms/mcp.txt`, `/llms/search.txt` (when search is enabled),
+`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/libraries.txt`,
+`/llms/components.txt`, `/llms/anywidget.txt`, and `/llms/vega-lite.txt`, plus
+the standalone zero-dependency Node dry-runner at `/llms/check-view.mjs`
+(`agent-check-view.ts`, served as `text/javascript`). These focused guides contain deployment-supported examples,
+not proposed schemas. They are served from `agent-guide.ts`, `agent-media-guides.ts`, and `agent-search-guide.ts` before session
 lookup, as public plain text with GET/HEAD support; unknown `/llms/` paths return
 404 instead of the editor shell. Links use the configured public origin, not
 request headers. With render links on, `/llms/views.txt` has a section on
