@@ -191,7 +191,8 @@ test("GET llms.txt is readable without authentication and explains the supported
     "No additional API key or public hosting",
     `${origin}/mcp`,
     `${origin}/api/tools`,
-    `${origin}/p/<page_id>`,
+    `${origin}/p/<page_id>/<title-slug>`,
+    "never by a raw or truncated page_id",
   ])
     assert.ok(guide.includes(value), value);
   for (const [, example] of guide.matchAll(/```json\n([\s\S]*?)\n```/g))

@@ -46,6 +46,10 @@ test("by default /llms.txt links the search guide and it covers the tool", async
   const body = await response.text();
   assert.ok(body.startsWith("# Pages: Search\n"));
   assert.ok(body.includes(`${origin}/llms.txt`));
+  assert.ok(body.includes("In chat, refer to a match by its title and result url"));
+  assert.ok(
+    body.includes("never by a raw or truncated page_id; inside a Page, use the <url> autolink"),
+  );
   // Every argument the tool takes is explained, and the tool points here.
   for (const argument of Object.keys(SEARCH_TOOL.inputSchema.properties))
     assert.match(body, new RegExp(`^- ${argument}: `, "m"), argument);
