@@ -982,3 +982,78 @@ test("themeConfig applies theme text and rule colors for dark mode readability",
   assert.equal(dark.text.fill, "#f3f4f6");
   assert.equal(dark.rule.color, "#9ca3af");
 });
+
+test("mountVegaChart rejects when Vega logs a dataflow runtime error such as an invalid format specifier", async (t) => {
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+    url: "https://pages.test/",
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    SVGElement: globalThis.SVGElement,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    SVGElement: dom.window.SVGElement,
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+    dom.window.close();
+  });
+
+  const el = dom.window.document.getElementById("root");
+  el.getBoundingClientRect = () => ({
+    width: 600,
+    height: 300,
+    top: 0,
+    left: 0,
+    right: 600,
+    bottom: 300,
+  });
+
+  const badFormatSpec = {
+    width: 560,
+    height: 190,
+    data: {
+      values: [
+        { millions: 4.34, stage: "Unaudited Actual", year: "Jun 2024" },
+        { millions: 0.5, stage: "Sep Budget Proj", year: "Jun 2027" },
+      ],
+    },
+    encoding: {
+      x: { field: "year", type: "ordinal" },
+      y: { field: "millions", type: "quantitative", scale: { domain: [0, 5] } },
+    },
+    layer: [
+      { mark: "bar" },
+      {
+        mark: "text",
+        encoding: {
+          text: { field: "millions", format: "$.2fM", type: "quantitative" },
+        },
+      },
+    ],
+  };
+  const model = { get: () => null, on() {} };
+  const host = {
+    getContext: () => ({ theme: "light", styles: { variables: {} } }),
+    onContextChange: () => () => {},
+  };
+
+  await assert.rejects(
+    () =>
+      mountVegaChart(badFormatSpec)({
+        model,
+        el,
+        signal: new AbortController().signal,
+        host,
+      }),
+    /invalid format: \$\.2fM/,
+  );
+});

@@ -622,6 +622,55 @@ export function checkLayoutCollapse(compiled: vega.Spec, view: vega.View): void 
   }
 }
 
+function createCapturingLogger(): {
+  logger: vega.LoggerInterface;
+  takeError: () => Error | null;
+} {
+  const base = vega.logger(vega.Warn);
+  let captured: Error | null = null;
+  let capturing = true;
+  const logger: vega.LoggerInterface = {
+    level(this: vega.LoggerInterface, level?: number) {
+      if (level === undefined) return base.level();
+      base.level(level);
+      return this;
+    },
+    error(this: vega.LoggerInterface, ...args: readonly unknown[]) {
+      // Retain only the first error during draw; subsequent errors are cascade.
+      if (capturing && !captured) {
+        const firstErr = args.find((arg): arg is Error => arg instanceof Error);
+        const message = firstErr
+          ? firstErr.message
+          : args.map((arg) => (typeof arg === "string" ? arg : String(arg))).join(" ");
+        captured = firstErr ?? new Error(message || "Chart runtime error");
+      }
+      base.error(...args);
+      return this;
+    },
+    warn(this: vega.LoggerInterface, ...args: readonly unknown[]) {
+      base.warn(...args);
+      return this;
+    },
+    info(this: vega.LoggerInterface, ...args: readonly unknown[]) {
+      base.info(...args);
+      return this;
+    },
+    debug(this: vega.LoggerInterface, ...args: readonly unknown[]) {
+      base.debug(...args);
+      return this;
+    },
+  };
+  return {
+    logger,
+    takeError() {
+      capturing = false;
+      const error = captured;
+      captured = null;
+      return error;
+    },
+  };
+}
+
 /**
  * Compile `spec` for a frame `width` px wide. A single or layered chart
  * with a numeric width fits it with its axes and labels inside (`fit-x`); one
@@ -995,10 +1044,11 @@ export function mountVegaChart(
           }).call;
       disposeView();
       root.replaceChildren();
+      const runtimeLogger = createCapturingLogger();
       const view = new vega.View(runtime, {
         expr: expressionInterpreter,
         loader: deniedLoader,
-        logLevel: vega.Warn,
+        logger: runtimeLogger.logger,
         renderer: PAGES_SVG_RENDERER as vega.Renderers,
         container: root,
         hover: true,
@@ -1029,6 +1079,8 @@ export function mountVegaChart(
           await view.runAsync();
         }
         if (!signal.aborted && token === generation) {
+          const runtimeError = runtimeLogger.takeError();
+          if (runtimeError) throw runtimeError;
           checkLayoutCollapse(compiled, view);
         }
       } catch (error) {
