@@ -219,20 +219,25 @@ const snapshot = (f) =>
   );
 
 test("the tag table has its own schema-version table, and the catalog chain no longer carries it", async (t) => {
-  assert.equal(CATALOG_MIGRATIONS.at(-1).version, 8);
+  // Catalog version 9 was page_tags in a pre-release build; the chain skips it.
+  const latest = CATALOG_MIGRATIONS.at(-1).version;
+  assert.equal(
+    CATALOG_MIGRATIONS.some(({ version, name }) => version === 9 || name === "page_tags"),
+    false,
+  );
   assert.deepEqual(
     PAGE_TAGS_MIGRATIONS.map((migration) => migration.version),
     [1],
   );
   const f = await catalogFixture(t);
-  assert.equal(await migrateCatalogIndex(f.db), 8);
+  assert.equal(await migrateCatalogIndex(f.db), latest);
   assert.deepEqual(tagTables(f), [], "the catalog migrations create no tag table");
   assert.equal(await migratePageTags(f.db), 1);
   assert.deepEqual(tagTables(f), ["page_tags", "page_tags_by_tag", "page_tags_schema"]);
   assert.deepEqual(versions(f, "page_tags_schema"), [{ version: 1, name: "page_tags" }]);
   assert.equal(
     Math.max(...versions(f, "pages_catalog_schema").map((row) => row.version)),
-    8,
+    latest,
     "the catalog's version table is untouched",
   );
   assert.equal(await migratePageTags(f.db), 1, "a second run applies nothing");
@@ -275,7 +280,10 @@ test("the tag migration adds its table without touching rows already in the data
   // Rerunning either chain, or a build that knows an earlier catalog list,
   // leaves both the older rows and the tag rows alone.
   f.db.sqlite.prepare("INSERT INTO page_tags VALUES (?, 'keep', ?, ?)").run(id(1), owner, at(0));
-  assert.equal(await migrateCatalogIndex(f.db, CATALOG_MIGRATIONS.slice(0, 5)), 8);
+  assert.equal(
+    await migrateCatalogIndex(f.db, CATALOG_MIGRATIONS.slice(0, 5)),
+    CATALOG_MIGRATIONS.at(-1).version,
+  );
   assert.equal(await migratePageTags(f.db), 1);
   assert.deepEqual(snapshot(f), older);
   assert.deepEqual(
@@ -295,8 +303,8 @@ test("a database that took the table from the earlier catalog migration 9 keeps 
     CREATE INDEX page_tags_by_tag ON page_tags (tag, page_id);
     INSERT INTO pages_catalog_schema (version, name, applied_at) VALUES (9, 'page_tags', 'x')`);
   f.db.sqlite.prepare("INSERT INTO page_tags VALUES (?, 'old', ?, ?)").run(id(1), owner, at(0));
-  // The catalog chain ends at 8 now and the recorded 9 does not stop it.
-  assert.equal(await migrateCatalogIndex(f.db), 9);
+  // The catalog chain skips 9, and the recorded 9 does not stop the rest.
+  assert.equal(await migrateCatalogIndex(f.db), CATALOG_MIGRATIONS.at(-1).version);
   assert.equal(await migratePageTags(f.db), 1);
   assert.deepEqual(
     f.db.rows("SELECT page_id, tag FROM page_tags").map((row) => ({ ...row })),

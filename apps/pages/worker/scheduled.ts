@@ -1,5 +1,6 @@
 import { scheduledTasks } from "../shared/schedule.ts";
 import { runAuthMaintenance } from "./auth-maintenance.ts";
+import { runBlockStatsBackfill, type BlockStatsEnv } from "./block-stats.ts";
 import { runUsageMaintenance } from "./usage-store.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -9,12 +10,13 @@ export type ScheduledTaskMap = Record<string, (env: PagesEnv) => Promise<unknown
 const SCHEDULED_TASKS: ScheduledTaskMap = {
   usage: (env) => runUsageMaintenance(env),
   auth: (env) => runAuthMaintenance(env),
+  blockStats: (env) => runBlockStatsBackfill(env as BlockStatsEnv),
 };
 
 /**
  * Each task runs even when another fails. A failure logs the task and error
- * name only, then the handler rejects so celld retries the occurrence; both
- * tasks are safe to rerun.
+ * name only, then the handler rejects so celld retries the occurrence; every
+ * task is safe to rerun.
  */
 export async function runScheduled(
   controller: ScheduledControllerLike | null | undefined,

@@ -117,7 +117,12 @@ test("a recorded time is stored once per window, reported to D1, and survives a 
   for (let n = 0; n < 20; n++) await peerEdit(f.page, `Launch plan ${n}`);
   for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(writes, 1, "one storage write for the burst");
-  assert.equal(batches() - start, 1, "one D1 batch for the burst");
+  // One batch for the content time and one block stats row (block-stats.ts).
+  assert.equal(batches() - start, 2, "two D1 calls for the burst");
+  assert.equal(
+    db.rows("SELECT count(*) AS n FROM pages_catalog_page_blocks WHERE page_id = ?", pageId)[0].n,
+    1,
+  );
   assert.equal(f.page.contentActivity.state.name, "waiting");
   const stored = (await f.storage.get(CONTENT_ACTIVITY_KEY)).content_updated_at;
   const rows = db.rows(
