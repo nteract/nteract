@@ -165,6 +165,13 @@ for (const [target, events] of [
 }
 const { act } = await import("react");
 let boots = 0;
+let activeBoot = "";
+const nativeReplaceState = history.replaceState.bind(history);
+history.replaceState = (state, unused, url) => {
+  const caller = new Error().stack?.match(/#(boot-\d+)\b/)?.[1];
+  if (caller && caller !== activeBoot) return;
+  return nativeReplaceState(state, unused, url);
+};
 
 /** Mount main.tsx once, with `session` answering /api/auth/session and
  * `tools` answering /api/tools operations (a value, or a function of the
@@ -183,6 +190,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   // its requests wait forever instead of reaching this fixture's answers
   // and request counts.
   const instance = `boot-${++boots}`;
+  activeBoot = instance;
   let tagged = false;
   globalThis.fetch = async (url, init) => {
     const caller = new Error().stack?.match(/#(boot-\d+)\b/)?.[1];
