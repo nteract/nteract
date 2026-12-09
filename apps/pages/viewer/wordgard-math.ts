@@ -1174,12 +1174,13 @@ export function wordgardMathEditing(): GardState.Extension[] {
     visibleDisplayMathSelection,
     backspaceEmptyDisplayMath,
     Decoration.Point.source.of((state) => {
-      const entries: [Decoration.Point, number][] = [];
-
       // Active inline equation revealed in prose flow as `$<input>$`.
       const inlineEditing = state.field(mathEditorField);
-      if (isActiveMathEditor(inlineEditing) && inlineEditing.pos !== null) {
-        entries.push([
+      if (!isActiveMathEditor(inlineEditing) || inlineEditing.pos === null) {
+        return Decoration.Point.none;
+      }
+      return Decoration.Point.set([
+        [
           Decoration.Point.shape(
             Elt.mk("span", { class: "pages-equation pages-equation-inline is-editing" }, [
               inlineMathRevealWidget.of({
@@ -1190,11 +1191,13 @@ export function wordgardMathEditing(): GardState.Extension[] {
             ]),
           ),
           inlineEditing.pos,
-        ]);
-      }
-
+        ],
+      ]);
+    }),
+    Decoration.Point.source.of((state) => {
       // DisplayMath textblocks: live preview + editable source when active,
       // quiet rendered MathML with hidden content hole when collapsed/readOnly.
+      const entries: [Decoration.Point, number][] = [];
       const openMap = state.field(editingDisplayMath);
       state.doc.iterate((node, pos) => {
         if (!isDisplayMathBlock(node)) return;

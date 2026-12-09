@@ -658,3 +658,47 @@ test("readOnly equations expose no edit buttons and render collapsed", () => {
     editor.dom.remove();
   }
 });
+
+test("clicking an inline equation after a display-math block opens without point-order errors", () => {
+  const editor = createMathEditor({
+    spans: [
+      {
+        type: "block",
+        value: { type: "display-math", parents: [], attrs: {}, isEmbed: false },
+      },
+      { type: "text", value: "\\text{Composite}_i = 0.55\\,C_i" },
+      { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
+      { type: "text", value: "Three weaknesses in " },
+      {
+        type: "block",
+        value: {
+          type: "inline-math",
+          parents: [],
+          attrs: { tex: "\\text{Composite}_i" },
+          isEmbed: true,
+        },
+      },
+      { type: "text", value: " matter." },
+    ],
+  });
+  try {
+    const inlineTrigger = editor.dom.querySelector('.pages-equation-inline [role="button"]');
+    assert.ok(inlineTrigger, "inline trigger rendered after display math");
+
+    inlineTrigger.click();
+    editor.flush();
+
+    const input = editor.dom.querySelector("input.pages-equation-reveal-input");
+    assert.ok(input, "inline reveal input mounted after display math");
+    assert.equal(input.value, "\\text{Composite}_i");
+
+    updateMathDraft(editor, "\\text{Composite}^{(2)}_i");
+    assert.equal(commitMathEditor(editor, { returnFocus: true }), true);
+    editor.flush();
+
+    const updated = findInlineMath(editor.state.doc);
+    assert.equal(updated?.tex, "\\text{Composite}^{(2)}_i");
+  } finally {
+    editor.dom.remove();
+  }
+});
