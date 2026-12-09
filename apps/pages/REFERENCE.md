@@ -2954,18 +2954,22 @@ Parquet, WAV, or binary) with upstream provenance via `set_source` `source_from`
 - **Provenance storage and visibility:** `pages.sources` stores
   `upstream: { from, source_id, revision, asset_id }` on the source entry, and
   reads derive `upstream.modified` (`current.asset_id !== upstream.asset_id`).
-  Local edits preserve `upstream` and flip `modified` to `true`; re-running
-  `source_from` updates `upstream` and resets `modified` to `false`. Readers
-  ignore unknown additive keys on `upstream` and omit malformed records rather
-  than failing the source. Because `upstream.from` lives in the synced
-  `pages.sources` document, direct-shared readers of the Page see the upstream
-  Project or Page ID as provenance metadata; the upstream itself remains
-  protected by its own access checks (`403 source_not_readable` for both
-  unreadable and absent containers).
+  Local edits preserve `upstream` and flip `modified` to `true`. Upgrading a
+  pristine copy (`modified: false`) fast-forwards it; upgrading a locally
+  modified copy (`modified: true`) is refused on Pass 1 with
+  `409 modified_source` (returning `current_asset_id` and `upstream`) unless the
+  caller passes `replace_modified: true`, which replaces it and resets
+  `modified` to `false`. Readers ignore unknown additive keys on `upstream` and
+  omit malformed records rather than failing the source. Because `upstream.from`
+  lives in the synced `pages.sources` document, direct-shared readers of the
+  Page see the upstream Project or Page ID as provenance metadata; the upstream
+  itself remains protected by its own access checks (`403 source_not_readable`
+  for both unreadable and absent containers).
 - **Refusal codes:** `source_not_readable` (`403`), `source_not_found` (`404`),
-  `unknown_source_revision` (`400`), `invalid_source` (`400`, including byte
-  collision with a different stored media type or image), `too_many_copies`
-  (`400`), `dataset_too_large` (`413`), and `not_a_dataset` (`415`).
+  `modified_source` (`409`), `unknown_source_revision` (`400`),
+  `invalid_source` (`400`, including byte collision with a different stored
+  media type or image), `too_many_copies` (`400`), `dataset_too_large` (`413`),
+  and `not_a_dataset` (`415`).
 
 For agents, importing bytes and inserting content are separate operations:
 

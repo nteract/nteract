@@ -225,6 +225,10 @@ const editOperation = {
       },
       required: ["source_id"],
     },
+    replace_modified: {
+      type: "boolean",
+      description: "set_source with source_from: allow replacing a locally modified copy.",
+    },
     source_id: string,
     name: string,
     source_revision: { ...nullableString, description: "Revision, or null/omit to create." },

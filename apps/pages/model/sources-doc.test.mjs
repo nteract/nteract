@@ -1003,6 +1003,29 @@ test("source_from validates cleanly and records upstream provenance through loca
     /does not take extra/,
   );
 
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        asset_id: first,
+        replace_modified: true,
+      },
+    ]),
+    /replace_modified goes with source_from/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { project_id: projectId, source_id: "pareto" },
+        replace_modified: "yes",
+      },
+    ]),
+    /replace_modified must be a boolean/,
+  );
+
   // Install with resolvedCopies -> defaults name, stores upstream, modified: false.
   let doc = sourcesGenesis(uuid);
   const mediaTypes = new Map([
@@ -1104,7 +1127,25 @@ test("source_from validates cleanly and records upstream provenance through loca
     modified: true,
   });
 
-  // Upgrade via source_from updates upstream, preserves local name when omitted, and resets modified: false.
+  // Upgrading a modified source without replace_modified: true is refused with 409 modified_source.
+  assert.throws(
+    () =>
+      checkSources(doc, [
+        {
+          op: "set_source",
+          source_id: "pareto",
+          source_revision: "3",
+          source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+        },
+      ]),
+    (error) =>
+      error.status === 409 &&
+      error.code === "modified_source" &&
+      error.details?.current_asset_id === second &&
+      error.details?.upstream?.modified === true,
+  );
+
+  // Upgrade via source_from with replace_modified: true updates upstream, preserves local name when omitted, and resets modified: false.
   doc = A.change(doc, (draft) => {
     setSources(
       draft,
@@ -1114,6 +1155,7 @@ test("source_from validates cleanly and records upstream provenance through loca
           source_id: "pareto",
           source_revision: "3",
           source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+          replace_modified: true,
         },
       ],
       {

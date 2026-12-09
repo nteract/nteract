@@ -87,7 +87,7 @@ async function readRev(w, actor, selector) {
 }
 
 test("Project component installs onto a Page, tracks local tailoring, and upgrades cleanly", async (t) => {
-  const { w } = await setup(t);
+  const { w, bucket } = await setup(t);
   const project = await w.call("owner", "create_project", { title: "Components", nonce: w.key() });
   assert.equal(project.status, 200, JSON.stringify(project.body));
   const projectId = project.body.project_id;
@@ -261,7 +261,35 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   });
   assert.equal(updatedUpstream.status, 200, JSON.stringify(updatedUpstream.body));
 
-  // Explicit upgrade pulls v2, keeps local name ("Inkling Pareto"), and resets modified: false.
+  // Upgrading a tailored source without replace_modified: true is refused with 409 modified_source
+  // on Pass 1, before any R2 write.
+  const putsBeforeGuard = bucket.calls.filter(([op]) => op === "put").length;
+  const guarded = await w.call("member", "edit_page", {
+    page_id: pageId,
+    revision: pageRev,
+    nonce: w.key(),
+    operations: [
+      {
+        op: "set_source",
+        source_id: "pareto-quadrant",
+        source_revision: "2",
+        source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+      },
+    ],
+  });
+  assert.equal(guarded.status, 409, JSON.stringify(guarded.body));
+  assert.equal(guarded.body.code, "modified_source");
+  assert.equal(guarded.body.source_id, "pareto-quadrant");
+  assert.equal(guarded.body.source_revision, "2");
+  assert.equal(typeof guarded.body.current_asset_id, "string");
+  assert.equal(guarded.body.upstream.modified, true);
+  assert.equal(
+    bucket.calls.filter(([op]) => op === "put").length,
+    putsBeforeGuard,
+    "no R2 writes when modified_source refuses",
+  );
+
+  // Explicit upgrade with replace_modified: true pulls v2, keeps local name ("Inkling Pareto"), and resets modified: false.
   const upgraded = await w.call("member", "edit_page", {
     page_id: pageId,
     revision: pageRev,
@@ -272,6 +300,7 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
         source_id: "pareto-quadrant",
         source_revision: "2",
         source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+        replace_modified: true,
       },
     ],
   });

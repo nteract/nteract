@@ -74,6 +74,7 @@ export type SetSourceOperation = {
   text?: string;
   media_type?: string;
   source_from?: SourceFromRef;
+  replace_modified?: boolean;
   source_revision?: string | null;
 };
 export type DeleteSourceOperation = {
@@ -159,12 +160,18 @@ const FIELDS = [
   "text",
   "media_type",
   "source_from",
+  "replace_modified",
   "source_revision",
 ];
 const DELETE_FIELDS = ["op", "source_id", "source_revision"];
 const SOURCE_FROM_FIELDS = ["project_id", "page_id", "source_id", "revision"];
 
-const STATUS = { invalid_source: 400, source_not_found: 404, stale_source: 409 };
+const STATUS = {
+  invalid_source: 400,
+  source_not_found: 404,
+  stale_source: 409,
+  modified_source: 409,
+};
 
 function fail(code: SourceErrorCode, message: string, details?: Record<string, unknown>): never {
   throw Object.assign(Error(message), { status: STATUS[code], code, ...(details && { details }) });
@@ -641,6 +648,11 @@ export function validateSourceOperation(op: unknown): SourceOperation {
       "invalid_source",
       "asset_id is 64 lowercase hex characters: the asset_id an upload returned",
     );
+  if (Object.hasOwn(op, "replace_modified")) {
+    if (!bySource) fail("invalid_source", "replace_modified goes with source_from");
+    if (typeof op.replace_modified !== "boolean")
+      fail("invalid_source", "replace_modified must be a boolean");
+  }
   if (
     !(
       op.source_revision === undefined ||
@@ -839,6 +851,22 @@ export function checkValidatedSources(
       );
     if (previous && !validRevision(String(Number(previous.source_revision) + 1)))
       fail("invalid_source", "This source's revisions are exhausted");
+    if (
+      op.op === "set_source" &&
+      op.source_from &&
+      previous?.upstream?.modified &&
+      !op.replace_modified
+    )
+      fail(
+        "modified_source",
+        "This source has local edits since it was copied from upstream; inspect the diff or pass replace_modified: true to replace it",
+        {
+          source_id: id,
+          source_revision: previous.source_revision,
+          current_asset_id: previous.asset_id,
+          upstream: previous.upstream,
+        },
+      );
     return previous;
   });
 }

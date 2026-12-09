@@ -891,6 +891,7 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "invalid_source",
   "source_not_found",
   "stale_source",
+  "modified_source",
   "invalid_view",
   "view_not_found",
   "invalid_read_selector",
@@ -1121,13 +1122,20 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
         }),
       // A refused source write names the source and its current revision,
       // null when the source doesn't exist.
-      ...(["stale_source", "source_not_found"].includes(code) &&
+      ...(["stale_source", "source_not_found", "modified_source"].includes(code) &&
         typeof details?.source_id === "string" && {
           source_id: details.source_id.slice(0, 64),
           source_revision:
             typeof details.source_revision === "string"
               ? details.source_revision.slice(0, 16)
               : null,
+        }),
+      ...(code === "modified_source" &&
+        typeof details?.current_asset_id === "string" && {
+          current_asset_id: details.current_asset_id.slice(0, 64),
+          ...(details.upstream && typeof details.upstream === "object"
+            ? { upstream: details.upstream }
+            : {}),
         }),
       // A refused view write names the view and its current revision, null
       // when the view doesn't exist.
