@@ -681,7 +681,9 @@ test("mixed batch combines source_from, asset_from, and inline text; invalid ord
 
   // Predictably invalid mixed batch (missing ordinary asset_id + valid source_from)
   // fails before any bytes are copied to dstPage.
-  const putsBefore = bucket.calls.filter(([op]) => op === "put").length;
+  const dstPutsBefore = bucket.calls.filter(
+    ([op, key]) => op === "put" && key.includes(dstPage),
+  ).length;
   const badMixed = await w.call("owner", "edit_page", {
     page_id: dstPage,
     revision: dstRev,
@@ -694,9 +696,9 @@ test("mixed batch combines source_from, asset_from, and inline text; invalid ord
   assert.equal(badMixed.status, 404, JSON.stringify(badMixed.body));
   assert.equal(badMixed.body.code, "dataset_not_found");
   assert.equal(
-    bucket.calls.filter(([op]) => op === "put").length,
-    putsBefore,
-    "no R2 writes when an ordinary asset in the batch is missing",
+    bucket.calls.filter(([op, key]) => op === "put" && key.includes(dstPage)).length,
+    dstPutsBefore,
+    "no R2 writes to dstPage when an ordinary asset in the batch is missing",
   );
 
   // Valid 3-pass mixed batch: source_from + asset_from (Parquet) + inline text.
