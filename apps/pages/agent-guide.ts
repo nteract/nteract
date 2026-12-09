@@ -1309,20 +1309,15 @@ function readingIntroSection({ origin, part }: GuideContext) {
 
 ${part.jsonToolsParagraph}
 
-read_page returns title, ordered blocks, comments, revision and
-comment_revision. Keep the returned page_id, node_ids and revision. Every tool that takes page_id
-(read_page, read_asset, read_page_changes, edit_page, list_page_comments,
-manage_page_comment, create_page_asset_upload) takes project_id in its place to address a Project's
-content; give one, never both
-(invalid_arguments). Such a read answers with kind "project", project_id and the
-content's page_id, whose revision it names. Browser link: use the result's url
-(for a Page, ${origin}/p/<page_id>/<title-slug> when the title has a slug; the id
-alone identifies the Page). In chat, refer to a Page by its title — e.g. [Title](url)
-or the bare url — never by a raw or truncated page_id; inside a Page, use the <url>
-autolink instead.
-read_page also returns schema_features, the non-baseline features the Page uses (new
-Pages list "comments-doc"); if Pages doesn't support one of them, edits fail with code
-unsupported_schema_feature and the Page stays readable.
+read_page returns title, ordered blocks, comments, revision, comment_revision,
+and schema_features (non-baseline features the Page uses; new Pages list
+"comments-doc", and an unsupported feature fails edits with
+unsupported_schema_feature while staying readable). Every tool that takes
+page_id takes project_id in its place to address a Project's content; give one,
+never both (invalid_arguments). Such a read answers with kind "project",
+project_id and the content's page_id, whose revision it names. Browser link: use the result's url (${origin}/p/<page_id>/<title-slug> when
+titled); in chat, refer to a Page by [Title](url) or the bare url,
+never by a raw or truncated page_id.
 Unless a deployment turns it off, read_page and read_page_changes also return
 active_nodes when the host observed node edits within the last 30 seconds: {node_id, seconds_since_edit, author_kind}.
 author_kind is "human" for browser sync and "agent" for tool edits. Defer edits
@@ -1368,54 +1363,6 @@ account-wide counts, not the number of results shown, even with filters or pagin
 Counts include pending creations and lifecycle reservations in the owned catalog slots.
 principal names the account that answered. At the limit, create_page and restore_page return
 page_quota_exceeded with limit and count; tell the person rather than retrying.
-
-- create_page: title, optional markdown, optional project_id or parent_id, and nonce.
-  Returns page_id, url (including the title's slug when it has one), and the new Page's
-  revision, so the first edit needs no read_page. A
-  refusal, such as page_trashed, repeats on a retry. create_page takes no tags: tag the
-  new Page afterwards (Page tags, below).
-- read_page: page_id (or project_id for a Project's content), optional node_ids,
-  section/section_occurrence, search/context_nodes, include_content,
-  comments, outline_offset/outline_limit and max_bytes. Includes presence
-  automatically when someone is active on the Page (omitted on idle Pages and
-  include_content:false outline reads).
-- list_page_comments: page_id, optional state (open by default), node_id, thread_ids,
-  include_messages and max_bytes. Returns revision and comment_revision without document content.
-- list_page_comments with neither page_id nor project_id reads your queue: open threads
-  across Pages where a person spoke last, newest first. Read it when a session starts. Each
-  row is a thread waiting on an agent; skip one whose actors show another agent answers in
-  it. Pass the result's cursor as after to get only what arrived since; page with limit and
-  next_before. partial: true means a Page's host didn't answer and its threads are left out:
-  that read has no cursor, so keep the one you have and read again. Your reply takes the
-  thread out. The read marks nothing read.
-- read_page_changes: complete net changes since an earlier revision, with current passage addresses and the current revision.
-- edit_page: replace_match for visible-text edits (literal replacement or inline
-  replacement_markdown), format_match to add or remove formatting over one match, the
-  occurrence-th match or every match (all:true), and set_node to check a task, set a
-  code block's language, change a heading level or align a table column. See Rich content.
-  The same operations list also takes set_title, replace_nodes, insert_markdown, insert_image,
-  insert_node, delete_node, or move_nodes operations. Every
-  operation names what it acts on by node_id; see Addresses below. A batch of
-  set_source operations sets the Page's named sources; see Named sources. One
-  set_view defines a reusable view. Use view_type module for new JavaScript,
-  vega-lite for a chart spec, or anywidget for an existing widget model. See /llms/views.txt.
-- manage_page_comment: add, reply, resolve, reopen, edit, or delete_message. resolve and
-  reopen also take thread_ids to change up to 100 threads in one call. See Comments below.
-- create_page_asset_upload: page_id and optional content_type, size and source;
-  returns a 10-minute upload_url, headers and a curl example for sending a local
-  file. Use application/json for structured data, or application/vnd.apache.parquet for
-  tabular records. With file, a descriptor the client attached itself, it
-  stores the file and returns asset_id and asset_url. For images and Parquet,
-  insert gives the placement operation. For JSON, insert is null. Pass source with source_id and name
-  to create a source during either type of upload. See Images above.
-- delete_page: page_id and nonce move a Page you own to Trash; revision is an
-  optional guard. See Trash below.
-- restore_page: page_id and nonce.
-- move_page: page_id, parent_id, optional position and nonce reparent or
-  reorder a Page you own. See Projects below.
-- purge_page: permanently delete a trashed Page in two calls. See Trash below.
-- list_projects, manage_project, delete_project:
-  Projects. See Projects below.
 
 ### Page tags
 
@@ -2332,14 +2279,28 @@ export function agentGuideResponse(request: Request, env: OnboardingEnvironment)
           : null
         : (agentSubGuide(path, env) ??
           mediaGuide(path, origin, { renderLinks: renderLinksEnabled(env) }));
-  if (body === null)
-    return new Response(request.method === "HEAD" ? null : "Unknown guide. Start at /llms.txt.\n", {
-      status: 404,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Content-Type-Options": "nosniff",
+  if (body === null) {
+    const valid = [
+      "/llms.txt",
+      ...CORE_GUIDES.map((g) => g.path),
+      ...CONNECT_CLIENT_GUIDES.map((g) => g.path),
+      ...(searchIndexEnabled(env) ? [SEARCH_GUIDE_PATH] : []),
+      ...MEDIA_GUIDES.map((g) => g.path),
+      CHECK_VIEW_PATH,
+    ].join("\n");
+    return new Response(
+      request.method === "HEAD"
+        ? null
+        : `Unknown guide. Start at /llms.txt.\n\nValid paths:\n${valid}\n`,
+      {
+        status: 404,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+        },
       },
-    });
+    );
+  }
   return new Response(request.method === "HEAD" ? null : body, {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",

@@ -23,7 +23,9 @@ test("a deployment with search off serves no search guide and links none", async
   assert.doesNotMatch(index, /search\.txt|## Search guide/);
   const guide = await get(SEARCH_GUIDE_PATH, env);
   assert.equal(guide.status, 404);
-  assert.equal(await guide.text(), "Unknown guide. Start at /llms.txt.\n");
+  const missing = await guide.text();
+  assert.ok(missing.startsWith("Unknown guide. Start at /llms.txt.\n"));
+  assert.doesNotMatch(missing, /search\.txt/);
   // The index is the one a deployment with search serves, less its line.
   const withSearch = await (await get("/llms.txt", config())).text();
   const line = `- [Search](${origin}${SEARCH_GUIDE_PATH}): Find Pages by words in their text with search_pages.\n`;
