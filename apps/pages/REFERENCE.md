@@ -5118,9 +5118,11 @@ out of it), runs the shape pass like every queued write, then `planMove`
 container or across them: Your items into a Project, a Project out to Your
 items, or one Project to another. Only a request naming no destination answers
 `move_destination_required`. Project membership grants inherited access.
-Moves across a Project boundary with current or historical sharing are refused
-with `shared_project_move_unsupported`; moves within that Project remain
-available. Direct Page grants remain separate. A failed
+An owner may move their Pages across owned Projects and Your items, including
+shared Projects: the moved subtree inherits the destination Project's access
+(or none in Your items), active moved Pages receive
+`/internal/project-access-changed` to refresh open sync leases, and direct Page
+grants remain separate. A failed
 barrier after the put is `503 move_unconfirmed`; the retry replays the receipt
 or plans again over what is stored and reports where the Page landed.
 

@@ -116,7 +116,7 @@ export async function resolveProjectAccess(
   if (!policy.ok) throw projectPolicyUnavailable();
   const record = (await policy.json()) as ProjectRecord;
   if (record.owner !== metadata.owner) return null;
-  // A move out of an empty Project can precede a new membership. Never
+  // A move out of a Project can precede a new membership. Never
   // combine that old placement with the newly granted ACL.
   const current = await placement(env, metadata);
   if (!current.complete || current.space_id !== spaceId) throw projectPolicyUnavailable();
