@@ -133,18 +133,37 @@ test("membership discovery, inherited Pages, revocation, and owner-only sharing 
     ).status,
     403,
   );
-  const deniedMove = await w.call("owner", "move_page", {
-    page_id: child.page_id,
-    project_id: null,
-    nonce: crypto.randomUUID(),
-  });
-  assert.equal(deniedMove.body.code, "shared_project_move_unsupported");
   const within = await w.call("owner", "move_page", {
     page_id: nested.page_id,
     project_id: project.project_id,
     nonce: crypto.randomUUID(),
   });
   assert.equal(within.status, 200, JSON.stringify(within.body));
+  // Owner can move a Page out of a shared Project to another owned Project or Your items.
+  const privateProject = await w.createProject("Private");
+  const movedAcross = await w.call("owner", "move_page", {
+    page_id: nested.page_id,
+    project_id: privateProject.project_id,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(movedAcross.status, 200, JSON.stringify(movedAcross.body));
+  assert.equal((await w.call("member", "read_page", { page_id: nested.page_id })).status, 403);
+  const movedOut = await w.call("owner", "move_page", {
+    page_id: added.body.page_id,
+    project_id: null,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(movedOut.status, 200, JSON.stringify(movedOut.body));
+  assert.equal((await w.call("member", "read_page", { page_id: added.body.page_id })).status, 403);
+  assert.equal((await w.call("member", "read_page", { page_id: child.page_id })).status, 200);
+  // Moving back into the shared Project restores inherited access.
+  const movedIn = await w.call("owner", "move_page", {
+    page_id: nested.page_id,
+    project_id: project.project_id,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(movedIn.status, 200, JSON.stringify(movedIn.body));
+  assert.equal((await w.call("member", "read_page", { page_id: nested.page_id })).status, 200);
   const revoked = await w.call("owner", "manage_project_access", {
     ...args,
     role: null,
@@ -393,25 +412,114 @@ test("expired Project invitations cannot be claimed from a known Project link", 
   assert.deepEqual((await w.call("member", "list_projects")).body.projects, []);
 });
 
-test("pending email invitations fence boundary moves before they are claimed", async (t) => {
+test("owner can move Pages across a Project with pending email invitations and claim sees the new tree", async (t) => {
   const w = await world(t);
-  const project = await w.createProject("Pending move");
-  const child = (await w.createPage({ title: "Child", project_id: project.project_id })).body;
+  const source = await w.createProject("Pending source");
+  const target = await w.createProject("Private target");
+  const leaving = (await w.createPage({ title: "Leaving", project_id: source.project_id })).body;
+  const arriving = (await w.createPage({ title: "Arriving", project_id: target.project_id })).body;
   const invited = await w.call("owner", "manage_project_access", {
-    project_id: project.project_id,
+    project_id: source.project_id,
     action: "invite",
-    email: "someone-else@example.invalid",
+    email: "fixture@example.invalid",
     role: "editor",
     expected_revision: 0,
     nonce: w.key(),
   });
   assert.equal(invited.status, 200);
-  const moved = await w.call("owner", "move_page", {
-    page_id: child.page_id,
-    project_id: null,
+  const movedOut = await w.call("owner", "move_page", {
+    page_id: leaving.page_id,
+    project_id: target.project_id,
     nonce: crypto.randomUUID(),
   });
-  assert.equal(moved.body.code, "shared_project_move_unsupported");
+  assert.equal(movedOut.status, 200, JSON.stringify(movedOut.body));
+  const movedIn = await w.call("owner", "move_page", {
+    page_id: arriving.page_id,
+    project_id: source.project_id,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(movedIn.status, 200, JSON.stringify(movedIn.body));
+  assert.equal(
+    (await w.call("member", "get_project", { project_id: source.project_id })).status,
+    200,
+  );
+  assert.equal((await w.call("member", "read_page", { page_id: arriving.page_id })).status, 200);
+  assert.equal((await w.call("member", "read_page", { page_id: leaving.page_id })).status, 403);
+});
+
+test("cross-Project move between two shared Projects owned by the same principal updates inherited roles for the whole subtree", async (t) => {
+  const w = await world(t);
+  const editorProject = await w.createProject("Editor Project");
+  const viewerProject = await w.createProject("Viewer Project");
+  const parent = (await w.createPage({ title: "Parent", project_id: editorProject.project_id }))
+    .body;
+  const child = (await w.createPage({ title: "Child", parent_id: parent.page_id })).body;
+  assert.equal(
+    (
+      await w.call("owner", "manage_project_access", {
+        project_id: editorProject.project_id,
+        action: "set_role",
+        principal: w.member,
+        role: "editor",
+        expected_revision: 0,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await w.call("owner", "manage_project_access", {
+        project_id: viewerProject.project_id,
+        action: "set_role",
+        principal: w.member,
+        role: "viewer",
+        expected_revision: 0,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+  const readBefore = await w.call("member", "read_page", { page_id: child.page_id });
+  assert.equal(readBefore.status, 200);
+  const editBefore = await w.call("member", "edit_page", {
+    page_id: child.page_id,
+    revision: readBefore.body.revision,
+    nonce: w.key(),
+    operations: [{ op: "insert_markdown", markdown: "Edited in source Project" }],
+  });
+  assert.equal(editBefore.status, 200, JSON.stringify(editBefore.body));
+  const moved = await w.call("owner", "move_page", {
+    page_id: parent.page_id,
+    project_id: viewerProject.project_id,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  const readParentAfter = await w.call("member", "read_page", { page_id: parent.page_id });
+  const readChildAfter = await w.call("member", "read_page", { page_id: child.page_id });
+  assert.equal(readParentAfter.status, 200);
+  assert.equal(readChildAfter.status, 200);
+  assert.equal(
+    (
+      await w.call("member", "edit_page", {
+        page_id: child.page_id,
+        revision: readChildAfter.body.revision,
+        nonce: w.key(),
+        operations: [{ op: "insert_markdown", markdown: "Should be viewer-only" }],
+      })
+    ).status,
+    403,
+  );
+  const editorPages = (
+    await w.call("member", "list_pages", { project_id: editorProject.project_id })
+  ).body.pages.map((p) => p.page_id);
+  const viewerPages = (
+    await w.call("member", "list_pages", { project_id: viewerProject.project_id })
+  ).body.pages.map((p) => p.page_id);
+  assert.equal(editorPages.includes(parent.page_id), false);
+  assert.equal(editorPages.includes(child.page_id), false);
+  assert.equal(viewerPages.includes(parent.page_id), true);
+  assert.equal(viewerPages.includes(child.page_id), true);
 });
 
 test("a full Project invitation cannot block unrelated Project discovery or leak metadata", async (t) => {

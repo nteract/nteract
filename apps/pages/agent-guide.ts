@@ -319,11 +319,6 @@ ${part.authErrorItems}
   page_id, or more than one of the three is given), position_sibling_unknown (that Page isn't a sibling there).
    move_unconfirmed (503, retryable:true): the move was written but its
    durability wasn't confirmed; retry the same nonce and payload.
-   shared_project_move_unsupported: a cross-Project move involves current or
-   historical Project membership. Move within that Project instead; removing
-   members does not remove this restriction.
-   project_policy_unavailable: the move could not verify Project access policy.
-   Retry later with the same nonce and payload; do not assume the move ran.
 - Trash: page_trashed (restore the Page first), page_not_in_trash,
   page_has_children (trash its sub-pages first), purge_preview_required and
   purge_preview_invalid (call purge_page or delete_project with action preview,
@@ -653,9 +648,9 @@ ${part.sharingScopeParagraph}${emailInviteNote}
   Members of that organization reach the Project and every Page in it at that
   role while their own membership is current; nobody is added to members. A
   member's list_projects shows the Project only after they open its url once,
-  so send them the link yourself. A Project with an organization grant is
-  shared: move_page refuses to move a Page across its boundary with
-  shared_project_move_unsupported.
+  so send them the link yourself. Moving an owned Page between owned Projects
+  or Your items updates its inherited Project access while leaving direct Page
+  grants unchanged.
 - get_access with page_id returns effective access; owners also get
   members, pending invitations, domainOptions, domainView, organizationOptions
   and organizationAccess.
