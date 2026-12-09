@@ -168,9 +168,7 @@ try {
     ].join("\n\n"),
   });
   const pageId = target.page_id;
-  const first = (await tool(owner.page, "read_page", { page_id: pageId })).outline.entries[0]
-    .node_id;
-  // Block 2: an image a few lines above the target heading.
+  // Append the image after the entire introduction, above the target heading.
   const png = await owner.page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 720;
@@ -194,9 +192,7 @@ try {
     page_id: pageId,
     revision: read.revision,
     nonce: key(),
-    operations: [
-      { op: "insert_image", after_node_id: first, asset_id: asset.asset_id, alt: IMAGE_ALT },
-    ],
+    operations: [{ op: "insert_image", asset_id: asset.asset_id, alt: IMAGE_ALT }],
   });
   // Target heading, the second "Notes", and the Unicode heading.
   await tool(owner.page, "edit_page", {

@@ -259,11 +259,17 @@ try {
   complete(stage);
 
   stage = "two same-account agent leases appear and update independently without document writes";
-  const baseline = await read();
+  const baseline = await mcp(a, "read_page", {
+    page_id: pageId,
+    search: [anchorText],
+    context_nodes: 0,
+  });
+  const [targetNode] = baseline.blocks[0].nodes;
+  assert.ok(targetNode);
   const first = await apiTool(a, "report_page_progress", {
     page_id: pageId,
     message: "Checking the shared passage",
-    targets: [{ node_id: baseline.outline.entries[0].node_id, match_text: anchorText }],
+    targets: [{ node_id: targetNode, match_text: anchorText }],
     revision: baseline.revision,
   });
   assert.equal(typeof first.lease_token, "string");
@@ -338,9 +344,10 @@ try {
     (entry) => entry.progress_id === first.progress_id,
   ).targets[0];
   const insertion = " still here";
-  await selectText(a, "opening caret", true);
+  // Presence offsets are relative to the target node. Insert before the quote in that node.
+  await selectText(a, "Agent target:", true);
   await a.keyboard.insertText(insertion);
-  await expect(content(b)).toContainText("opening caret" + insertion);
+  await expect(content(b)).toContainText("Agent target:" + insertion);
   // The host attests writer a's actor from its signed commit, so b underlines
   // the received text in a's color and names them.
   const underline = b.locator(".remote-edit", { hasText: "still here" }).first();

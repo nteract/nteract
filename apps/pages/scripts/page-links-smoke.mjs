@@ -324,14 +324,17 @@ try {
       await page.keyboard.press("Escape");
       await expect(page.locator(".link-popover")).toHaveCount(0);
       const text = await locator.textContent();
-      await locator.evaluate((a, length) => {
+      await locator.evaluate((a) => {
         const range = document.createRange();
-        range.setStart(a.firstChild, length);
+        const walker = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+        let end;
+        while (walker.nextNode()) end = walker.currentNode;
+        range.setStart(end, end.length);
         range.collapse(true);
         const selection = getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-      }, text.length);
+      });
       await page.keyboard.type("Z");
       const inside = await locator.textContent();
       await page.keyboard.press("Backspace");
@@ -584,18 +587,25 @@ try {
         ...Array.from({ length: 24 }, (_, i) => `Scroll fixture paragraph ${i + 1}.`),
       ].join("\n\n"),
     });
-    const chitsRead = await tool(owner.page, "read_page", { page_id: chits.page_id });
+    // Anchor the comment outside the paragraphs used for caret and paste checks.
+    const chitsRead = await tool(owner.page, "read_page", {
+      page_id: chits.page_id,
+      search: ["Scroll fixture paragraph 1."],
+      context_nodes: 0,
+    });
     const { result: chitComment } = await tool(owner.page, "manage_page_comment", {
       page_id: chits.page_id,
       action: "add",
-      node_id: chitsRead.outline.entries[0].node_id,
+      node_id: chitsRead.blocks[0].nodes[0],
       body: `Start from <${targetUrl}>.`,
       body_format: "markdown",
       nonce: key(),
     });
     const chitsUrl = `${origin}/p/${chits.page_id}`;
     const chit = (page, id) =>
-      page.locator(`wg-content a.wg-chit:is([data-page-id="${id}"], [data-project-id="${id}"])`);
+      page.locator(
+        `.page-block wg-content a.wg-chit:is([data-page-id="${id}"], [data-project-id="${id}"])`,
+      );
     const paragraph = (page, index) => page.locator("article wg-content p").nth(index);
     await owner.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     const page = owner.page;
