@@ -127,9 +127,11 @@ export function takeAssetHints<T extends Record<string, unknown> | null | undefi
         : undefined;
     if (!source)
       throw invalid("asset_from is the id of the Page or Project (prj_…) the asset is on");
-    // Inline text is the caller's own bytes; it names no asset to copy.
+    // Inline text and source_from name no asset_id for asset_from to copy.
     if (rest.op === "set_source" && Object.hasOwn(rest, "text"))
       throw invalid("asset_from goes with asset_id; a set_source with text names no other asset");
+    if (rest.op === "set_source" && Object.hasOwn(rest, "source_from"))
+      throw invalid("source_from cannot be combined with asset_from");
     const named = namedAsset(rest);
     if (!named)
       throw invalid(

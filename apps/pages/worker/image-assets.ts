@@ -751,6 +751,49 @@ export async function copyDatasetAsset(
 }
 
 /**
+ * Copy any admitted named-source asset (Parquet or OUTPUT_ASSET_TYPES) from
+ * `sourceId` to `pageId`. Used by edit_page `set_source` with `source_from`.
+ */
+export async function copySourceAsset(
+  bucket: AssetR2Bucket,
+  { pageId, assetId, sourceId }: { pageId: string; assetId: string; sourceId: string },
+): Promise<{ asset: PersistedAsset; duplicate: boolean }> {
+  const source = await bucket.head(imageAssetKey(sourceId, assetId));
+  if (!source)
+    throw new HttpError(404, "Source asset not found in the upstream Page", "dataset_not_found");
+  if (!isDataset(source))
+    throw new HttpError(415, "This asset is not a copyable source asset.", "not_a_dataset");
+  const contentType = source.httpMetadata?.contentType as string;
+  const stored = await bucket.head(imageAssetKey(pageId, assetId));
+  if (stored) {
+    if (!isDataset(stored)) throw new Error("A stored asset's type disagrees with its id");
+    if (stored.httpMetadata?.contentType !== contentType)
+      throw new HttpError(
+        400,
+        `This Page already stores the same bytes as ${stored.httpMetadata?.contentType ?? "another type"}`,
+        "invalid_source",
+      );
+    const { asset_url, ...dataset } = storedDatasetMetadata(stored, pageId, assetId);
+    return { asset: { ...dataset, url: asset_url }, duplicate: true };
+  }
+  if (!Number.isSafeInteger(source.size) || source.size > DATASET_MAX_BYTES)
+    throw new HttpError(413, "Source assets must be 5 MiB or smaller", "dataset_too_large");
+  const object = await bucket.get(imageAssetKey(sourceId, assetId));
+  if (!object)
+    throw new HttpError(404, "Source asset not found in the upstream Page", "dataset_not_found");
+  const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
+  const copied = await persistPageAsset(bucket, {
+    pageId,
+    bytes,
+    contentTypes: [contentType],
+    expect: { content_type: contentType },
+  });
+  if (copied.asset.asset_id !== assetId)
+    throw new Error("A stored source asset's bytes disagree with its id");
+  return copied;
+}
+
+/**
  * The authorize callback is a short Page-DO request; byte transfer stays
  * outside its queue. `identify` checks the caller's credential before any
  * Page is asked; it defaults to authenticate(). An upload capability

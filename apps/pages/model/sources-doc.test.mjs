@@ -877,3 +877,281 @@ test("history survives the host's chunked storage and compaction", async () => {
   await store.compact("s", A.save(chunked), A.getHeads(chunked));
   assert.deepEqual(history(await loadStored()), FOUR_STATES);
 });
+
+test("source_from validates cleanly and records upstream provenance through local edits and upgrades", () => {
+  const projectId = "prj_22222222-2222-4222-8222-222222222222";
+  const pageId = "33333333-3333-4333-8333-333333333333";
+  const author = authorOf({ principal: "oidc:test|alice", displayName: "Alice", driver: "mcp" });
+  const ESM = "text/javascript";
+  const refusal = (operations) => {
+    try {
+      validateSourceBatch(operations);
+    } catch (error) {
+      assert.equal(error.code, "invalid_source");
+      return error.message;
+    }
+    assert.fail(`${JSON.stringify(operations)} was accepted`);
+  };
+  // Valid shapes.
+  assert.deepEqual(
+    validateSourceBatch([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { project_id: projectId, source_id: "pareto" },
+      },
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    validateSourceBatch([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { page_id: pageId, source_id: "pareto", revision: "4" },
+      },
+    ]),
+    [],
+  );
+  // Invalid shapes.
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        asset_id: first,
+        source_from: { project_id: projectId, source_id: "pareto" },
+      },
+    ]),
+    /source_from cannot be combined/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        text: "export default 1;",
+        media_type: ESM,
+        source_from: { project_id: projectId, source_id: "pareto" },
+      },
+    ]),
+    /source_from cannot be combined/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        media_type: ESM,
+        source_from: { project_id: projectId, source_id: "pareto" },
+      },
+    ]),
+    /media_type goes with text/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { project_id: projectId, page_id: pageId, source_id: "pareto" },
+      },
+    ]),
+    /project_id or page_id, never both/,
+  );
+  assert.match(
+    refusal([{ op: "set_source", source_id: "pareto", source_from: { source_id: "pareto" } }]),
+    /project_id or page_id, never both/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { project_id: "not-a-project", source_id: "pareto" },
+      },
+    ]),
+    /project_id/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { page_id: projectId, source_id: "pareto" },
+      },
+    ]),
+    /page_id/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { project_id: projectId, source_id: "pareto", revision: "0" },
+      },
+    ]),
+    /revision/,
+  );
+  assert.match(
+    refusal([
+      {
+        op: "set_source",
+        source_id: "pareto",
+        source_from: { project_id: projectId, source_id: "pareto", extra: true },
+      },
+    ]),
+    /does not take extra/,
+  );
+
+  // Install with resolvedCopies -> defaults name, stores upstream, modified: false.
+  let doc = sourcesGenesis(uuid);
+  const mediaTypes = new Map([
+    [first, ESM],
+    [second, ESM],
+    [third, ESM],
+  ]);
+  let edits;
+  doc = A.change(doc, (draft) => {
+    edits = setSources(
+      draft,
+      [
+        {
+          op: "set_source",
+          source_id: "pareto",
+          source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+        },
+      ],
+      {
+        mediaTypes,
+        by: author,
+        at: "2026-04-01T00:00:00.000Z",
+        resolvedCopies: new Map([
+          [
+            "pareto",
+            {
+              asset_id: first,
+              name: "Pareto Quadrant",
+              upstream: {
+                from: projectId,
+                source_id: "pareto-quadrant",
+                revision: "4",
+                asset_id: first,
+              },
+            },
+          ],
+        ]),
+      },
+    );
+  });
+  assert.deepEqual(edits, [
+    {
+      op: "set_source",
+      source_id: "pareto",
+      source_revision: "1",
+      upstream: {
+        from: projectId,
+        source_id: "pareto-quadrant",
+        revision: "4",
+        asset_id: first,
+      },
+    },
+  ]);
+  const installed = readSource(doc, "pareto");
+  assert.equal(installed.name, "Pareto Quadrant");
+  assert.deepEqual(installed.upstream, {
+    from: projectId,
+    source_id: "pareto-quadrant",
+    revision: "4",
+    asset_id: first,
+    modified: false,
+  });
+  assert.deepEqual(listSources(doc)[0].upstream, installed.upstream);
+
+  // Local rename (same asset_id) preserves upstream and keeps modified: false.
+  doc = A.change(doc, (draft) => {
+    setSources(
+      draft,
+      [
+        {
+          op: "set_source",
+          source_id: "pareto",
+          name: "Inkling Pareto",
+          asset_id: first,
+          source_revision: "1",
+        },
+      ],
+      { mediaTypes, by: author, at: "2026-04-02T00:00:00.000Z" },
+    );
+  });
+  assert.equal(readSource(doc, "pareto").upstream.modified, false);
+
+  // Local customization (different asset_id) preserves upstream and flips modified: true.
+  doc = A.change(doc, (draft) => {
+    setSources(
+      draft,
+      [{ op: "set_source", source_id: "pareto", asset_id: second, source_revision: "2" }],
+      { mediaTypes, by: author, at: "2026-04-03T00:00:00.000Z" },
+    );
+  });
+  const tailored = readSource(doc, "pareto");
+  assert.equal(tailored.name, "Inkling Pareto");
+  assert.equal(tailored.asset_id, second);
+  assert.deepEqual(tailored.upstream, {
+    from: projectId,
+    source_id: "pareto-quadrant",
+    revision: "4",
+    asset_id: first,
+    modified: true,
+  });
+
+  // Upgrade via source_from updates upstream, preserves local name when omitted, and resets modified: false.
+  doc = A.change(doc, (draft) => {
+    setSources(
+      draft,
+      [
+        {
+          op: "set_source",
+          source_id: "pareto",
+          source_revision: "3",
+          source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+        },
+      ],
+      {
+        mediaTypes,
+        by: author,
+        at: "2026-04-04T00:00:00.000Z",
+        resolvedCopies: new Map([
+          [
+            "pareto",
+            {
+              asset_id: third,
+              name: "Pareto Quadrant v5",
+              upstream: {
+                from: projectId,
+                source_id: "pareto-quadrant",
+                revision: "5",
+                asset_id: third,
+              },
+            },
+          ],
+        ]),
+      },
+    );
+  });
+  const upgraded = readSource(doc, "pareto");
+  assert.equal(upgraded.name, "Inkling Pareto");
+  assert.equal(upgraded.asset_id, third);
+  assert.deepEqual(upgraded.upstream, {
+    from: projectId,
+    source_id: "pareto-quadrant",
+    revision: "5",
+    asset_id: third,
+    modified: false,
+  });
+
+  // Malformed stored upstream is refused on read.
+  const broken = A.change(A.clone(doc), (draft) => {
+    draft.sources.pareto.upstream = { from: "bad" };
+  });
+  assert.throws(() => readSource(broken, "pareto"), { code: "invalid_source" });
+});

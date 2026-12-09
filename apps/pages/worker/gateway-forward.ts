@@ -4,6 +4,8 @@ import { agentLabel, driverLabel, HttpError } from "./auth.ts";
 import type { CardImageTheme } from "./card-images.ts";
 import { forwardClientProvenance } from "./client-provenance.ts";
 import { sourceNotReadable, type AssetCopySource } from "./dataset-copies.ts";
+import { upstreamSourceNotReadable, type UpstreamSourceResolution } from "./source-copies.ts";
+import type { SourceFromRef } from "../model/sources-doc.ts";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.ts";
 import type { handleFileImport } from "./import-file.ts";
 import { resolveProjectContent, type ProjectContentEnv } from "./project-content.ts";
@@ -184,6 +186,111 @@ export async function authorizeAssetSource(
   if (!access.ok) unreadable(access.status);
   await access.body?.cancel();
   return pageId;
+}
+
+/**
+ * Authorize and read an upstream named source for `edit_page` `set_source`
+ * with `source_from`. Uses the caller's own credentials against the upstream
+ * Project (when `project_id` is given) and Page host. Any unreadable or
+ * missing upstream container returns `403 source_not_readable` without
+ * revealing whether it exists.
+ */
+export async function readUpstreamSource(
+  request: Request,
+  env: ProjectContentEnv & OriginEnv,
+  ref: SourceFromRef,
+  signal: AbortSignal,
+): Promise<UpstreamSourceResolution> {
+  const unreadable = (status: number): never => {
+    if (status < 500) throw upstreamSourceNotReadable();
+    throw new HttpError(503, "The upstream source is temporarily unavailable");
+  };
+  let upstreamPageId: string;
+  const from = (ref.project_id ?? ref.page_id) as string;
+  if (ref.project_id !== undefined) {
+    try {
+      await requireProjectReader(request, env, ref.project_id);
+      const target = await resolveProjectContent(env, { project_id: ref.project_id }, signal);
+      upstreamPageId = requirePageIdArgument(target.page_id);
+    } catch (error) {
+      return unreadable(isMap(error) && typeof error.status === "number" ? error.status : 500);
+    }
+  } else {
+    upstreamPageId = ref.page_id as string;
+  }
+
+  const readRequest = forwarded(request, "/internal/tool", {
+    operation: "read_page",
+    arguments: {
+      page_id: upstreamPageId,
+      source_id: ref.source_id,
+      include_content: false,
+      comments: "none",
+    },
+  });
+  if (!readRequest.headers.has("origin"))
+    readRequest.headers.set(
+      "origin",
+      new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin,
+    );
+  const response = await env.PAGES.getByName(upstreamPageId).fetch(readRequest, { signal });
+  const body: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    const code = isMap(body) && typeof body.code === "string" ? body.code : undefined;
+    if (response.status === 404 && code === "source_not_found")
+      throw new HttpError(
+        404,
+        `No source with ID ${ref.source_id} on the upstream Page or Project`,
+        "source_not_found",
+      );
+    return unreadable(response.status);
+  }
+  const source = isMap(body) && isMap(body.source) ? body.source : undefined;
+  if (
+    !source ||
+    typeof source.source_revision !== "string" ||
+    typeof source.asset_id !== "string" ||
+    typeof source.name !== "string"
+  )
+    throw new HttpError(503, "Upstream source metadata is unavailable");
+
+  let revision = source.source_revision;
+  let assetId = source.asset_id;
+  let name = source.name;
+  if (ref.revision !== undefined) {
+    const history = Array.isArray(source.history) ? source.history : [];
+    const pinned = history.find(
+      (state): state is Record<string, unknown> => isMap(state) && state.revision === ref.revision,
+    );
+    if (
+      !pinned ||
+      typeof pinned.revision !== "string" ||
+      typeof pinned.asset_id !== "string" ||
+      typeof pinned.name !== "string"
+    )
+      throw new HttpError(
+        400,
+        "The upstream source history does not hold that revision",
+        "unknown_source_revision",
+      );
+    revision = pinned.revision;
+    assetId = pinned.asset_id;
+    name = pinned.name;
+  }
+
+  return {
+    upstreamPageId,
+    resolved: {
+      asset_id: assetId,
+      name,
+      upstream: {
+        from,
+        source_id: ref.source_id,
+        revision,
+        asset_id: assetId,
+      },
+    },
+  };
 }
 
 /** authorizeImage for an upload capability (asset-uploads.ts). The host

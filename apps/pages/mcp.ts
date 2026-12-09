@@ -214,6 +214,17 @@ const editOperation = {
     text: { ...string, description: "set_source inline (<=256 KiB UTF-8)." },
     media_type: choice(...INLINE_SOURCE_MEDIA_TYPES),
     asset_from: { ...string, description: "Source Page/Project ID for asset_id." },
+    source_from: {
+      type: "object",
+      description: "Copy named source from a readable Project or Page with upstream provenance.",
+      properties: {
+        project_id: { ...string, description: "Upstream Project ID (or page_id, never both)." },
+        page_id: { ...string, description: "Upstream Page ID (or project_id, never both)." },
+        source_id: { ...string, description: "Source ID on upstream Project or Page." },
+        revision: { ...string, description: "Optional upstream source_revision; omit for latest." },
+      },
+      required: ["source_id"],
+    },
     source_id: string,
     name: string,
     source_revision: { ...nullableString, description: "Revision, or null/omit to create." },
@@ -505,7 +516,7 @@ export const tools: McpToolDescriptor[] = [
     "Atomic Page/Project edits. Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
       "set_node: {op, node_id, type?, attrs?} (no markdown — use replace_match/replace_nodes).\n" +
       "set_footnote: {op, note_id, markdown} (new notes: [^label] + [^label]: line).\n" +
-      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} (no type/attrs/view_type; keep Page revision r…)\n" +
+      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from} (no type/attrs/view_type; keep Page revision r…)\n" +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, view_revision?} (solo; vega-lite allows data.values)\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
