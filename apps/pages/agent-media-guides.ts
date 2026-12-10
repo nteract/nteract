@@ -473,8 +473,8 @@ Inside a module view, use a hosted charting library instead of hand-coding raw \
 
 | Visual | Use |
 | --- | --- |
-| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or declarative \`vega-lite\` when no custom controls are needed) |
-| Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`NetworkFrame\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
+| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative \`vega-lite\` view with \`view_type: "vega-lite"\` when no custom controls are needed) |
+| Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
 | Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
 | Street maps / geographic boundaries | \`maplibre-gl\` or \`@observablehq/plot\` + \`topojson-client\` |
 | Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
@@ -487,7 +487,7 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 - Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
 - Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
 - Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
-- Exclusive choices or numeric cutoffs: \`RadioGroup\`, \`Checkbox\`, \`Slider\`, or \`Select\`
+- Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
 
 \`\`\`js
 import { createElement as h, useEffect, useRef, useState } from "react";
@@ -515,6 +515,13 @@ function MetricChart({ rows }) {
         h(Switch, { id: "tips", checked: showTip, onCheckedChange: setShowTip }),
         h(Label, { htmlFor: "tips" }, "Tooltips"))),
     h("div", { ref: chartRef }));
+}
+
+export async function render({ model, el }) {
+  const rows = await model.get("activity").csv();
+  const root = createRoot(el);
+  root.render(h(MetricChart, { rows }));
+  return () => root.unmount();
 }
 \`\`\`
 

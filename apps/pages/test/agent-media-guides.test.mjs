@@ -558,6 +558,8 @@ test("views and components guides steer toward charting libraries and shipped co
   const components = mediaGuide("/llms/components.txt", origin);
   assert.match(views, /## Choose a charting library/);
   assert.match(views, /instead of hand-coding raw `<svg>` charts/);
+  assert.doesNotMatch(views, /\bNetworkFrame\b/);
+  assert.ok(views.includes("SankeyDiagram") && views.includes("ForceDirectedGraph"));
   // Keep both Choose a charting library and Interactive controls inside the
   // first 10 KB of /llms/views.txt so single-read agents see both without paging.
   const controlsStart = views.indexOf("## Interactive controls");
@@ -569,6 +571,11 @@ test("views and components guides steer toward charting libraries and shipped co
   assert.ok(
     createStart < 10_000,
     `Interactive controls ends at char ${createStart}, past the 10 KB single-read window`,
+  );
+  assert.match(
+    views.slice(controlsStart, createStart),
+    /export async function render\(\{ model, el \}\)/,
+    "Interactive controls example is a complete mountable view entry",
   );
   for (const lib of [
     "@observablehq/plot",
