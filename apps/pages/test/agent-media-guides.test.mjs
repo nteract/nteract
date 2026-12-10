@@ -552,3 +552,40 @@ test("with render links off, no media guide, search guide or server instruction 
   // The pattern catches what the flag-on guide teaches.
   assert.match(mediaGuide("/llms/views.txt", origin, { renderLinks: true }), TEACHES_RENDER);
 });
+
+test("views and components guides steer toward charting libraries and shipped controls", () => {
+  const views = mediaGuide("/llms/views.txt", origin);
+  const components = mediaGuide("/llms/components.txt", origin);
+  assert.match(views, /## Choose a charting library/);
+  assert.match(views, /instead of hand-coding raw `<svg>` charts/);
+  for (const lib of [
+    "@observablehq/plot",
+    "semiotic/network",
+    "semiotic/ordinal",
+    "semiotic/xy",
+    "plotly.js",
+    "maplibre-gl",
+    "topojson-client",
+    "pele",
+  ]) {
+    assert.ok(views.includes(`\`${lib}\``), `/llms/views.txt missing ${lib}`);
+    assert.ok(standardImports.includes(lib), `${lib} not in standardImports`);
+  }
+  for (const [label, guide] of [
+    ["views.txt", views],
+    ["components.txt", components],
+  ]) {
+    assert.match(guide, /pill bubbles/, `${label} warns against pill bubbles`);
+    assert.ok(guide.includes("@/components/ui/tabs"), `${label} shows Tabs`);
+    assert.ok(guide.includes("@/components/ui/toggle-group"), `${label} shows ToggleGroup`);
+    assert.ok(guide.includes("@/components/ui/switch"), `${label} shows Switch`);
+    for (const [, code] of guide.matchAll(/```js\n([\s\S]*?)\n```/g)) {
+      for (const [, spec] of code.matchAll(/from\s+"([^"]+)"/g)) {
+        assert.ok(
+          standardImports.includes(spec),
+          `${label} JS example imports ${spec}, which is not in standardImports`,
+        );
+      }
+    }
+  }
+});
