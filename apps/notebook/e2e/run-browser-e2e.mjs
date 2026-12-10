@@ -24,6 +24,7 @@ const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const repoRoot = path.resolve(appRoot, "../..");
 const exeSuffix = process.platform === "win32" ? ".exe" : "";
 const runtBinary = path.join(repoRoot, "target", "debug", `runt${exeSuffix}`);
+const runtimedBinary = path.join(repoRoot, "target", "debug", `runtimed${exeSuffix}`);
 const port = Number(
   process.env.RUNTIMED_VITE_PORT ?? process.env.CONDUCTOR_PORT ?? vitePort(repoRoot),
 );
@@ -96,13 +97,17 @@ function managedEnv(extraEnv = {}) {
   };
 }
 
-async function ensureRuntBinary() {
-  if (fs.existsSync(runtBinary)) return;
-  const build = spawnManaged("cargo", ["build", "-p", "runt"]);
+async function ensureDevBinaries() {
+  if (fs.existsSync(runtBinary) && fs.existsSync(runtimedBinary)) return;
+  // Build both in a single Cargo invocation so feature unification runs once
+  // instead of rebuilding shared crates separately for `runt` and `runtimed`.
+  const build = spawnManaged("cargo", ["build", "-p", "runt", "-p", "runtimed"]);
   const code = await waitForExit(build);
-  if (code !== 0) throw new Error(`cargo build -p runt failed with exit code ${code}`);
+  if (code !== 0) throw new Error(`cargo build -p runt -p runtimed failed with exit code ${code}`);
   if (!fs.existsSync(runtBinary))
-    throw new Error(`cargo build -p runt did not produce ${runtBinary}`);
+    throw new Error(`cargo build -p runt -p runtimed did not produce ${runtBinary}`);
+  if (!fs.existsSync(runtimedBinary))
+    throw new Error(`cargo build -p runt -p runtimed did not produce ${runtimedBinary}`);
 }
 
 function daemonRunning() {
@@ -267,10 +272,10 @@ async function main() {
       return;
     }
 
-    await ensureRuntBinary();
+    await ensureDevBinaries();
 
     if (!daemonRunning()) {
-      daemon = spawnManaged("cargo", ["xtask", "dev-daemon"]);
+      daemon = spawnManaged("cargo", ["xtask", "dev-daemon", "--no-build"]);
       await waitUntil("dev daemon", daemonRunning, READY_TIMEOUT_MS, daemon);
     }
 

@@ -1038,8 +1038,8 @@ jobs:
         run: pnpm test:bench
 
   browser-e2e:
-    name: Browser E2E (Playwright)
-    needs: [changes]
+    name: Browser E2E (Playwright, shard ${{ matrix.shard }}/3)
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -1051,8 +1051,11 @@ jobs:
     # Keep the generic browser lane on GitHub-hosted runners for predictable
     # per-job latency. The Anaconda pool is reserved for Linux/env-heavy lanes.
     runs-on: ubuntu-24.04
-    # Allow cold Rust compilation, the serial browser suite, and production smokes.
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -1066,16 +1069,27 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ubuntu-build-ui
+          shared-key: ubuntu-browser-e2e
 
-      # Build wasm + renderer plugins (gitignored; Vite imports them).
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
+      # Verify pre-built wasm + renderer plugins (gitignored; Vite imports them).
       - uses: ./.github/actions/build-runtime-artifacts
+        with:
+          skip-wasm: true
 
       - name: Install Playwright Chromium
         run: |
           pnpm --filter notebook-ui exec playwright install chromium
-          pnpm --dir apps/mcp-app exec playwright install chromium
-          pnpm --dir packages/sift exec playwright install chromium
+          if [ "${{ matrix.shard }}" = "1" ]; then
+            pnpm --dir apps/mcp-app exec playwright install chromium
+            pnpm --dir packages/sift exec playwright install chromium
+          fi
           if [ "$RUNNER_ENVIRONMENT" = "github-hosted" ]; then
             pnpm --filter notebook-ui exec playwright install-deps chromium
           fi
@@ -1083,27 +1097,28 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
 
       - name: Test production MCP widget
+        if: matrix.shard == 1
         id: mcp_smoke
         run: pnpm --dir apps/mcp-app test:smoke
 
-      - name: Run browser E2E
-        if: ${{ !cancelled() && (steps.mcp_smoke.outcome == 'success' || steps.mcp_smoke.outcome == 'failure') }}
+      - name: Run browser E2E (shard ${{ matrix.shard }}/3)
+        if: ${{ !cancelled() && (matrix.shard != 1 || steps.mcp_smoke.outcome == 'success' || steps.mcp_smoke.outcome == 'failure') }}
         id: browser_e2e
-        run: pnpm --filter notebook-ui test:e2e:browser -- --project=chromium --workers=1
+        run: pnpm --filter notebook-ui test:e2e:browser -- --project=chromium --workers=1 --shard=${{ matrix.shard }}/3
         env:
           NTERACT_BROWSER_E2E_READY_TIMEOUT_MS: 900000
 
       - name: Test cloud asset recovery
-        if: ${{ !cancelled() && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
         run: |
           pnpm --dir apps/notebook-cloud exec node --import tsx --test test/route-load-recovery.test.ts
           pnpm --dir apps/notebook-cloud test:asset-recovery
 
       - uses: ./.github/actions/install-cargo-about
-        if: ${{ !cancelled() && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
 
       - name: Test production packed Sift consumer
-        if: ${{ !cancelled() && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
         # Build and pack once in this lane. The browser check includes the
         # consumer checks, then Vite build/preview with both WASM URL paths.
         run: |
@@ -1115,7 +1130,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: browser-e2e-playwright-report
+          name: browser-e2e-playwright-report-shard-${{ matrix.shard }}
           path: |
             apps/notebook/playwright-report/
             apps/notebook/test-results/
@@ -1280,9 +1295,11 @@ jobs:
         needs.changes.outputs.ci_changed == 'true' ||
         needs.changes.outputs.rust_changed == 'true' ||
         needs.changes.outputs.node_changed == 'true' ||
+        needs.changes.outputs.browser_e2e_changed == 'true' ||
         contains(github.event.pull_request.labels.*.name, 'ci:full') ||
         contains(github.event.pull_request.labels.*.name, 'ci:rust') ||
-        contains(github.event.pull_request.labels.*.name, 'ci:runtimed-node')
+        contains(github.event.pull_request.labels.*.name, 'ci:runtimed-node') ||
+        contains(github.event.pull_request.labels.*.name, 'ci:browser-e2e')
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 30
