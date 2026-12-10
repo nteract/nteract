@@ -19,7 +19,7 @@ describe("Sift renderer assets", () => {
         tableUrl: "data:application/vnd.apache.arrow.stream;base64,/////w==",
         rendererAssetsBaseUrl: "invalid base",
       }),
-    ).toThrow(TypeError);
+    ).toThrow(expect.objectContaining({ name: "TypeError" }));
   });
 
   it.each([

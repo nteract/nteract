@@ -49,7 +49,7 @@ describe("Sift renderer plugin", () => {
       render(<Renderer data={tableUrl} mimeType="application/vnd.apache.arrow.stream" />);
       expect(warn).toHaveBeenCalledWith(
         "[sift-renderer] configureWasm failed, using defaults:",
-        expect.any(TypeError),
+        expect.objectContaining({ name: "TypeError" }),
       );
       expect(siftMocks.setWasmUrl).not.toHaveBeenCalled();
       hostContext = {
