@@ -1266,9 +1266,57 @@ jobs:
       - name: Test notebook crate
         run: cargo test -p notebook --verbose
 
+  # Build platform-independent wasm32 + renderer-plugin artifacts once on Linux
+  # (reusing build-ui's warm main rust-cache) for the Linux Rust/Python jobs
+  # below instead of compiling WASM four separate times (~10.5m duplicate CPU).
+  # Uses its own artifact name (`wasm-artifacts-rust`) so `build-ui` stays
+  # independent on merge_group and Pages pushes.
+  build-wasm:
+    name: Build shared WASM artifacts (Rust/Python)
+    needs: [changes]
+    if: |
+      github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
+        needs.changes.outputs.pr_like != 'true' ||
+        needs.changes.outputs.ci_changed == 'true' ||
+        needs.changes.outputs.rust_changed == 'true' ||
+        needs.changes.outputs.node_changed == 'true' ||
+        contains(github.event.pull_request.labels.*.name, 'ci:full') ||
+        contains(github.event.pull_request.labels.*.name, 'ci:rust') ||
+        contains(github.event.pull_request.labels.*.name, 'ci:runtimed-node')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: true
+
+      - name: Install rust
+        uses: dsherret/rust-toolchain-file@v1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ubuntu-build-ui
+
+      - name: Build runtime artifacts (wasm + renderer plugins)
+        uses: ./.github/actions/build-runtime-artifacts
+
+      - name: Upload WASM artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-artifacts-rust
+          retention-days: 1
+          path: |
+            apps/notebook/src/wasm/runtimed-wasm/
+            crates/sift-wasm/pkg/
+            packages/sift/public/wasm/
+            apps/notebook/src/renderer-plugins/
+            target/xtask/*.fingerprint
+            target/xtask/renderer-*.inputs.json
+
   linux-rust-clippy:
     name: Linux Rust Clippy
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -1315,9 +1363,17 @@ jobs:
         with:
           shared-key: ubuntu-clippy
 
-      # Build wasm + renderer plugins and MCP widget HTML (gitignored; runtimed/runt-mcp embed them)
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
+      # Verify pre-built wasm + renderer plugins and build MCP widget HTML
       - uses: ./.github/actions/build-runtime-artifacts
         with:
+          skip-wasm: true
           include-mcp-widget: true
 
       # Excludes: notebook (needs bundled binaries, checked in build-linux),
@@ -1331,7 +1387,7 @@ jobs:
 
   linux-rust-tests:
     name: Linux Rust Tests
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -1381,9 +1437,17 @@ jobs:
         with:
           shared-key: ubuntu-clippy
 
-      # Build wasm + renderer plugins and MCP widget HTML (gitignored; runtimed/runt-mcp embed them)
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
+      # Verify pre-built wasm + renderer plugins and build MCP widget HTML
       - uses: ./.github/actions/build-runtime-artifacts
         with:
+          skip-wasm: true
           include-mcp-widget: true
 
       # Save-format tests require real Ruff without downloading it from GitHub at test time.
@@ -1411,7 +1475,7 @@ jobs:
 
   linux-runtimed-node:
     name: Linux runtimed-node
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -1455,8 +1519,17 @@ jobs:
         with:
           shared-key: ubuntu-clippy
 
-      # Build wasm + renderer plugins (gitignored; runtimed embeds them)
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
+      # Verify pre-built wasm + renderer plugins (gitignored; runtimed embeds them)
       - uses: ./.github/actions/build-runtime-artifacts
+        with:
+          skip-wasm: true
 
       - name: Build runtimed-node N-API package
         run: pnpm --dir packages/runtimed-node build:debug
@@ -1904,7 +1977,7 @@ jobs:
   runtimed-py-integration:
     name: runtimed-py Integration Tests
     runs-on: ubuntu-24.04
-    needs: [changes]
+    needs: [changes, build-wasm]
     # This daemon-heavy lane is ~30 minutes on stock GitHub runners. Keep it
     # on post-merge/manual runs so PR pushes do not pay that long tail.
     if: needs.changes.outputs.source_changed == 'true' && needs.changes.outputs.pr_like != 'true'
@@ -1952,8 +2025,17 @@ jobs:
           echo "$HOME/.pixi/bin" >> "$GITHUB_PATH"
           "$HOME/.pixi/bin/pixi" --version
 
-      # Build wasm + renderer plugins (gitignored; runtimed embeds them)
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
+      # Verify pre-built wasm + renderer plugins (gitignored; runtimed embeds them)
       - uses: ./.github/actions/build-runtime-artifacts
+        with:
+          skip-wasm: true
 
       - name: Build runtimed binary
         run: cargo build --release -p runtimed
