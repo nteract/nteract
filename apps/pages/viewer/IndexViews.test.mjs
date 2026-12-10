@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./ProjectView.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
+      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -1784,7 +1784,76 @@ test("a page answered for another account shows but is never remembered for this
   assert.equal(answers.length, before, "no quota from a library that left");
 });
 
-test("sub-pages disclose on demand and check account on each batch", async () => {
+test("sub-pages render nothing on leaf pages", async () => {
+  const { host, unmount } = await mount(
+    createElement(SubPages, {
+      pageId: id(1),
+      principal: "reader",
+      onOpen() {},
+      onOtherAccount() {},
+      async call(name, args) {
+        assert.equal(name, "list_pages");
+        assert.equal(args.parent_id, id(1));
+        return { principal: "reader", pages: [] };
+      },
+    }),
+  );
+  try {
+    await settle();
+    assert.equal(host.innerHTML, "");
+  } finally {
+    await unmount();
+  }
+});
+
+test("sub-pages show quick links under the title, filter in the popover, and trigger New sub-page", async () => {
+  const opened = [];
+  let created = 0;
+  const { host, unmount } = await mount(
+    createElement(SubPages, {
+      pageId: id(1),
+      principal: "reader",
+      onOpen(pageId) {
+        opened.push(pageId);
+      },
+      onOtherAccount() {},
+      onCreateSubPage() {
+        created++;
+      },
+      async call() {
+        return {
+          principal: "reader",
+          pages: [
+            { page_id: id(2), title: "Alpha" },
+            { page_id: id(3), title: "Beta" },
+            { page_id: id(4), title: "Gamma" },
+            { page_id: id(5), title: "Delta" },
+            { page_id: id(6), title: "Epsilon" },
+            { page_id: id(7), title: "Zeta" },
+          ],
+        };
+      },
+    }),
+  );
+  try {
+    await settle();
+    const trigger = button(host, "6 sub-pages");
+    assert.ok(trigger);
+    assert.equal(host.querySelectorAll(".sub-pages-chip").length, 2);
+    assert.ok(button(host, "+4 more"));
+    await click(trigger);
+    assert.equal(host.querySelectorAll(".sub-pages-item").length, 6);
+    await click(button(host, "New sub-page"));
+    assert.equal(created, 1);
+    assert.equal(host.querySelector(".sub-pages-popover"), null);
+    await click(host.querySelector(".sub-pages-chip"));
+    assert.deepEqual(opened, [id(2)]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("sub-pages check account on each batch and do not render another account's pages", async () => {
   let calls = 0,
     mismatches = 0;
   const { host, unmount } = await mount(
@@ -1806,12 +1875,9 @@ test("sub-pages disclose on demand and check account on each batch", async () =>
     }),
   );
   try {
-    assert.equal(calls, 0);
-    await act(async () => {
-      host.querySelector("details").open = true;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
     await settle();
+    assert.ok(calls >= 1);
+    await click(button(host, "Sub-pages"));
     assert.doesNotMatch(host.textContent, /No sub-pages/);
     await click(button(host, "Load more sub-pages"));
     await settle();
@@ -1841,15 +1907,12 @@ test("sub-pages that were already listed stay readable while the next batch is o
     }),
   );
   try {
-    await act(async () => {
-      host.querySelector("details").open = true;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
     await settle();
+    await click(button(host, "1+ sub-pages"));
     await click(button(host, "Load more sub-pages"));
     await settle();
     assert.ok(host.querySelector('[role="alert"]'));
-    assert.equal(host.querySelector("nav a").textContent, "A child");
+    assert.equal(host.querySelector(".sub-pages-item").textContent, "A child");
   } finally {
     await unmount();
   }
@@ -1877,15 +1940,12 @@ test("sub-pages stay readable with Try again when Load more fails with a 500 or 
       }),
     );
     try {
-      await act(async () => {
-        host.querySelector("details").open = true;
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
       await settle();
+      await click(button(host, "1+ sub-pages"));
       await click(button(host, "Load more sub-pages"));
       await settle();
       assert.equal(host.querySelector('[role="alert"]').textContent, error.message);
-      assert.equal(host.querySelector("nav a").textContent, "Loaded child");
+      assert.equal(host.querySelector(".sub-pages-item").textContent, "Loaded child");
       assert.ok(button(host, "Try again"));
     } finally {
       await unmount();

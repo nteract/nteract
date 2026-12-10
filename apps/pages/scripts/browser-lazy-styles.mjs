@@ -24,6 +24,7 @@ export const LAZY_STYLES = Object.freeze({
   "wordgard.css": "before",
   "formatting-toolbar.css": "after",
   "starter-cards.css": "after",
+  "sub-pages.css": "after",
 });
 
 const LAZY_STYLE_FILTER = new RegExp(

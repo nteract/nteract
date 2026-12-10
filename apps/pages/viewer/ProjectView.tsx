@@ -1,8 +1,4 @@
 import { EmptyStateArt } from "./EmptyStateArt.tsx";
-import { useEffect, useState } from "react";
-import { ListingFooter, useConnected } from "./IndexViews.tsx";
-import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.ts";
-import { useStore } from "./store.ts";
 import { Boxes, FileText, Plus } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, projectPath, isPlainNavigation } from "../shared/routes.ts";
 import { projectTree } from "./projects.ts";
@@ -155,95 +151,6 @@ export function Breadcrumbs({
           </li>
         ))}
       </ol>
-    </nav>
-  );
-}
-
-/**
- * Fetch the current host-authorized children only while navigation is expanded.
- */
-export function SubPages({
-  pageId,
-  principal,
-  call,
-  onOpen,
-  onOtherAccount,
-}: {
-  pageId: string;
-  principal: string;
-  call: ProjectToolCaller;
-  onOpen: PageOpenHandler;
-  onOtherAccount: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <details className="sub-page-nav" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>Sub-pages</summary>
-      {expanded && (
-        <SubPageLinks
-          pageId={pageId}
-          principal={principal}
-          call={call}
-          onOpen={onOpen}
-          onOtherAccount={onOtherAccount}
-        />
-      )}
-    </details>
-  );
-}
-
-const accountChanged = "Your account changed. Checking your sign-in…";
-
-function SubPageLinks({
-  pageId,
-  principal,
-  call,
-  onOpen,
-  onOtherAccount,
-}: {
-  pageId: string;
-  principal: string;
-  call: ProjectToolCaller;
-  onOpen: PageOpenHandler;
-  onOtherAccount: () => void;
-}) {
-  const listing = useConnected(
-    () =>
-      new Listing({
-        fetch: async ({ cursor }: { cursor?: string | null }) => {
-          const result = await call("list_pages", {
-            parent_id: pageId,
-            limit: PAGES_PER_REQUEST,
-            ...(cursor ? { cursor } : {}),
-          });
-          if (result.principal !== principal) throw new Error(accountChanged);
-          return { items: result.pages, cursor: result.next_cursor ?? null };
-        },
-        report: (message: string = "") => {
-          if (message === accountChanged) onOtherAccount();
-        },
-        idOf: (page: ProjectPageRow) => page.page_id,
-      }),
-  );
-  useEffect(() => {
-    listing.load();
-  }, [listing]);
-  const snapshot = useStore(listing.store);
-  const view = listingView(snapshot);
-  const message = "message" in snapshot.state ? snapshot.state.message : undefined;
-  const items = snapshot.items as readonly unknown[] as readonly ProjectPageRow[];
-  return (
-    <nav aria-label="Sub-pages">
-      {view.loading && <p role="status">Loading sub-pages…</p>}
-      {view.empty && !view.canLoadMore && <p>No sub-pages you can open.</p>}
-      {(view.failed || view.stalled) && <p role="alert">{message}</p>}
-      {view.failed && <button onClick={() => listing.load()}>Retry loading sub-pages</button>}
-      {!view.failed && (!view.stalled || message !== accountChanged) && items.length > 0 && (
-        <ul className="page-list page-cards">
-          <PageRows rows={items.map((page) => ({ page, depth: 0 }))} onOpen={onOpen} />
-        </ul>
-      )}
-      <ListingFooter view={view} listing={listing} label="sub-pages" onRetry={(retry) => retry()} />
     </nav>
   );
 }
