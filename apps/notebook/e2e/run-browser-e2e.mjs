@@ -24,6 +24,7 @@ const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const repoRoot = path.resolve(appRoot, "../..");
 const exeSuffix = process.platform === "win32" ? ".exe" : "";
 const runtBinary = path.join(repoRoot, "target", "debug", `runt${exeSuffix}`);
+const runtimedBinary = path.join(repoRoot, "target", "debug", `runtimed${exeSuffix}`);
 const port = Number(
   process.env.RUNTIMED_VITE_PORT ?? process.env.CONDUCTOR_PORT ?? vitePort(repoRoot),
 );
@@ -96,13 +97,32 @@ function managedEnv(extraEnv = {}) {
   };
 }
 
-async function ensureRuntBinary() {
-  if (fs.existsSync(runtBinary)) return;
-  const build = spawnManaged("cargo", ["build", "-p", "runt"]);
+async function ensureDevBinaries() {
+  // Ensure gitignored runtime-wasm, sift-wasm, and renderer-plugin artifacts
+  // exist so both runtimed's build.rs and Vite's browser imports succeed on
+  // fresh checkouts (no-op when already built or restored by CI).
+  const artifacts = spawnManaged("cargo", [
+    "xtask",
+    "artifacts",
+    "ensure",
+    "runtime,sift,renderer",
+  ]);
+  const artifactsCode = await waitForExit(artifacts);
+  if (artifactsCode !== 0)
+    throw new Error(
+      `cargo xtask artifacts ensure runtime,sift,renderer failed with exit code ${artifactsCode}`,
+    );
+
+  // Always run Cargo's freshness check in a single invocation so feature
+  // unification runs once and neither local edits nor restored CI caches can
+  // serve a stale `runt` or `runtimed` binary.
+  const build = spawnManaged("cargo", ["build", "-p", "runt", "-p", "runtimed"]);
   const code = await waitForExit(build);
-  if (code !== 0) throw new Error(`cargo build -p runt failed with exit code ${code}`);
+  if (code !== 0) throw new Error(`cargo build -p runt -p runtimed failed with exit code ${code}`);
   if (!fs.existsSync(runtBinary))
-    throw new Error(`cargo build -p runt did not produce ${runtBinary}`);
+    throw new Error(`cargo build -p runt -p runtimed did not produce ${runtBinary}`);
+  if (!fs.existsSync(runtimedBinary))
+    throw new Error(`cargo build -p runt -p runtimed did not produce ${runtimedBinary}`);
 }
 
 function daemonRunning() {
@@ -267,10 +287,10 @@ async function main() {
       return;
     }
 
-    await ensureRuntBinary();
+    await ensureDevBinaries();
 
     if (!daemonRunning()) {
-      daemon = spawnManaged("cargo", ["xtask", "dev-daemon"]);
+      daemon = spawnManaged("cargo", ["xtask", "dev-daemon", "--no-build"]);
       await waitUntil("dev daemon", daemonRunning, READY_TIMEOUT_MS, daemon);
     }
 

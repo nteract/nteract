@@ -97,7 +97,8 @@ fn main() {
         "build-app" => cmd_build_app(),
         "dev-daemon" => {
             let release = args.iter().any(|a| a == "--release");
-            cmd_dev_daemon(release);
+            let no_build = args.iter().any(|a| a == "--no-build");
+            cmd_dev_daemon(release, no_build);
         }
         "run-mcp" | "mcp" => {
             let print_config = args.iter().any(|a| a == "--print-config");
@@ -202,7 +203,7 @@ Release:
   build-dmg                  Build DMG with icons (for CI)
 
 Daemon:
-  dev-daemon [--release]     Build and run runtimed in per-worktree dev mode
+  dev-daemon [--release] [--no-build]  Build (unless --no-build) and run runtimed in per-worktree dev mode
                              (for local nightly install on Linux see ./scripts/install-nightly)
 
 MCP:
@@ -3646,29 +3647,38 @@ fn terminate_dev_app(pid: u32) {
     }
 }
 
-fn cmd_dev_daemon(release: bool) {
-    // runtimed's build.rs panics if the gitignored renderer-plugin
-    // outputs are missing. Ensure they exist before kicking off the
-    // cargo build so a fresh clone can run `cargo xtask dev-daemon`
-    // directly.
-    ensure_build_artifacts();
-
-    if release {
-        println!("Building runtimed (release)...");
-        run_cmd("cargo", &["build", "--release", "-p", "runtimed"]);
-    } else {
-        println!("Building runtimed (debug)...");
-        run_cmd("cargo", &["build", "-p", "runtimed"]);
-    }
-
+fn cmd_dev_daemon(release: bool, no_build: bool) {
     let binary = dev_daemon_binary(release);
+    if no_build {
+        if !binary.exists() {
+            eprintln!(
+                "ERROR: --no-build passed, but {} does not exist. Build `runtimed` first.",
+                binary.display()
+            );
+            exit(1);
+        }
+    } else {
+        // runtimed's build.rs panics if the gitignored renderer-plugin
+        // outputs are missing. Ensure they exist before kicking off the
+        // cargo build so a fresh clone can run `cargo xtask dev-daemon`
+        // directly.
+        ensure_build_artifacts();
 
-    if !binary.exists() {
-        eprintln!(
-            "Build succeeded but binary not found at {}",
-            binary.display()
-        );
-        exit(1);
+        if release {
+            println!("Building runtimed (release)...");
+            run_cmd("cargo", &["build", "--release", "-p", "runtimed"]);
+        } else {
+            println!("Building runtimed (debug)...");
+            run_cmd("cargo", &["build", "-p", "runtimed"]);
+        }
+
+        if !binary.exists() {
+            eprintln!(
+                "Build succeeded but binary not found at {}",
+                binary.display()
+            );
+            exit(1);
+        }
     }
 
     let cache_base = dirs::cache_dir()
