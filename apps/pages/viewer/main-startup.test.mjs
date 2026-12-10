@@ -2,6 +2,9 @@
 // session maintenance and the banner region, with only the network and the
 // editor chunk replaced.
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -80,10 +83,24 @@ globalThis.setInterval = (...args) => {
   pending.add(id);
   return id;
 };
-after(() => {
-  for (const id of pending) clearTimeout(id);
+let bundleDir = null;
+after(async () => {
+  if (globalThis.__pagesTestActiveRoot) {
+    const root = globalThis.__pagesTestActiveRoot;
+    globalThis.__pagesTestActiveRoot = null;
+    await act(() => {
+      root.unmount();
+    });
+  }
+  for (const id of pending) {
+    clearTimeout(id);
+    clearInterval(id);
+  }
+  pending.clear();
   Object.assign(globalThis, timers);
   globalThis.fetch = originalFetch;
+  delete globalThis.__pagesTestActiveRoot;
+  if (bundleDir) rmSync(bundleDir, { recursive: true, force: true });
   dom.window.close();
   for (const [key, descriptor] of saved)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -141,6 +158,24 @@ const bundle = await build({
             "export const composingTitle = pick('composingTitle', () => false);",
           loader: "js",
         }));
+        const realReactDomClient = pathToFileURL(require.resolve("react-dom/client")).href;
+        build.onResolve({ filter: /^react-dom\/client$/ }, () => ({
+          path: "react-dom-client-tracked",
+          namespace: "react-dom-client-tracked",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "react-dom-client-tracked" }, () => ({
+          contents:
+            `import * as client from ${JSON.stringify(realReactDomClient)};\n` +
+            "export * from " +
+            JSON.stringify(realReactDomClient) +
+            ";\n" +
+            "export function createRoot(container, options) {\n" +
+            "  const root = client.createRoot(container, options);\n" +
+            "  globalThis.__pagesTestActiveRoot = root;\n" +
+            "  return root;\n" +
+            "}\n",
+          loader: "js",
+        }));
         build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
           path: pathToFileURL(require.resolve(path)).href,
           external: true,
@@ -150,7 +185,10 @@ const bundle = await build({
     },
   ],
 });
-const source = Buffer.from(bundle.outputFiles[0].contents).toString("base64");
+bundleDir = mkdtempSync(path.join(tmpdir(), "pages-main-startup-"));
+const bundlePath = path.join(bundleDir, "main.mjs");
+writeFileSync(bundlePath, bundle.outputFiles[0].contents);
+const bundleUrl = pathToFileURL(bundlePath).href;
 const lifecycleListeners = [];
 for (const [target, events] of [
   [window, ["popstate", "focus", "blur", "online", "pageshow"]],
@@ -179,8 +217,20 @@ history.replaceState = (state, unused, url) => {
  * `paths` answers other paths by pathname, and `head` runs where theme.js
  * would, before the app script. */
 async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
-  // A detached fixture root must not handle navigation or return events
-  // through the next signed-in session's fetch mock.
+  // Unmount the previous boot's React tree and clear its timers so old
+  // components and listeners don't accumulate across tests.
+  if (globalThis.__pagesTestActiveRoot) {
+    const prev = globalThis.__pagesTestActiveRoot;
+    globalThis.__pagesTestActiveRoot = null;
+    await act(() => {
+      prev.unmount();
+    });
+  }
+  for (const id of pending) {
+    clearTimeout(id);
+    clearInterval(id);
+  }
+  pending.clear();
   for (const remove of lifecycleListeners.splice(0)) remove();
   document.body.innerHTML = '<div id="root"></div>';
   const requests = [];
@@ -215,7 +265,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   };
   head?.();
   // A fresh module instance per boot: main.tsx renders at import.
-  await act(() => import(`data:text/javascript;base64,${source}#${instance}`));
+  await act(() => import(`${bundleUrl}?${instance}#${instance}`));
   for (
     let i = 0;
     i < 20 && document.querySelector('[role="status"]')?.textContent === "Checking your session…";
