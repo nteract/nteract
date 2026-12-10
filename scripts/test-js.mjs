@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Runs the root Vitest suite on --pool=vmThreads (~3x faster JSDOM instantiation
-// and module reuse) while running the small set of tests that redefine
-// non-configurable VM globals (`window`, `window.top`) or spawn native Vite
-// dev servers on --pool=forks.
+// Runs the root Vitest suite on --pool=vmThreads (~4x faster JSDOM instantiation
+// and module reuse) while running the small set of tests that require a non-VM
+// realm (redefining non-configurable `window`/`window.top`, spawning a native
+// Vite dev server, or cross-realm WASM `Uint8Array` checks) on --pool=forks.
 
 import { spawnSync } from "node:child_process";
 
