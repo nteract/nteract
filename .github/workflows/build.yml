@@ -1142,16 +1142,22 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
+          pids=()
           for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
             /opt/hostedtoolcache/CodeQL; do
             sudo rm -rf "$dir" &
+            pids+=($!)
           done
-          wait
+          rc=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || rc=1
+          done
           echo "Disk after cleanup:"
           df -h
+          exit "$rc"
 
       - uses: actions/checkout@v6
         with:
@@ -1278,16 +1284,22 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
+          pids=()
           for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
             /opt/hostedtoolcache/CodeQL; do
             sudo rm -rf "$dir" &
+            pids+=($!)
           done
-          wait
+          rc=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || rc=1
+          done
           echo "Disk after cleanup:"
           df -h
+          exit "$rc"
 
       - uses: actions/checkout@v6
         with:
@@ -1338,16 +1350,22 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
+          pids=()
           for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
             /opt/hostedtoolcache/CodeQL; do
             sudo rm -rf "$dir" &
+            pids+=($!)
           done
-          wait
+          rc=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || rc=1
+          done
           echo "Disk after cleanup:"
           df -h
+          exit "$rc"
 
       - uses: actions/checkout@v6
         with:
@@ -1409,16 +1427,22 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
+          pids=()
           for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
             /opt/hostedtoolcache/CodeQL; do
             sudo rm -rf "$dir" &
+            pids+=($!)
           done
-          wait
+          rc=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || rc=1
+          done
           echo "Disk after cleanup:"
           df -h
+          exit "$rc"
 
       - uses: actions/checkout@v6
         with:
