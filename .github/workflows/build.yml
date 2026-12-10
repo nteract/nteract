@@ -1724,7 +1724,9 @@ jobs:
 
       - name: Build
         if: needs.changes.outputs.source_changed == 'true' && (needs.changes.outputs.pr_like != 'true' || matrix.platform.run_on_pr)
-        run: cargo build --release
+        # External binaries (`runtimed`, `runt`, `nteract-mcp`) were just built
+        # in release mode above; name `notebook` explicitly here.
+        run: cargo build --release -p notebook
 
       - name: Install Ruff for Rust tests
         if: runner.os == 'macOS'
