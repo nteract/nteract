@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseShardSpec, partitionSuites } from "./e2e-shards.mjs";
+import {
+  orderForConcurrency,
+  parseJobsSpec,
+  parseShardSpec,
+  partitionSuites,
+} from "./e2e-shards.mjs";
 
 test("parseShardSpec accepts 1-based index/total and rejects malformed or oversized values", () => {
   assert.deepEqual(parseShardSpec("1/4"), { index: 1, total: 4 });
@@ -64,4 +69,26 @@ test("partitionSuites produces disjoint complete shards in original order", () =
     const count = shard.filter((s) => heavy.has(s.name)).length;
     assert.equal(count, 1);
   }
+});
+
+test("parseJobsSpec accepts 1..8 and rejects invalid values", () => {
+  assert.equal(parseJobsSpec("1"), 1);
+  assert.equal(parseJobsSpec(" 2 "), 2);
+  assert.equal(parseJobsSpec("8"), 8);
+  for (const bad of ["", "0", "9", "-1", "2.5", "abc"]) {
+    assert.throws(() => parseJobsSpec(bad), /Invalid --jobs value/);
+  }
+});
+
+test("orderForConcurrency puts heaviest suites first with stable tie-breaking", () => {
+  const suites = [
+    { name: "small-a" },
+    { name: "big", weight: 90 },
+    { name: "small-b", weight: 10 },
+    { name: "med", weight: 45 },
+  ];
+  assert.deepEqual(
+    orderForConcurrency(suites).map((s) => s.name),
+    ["big", "med", "small-a", "small-b"],
+  );
 });
