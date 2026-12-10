@@ -394,6 +394,33 @@ test("a Markdown edit whose list restarts at 1 lists the warning with its edit",
   assert.deepEqual(await documentMutation(f.context(args, "edit_page")), receipt);
 });
 
+test("an edit_page writing invalid Mermaid emits mermaid_syntax_error in the receipt and replays it", async (t) => {
+  const f = richMutationFixture(t);
+  const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);
+  const args = {
+    nonce: "mermaid-syntax-error-receipt",
+    revision: await f.revision(),
+    operations: [
+      {
+        op: "replace_nodes",
+        node_id: first,
+        through_node_id: last,
+        markdown: "Diagram.\n\n```mermaid\nflowchart TD\n  A[Broken --> B[End]\n```",
+      },
+    ],
+  };
+  const receipt = await documentMutation(f.context(args, "edit_page"));
+  const diagramId = receipt.result.edits[0].nodes[1];
+  const warning = receipt.warnings?.find(({ code }) => code === "mermaid_syntax_error");
+  assert.ok(warning, "expected mermaid_syntax_error warning on receipt");
+  assert.equal(warning.node_id, diagramId);
+  assert.equal(warning.line, 2);
+  assert.equal(warning.column, 17);
+  assert.match(warning.message, /Parse error on line 2/);
+  // An exact retry replays the same stored receipt including the warning.
+  assert.deepEqual(await documentMutation(f.context(args, "edit_page")), receipt);
+});
+
 test("old receipts without warnings are replayed unchanged despite a currently duplicate heading", async (t) => {
   const f = richMutationFixture(t);
   const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);

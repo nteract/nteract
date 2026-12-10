@@ -1100,7 +1100,9 @@ The heading may be a bounded preview (heading_truncated:true). Warnings are part
 of the exact stored receipt and describe its revision, even on retries after later
 edits. A warning means the write succeeded; it is not a reason to repeat it.
 edit_page receipts use the same list for marks_dropped (see Guarded edits).
-create_page and Markdown edits use it for list_numbers_reset. set_view and
+create_page and Markdown edits use it for list_numbers_reset and
+mermaid_syntax_error (for broken Mermaid code blocks, naming the enclosing
+top-level node_id, line, column, and Pele parse error). set_view and
 set_source use it for a view import that can't load (see /llms/views.txt).
 
 The detector checks only the first nonempty top-level body node. It compares

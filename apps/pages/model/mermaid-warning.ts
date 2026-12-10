@@ -1,6 +1,6 @@
 import { parse } from "pele";
 import { isDiagramLanguage } from "../shared/code-languages.ts";
-import { nodeAddresses } from "./addresses.ts";
+import { addressIndex, nodeAddresses } from "./addresses.ts";
 import { readChildren, readKind } from "./native-read.ts";
 import { orderedBlockIds } from "./order.ts";
 import { surfaceRead } from "./page-surface-read.ts";
@@ -21,8 +21,12 @@ export type MermaidSyntaxWarning = {
   suggested_action: string;
 };
 
-/** Skip parsing diagrams larger than this so pathological blocks cannot stall Worker CPU. */
+/** Skip parsing single diagrams larger than this so pathological blocks cannot stall Worker CPU. */
 const MAX_MERMAID_SOURCE = 65_536;
+/** Bound total diagrams parsed in one write so large pages cannot burn Worker CPU. */
+const MAX_MERMAID_PARSES = 32;
+/** Bound cumulative diagram source length parsed in one write. */
+const MAX_MERMAID_TOTAL_SOURCE = 262_144;
 /** At most this many Mermaid syntax warnings are emitted for one write. */
 const MAX_MERMAID_WARNINGS = 16;
 /** Error messages longer than this are trimmed so receipts stay compact. */
@@ -69,9 +73,10 @@ function formatParseError(error: unknown): { line?: number; column?: number; mes
 }
 
 /**
- * Top-level node ids created or modified by an `edit_page` batch result, so
- * advisory checks inspect only touched nodes instead of re-parsing untouched
- * diagrams elsewhere on the Page.
+ * Node ids created or modified by an `edit_page` batch result, so advisory
+ * checks inspect only touched nodes instead of re-parsing untouched diagrams
+ * elsewhere on the Page. Skips `move_nodes` and `delete_node` because neither
+ * modifies diagram source.
  */
 export function touchedEditNodeIds(result: unknown): ReadonlySet<string> {
   const ids = new Set<string>();
@@ -80,7 +85,7 @@ export function touchedEditNodeIds(result: unknown): ReadonlySet<string> {
   for (const edit of result.edits) {
     if (!edit || typeof edit !== "object") continue;
     const record = edit as Record<string, unknown>;
-    if (record.op === "move_nodes") continue;
+    if (record.op === "move_nodes" || record.op === "delete_node") continue;
     if (typeof record.node_id === "string") ids.add(record.node_id);
     if (Array.isArray(record.nodes)) {
       for (const id of record.nodes) {
@@ -91,11 +96,53 @@ export function touchedEditNodeIds(result: unknown): ReadonlySet<string> {
   return ids;
 }
 
+type ParseBudget = {
+  parses: number;
+  bytes: number;
+  warnings: MermaidSyntaxWarning[];
+};
+
+function budgetExhausted(budget: ParseBudget): boolean {
+  return (
+    budget.warnings.length >= MAX_MERMAID_WARNINGS ||
+    budget.parses >= MAX_MERMAID_PARSES ||
+    budget.bytes >= MAX_MERMAID_TOTAL_SOURCE
+  );
+}
+
+function checkNodeDiagrams(node: WordgardNode, nodeId: string | null, budget: ParseBudget): void {
+  const diagrams: WordgardNode[] = [];
+  collectMermaidNodes(node, diagrams);
+  for (const diagram of diagrams) {
+    if (budgetExhausted(budget)) break;
+    const source = codeSource(diagram);
+    if (!source.trim() || source.length > MAX_MERMAID_SOURCE) continue;
+    if (budget.bytes + source.length > MAX_MERMAID_TOTAL_SOURCE) break;
+    budget.parses += 1;
+    budget.bytes += source.length;
+    try {
+      parse(source);
+    } catch (error) {
+      const { line, column, message } = formatParseError(error);
+      budget.warnings.push({
+        code: "mermaid_syntax_error",
+        node_id: nodeId,
+        ...(line !== undefined && { line }),
+        ...(column !== undefined && { column }),
+        message,
+        suggested_action:
+          "Fix the Mermaid diagram syntax in this code block so it renders in Pages; the content was preserved.",
+      });
+    }
+  }
+}
+
 /**
  * Best-effort Mermaid syntax check against the captured, post-edit document
  * using Pele (the same parser Pages renders diagrams with). When
- * `touchedNodeIds` is provided, only top-level nodes whose id is in the set
- * are checked. Never modifies content or rejects an accepted write.
+ * `touchedNodeIds` is provided, only blocks and top-level nodes containing
+ * those addresses (including nested list-item and table-row addresses) are
+ * read and checked. Never modifies content or rejects an accepted write.
  */
 export function mermaidSyntaxWarnings(
   doc:
@@ -108,13 +155,72 @@ export function mermaidSyntaxWarnings(
 ): MermaidSyntaxWarning[] {
   const page = doc as PageAutomergeDoc | PageDoc | null | undefined;
   if (!page?.blocks || (touchedNodeIds && touchedNodeIds.size === 0)) return [];
-  const warnings: MermaidSyntaxWarning[] = [];
-  try {
-    for (const blockId of orderedBlockIds(page)) {
-      if (warnings.length >= MAX_MERMAID_WARNINGS) break;
-      if (blockId.length > 128) continue;
+  const budget: ParseBudget = { parses: 0, bytes: 0, warnings: [] };
+
+  if (touchedNodeIds) {
+    // Resolve touched addresses (top-level nodes, list items, table rows) to
+    // their containing (blockKey, topLevelIndex) so untouched blocks never pay
+    // for `surfaceRead`.
+    const targetsByBlock = new Map<string, Map<number, string | null>>();
+    try {
+      const index = addressIndex(page as PageAutomergeDoc);
+      for (const id of touchedNodeIds) {
+        const hit = index.find(id);
+        if (!hit) continue;
+        let topIndex: number | null = null;
+        let reportId: string | null = null;
+        if (hit.entry.kind === "node") {
+          topIndex = hit.entry.index;
+          reportId = hit.nodes[topIndex]?.id ?? id;
+        } else if (hit.entry.kind === "list-item") {
+          topIndex = hit.entry.listIndex;
+          reportId = hit.entry.listId ?? id;
+        } else if (hit.entry.kind === "table-row") {
+          topIndex = hit.entry.tableIndex;
+          reportId = hit.entry.tableId ?? id;
+        }
+        if (topIndex === null) continue;
+        let blockTargets = targetsByBlock.get(hit.key);
+        if (!blockTargets) {
+          blockTargets = new Map();
+          targetsByBlock.set(hit.key, blockTargets);
+        }
+        if (!blockTargets.has(topIndex)) blockTargets.set(topIndex, reportId);
+      }
+    } catch {
+      return [];
+    }
+
+    for (const [blockId, nodeTargets] of targetsByBlock) {
+      if (budgetExhausted(budget)) break;
       const block = page.blocks[blockId];
       if (!block) continue;
+      try {
+        const { nodes } = surfaceRead(block);
+        for (const [index, reportId] of nodeTargets) {
+          if (budgetExhausted(budget)) break;
+          const node = nodes[index];
+          if (node) checkNodeDiagrams(node, reportId, budget);
+        }
+      } catch {
+        // Isolate malformed or unreadable blocks so later blocks still scan.
+      }
+    }
+    return budget.warnings;
+  }
+
+  let blockIds: string[];
+  try {
+    blockIds = orderedBlockIds(page);
+  } catch {
+    return [];
+  }
+  for (const blockId of blockIds) {
+    if (budgetExhausted(budget)) break;
+    if (blockId.length > 128) continue;
+    const block = page.blocks[blockId];
+    if (!block) continue;
+    try {
       const { nodes } = surfaceRead(block);
       let cachedIds: (string | null)[] | null = null;
       const nodeIdFor = (index: number): string | null => {
@@ -125,37 +231,15 @@ export function mermaidSyntaxWarnings(
         return cachedIds[index] ?? null;
       };
       for (const [index, node] of nodes.entries()) {
-        if (warnings.length >= MAX_MERMAID_WARNINGS) break;
-        const nodeId = touchedNodeIds ? nodeIdFor(index) : undefined;
-        if (touchedNodeIds && (!nodeId || !touchedNodeIds.has(nodeId))) continue;
+        if (budgetExhausted(budget)) break;
         const diagrams: WordgardNode[] = [];
         collectMermaidNodes(node, diagrams);
         if (!diagrams.length) continue;
-        const resolvedId = nodeId === undefined ? nodeIdFor(index) : nodeId;
-        for (const diagram of diagrams) {
-          if (warnings.length >= MAX_MERMAID_WARNINGS) break;
-          const source = codeSource(diagram);
-          if (!source.trim() || source.length > MAX_MERMAID_SOURCE) continue;
-          try {
-            parse(source);
-          } catch (error) {
-            const { line, column, message } = formatParseError(error);
-            warnings.push({
-              code: "mermaid_syntax_error",
-              node_id: resolvedId,
-              ...(line !== undefined && { line }),
-              ...(column !== undefined && { column }),
-              message,
-              suggested_action:
-                "Fix the Mermaid diagram syntax in this code block so it renders in Pages; the content was preserved.",
-            });
-          }
-        }
+        checkNodeDiagrams(node, nodeIdFor(index), budget);
       }
+    } catch {
+      // Isolate malformed or unreadable blocks so later blocks still scan.
     }
-  } catch {
-    // An advisory warning must not reject an otherwise accepted operation when
-    // unfamiliar or malformed content cannot be projected safely.
   }
-  return warnings;
+  return budget.warnings;
 }
