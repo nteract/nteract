@@ -98,9 +98,19 @@ function managedEnv(extraEnv = {}) {
 }
 
 async function ensureDevBinaries() {
-  if (fs.existsSync(runtBinary) && fs.existsSync(runtimedBinary)) return;
-  // Build both in a single Cargo invocation so feature unification runs once
-  // instead of rebuilding shared crates separately for `runt` and `runtimed`.
+  // Ensure gitignored renderer-plugin and sift-wasm artifacts exist so
+  // runtimed's build.rs succeeds on fresh checkouts (no-op when already built
+  // or restored by CI).
+  const artifacts = spawnManaged("cargo", ["xtask", "artifacts", "ensure", "sift,renderer"]);
+  const artifactsCode = await waitForExit(artifacts);
+  if (artifactsCode !== 0)
+    throw new Error(
+      `cargo xtask artifacts ensure sift,renderer failed with exit code ${artifactsCode}`,
+    );
+
+  // Always run Cargo's freshness check in a single invocation so feature
+  // unification runs once and neither local edits nor restored CI caches can
+  // serve a stale `runt` or `runtimed` binary.
   const build = spawnManaged("cargo", ["build", "-p", "runt", "-p", "runtimed"]);
   const code = await waitForExit(build);
   if (code !== 0) throw new Error(`cargo build -p runt -p runtimed failed with exit code ${code}`);

@@ -1051,7 +1051,7 @@ jobs:
     # Keep the generic browser lane on GitHub-hosted runners for predictable
     # per-job latency. The Anaconda pool is reserved for Linux/env-heavy lanes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -1086,7 +1086,7 @@ jobs:
       - name: Install Playwright Chromium
         run: |
           pnpm --filter notebook-ui exec playwright install chromium
-          if [ "${{ matrix.shard }}" = "1" ]; then
+          if [ "${{ matrix.shard }}" = "3" ]; then
             pnpm --dir apps/mcp-app exec playwright install chromium
             pnpm --dir packages/sift exec playwright install chromium
           fi
@@ -1097,28 +1097,28 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
 
       - name: Test production MCP widget
-        if: matrix.shard == 1
+        if: matrix.shard == 3
         id: mcp_smoke
         run: pnpm --dir apps/mcp-app test:smoke
 
       - name: Run browser E2E (shard ${{ matrix.shard }}/3)
-        if: ${{ !cancelled() && (matrix.shard != 1 || steps.mcp_smoke.outcome == 'success' || steps.mcp_smoke.outcome == 'failure') }}
+        if: ${{ !cancelled() && (matrix.shard != 3 || steps.mcp_smoke.outcome == 'success' || steps.mcp_smoke.outcome == 'failure') }}
         id: browser_e2e
         run: pnpm --filter notebook-ui test:e2e:browser -- --project=chromium --workers=1 --shard=${{ matrix.shard }}/3
         env:
           NTERACT_BROWSER_E2E_READY_TIMEOUT_MS: 900000
 
       - name: Test cloud asset recovery
-        if: ${{ !cancelled() && matrix.shard == 1 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 3 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
         run: |
           pnpm --dir apps/notebook-cloud exec node --import tsx --test test/route-load-recovery.test.ts
           pnpm --dir apps/notebook-cloud test:asset-recovery
 
       - uses: ./.github/actions/install-cargo-about
-        if: ${{ !cancelled() && matrix.shard == 1 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 3 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
 
       - name: Test production packed Sift consumer
-        if: ${{ !cancelled() && matrix.shard == 1 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 3 && (steps.browser_e2e.outcome == 'success' || steps.browser_e2e.outcome == 'failure') }}
         # Build and pack once in this lane. The browser check includes the
         # consumer checks, then Vite build/preview with both WASM URL paths.
         run: |

@@ -203,7 +203,7 @@ Release:
   build-dmg                  Build DMG with icons (for CI)
 
 Daemon:
-  dev-daemon [--release]     Build and run runtimed in per-worktree dev mode
+  dev-daemon [--release] [--no-build]  Build (unless --no-build) and run runtimed in per-worktree dev mode
                              (for local nightly install on Linux see ./scripts/install-nightly)
 
 MCP:
