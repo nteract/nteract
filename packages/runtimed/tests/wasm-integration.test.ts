@@ -73,11 +73,6 @@ describe("WASM integration: real frames through SyncEngine", { retry: 3 }, () =>
       expect(h.client.get_cell_type("code-cell")).toBe("code");
       expect(h.client.get_cell_type("md-cell")).toBe("markdown");
     });
-
-    it.skip("client sees live execution count after sync", async () => {
-      // Live execution_count is sourced from RuntimeStateDoc. The WASM
-      // set_execution_count method was removed from NotebookDoc mutations.
-    });
   });
 
   // ── Cell changes via real sync frames ───────────────────────────
@@ -101,11 +96,6 @@ describe("WASM integration: real frames through SyncEngine", { retry: 3 }, () =>
       expect(cell1Change).toBeDefined();
       expect(cell1Change!.fields.source).toBe(true);
     });
-
-    // Skipped: execution_count moved to RuntimeStateDoc (#1405).
-    // The changeset pipeline still detects execution_count changes if
-    // written to the CRDT, but the WASM setter was removed.
-    it.skip("emits changeset with execution_count flag when server sets it", async () => {});
 
     it("reports structural changes when server adds a new cell", async () => {
       h.serverAddCell("cell-1", "code");
@@ -141,7 +131,7 @@ describe("WASM integration: real frames through SyncEngine", { retry: 3 }, () =>
       expect(h.client.cell_count()).toBe(1);
     });
 
-    it.skip("source-only change does NOT set outputs flag", async () => {
+    it("source-only change does NOT set outputs flag", async () => {
       h.serverAddCell("cell-1", "code");
       h.serverUpdateSource("cell-1", "original");
       await h.startAndCompleteSync();

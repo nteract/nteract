@@ -184,35 +184,4 @@ describe("Cell Visibility Toggles", () => {
     await output.waitForExist({ timeout: 5000 });
     expect(await output.isExisting()).toBe(true);
   });
-
-  // Skip: error count test requires a running kernel to produce error output.
-  // This should be a separate fixture with pre-existing error output, or
-  // tested alongside the kernel launch fixture specs.
-  it.skip("should show error count on hidden cell chip when cell has error output", async () => {
-    const codeCell = await $('[data-cell-type="code"]');
-
-    // TODO: Use a fixture with pre-existing error output instead of executing code
-    await focusCell(codeCell);
-    const hideInputButton = await codeCell.$('button[title="Hide input"]');
-    await hideInputButton.waitForClickable({ timeout: 5000 });
-    await hideInputButton.click();
-    await browser.pause(300);
-
-    await codeCell.click();
-    await browser.pause(300);
-    const hideOutputButton = await codeCell.$('button[title="Hide outputs"]');
-    await hideOutputButton.waitForClickable({ timeout: 5000 });
-    await hideOutputButton.click();
-    await browser.pause(300);
-
-    // The disclosure should show "1 error"
-    const cellHiddenDisclosure = await codeCell.$('button[title="Show cell"]');
-    expect(await cellHiddenDisclosure.isExisting()).toBe(true);
-    const chipText = await cellHiddenDisclosure.getText();
-    expect(chipText).toContain("1 error");
-
-    // Restore cell for subsequent tests
-    await cellHiddenDisclosure.click();
-    await browser.pause(300);
-  });
 });
