@@ -209,9 +209,9 @@ the tool calls and file contents ahead of it are not findings.
   and GitHub counts a skipped required check as passed. `Lint & Format` also
   starts on that filter, so a Pages-only change is formatted and linted too.
 - Once review is complete, you have merge authorization, and the relevant fast
-  PR checks pass, queue the PR. For Pages, check the native test shards,
-  integration and release package checks. Investigate any known relevant
-  failure. Pending trailing canaries can finish after queueing.
+  PR checks pass, queue the PR. For Pages, check the native test shards and
+  release package checks. Investigate any known relevant failure. Pending
+  trailing canaries can finish after queueing.
 - Only Build runs in the queue. Full Pages browser E2E runs on relevant pushes
   to `main`. Add `ci:pages-e2e` to run the suite on the PR and on later
   pushes while labeled. If the merge decision depends on that result, wait
