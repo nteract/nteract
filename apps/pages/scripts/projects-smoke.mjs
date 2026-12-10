@@ -19,7 +19,7 @@ import {
   keepListView,
   smokeEnv,
 } from "./smoke-harness.ts";
-import { pageUrl } from "../shared/routes.ts";
+import { pageUrl, projectUrl } from "../shared/routes.ts";
 
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-projects-browser",
@@ -129,7 +129,7 @@ try {
     nonce: crypto.randomUUID(),
   });
   assert.match(project.project_id, /^prj_/);
-  assert.equal(project.url, `${origin}/project/${project.project_id}`);
+  assert.equal(project.url, projectUrl(origin, { project_id: project.project_id, title }));
   assert.match(project.document_id, /^[0-9a-f-]{36}$/, "the content document's ID");
   assert.equal(project.role, "owner");
   assert.doesNotMatch(JSON.stringify(project), /home/i, "no retired field on a Project");
@@ -290,10 +290,10 @@ try {
   await expect(owner.getByLabel("Page title")).toHaveValue(title, { timeout: 60000 });
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await expect(owner.locator("wg-content").first()).toHaveAttribute("contenteditable", "true");
-  await expect(owner).toHaveURL(`${origin}/project/${project.project_id}`);
+  await expect(owner).toHaveURL(projectUrl(origin, project));
   const list = owner.getByRole("region", { name: `Pages in ${title}` }).getByRole("list");
   // Project content and its tree share one editor; the content document is not a row.
-  await expect(list.getByRole("link", { name: title })).toHaveCount(0);
+  await expect(list.locator("> li:not(.project-new-page)")).toHaveCount(2);
   await expect(
     owner.getByRole("navigation", { name: "Project", exact: true }).getByRole("link"),
   ).toHaveAttribute("href", `/project/${project.project_id}`);
@@ -529,7 +529,7 @@ try {
   await desktopRow("Q4 plan")
     .getByRole("link", { name: `Project ${title}` })
     .click();
-  await expect(owner).toHaveURL(`${origin}/project/${project.project_id}`);
+  await expect(owner).toHaveURL(projectUrl(origin, project));
   await expect(owner.getByLabel("Page title")).toHaveValue(title);
   await owner.goBack();
   await expect(owner).toHaveURL(`${origin}/pages`);
@@ -750,7 +750,7 @@ try {
   await minimumRowHeight(projectList);
   await phone.screenshot({ path: `${output}/projects-mobile.png` });
   await projectRow.getByRole("link", { name: title, exact: true }).tap();
-  await expect(phone).toHaveURL(`${origin}/project/${project.project_id}`);
+  await expect(phone).toHaveURL(projectUrl(origin, project));
   await expect(phone.getByRole("region", { name: `Pages in ${title}` })).toBeVisible();
   await expect(phone.locator("wg-content").first()).toContainText("Where the launch lives.");
   await fitsScreen("the Project");
@@ -787,7 +787,7 @@ try {
     button.click();
     button.click();
   });
-  await expect(phone).not.toHaveURL(`${origin}/project/${project.project_id}`, {
+  await expect(phone).not.toHaveURL(new RegExp(`/project/${project.project_id}(/|$)`), {
     timeout: 30000,
   });
   await expect(phone.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
@@ -1558,7 +1558,7 @@ try {
   );
   await agentEdits(fresh, roadmap.page_id, "What ships when.", "What ships when, and why.");
   await fresh.goBack();
-  await expect(fresh).toHaveURL(`${origin}/project/${project.project_id}`);
+  await expect(fresh).toHaveURL(projectUrl(origin, project));
   await fresh.goBack();
   await expect(fresh).toHaveURL(`${origin}/projects`);
   await fresh.goto(`${origin}/`);
