@@ -2,10 +2,8 @@
  * E2E Tab Completion Test
  *
  * Verifies VS Code-like tab completion behavior in code cells:
- * 1. Tab after identifier triggers completion
- * 2. Tab accepts completion when popup is open
- * 3. Tab on whitespace indents
- * 4. Focus stays in editor (Tab doesn't escape)
+ * 1. Tab on whitespace indents
+ * 2. Tab accepts completion when popup is open and keeps focus in the editor
  */
 
 import { browser } from "@wdio/globals";
