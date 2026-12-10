@@ -107,12 +107,12 @@ export function flowAnchor(
   const key = edge === "end" ? keys.at(-1) : keys[0];
   if (key === undefined) return null;
   const block = doc.blocks[key];
+  if (isBlankBlock(block))
+    return (lastNodeUse.get(key) ?? -1) > operationIndex ? null : { blank: true, key };
   const length = block.richText.length;
   const adding = spans.reduce((sum, span) => sum + width(span), 0);
   if (length + adding > MAX_PASSAGE_BLOCK_LENGTH) return null;
   if ((budget?.inPlace ?? 0) + length > MAX_BATCH_IN_PLACE_UNITS) return null;
-  if (isBlankBlock(block))
-    return (lastNodeUse.get(key) ?? -1) > operationIndex ? null : { blank: true, key };
   let tree, nodes;
   try {
     if (reads.decoded(key).lossy) return null;
