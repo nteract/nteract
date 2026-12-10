@@ -2161,14 +2161,9 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      # Build wasm + renderer plugins (gitignored; runtimed embeds them)
-      - uses: ./.github/actions/build-runtime-artifacts
-
-      - name: Build and stage runtimed binary
-        run: |
-          cargo build -p runtimed
-          cp target/debug/runtimed python/runtimed/src/runtimed/_bin/
-
+      # runtimed-py depends only on runtimed-client/automerge/pyo3 (not the
+      # runtimed daemon binary or wasm artifacts), and these unit tests never
+      # start a live daemon.
       - name: Sync workspace
         run: |
           uv sync --no-default-groups \
