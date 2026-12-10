@@ -32,9 +32,9 @@ test("selectNativeShard covers every native test file once and separates the top
 
   const top4 = new Set([
     "viewer/main-startup.test.mjs",
-    "model/concurrent-edits.test.mjs",
     "worker/listing-source.test.mjs",
-    "model/node-addresses.test.mjs",
+    "worker/page-lifecycle.test.mjs",
+    "model/block-reads.test.mjs",
   ]);
   for (const shard of shards) {
     const count = shard.filter((name) => top4.has(name)).length;

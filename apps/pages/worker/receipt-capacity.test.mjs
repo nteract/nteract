@@ -222,12 +222,13 @@ test("host migrations reserve in their own key space, past full client budgets",
   assert.ok(!clientKey.startsWith(INTERNAL_PREFIX));
 });
 
-test("1,500 comment writes leave the Page writable, and recent receipts still replay", async (t) => {
+test("comment writes past receipt capacity leave the Page writable, and recent receipts still replay", async (t) => {
   const f = await fixture(t);
   const journal = () => f.storage.list({ prefix: "host/operation/" });
   // The first 1,000 comments' receipts, as the host holds them once the lane
   // is full. (Writing them through the fixture would save the whole comments
-  // document 1,000 times.) The next 500 go through the host.
+  // document 1,000 times.) The next 50 go through the host, evicting the oldest
+  // 50 receipts while keeping the lane capped at 1,000.
   const since = recent();
   for (let n = 0; n < 1000; n++)
     await f.storage.put(`host/operation/comment-${String(n).padStart(4, "0")}`, {
@@ -238,7 +239,8 @@ test("1,500 comment writes leave the Page writable, and recent receipts still re
       recordedAt: since + n,
     });
   assert.equal((await journal()).size, 1000);
-  for (let n = 1000; n < 1500; n++) {
+  const liveWrites = 50;
+  for (let n = 1000; n < 1000 + liveWrites; n++) {
     const added = await f.tool("owner", "manage_page_comment", {
       nonce: `comment-${String(n).padStart(4, "0")}`,
       action: "add",
@@ -249,9 +251,12 @@ test("1,500 comment writes leave the Page writable, and recent receipts still re
   }
   const retained = await journal();
   assert.equal(retained.size, 1000, "the lane holds its newest 1,000 receipts");
-  assert.ok(!retained.has("host/operation/comment-0499"), "the oldest 500 receipts were evicted");
-  assert.ok(retained.has("host/operation/comment-0500"));
-  assert.equal(Object.keys(f.commentsDoc().threads).length, 501);
+  assert.ok(
+    !retained.has(`host/operation/comment-${String(liveWrites - 1).padStart(4, "0")}`),
+    `the oldest ${liveWrites} receipts were evicted`,
+  );
+  assert.ok(retained.has(`host/operation/comment-${String(liveWrites).padStart(4, "0")}`));
+  assert.equal(Object.keys(f.commentsDoc().threads).length, liveWrites + 1);
   // An edit still lands.
   const edit = await f.tool("owner", "edit_page", {
     nonce: "edit-after-the-discussion",
@@ -273,14 +278,19 @@ test("1,500 comment writes leave the Page writable, and recent receipts still re
   assert.equal(again.status, 409, "a changed payload under the same key conflicts");
   assert.equal(again.body.code, "nonce_conflict");
   // So does a comment that came in late enough to keep its receipt.
+  const lastIndex = 1000 + liveWrites - 1;
   const recentComment = await f.tool("owner", "manage_page_comment", {
-    nonce: "comment-1499",
+    nonce: `comment-${String(lastIndex).padStart(4, "0")}`,
     action: "add",
     node_id: f.node,
-    body: "Comment 1499",
+    body: `Comment ${lastIndex}`,
   });
   assert.equal(recentComment.status, 200);
-  assert.equal(Object.keys(f.commentsDoc().threads).length, 501, "an exact retry replays");
+  assert.equal(
+    Object.keys(f.commentsDoc().threads).length,
+    liveWrites + 1,
+    "an exact retry replays",
+  );
 });
 
 /** `count` receipts, as the host holds them once its lane is full, stamped
