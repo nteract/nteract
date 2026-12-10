@@ -135,7 +135,9 @@ const bundle = await build({
         }));
         // Counts imports, so a test can tell whether a route loaded it.
         build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          resolveDir: path.dirname(fileURLToPath(import.meta.url)),
           contents:
+            'import { ProjectPages as RealProjectPages } from "./ProjectPages.tsx";\n' +
             "globalThis.__editorImports = (globalThis.__editorImports ?? 0) + 1;\n" +
             'if (globalThis.__editorFails) throw new TypeError("Failed to fetch dynamically imported module");\n' +
             "export function onRendererUnavailable() {}\n" +
@@ -149,6 +151,7 @@ const bundle = await build({
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +
             "export const SourcesLine = pick('SourcesLine', () => null);\n" +
+            "export const ProjectPages = pick('ProjectPages', RealProjectPages);\n" +
             "export const CommentPopover = pick('CommentPopover', () => null);\n" +
             "export const WordgardEditor = pick('WordgardEditor', () => null);\n" +
             "export const orderedBlockIds = pick('orderedBlockIds', () => []);\n" +
@@ -1704,9 +1707,13 @@ test("Project and legacy links open the existing document editor and tree", asyn
     assert.equal(document.querySelector(".project-view"), null);
     assert.equal(document.querySelectorAll(".project-pages a").length, 1);
     assert.equal(toolCalls(app, "get_project"), 1, "resolved Project details are reused");
+    assert.ok(document.querySelector(".project-eyebrow"), "Project eyebrow is shown");
+    assert.equal(
+      document.querySelector(".project-eyebrow a"),
+      null,
+      "Project eyebrow is not a link",
+    );
     const count = opened.length;
-    await click(document.querySelector(".project-chip"));
-    assert.equal(opened.length, count, "Project chip retains the open document");
     history.pushState(null, "", `/p/${ROADMAP}`);
     await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
     assert.equal(
@@ -1955,7 +1962,7 @@ test("a directly granted content document opens without exposing Project access"
   assert.equal(toolCalls(app, "get_project"), 0);
   assert.equal(shownPagePath(), `/p/${ROADMAP}`);
   assert.equal(document.querySelector(".project-pages"), null);
-  assert.equal(document.querySelector(".project-chip"), null);
+  assert.equal(document.querySelector(".project-eyebrow"), null);
   assert.equal(sharing, null, "direct access never opens Project membership controls");
   assert.equal(document.querySelector(".document-print-title")?.textContent, "Shared document");
 });
@@ -1990,7 +1997,7 @@ test("a late document location cannot disclose a Project after an account change
   assert.equal(shownPagePath(), `/p/${ROADMAP}`, "late metadata cannot rewrite the URL");
   assert.equal(toolCalls(app, "get_project"), 0);
   assert.equal(projectListings.length, 0, "the stale Project tree is never requested");
-  assert.equal(document.querySelector(".project-chip"), null);
+  assert.equal(document.querySelector(".project-eyebrow"), null);
   assert.doesNotMatch(document.body.textContent, /Private Project/);
 });
 
@@ -2044,7 +2051,8 @@ test("a Project member sees shared tree rows but no structure controls", async (
   });
   await until(() => document.querySelector(".project-pages a"));
   assert.match(document.querySelector(".project-pages").textContent, /Member child/);
-  assert.equal(document.querySelector(".project-new-page"), null);
+  await click(document.querySelector(".project-pages .sub-pages-trigger"));
+  assert.equal(document.querySelector(".sub-pages-create"), null);
 });
 
 test("a Project tree keeps its rows when a return goes unanswered and drops them for another account", async (t) => {

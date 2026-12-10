@@ -1,4 +1,3 @@
-import "./sub-pages.css";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, Files, Plus, Search } from "lucide-react";
 import { ListingFooter, useConnected } from "./IndexViews.tsx";

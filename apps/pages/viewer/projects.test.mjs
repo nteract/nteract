@@ -17,7 +17,8 @@ import {
   watchPageLocation,
 } from "./projects.ts";
 import { runPageCreation } from "./page-create-machine.ts";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.tsx";
+import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
+import { ProjectPages } from "./ProjectPages.tsx";
 import { PagePicker } from "./PagePicker.tsx";
 
 const projectId = "prj_1a160b47-6df1-4983-81eb-489ca5a26812";
@@ -159,13 +160,16 @@ test("Project content lists its Pages from top-level roots, then a New Page row"
   );
   assert.match(html, /aria-label="Pages in Launch"/);
   assert.doesNotMatch(html, />Launch</, "Project content isn't a row");
-  assert.match(html, /Plan.*Detail.*Budget.*New Page/s);
+  assert.match(html, /3 Pages/);
+  assert.match(html, /Plan.*Budget.*\+1 more/s);
+  const emptyHtml = renderToStaticMarkup(
+    createElement(ProjectPages, { pages: [], onOpen() {}, onCreate() {} }),
+  );
+  assert.match(emptyHtml, /New Page/);
   assert.equal(
-    renderToStaticMarkup(
-      createElement(ProjectPages, { pages: [], onOpen() {}, onCreate() {} }),
-    ).match(/<li\b/g).length,
-    1,
-    "an empty Project shows only the New Page row",
+    renderToStaticMarkup(createElement(ProjectPages, { pages: [], onOpen() {} })),
+    "",
+    "a viewer on an empty Project sees no chrome",
   );
 });
 
@@ -198,18 +202,10 @@ test("document placement uses host-disclosed kind and leaves direct-only access 
   );
 });
 
-test("the Project chip says how many Pages and links to the Project view", () => {
-  for (const [count, text] of [
-    [0, "Project · 0 Pages"],
-    [1, "Project · 1 Page"],
-    [3, "Project · 3 Pages"],
-  ]) {
-    const html = renderToStaticMarkup(
-      createElement(ProjectChip, { projectId, count, onOpenProject() {} }),
-    );
-    assert.match(html, new RegExp(text));
-    assert.match(html, new RegExp(`href="/project/${projectId}"`));
-  }
+test("the Project eyebrow identifies the Project without rendering a clickable link", () => {
+  const html = renderToStaticMarkup(createElement(ProjectChip));
+  assert.match(html, /Project/);
+  assert.doesNotMatch(html, /<a\b/);
 });
 
 test("the picker offers New Page in the current Project and in Your items", () => {
