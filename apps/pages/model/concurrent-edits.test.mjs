@@ -13,7 +13,8 @@ import { blockMarkdown, parseAgentMarkdown, textPath } from "./richtext.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { stampSpans } from "./schema-features.ts";
 import { textSegments } from "./replace-match.ts";
-import { nodeAddressAt, nodeAddresses } from "./addresses.ts";
+import { blockAddresses, nodeIndexAt } from "./node-addresses.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { decode, encode, Paragraph, schema } from "../viewer/wordgard-model.ts";
@@ -27,13 +28,16 @@ import { freeing } from "../test/free-docs.mjs";
 const PROTECTED = "Protected passage";
 const ACTORS = ["0a".repeat(16), "0b".repeat(16)];
 
+const BASE_DOC = A.change(
+  A.from(createPageData({ pageId: PAGE_ID, title: "Concurrent" })),
+  (draft) => initializePage(draft),
+);
+const BASE_BLOCK_ID = orderedBlockIds(BASE_DOC)[0];
+
 function pageWith(tree) {
-  let doc = A.change(A.from(createPageData({ pageId: PAGE_ID, title: "Concurrent" })), (draft) =>
-    initializePage(draft),
-  );
-  const id = orderedBlockIds(doc)[0];
+  const id = BASE_BLOCK_ID;
   const spans = encode(tree);
-  doc = A.change(doc, (draft) => {
+  const doc = A.change(A.clone(BASE_DOC), (draft) => {
     draft.blocks[id].richText = "";
     A.updateSpans(draft, textPath(id), spans, updateSpansConfig);
     stampSpans(draft, spans);
@@ -61,11 +65,14 @@ function occurrence(nodeSegments, text, offset) {
  * enclosing node_id and occurrence within that node. */
 function words(doc, id) {
   const segments = textSegments(doc.blocks[id]);
+  const addresses = blockAddresses(A.spans(doc, textPath(id)));
+  const ids = nodeAddresses(doc, id);
   const byNode = new Map();
   const tagged = [];
   for (const segment of segments) {
     if (segment.text.includes(PROTECTED)) continue;
-    const nodeId = nodeAddressAt(doc, id, segment.offset);
+    const index = nodeIndexAt(addresses, segment.offset);
+    const nodeId = index >= 0 ? (ids[index] ?? null) : null;
     if (!nodeId) continue;
     if (!byNode.has(nodeId)) byNode.set(nodeId, []);
     byNode.get(nodeId).push(segment);
@@ -113,7 +120,7 @@ const intents = fc.array(intent, { minLength: 1, maxLength: 3 });
 /** The operation an intent names in `doc`, or null when it has no target. */
 function resolve(doc, id, { kind, pick, variant }) {
   if (kind === "delete_node") {
-    const outline = projectReadContent(doc, {}).outline;
+    const outline = projectReadContent(doc, { include_content: false }).outline;
     // The last node is the protected paragraph.
     const ids = outline.slice(0, -1).flatMap((entry) => (entry.node_id ? [entry.node_id] : []));
     if (!ids.length) return null;
@@ -198,31 +205,29 @@ test("concurrent targeted edits converge, read, and keep comment anchors", () =>
           const ab = keep(A.merge(A.clone(a.doc), b.doc));
           const ba = keep(A.merge(A.clone(b.doc), a.doc));
           assert.deepEqual(A.getHeads(ab).toSorted(), A.getHeads(ba).toSorted());
-          const spans = plainSpans(A.spans(ab, textPath(id)));
+          const abSpans = A.spans(ab, textPath(id));
+          const spans = plainSpans(abSpans);
           assert.deepEqual(plainSpans(A.spans(ba, textPath(id))), spans);
-          const label = JSON.stringify({ a: a.applied, b: b.applied, spans });
-          assert.equal(decode(A.spans(ab, textPath(id))).lossy, false, label);
+          const label = () => JSON.stringify({ a: a.applied, b: b.applied, spans });
+          if (decode(abSpans).lossy !== false) assert.fail(label());
           assert.equal(typeof blockMarkdown(ab.blocks[id], PAGE_ID), "string");
-          const outline = projectReadContent(ab, {}).outline;
+          const outline = projectReadContent(ab, { include_content: false }).outline;
           const ids = outline.flatMap((entry) => (entry.node_id ? [entry.node_id] : []));
-          assert.equal(new Set(ids).size, ids.length, label);
-          const kept = projectComments(ab, comments).find(
-            (entry) => entry.id === threads.protected,
-          ).selectionContext;
-          assert.equal(kept.status, "attached", label);
-          assert.equal(kept.text, PROTECTED, label);
+          if (new Set(ids).size !== ids.length) assert.fail(label());
+          const abComments = projectComments(ab, comments);
+          const kept = abComments.find((entry) => entry.id === threads.protected).selectionContext;
+          if (kept.status !== "attached" || kept.text !== PROTECTED) assert.fail(label());
           if (threads.generated) {
             // A merge detaches an anchor only when one peer's own edit did, and
             // a peer detaches one only by deleting text.
-            for (const peer of [a, b])
-              if (detached(peer.doc, comments, threads.generated))
-                assert.ok(deletes(peer.applied), label);
-            if (detached(ab, comments, threads.generated))
-              assert.ok(
-                detached(a.doc, comments, threads.generated) ||
-                  detached(b.doc, comments, threads.generated),
-                label,
-              );
+            const aDetached = detached(a.doc, comments, threads.generated);
+            const bDetached = detached(b.doc, comments, threads.generated);
+            if (aDetached && !deletes(a.applied)) assert.fail(label());
+            if (bDetached && !deletes(b.applied)) assert.fail(label());
+            const abDetached =
+              abComments.find((entry) => entry.id === threads.generated).selectionContext.status ===
+              "detached";
+            if (abDetached && !aDetached && !bDetached) assert.fail(label());
           }
         }),
     ),

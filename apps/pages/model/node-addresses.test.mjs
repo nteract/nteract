@@ -7,7 +7,7 @@
 //
 // Regenerate only when an input or an intended behavior changes:
 // PAGES_UPDATE_ADDRESSES=1 npm exec -- tsx --tsconfig tsconfig.runtime.json --test model/node-addresses.test.mjs
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -44,13 +44,26 @@ function textIndexes(addresses, spans) {
   return out;
 }
 
-function observe(spans) {
+const observedCache = new Map();
+after(() => {
+  for (const entry of observedCache.values()) {
+    if (entry.doc) A.free(entry.doc);
+  }
+  observedCache.clear();
+});
+
+function observe(spans, cacheKey) {
+  if (cacheKey !== undefined && observedCache.has(cacheKey)) {
+    return observedCache.get(cacheKey);
+  }
   const { doc, id } = pageWithSpans(spans);
   let tree;
   try {
     tree = nativeRead(doc.blocks[id], doc.page_id);
   } catch {
-    return { readable: false };
+    const out = { doc, id, readable: false };
+    if (cacheKey !== undefined) observedCache.set(cacheKey, out);
+    return out;
   }
   let outline = null;
   try {
@@ -59,26 +72,30 @@ function observe(spans) {
     // A shape read_page refuses has no outline.
   }
   const ids = readableNodeIds(doc, id, tree);
+  const docSpans = A.spans(doc, textPath(id));
   let addresses;
   try {
-    addresses = blockAddresses(A.spans(doc, textPath(id)));
+    addresses = blockAddresses(docSpans);
   } catch {
     addresses = null;
   }
-  return {
+  const out = {
     doc,
     id,
+    docSpans,
     observed: {
       ids: ids.map((entry) => entry.at),
       types: outline?.map((entry) => entry.type) ?? null,
       ...(addresses && {
         placed: addresses.placed,
         ranges: addresses.nodes.map(({ start, end }) => [start, end]),
-        text: textIndexes(addresses, A.spans(doc, textPath(id))),
+        text: textIndexes(addresses, docSpans),
       }),
     },
     outline,
   };
+  if (cacheKey !== undefined) observedCache.set(cacheKey, out);
+  return out;
 }
 
 test("frozen inputs are the ones the golden file was made from", () => {
@@ -106,7 +123,7 @@ test("node ids, outline entries and ranges match the frozen expectations", () =>
   );
   for (const { name, spans } of inputs) {
     const expected = golden.get(name);
-    const result = observe(spans);
+    const result = observe(spans, name);
     if (!result.observed) {
       assert.equal(expected.readable, false, name);
       continue;
@@ -137,8 +154,7 @@ test("node ids resolve to the frozen ranges, and passages address the frozen nod
   for (const { name, spans } of inputs) {
     const expected = golden.get(name);
     if (!expected.ranges) continue;
-    const { doc, id } = pageWithSpans(spans);
-    const path = textPath(id);
+    const { doc, id, docSpans } = observe(spans, name);
     const text = doc.blocks[id].richText;
     const observed = { ranges: [], text: [] };
     // Every node, and up to 8 text runs per input, keep the test quick.
@@ -161,7 +177,7 @@ test("node ids resolve to the frozen ranges, and passages address the frozen nod
       }
       let at = 0;
       let run = 0;
-      for (const span of A.spans(doc, path)) {
+      for (const span of docSpans) {
         if (span.type === "text" && run++ % step === 0) {
           const end = at + (/[\ud800-\udbff]/.test(text[at]) ? 2 : 1);
           observed.text.push(visibleRangeAddress(doc, id, at, end).index);
@@ -232,7 +248,7 @@ const UNMARKED = {
 test("every written node has an id, the first paragraph's included", () => {
   for (const { name, spans } of inputs) {
     if (Object.keys(UNMARKED).some((shape) => name === `shape/${shape}`)) continue;
-    const result = observe(spans);
+    const result = observe(spans, name);
     if (!result.observed || result.observed.placed === false) continue;
     assert.ok(
       result.observed.ids.every((at) => Number.isInteger(at)),
