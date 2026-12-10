@@ -4,7 +4,7 @@
 //   node scripts/e2e.mjs                  # the default suites
 //   node scripts/e2e.mjs --shard 1/4      # one balanced shard of the default suites
 //   node scripts/e2e.mjs wordgard images  # selected suites, opt-in ones included
-//   node scripts/e2e.mjs --list
+//   node scripts/e2e.mjs --list           # list all suites (add --shard 1/4 to preview a shard)
 //
 // Two suite kinds:
 // - `script`: a smoke that expects a running local Wordgard fixture. The runner
@@ -221,7 +221,8 @@ const SUITES = Object.freeze([
 ]);
 
 const args = process.argv.slice(2);
-let shardRaw = process.env.PAGES_E2E_SHARD || null;
+const envShard = process.env.PAGES_E2E_SHARD?.trim();
+let shardRaw = envShard ? envShard : null;
 const requested = [];
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
@@ -250,6 +251,10 @@ const baseSelected = requested.length
   ? SUITES.filter((suite) => requested.includes(suite.name))
   : SUITES.filter((suite) => !suite.optIn);
 const selected = shard ? partitionSuites(baseSelected, shard) : baseSelected;
+if (!selected.length)
+  throw new Error(
+    shard ? `No suites selected for shard ${shard.index}/${shard.total}.` : "No suites selected.",
+  );
 
 // Only these variables reach celld; fleet, object-store, and provider
 // credentials in the caller's shell stay out of the fixture.
@@ -438,6 +443,7 @@ async function runSuite(suite, attempt) {
   try {
     let command;
     let env = { ...process.env, CELLD_BIN: celld, ...suite.env };
+    delete env.PAGES_E2E_SHARD;
     if (suite.harness) {
       const [script, ...flags] = suite.harness;
       command = [script, "--skip-build", ...flags];

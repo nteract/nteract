@@ -27,6 +27,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pages-browser-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Every Page syncs with plain Automerge sync, so one leg covers it.
   # Suites are partitioned by duration weight across parallel shards.
@@ -36,9 +40,6 @@ jobs:
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:pages-e2e') &&
        (github.event.action != 'labeled' || github.event.label.name == 'ci:pages-e2e'))
-    concurrency:
-      group: pages-browser-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -95,7 +96,8 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm exec playwright install-deps chromium firefox
       # One retry per failed suite in a fresh fixture. A suite that passes only
-      # on retry is flaky; more than PAGES_E2E_MAX_FLAKY of them fail the shard.
+      # on retry is flaky; PAGES_E2E_MAX_FLAKY=1 applies per shard (at most one
+      # flaky suite per shard, up to four across the matrix).
       # Each shard runs ~5 minutes of suites before retries; leave room for
       # retries, setup, and artifact upload.
       - name: Run Pages browser E2E (shard ${{ matrix.shard }}/4)

@@ -2,12 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseShardSpec, partitionSuites } from "./e2e-shards.mjs";
 
-test("parseShardSpec accepts 1-based index/total and rejects malformed values", () => {
+test("parseShardSpec accepts 1-based index/total and rejects malformed or oversized values", () => {
   assert.deepEqual(parseShardSpec("1/4"), { index: 1, total: 4 });
   assert.deepEqual(parseShardSpec(" 4/4 "), { index: 4, total: 4 });
-  for (const bad of ["", "0/4", "5/4", "1/0", "1", "a/b", "-1/4"]) {
+  for (const bad of ["", "0/4", "5/4", "1/0", "1/65", "1", "a/b", "-1/4"]) {
     assert.throws(() => parseShardSpec(bad), /Invalid --shard value/);
   }
+});
+
+test("partitionSuites validates bounds and falls back to default weight for invalid weights", () => {
+  const suites = [
+    { name: "zero", weight: 0 },
+    { name: "neg", weight: -5 },
+    { name: "nan", weight: Number.NaN },
+    { name: "absent" },
+  ];
+  assert.throws(() => partitionSuites(suites, { index: 5, total: 4 }), /Invalid shard/);
+  assert.throws(() => partitionSuites(suites, { index: 1, total: 65 }), /Invalid shard/);
+  const shards = [1, 2].map((index) => partitionSuites(suites, { index, total: 2 }));
+  assert.deepEqual(
+    shards.map((s) => s.map((item) => item.name)),
+    [
+      ["zero", "nan"],
+      ["neg", "absent"],
+    ],
+  );
 });
 
 test("partitionSuites produces disjoint complete shards in original order", () => {
