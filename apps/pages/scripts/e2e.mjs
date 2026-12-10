@@ -2,6 +2,7 @@
 // loopback celld 0.6.3 with temporary state. Suites run one at a time.
 //
 //   node scripts/e2e.mjs                  # the default suites
+//   node scripts/e2e.mjs --shard 1/4      # one balanced shard of the default suites
 //   node scripts/e2e.mjs wordgard images  # selected suites, opt-in ones included
 //   node scripts/e2e.mjs --list
 //
@@ -25,6 +26,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
+import { parseShardSpec, partitionSuites } from "./e2e-shards.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 
@@ -39,12 +41,13 @@ const minute = 60_000;
 const sharing = (...flags) => ["scripts/local-sharing-e2e.mjs", ...flags];
 const SUITES = Object.freeze([
   { name: "footnotes", script: "scripts/footnotes-smoke.mjs", timeout: 2 * minute },
-  { name: "sources-panel", harness: sharing("--sources-panel"), timeout: 4 * minute },
+  { name: "sources-panel", harness: sharing("--sources-panel"), timeout: 4 * minute, weight: 24 },
   { name: "published-preview", script: "scripts/preview-smoke.mjs", timeout: 3 * minute },
   {
     name: "wordgard",
     script: "scripts/wordgard-smoke.mjs",
     timeout: 5 * minute,
+    weight: 74,
   },
   {
     name: "rich-comments",
@@ -75,26 +78,31 @@ const SUITES = Object.freeze([
     name: "comments-review",
     script: "scripts/comments-review-smoke.mjs",
     timeout: 3 * minute,
+    weight: 40,
   },
   {
     name: "editable-table",
     script: "scripts/editable-table-smoke.mjs",
     timeout: 3 * minute,
+    weight: 16,
   },
   {
     name: "navigation",
     script: "scripts/navigation-smoke.mjs",
     timeout: 3 * minute,
+    weight: 18,
   },
   {
     name: "heading-anchors",
     script: "scripts/heading-anchors-smoke.mjs",
     timeout: 3 * minute,
+    weight: 14,
   },
   {
     name: "page-links",
     script: "scripts/page-links-smoke.mjs",
     timeout: 3 * minute,
+    weight: 46,
   },
   {
     name: "passages",
@@ -121,11 +129,13 @@ const SUITES = Object.freeze([
     name: "typing",
     script: "scripts/typing-batch-smoke.mjs",
     timeout: 3 * minute,
+    weight: 30,
   },
   {
     name: "editor-chrome",
     script: "scripts/editor-chrome-smoke.mjs",
     timeout: 3 * minute,
+    weight: 36,
   },
   {
     name: "title-warning",
@@ -148,17 +158,17 @@ const SUITES = Object.freeze([
     script: "scripts/schema-features-smoke.mjs",
     timeout: 3 * minute,
   },
-  { name: "task-lists", harness: sharing("--task-lists"), timeout: 3 * minute },
-  { name: "images", harness: sharing("--images"), timeout: 4 * minute },
+  { name: "task-lists", harness: sharing("--task-lists"), timeout: 3 * minute, weight: 19 },
+  { name: "images", harness: sharing("--images"), timeout: 4 * minute, weight: 19 },
   { name: "starter-pages", harness: sharing("--starter-pages"), timeout: 4 * minute },
-  { name: "datasets", harness: sharing("--datasets"), timeout: 4 * minute },
-  { name: "views", harness: sharing("--views"), timeout: 6 * minute },
+  { name: "datasets", harness: sharing("--datasets"), timeout: 4 * minute, weight: 26 },
+  { name: "views", harness: sharing("--views"), timeout: 6 * minute, weight: 44 },
   { name: "views-layout", harness: sharing("--views-layout"), timeout: 4 * minute },
-  { name: "views-stored", harness: sharing("--views-stored"), timeout: 4 * minute },
+  { name: "views-stored", harness: sharing("--views-stored"), timeout: 4 * minute, weight: 14 },
   { name: "mcp-images", harness: sharing("--mcp-images"), timeout: 4 * minute },
-  { name: "sharing", harness: sharing(), timeout: 4 * minute },
-  { name: "commenter", harness: sharing("--commenter"), timeout: 4 * minute },
-  { name: "admission", harness: sharing("--admission"), timeout: 4 * minute },
+  { name: "sharing", harness: sharing(), timeout: 4 * minute, weight: 29 },
+  { name: "commenter", harness: sharing("--commenter"), timeout: 4 * minute, weight: 15 },
+  { name: "admission", harness: sharing("--admission"), timeout: 4 * minute, weight: 21 },
   {
     name: "domain-view",
     harness: sharing("--domain-view"),
@@ -185,40 +195,61 @@ const SUITES = Object.freeze([
   },
   { name: "revocation", harness: sharing("--revocation"), timeout: 4 * minute },
   { name: "listing-return", harness: sharing("--listing-return"), timeout: 3 * minute },
-  { name: "projects", harness: sharing("--projects"), timeout: 6 * minute },
+  { name: "projects", harness: sharing("--projects"), timeout: 6 * minute, weight: 45 },
   { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
   {
     name: "content-activity",
     harness: sharing("--content-activity"),
     timeout: 3 * minute,
+    weight: 82,
   },
   // Two celld restarts, for the backfill.
-  { name: "search", harness: sharing("--search"), timeout: 4 * minute },
-  { name: "cards", harness: sharing("--cards"), timeout: 4 * minute },
+  { name: "search", harness: sharing("--search"), timeout: 4 * minute, weight: 16 },
+  { name: "cards", harness: sharing("--cards"), timeout: 4 * minute, weight: 79 },
   { name: "home-boot", harness: sharing("--home-boot"), timeout: 3 * minute },
   // Its shrink check waits out the host's one upload per theme a minute.
-  { name: "card-images", harness: sharing("--card-images"), timeout: 6 * minute },
-  { name: "card-alarm", harness: sharing("--card-alarm"), timeout: 6 * minute },
-  { name: "card-backfill", harness: sharing("--card-backfill"), timeout: 6 * minute },
-  { name: "render-link", harness: sharing("--render-link"), timeout: 3 * minute },
+  { name: "card-images", harness: sharing("--card-images"), timeout: 6 * minute, weight: 95 },
+  { name: "card-alarm", harness: sharing("--card-alarm"), timeout: 6 * minute, weight: 65 },
+  { name: "card-backfill", harness: sharing("--card-backfill"), timeout: 6 * minute, weight: 26 },
+  { name: "render-link", harness: sharing("--render-link"), timeout: 3 * minute, weight: 14 },
   {
     name: "oauth",
     harness: ["scripts/local-oauth-e2e.mjs"],
     timeout: 4 * minute,
+    weight: 45,
   },
 ]);
 
 const args = process.argv.slice(2);
+let shardRaw = process.env.PAGES_E2E_SHARD || null;
+const requested = [];
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === "--shard") {
+    shardRaw = args[++i] ?? "";
+  } else if (arg.startsWith("--shard=")) {
+    shardRaw = arg.slice("--shard=".length);
+  } else if (!arg.startsWith("--")) {
+    requested.push(arg);
+  }
+}
+const shard = shardRaw !== null ? parseShardSpec(shardRaw) : null;
 if (args.includes("--list")) {
-  for (const suite of SUITES) console.log(suite.name + (suite.optIn ? " (opt-in)" : ""));
+  const listed = shard
+    ? partitionSuites(
+        SUITES.filter((s) => !s.optIn),
+        shard,
+      )
+    : SUITES;
+  for (const suite of listed) console.log(suite.name + (suite.optIn ? " (opt-in)" : ""));
   process.exit(0);
 }
-const requested = args.filter((arg) => !arg.startsWith("--"));
 const unknown = requested.filter((name) => !SUITES.some((suite) => suite.name === name));
 if (unknown.length) throw new Error(`Unknown suite(s): ${unknown.join(", ")}. Use --list.`);
-const selected = requested.length
+const baseSelected = requested.length
   ? SUITES.filter((suite) => requested.includes(suite.name))
   : SUITES.filter((suite) => !suite.optIn);
+const selected = shard ? partitionSuites(baseSelected, shard) : baseSelected;
 
 // Only these variables reach celld; fleet, object-store, and provider
 // credentials in the caller's shell stay out of the fixture.
@@ -464,7 +495,10 @@ const maxFlaky = envInteger("PAGES_E2E_MAX_FLAKY", 1, SUITES.length);
 // whole list in summary.json, and a row in the GitHub step summary.
 const stepSummary = process.env.GITHUB_STEP_SUMMARY;
 const summarize = (text) => (stepSummary ? appendFile(stepSummary, text) : undefined);
-await summarize("### Pages browser E2E\n\n| Suite | Result | Seconds |\n| --- | --- | --- |\n");
+const heading = shard
+  ? `### Pages browser E2E (shard ${shard.index}/${shard.total})`
+  : "### Pages browser E2E";
+await summarize(`${heading}\n\n| Suite | Result | Seconds |\n| --- | --- | --- |\n`);
 const results = [];
 for (const suite of selected) {
   if (interrupted) break;

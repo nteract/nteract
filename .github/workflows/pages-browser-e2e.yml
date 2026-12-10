@@ -29,8 +29,9 @@ permissions:
 
 jobs:
   # Every Page syncs with plain Automerge sync, so one leg covers it.
+  # Suites are partitioned by duration weight across parallel shards.
   browser-e2e:
-    name: Pages browser E2E (local celld)
+    name: Pages browser E2E (shard ${{ matrix.shard }}/4)
     if: >-
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:pages-e2e') &&
@@ -39,7 +40,11 @@ jobs:
       group: pages-browser-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: apps/pages
@@ -90,20 +95,20 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm exec playwright install-deps chromium firefox
       # One retry per failed suite in a fresh fixture. A suite that passes only
-      # on retry is flaky; more than PAGES_E2E_MAX_FLAKY of them fail the job.
-      # A full run can take 25 minutes before retries. Leave room for retries
-      # and keep five minutes outside the step for setup and artifact upload.
-      - name: Run Pages browser E2E
-        timeout-minutes: 35
+      # on retry is flaky; more than PAGES_E2E_MAX_FLAKY of them fail the shard.
+      # Each shard runs ~5 minutes of suites before retries; leave room for
+      # retries, setup, and artifact upload.
+      - name: Run Pages browser E2E (shard ${{ matrix.shard }}/4)
+        timeout-minutes: 15
         env:
           PAGES_E2E_RETRIES: "1"
           PAGES_E2E_MAX_FLAKY: "1"
-        run: pnpm run e2e
+        run: pnpm run e2e -- --shard ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload E2E artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: pages-browser-e2e
+          name: pages-browser-e2e-shard-${{ matrix.shard }}
           path: apps/pages/test-results/
           retention-days: 7
           if-no-files-found: ignore

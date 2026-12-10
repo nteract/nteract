@@ -1,7 +1,7 @@
 name: Pages experiment
 
-# Typecheck, build, unit tests and a release package check for Pages. Browser
-# E2E runs in pages-browser-e2e.yml.
+# Unit tests and release package check for Pages. Typecheck and build run in
+# build.yml (Pages typecheck); browser E2E runs in pages-browser-e2e.yml.
 
 on:
   pull_request:
@@ -51,32 +51,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: Pages and authenticated Automerge integration
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/pages
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: "24"
-          package-manager-cache: false
-      - name: Install workspace dependencies for Pages
-        working-directory: .
-        run: pnpm install --frozen-lockfile --filter @nteract/pages...
-      - name: Prepare pinned upstream packages
-        run: pnpm run setup
-      - name: Typecheck Pages
-        run: pnpm run typecheck
-      - name: Build native Pages Worker and browser
-        run: pnpm run build
-
   # Builds the release package from a tree no test has run in, with the steps
   # pages-package-release.yml runs on main, then checks the archive the way that
   # workflow's publish job does before it attests. A source change that would
