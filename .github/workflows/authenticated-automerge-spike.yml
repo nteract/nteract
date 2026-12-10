@@ -142,12 +142,9 @@ jobs:
             echo "- entries: $(wc -l < "$members" | tr -d ' ')"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The native suite is most of the gate's wall time, so it runs as parallel
-  # shards of the same file list. Node sorts the test files and gives file k to
-  # shard (k mod total) + 1, so the legs are disjoint and together run every
-  # file. The total is the matrix length: list each shard number once, 1..N.
-  # --test-shard goes through NODE_OPTIONS because Node only reads it before
-  # the file list, and the package script ends with the file globs.
+  # The native suite is most of the gate's wall time, so it runs as duration-
+  # balanced parallel shards. native-shards.mjs packs the heaviest test files
+  # across shards (LPT) so every leg finishes near the same wall-clock time.
   native:
     name: Native Pages model, policy, and MCP (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
@@ -174,6 +171,4 @@ jobs:
       - name: Prepare pinned upstream packages
         run: pnpm run setup
       - name: Test native Pages model, policy, and MCP
-        env:
-          NODE_OPTIONS: --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}
-        run: pnpm test
+        run: node scripts/native-shards.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
