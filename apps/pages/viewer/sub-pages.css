@@ -191,6 +191,13 @@
 .project-pages-add:hover:not(:disabled) {
   color: var(--foreground);
 }
+.sub-pages-skeleton {
+  display: inline-block;
+  width: 6rem;
+  height: 1.25rem;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
 .sub-pages-footer {
   margin-top: 0.25rem;
   padding-top: 0.25rem;
@@ -218,8 +225,8 @@
     display: none;
   }
   .sub-pages-trigger {
-    min-height: 36px;
-    padding-inline: 0.55rem;
+    min-height: 44px;
+    padding-inline: 0.65rem;
   }
   .sub-pages-item,
   .sub-pages-create {

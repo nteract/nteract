@@ -781,7 +781,10 @@ try {
   await expect(chip).toHaveText("Project", { timeout: 60000 });
   await expect(phone.getByRole("navigation", { name: "Breadcrumbs" })).toHaveCount(0);
   const projectPages = phone.getByRole("navigation", { name: `Pages in ${title}` });
-  await projectPages.getByRole("button", { name: /\d+ Pages?/ }).tap();
+  const pagesTrigger = projectPages.getByRole("button", { name: /\d+ Pages?/ });
+  const triggerHeight = (await pagesTrigger.boundingBox()).height;
+  assert.ok(triggerHeight >= 44, `the Project Pages trigger is ${triggerHeight}px tall at 640px`);
+  await pagesTrigger.tap();
   await expect(projectPages.getByRole("link", { name: "Roadmap" })).toBeVisible();
   await fitsScreen("the Project at 640px");
   await minimumRowHeight(projectPages.getByRole("list"));

@@ -162,6 +162,11 @@ test("Project content lists its Pages from top-level roots, then a New Page row"
   assert.doesNotMatch(html, />Launch</, "Project content isn't a row");
   assert.match(html, /3 Pages/);
   assert.match(html, /Plan.*Budget.*\+1 more/s);
+  const loadingHtml = renderToStaticMarkup(
+    createElement(ProjectPages, { title: "Launch", pages: null, onOpen() {}, onCreate() {} }),
+  );
+  assert.match(loadingHtml, /aria-busy="true"/);
+  assert.doesNotMatch(loadingHtml, /New Page/, "loading state does not flash New Page");
   const emptyHtml = renderToStaticMarkup(
     createElement(ProjectPages, { pages: [], onOpen() {}, onCreate() {} }),
   );

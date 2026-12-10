@@ -40,7 +40,7 @@ export function ProjectPages({
       if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       setOpen(false);
       triggerRef.current?.focus({ preventScroll: true });
@@ -53,8 +53,22 @@ export function ProjectPages({
     };
   }, [open]);
 
-  const rows: ProjectTreeRow[] = projectTree(pages ?? []);
   const label = `Pages in ${title || "Project"}`;
+
+  if (pages === null) {
+    return (
+      <nav
+        className="sub-pages-line project-pages"
+        aria-label={label}
+        aria-busy="true"
+        ref={containerRef}
+      >
+        <span className="sub-pages-skeleton" aria-hidden="true" />
+      </nav>
+    );
+  }
+
+  const rows: ProjectTreeRow[] = projectTree(pages);
 
   if (rows.length === 0) {
     if (!onCreate) return null;

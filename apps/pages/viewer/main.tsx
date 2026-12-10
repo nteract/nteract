@@ -2909,6 +2909,7 @@ function App() {
                   placement?.project_id &&
                   placement.kind === "project" && (
                     <editorModule.ProjectPages
+                      key={placement.project_id}
                       title={placementProject?.title}
                       pages={projectPagesShown ? projectPagesList : null}
                       onOpen={open}
