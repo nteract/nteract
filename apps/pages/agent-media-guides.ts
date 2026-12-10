@@ -322,6 +322,48 @@ function componentsGuide(origin: string) {
 | --- | --- |
 ${rows.join("\n")}
 
+## Choose the right control
+
+Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls match the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme automatically:
+
+| Interaction | Control |
+| --- | --- |
+| Switch views, modes, or chart tabs | \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\` |
+| Segmented single- or multi-choice filter | \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\` |
+| Binary on/off setting | \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\` |
+| Mutually exclusive list of options | \`RadioGroup\` (\`RadioGroupItem\`) from \`@/components/ui/radio-group\` |
+| Multi-select filter or boolean flag | \`Checkbox\` + \`Label\` from \`@/components/ui/checkbox\` and \`@/components/ui/label\` |
+| Numeric threshold or range | \`Slider\` from \`@/components/ui/slider\` |
+| Compact dropdown (5+ options) | \`Select\` from \`@/components/ui/select\` |
+
+Reserve \`Badge\` for non-interactive status labels and \`Button\` for one-shot actions (reset, export, bookmark).
+
+## Segmented controls, tabs and switches
+
+Use \`Tabs\` for switching panels or chart modes, \`ToggleGroup\` (\`type="single"\` with \`onValueChange={(v) => v && setMetric(v)}\` so clicking the active item keeps a selection) for segmented metric/granularity pickers, and \`Switch\` + \`Label\` for binary toggles:
+
+\`\`\`js
+import { createElement as h, useState } from "react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+
+function ChartControls({ view, onViewChange, metric, onMetricChange, logScale, onLogScaleChange }) {
+  return h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px", marginBottom: "12px" } },
+    h(Tabs, { value: view, onValueChange: onViewChange },
+      h(TabsList, null,
+        h(TabsTrigger, { value: "trend" }, "Trend"),
+        h(TabsTrigger, { value: "breakdown" }, "Breakdown"))),
+    h(ToggleGroup, { type: "single", variant: "outline", value: metric, onValueChange: (v) => v && onMetricChange(v) },
+      h(ToggleGroupItem, { value: "daily" }, "Daily"),
+      h(ToggleGroupItem, { value: "weekly" }, "Weekly")),
+    h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+      h(Switch, { id: "log-scale", checked: logScale, onCheckedChange: onLogScaleChange }),
+      h(Label, { htmlFor: "log-scale" }, "Log scale")));
+}
+\`\`\`
+
 ## Filter a chart
 
 Use a single-thumb Slider for a numeric cutoff. Pass a one-element array as its value and unpack the array in onValueChange. For a category filter, give Checkbox a visible label and use onCheckedChange to update the selection. Filter the chart rows from the same React state.
@@ -345,7 +387,7 @@ Use PopoverTrigger with asChild around a Button that reports the selection count
 
 For keyboard search, compose CommandInput, CommandList, CommandEmpty and CommandItem inside a Command. Give each item a stable value and use onSelect to update the selected ID. Use Select for a fixed single-choice layer, Dialog with DialogTitle for details, and TooltipProvider around labeled toolbar buttons with TooltipTrigger asChild.
 
-Floating panels stay within the iframe. Prefer inline controls (\`RadioGroup\`, \`Toggle\`, \`ToggleGroup\`, \`Tabs\`, \`Accordion\`, \`Collapsible\`, \`Textarea\`, \`Separator\`, \`Progress\`, and \`Notice\` with default \`variant="card"\`) when a compact view does not need a floating overlay; use \`Skeleton\` for known loading shapes and \`Spinner\` only in tight spaces. \`CollapsibleTrigger\` is unstyled by default, so wrap a \`Button\` with \`asChild\` or style it directly.
+Floating panels stay within the iframe. Prefer inline controls (\`Tabs\`, \`ToggleGroup\`, \`Toggle\`, \`Switch\`, \`RadioGroup\`, \`Accordion\`, \`Collapsible\`, \`Textarea\`, \`Separator\`, \`Progress\`, and \`Notice\` with default \`variant="card"\`) when a compact view does not need a floating overlay; use \`Skeleton\` for known loading shapes and \`Spinner\` only in tight spaces. \`CollapsibleTrigger\` is unstyled by default, so wrap a \`Button\` with \`asChild\` or style it directly.
 
 When a view does use \`Popover\`, \`Select\`, \`DropdownMenu\`, or \`Dialog\`, give the container enough height for the picker, constrain the panel width and height to the available viewport, and make the list scroll. For hover tooltips that must overhang a short iframe, use \`host.setTooltip?.(...)\` as shown in ${link(origin, "/llms/views.txt", "Rendering and views")}. Save and load need a storage choice: React state lasts for one mount, while a preset intended to survive remounts can be supplied as a Page source.
 
@@ -424,6 +466,66 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
   return `For a Parquet or CSV table, use insert_node with type dataframe. For a custom JavaScript chart, control or React component, create a module view. A source names bytes. A view connects an entry module to its inputs. A view node places it on the Page.
 
 ${VISUAL_CHOICE_ADVICE}
+
+## Choose a charting library
+
+Inside a module view, use a hosted charting library instead of hand-coding raw \`<svg>\` charts (axes, ticks, bars, lines, sankey flows, or legends). Chart libraries handle responsive sizing, crisp scales, accessible tooltips, and theme tokens out of the box:
+
+| Visual | Use |
+| --- | --- |
+| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative \`vega-lite\` view with \`view_type: "vega-lite"\` when no custom controls are needed) |
+| Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
+| Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
+| Street maps / geographic boundaries | \`maplibre-gl\` or \`@observablehq/plot\` + \`topojson-client\` |
+| Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
+| Bespoke non-chart diagrams or custom overlays | Raw SVG only when no charting library fits, using \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
+
+## Interactive controls
+
+Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls follow the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme:
+
+- Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
+- Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
+- Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
+- Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
+
+\`\`\`js
+import { createElement as h, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import * as Plot from "@observablehq/plot";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+
+function MetricChart({ rows }) {
+  const [metric, setMetric] = useState("people");
+  const [showTip, setShowTip] = useState(true);
+  const chartRef = useRef(null);
+  useEffect(() => {
+    const plot = Plot.barY(rows, { x: "day", y: metric, tip: showTip }).plot();
+    chartRef.current.replaceChildren(plot);
+    return () => plot.remove();
+  }, [rows, metric, showTip]);
+  return h("div", null,
+    h("div", { style: { display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" } },
+      h(ToggleGroup, { type: "single", variant: "outline", value: metric, onValueChange: (v) => v && setMetric(v) },
+        h(ToggleGroupItem, { value: "people" }, "People"),
+        h(ToggleGroupItem, { value: "sessions" }, "Sessions")),
+      h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+        h(Switch, { id: "tips", checked: showTip, onCheckedChange: setShowTip }),
+        h(Label, { htmlFor: "tips" }, "Tooltips"))),
+    h("div", { ref: chartRef }));
+}
+
+export async function render({ model, el }) {
+  const rows = await model.get("activity").csv();
+  const root = createRoot(el);
+  root.render(h(MetricChart, { rows }));
+  return () => root.unmount();
+}
+\`\`\`
+
+See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.
 
 ## Create a JavaScript view
 
@@ -508,8 +610,6 @@ export function render({ el, model, signal }) {
   };
 }
 \`\`\`
-
-For shadcn controls and Lucide icons, see ${link(origin, "/llms/components.txt", "View components and icons")} for the supported imports and a complete React example.
 
 For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
 
@@ -599,7 +699,7 @@ A view runs in a sandboxed frame with an opaque origin.
 
 - Scripts: import libraries by name from ${link(origin, "/llms/libraries.txt", "Hosted view libraries")} and imports first. Beyond those, a script may come from any https: host, inline or a blob, so a library that ships only as a classic (UMD) bundle can load with a script element. There is no eval: eval and new Function throw. WebAssembly compiles.
 - Network: fetch and WebSocket may reach any host, but not a data: or blob: URL. A server sees Origin: null, so a cross-origin read needs a CORS answer that allows any origin. Images and media load from any host; fonts from https: or data:; stylesheets from https: or inline; workers only from a blob. Nested frames are refused.
-- Layout: the frame's base styles set a 14px system font and the Page's background. Buttons and range inputs have min-height: 44px, so a compact control sets its own min-height. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
+- Layout: the frame's base styles set a 14px system font and the Page's background. Prefer \`@/components/ui/*\` controls (\`Tabs\`, \`ToggleGroup\`, \`Switch\`, \`Slider\`) over raw \`<button>\` or \`<input>\` elements; raw buttons and range inputs have min-height: 44px. html clips vertical overflow, so content drawn below the body, such as a popup past the last row, is cut off.
 - Height: the frame grows to the body's height by itself, up to 100000 px. Don't set a height on the view or give the whole view an inner scroller.
 - Errors: a view that throws while it mounts shows its message to the person looking at the Page, with a Retry button. No tool returns that message to you: set_view checks the module's imports and reports warnings in its receipt, but never runs the view. Dry-run locally with ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} before uploading, or keep the module small and defensive.${renderLinks ? " After saving the view, the set_view receipt carries a preview link that shows what it draws, described in See what a view draws below." : ""}
 
