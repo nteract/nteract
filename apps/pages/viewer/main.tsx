@@ -81,7 +81,7 @@ import { editorFor } from "./editor-focus.ts";
 // The cold Page preview and the live editor share these prose rules.
 import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.tsx";
+import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
 import { InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
@@ -2823,11 +2823,7 @@ function App() {
                   />
                 )}
                 {placement?.kind === "project" && placement.project_id ? (
-                  <ProjectChip
-                    projectId={placement.project_id}
-                    count={projectPagesShown ? projectPagesList.length : null}
-                    onOpenProject={(id) => openProject(id)}
-                  />
+                  <ProjectChip />
                 ) : (
                   <Breadcrumbs
                     crumbs={placement?.breadcrumbs ?? []}
@@ -2909,6 +2905,22 @@ function App() {
                     open={sourcesOpen}
                   />
                 )}
+                {editorModule.ProjectPages &&
+                  placement?.project_id &&
+                  placement.kind === "project" && (
+                    <editorModule.ProjectPages
+                      key={placement.project_id}
+                      title={placementProject?.title}
+                      pages={projectPagesShown ? projectPagesList : null}
+                      onOpen={open}
+                      onCreate={
+                        addsToProject
+                          ? () => createIn({ project_id: placement.project_id! })
+                          : undefined
+                      }
+                      creating={creating}
+                    />
+                  )}
                 {editorModule.SubPages &&
                   placement?.kind === "page" &&
                   session &&
@@ -2978,19 +2990,6 @@ function App() {
                   <button type="button" className="writing-continuation" onClick={continueWriting}>
                     <span className="writing-continuation-label">Continue writing</span>
                   </button>
-                )}
-                {placement?.project_id && placement.kind === "project" && (
-                  <ProjectPages
-                    title={placementProject?.title}
-                    pages={projectPagesShown ? projectPagesList : null}
-                    onOpen={open}
-                    onCreate={
-                      addsToProject
-                        ? () => createIn({ project_id: placement.project_id! })
-                        : undefined
-                    }
-                    creating={creating}
-                  />
                 )}
               </article>
               {editorModule.MarginThreads && marginRequested() && !sidePanel && (

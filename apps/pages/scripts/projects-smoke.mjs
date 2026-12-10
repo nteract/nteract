@@ -291,15 +291,18 @@ try {
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await expect(owner.locator("wg-content").first()).toHaveAttribute("contenteditable", "true");
   await expect(owner).toHaveURL(projectUrl(origin, project));
-  const list = owner.getByRole("region", { name: `Pages in ${title}` }).getByRole("list");
+  const projectNav = owner.getByRole("navigation", { name: `Pages in ${title}` });
+  await expect(owner.locator(".project-eyebrow")).toHaveText("Project");
+  await expect(owner.locator(".project-eyebrow a")).toHaveCount(0);
+  await expect(projectNav.getByRole("button", { name: /2 Pages/ })).toBeVisible();
+  await projectNav.getByRole("button", { name: /2 Pages/ }).click();
+  const list = projectNav.getByRole("list");
   // Project content and its tree share one editor; the content document is not a row.
-  await expect(list.locator("> li:not(.project-new-page)")).toHaveCount(2);
-  await expect(
-    owner.getByRole("navigation", { name: "Project", exact: true }).getByRole("link"),
-  ).toHaveAttribute("href", `/project/${project.project_id}`);
+  await expect(list.locator("> li")).toHaveCount(2);
   await expect(list.getByRole("link", { name: "Roadmap" })).toBeVisible();
   await expect(list.getByRole("link", { name: "Q4 plan" })).toBeVisible();
   await owner.screenshot({ path: `${output}/projects-view.png` });
+  await owner.keyboard.press("Escape");
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   const sharing = owner.getByRole("dialog", { name: "Share Project", exact: true });
   const inviteEmail = sharing.getByLabel("Invite by email", { exact: true });
@@ -340,6 +343,7 @@ try {
   await owner.setViewportSize({ width: 1280, height: 900 });
   complete("The browser opened the unified Project editor and Page tree from an /s/ link");
 
+  await projectNav.getByRole("button", { name: /2 Pages/ }).click();
   await list.getByRole("link", { name: "Q4 plan" }).click();
   await expect(owner.locator("wg-content").first()).toContainText("The fourth quarter.", {
     timeout: 30000,
@@ -382,7 +386,11 @@ try {
   await switcher.getByRole("button", { name: "Close Pages" }).click();
   complete("Breadcrumbs led back to the Project, and the switcher lists it");
 
-  await oneLineButton(owner, "New Page", "the Project at 1280px");
+  await owner
+    .getByRole("navigation", { name: `Pages in ${title}` })
+    .getByRole("button", { name: /\d+ Pages?/ })
+    .click();
+  await expect(owner.getByRole("button", { name: "New Page" })).toBeVisible();
   await owner.getByRole("button", { name: "New Page" }).click();
   await expect(owner.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
   await expect(owner.getByRole("navigation", { name: "Breadcrumbs" })).toContainText(title);
@@ -750,9 +758,11 @@ try {
   await phone.screenshot({ path: `${output}/projects-mobile.png` });
   await projectRow.getByRole("link", { name: title, exact: true }).tap();
   await expect(phone).toHaveURL(projectUrl(origin, project));
-  await expect(phone.getByRole("region", { name: `Pages in ${title}` })).toBeVisible();
+  const mobileProjectNav = phone.getByRole("navigation", { name: `Pages in ${title}` });
+  await expect(mobileProjectNav).toBeVisible();
   await expect(phone.locator("wg-content").first()).toContainText("Where the launch lives.");
   await fitsScreen("the Project");
+  await mobileProjectNav.getByRole("button", { name: /\d+ Pages?/ }).tap();
   await oneLineButton(phone, "New Page", "the Project");
   await phone.screenshot({ path: `${output}/project-mobile.png` });
   await phone.goBack();
@@ -762,21 +772,22 @@ try {
     "/projects lists the Project with its description, opens it with New Page on one line, and Back returns",
   );
 
-  // The Project at the 640px breakpoint: a Project chip instead of a crumb
-  // repeating the title, the Project's Pages under the body, and an inline
-  // New Page row that adds one at the top level and opens it.
+  // The Project at the 640px breakpoint: a quiet Project eyebrow instead of a crumb
+  // repeating the title, the Project's Pages under the title, and an inline
+  // New Page action in the popover that adds one at the top level and opens it.
   await phone.setViewportSize({ width: 640, height: 900 });
   await phone.goto(`${origin}/project/${project.project_id}`);
-  const chip = phone.getByRole("navigation", { name: "Project" }).getByRole("link");
-  await expect(chip).toHaveText(/^Project · \d+ Pages?$/, { timeout: 60000 });
-  await expect(chip).toHaveAttribute("href", `/project/${project.project_id}`);
+  const chip = phone.locator(".project-eyebrow");
+  await expect(chip).toHaveText("Project", { timeout: 60000 });
   await expect(phone.getByRole("navigation", { name: "Breadcrumbs" })).toHaveCount(0);
-  const projectPages = phone.getByRole("region", { name: `Pages in ${title}` });
+  const projectPages = phone.getByRole("navigation", { name: `Pages in ${title}` });
+  const pagesTrigger = projectPages.getByRole("button", { name: /\d+ Pages?/ });
+  const triggerHeight = (await pagesTrigger.boundingBox()).height;
+  assert.ok(triggerHeight >= 44, `the Project Pages trigger is ${triggerHeight}px tall at 640px`);
+  await pagesTrigger.tap();
   await expect(projectPages.getByRole("link", { name: "Roadmap" })).toBeVisible();
   await fitsScreen("the Project at 640px");
   await minimumRowHeight(projectPages.getByRole("list"));
-  const chipHeight = (await chip.boundingBox()).height;
-  assert.ok(chipHeight >= 44, `the Project chip is ${chipHeight}px tall at 640px`);
   await phone.screenshot({ path: `${output}/project-editor-640.png` });
   const beforeRowCreate = await ok("owner", "list_pages", { project_id: project.project_id });
   // A double tap: both clicks land before React disables the row. The
@@ -891,7 +902,7 @@ try {
     timeout: 30000,
   });
   await expect(alice.getByRole("navigation", { name: "Project", exact: true })).toHaveCount(0);
-  await expect(alice.getByRole("region", { name: `Pages in ${title}` })).toHaveCount(0);
+  await expect(alice.getByRole("navigation", { name: `Pages in ${title}` })).toHaveCount(0);
   // "editor" is alice's fixture API key.
   const aliceContent = await ok("editor", "read_page", {
     page_id: project.document_id,
@@ -1481,7 +1492,7 @@ try {
     await expect(tab.locator("wg-content").first()).toContainText("Where the team writes.", {
       timeout: 30000,
     });
-    const teamList = tab.getByRole("region", { name: `Pages in ${teamTitle}` });
+    const teamList = tab.getByRole("navigation", { name: `Pages in ${teamTitle}` });
     await expect(teamList.getByRole("link", { name: "Alice's agenda" })).toBeVisible({
       timeout: 30000,
     });
@@ -1489,6 +1500,7 @@ try {
   };
   {
     const { memberContext, tab, teamList } = await memberTab("bob@localhost");
+    await teamList.getByRole("button", { name: /\d+ Pages?/ }).click();
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
     await tab.goto(`${origin}/?show=owned&project=${team.project_id}`);
     await expect(tab.getByRole("link", { name: "Open Project", exact: true })).toBeVisible();
@@ -1503,6 +1515,7 @@ try {
   }
   {
     const { memberContext, tab, teamList } = await memberTab("alice@localhost");
+    await teamList.getByRole("button", { name: /\d+ Pages?/ }).click();
     const newPage = teamList.getByRole("button", { name: "New Page" });
     await expect(newPage).toBeVisible({ timeout: 30000 });
     await tab.screenshot({ path: `${output}/project-editor-new-page.png` });
@@ -1542,8 +1555,9 @@ try {
   // From that fresh /projects load, into the Project and one of its Pages: the
   // editor loads on demand there, and an agent's caret shows.
   await fresh.getByRole("link", { name: title, exact: true }).tap();
-  const inProject = fresh.getByRole("region", { name: `Pages in ${title}` }).getByRole("list");
+  const inProject = fresh.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(fresh.locator("wg-content").first()).toContainText("Where the launch lives.");
+  await inProject.getByRole("button", { name: /\d+ Pages?/ }).tap();
   await inProject.getByRole("link", { name: "Roadmap" }).tap();
   await expect(fresh).toHaveURL(pageAddress(origin, roadmap.page_id));
   await expect(fresh.locator("wg-content").first()).toContainText("What ships when.", {
@@ -1778,14 +1792,11 @@ try {
   // A new Project opens its editable content and a tree with only New Page.
   await expect(owner.locator("wg-content").first()).toContainText("Talks and hallway notes.");
   await expect(owner.locator("wg-content").first()).toHaveAttribute("contenteditable", "true");
-  const emptyTree = owner.getByRole("region", { name: `Pages in ${notesTitle}` });
+  const emptyTree = owner.getByRole("navigation", { name: `Pages in ${notesTitle}` });
   await expect(emptyTree.getByRole("link")).toHaveCount(0);
-  await expect(emptyTree.getByRole("listitem")).toHaveCount(1);
   await expect(owner.getByRole("button", { name: "New Page", exact: true })).toHaveCount(1);
   await expect(emptyTree.getByRole("button", { name: "New Page" })).toBeVisible();
-  await expect(
-    owner.getByRole("navigation", { name: "Project", exact: true }).getByRole("link"),
-  ).toHaveAttribute("href", `/project/${notesProject.project_id}`);
+  await expect(owner.locator(".project-eyebrow")).toHaveText("Project");
   await owner.screenshot({ path: `${output}/project-empty.png` });
   complete("New Project opened editable content and an empty tree with one New Page action");
 

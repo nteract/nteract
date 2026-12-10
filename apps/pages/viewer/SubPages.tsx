@@ -1,4 +1,3 @@
-import "./sub-pages.css";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, Files, Plus, Search } from "lucide-react";
 import { ListingFooter, useConnected } from "./IndexViews.tsx";
@@ -71,7 +70,7 @@ export function SubPages({
       if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       setOpen(false);
       triggerRef.current?.focus({ preventScroll: true });
