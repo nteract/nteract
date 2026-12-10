@@ -1,6 +1,7 @@
 import * as A from "@automerge/automerge";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
+import { mermaidSyntaxWarnings, touchedEditNodeIds } from "../model/mermaid-warning.ts";
 import { NONCE_ERROR_MESSAGE } from "../model/nonce.ts";
 import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.ts";
 import { rebaseEdits } from "../model/rebase-edits.ts";
@@ -429,7 +430,11 @@ export async function documentMutation({
       // appear here, naming their edit, so a caller reads one list.
       const warnings =
         operation === "edit_page"
-          ? [openingTitleWarning(after), ...editWarnings(result)].filter(Boolean)
+          ? [
+              openingTitleWarning(after),
+              ...editWarnings(result),
+              ...mermaidSyntaxWarnings(after, touchedEditNodeIds(result)),
+            ].filter(Boolean)
           : [];
       const heads = A.getHeads(after);
       const changes = A.getChanges(before, after);
