@@ -81,7 +81,7 @@ import { editorFor } from "./editor-focus.ts";
 // The cold Page preview and the live editor share these prose rules.
 import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
-import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.tsx";
+import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
 import { InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
@@ -2733,30 +2733,6 @@ function App() {
             <LazyDialogBoundary label="the page switcher" onClose={() => picker.close()}>
               <LazyPagePicker
                 open={pickerOpen}
-                subPages={
-                  pickerOpen &&
-                  placement?.kind === "page" &&
-                  session &&
-                  !session.authRequired &&
-                  !session.accessProblem &&
-                  !session.accessDenied &&
-                  !session.accessReloadRequired &&
-                  !session.trash &&
-                  session.identity?.principal &&
-                  session.identity?.principal === account?.principal && (
-                    <SubPages
-                      key={JSON.stringify([session.pageId, session.identity?.principal])}
-                      pageId={session.pageId}
-                      principal={session.identity?.principal}
-                      call={tool}
-                      onOtherAccount={() => accountHooks.otherAccount()}
-                      onOpen={(id, options) => {
-                        picker.close();
-                        return open(id, options);
-                      }}
-                    />
-                  )
-                }
                 pages={listedPages}
                 loading={pickerLoading}
                 currentId={page?.page_id}
@@ -2933,6 +2909,29 @@ function App() {
                     open={sourcesOpen}
                   />
                 )}
+                {editorModule.SubPages &&
+                  placement?.kind === "page" &&
+                  session &&
+                  !session.authRequired &&
+                  !session.accessProblem &&
+                  !session.accessDenied &&
+                  !session.accessReloadRequired &&
+                  !session.trash &&
+                  session.identity?.principal &&
+                  session.identity?.principal === account?.principal && (
+                    <editorModule.SubPages
+                      key={JSON.stringify([session.pageId, session.identity?.principal])}
+                      pageId={session.pageId}
+                      principal={session.identity?.principal}
+                      call={tool}
+                      onOtherAccount={() => accountHooks.otherAccount()}
+                      onOpen={open}
+                      onCreateSubPage={
+                        addsToProject ? () => createIn({ parent_id: session.pageId }) : undefined
+                      }
+                      creating={creating}
+                    />
+                  )}
                 <PageBlocks
                   blocks={page.blocks}
                   renderBlock={(block) => (

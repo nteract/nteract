@@ -17,7 +17,6 @@ export type PagePickerProps = {
   pages: PickerPage[];
   loading?: boolean;
   currentId?: string | null;
-  subPages?: import("react").ReactNode;
   onClose: () => void;
   onOpen: (pageId: string, options?: { slug?: string | null }) => unknown;
   onCreate: () => void;
@@ -45,7 +44,6 @@ export function PagePicker({
   pages,
   loading = false,
   currentId,
-  subPages,
   onClose,
   onOpen,
   onCreate,
@@ -130,7 +128,6 @@ export function PagePicker({
             ))}
           </nav>
         )}
-        {subPages}
         <label className="picker-search">
           <Search size={18} aria-hidden="true" />
           <input
