@@ -11,9 +11,10 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   # A merge queue asks for the four required checks (Lint & Format, Pages
   # typecheck, Build shared UI artifacts, JS Tests & Benchmarks) on the commit
-  # it would put on main. Those jobs treat merge_group like pull_request via
-  # `pr_like`; non-required lanes skip `merge_group` so queue entries don't
-  # leave zombie runners burning minutes after the PR merges.
+  # it would put on main. Required lanes have no merge_group exclusion
+  # (`build-ui` reuses the PR path via `pr_like`); non-required lanes skip
+  # `merge_group` so queue entries don't leave zombie runners burning minutes
+  # after the PR merges.
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
