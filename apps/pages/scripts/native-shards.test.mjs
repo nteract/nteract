@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { discoverNativeTests, HEAVY_WEIGHTS, selectNativeShard } from "./native-shards.mjs";
+import {
+  discoverNativeTests,
+  HEAVY_WEIGHTS,
+  NATIVE_TEST_DIRS,
+  selectNativeShard,
+} from "./native-shards.mjs";
+
+test("NATIVE_TEST_DIRS matches the *.test.mjs globs in package.json's test script", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const globs = [...String(pkg.scripts?.test ?? "").matchAll(/(\S+)\/\*\.test\.mjs\b/g)].map(
+    (m) => m[1],
+  );
+  assert.deepEqual([...NATIVE_TEST_DIRS].sort(), [...globs].sort());
+});
 
 test("every HEAVY_WEIGHTS entry refers to an existing native test file", () => {
   const discovered = new Set(discoverNativeTests().map((entry) => entry.name));

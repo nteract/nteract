@@ -234,11 +234,10 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   for (const remove of lifecycleListeners.splice(0)) remove();
   document.body.innerHTML = '<div id="root"></div>';
   const requests = [];
-  // Each boot imports the bundle under its own URL fragment, and the app's
-  // fetch call site is in that module, so the caller's stack names the boot.
-  // An earlier boot's App stays mounted and keeps its timers and recoveries;
-  // its requests wait forever instead of reaching this fixture's answers
-  // and request counts.
+  // Each boot imports the bundle under its own URL fragment, so the caller's
+  // stack names the boot as a backstop in case an async continuation outlives
+  // unmount; any straggler request waits forever instead of reaching this
+  // fixture's answers and request counts.
   const instance = `boot-${++boots}`;
   activeBoot = instance;
   let tagged = false;
@@ -1735,8 +1734,7 @@ test("the document menu's Copy link carries the title's slug, else the address's
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: previousClipboard }),
   );
   // The copy never waits for the address to catch up with the title. Each
-  // case opens its own Page: an earlier boot's App stays mounted and keeps
-  // its own Page's address on that Page's title.
+  // case opens its own Page so each address starts clean.
   for (const [n, path, title, expected, search = ""] of [
     [1, "", "Plan content", "/Plan-content"],
     [2, "/Some-Title", "Plan content", "/Plan-content"],

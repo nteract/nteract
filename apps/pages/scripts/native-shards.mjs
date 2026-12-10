@@ -81,18 +81,22 @@ const isEntrypoint =
 
 if (isEntrypoint) {
   const args = process.argv.slice(2);
+  // PAGES_NATIVE_SHARD allows selecting a shard via env for local runs; --shard wins.
   let shardRaw = process.env.PAGES_NATIVE_SHARD?.trim() || null;
+  let listOnly = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--shard") shardRaw = args[++i] ?? "";
     else if (arg.startsWith("--shard=")) shardRaw = arg.slice("--shard=".length);
+    else if (arg === "--list") listOnly = true;
+    else throw new Error(`Unknown argument "${arg}". Expected --shard <index>/<total> or --list.`);
   }
   const shard = shardRaw !== null ? parseShardSpec(shardRaw) : { index: 1, total: 1 };
   const files = selectNativeShard(shard);
   if (!files.length)
     throw new Error(`No test files selected for shard ${shard.index}/${shard.total}.`);
 
-  if (args.includes("--list")) {
+  if (listOnly) {
     for (const file of files) console.log(file);
     process.exit(0);
   }
@@ -101,7 +105,14 @@ if (isEntrypoint) {
     cwd: appDir,
     stdio: "inherit",
   });
-  if (build.status !== 0) process.exit(build.status ?? 1);
+  if (build.error) {
+    console.error(`Failed to spawn build-output.mjs: ${build.error.message}`);
+    process.exit(1);
+  }
+  if (build.status !== 0) {
+    if (build.signal) console.error(`build-output.mjs killed by ${build.signal}`);
+    process.exit(build.status ?? 1);
+  }
 
   const tsxBin = path.join(
     appDir,
@@ -113,8 +124,10 @@ if (isEntrypoint) {
     cwd: appDir,
     stdio: "inherit",
   });
-  if (run.signal) {
-    process.kill(process.pid, run.signal);
+  if (run.error) {
+    console.error(`Failed to spawn tsx: ${run.error.message}`);
+    process.exit(1);
   }
+  if (run.signal) console.error(`tsx killed by ${run.signal}`);
   process.exit(run.status ?? 1);
 }
