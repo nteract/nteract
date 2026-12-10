@@ -140,6 +140,7 @@ import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { listStartWarning } from "../model/list-start-warning.ts";
+import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
 import { pageCard } from "../model/page-card.ts";
 import {
@@ -8374,9 +8375,11 @@ export class Page {
               (draft) => initializePage(draft, args.markdown ?? ""),
             );
             assertDocumentLimits(doc);
-            const warnings = [openingTitleWarning(doc), listStartWarning(args.markdown)].filter(
-              Boolean,
-            );
+            const warnings = [
+              openingTitleWarning(doc),
+              listStartWarning(args.markdown),
+              ...mermaidSyntaxWarnings(doc),
+            ].filter(Boolean);
             const documentId = interpretAsDocumentId(generateAutomergeUrl());
             const metadata: PageHostRecord = {
               recordStorage: "automerge",
