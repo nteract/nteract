@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { EMPTY } from "rxjs";
 import { describe, expect, it, vi } from "vite-plus/test";
 

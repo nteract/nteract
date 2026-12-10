@@ -1008,7 +1008,7 @@ jobs:
           pnpm --dir apps/operator build
 
       - name: Run JS tests
-        run: vp test run
+        run: pnpm run test:run
 
       # prepack generates THIRD_PARTY_NOTICES.md with cargo-about.
       - uses: ./.github/actions/install-cargo-about
