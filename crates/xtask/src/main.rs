@@ -158,7 +158,8 @@ fn main() {
         }
         "sync-tool-cache" => {
             let check = args.iter().any(|a| a == "--check");
-            cmd_sync_tool_cache(check);
+            let no_build = args.iter().any(|a| a == "--no-build");
+            cmd_sync_tool_cache(check, no_build);
         }
         "check-dep-budget" => cmd_check_dep_budget(),
         "bump" => {
@@ -260,7 +261,7 @@ Other:
   mcpb --variant nightly     Build nightly variant (different name/icon)
   mcpb --output <path>       Write the .mcpb archive to a custom path
   sync-tool-cache            Regenerate tool-cache.json + MCPB manifests from runt binary
-  sync-tool-cache --check    Check caches are up to date + description byte budget (for CI)
+  sync-tool-cache --check    Check caches are up to date + description byte budget (for CI; add --no-build when release runt is already built)
   check-dep-budget           Check transitive dependency counts against per-crate budgets
   bump [patch|minor|major]   Bump every versioned artifact (crates, Tauri app,
                              Python, frontend packages, plugin manifests) in
@@ -5687,16 +5688,27 @@ fn read_package_version(package: &str) -> String {
 const TOOL_DESC_BYTE_BUDGET: usize = 1700;
 
 #[allow(clippy::expect_used)]
-fn cmd_sync_tool_cache(check: bool) {
+fn cmd_sync_tool_cache(check: bool, no_build: bool) {
     let tool_cache_path = Path::new("crates/runt-mcp-proxy/tool-cache.json");
     let manifest_nightly = Path::new("mcpb/manifest.nightly.json");
     let manifest_stable = Path::new("mcpb/manifest.stable.json");
 
-    eprintln!("Building runt (release)...");
-    run_cmd("cargo", &["build", "--release", "-p", "runt"]);
+    let runt_bin = cargo_binary_path("release", "runt");
+    if no_build {
+        if !runt_bin.exists() {
+            eprintln!(
+                "ERROR: --no-build passed, but {} does not exist. Build `runt` in release mode first.",
+                runt_bin.display()
+            );
+            exit(1);
+        }
+        eprintln!("Using pre-built runt binary at {}...", runt_bin.display());
+    } else {
+        eprintln!("Building runt (release)...");
+        run_cmd("cargo", &["build", "--release", "-p", "runt"]);
+    }
 
     eprintln!("Dumping tool list from runt mcp...");
-    let runt_bin = cargo_binary_path("release", "runt");
     let tools_json = dump_mcp_tools(&runt_bin);
 
     // 3. Parse and compute description bytes

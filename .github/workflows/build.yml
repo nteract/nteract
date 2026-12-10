@@ -1142,11 +1142,14 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
-          sudo rm -rf \
+          for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
-            /opt/hostedtoolcache/CodeQL
+            /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf "$dir" &
+          done
+          wait
           echo "Disk after cleanup:"
           df -h
 
@@ -1207,8 +1210,11 @@ jobs:
             cp target/release/nteract-mcp "crates/notebook/binaries/nteract-mcp-$TARGET"
           fi
 
+      # `Build external binaries` just built target/release/runt; skip rebuilding
+      # `-p runt` alone, which changes Cargo feature unification and forces a
+      # ~3-minute release recompile.
       - name: Check tool caches are up to date
-        run: cargo xtask sync-tool-cache --check
+        run: cargo xtask sync-tool-cache --check --no-build
 
       - name: Clippy (notebook crate)
         run: cargo clippy -p notebook --all-targets -- -D warnings
@@ -1272,11 +1278,14 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
-          sudo rm -rf \
+          for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
-            /opt/hostedtoolcache/CodeQL
+            /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf "$dir" &
+          done
+          wait
           echo "Disk after cleanup:"
           df -h
 
@@ -1329,11 +1338,14 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
-          sudo rm -rf \
+          for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
-            /opt/hostedtoolcache/CodeQL
+            /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf "$dir" &
+          done
+          wait
           echo "Disk after cleanup:"
           df -h
 
@@ -1397,11 +1409,14 @@ jobs:
         run: |
           echo "Disk before cleanup:"
           df -h
-          sudo rm -rf \
+          for dir in \
             /usr/local/lib/android \
             /usr/share/dotnet \
             /opt/ghc \
-            /opt/hostedtoolcache/CodeQL
+            /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf "$dir" &
+          done
+          wait
           echo "Disk after cleanup:"
           df -h
 
