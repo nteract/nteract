@@ -1730,9 +1730,6 @@ jobs:
     if: needs.changes.outputs.source_changed == 'true' && needs.changes.outputs.pr_like != 'true'
     strategy:
       fail-fast: false
-      # The native WebDriver app uses fixed display/WebDriver ports, so keep
-      # this matrix serial.
-      max-parallel: 1
       matrix:
         include:
           - name: Smoke
