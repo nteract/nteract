@@ -98,14 +98,19 @@ function managedEnv(extraEnv = {}) {
 }
 
 async function ensureDevBinaries() {
-  // Ensure gitignored renderer-plugin and sift-wasm artifacts exist so
-  // runtimed's build.rs succeeds on fresh checkouts (no-op when already built
-  // or restored by CI).
-  const artifacts = spawnManaged("cargo", ["xtask", "artifacts", "ensure", "sift,renderer"]);
+  // Ensure gitignored runtime-wasm, sift-wasm, and renderer-plugin artifacts
+  // exist so both runtimed's build.rs and Vite's browser imports succeed on
+  // fresh checkouts (no-op when already built or restored by CI).
+  const artifacts = spawnManaged("cargo", [
+    "xtask",
+    "artifacts",
+    "ensure",
+    "runtime,sift,renderer",
+  ]);
   const artifactsCode = await waitForExit(artifacts);
   if (artifactsCode !== 0)
     throw new Error(
-      `cargo xtask artifacts ensure sift,renderer failed with exit code ${artifactsCode}`,
+      `cargo xtask artifacts ensure runtime,sift,renderer failed with exit code ${artifactsCode}`,
     );
 
   // Always run Cargo's freshness check in a single invocation so feature
