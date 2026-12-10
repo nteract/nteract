@@ -522,19 +522,32 @@ const heading = shard
   : "### Pages browser E2E";
 await summarize(`${heading}\n\n| Suite | Result | Seconds |\n| --- | --- | --- |\n`);
 const results = [];
+const writeErrors = [];
 const queue = jobs > 1 ? orderForConcurrency(selected) : [...selected];
 const mirror = jobs === 1;
 let writeChain = Promise.resolve();
 
 async function recordResult(result) {
-  writeChain = writeChain.then(async () => {
-    results.push(result);
-    await appendFile(path.join(runRoot, "results.jsonl"), JSON.stringify(result) + "\n");
-    await writeFile(path.join(runRoot, "summary.json"), JSON.stringify(results, null, 2) + "\n");
-    const label = result.result === "pass" ? "pass" : `**${result.result.toUpperCase()}**`;
-    await summarize(`| ${result.name} | ${label} | ${result.seconds.toFixed(1)} |\n`);
-  });
-  await writeChain;
+  const next = writeChain
+    .catch(() => {})
+    .then(async () => {
+      results.push(result);
+      try {
+        await appendFile(path.join(runRoot, "results.jsonl"), JSON.stringify(result) + "\n");
+        await writeFile(
+          path.join(runRoot, "summary.json"),
+          JSON.stringify(results, null, 2) + "\n",
+        );
+        const label = result.result === "pass" ? "pass" : `**${result.result.toUpperCase()}**`;
+        await summarize(`| ${result.name} | ${label} | ${result.seconds.toFixed(1)} |\n`);
+      } catch (error) {
+        const message = `${result.name}: ${error instanceof Error ? error.message : String(error)}`;
+        writeErrors.push(message);
+        console.error(`=== summary write error (${message})`);
+      }
+    });
+  writeChain = next;
+  await next;
 }
 
 async function runQueuedSuite(suite) {
@@ -599,9 +612,24 @@ if (flaky.length)
   );
 if (results.length !== selected.length)
   verdict.push(`**Incomplete:** ${results.length} of ${selected.length} suites ran.`);
-await summarize("\n" + (verdict.length ? verdict.join("\n\n") : "All suites passed.") + "\n");
+if (writeErrors.length) verdict.push(`**Summary write errors:** ${writeErrors.join("; ")}`);
+await summarize(
+  "\n" + (verdict.length ? verdict.join("\n\n") : "All suites passed.") + "\n",
+)?.catch(() => {});
 for (const line of verdict) console.log(line.replaceAll("**", ""));
-if (interrupted || failed.length || flaky.length || results.length !== selected.length)
+if (
+  interrupted ||
+  failed.length ||
+  flaky.length ||
+  writeErrors.length ||
+  results.length !== selected.length
+)
   console.log(`Artifacts: ${path.relative(process.cwd(), runRoot)}`);
-if (interrupted || failed.length || overBudget || results.length !== selected.length)
+if (
+  interrupted ||
+  failed.length ||
+  overBudget ||
+  writeErrors.length ||
+  results.length !== selected.length
+)
   process.exitCode = 1;
