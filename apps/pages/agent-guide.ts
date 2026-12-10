@@ -1093,17 +1093,16 @@ document with its own title, put that title in the title field and the remaining
 content in markdown, unless the user explicitly wants the original layout.
 Pages preserves supplied body content; it does not silently delete headings.
 
-Read back the opening after creating a Page. create_page, edit_page and
-edit_page can return advisory warnings with code
-opening_heading_repeats_title, the heading's node_id, heading and match_kind.
-The heading may be a bounded preview (heading_truncated:true). Warnings are part
-of the exact stored receipt and describe its revision, even on retries after later
-edits. A warning means the write succeeded; it is not a reason to repeat it.
-edit_page receipts use the same list for marks_dropped (see Guarded edits).
-create_page and Markdown edits use it for list_numbers_reset and
-mermaid_syntax_error (for broken Mermaid code blocks, naming the enclosing
-top-level node_id, line, column, and Pele parse error). set_view and
-set_source use it for a view import that can't load (see /llms/views.txt).
+Read back the opening after creating a Page. create_page and edit_page can
+return advisory warnings with code opening_heading_repeats_title, the heading's
+node_id, heading and match_kind. The heading may be a bounded preview
+(heading_truncated:true). Warnings are part of the exact stored receipt and
+describe its revision, even on retries after later edits. A warning means the
+write succeeded; it is not a reason to repeat it. edit_page receipts use the
+same list for marks_dropped (see Guarded edits). create_page and Markdown edits
+use it for list_numbers_reset and mermaid_syntax_error (enclosing node_id, line,
+column, parse error). set_view and set_source use it for a view import that
+can't load (see /llms/views.txt).
 
 The detector checks only the first nonempty top-level body node. It compares
 opening headings with the title using conservative Unicode/case/punctuation
