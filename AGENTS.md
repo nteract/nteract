@@ -218,9 +218,12 @@ the tool calls and file contents ahead of it are not findings.
   for it before queueing. Otherwise, queue once the relevant fast checks pass.
   Before promoting Pages, confirm both Pages experiment and Pages browser E2E
   passed for the exact source SHA on `main`.
-- In `build.yml`, a lane that treats a queue entry like a pull request reads
-  `needs.changes.outputs.pr_like`. Do not test `github.event_name` against
-  `pull_request` in a lane.
+- In `build.yml`, required lanes (`Lint & Format`, `Pages typecheck`, `Build
+  shared UI artifacts`, `JS Tests & Benchmarks`) treat a queue entry like a
+  pull request via `needs.changes.outputs.pr_like`; non-required lanes skip
+  `merge_group` so queue entries do not leave non-blocking runners burning
+  after a PR merges. Do not test `github.event_name` against `pull_request`
+  in a lane.
 
 ### Kilo review authorization
 
