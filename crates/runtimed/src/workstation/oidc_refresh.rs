@@ -1504,7 +1504,7 @@ mod tests {
     #[test]
     fn default_cache_path_is_keyed_by_cloud_origin() {
         let a = default_cache_path("https://notebooks.example.com");
-        let b = default_cache_path("https://notebooks.example.com");
+        let b = default_cache_path("https://staging.example.com");
         assert_ne!(a, b);
         assert_eq!(a, default_cache_path("https://notebooks.example.com"));
     }
