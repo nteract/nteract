@@ -4,6 +4,39 @@
 
 const DEFAULT_WEIGHT = 10;
 const MAX_SHARDS = 64;
+const MAX_JOBS = 8;
+
+/**
+ * @param {string} raw
+ * @returns {number}
+ */
+export function parseJobsSpec(raw) {
+  const match = /^([1-9]\d*)$/.exec(String(raw ?? "").trim());
+  if (!match)
+    throw new Error(`Invalid --jobs value "${raw}"; expected an integer from 1 to ${MAX_JOBS}`);
+  const jobs = Number(match[1]);
+  if (jobs > MAX_JOBS)
+    throw new Error(`Invalid --jobs value "${raw}"; expected an integer from 1 to ${MAX_JOBS}`);
+  return jobs;
+}
+
+/**
+ * Order suites longest-weight-first for concurrent execution so heavy suites
+ * start immediately and don't leave a long single-suite tail.
+ * @template {{ name: string, weight?: number }} T
+ * @param {readonly T[]} suites
+ * @returns {T[]}
+ */
+export function orderForConcurrency(suites) {
+  return suites
+    .map((suite, order) => ({
+      suite,
+      order,
+      weight: typeof suite.weight === "number" && suite.weight > 0 ? suite.weight : DEFAULT_WEIGHT,
+    }))
+    .sort((a, b) => b.weight - a.weight || a.order - b.order)
+    .map(({ suite }) => suite);
+}
 
 /**
  * @param {string} raw

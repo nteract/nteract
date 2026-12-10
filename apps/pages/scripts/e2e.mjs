@@ -3,6 +3,7 @@
 //
 //   node scripts/e2e.mjs                  # the default suites
 //   node scripts/e2e.mjs --shard 1/4      # one balanced shard of the default suites
+//   node scripts/e2e.mjs --jobs 2         # run up to 2 suites concurrently
 //   node scripts/e2e.mjs wordgard images  # selected suites, opt-in ones included
 //   node scripts/e2e.mjs --list           # list all suites (add --shard 1/4 to preview a shard)
 //
@@ -20,13 +21,18 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
-import { parseShardSpec, partitionSuites } from "./e2e-shards.mjs";
+import {
+  orderForConcurrency,
+  parseJobsSpec,
+  parseShardSpec,
+  partitionSuites,
+} from "./e2e-shards.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 
@@ -195,7 +201,7 @@ const SUITES = Object.freeze([
   },
   { name: "revocation", harness: sharing("--revocation"), timeout: 4 * minute },
   { name: "listing-return", harness: sharing("--listing-return"), timeout: 3 * minute },
-  { name: "projects", harness: sharing("--projects"), timeout: 6 * minute, weight: 45 },
+  { name: "projects", harness: sharing("--projects"), timeout: 6 * minute, weight: 90 },
   { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
   {
     name: "content-activity",
@@ -223,6 +229,8 @@ const SUITES = Object.freeze([
 const args = process.argv.slice(2);
 const envShard = process.env.PAGES_E2E_SHARD?.trim();
 let shardRaw = envShard ? envShard : null;
+const envJobs = process.env.PAGES_E2E_JOBS?.trim();
+let jobsRaw = envJobs ? envJobs : null;
 const requested = [];
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
@@ -230,11 +238,16 @@ for (let i = 0; i < args.length; i++) {
     shardRaw = args[++i] ?? "";
   } else if (arg.startsWith("--shard=")) {
     shardRaw = arg.slice("--shard=".length);
+  } else if (arg === "--jobs" || arg === "-j") {
+    jobsRaw = args[++i] ?? "";
+  } else if (arg.startsWith("--jobs=")) {
+    jobsRaw = arg.slice("--jobs=".length);
   } else if (!arg.startsWith("--")) {
     requested.push(arg);
   }
 }
 const shard = shardRaw !== null ? parseShardSpec(shardRaw) : null;
+const jobs = jobsRaw !== null ? parseJobsSpec(jobsRaw) : 1;
 if (args.includes("--list")) {
   const listed = shard
     ? partitionSuites(
@@ -427,12 +440,13 @@ async function startServer(output, deadline) {
   return server;
 }
 
-async function runSuite(suite, attempt) {
+async function runSuite(suite, attempt, mirror) {
   const output = path.join(runRoot, attempt > 1 ? `${suite.name}-attempt-${attempt}` : suite.name);
   await mkdir(output, { recursive: true });
   const started = Date.now();
   const deadline = started + suite.timeout;
-  const log = openLog(path.join(output, "output.log"), true);
+  const logPath = path.join(output, "output.log");
+  const log = openLog(logPath, mirror);
   let server,
     child,
     timedOut = false;
@@ -444,6 +458,7 @@ async function runSuite(suite, attempt) {
     let command;
     let env = { ...process.env, CELLD_BIN: celld, ...suite.env };
     delete env.PAGES_E2E_SHARD;
+    delete env.PAGES_E2E_JOBS;
     if (suite.harness) {
       const [script, ...flags] = suite.harness;
       command = [script, "--skip-build", ...flags];
@@ -470,6 +485,7 @@ async function runSuite(suite, attempt) {
       seconds: (Date.now() - started) / 1000,
       error: error.message,
       artifacts: path.relative(app, output),
+      logPath,
     };
   } finally {
     clearTimeout(timer);
@@ -506,32 +522,66 @@ const heading = shard
   : "### Pages browser E2E";
 await summarize(`${heading}\n\n| Suite | Result | Seconds |\n| --- | --- | --- |\n`);
 const results = [];
-for (const suite of selected) {
-  if (interrupted) break;
+const queue = jobs > 1 ? orderForConcurrency(selected) : [...selected];
+const mirror = jobs === 1;
+let writeChain = Promise.resolve();
+
+async function recordResult(result) {
+  writeChain = writeChain.then(async () => {
+    results.push(result);
+    await appendFile(path.join(runRoot, "results.jsonl"), JSON.stringify(result) + "\n");
+    await writeFile(path.join(runRoot, "summary.json"), JSON.stringify(results, null, 2) + "\n");
+    const label = result.result === "pass" ? "pass" : `**${result.result.toUpperCase()}**`;
+    await summarize(`| ${result.name} | ${label} | ${result.seconds.toFixed(1)} |\n`);
+  });
+  await writeChain;
+}
+
+async function runQueuedSuite(suite) {
   const attempts = [];
   for (let attempt = 1; attempt <= retries + 1 && !interrupted; attempt++) {
     console.log(`\n=== ${suite.name}${attempt > 1 ? ` (attempt ${attempt})` : ""}`);
-    const result = await runSuite(suite, attempt);
-    attempts.push(result);
+    const { logPath, ...attemptResult } = await runSuite(suite, attempt, mirror);
+    attempts.push(attemptResult);
     console.log(
-      `=== ${suite.name}: ${result.result.toUpperCase()} in ${result.seconds.toFixed(1)}s` +
-        (result.error ? ` (${result.error}; artifacts in ${result.artifacts})` : ""),
+      `=== ${suite.name}: ${attemptResult.result.toUpperCase()} in ${attemptResult.seconds.toFixed(1)}s` +
+        (attemptResult.error
+          ? ` (${attemptResult.error}; artifacts in ${attemptResult.artifacts})`
+          : ""),
     );
-    if (result.result === "pass") break;
+    if (!mirror && attemptResult.result === "fail" && logPath) {
+      try {
+        const lines = (await readFile(logPath, "utf8")).trimEnd().split("\n");
+        const tail = lines.slice(-60).join("\n");
+        if (tail)
+          console.log(`--- ${suite.name} output tail ---\n${tail}\n--- end ${suite.name} ---`);
+      } catch {
+        /* best-effort log tail */
+      }
+    }
+    if (attemptResult.result === "pass") break;
   }
   const last = attempts.at(-1);
+  if (!last) return;
   const result = {
     ...last,
     result: last.result === "pass" && attempts.length > 1 ? "flaky" : last.result,
     seconds: attempts.reduce((total, { seconds }) => total + seconds, 0),
     attempts,
   };
-  results.push(result);
-  await appendFile(path.join(runRoot, "results.jsonl"), JSON.stringify(result) + "\n");
-  await writeFile(path.join(runRoot, "summary.json"), JSON.stringify(results, null, 2) + "\n");
-  const label = result.result === "pass" ? "pass" : `**${result.result.toUpperCase()}**`;
-  await summarize(`| ${result.name} | ${label} | ${result.seconds.toFixed(1)} |\n`);
+  await recordResult(result);
 }
+
+const workerCount = Math.min(jobs, queue.length);
+await Promise.all(
+  Array.from({ length: workerCount }, async () => {
+    while (!interrupted) {
+      const suite = queue.shift();
+      if (!suite) break;
+      await runQueuedSuite(suite);
+    }
+  }),
+);
 
 console.log("\nPages E2E summary");
 for (const { name, result, seconds } of results)

@@ -32,8 +32,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Every Page syncs with plain Automerge sync, so one leg covers it.
-  # Suites are partitioned by duration weight across parallel shards.
+  # Suites are partitioned by duration weight across parallel shards, and each
+  # shard runs two isolated celld+Chromium suites concurrently.
   browser-e2e:
     name: Pages browser E2E (shard ${{ matrix.shard }}/4)
     if: >-
@@ -98,14 +98,14 @@ jobs:
       # One retry per failed suite in a fresh fixture. A suite that passes only
       # on retry is flaky; PAGES_E2E_MAX_FLAKY=1 applies per shard (at most one
       # flaky suite per shard, up to four across the matrix).
-      # Each shard runs ~5 minutes of suites before retries; leave room for
-      # retries, setup, and artifact upload.
+      # Each shard runs ~2.5-3 minutes of suites at --jobs 2 before retries;
+      # leave room for retries, setup, and artifact upload.
       - name: Run Pages browser E2E (shard ${{ matrix.shard }}/4)
         timeout-minutes: 15
         env:
           PAGES_E2E_RETRIES: "1"
           PAGES_E2E_MAX_FLAKY: "1"
-        run: pnpm run e2e -- --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm run e2e -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --jobs 2
       - name: Upload E2E artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
