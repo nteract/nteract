@@ -206,6 +206,10 @@ function polyfill(target: object, key: string, descriptor: PropertyDescriptor) {
 
 beforeEach(() => {
   resetStores();
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) =>
+    Number(setTimeout(() => cb(performance.now()), 0)),
+  );
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
   vi.stubGlobal(
     "ResizeObserver",
     class {
