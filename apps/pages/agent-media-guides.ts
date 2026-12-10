@@ -173,6 +173,12 @@ An uploaded source refreshes the same way, with the replacement's asset_id in pl
 
 If your upload receipt has only an asset_id and the Page still needs a new source, use set_source with the asset_id, a new source_id, a display name and source_revision:null. You can also resubmit the same bytes with source on the upload. Identical bytes reuse the asset. A single edit_page batch can register several sources. Send view and body edits in their own batches.
 
+## Sharing sources and components across Pages
+
+To copy any named source (JavaScript module, CSS, JSON, CSV, Parquet, WAV, or binary) from a readable Project or Page onto your Page with provenance tracking, pass source_from on set_source:
+${edit("install-component-001", [{ op: "set_source", source_id: "pareto-quadrant", source_from: { project_id: "<project_id>", source_id: "pareto-quadrant" } }])}
+Pass page_id instead of project_id to copy from another Page, and optional revision to pin a retained upstream revision instead of latest. On create, name defaults to the upstream source's name. Pages copies the underlying asset to your Page, stores upstream: { from, source_id, revision, asset_id }, and derives modified on read (true when local bytes diverge from the copied asset_id). Editing the local copy preserves upstream and flips modified to true. Running set_source with source_from on a pristine copy fast-forwards it cleanly; on a locally modified copy (modified: true), Pages refuses with 409 modified_source so local tailoring is not silently overwritten—inspect the diff and merge, or pass replace_modified: true to replace it and reset modified to false. To promote a local improvement back up to the canonical Project component, write to the Project with text or asset_id rather than source_from.
+
 ## Datasets from another Page or Project
 
 To chart a Parquet dataset that is on another Page or a Project, don't download it. Read its asset_id from that Page's or Project's source, then add asset_from with that Page's or Project's id to the set_source on your Page:

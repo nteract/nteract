@@ -1,6 +1,7 @@
 import * as A from "@automerge/automerge/slim";
 import { ACTOR_ID_LIMIT, WRITER_LIMITS, boundedWriter } from "./author.ts";
 import { validAssetId } from "../shared/image-assets.ts";
+import { isPageId, isProjectId } from "../shared/routes.ts";
 import {
   validSourceName,
   sourceNameHasControl,
@@ -19,6 +20,26 @@ export { MAX_SOURCE_NAME, MAX_SOURCES, MAX_SOURCE_IDS };
 export type SourcesDoc = import("../types/pages.d.ts").SourcesDoc;
 export type StoredAuthor = import("./author.ts").StoredAuthor;
 export type SourceErrorCode = keyof typeof STATUS;
+export type SourceUpstreamStored = {
+  from: string;
+  source_id: string;
+  revision: string;
+  asset_id: string;
+};
+export type SourceUpstream = SourceUpstreamStored & {
+  modified: boolean;
+};
+export type SourceFromRef = {
+  project_id?: string;
+  page_id?: string;
+  source_id: string;
+  revision?: string;
+};
+export type ResolvedSourceCopy = {
+  asset_id: string;
+  name: string;
+  upstream: SourceUpstreamStored;
+};
 export type SourceHistoryState = {
   revision: string;
   name: string;
@@ -33,6 +54,7 @@ export type SourceSummary = {
   source_revision: string;
   asset_id: string;
   media_type: string;
+  upstream?: SourceUpstream;
 };
 export type SourceRecord = SourceSummary & {
   producer: { kind: string; at: string; by: StoredAuthor };
@@ -51,6 +73,8 @@ export type SetSourceOperation = {
   asset_id?: string;
   text?: string;
   media_type?: string;
+  source_from?: SourceFromRef;
+  replace_modified?: boolean;
   source_revision?: string | null;
 };
 export type DeleteSourceOperation = {
@@ -60,7 +84,12 @@ export type DeleteSourceOperation = {
 };
 export type SourceOperation = SetSourceOperation | DeleteSourceOperation;
 export type SourceEditReceipt =
-  | { op: "set_source"; source_id: string; source_revision: string }
+  | {
+      op: "set_source";
+      source_id: string;
+      source_revision: string;
+      upstream?: SourceUpstreamStored;
+    }
   | { op: "delete_source"; source_id: string };
 
 /** A Page's named sources live in their own Automerge document, the
@@ -77,6 +106,12 @@ export type SourceEditReceipt =
  *         kind: "upload",
  *         at: string,              // ISO 8601, the host's clock when it wrote
  *         by: { principal, displayName, driver, agent?: { name?, model? } },
+ *       },
+ *       upstream?: {               // optional provenance stamped by set_source source_from
+ *         from: string,            // upstream Project ID (prj_…) or Page UUID
+ *         source_id: string,       // upstream source_id at copy time
+ *         revision: string,        // upstream source_revision at copy time
+ *         asset_id: string,        // copied asset_id; reads derive modified = current.asset_id !== upstream.asset_id
  *       },
  *       history: [                 // oldest first, at most SOURCE_HISTORY_LIMIT
  *         { revision, name, media_type, asset_id, at, by },
@@ -117,10 +152,26 @@ export type SourceEditReceipt =
 const SOURCE_ID = new RegExp(SOURCE_ID_PATTERN);
 const RESERVED = new Set(["constructor", "prototype", "__proto__"]);
 const REVISION = new RegExp(SOURCE_REVISION_PATTERN);
-const FIELDS = ["op", "source_id", "name", "asset_id", "text", "media_type", "source_revision"];
+const FIELDS = [
+  "op",
+  "source_id",
+  "name",
+  "asset_id",
+  "text",
+  "media_type",
+  "source_from",
+  "replace_modified",
+  "source_revision",
+];
 const DELETE_FIELDS = ["op", "source_id", "source_revision"];
+const SOURCE_FROM_FIELDS = ["project_id", "page_id", "source_id", "revision"];
 
-const STATUS = { invalid_source: 400, source_not_found: 404, stale_source: 409 };
+const STATUS = {
+  invalid_source: 400,
+  source_not_found: 404,
+  stale_source: 409,
+  modified_source: 409,
+};
 
 function fail(code: SourceErrorCode, message: string, details?: Record<string, unknown>): never {
   throw Object.assign(Error(message), { status: STATUS[code], code, ...(details && { details }) });
@@ -280,6 +331,63 @@ function historyOf(list: unknown, present: SourceHistoryState): SourceHistorySta
   return last && sameState(last, present) ? states : undefined;
 }
 
+const validUpstreamFrom = (value: unknown): value is string =>
+  isPageId(value) || isProjectId(value);
+
+function storedUpstreamOf(value: unknown): SourceUpstreamStored | undefined {
+  // Validate required keys and ignore unknown additive keys so older readers
+  // keep opening documents written by newer hosts.
+  if (
+    !isMap(value) ||
+    !validUpstreamFrom(value.from) ||
+    !validSourceId(value.source_id) ||
+    !validRevision(value.revision) ||
+    !validAssetId(value.asset_id)
+  )
+    return undefined;
+  return {
+    from: value.from,
+    source_id: value.source_id,
+    revision: value.revision,
+    asset_id: value.asset_id,
+  };
+}
+
+/**
+ * Validate `source_from` on a `set_source` operation.
+ */
+export function checkSourceFrom(value: unknown): SourceFromRef {
+  if (!isMap(value))
+    fail(
+      "invalid_source",
+      "source_from must be an object with project_id or page_id, source_id, and optional revision",
+    );
+  const unknown = Object.keys(value).find((key) => !SOURCE_FROM_FIELDS.includes(key));
+  if (unknown) fail("invalid_source", `source_from does not take ${unknown.slice(0, 64)}`);
+  const hasProject = Object.hasOwn(value, "project_id") && value.project_id !== undefined;
+  const hasPage = Object.hasOwn(value, "page_id") && value.page_id !== undefined;
+  if (hasProject === hasPage)
+    fail("invalid_source", "source_from takes project_id or page_id, never both");
+  if (hasProject && !isProjectId(value.project_id))
+    fail("invalid_source", "source_from.project_id must be a valid Project ID (prj_…)");
+  if (hasPage && !isPageId(value.page_id))
+    fail("invalid_source", "source_from.page_id must be a valid Page ID");
+  if (!validSourceId(value.source_id))
+    fail(
+      "invalid_source",
+      `source_from.source_id must match ${SOURCE_ID_PATTERN} (lowercase letters, digits, _ or -; no dots or spaces), not ${RESERVED_NAMED}`,
+    );
+  if (value.revision !== undefined && !validRevision(value.revision))
+    fail("invalid_source", "source_from.revision must be a valid source_revision");
+  return {
+    ...(hasProject
+      ? { project_id: value.project_id as string }
+      : { page_id: value.page_id as string }),
+    source_id: value.source_id,
+    ...(value.revision !== undefined && { revision: value.revision }),
+  };
+}
+
 /**
  * One stored source as an agent reads it, or an invalid_source refusal for
  * a record no host write produces.
@@ -300,6 +408,12 @@ function project(id: string, entry: unknown): SourceRecord {
     !validWriter(producer.by)
   )
     fail("invalid_source", "Malformed source record");
+  let upstream: SourceUpstream | undefined;
+  if (entry.upstream !== undefined) {
+    // Provenance is advisory; omit a malformed record rather than breaking source reads.
+    const stored = storedUpstreamOf(entry.upstream);
+    if (stored) upstream = { ...stored, modified: current.asset_id !== stored.asset_id };
+  }
   const by = writerCopy(producer.by);
   const history = historyOf(entry.history, {
     revision: entry.revision,
@@ -316,6 +430,7 @@ function project(id: string, entry: unknown): SourceRecord {
     source_revision: entry.revision,
     asset_id: current.asset_id,
     media_type: current.media_type,
+    ...(upstream && { upstream }),
     producer: { kind: producer.kind, at: producer.at, by },
     history,
     // Each write raises the revision by one and appends one state, so a list
@@ -516,21 +631,28 @@ export function validateSourceOperation(op: unknown): SourceOperation {
       fail("invalid_source", "name can't hold control characters such as a newline or NUL");
   }
   const inline = Object.hasOwn(op, "text");
-  if (inline === Object.hasOwn(op, "asset_id"))
-    fail(
-      "invalid_source",
-      inline
-        ? "set_source takes asset_id or text, not both"
-        : "set_source takes asset_id, or text with media_type",
-    );
+  const byAsset = Object.hasOwn(op, "asset_id");
+  const bySource = Object.hasOwn(op, "source_from");
+  const modes = Number(inline) + Number(byAsset) + Number(bySource);
+  if (modes !== 1) {
+    if (modes === 0) fail("invalid_source", "set_source takes asset_id, or text with media_type");
+    if (bySource) fail("invalid_source", "source_from cannot be combined with asset_id or text");
+    fail("invalid_source", "set_source takes asset_id or text, not both");
+  }
   if (inline) checkInlineText(op);
   else if (Object.hasOwn(op, "media_type"))
     fail("invalid_source", "media_type goes with text; an uploaded asset keeps its stored type");
+  else if (bySource) checkSourceFrom(op.source_from);
   else if (!validAssetId(op.asset_id))
     fail(
       "invalid_source",
       "asset_id is 64 lowercase hex characters: the asset_id an upload returned",
     );
+  if (Object.hasOwn(op, "replace_modified")) {
+    if (!bySource) fail("invalid_source", "replace_modified goes with source_from");
+    if (typeof op.replace_modified !== "boolean")
+      fail("invalid_source", "replace_modified must be a boolean");
+  }
   if (
     !(
       op.source_revision === undefined ||
@@ -602,7 +724,13 @@ export function setSources(
     mediaTypes,
     by: writer,
     at = new Date().toISOString(),
-  }: { mediaTypes: ReadonlyMap<string, string>; by: StoredAuthor; at?: string },
+    resolvedCopies,
+  }: {
+    mediaTypes: ReadonlyMap<string, string>;
+    by: StoredAuthor;
+    at?: string;
+    resolvedCopies?: ReadonlyMap<string, ResolvedSourceCopy>;
+  },
 ): SourceEditReceipt[] {
   const by = boundedWriter(writer);
   if (!validWriter(by) || !validTime(at)) throw Error("A source write needs its writer and time");
@@ -618,29 +746,47 @@ export function setSources(
       sources[id] = { deleted: true, at, by: writerCopy(by) };
       return { op: "delete_source", source_id: id };
     }
-    const assetId = op.asset_id;
+    const copied = op.source_from ? resolvedCopies?.get(id) : undefined;
+    if (op.source_from && !copied) throw Error("A copied source has no resolved upstream record");
+    const upstream = copied ? storedUpstreamOf(copied.upstream) : undefined;
+    if (copied && !upstream) throw Error("A copied source has a malformed upstream record");
+    const assetId = copied ? copied.asset_id : op.asset_id;
     const mediaType = assetId !== undefined ? mediaTypes.get(assetId) : undefined;
     if (typeof mediaType !== "string" || typeof assetId !== "string")
       throw Error("A source's asset has no checked media type");
     const revision = String(previous ? Number(previous.source_revision) + 1 : 1);
-    const name = (op.name ?? previous?.name ?? id).trim();
+    const name = (op.name ?? previous?.name ?? copied?.name ?? id).trim();
     const current = { media_type: mediaType, asset_id: assetId };
     const producer = { kind: "upload", at, by: writerCopy(by) };
     const state = { revision, name, ...current, at, by: writerCopy(by) };
-    if (!previous) sources[id] = { name, revision, current, producer, history: [state] };
-    else {
+    if (!previous) {
+      sources[id] = {
+        name,
+        revision,
+        current,
+        producer,
+        ...(upstream && { upstream }),
+        history: [state],
+      };
+    } else {
       const entry = sources[id];
       if (entry.name !== name) entry.name = name;
       entry.revision = revision;
       if (previous.asset_id !== current.asset_id || previous.media_type !== current.media_type)
         entry.current = current;
+      if (upstream) entry.upstream = upstream;
       entry.producer = producer;
       const history = entry.history as SourceHistoryState[];
       history.push(state);
       const excess = history.length - SOURCE_HISTORY_LIMIT;
       if (excess > 0) history.splice(0, excess);
     }
-    return { op: "set_source", source_id: id, source_revision: revision };
+    return {
+      op: "set_source",
+      source_id: id,
+      source_revision: revision,
+      ...(upstream && { upstream: { ...upstream } }),
+    };
   });
 }
 
@@ -705,6 +851,22 @@ export function checkValidatedSources(
       );
     if (previous && !validRevision(String(Number(previous.source_revision) + 1)))
       fail("invalid_source", "This source's revisions are exhausted");
+    if (
+      op.op === "set_source" &&
+      op.source_from &&
+      previous?.upstream?.modified &&
+      !op.replace_modified
+    )
+      fail(
+        "modified_source",
+        "This source has local edits since it was copied from upstream; inspect the diff or pass replace_modified: true to replace it",
+        {
+          source_id: id,
+          source_revision: previous.source_revision,
+          current_asset_id: previous.asset_id,
+          upstream: previous.upstream,
+        },
+      );
     return previous;
   });
 }

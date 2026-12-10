@@ -18,9 +18,16 @@ import {
   authorizeImage,
   authorizeUpload,
   forwarded,
+  readUpstreamSources,
   requireProjectReader,
   withOwnOrigin,
 } from "./gateway-forward.ts";
+import {
+  SOURCE_COPY_REQUIRED_HEADER,
+  collectSourceCopies,
+  resolveAndCopySources,
+  sourceCopyRefusal,
+} from "./source-copies.ts";
 import { bodyAgent } from "./page-request.ts";
 import { hasNonce } from "../model/nonce.ts";
 import { handleLocalOidcRequest } from "@nteract/local-oidc";
@@ -611,6 +618,8 @@ async function invoke(
         );
       let response;
       if (operation === "edit_page") {
+        const destination = { page_id: pageId, project_id: projectId ?? undefined };
+        const sourceRefs = collectSourceCopies(args, destination);
         let hints;
         ({ args, hints } = takeAssetHints(args));
         // Inline set_source text past its JSON cap would pass the host's
@@ -631,10 +640,47 @@ async function invoke(
           );
         }
         const projectContent = projectId ? { project_content: true } : {};
+        let sourceCopies: Record<string, unknown> | undefined;
         response = await forward({
           ...projectContent,
           ...(hints.size ? { asset_hints: [...hints.keys()] } : {}),
         });
+        if (
+          response.status === 409 &&
+          response.headers.get(SOURCE_COPY_REQUIRED_HEADER) === "required"
+        ) {
+          const { source_ids } = responseRecord(await readResponseJson(response, signal));
+          try {
+            sourceCopies = await untilAborted(
+              resolveAndCopySources({
+                sourceIds: strings(source_ids),
+                refs: sourceRefs,
+                destination,
+                bucket: env.PAGES_ASSETS,
+                readUpstreamGroup: (container, items) =>
+                  readUpstreamSources(request, env, container, items, signal),
+              }),
+              signal,
+            );
+          } catch (error) {
+            return sourceCopyRefusal(error);
+          }
+          response = await forward({
+            ...projectContent,
+            source_copies: sourceCopies,
+            ...(hints.size ? { asset_hints: [...hints.keys()] } : {}),
+          });
+          if (
+            response.status === 409 &&
+            response.headers.get(SOURCE_COPY_REQUIRED_HEADER) === "required"
+          ) {
+            await response.body?.cancel();
+            return Response.json(
+              { error: "Source copy could not be completed", code: "internal_error" },
+              { status: 500 },
+            );
+          }
+        }
         if (response.status === 409 && response.headers.get(COPY_REQUIRED_HEADER) === "required") {
           const { asset_ids } = responseRecord(await readResponseJson(response, signal));
           try {
@@ -642,7 +688,7 @@ async function invoke(
               copyHintedDatasets({
                 assetIds: strings(asset_ids),
                 hints,
-                destination: { page_id: pageId, project_id: projectId ?? undefined },
+                destination,
                 bucket: env.PAGES_ASSETS,
                 authorizeSource: (source) => authorizeAssetSource(request, env, source, signal),
               }),
@@ -653,7 +699,10 @@ async function invoke(
           }
           // Every asset is on this Page now, or the edit is refused as it
           // would be without asset_from. Edit access is checked again.
-          response = await forward(projectContent);
+          response = await forward({
+            ...projectContent,
+            ...(sourceCopies && { source_copies: sourceCopies }),
+          });
         }
       } else response = await forward({});
       if (!response.ok || render || (operation !== "read_page" && !projectId))

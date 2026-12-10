@@ -75,7 +75,11 @@ export type PageListingLike = {
   owned?: boolean;
 };
 
-const pageIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const pageIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export const isPageId = (id: unknown): id is string =>
+  typeof id === "string" && pageIdPattern.test(id);
 
 /**
  * A Page link may carry a slug after its id, `/p/<id>/<slug>`, which names

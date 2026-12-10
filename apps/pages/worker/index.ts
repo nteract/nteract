@@ -346,6 +346,11 @@ import { readRegistration, requireRegistrationAccount, validPageId } from "./reg
 import { deleteUploadedAssets, requireStoredDatasetAsset } from "./image-assets.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
 import {
+  SourceCopyRequired,
+  parseSourceCopies,
+  sourceCopyRequiredResponse,
+} from "./source-copies.ts";
+import {
   appendPosition,
   childrenOf,
   locationAnswer,
@@ -4585,6 +4590,7 @@ type PageToolCall = {
   operation: string;
   arguments?: Record<string, unknown>;
   asset_hints?: unknown;
+  source_copies?: unknown;
   project_content?: boolean;
   _owner?: unknown;
 };
@@ -9277,6 +9283,7 @@ export class Page {
       // Before anything was journaled: the gateway copies, then sends the
       // batch again.
       if (error instanceof DatasetCopyRequired) return copyRequiredResponse(error);
+      if (error instanceof SourceCopyRequired) return sourceCopyRequiredResponse(error);
       if (!admissionRoute) return errorResponse(await this.agentRefusal(error), "page");
       if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
         logFailure(error, "page");
@@ -9644,11 +9651,35 @@ export class Page {
             });
             mediaTypes.set(assetId, dataset.mime_type);
           };
+          // Validate ordinary (non-inline, non-hinted) assets before asking the
+          // gateway to copy any upstream source so a predictably invalid mixed
+          // batch never publishes copied bytes to destination storage.
+          const hintedSet = new Set(
+            Array.isArray(body.asset_hints)
+              ? body.asset_hints.filter((id): id is string => typeof id === "string")
+              : [],
+          );
+          for (const assetId of checkedBatch.assetIds) {
+            if (!inline.has(assetId) && !hintedSet.has(assetId)) await checkAsset({ assetId });
+          }
+          const resolvedCopies = parseSourceCopies(body.source_copies);
+          const missingSourceCopies = checkedBatch.operations
+            .filter(
+              (op) => op.op === "set_source" && op.source_from && !resolvedCopies.has(op.source_id),
+            )
+            .map((op) => op.source_id);
+          if (missingSourceCopies.length) throw new SourceCopyRequired(missingSourceCopies);
+          for (const op of checkedBatch.operations) {
+            if (op.op === "set_source" && op.source_from) {
+              const copied = resolvedCopies.get(op.source_id);
+              if (copied) await checkAsset({ assetId: copied.asset_id });
+            }
+          }
           // As for a Page edit, a missing asset with an asset_from asks the
           // gateway to copy it. Inline text names no asset until it is stored.
           await checkHintedAssets(
             checkedBatch.assetIds
-              .filter((assetId) => !inline.has(assetId))
+              .filter((assetId) => !inline.has(assetId) && hintedSet.has(assetId))
               .map((assetId) => ({ assetId })),
             body.asset_hints,
             checkAsset,
@@ -9672,8 +9703,15 @@ export class Page {
           }
           // Each loaded view that follows a module this batch changes is
           // checked against the new code; its findings are warnings.
+          const resolvedOps = checkedBatch.operations.map((op) => {
+            if (op.op === "set_source" && op.source_from) {
+              const copied = resolvedCopies.get(op.source_id);
+              if (copied) return { ...op, asset_id: copied.asset_id };
+            }
+            return op;
+          });
           importWarnings = await sourceImportWarnings({
-            operations: checkedBatch.operations,
+            operations: resolvedOps,
             mediaTypes,
             views: this.servedViews().map(([viewId]) => {
               try {
@@ -9695,6 +9733,7 @@ export class Page {
               edits: setSources(draft, effectiveArgs.operations, {
                 mediaTypes,
                 by: authorOf(publicIdentity(identity), agent),
+                resolvedCopies: parseSourceCopies(body.source_copies),
               }).map((edit, index) =>
                 importWarnings[index]?.length ? { ...edit, warnings: importWarnings[index] } : edit,
               ),

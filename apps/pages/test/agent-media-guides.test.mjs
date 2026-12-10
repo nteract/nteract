@@ -197,6 +197,19 @@ test("published tool examples pass current source and view validators", () => {
               validateSourceOperation(hostOp);
               inspectOutputAsset(new TextEncoder().encode(hostOp.text), hostOp.media_type);
               inline++;
+            } else if (Object.hasOwn(hostOp, "source_from")) {
+              validateSourceOperation({
+                ...hostOp,
+                source_from: {
+                  ...hostOp.source_from,
+                  ...(hostOp.source_from?.project_id && {
+                    project_id: "prj_11111111-1111-4111-8111-111111111111",
+                  }),
+                  ...(hostOp.source_from?.page_id && {
+                    page_id: "11111111-1111-4111-8111-111111111111",
+                  }),
+                },
+              });
             } else validateSourceOperation({ ...hostOp, asset_id: "a".repeat(64) });
             sources++;
           } else if (op.op === "set_view") {
