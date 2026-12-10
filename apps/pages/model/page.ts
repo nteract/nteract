@@ -1,6 +1,6 @@
 import * as A from "@automerge/automerge/slim";
 import { setFootnote, referencedFootnotes, footnoteDefinitions } from "./footnotes.ts";
-import { textPath, updateSpansExactly } from "./richtext-format.ts";
+import { isBlankBlock, textPath, updateSpansExactly } from "./richtext-format.ts";
 import { newerContent, readableMarker } from "./richtext-spans.ts";
 import { readKind } from "./native-read.ts";
 import {
@@ -515,7 +515,22 @@ function insertAnchor(
   spans: A.Span[],
   context: Pick<EditContext, "budget" | "reads" | "lastNodeUse" | "operationIndex">,
 ) {
-  if (inPlace(at.after_node_id)) return at.after_node_id;
+  if (inPlace(at.after_node_id)) {
+    const key = at.after_node_id.key;
+    const keys = orderedBlockIds(doc);
+    // On an empty Page whose lone block is still blank, inserting "after" the
+    // starter paragraph replaces it instead of leaving a leading blank line,
+    // unless a later operation in the same batch also names a node in it.
+    if (
+      keys.length === 1 &&
+      keys[0] === key &&
+      isBlankBlock(doc.blocks[key]) &&
+      (context.lastNodeUse.get(key) ?? -1) <= context.operationIndex
+    ) {
+      return { blank: true as const, key };
+    }
+    return at.after_node_id;
+  }
   const edge = flowEdge(op);
   return edge ? flowAnchor(doc, spans, edge, context) : null;
 }

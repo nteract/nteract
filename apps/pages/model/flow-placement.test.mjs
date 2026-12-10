@@ -87,6 +87,50 @@ test("a new Page's blank block takes the first insert in place of its empty para
   assert.deepEqual(result.edits[0].nodes, nodeAddresses(after, KEY));
 });
 
+test("naming an empty Page's lone starter paragraph as after_node_id replaces it in place", () => {
+  const doc = page("");
+  const [starter] = nodeAddresses(doc, KEY);
+
+  const md = edit(doc, [
+    { op: "insert_markdown", after_node_id: starter, markdown: "# Heading\n\nBody." },
+  ]);
+  assert.deepEqual(orderedBlockIds(md.doc), [KEY]);
+  assert.equal(all(md.doc), "# Heading\n\nBody.");
+  assert.equal(nodeAddresses(md.doc, KEY).length, 2);
+  assert.deepEqual(md.result.edits[0].nodes, nodeAddresses(md.doc, KEY));
+
+  const img = edit(doc, [
+    { op: "insert_image", after_node_id: starter, asset_id: ASSET, alt: "Hero" },
+  ]);
+  assert.deepEqual(orderedBlockIds(img.doc), [KEY]);
+  assert.equal(nodeAddresses(img.doc, KEY).length, 1);
+
+  const df = edit(doc, [
+    { op: "insert_node", after_node_id: starter, type: "dataframe", attrs: { asset_id: ASSET } },
+  ]);
+  assert.deepEqual(orderedBlockIds(df.doc), [KEY]);
+  assert.equal(nodeAddresses(df.doc, KEY).length, 1);
+
+  // If a later operation in the same batch also names the starter node, keep
+  // it alive so that later operation still resolves its anchor.
+  const two = edit(doc, [
+    { op: "insert_markdown", after_node_id: starter, markdown: "One." },
+    { op: "insert_markdown", after_node_id: starter, markdown: "Two." },
+  ]);
+  assert.deepEqual(orderedBlockIds(two.doc), [KEY]);
+  assert.equal(all(two.doc), "Two.\n\nOne.");
+});
+
+test("a large first insert onto an empty Page still replaces its blank starter paragraph", () => {
+  const doc = page("");
+  const large = "a".repeat(MAX_PASSAGE_BLOCK_LENGTH + 16);
+  const { doc: after, result } = edit(doc, [{ op: "insert_markdown", markdown: large }]);
+  assert.deepEqual(orderedBlockIds(after), [KEY]);
+  assert.equal(nodeAddresses(after, KEY).length, 1);
+  assert.equal(all(after), large);
+  assert.deepEqual(result.edits[0].nodes, nodeAddresses(after, KEY));
+});
+
 test("comments on the last block stay attached through an append", () => {
   const doc = page("Alpha line.\n\nBeta line.");
   const { comments } = comment(doc, newCommentsDoc(), {
