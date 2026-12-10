@@ -480,6 +480,46 @@ Inside a module view, use a hosted charting library instead of hand-coding raw \
 | Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
 | Bespoke non-chart diagrams or custom overlays | Raw SVG only when no charting library fits, using \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
 
+## Interactive controls
+
+Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls follow the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme:
+
+- Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
+- Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
+- Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
+- Exclusive choices or numeric cutoffs: \`RadioGroup\`, \`Checkbox\`, \`Slider\`, or \`Select\`
+
+\`\`\`js
+import { createElement as h, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import * as Plot from "@observablehq/plot";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+
+function MetricChart({ rows }) {
+  const [metric, setMetric] = useState("people");
+  const [showTip, setShowTip] = useState(true);
+  const chartRef = useRef(null);
+  useEffect(() => {
+    const plot = Plot.barY(rows, { x: "day", y: metric, tip: showTip }).plot();
+    chartRef.current.replaceChildren(plot);
+    return () => plot.remove();
+  }, [rows, metric, showTip]);
+  return h("div", null,
+    h("div", { style: { display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" } },
+      h(ToggleGroup, { type: "single", variant: "outline", value: metric, onValueChange: (v) => v && setMetric(v) },
+        h(ToggleGroupItem, { value: "people" }, "People"),
+        h(ToggleGroupItem, { value: "sessions" }, "Sessions")),
+      h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+        h(Switch, { id: "tips", checked: showTip, onCheckedChange: setShowTip }),
+        h(Label, { htmlFor: "tips" }, "Tooltips"))),
+    h("div", { ref: chartRef }));
+}
+\`\`\`
+
+See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.
+
 ## Create a JavaScript view
 
 Write the entry as a browser-ready text/javascript source: send its code in set_source as text, as below, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Give the entry a named render export, or a default AFM export. render receives { model, el, signal, host }: the model, the element to draw in, an AbortSignal that aborts when the view is removed or mounted again, and host, described in Match the Page appearance below. Return a cleanup function if needed. React state and DOM events work inside the frame. Choose view_type anywidget for an existing widget with its own model state, or vega-lite for a declarative chart.
@@ -563,46 +603,6 @@ export function render({ el, model, signal }) {
   };
 }
 \`\`\`
-
-## Interactive controls
-
-Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls follow the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme:
-
-- Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
-- Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
-- Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
-- Exclusive choices or numeric cutoffs: \`RadioGroup\`, \`Checkbox\`, \`Slider\`, or \`Select\`
-
-\`\`\`js
-import { createElement as h, useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
-import * as Plot from "@observablehq/plot";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-
-function MetricChart({ rows }) {
-  const [metric, setMetric] = useState("people");
-  const [showTip, setShowTip] = useState(true);
-  const chartRef = useRef(null);
-  useEffect(() => {
-    const plot = Plot.barY(rows, { x: "day", y: metric, tip: showTip }).plot();
-    chartRef.current.replaceChildren(plot);
-    return () => plot.remove();
-  }, [rows, metric, showTip]);
-  return h("div", null,
-    h("div", { style: { display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" } },
-      h(ToggleGroup, { type: "single", variant: "outline", value: metric, onValueChange: (v) => v && setMetric(v) },
-        h(ToggleGroupItem, { value: "people" }, "People"),
-        h(ToggleGroupItem, { value: "sessions" }, "Sessions")),
-      h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
-        h(Switch, { id: "tips", checked: showTip, onCheckedChange: setShowTip }),
-        h(Label, { htmlFor: "tips" }, "Tooltips"))),
-    h("div", { ref: chartRef }));
-}
-\`\`\`
-
-See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.
 
 For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
 

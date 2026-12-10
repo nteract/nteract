@@ -558,6 +558,18 @@ test("views and components guides steer toward charting libraries and shipped co
   const components = mediaGuide("/llms/components.txt", origin);
   assert.match(views, /## Choose a charting library/);
   assert.match(views, /instead of hand-coding raw `<svg>` charts/);
+  // Keep both Choose a charting library and Interactive controls inside the
+  // first 10 KB of /llms/views.txt so single-read agents see both without paging.
+  const controlsStart = views.indexOf("## Interactive controls");
+  const createStart = views.indexOf("## Create a JavaScript view");
+  assert.ok(
+    controlsStart > 0 && controlsStart < createStart,
+    "Interactive controls precedes Create a JavaScript view",
+  );
+  assert.ok(
+    createStart < 10_000,
+    `Interactive controls ends at char ${createStart}, past the 10 KB single-read window`,
+  );
   for (const lib of [
     "@observablehq/plot",
     "semiotic/network",
