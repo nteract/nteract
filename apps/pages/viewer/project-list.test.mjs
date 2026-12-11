@@ -371,7 +371,7 @@ test("an answer for another account asks the shell who is signed in, once per re
 test("retitle patches a remembered Project in place and leaves idle or unrelated entries alone", async () => {
   const { list, calls, shown } = harness();
   // Before any answer has landed, retitle is a no-op.
-  list.retitle("prj_1", "Renamed");
+  assert.equal(list.retitle("prj_1", "Renamed"), false);
   assert.equal(shown().ready, false);
 
   list.request("alice");
@@ -384,14 +384,14 @@ test("retitle patches a remembered Project in place and leaves idle or unrelated
   });
   await settle();
 
-  list.retitle("prj_1", "Launch v2");
+  assert.equal(list.retitle("prj_1", "Launch v2"), true);
   assert.deepEqual(shown().projects, [
     { project_id: "prj_1", title: "Launch v2" },
     { project_id: "prj_2", title: "Notes" },
   ]);
 
   const same = shown();
-  list.retitle("prj_1", "Launch v2");
-  list.retitle("prj_unknown", "Other");
+  assert.equal(list.retitle("prj_1", "Launch v2"), false);
+  assert.equal(list.retitle("prj_unknown", "Other"), false);
   assert.equal(shown(), same, "no-op retitle keeps the same snapshot reference");
 });

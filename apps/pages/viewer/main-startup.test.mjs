@@ -3373,3 +3373,46 @@ test("renaming a Project updates the dashboard Project filter immediately on ret
   await settle();
   assert.equal(document.querySelector(".project-chit-label")?.textContent, "Launch v2");
 });
+
+test("Back from a regular Page requests list_projects immediately without waiting for close", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  history.replaceState(null, "", "/");
+  let listProjectCalls = 0;
+  let finishClose;
+  const session = fakeSession(ROADMAP, "one", "Loose note");
+  session.close = () =>
+    new Promise((resolve) => {
+      finishClose = resolve;
+    });
+  globalThis.__openPage = () => Promise.resolve(session);
+  await boot(signedIn, {
+    list_pages: () => ({
+      pages: [{ page_id: ROADMAP, title: "Loose note", updated_at: "2026-06-01T00:00:00Z" }],
+      principal: signedIn.principal,
+    }),
+    list_projects: () => {
+      listProjectCalls += 1;
+      return {
+        projects: [{ project_id: PROJECT, document_id: OTHER, title: "Launch", role: "owner" }],
+        principal: signedIn.principal,
+      };
+    },
+    read_page: ({ page_id }) => ({ page_id, kind: "page", breadcrumbs: [] }),
+  });
+  await settle();
+  history.pushState(null, "", `/p/${ROADMAP}`);
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+  await until(() => document.querySelector("input.document-title")?.value === "Loose note");
+  const beforeBack = listProjectCalls;
+  history.back();
+  await settle();
+  assert.equal(location.pathname, "/");
+  assert.equal(
+    listProjectCalls - beforeBack,
+    1,
+    "list_projects fires immediately on Back from a regular Page even while close() is pending",
+  );
+  finishClose?.();
+  await settle();
+});
