@@ -38,10 +38,23 @@
 }
 .wordgard-document :is(wg-content, :where(.preview-content)) ul,
 .wordgard-document :is(wg-content, :where(.preview-content)) ol {
+  margin: 0 0 1em;
   padding-inline-start: 1.5em;
 }
+.wordgard-document :is(wg-content, :where(.preview-content)) li :is(ul, ol) {
+  margin: 0.4em 0 0.15em;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) li + li {
+  margin-top: 0.5em;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) li li + li {
+  margin-top: 0.35em;
+}
 .wordgard-document :is(wg-content, :where(.preview-content)) li > p {
-  margin: 0.15em 0;
+  margin: 0;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) li > p + p {
+  margin-top: 0.5em;
 }
 /* A checkbox starts where a bullet's disc starts (about 0.45em in from the
    text edge), and the item text follows it, so a task list reads as indented
@@ -56,7 +69,14 @@
   :is(wg-content, :where(.preview-content))
   :is(.wordgard-task-content, li[data-task-checked] > div)
   > p {
-  margin: 0.15em 0;
+  margin: 0;
+}
+.wordgard-document
+  :is(wg-content, :where(.preview-content))
+  :is(.wordgard-task-content, li[data-task-checked] > div)
+  > p
+  + p {
+  margin-top: 0.5em;
 }
 /* The loading preview (viewer/PagePreview.tsx) draws a task item as
    li[data-task-checked] > input + div. Lay it out like the editor's task item,
