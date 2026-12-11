@@ -14,6 +14,8 @@
 // that replaces it.
 import * as A from "@automerge/automerge/slim";
 import { markerParents, textPath, updateSpansExactly } from "./richtext-format.ts";
+import { normalizeIconName } from "./icon-catalog.ts";
+import { spanFeatures, stampFeatures } from "./schema-features.ts";
 import { unreadableMarker } from "./wordgard-doc.ts";
 import { newerContent, readableMarker, refuseUnreadableText } from "./richtext-spans.ts";
 import { updateSpansConfig } from "./marks.ts";
@@ -98,6 +100,15 @@ function attrValue(name: string, value: unknown): NormalizedAttrValue {
         `${name} must be at most ${MAX_LANGUAGE} characters, without backticks or line breaks`,
       );
     return language;
+  }
+  if (spec.type === "icon") {
+    if ((value === null || value === "none") && spec.nullable) return null;
+    const normalized = normalizeIconName(value);
+    if (!normalized)
+      throw invalidAttr(
+        `${name} takes a curated Lucide kebab-case icon name from /llms/rich-content.txt${spec.nullable ? ' (or null / "none" to clear)' : ""}`,
+      );
+    return normalized;
   }
   throw invalidAttr(`set_node can't set ${name}`);
 }
@@ -324,9 +335,17 @@ export function setNode(
       column[found.stored] = value;
       continue;
     }
-    if (value === null) delete attrs[found.stored];
-    else attrs[found.stored] = typeof value === "string" ? new A.ImmutableString(value) : value;
+    if (value === null) {
+      delete attrs[found.stored];
+      if (target === "unordered-list-item" && found.stored === "icon") delete attrs.icon_color;
+    } else attrs[found.stored] = typeof value === "string" ? new A.ImmutableString(value) : value;
   }
+  if (
+    target === "unordered-list-item" &&
+    attrs.icon_color !== undefined &&
+    attrs.icon === undefined
+  )
+    throw invalidAttr("icon_color requires an icon on the list item");
   // A type that requires an attribute gets it from the change, or from the
   // node when it already has that type.
   const targetType = nodeType(target);
@@ -384,6 +403,7 @@ export function setNode(
       `set_node can't write ${nodeLabel(target)} with attributes or parents this version of Pages can't read, which a newer version wrote. Remove the node with delete_node.`,
     );
   updateSpansExactly(doc, path, spans, updateSpansConfig);
+  stampFeatures(doc, spanFeatures(written.map((i) => spans[i])));
   trace?.push({ type: "text", block_id: id, start, end });
   const cells = written.length - 1;
   return { ...result, ...(cells ? { cells } : {}) };

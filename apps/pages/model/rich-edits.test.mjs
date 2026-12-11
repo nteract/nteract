@@ -571,7 +571,7 @@ test("set_node refuses the wrong node and malformed fields", () => {
   refuses(
     doc,
     [{ ...baseTask, match_text: "task" }],
-    /set_node takes type, attrs \(level, language, checked, align\), or both/,
+    /set_node takes type, attrs \(level, language, icon, icon_color, checked, align\), or both/,
   );
   refuses(
     doc,
@@ -1106,7 +1106,7 @@ test("set_node takes {type, attrs} with the names read_page reports", () => {
         attrs: { color: "red" },
       },
     ],
-    /attrs take level, language, checked, align; color isn't one/,
+    /attrs take level, language, icon, icon_color, checked, align; color isn't one/,
   );
   refuses(
     doc,

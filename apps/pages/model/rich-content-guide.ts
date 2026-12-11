@@ -6,6 +6,7 @@
 // them gains an entry this module can't describe.
 import featureFile from "./features.json" with { type: "json" };
 import { HIGHLIGHT_COLORS, MARK_REGISTRY } from "./marks.ts";
+import { ICON_COLORS, ICON_NAMES } from "./icon-catalog.ts";
 import { CODE_LANGUAGES, DIAGRAM_LANGUAGE } from "../shared/code-languages.ts";
 import { OUTLINE_MAX_ITEMS } from "./read-content.ts";
 
@@ -42,6 +43,10 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ],
   ["inline-math", "$x^2$ inline LaTeX"],
   ["display-math", "$$ on separate lines around display LaTeX"],
+  [
+    "icon",
+    ":icon[name] or :icon[name]{color=muted|success|warning|destructive|info|accent} inline Lucide icons; leading - :icon[name] swaps a bullet list item's marker (also settable via set_node attrs {icon, icon_color})",
+  ],
   ["code-block", "fenced code blocks with a language"],
 ]);
 
@@ -137,6 +142,7 @@ ${markdownSyntax()}
 
 Code block languages in the editor's menu: ${CODE_LANGUAGES.join(", ")}. Other
 languages are stored as written. A known language gets syntax highlighting.
+Curated Lucide icons (${ICON_COLORS.join(", ")} colors): ${ICON_NAMES.join(", ")}.
 Mermaid diagrams render from the code block's source when people view the
 Page; the rendered SVG is never stored. Upload images to the Page and place
 them with insert_image (see /llms/images-and-datasets.txt). Its optional dark_asset_id names

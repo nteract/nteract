@@ -1588,6 +1588,81 @@ wg-content sup[data-footnote-id]::after {
   color: var(--muted-foreground);
   text-decoration: line-through;
 }
+
+/* Inline Lucide icons & swappable list item markers */
+.pages-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -0.15em;
+  width: 1em;
+  height: 1em;
+  line-height: 1;
+  color: currentColor;
+  flex-shrink: 0;
+}
+.pages-icon > svg {
+  width: 1em;
+  height: 1em;
+  display: block;
+}
+.wordgard-document :is(td, th) .pages-icon:not(:last-child) {
+  margin-inline-end: 0.2em;
+}
+.pages-icon[data-pages-icon-color="muted"],
+.wordgard-icon-item[data-list-icon-color="muted"] > .wordgard-icon-marker {
+  color: var(--muted-foreground);
+}
+.pages-icon[data-pages-icon-color="success"],
+.wordgard-icon-item[data-list-icon-color="success"] > .wordgard-icon-marker {
+  color: var(--success);
+}
+.pages-icon[data-pages-icon-color="warning"],
+.wordgard-icon-item[data-list-icon-color="warning"] > .wordgard-icon-marker {
+  color: var(--warning);
+}
+.pages-icon[data-pages-icon-color="destructive"],
+.wordgard-icon-item[data-list-icon-color="destructive"] > .wordgard-icon-marker {
+  color: var(--destructive);
+}
+.pages-icon[data-pages-icon-color="info"],
+.wordgard-icon-item[data-list-icon-color="info"] > .wordgard-icon-marker {
+  color: var(--sev-info, var(--info));
+}
+.pages-icon[data-pages-icon-color="accent"],
+.wordgard-icon-item[data-list-icon-color="accent"] > .wordgard-icon-marker {
+  color: var(--primary);
+}
+.wordgard-document wg-content .wordgard-icon-item {
+  list-style: none;
+  position: relative;
+}
+.wordgard-icon-marker {
+  position: absolute;
+  inset-inline-start: -1.5em;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 1.5em;
+  height: 1.7em;
+  height: 1lh;
+  padding-inline-start: 0.05em;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  user-select: none;
+}
+.wordgard-icon-marker > svg {
+  width: 1em;
+  height: 1em;
+  display: block;
+}
+.wordgard-icon-content > p {
+  margin: 0;
+}
+.wordgard-icon-content > p + p {
+  margin-top: 0.5em;
+}
 @media (pointer: coarse) {
   .wordgard-task-item {
     min-height: 44px;

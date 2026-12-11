@@ -131,6 +131,19 @@ test("the Wordgard model draws every block type as a known node", () => {
       },
       text,
     ],
+    icon: [
+      marker("paragraph"),
+      {
+        type: "block",
+        value: {
+          type: S("icon"),
+          parents: [S("paragraph")],
+          attrs: { name: S("circle-check"), color: S("success") },
+          isEmbed: true,
+        },
+      },
+      text,
+    ],
   };
   for (const type of NODE_TYPES) {
     assert.ok(forms[type.block], `no stored form for ${type.block}`);

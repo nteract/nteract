@@ -1,6 +1,14 @@
 import { FootnoteRef, NOTE_ID } from "./footnote-ref.ts";
 import { dataframeValue } from "../shared/dataset-assets.ts";
 import { InlineMath, DisplayMath, validEquation } from "./math-nodes.ts";
+import {
+  InlineIcon,
+  ListItemIcon,
+  formatIconParam,
+  parseIconParam,
+  validIconAttrs,
+} from "./icon-nodes.ts";
+import { normalizeIconColor, normalizeIconName } from "./icon-catalog.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -469,9 +477,11 @@ export const elements = [
   BulletList,
   TaskList,
   TaskChecked,
+  ListItemIcon,
   HorizontalRule,
   FootnoteRef,
   InlineMath,
+  InlineIcon,
   DisplayMath,
   PagesImage,
   PagesDataframe,
@@ -655,6 +665,7 @@ export function unreadableMarker(raw: unknown) {
       );
     if (type === "inline-math")
       return !value.isEmbed || !validEquation(attrs.tex, true) || Object.keys(attrs).length !== 1;
+    if (type === "icon") return !value.isEmbed || !validIconAttrs(attrs);
     if (type === "display-math") return !!value.isEmbed || Object.keys(attrs).length !== 0;
     if (value.isEmbed) {
       if (type === "image") {
@@ -702,8 +713,21 @@ function descriptor(type: string | null, attrs: Attributes = {}): { tag: Tag; ou
       return { tag: Blockquote };
     case "aside":
       return { tag: Aside };
-    case "unordered-list-item":
-      return { tag: ListItem, outer: BulletList };
+    case "unordered-list-item": {
+      // Decode list-item icon attributes tolerantly (matching native-read.ts):
+      // a concurrent merge can leave an orphan icon_color when another peer
+      // clears icon, and an older build can encounter a newer catalog icon.
+      // Never turn the list item's text into an unreadable notice.
+      const name = normalizeIconName(attrs.icon);
+      if (!name) return { tag: ListItem, outer: BulletList };
+      const color = attrs.icon_color != null ? normalizeIconColor(attrs.icon_color) : null;
+      return {
+        tag: ListItem.withMarks([
+          ListItemIcon.of(formatIconParam(color ? { name, color } : { name })),
+        ]),
+        outer: BulletList,
+      };
+    }
     case "ordered-list-item":
       return { tag: ListItem, outer: OrderedList.of(1) };
     case "task-list-item": {
@@ -753,7 +777,8 @@ export const TABLE_PART_OUTER: Record<string, string[]> = {
  * embed stored in a paragraph that was deleted) can't continue it. */
 export function codeHolds(type: string | null, parents: readonly unknown[]) {
   if (type === "hard-break") return true;
-  if (type === "footnote-ref" || type === "image" || type === "inline-math") return false;
+  if (type === "footnote-ref" || type === "image" || type === "inline-math" || type === "icon")
+    return false;
   const parent = markerName(parents.at(-1));
   return parent === "code-block" || parent === "display-math";
 }
@@ -927,7 +952,14 @@ export function decode(spans: readonly A.Span[]) {
       if (type === "hard-break") leaf(LineBreak);
       else if (type === "footnote-ref" && !unreadable) leaf(FootnoteRef.of(String(attrs.note_id)));
       else if (type === "inline-math" && !unreadable) leaf(InlineMath.of(String(attrs.tex)));
-      else if (type === "image") {
+      else if (type === "icon" && !unreadable) {
+        const parsed = validIconAttrs(attrs);
+        if (parsed) leaf(InlineIcon.of(formatIconParam(parsed)));
+        else {
+          newer = partial = true;
+          unknownInline(value);
+        }
+      } else if (type === "image") {
         // An image this build can't read, or whose src it must not render.
         if (unreadable) {
           newer = partial = true;
@@ -1131,6 +1163,15 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
       marker("footnote-ref", parents, { note_id: String(node.tag.param) }, true);
     } else if (node.type === InlineMath) {
       marker("inline-math", parents, { tex: String(node.tag.param) }, true);
+    } else if (node.type === InlineIcon) {
+      const parsed = parseIconParam(node.tag.param);
+      if (!parsed) throw Error("Invalid inline icon");
+      marker(
+        "icon",
+        parents,
+        parsed.color ? { name: parsed.name, color: parsed.color } : { name: parsed.name },
+        true,
+      );
     } else if (node.type === PagesImage) {
       validateImage(node.tag.param);
       marker("image", parents, node.tag.param as Attributes, true);
@@ -1196,6 +1237,14 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
         const mark = TaskChecked.isInSet(node.tag.marks);
         attrs.checked = mark ? mark.value : false;
         if (typeof attrs.checked !== "boolean") throw Error("Invalid task checked state");
+      } else if (listType === "unordered-list-item") {
+        const iconMark = ListItemIcon.isInSet(node.tag.marks);
+        if (iconMark) {
+          const parsed = parseIconParam(iconMark.value);
+          if (!parsed) throw Error("Invalid list item icon");
+          attrs.icon = parsed.name;
+          if (parsed.color) attrs.icon_color = parsed.color;
+        }
       }
     } else throw Error(`Unsupported Wordgard block: ${node.name}`);
     marker(type, parents, attrs);

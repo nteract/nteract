@@ -14,6 +14,7 @@ import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
 import { DisplayMath, InlineMath } from "./math-nodes.ts";
+import { InlineIcon, ListItemIcon, iconMarkdown, parseIconParam } from "./icon-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -261,11 +262,13 @@ const leafKind = (node: WordgardNode) =>
       ? "footnote_ref"
       : node.type === InlineMath
         ? "inline_math"
-        : node.type === PagesImage
-          ? "image"
-          : node.type === PagesUnknownEmbed
-            ? "unknownLeaf"
-            : node.name;
+        : node.type === InlineIcon
+          ? "inline_icon"
+          : node.type === PagesImage
+            ? "image"
+            : node.type === PagesUnknownEmbed
+              ? "unknownLeaf"
+              : node.name;
 /**
  * A textblock's inline content: text runs with the same projected marks
  * joined (a mark this build doesn't know projects as nothing), and leaves.
@@ -705,6 +708,18 @@ const inlineMath: InlineRenderer = (state, item, items, index) => {
   );
 };
 
+const inlineIcon: InlineRenderer = (state, item) => {
+  if (item.isText || !item.node.isLeaf) return;
+  const parsed = parseIconParam(item.node.param);
+  if (parsed) state.write(iconMarkdown(parsed));
+};
+
+const listItemIcon = (item: WordgardNode) => {
+  if (!item.isPlot) return null;
+  const mark = ListItemIcon.isInSet(item.tag.marks);
+  return mark ? parseIconParam(mark.value) : null;
+};
+
 // A table cell's inline content, serialized on its own: hard breaks become
 // <br>, and `<` is always escaped.
 
@@ -716,6 +731,7 @@ const CELL_INLINES: Record<string, InlineRenderer> = {
   },
   footnote_ref: footnoteRef,
   inline_math: inlineMath,
+  inline_icon: inlineIcon,
   image,
   hard_break: (state) => state.write("<br>"),
   unknownLeaf,
@@ -811,6 +827,7 @@ const INLINE_NODES: Record<string, InlineRenderer> = {
   },
   footnote_ref: footnoteRef,
   inline_math: inlineMath,
+  inline_icon: inlineIcon,
   image,
   unknownLeaf,
 };
@@ -873,13 +890,16 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     if (first && kind(first) !== "paragraph") {
       // flushClose keeps quote delimiters on blank lines without trailing spaces.
       state.closeBlock(node);
-      state.flushClose(parent && kind(parent) === "task_list" ? 2 : 1);
+      state.flushClose((parent && kind(parent) === "task_list") || listItemIcon(node) ? 2 : 1);
     }
     state.renderContent(node);
   },
   bullet_list(state, node) {
     if (!node.isPlot) return;
-    renderList(state, node, "  ", () => "- ");
+    renderList(state, node, "  ", (index) => {
+      const icon = listItemIcon(node.content[index]);
+      return icon ? `- ${iconMarkdown(icon)} ` : "- ";
+    });
   },
   ordered_list(state, node) {
     if (!node.isPlot) return;

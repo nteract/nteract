@@ -1,6 +1,8 @@
 import { FootnoteRef } from "./footnote-ref.ts";
 import { dataframeValue } from "../shared/dataset-assets.ts";
 import { InlineMath, DisplayMath } from "./math-nodes.ts";
+import { InlineIcon, ListItemIcon, formatIconParam, validIconAttrs } from "./icon-nodes.ts";
+import { normalizeIconColor, normalizeIconName } from "./icon-catalog.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
 // Neither this projection nor its source correspondence is an editor document.
@@ -74,6 +76,7 @@ export type ReadKind =
   | "hard-break"
   | "footnote-ref"
   | "inline-math"
+  | "icon"
   | "display-math"
   | "image"
   | "dataframe"
@@ -132,6 +135,7 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [LineBreak.type, "hard-break"],
   [FootnoteRef, "footnote-ref"],
   [InlineMath, "inline-math"],
+  [InlineIcon, "icon"],
   [DisplayMath.type, "display-math"],
   [PagesImage, "image"],
   [PagesDataframe, "dataframe"],
@@ -269,8 +273,18 @@ function descriptor(type: string, attrs: ReadAttrs = {}): ReadDescriptor {
       return { tag: Blockquote };
     case "aside":
       return { tag: Aside };
-    case "unordered-list-item":
-      return { tag: ListItem, outer: BulletList };
+    case "unordered-list-item": {
+      const name = normalizeIconName(attrs.icon);
+      const color = attrs.icon_color != null ? normalizeIconColor(attrs.icon_color) : null;
+      return {
+        tag: name
+          ? ListItem.withMarks([
+              ListItemIcon.of(formatIconParam(color ? { name, color } : { name })),
+            ])
+          : ListItem,
+        outer: BulletList,
+      };
+    }
     case "ordered-list-item":
       return { tag: ListItem, outer: OrderedList.of(1) };
     case "task-list-item":
@@ -410,7 +424,12 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
         append(FootnoteRef.of(String(attrs.note_id)), at, attrs);
       else if (type === "inline-math" && !unreadable)
         append(InlineMath.of(String(attrs.tex)), at, attrs);
-      else if (type === "image" && !unreadable)
+      else if (type === "icon" && !unreadable) {
+        const parsed = validIconAttrs(attrs);
+        if (parsed) append(InlineIcon.of(formatIconParam(parsed)), at, attrs);
+        else if (code()) notice(type);
+        else append(PagesUnknownEmbed.of({ type }), at, attrs);
+      } else if (type === "image" && !unreadable)
         append(PagesImage.of(attrs as Parameters<typeof PagesImage.of>[0]), at, attrs);
       else if (code()) notice(type);
       else append(PagesUnknownEmbed.of({ type }), at, attrs);

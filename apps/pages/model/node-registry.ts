@@ -39,6 +39,7 @@
 // Wordgard model, so a new type can't be added in one
 // place only.
 import { isImmutableString } from "@automerge/automerge/slim";
+import { ICON_COLORS } from "./icon-catalog.ts";
 
 export type Alignment = "left" | "center" | "right";
 export type NodeKind = "text" | "text-container" | "container" | "leaf" | "embed";
@@ -135,6 +136,10 @@ export const NODE_TYPES = Object.freeze([
     governsFirstParagraph: true,
     kind: "container",
     label: "a bulleted list item",
+    attrs: Object.freeze({
+      icon: { type: "icon", set: "set_node", nullable: true },
+      icon_color: { type: "enum", values: ICON_COLORS, set: "set_node", nullable: true },
+    }),
   }),
   entry("ordered-list-item", {
     governsFirstParagraph: true,
@@ -182,6 +187,15 @@ export const NODE_TYPES = Object.freeze([
     feature: "latex-math",
     label: "an inline equation",
     attrs: { tex: { type: "string", required: true } },
+  }),
+  entry("icon", {
+    kind: "embed",
+    feature: "icons",
+    label: "an inline icon",
+    attrs: Object.freeze({
+      name: { type: "icon", required: true },
+      color: { type: "enum", values: ICON_COLORS },
+    }),
   }),
   entry("display-math", {
     kind: "text-container",

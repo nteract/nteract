@@ -87,6 +87,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "dataframe-source",
     "footnotes",
     "horizontal-rule",
+    "icons",
     "image-theme-variants",
     "latex-math",
     "preserved-markdown-converted",
@@ -107,6 +108,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
       ["horizontal-rule", "horizontal-rule"],
       ["dataframe", "dataframe"],
       ["view", "view"],
+      ["icon", "icons"],
     ],
   );
 });

@@ -3,6 +3,8 @@
 // `env.pagesLossy`. Token-level only; it builds no document tree.
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
+import { normalizeIconColor, normalizeIconName } from "./icon-catalog.ts";
+import { formatIconParam } from "./icon-nodes.ts";
 import MarkdownIt from "markdown-it";
 import { DEFAULT_HIGHLIGHT, normalizeHighlight, safeUrl } from "./marks.ts";
 
@@ -11,6 +13,8 @@ export type LossyConstruct =
   | "definition"
   | "wrapped-image"
   | "wrapped-math"
+  | "wrapped-icon"
+  | "invalid-icon"
   | "empty-link";
 export type LossyFinding = { construct: LossyConstruct; offset: number };
 export type MarkdownToken = {
@@ -206,6 +210,17 @@ tokenizer.core.ruler.before("inline", "pages_tasks", (state: CoreState) => {
         if (task) {
           item[0].attrSet("checked", task[1].toLowerCase() === "x");
           inline.content = inline.content.slice(task[0].length);
+        } else if (inline && !state.env.commentBody) {
+          const leadIcon = LEAD_ICON_SYNTAX.exec(inline.content);
+          if (leadIcon) {
+            const name = normalizeIconName(leadIcon[1]);
+            const rawColor = leadIcon[2];
+            const color = rawColor !== undefined ? normalizeIconColor(rawColor) : null;
+            if (name && (rawColor === undefined || color !== null)) {
+              item[0].attrSet("icon", formatIconParam(color ? { name, color } : { name }));
+              inline.content = inline.content.slice(leadIcon[0].length);
+            }
+          }
         }
         items.push({ task: !!task, tokens: transform(item) });
         j = itemEnd + 1;
@@ -253,6 +268,34 @@ tokenizer.inline.ruler.before(
     return true;
   },
 );
+// Inline Lucide icons: `:icon[name]` or `:icon[name]{color=warning}`.
+// Valid names and semantic colors emit `pages_icon`; unknown names or colors
+// emit `pages_invalid_icon` (rendered as literal text in lossy imports and
+// refused in agent writes with exact line/column via `pages_lossy`).
+export const ICON_SYNTAX = /^:icon\[([^[\]\r\n]{1,64})\](?:\{color=([^{}\r\n]{1,32})\})?/;
+const LEAD_ICON_SYNTAX = new RegExp(`${ICON_SYNTAX.source}(?:[ \\t]+|$)`);
+tokenizer.inline.ruler.before("link", "pages_icon", (state: InlineState, silent: boolean) => {
+  if (state.env.commentBody) return false;
+  if (state.src.charCodeAt(state.pos) !== 0x3a) return false;
+  const match = ICON_SYNTAX.exec(state.src.slice(state.pos));
+  if (!match) return false;
+  const name = normalizeIconName(match[1]);
+  const rawColor = match[2];
+  const color = rawColor !== undefined ? normalizeIconColor(rawColor) : null;
+  if (!silent) {
+    if (name && (rawColor === undefined || color !== null)) {
+      const token = state.push("pages_icon", "span", 0);
+      token.content = formatIconParam(color ? { name, color } : { name });
+      token.markup = match[0];
+    } else {
+      const token = state.push("pages_invalid_icon", "", 0);
+      token.content = match[0];
+      token.markup = match[0];
+    }
+  }
+  state.pos += match[0].length;
+  return true;
+});
 // Highlights have no Markdown syntax. Pages reads and writes exactly
 // `<mark data-color="…">` and `</mark>`; other HTML stays literal text. The
 // tokenizer emits every tag it recognizes, and the balance pass below turns
@@ -481,7 +524,9 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
         (child) =>
           child.type === "image" ||
           child.type === "link_open" ||
-          child.type === "pages_inline_math",
+          child.type === "pages_inline_math" ||
+          child.type === "pages_icon" ||
+          child.type === "pages_invalid_icon",
       )
     )
       continue;
@@ -503,6 +548,8 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
       if (marks.has(child.type)) depth++;
       else if (marks.has(child.type.replace(/_close$/, "_open"))) depth--;
       if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));
+      if (child.type === "pages_icon" && depth > 0) lossy(env, "wrapped-icon", find(":icon["));
+      if (child.type === "pages_invalid_icon") lossy(env, "invalid-icon", find(":icon["));
       if (child.type === "image" && depth > 0) lossy(env, "wrapped-image", find("!["));
       if (child.type === "link_open" && children[index + 1]?.type === "link_close")
         lossy(env, "empty-link", find("[]"));
