@@ -19,6 +19,7 @@
  * are not stored, so they use the Project name.
  */
 import { HttpError, authenticate, json, readJson, requireWrite, errorResponse } from "./auth.ts";
+import { catalogTitle } from "./catalog.ts";
 import { fingerprint, operationKey } from "./mutations.ts";
 import { projectIdPattern } from "../shared/routes.ts";
 import { validPageId } from "./registration.ts";
@@ -408,6 +409,46 @@ export class Space {
           throw spaceNotFound();
         await this.ctx.storage.sync();
         return json({ page_id: record.document_id, owner: record.owner });
+      }
+      if (path === "/internal/space/projection") {
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw spaceNotFound();
+        const rawArgs = await readJson(request);
+        const args =
+          rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
+        requireSpaceIdArgument(args.space_id);
+        if (
+          typeof args.document_id !== "string" ||
+          !validPageId(args.document_id) ||
+          typeof args.title !== "string" ||
+          typeof args.observed_at !== "string" ||
+          !Number.isFinite(Date.parse(args.observed_at))
+        )
+          throw new HttpError(400, "Invalid Project title projection");
+        const record = (await this.ctx.storage.get(RECORD)) as SpaceRecord | undefined;
+        if (
+          !record ||
+          record.pending ||
+          record.deletion ||
+          record.space_id !== args.space_id ||
+          (this.ctx.id?.name && this.ctx.id.name !== args.space_id) ||
+          record.document_id !== args.document_id
+        )
+          throw spaceNotFound();
+        const title = catalogTitle(args.title);
+        const observedAt = args.observed_at;
+        if (record.updated_at <= observedAt && record.title !== title) {
+          const next: SpaceRecord = {
+            ...record,
+            title,
+            updated_at: observedAt,
+          };
+          await this.ctx.storage.put(RECORD, next);
+          await this.ctx.storage.sync();
+          return json({ ok: true, title: next.title, updated_at: next.updated_at });
+        }
+        await this.ctx.storage.sync();
+        return json({ ok: true, title: record.title, updated_at: record.updated_at });
       }
       if (path === "/internal/space/policy") {
         if (request.headers.has("authorization") || request.headers.has("cookie"))

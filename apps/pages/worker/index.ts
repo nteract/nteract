@@ -1194,39 +1194,61 @@ export class Catalog {
           // A content-only report updates an entry that's already listed.
           if (previous && !previous.pending && contentMoved)
             await this.storage.put(key, { ...previous, content_updated_at: content });
-        } else if (
-          value.keep_time === true &&
-          previous &&
-          !previous.pending &&
-          previous.title === catalogTitle(value.title)
-        ) {
-          // The host repeats an observation of the title this entry holds
-          // (a restart, a retry): `updated_at` keeps its time.
-          if (contentMoved)
+        } else {
+          const projectedTitle = catalogTitle(value.title);
+          // A Project's content document projects its title into the Project
+          // record, the owner's `space/` entry and the D1 space index.
+          // `keep_time: true` marks an actual title observation (or its retry);
+          // ACL fan-out reports omit `keep_time` with a fresh timestamp and must
+          // not revert a newer `update_project` title.
+          if (
+            !value.shared &&
+            value.keep_time === true &&
+            previous &&
+            !previous.pending &&
+            typeof previous.project_content === "string" &&
+            typeof value.observed_at === "string"
+          )
+            await this.projectSpaceTitle(
+              previous.project_content,
+              value.page_id,
+              projectedTitle,
+              value.observed_at,
+            );
+          if (
+            value.keep_time === true &&
+            previous &&
+            !previous.pending &&
+            previous.title === projectedTitle
+          ) {
+            // The host repeats an observation of the title this entry holds
+            // (a restart, a retry): `updated_at` keeps its time.
+            if (contentMoved)
+              await this.storage.put(key, { ...previous, content_updated_at: content });
+          } else if (
+            !previous?.pending &&
+            !(await this.storage.get(`host/deleted/${value.page_id}`)) &&
+            // A projection observed before trashing must not relist the Page.
+            (value.shared || !(await this.storage.get<CatalogEntry>(`trash/${value.page_id}`))) &&
+            (!previous?.updated_at ||
+              (typeof value.observed_at === "string" && previous.updated_at <= value.observed_at))
+          ) {
+            // A new entry D1 may not hold, such as a discovery whose host
+            // report hasn't landed: the next listing settles its Page's mark.
+            if (!previous) await markPagesForIndex(this.env, this.storage, [value.page_id]);
+            await this.storage.put(key, {
+              ...previous,
+              page_id: value.page_id,
+              title: projectedTitle,
+              created_at: previous?.created_at ?? value.observed_at,
+              updated_at: value.observed_at,
+              ...(content && { content_updated_at: content }),
+              shared: value.shared === true,
+            });
+          } else if (previous && !previous.pending && contentMoved)
+            // An older title observation still carries a newer content time.
             await this.storage.put(key, { ...previous, content_updated_at: content });
-        } else if (
-          !previous?.pending &&
-          !(await this.storage.get(`host/deleted/${value.page_id}`)) &&
-          // A projection observed before trashing must not relist the Page.
-          (value.shared || !(await this.storage.get<CatalogEntry>(`trash/${value.page_id}`))) &&
-          (!previous?.updated_at ||
-            (typeof value.observed_at === "string" && previous.updated_at <= value.observed_at))
-        ) {
-          // A new entry D1 may not hold, such as a discovery whose host
-          // report hasn't landed: the next listing settles its Page's mark.
-          if (!previous) await markPagesForIndex(this.env, this.storage, [value.page_id]);
-          await this.storage.put(key, {
-            ...previous,
-            page_id: value.page_id,
-            title: catalogTitle(value.title),
-            created_at: previous?.created_at ?? value.observed_at,
-            updated_at: value.observed_at,
-            ...(content && { content_updated_at: content }),
-            shared: value.shared === true,
-          });
-        } else if (previous && !previous.pending && contentMoved)
-          // An older title observation still carries a newer content time.
-          await this.storage.put(key, { ...previous, content_updated_at: content });
+        }
         return json({ ok: true });
       }
       // A Project member's create_page, forwarded by the member's Catalog.
@@ -3318,6 +3340,62 @@ export class Catalog {
         return;
     }
     throw new Error("Unknown Project deletion effect");
+  }
+
+  /** Project a renamed Project content document's title to the Project host,
+   * the owner's `space/` entry and the D1 space index. Throws 503 when the
+   * Project host is unavailable so the Page host's title projection retries. */
+  async projectSpaceTitle(
+    spaceId: string,
+    documentId: string,
+    title: string,
+    observedAt: string,
+  ): Promise<void> {
+    const spaceKey = `space/${spaceId}`;
+    const entry = await this.storage.get<CatalogSpaceEntry>(spaceKey);
+    if (
+      !entry ||
+      entry.pending ||
+      entry.deletion ||
+      entry.updated_at > observedAt ||
+      entry.title === title
+    )
+      return;
+    let nextTitle = title;
+    let nextUpdatedAt = observedAt;
+    if (this.env.PROJECTS) {
+      const response = await withTimeout(
+        this.env.PROJECTS.getByName(spaceId).fetch(
+          new Request("https://pages.internal/internal/space/projection", {
+            method: "POST",
+            body: JSON.stringify({
+              space_id: spaceId,
+              document_id: documentId,
+              title,
+              observed_at: observedAt,
+            }),
+          }),
+        ),
+        serialQueueBounds.projectionMs,
+        "Project title projection timed out",
+      );
+      if (response.status >= 500) throw new HttpError(503, "Project unavailable");
+      if (!response.ok) {
+        await response.body?.cancel?.();
+        return;
+      }
+      const projected = catalogFields(await response.json());
+      if (typeof projected.title === "string") nextTitle = projected.title;
+      if (typeof projected.updated_at === "string") nextUpdatedAt = projected.updated_at;
+    }
+    if (entry.title === nextTitle && entry.updated_at >= nextUpdatedAt) return;
+    await this.storage.put(spaceKey, {
+      ...entry,
+      title: nextTitle,
+      updated_at: nextUpdatedAt,
+    });
+    await markSpaceIndexDirty(this.storage);
+    this.projectReads.evict(spaceId);
   }
 
   /** The Space record answers with the caller's credentials. This account's
