@@ -70,7 +70,8 @@ try {
   await expect(reader).toHaveURL(origin + "/?show=owned&project=" + project.project_id);
   await reader.setViewportSize({ width: 390, height: 844 });
   await reader.goto(project.url);
-  const tree = reader.getByRole("region", { name: "Pages in Return fixture" });
+  const tree = reader.getByRole("navigation", { name: "Pages in Return fixture" });
+  await tree.getByRole("button", { name: /\d+ Pages?/ }).click();
   await expect(tree.getByRole("link", { name: "Library return" })).toBeVisible();
   await away();
   const before = reads;
