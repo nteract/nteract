@@ -20,6 +20,17 @@ interface BlockState {
   push(type: string, tag: string, nesting: number): Token;
 }
 
+// Currency prose that can sit between two `$` signs on one line (e.g.
+// `**$1.516B** buildout AV (2025$)`, `$10M–$20M`, `$1.5B's worth`, `($10) and ($x$)`).
+// Digits and trailing punctuation classes are disjoint so matching stays linear.
+const CURRENCY_SPAN =
+  /^\d(?:[,.]?\d)*(?:[KMBTkmbt]|[bBmM]n|mm|MM|%)?(?:['’]s)?(?:[*_~)\]},;:./'’"”]+)?(?:\s+(?:[\p{L}([]|\*\*|~~)|[-–—]$|[()!?;:]$)/u;
+const MARKDOWN_BOLD_BOUNDARY = /(?:^|[^\s\\])\*\*(?=\s|\p{P}|$)|(?<=^|\s)\*\*(?=[^\s*])/u;
+
+function isCurrencyOrProseSpan(tex: string): boolean {
+  return CURRENCY_SPAN.test(tex) || MARKDOWN_BOLD_BOUNDARY.test(tex);
+}
+
 // The explicit GFM code-span form makes otherwise ambiguous TeX (such as
 // a literal dollar in a label, or math immediately before a digit) writable.
 export function inlineEquation(source: string, start: number, limit: number) {
@@ -46,6 +57,10 @@ export function inlineEquation(source: string, start: number, limit: number) {
     return null;
   }
   if (/[\s$]/u.test(source[body])) return null;
+  // A trailing currency marker on a number (e.g. "(2025$)" or "2025$,")
+  // never opens an inline math span.
+  if (start > 0 && /[0-9]/.test(source[start - 1]) && /[)\]},;:.!?]/.test(source[body]))
+    return null;
   for (let i = body; i < limit; i++) {
     if (source[i] === "\n" || source[i] === "`") break;
     if (source[i] === "\\" && i + 1 < limit && source[i + 1] !== "\n") {
@@ -55,7 +70,7 @@ export function inlineEquation(source: string, start: number, limit: number) {
     if (source[i] === "$") {
       if (/\s/u.test(source[i - 1]) || /[0-9]/.test(source[i + 1] ?? "")) return null;
       const tex = source.slice(body, i);
-      if (/^\d[\d,.]*(?:\s+[(a-zA-Z]|[-–—]$|[()!?;:]$)/.test(tex)) return null;
+      if (isCurrencyOrProseSpan(tex)) return null;
       return { tex, end: i };
     }
   }
