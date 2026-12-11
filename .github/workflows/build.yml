@@ -526,7 +526,7 @@ jobs:
 
   windows-clippy:
     name: Windows (clippy)
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -556,9 +556,17 @@ jobs:
           APT
           rustup target add x86_64-pc-windows-gnu
 
-      # Build wasm + renderer plugins and MCP widget HTML (gitignored; runtimed/runt-mcp embed them)
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
+      # Verify pre-built wasm + renderer plugins and build MCP widget HTML
       - uses: ./.github/actions/build-runtime-artifacts
         with:
+          skip-wasm: true
           include-mcp-widget: true
 
       - name: Clippy (Windows cross-check)
@@ -604,7 +612,7 @@ jobs:
   # fixtures natively before merging changes to them, including draft PRs.
   windows-daemon-restart-tests:
     name: Windows daemon restart tests
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.pr_like == 'true' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.ci_changed == 'true' ||
@@ -626,8 +634,16 @@ jobs:
         with:
           shared-key: windows-daemon-restart-tests
 
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
       - uses: ./.github/actions/build-runtime-artifacts
         with:
+          skip-wasm: true
           include-mcp-widget: true
 
       - name: Run saved-file import restart regression
@@ -638,7 +654,7 @@ jobs:
 
   windows-arm64:
     name: Windows ARM64 (compile)
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -661,8 +677,16 @@ jobs:
         with:
           shared-key: windows-arm64
 
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
       - uses: ./.github/actions/build-runtime-artifacts
         with:
+          skip-wasm: true
           include-mcp-widget: true
 
       - name: Clippy (native ARM64)
@@ -685,7 +709,7 @@ jobs:
 
   linux-arm64:
     name: Linux ARM64 (compile)
-    needs: [changes]
+    needs: [changes, build-wasm]
     if: |
       github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true' && (
         needs.changes.outputs.pr_like != 'true' ||
@@ -717,8 +741,16 @@ jobs:
         with:
           shared-key: linux-arm64
 
+      # Cache fallback cleanup removes target/xtask fingerprints. Restore the
+      # current-run artifact after that cleanup, before strict verification.
+      - name: Download WASM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-artifacts-rust
+
       - uses: ./.github/actions/build-runtime-artifacts
         with:
+          skip-wasm: true
           include-mcp-widget: true
 
       - name: Clippy (native ARM64)
@@ -1282,8 +1314,8 @@ jobs:
         run: cargo test -p notebook --verbose
 
   # Build platform-independent wasm32 + renderer-plugin artifacts once on Linux
-  # (reusing build-ui's warm main rust-cache) for the Linux Rust/Python jobs
-  # below instead of compiling WASM four separate times (~10.5m duplicate CPU).
+  # (reusing build-ui's warm main rust-cache) for the Rust, Python, Windows,
+  # ARM64, and Browser E2E lanes instead of compiling WASM on each runner.
   # Uses its own artifact name (`wasm-artifacts-rust`) so `build-ui` stays
   # independent on merge_group and Pages pushes.
   build-wasm:
@@ -1296,10 +1328,14 @@ jobs:
         needs.changes.outputs.rust_changed == 'true' ||
         needs.changes.outputs.node_changed == 'true' ||
         needs.changes.outputs.browser_e2e_changed == 'true' ||
+        needs.changes.outputs.windows_changed == 'true' ||
+        needs.changes.outputs.windows_restart_changed == 'true' ||
         contains(github.event.pull_request.labels.*.name, 'ci:full') ||
         contains(github.event.pull_request.labels.*.name, 'ci:rust') ||
         contains(github.event.pull_request.labels.*.name, 'ci:runtimed-node') ||
-        contains(github.event.pull_request.labels.*.name, 'ci:browser-e2e')
+        contains(github.event.pull_request.labels.*.name, 'ci:browser-e2e') ||
+        contains(github.event.pull_request.labels.*.name, 'ci:windows') ||
+        contains(github.event.pull_request.labels.*.name, 'ci:linux-arm64')
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 30
