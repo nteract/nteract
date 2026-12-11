@@ -421,7 +421,10 @@ class State {
         ? m
         : m === "$" &&
             this.literalPrices &&
-            (/^\$[\d,.]+(?:[-–]\$[\d,.]+)?(?:\s|[.,!?)]|$)/.test(str.slice(i)) ||
+            (/^\$[\d,.]+(?:[KMBTkmbt]|[bBmM]n|mm|MM|%)?(?:[-–—]\$[\d,.]+(?:[KMBTkmbt]|[bBmM]n|mm|MM|%)?)?(?:\s|[.,!?;:)\]}]|$)/.test(
+              str.slice(i),
+            ) ||
+              (i > 0 && /[0-9]/.test(str[i - 1]) && /^\$(?:[)\]},;:.!?]|$)/.test(str.slice(i))) ||
               ((i === 0 || /\s/.test(str[i - 1])) && /^\$(?:\s|$)/.test(str.slice(i))))
           ? m
           : `\\${m}`,

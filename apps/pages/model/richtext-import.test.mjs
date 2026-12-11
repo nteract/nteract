@@ -159,6 +159,12 @@ for (const [label, source] of [
   ["a price range", "Budget $5-$10 per seat."],
   ["prices separated by spaces", "Between $5 and $10."],
   ["a trailing dollar sign", "It costs 30 $ or 25 $."],
+  ["scale-suffix range", "Projected $10M–$20M over five years."],
+  ["trailing currency year suffix", "Buildout AV is $1.516B (2025$) and $3.25B later."],
+  ["trailing year-$ at end of block", "Buildout AV in 2025$"],
+  ["trailing year-$ with closing punctuation", "Ref {2025$}, (2025$), 2025$; 2025$: 2025$! 2025$?"],
+  ["bn and mm currency suffixes", "Raised $2.4bn and $1.2mm across funds."],
+  ["percent-adjacent currency", "Save $50% off, $60 later."],
 ]) {
   test(`currency is prose: ${label}`, () => {
     const doc = parseMarkdown(source);
@@ -168,8 +174,72 @@ for (const [label, source] of [
   });
 }
 
+test("currency with bold emphasis and trailing year-$ does not open inline math (T25)", () => {
+  const table = [
+    "| Metric | Timeline |",
+    "| --- | --- |",
+    "| **Assessed-Value (AV) Timeline** | **$1.516B** buildout AV (2025$); **$3.25B** by Yr 20 (FY 2045-46); **$7.48B** by Yr 50 (FY 2075-76) |",
+  ].join("\n");
+  assert.equal(unsupportedMarkdown(table), null);
+  const doc = parseAgentMarkdown(table);
+  assert.ok(!kinds(doc).includes("inline-math"), "currency table row must not produce inline-math");
+  assert.ok(
+    readText(doc).includes(
+      "$1.516B buildout AV (2025$); $3.25B by Yr 20 (FY 2045-46); $7.48B by Yr 50 (FY 2075-76)",
+    ),
+    "bold delimiters must not be swallowed into literal text",
+  );
+  assert.ok(!readText(doc).includes("**"), "no raw ** left in visible text");
+  assert.ok(parseAgentMarkdown(exportMarkdown(doc)).eq(doc));
+
+  for (const prose of [
+    "Between **$10** and **$20** per seat.",
+    "Totals (**$1.516B** in 2025$) rose to **$3.25B**.",
+    "**$1.516B**(2025$) and **$3.25B**.",
+    "Cost ($10M) vs ($20M).",
+    "*$1.2M* in Year 1 (2025$) and *$2.4M* in Year 2.",
+    "~~$500K~~ **$750K** (2025$).",
+    "Measured in 2025$, costs rose from $10M to $15M.",
+    "$1.5B's buildout (2025$) and $1.5B\u2019s value.",
+    '"$10M" in Year 1 and "$20M" in Year 2.',
+    "Bracketed [2025$] and [$10M] stay prose.",
+  ]) {
+    assert.equal(unsupportedMarkdown(prose), null, prose);
+    const parsed = parseAgentMarkdown(prose);
+    assert.ok(!kinds(parsed).includes("inline-math"), prose);
+    assert.ok(!readText(parsed).includes("**"), prose);
+    assert.ok(parseAgentMarkdown(exportMarkdown(parsed)).eq(parsed), prose);
+  }
+});
+
+test("trailing currency year-$ and bold currency preserve neighbouring inline math", () => {
+  for (const mixed of [
+    "Buildout AV (2025$) grows at $r = 0.04$.",
+    "Measured in 2025$, growth is ($x$).",
+    "(2025$) and ($x$)",
+    "Total **$3.25B** by Yr 20 ($r = 0.04$).",
+    "Cost ($10) and ($x$ per unit).",
+  ]) {
+    assert.equal(unsupportedMarkdown(mixed), null, mixed);
+    const doc = parseAgentMarkdown(mixed);
+    assert.ok(kinds(doc).includes("inline-math"), mixed);
+    assert.ok(parseAgentMarkdown(exportMarkdown(doc)).eq(doc), mixed);
+  }
+});
+
 for (const [source, expected] of [
   ["The value is $x + 1$.", "inline-math"],
+  ["$2k + 1$", "inline-math"],
+  ["$2m - 1$", "inline-math"],
+  ["$2b + c$", "inline-math"],
+  ["$3t^2$", "inline-math"],
+  ["$2 * 3$", "inline-math"],
+  ["$1, 2, 3$", "inline-math"],
+  ["$50\\%$", "inline-math"],
+  ["$(2025)$", "inline-math"],
+  ["$100\\text{ m}$", "inline-math"],
+  ["$`10M to 20M`$", "inline-math"],
+  ["$`2b x`$", "inline-math"],
   ["$$\n\\frac{a}{b}\n$$", "display-math"],
   ["$$\na = 1\n\nb = 2\n$$", "display-math"],
   ["$$x^2$$", "display-math"],
