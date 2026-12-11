@@ -50,10 +50,10 @@ test("Wordgard renders inline Lucide SVGs and swappable list item icon markers",
   });
 
   const md = [
-    "Status: :icon[check-circle-2]{color=success} Live and :icon[database] SQL.",
+    'Status: <Icon name="check-circle-2" color="success" /> Live and <Icon name="database" /> SQL.',
     "",
-    "- :icon[shield-check]{color=success} Auth verified",
-    "- :icon[alert-triangle]{color=warning} Partial Q4",
+    '- <Icon name="shield-check" color="success" /> Auth verified',
+    '- <Icon name="alert-triangle" color="warning" /> Partial Q4',
     "- Standard bullet",
   ].join("\n");
 
@@ -90,7 +90,7 @@ test("Wordgard renders inline Lucide SVGs and swappable list item icon markers",
 });
 
 test("converting an icon bullet list to an ordered list or task list strips ListItemIcon locally", () => {
-  const doc = parseAgentMarkdown("- :icon[shield-check]{color=success} Auth verified");
+  const doc = parseAgentMarkdown('- <Icon name="shield-check" color="success" /> Auth verified');
   const makeTarget = () => {
     let next = GardState.create({
       doc,

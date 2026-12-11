@@ -16,12 +16,12 @@ const make = (markdown = "") =>
 
 test("inline icons round-trip through Markdown, Wordgard, and Automerge spans", () => {
   const source = [
-    "Status: :icon[check-circle-2]{color=success} Live, :icon[alert-triangle]{color=warning} Partial, :icon[database] SQL.",
+    'Status: <Icon name="check-circle-2" color="success" /> Live, <Icon color="warning" name=\'alert-triangle\' /> Partial, <Icon name="database"/> SQL.',
     "",
     "| Check | Result |",
     "| --- | --- |",
-    "| Auth | :icon[shield-check]{color=success} Passed |",
-    "| Sync | :icon[x-circle]{color=destructive} Failed |",
+    '| Auth | <Icon name="shield-check" color="success" /> Passed |',
+    '| Sync | <Icon name="x-circle" color="destructive" /> Failed |',
   ].join("\n");
 
   const parsed = parseAgentMarkdown(source);
@@ -32,12 +32,12 @@ test("inline icons round-trip through Markdown, Wordgard, and Automerge spans", 
   assert.equal(
     serialized,
     [
-      "Status: :icon[circle-check]{color=success} Live, :icon[triangle-alert]{color=warning} Partial, :icon[database] SQL.",
+      'Status: <Icon name="circle-check" color="success" /> Live, <Icon name="triangle-alert" color="warning" /> Partial, <Icon name="database" /> SQL.',
       "",
       "| Check | Result |",
       "| --- | --- |",
-      "| Auth | :icon[shield-check]{color=success} Passed |",
-      "| Sync | :icon[circle-x]{color=destructive} Failed |",
+      '| Auth | <Icon name="shield-check" color="success" /> Passed |',
+      '| Sync | <Icon name="circle-x" color="destructive" /> Failed |',
     ].join("\n"),
   );
   // Second round-trip is identical.
@@ -46,8 +46,8 @@ test("inline icons round-trip through Markdown, Wordgard, and Automerge spans", 
 
 test("leading bullet icons become list item markers and round-trip with set_node parity", () => {
   const md = [
-    "- :icon[shield-check]{color=success} Verified against production",
-    "- :icon[alert-triangle]{color=warning} Partial Q4 coverage",
+    '- <Icon name="shield-check" color="success" /> Verified against production',
+    '- <Icon name="alert-triangle" color="warning" /> Partial Q4 coverage',
     "- Standard bullet item",
   ].join("\n");
 
@@ -60,8 +60,8 @@ test("leading bullet icons become list item markers and round-trip with set_node
   assert.equal(
     read1.blocks[0].markdown,
     [
-      "- :icon[shield-check]{color=success} Verified against production",
-      "- :icon[triangle-alert]{color=warning} Partial Q4 coverage",
+      '- <Icon name="shield-check" color="success" /> Verified against production',
+      '- <Icon name="triangle-alert" color="warning" /> Partial Q4 coverage',
       "- Standard bullet item",
     ].join("\n"),
   );
@@ -94,7 +94,10 @@ test("leading bullet icons become list item markers and round-trip with set_node
   const afterSet = projectReadContent(doc, { node_ids: [itemIds[2]] });
   assert.equal(afterSet.nodes[0].icon, "info");
   assert.equal(afterSet.nodes[0].icon_color, "info");
-  assert.equal(afterSet.nodes[0].markdown, "- :icon[info]{color=info} Standard bullet item");
+  assert.equal(
+    afterSet.nodes[0].markdown,
+    '- <Icon name="info" color="info" /> Standard bullet item',
+  );
 
   // Clearing icon via set_node also clears icon_color and restores a standard bullet.
   doc = A.change(doc, (d) =>
@@ -135,37 +138,55 @@ test("set_node stamps the icons feature when adding an icon to a baseline bullet
   assert.equal(orderedBlockIds(doc).length, 1);
 });
 
-test("invalid icon names, invalid colors, and wrapped icons are refused on agent writes", () => {
+test("invalid icon names, colors, props, wrapped icons, and disallowed tags are refused on agent writes", () => {
   assert.throws(
-    () => parseAgentMarkdown("Bad :icon[totally-fake-icon] here."),
+    () => parseAgentMarkdown('Bad <Icon name="totally-fake-icon" /> here.'),
     (err) =>
       err.code === "unsupported_markdown" && err.details.unsupported.construct === "invalid-icon",
   );
   assert.throws(
-    () => parseAgentMarkdown("Bad :icon[info]{color=purple} here."),
+    () => parseAgentMarkdown('Bad <Icon name="info" color="purple" /> here.'),
     (err) =>
       err.code === "unsupported_markdown" && err.details.unsupported.construct === "invalid-icon",
   );
   assert.throws(
-    () => parseAgentMarkdown("**:icon[info]**"),
+    () => parseAgentMarkdown('Bad <Icon name="info" size="16" /> here.'),
+    (err) =>
+      err.code === "unsupported_markdown" && err.details.unsupported.construct === "invalid-icon",
+  );
+  assert.throws(
+    () => parseAgentMarkdown('Bad <Icon color="info" /> here.'),
+    (err) =>
+      err.code === "unsupported_markdown" && err.details.unsupported.construct === "invalid-icon",
+  );
+  assert.throws(
+    () => parseAgentMarkdown('**<Icon name="info" />**'),
     (err) =>
       err.code === "unsupported_markdown" && err.details.unsupported.construct === "wrapped-icon",
   );
   assert.throws(
-    () => parseAgentMarkdown("[:icon[info]](https://example.com)"),
+    () => parseAgentMarkdown('[<Icon name="info" />](https://example.com)'),
     (err) =>
       err.code === "unsupported_markdown" && err.details.unsupported.construct === "wrapped-icon",
+  );
+  // Disallowed HTML/JSX tags still fail as html and list the allowlisted components.
+  assert.throws(
+    () => parseAgentMarkdown("<Badge>New</Badge>"),
+    (err) =>
+      err.code === "unsupported_markdown" &&
+      err.details.unsupported.construct === "html" &&
+      err.message.includes("<Icon") &&
+      err.message.includes("<mark"),
   );
   // Lossy human import keeps invalid icon syntax as literal text without throwing.
-  const literal = serializeMarkdown(parseMarkdown("Literal :icon[not-real] text."));
-  assert.equal(literal, "Literal :icon\\[not-real\\] text.");
+  const literal = serializeMarkdown(parseMarkdown('Literal <Icon name="not-real" /> text.'));
+  assert.equal(literal, 'Literal \\<Icon name="not-real" /> text.');
 
-  // Escaping `:` keeps literal `:icon[...]` text intact on agent writes.
-  const escaped = parseAgentMarkdown("Show \\:icon[database] and \\:icon[not-real] literally.");
-  assert.equal(
-    serializeMarkdown(escaped),
-    "Show :icon\\[database\\] and :icon\\[not-real\\] literally.",
-  );
+  // Escaping `<` keeps literal `<Icon ... />` text intact across round-trips on agent writes.
+  const escapedSource = 'Show \\<Icon name="database" /> and \\<Icon name="not-real" /> literally.';
+  const escaped = parseAgentMarkdown(escapedSource);
+  assert.equal(serializeMarkdown(escaped), escapedSource);
+  assert.equal(serializeMarkdown(parseAgentMarkdown(serializeMarkdown(escaped))), escapedSource);
 });
 
 test("set_node refuses invalid icon names and icon_color without an icon", () => {

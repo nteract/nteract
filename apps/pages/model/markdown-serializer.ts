@@ -437,6 +437,7 @@ class State {
         .replace(/^(\+[ ]|[-*>])/, "\\$&")
         .replace(/^(\s*)(#{1,6})(\s|$)/, "$1\\$2$3")
         .replace(/^(\s*\d+)\.\s/, "$1\\. ");
+    str = str.replace(/<(?=Icon(?=[ \t\r\n/]))/g, "\\<");
     return str.replace(this.escapeExtraCharacters, "\\$&");
   }
 
