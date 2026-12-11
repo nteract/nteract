@@ -51,6 +51,12 @@ export type FlowAnchor =
 
 const LISTS = new Set(["bullet-list", "ordered-list", "task-list"]);
 
+/** Soft ceiling (UTF-16 units) for appending into an existing edge block.
+ * Past this size, an unanchored append starts a new storage block so per-block
+ * Automerge span reads, editor writes, and passage guards stay bounded while
+ * leaving existing nodes and comment anchors untouched (DIRECTION.md). */
+export const MAX_FLOW_BLOCK_LENGTH = 16_384;
+
 const width = (span: import("@automerge/automerge/slim").Span) =>
   span.type === "text" ? span.value.length : 1;
 
@@ -111,7 +117,8 @@ export function flowAnchor(
     return (lastNodeUse.get(key) ?? -1) > operationIndex ? null : { blank: true, key };
   const length = block.richText.length;
   const adding = spans.reduce((sum, span) => sum + width(span), 0);
-  if (length + adding > MAX_PASSAGE_BLOCK_LENGTH) return null;
+  if (length + adding > MAX_FLOW_BLOCK_LENGTH || length + adding > MAX_PASSAGE_BLOCK_LENGTH)
+    return null;
   if ((budget?.inPlace ?? 0) + length > MAX_BATCH_IN_PLACE_UNITS) return null;
   let tree, nodes;
   try {

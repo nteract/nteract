@@ -352,17 +352,18 @@ export function guardPassageEdits(
       },
     });
   }
-  const snapshot = revisionSnapshot(current, validHeads);
-  const base = snapshot.doc;
+  const sameRevision = equal([...validHeads].sort(), [...currentHeads].sort());
+  const snapshot = sameRevision ? null : revisionSnapshot(current, validHeads);
+  const base = snapshot ? snapshot.doc : current;
   try {
-    const patches = A.diff(current, validHeads, currentHeads);
+    const patches = sameRevision ? [] : A.diff(current, validHeads, currentHeads);
     if (patches.length > 10000) conflict({ input: ops[0] }, "change_set_too_large");
-    // Each of the three documents the guard reads (the base revision, the
-    // current one, the dry run's draft) reads each block once.
+    // Each distinct document the guard reads (the base revision, the current
+    // one when heads differ, and the dry run's draft) reads each block once.
     const baseReads = blockReads(base);
-    const currentReads = blockReads(current);
+    const currentReads = sameRevision ? baseReads : blockReads(current);
     const baseIndex = addressIndex(base, baseReads);
-    const currentIndex = addressIndex(current, currentReads);
+    const currentIndex = sameRevision ? baseIndex : addressIndex(current, currentReads);
     const targets = ops.map((input, i) => {
       let id: string;
 
@@ -650,7 +651,7 @@ export function guardPassageEdits(
       current_heads: currentHeads,
     };
   } finally {
-    snapshot.free();
+    snapshot?.free();
   }
 }
 
