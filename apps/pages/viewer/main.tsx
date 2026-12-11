@@ -555,6 +555,7 @@ function App() {
     // until found; stopped when the Page is left or replaced.
     placementWatch = useRef<ReturnType<typeof watchPageLocation> | null>(null),
     catalogRevision = useRef(0),
+    retitledProjectOnLeave = useRef(false),
     indexVisits = useRef(0),
     // What this render shows, for handlers bound at mount (popstate).
     screen = useRef<{
@@ -636,10 +637,12 @@ function App() {
     if (!identity) return;
     const revision = ++catalogRevision.current;
     const closing = host.closingPages();
+    const refreshProjectsAfterClose = retitledProjectOnLeave.current && closing.length > 0;
+    retitledProjectOnLeave.current = false;
     // A failure leaves the Project filter empty and everything else usable.
-    // When a leaving Page is still draining its final save, wait for it before
-    // refreshing Projects so the server sees a Project rename first.
-    if (listProjects && !closing.length)
+    // Defer `list_projects` behind a closing session only when this tab just
+    // renamed a Project; leaving a regular Page refreshes Projects immediately.
+    if (listProjects && !refreshProjectsAfterClose)
       void projectList.request(identity.principal, { fresh }).catch(() => {});
     const local = await listLocalPages(identity).catch(() => []);
     const stillCurrent = () =>
@@ -652,7 +655,7 @@ function App() {
     if (closing.length)
       void Promise.all(closing)
         .then(() => {
-          if (listProjects && stillCurrent())
+          if (listProjects && refreshProjectsAfterClose && stillCurrent())
             void projectList.request(identity.principal, { fresh: true }).catch(() => {});
           return listLocalPages(identity);
         })
@@ -732,7 +735,8 @@ function App() {
     if (leaving?.hidden) listingCache.forget(leaving.pageId);
     else if (leaving?.doc) {
       listingCache.retitle(leaving.pageId, leaving.doc.title);
-      if (leavingProjectId) projectList.retitle(leavingProjectId, leaving.doc.title);
+      if (leavingProjectId && projectList.retitle(leavingProjectId, leaving.doc.title))
+        retitledProjectOnLeave.current = true;
     }
     placementWatch.current?.stop();
     placementWatch.current = null;

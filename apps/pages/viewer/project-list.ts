@@ -240,12 +240,13 @@ export class ProjectList {
     return this.#flight.promise;
   }
   /** Patch a remembered Project's title in place so returning to the dashboard
-   * shows a rename typed in this tab before the refreshed list arrives. */
-  retitle(projectId: string, title: unknown) {
-    if (!projectId || typeof title !== "string") return;
+   * shows a rename typed in this tab before the refreshed list arrives.
+   * Returns true when a remembered Project's title actually changed. */
+  retitle(projectId: string, title: unknown): boolean {
+    if (!projectId || typeof title !== "string") return false;
+    let changed = false;
     this.store.update((snapshot) => {
       if (!snapshot.ready) return snapshot;
-      let changed = false;
       const projects = snapshot.projects.map((project) => {
         if (project.project_id !== projectId || project.title === title) return project;
         changed = true;
@@ -253,6 +254,7 @@ export class ProjectList {
       });
       return changed ? { ...snapshot, projects } : snapshot;
     });
+    return changed;
   }
   /** Forget the account's Projects: another account signed in, or none. */
   reset() {
