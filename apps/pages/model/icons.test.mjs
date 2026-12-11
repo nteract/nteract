@@ -5,6 +5,7 @@ import { applyPageOperation, createPageData, initializePage, orderedBlockIds } f
 import { projectReadContent } from "./read-content.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.ts";
+import { scanMarkdown } from "./markdown-scan.ts";
 import { treeMarkdown as serializeMarkdown } from "./markdown-serializer.ts";
 import { decode, encode } from "./wordgard-doc.ts";
 
@@ -177,6 +178,25 @@ test("invalid icon names, colors, props, wrapped icons, and disallowed tags are 
       err.details.unsupported.construct === "html" &&
       err.message.includes("<Icon") &&
       err.message.includes("<mark"),
+  );
+  assert.throws(
+    () => parseAgentMarkdown("<Icon></Icon>"),
+    (err) => err.code === "unsupported_markdown" && err.details.unsupported.construct === "html",
+  );
+  assert.throws(
+    () => parseAgentMarkdown("<Icon/>"),
+    (err) =>
+      err.code === "unsupported_markdown" && err.details.unsupported.construct === "invalid-icon",
+  );
+  // Comment-body scans (includeMath: true) still refuse <Icon /> as html since comments disable icons.
+  assert.equal(
+    scanMarkdown('Check <Icon name="info" />', null, { includeMath: true }).found[0]?.construct,
+    "html",
+  );
+  // Code spans keep <Icon ... /> as literal code.
+  assert.equal(
+    serializeMarkdown(parseAgentMarkdown('Use `<Icon name="info" />` in prose.')),
+    'Use `<Icon name="info" />` in prose.',
   );
   // Lossy human import keeps invalid icon syntax as literal text without throwing.
   const literal = serializeMarkdown(parseMarkdown('Literal <Icon name="not-real" /> text.'));

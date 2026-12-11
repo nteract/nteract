@@ -308,7 +308,7 @@ export function scanMarkdown(
         return match?.[0].length === tag.length && highlightColorValid(match);
       });
       const tableBreak = inTable && TABLE_BREAK.exec(tag)?.[0].length === tag.length;
-      const iconTag = ICON_TAG.exec(tag)?.[0].length === tag.length;
+      const iconTag = !includeMath && ICON_TAG.exec(tag)?.[0].length === tag.length;
       if (!highlight && !tableBreak && !iconTag) found.push({ construct: "html", start: at, end });
       at = text.indexOf("<", end);
     }
