@@ -1606,6 +1606,9 @@ wg-content sup[data-footnote-id]::after {
   height: 1em;
   display: block;
 }
+.wordgard-document :is(td, th) .pages-icon {
+  margin-inline-end: 0.2em;
+}
 .pages-icon[data-pages-icon-color="muted"],
 .wordgard-icon-item[data-list-icon-color="muted"] > .wordgard-icon-marker {
   color: var(--muted-foreground);
