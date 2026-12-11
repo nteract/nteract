@@ -592,6 +592,46 @@ test("formatting, hard line breaks, and structural writes carry the projection w
   });
 });
 
+test("carried formatting writes match fresh decode across adjacent links, partial unmark, and surrogate pairs", () => {
+  freeing((keep) => {
+    const { doc, id } = pageWith(schema.doc([Paragraph.create([Leaf.text("hello 🌊 world")])]));
+    const replica = replicaFor(doc),
+      twinReplica = replicaFor(A.clone(doc, { actor: ACTORS[0] })),
+      twin = createWordgardBinding(twinReplica, id, { verify: true }),
+      paths = [];
+    const editor = editorFor(replica, id, { twin, trace: (kind) => paths.push(kind) });
+    // Adjacent links with different hrefs.
+    const linkA = PagesLink.of({ href: "https://a.example", title: null });
+    const linkB = PagesLink.of({ href: "https://b.example", title: null });
+    editor.dispatch({ changes: { from: 1, to: 4, add: linkA } });
+    editor.dispatch({ changes: { from: 4, to: 7, add: linkB } });
+    assertParity(editor.binding, replica, id, "adjacent links", editor);
+    // Partial unmark inside a longer bold run.
+    editor.dispatch({ changes: { from: 1, to: 15, add: Strong } });
+    editor.dispatch({ changes: { from: 3, to: 11, remove: Strong } });
+    assertParity(editor.binding, replica, id, "partial unmark", editor);
+    // Formatting adjacent to and over a surrogate pair ("🌊" is at [7, 9)).
+    editor.dispatch({ changes: { from: 6, to: 7, add: Emphasis } });
+    editor.dispatch({ changes: { from: 9, to: 10, add: Emphasis } });
+    editor.dispatch({ changes: { from: 7, to: 9, add: Emphasis } });
+    assertParity(editor.binding, replica, id, "around surrogate pair", editor);
+    assert.deepEqual(paths, [
+      "read",
+      "local",
+      "local",
+      "local",
+      "local",
+      "local",
+      "local",
+      "local",
+    ]);
+    editor.binding.destroy();
+    twin.destroy();
+    keep(replica.doc);
+    keep(twinReplica.doc);
+  });
+});
+
 test("verify mode reads and compares the block after every local write", () => {
   freeing((keep) => {
     const { doc, id } = pageWith(schema.doc([Paragraph.create([Leaf.text("start")])]));
