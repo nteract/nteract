@@ -159,6 +159,13 @@ test("invalid icon names, invalid colors, and wrapped icons are refused on agent
   // Lossy human import keeps invalid icon syntax as literal text without throwing.
   const literal = serializeMarkdown(parseMarkdown("Literal :icon[not-real] text."));
   assert.equal(literal, "Literal :icon\\[not-real\\] text.");
+
+  // Escaping `:` keeps literal `:icon[...]` text intact on agent writes.
+  const escaped = parseAgentMarkdown("Show \\:icon[database] and \\:icon[not-real] literally.");
+  assert.equal(
+    serializeMarkdown(escaped),
+    "Show :icon\\[database\\] and :icon\\[not-real\\] literally.",
+  );
 });
 
 test("set_node refuses invalid icon names and icon_color without an icon", () => {

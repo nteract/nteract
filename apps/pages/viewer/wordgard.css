@@ -1606,7 +1606,7 @@ wg-content sup[data-footnote-id]::after {
   height: 1em;
   display: block;
 }
-.wordgard-document :is(td, th) .pages-icon {
+.wordgard-document :is(td, th) .pages-icon:not(:last-child) {
   margin-inline-end: 0.2em;
 }
 .pages-icon[data-pages-icon-color="muted"],
@@ -1627,7 +1627,7 @@ wg-content sup[data-footnote-id]::after {
 }
 .pages-icon[data-pages-icon-color="info"],
 .wordgard-icon-item[data-list-icon-color="info"] > .wordgard-icon-marker {
-  color: var(--sev-info);
+  color: var(--sev-info, var(--info));
 }
 .pages-icon[data-pages-icon-color="accent"],
 .wordgard-icon-item[data-list-icon-color="accent"] > .wordgard-icon-marker {
