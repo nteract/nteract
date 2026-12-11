@@ -86,7 +86,7 @@ export function parseIconTag(tag: string): IconAttrs | null {
   return validIconAttrs(color !== undefined ? { name, color } : { name });
 }
 
-/** Inline Lucide icon leaf (`:icon[name]` / `:icon[name]{color=...}`). */
+/** Inline Lucide icon leaf (`<Icon name="…" />` / `<Icon name="…" color="…" />`). */
 export const InlineIcon = Leaf.Type.define<string>("PagesInlineIcon", {
   inline: true,
   selectable: true,
