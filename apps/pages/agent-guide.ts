@@ -19,6 +19,7 @@ import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.ts";
 import {
   assetUploadCommand,
   checkAccountCommand,
+  cimdClientMetadataExample,
   claudeCodeAddCommand,
   claudeCodeHeaderHelper,
   claudeCodeOAuthCommand,
@@ -509,8 +510,37 @@ Do not inspect binaries to set up this recipe.
 Official configuration: https://kilo.ai/docs/automate/mcp/using-in-cli`;
 }
 
+function customHarnessCimdSection(origin: string, authsuOAuth: boolean) {
+  const scopes = authsuOAuth
+    ? "pages:read pages:write (add pages:share separately for sharing tools)"
+    : "pages:read pages:write offline_access (add pages:share separately for sharing tools)";
+  const lifecycle = authsuOAuth
+    ? "Access tokens last 15 minutes, refresh tokens rotate and work once (serialize refreshes), and grants lapse after 30 days without use."
+    : `Access tokens last 10 minutes, refresh tokens rotate with a ${OAUTH_REFRESH_REUSE_SECONDS}-second reuse window (later reuse revokes the grant), and grants expire 30 days after authorization.`;
+  const serverNote = authsuOAuth
+    ? "There is no /oauth/register endpoint: discover the authorization server from"
+    : "Pages has no /oauth/register endpoint: discover endpoints from";
+  return `### Custom CLIs and harnesses (CIMD)
+
+Host a public HTTPS JSON document (HTTP 200, \`application/json\`, no redirects, ≤5 KiB) and pass its exact URL as \`client_id\`:
+
+\`\`\`json
+${cimdClientMetadataExample}
+\`\`\`
+
+- \`client_id\` must be a public-DNS \`https://\` URL with a non-root path and no query, fragment, or port, matching the document's \`client_id\` string exactly.
+- Required fields: \`client_id\`, \`client_name\`, \`redirect_uris\`, \`token_endpoint_auth_method: "none"\` (no \`client_secret\`), with \`grant_types\` containing \`authorization_code\` and \`response_types\` containing \`code\`.
+- Loopback \`http://127.0.0.1\` and \`http://localhost\` callbacks match on scheme, host, path, and query with any port.
+- Use authorization code + PKCE \`S256\` and \`resource=${origin}/mcp\`. ${serverNote} \`${origin}/.well-known/oauth-protected-resource/mcp\`.
+- Request scopes \`${scopes}\`.
+- ${lifecycle} Keep a separate token store per harness; do not share or copy stored tokens across separate harnesses or machines.
+
+`;
+}
+
 function connectGuide(ctx: GuideContext) {
   const { env, origin, authsuOAuth, part } = ctx;
+  const clientDiscovery = authsuOAuth || metadataEgressConfigured(env);
   const clientList = CONNECT_CLIENT_GUIDES.map(
     ({ path, title, description }) => `- ${link(origin, path, title)}: ${description}`,
   ).join("\n");
@@ -539,7 +569,7 @@ ${part.authenticationSection}
 
 ## OAuth overview
 
-${authsuOAuth || metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}- Server URL: ${origin}/mcp
+${clientDiscovery ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}- Server URL: ${origin}/mcp
 - Authentication: OAuth with discovery / client metadata (CIMD)
 - Permissions: pages:read; add pages:write for editing. Sharing tools require
   separate pages:share consent; existing editing grants do not gain it. Each Page's current
@@ -552,7 +582,7 @@ ${part.oauthDiscoveryParagraph}
 
 ${part.otherClientsParagraph}
 
-${part.oauthLifetimeParagraph}
+${clientDiscovery ? customHarnessCimdSection(origin, authsuOAuth) : ""}${part.oauthLifetimeParagraph}
 
 ${part.sharedTokenSetParagraph}
 

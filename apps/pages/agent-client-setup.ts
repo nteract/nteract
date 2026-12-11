@@ -79,6 +79,22 @@ function oauthSetupPrompt(origin: string) {
  * URL; authsu reads Kilo's callback from the document. */
 export const KILO_CLIENT_METADATA_URL = "https://kilo.ai/docs/oauth/kilo/client.json";
 
+/** Minimal valid Client ID Metadata Document (CIMD) for custom CLIs and
+ * harnesses connecting to Pages over OAuth with PKCE S256 and loopback
+ * callbacks. */
+export const cimdClientMetadataExample = JSON.stringify(
+  {
+    client_id: "https://example.com/oauth/client.json",
+    client_name: "My Harness",
+    redirect_uris: ["http://127.0.0.1/oauth/callback"],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  },
+  null,
+  2,
+);
+
 export function kiloConfig(origin: string, metadataEnabled: boolean, authsuOAuth = false) {
   const oauth = authsuOAuth
     ? { clientId: KILO_CLIENT_METADATA_URL, scope: "pages:read pages:write" }

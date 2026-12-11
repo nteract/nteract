@@ -23,6 +23,7 @@ import { PRODUCT_NAME } from "../shared/product.ts";
 import { identityProvider } from "../identity-provider.ts";
 import {
   checkAccountCommand,
+  cimdClientMetadataExample,
   claudeCodeAddCommand,
   claudeCodeHeaderHelper,
   codexConfig,
@@ -31,6 +32,7 @@ import {
   pagesAgentEnvrc,
   saveKeyCommand,
 } from "../agent-client-setup.ts";
+import { clientFromMetadata, metadataClientUrl, redirectAllowed } from "../worker/oauth-clients.ts";
 
 /** The `code: "..."` literals in a source file, relative to this test. */
 const codeLiterals = (path) =>
@@ -670,4 +672,72 @@ test("the Pages-issued OAuth guides still describe the Pages authorization serve
   });
   assert.match(transition, /"clientId": "https:\/\/kilo\.ai\/docs\/oauth\/kilo\/client\.json"/);
   assert.match(transition, /"scope": "pages:read pages:write"/);
+});
+
+test("connect guide documents minimal CIMD client.json and custom-harness rules only when CIMD is enabled", () => {
+  const origin = "https://pages.example";
+  const parsed = JSON.parse(cimdClientMetadataExample);
+  const url = metadataClientUrl(parsed.client_id, origin);
+  assert.ok(url, "example client_id must be a valid metadataClientUrl");
+  const client = clientFromMetadata(url, parsed);
+  assert.equal(client.id, parsed.client_id);
+  assert.equal(client.declaredName, parsed.client_name);
+  assert.equal(
+    redirectAllowed(client, "http://127.0.0.1:43123/oauth/callback", origin),
+    true,
+    "loopback callback should allow any port",
+  );
+
+  // Disabled when metadata egress is off and Pages issues OAuth.
+  for (const disabledEnv of [
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_KILO_APP_URL: "https://kilo.example" },
+  ]) {
+    const connect = agentSubGuide("/llms/connect.txt", disabledEnv);
+    assert.doesNotMatch(connect, /### Custom CLIs and harnesses \(CIMD\)/);
+    assert.equal(connect.includes(cimdClientMetadataExample), false);
+  }
+
+  // Enabled with Pages-issued OAuth + public-https metadata egress.
+  for (const enabledEnv of [
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_OAUTH_METADATA_EGRESS: "public-https" },
+    {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_KILO_APP_URL: "https://kilo.example",
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    },
+  ]) {
+    const index = agentGuide(enabledEnv);
+    assert.ok(Buffer.byteLength(index) < 10_000);
+    assert.equal(index.includes(cimdClientMetadataExample), false);
+
+    const connect = agentSubGuide("/llms/connect.txt", enabledEnv);
+    assert.match(connect, /### Custom CLIs and harnesses \(CIMD\)/);
+    assert.ok(connect.includes(cimdClientMetadataExample));
+    for (const [, example] of connect.matchAll(/```json\n([\s\S]*?)\n```/g))
+      assert.doesNotThrow(() => JSON.parse(example));
+    for (const fact of [
+      "token_endpoint_auth_method",
+      "http://127.0.0.1",
+      "http://localhost",
+      "PKCE `S256`",
+      "no /oauth/register",
+      "pages:read pages:write offline_access",
+      "30-second reuse window",
+      "separate token store per harness",
+    ])
+      assert.ok(connect.includes(fact), fact);
+  }
+
+  // Enabled on authsu OAuth deployments without offline_access or 30s reuse window.
+  const authsuConnect = agentSubGuide("/llms/connect.txt", {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth.example",
+  });
+  assert.match(authsuConnect, /### Custom CLIs and harnesses \(CIMD\)/);
+  assert.ok(authsuConnect.includes(cimdClientMetadataExample));
+  assert.ok(authsuConnect.includes("Access tokens last 15 minutes"));
+  assert.ok(authsuConnect.includes("pages:read pages:write (add pages:share"));
+  assert.ok(authsuConnect.includes("separate token store per harness"));
+  assert.doesNotMatch(authsuConnect, /offline_access|30-second reuse window/);
 });

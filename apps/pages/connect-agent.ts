@@ -10,6 +10,7 @@ import {
 import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.ts";
 import {
   checkAccountCommand,
+  cimdClientMetadataExample,
   claudeCodeAddCommand,
   claudeCodeHeaderHelper,
   claudeCodeOAuthCommand,
@@ -89,6 +90,22 @@ const sessionLabelsDetails = ({
       <p>Start Kilo from a shell that has the variable. When it's unset, Kilo sends an empty header, and Pages shows no label.</p>${helperParagraph}
       ${unlabeledParagraph}
     </details>`;
+
+function customHarnessCimdDetails(origin: string, susu: boolean) {
+  const scopes = susu
+    ? "<code>pages:read pages:write</code> (plus <code>pages:share</code> separately for sharing)"
+    : "<code>pages:read pages:write offline_access</code> (plus <code>pages:share</code> separately for sharing)";
+  const refreshNote = susu
+    ? "Access tokens last 15 minutes, refresh tokens work once, and grants lapse after 30 days without use."
+    : `Access tokens last 10 minutes, refresh tokens rotate with a ${OAUTH_REFRESH_REUSE_SECONDS}-second reuse window, and grants end after 30 days.`;
+  return `<details class="setup-details" id="custom-cimd"><summary>Custom CLIs and harnesses (CIMD)</summary>
+      <p>Publish a public HTTPS JSON document (<code>application/json</code>, no redirects, &le;5 KiB) and use its exact URL as <code>client_id</code>. There is no <code>/oauth/register</code> endpoint; discover OAuth endpoints from <code>${escapeHtml(origin)}/.well-known/oauth-protected-resource/mcp</code> and use PKCE <code>S256</code> with <code>resource=${escapeHtml(origin)}/mcp</code>.</p>
+      <pre class="setup-value"><code id="cimd-client-json">${escapeHtml(cimdClientMetadataExample)}</code></pre>
+      <button type="button" class="setup-copy" data-copy="cimd-client-json" data-copy-message="Client metadata JSON copied. Host it at your client_id HTTPS URL." hidden>Copy client.json</button>
+      <p>Loopback <code>http://127.0.0.1</code> and <code>http://localhost</code> callbacks match any port on the same host, path, and query. Request ${scopes}. ${refreshNote} Keep a separate token store per harness rather than sharing tokens across separate harnesses.</p>
+      <p class="setup-note"><a href="/llms/connect.txt">Full CIMD requirements in the connection guide</a></p>
+    </details>`;
+}
 
 // The page for a provider with an API key. Coding agents and scripts use the
 // key; interactive cloud clients use OAuth.
@@ -194,7 +211,7 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Complete the browser sign-in and approve access. Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
       <p class="setup-note">${metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms/connect/kilo.txt">Full recipe and troubleshooting</a></p>
-    </details>
+    </details>${metadataEnabled ? `\n    ${customHarnessCimdDetails(setup.origin, false)}` : ""}
   </section>`,
   };
 }
@@ -242,7 +259,7 @@ function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean, susu
     </details>
     <details class="setup-details" id="other-client"><summary>Other MCP clients</summary>
       ${otherClientsParagraph}
-    </details>
+    </details>${clientDiscovery ? `\n    ${customHarnessCimdDetails(setup.origin, susu)}` : ""}
     ${sessionLabelsDetails({
       scopeParagraph: `<p>Both labels are self-declared. Pages always shows them under the account you signed in with. They don't change who made an edit or what the connection can access.</p>`,
       kiloParagraph: `<p>Add <code>"X-Pages-Agent": "{env:PAGES_AGENT}"</code> to the <code>headers</code> object of the Kilo recipe above. Kilo fills in the variable when it loads config. Set it per worktree, for example in the worktree's <code>.envrc</code>:</p>`,
