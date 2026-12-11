@@ -1311,7 +1311,11 @@ jobs:
           retention-days: 1
 
       - name: Test notebook crate
-        run: cargo test -p notebook --verbose
+        # Build Tauri E2E app just compiled `notebook` and its dependency graph
+        # in release mode; running `cargo test --release -p notebook` reuses
+        # those release artifacts instead of compiling 500+ crates from scratch
+        # in debug mode (~7m saved).
+        run: cargo test --release -p notebook --verbose
 
   # Build platform-independent wasm32 + renderer-plugin artifacts once on Linux
   # (reusing build-ui's warm main rust-cache) for the Rust, Python, Windows,
