@@ -189,3 +189,32 @@ test("set_node refuses invalid icon names and icon_color without an icon", () =>
     /icon_color requires an icon/,
   );
 });
+
+test("wordgard-doc decodes orphan icon_color and unknown list-item icons tolerantly without losing prose", () => {
+  const S = (v) => new A.ImmutableString(v);
+  const orphanColor = [
+    {
+      type: "block",
+      value: { type: S("unordered-list-item"), parents: [], attrs: { icon_color: S("warning") } },
+    },
+    { type: "text", value: "Still readable after concurrent clear" },
+  ];
+  const decodedOrphan = decode(orphanColor);
+  assert.equal(decodedOrphan.lossy, false);
+  assert.equal(serializeMarkdown(decodedOrphan.doc), "- Still readable after concurrent clear");
+
+  const newerCatalog = [
+    {
+      type: "block",
+      value: {
+        type: S("unordered-list-item"),
+        parents: [],
+        attrs: { icon: S("future-icon-2027"), icon_color: S("success") },
+      },
+    },
+    { type: "text", value: "Newer build icon degrades to bullet" },
+  ];
+  const decodedNewer = decode(newerCatalog);
+  assert.equal(decodedNewer.lossy, false);
+  assert.equal(serializeMarkdown(decodedNewer.doc), "- Newer build icon degrades to bullet");
+});

@@ -482,7 +482,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   "invalid-icon": {
     name: "An unknown icon or icon color",
     advice:
-      "Use a curated Lucide kebab-case name (for example :icon[check-circle-2]{color=success}) and a semantic color (muted, success, warning, destructive, info, accent), or escape : as \\:.",
+      "Use a curated Lucide kebab-case name from /llms/rich-content.txt (for example :icon[circle-check]{color=success}) and a semantic color (muted, success, warning, destructive, info, accent), or escape : as \\:.",
   },
   "empty-link": {
     name: "A link with no text",

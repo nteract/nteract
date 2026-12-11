@@ -30,10 +30,13 @@ export const normalizeTaskItems = Correction.onContent(
     let at = position.start;
     for (const item of position.node.content) {
       const checked = item.isPlot ? TaskChecked.isInSet(item.tag.marks) : null;
+      const listIcon = item.isPlot ? ListItemIcon.isInSet(item.tag.marks) : null;
       if (position.node.type === TaskList.type && !checked)
         changes.push({ from: at, add: TaskChecked.of(false) });
       else if (position.node.type !== TaskList.type && checked)
         changes.push({ from: at, remove: checked });
+      if (position.node.type !== BulletList.type && listIcon)
+        changes.push({ from: at, remove: listIcon });
       at += item.length;
     }
     return changes.length ? changes : null;

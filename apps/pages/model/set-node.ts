@@ -106,7 +106,7 @@ function attrValue(name: string, value: unknown): NormalizedAttrValue {
     const normalized = normalizeIconName(value);
     if (!normalized)
       throw invalidAttr(
-        `${name} takes a curated Lucide kebab-case icon name${spec.nullable ? " or null" : ""}`,
+        `${name} takes a curated Lucide kebab-case icon name from /llms/rich-content.txt${spec.nullable ? ' (or null / "none" to clear)' : ""}`,
       );
     return normalized;
   }

@@ -211,10 +211,7 @@ tokenizer.core.ruler.before("inline", "pages_tasks", (state: CoreState) => {
           item[0].attrSet("checked", task[1].toLowerCase() === "x");
           inline.content = inline.content.slice(task[0].length);
         } else if (inline && !state.env.commentBody) {
-          const leadIcon =
-            /^:icon\[([^[\]\r\n]{1,64})\](?:\{color=([^{}\r\n]{1,32})\})?(?:[ \t]+|$)/.exec(
-              inline.content,
-            );
+          const leadIcon = LEAD_ICON_SYNTAX.exec(inline.content);
           if (leadIcon) {
             const name = normalizeIconName(leadIcon[1]);
             const rawColor = leadIcon[2];
@@ -276,6 +273,7 @@ tokenizer.inline.ruler.before(
 // emit `pages_invalid_icon` (rendered as literal text in lossy imports and
 // refused in agent writes with exact line/column via `pages_lossy`).
 export const ICON_SYNTAX = /^:icon\[([^[\]\r\n]{1,64})\](?:\{color=([^{}\r\n]{1,32})\})?/;
+const LEAD_ICON_SYNTAX = new RegExp(`${ICON_SYNTAX.source}(?:[ \\t]+|$)`);
 tokenizer.inline.ruler.before("link", "pages_icon", (state: InlineState, silent: boolean) => {
   if (state.env.commentBody) return false;
   if (state.src.charCodeAt(state.pos) !== 0x3a) return false;

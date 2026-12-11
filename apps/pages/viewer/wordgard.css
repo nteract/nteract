@@ -1628,9 +1628,9 @@ wg-content sup[data-footnote-id]::after {
 }
 .pages-icon[data-pages-icon-color="accent"],
 .wordgard-icon-item[data-list-icon-color="accent"] > .wordgard-icon-marker {
-  color: var(--sift-color-accent);
+  color: var(--primary);
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) .wordgard-icon-item {
+.wordgard-document wg-content .wordgard-icon-item {
   list-style: none;
   position: relative;
 }
@@ -1655,6 +1655,9 @@ wg-content sup[data-footnote-id]::after {
 }
 .wordgard-icon-content > p {
   margin: 0;
+}
+.wordgard-icon-content > p + p {
+  margin-top: 0.5em;
 }
 @media (pointer: coarse) {
   .wordgard-task-item {

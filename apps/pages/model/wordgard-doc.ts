@@ -714,16 +714,13 @@ function descriptor(type: string | null, attrs: Attributes = {}): { tag: Tag; ou
     case "aside":
       return { tag: Aside };
     case "unordered-list-item": {
-      const hasIcon = attrs.icon !== undefined && attrs.icon !== null;
-      const hasColor = attrs.icon_color !== undefined && attrs.icon_color !== null;
-      if (!hasIcon) {
-        if (hasColor) throw Error("List item icon_color requires an icon");
-        return { tag: ListItem, outer: BulletList };
-      }
+      // Decode list-item icon attributes tolerantly (matching native-read.ts):
+      // a concurrent merge can leave an orphan icon_color when another peer
+      // clears icon, and an older build can encounter a newer catalog icon.
+      // Never turn the list item's text into an unreadable notice.
       const name = normalizeIconName(attrs.icon);
-      if (!name) throw Error("Invalid list item icon");
-      const color = hasColor ? normalizeIconColor(attrs.icon_color) : null;
-      if (hasColor && !color) throw Error("Invalid list item icon color");
+      if (!name) return { tag: ListItem, outer: BulletList };
+      const color = attrs.icon_color != null ? normalizeIconColor(attrs.icon_color) : null;
       return {
         tag: ListItem.withMarks([
           ListItemIcon.of(formatIconParam(color ? { name, color } : { name })),

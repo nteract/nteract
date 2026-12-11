@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { GardState } from "wordgard/state";
+import { GardState, GardSelection } from "wordgard/state";
 import { Wordgard } from "wordgard/editor";
+import { Command, toggleList } from "wordgard/command";
+import { bulletList, orderedList } from "wordgard/schema";
+import { OrderedList, TaskList, schema } from "./wordgard-model.ts";
 import { parseAgentMarkdown } from "../model/markdown-import.ts";
+import { ListItemIcon } from "../model/icon-nodes.ts";
 import { iconShapes } from "./wordgard-icons.ts";
 import { taskLists } from "./wordgard-task-lists.ts";
 
@@ -83,4 +87,34 @@ test("Wordgard renders inline Lucide SVGs and swappable list item icon markers",
   const allItems = [...mount.querySelectorAll("li")];
   assert.equal(allItems.length, 3);
   assert.equal(allItems[2].classList.contains("wordgard-icon-item"), false);
+});
+
+test("converting an icon bullet list to an ordered list or task list strips ListItemIcon locally", () => {
+  const doc = parseAgentMarkdown("- :icon[shield-check]{color=success} Auth verified");
+  const makeTarget = () => {
+    let next = GardState.create({
+      doc,
+      schema,
+      selection: GardSelection.cursor(4),
+      config: [bulletList(), orderedList(), ...iconShapes, taskLists()],
+    });
+    return {
+      get state() {
+        return next;
+      },
+      dispatch(spec) {
+        next = next.update(spec).state;
+      },
+    };
+  };
+
+  const ordered = makeTarget();
+  assert.equal(Command.dispatch(ordered, toggleList, OrderedList.of(1)), true);
+  assert.equal(ordered.state.doc.content[0].type, OrderedList);
+  assert.equal(ListItemIcon.isInSet(ordered.state.doc.content[0].content[0].tag.marks), null);
+
+  const task = makeTarget();
+  assert.equal(Command.dispatch(task, toggleList, TaskList), true);
+  assert.equal(task.state.doc.content[0].type, TaskList.type);
+  assert.equal(ListItemIcon.isInSet(task.state.doc.content[0].content[0].tag.marks), null);
 });
