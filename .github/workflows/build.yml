@@ -794,7 +794,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ubuntu-wasm
+          shared-key: ubuntu-build-ui
 
       # Build wasm + renderer plugins. The artifacts are gitignored and
       # rebuilt fresh here; downstream verify-plugins + Deno tests both
@@ -1486,9 +1486,11 @@ jobs:
       - name: Install rust
         uses: dsherret/rust-toolchain-file@v1
 
+      # Dedicated cache key: linux-rust-clippy finishes first and saves only
+      # .rmeta check artifacts under `ubuntu-clippy`, starving test builds if shared.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ubuntu-clippy
+          shared-key: ubuntu-rust-tests
 
       # Cache fallback cleanup removes target/xtask fingerprints. Restore the
       # current-run artifact after that cleanup, before strict verification.
@@ -1568,9 +1570,11 @@ jobs:
       - name: Install rust
         uses: dsherret/rust-toolchain-file@v1
 
+      # Dedicated cache key: keeps N-API cdylib + debug runtimed object files
+      # warm instead of colliding with linux-rust-clippy's .rmeta-only cache.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ubuntu-clippy
+          shared-key: ubuntu-runtimed-node
 
       # Cache fallback cleanup removes target/xtask fingerprints. Restore the
       # current-run artifact after that cleanup, before strict verification.
