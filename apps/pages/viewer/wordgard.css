@@ -1636,21 +1636,22 @@ wg-content sup[data-footnote-id]::after {
 }
 .wordgard-icon-marker {
   position: absolute;
-  inset-inline-start: -1.75em;
+  inset-inline-start: -1.5em;
   top: 0;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  width: 1.75em;
-  height: 1.55em;
-  padding-inline-start: 0.35em;
+  width: 1.5em;
+  height: 1.7em;
+  height: 1lh;
+  padding-inline-start: 0.05em;
   color: var(--muted-foreground);
   pointer-events: none;
   user-select: none;
 }
 .wordgard-icon-marker > svg {
-  width: 1.05em;
-  height: 1.05em;
+  width: 1em;
+  height: 1em;
   display: block;
 }
 .wordgard-icon-content > p {
