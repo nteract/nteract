@@ -2100,8 +2100,8 @@ jobs:
         # Sync only the Python packages exercised by these tests. The root
         # workspace dev group includes agent/model tooling that is irrelevant
         # here and can fail resolution on Linux when upstream extras churn.
-        # VIRTUAL_ENV plus `uv run --active` pins maturin to this same .venv
-        # so the bindings land where pytest will look.
+        # `uv sync --package runtimed` already invokes maturin via PEP 517 to
+        # build and install the runtimed-py extension into .venv.
         run: |
           set -euo pipefail
           # uv sync hits the network for the workspace packages; the self-hosted
@@ -2123,9 +2123,6 @@ jobs:
             echo "uv sync attempt ${attempt} failed; retrying in $((attempt * 10))s..." >&2
             sleep "$((attempt * 10))"
           done
-          cd crates/runtimed-py && \
-            VIRTUAL_ENV="${GITHUB_WORKSPACE}/.venv" \
-            uv run --active --directory ../../python/runtimed maturin develop
 
       - name: Run runtimed-py Rust unit tests
         run: |
@@ -2164,7 +2161,7 @@ jobs:
           # python/runtimed so `tool.pytest.ini_options` from this
           # subproject's pyproject.toml applies (asyncio_mode = "auto",
           # timeout = 600). uv-installed bindings landed in
-          # ${GITHUB_WORKSPACE}/.venv via VIRTUAL_ENV in the previous step.
+          # ${GITHUB_WORKSPACE}/.venv via `uv sync` in the previous step.
           export VIRTUAL_ENV="${GITHUB_WORKSPACE}/.venv"
           export RUNTIMED_PYTEST_WORKERS=1
           uv run pytest \
