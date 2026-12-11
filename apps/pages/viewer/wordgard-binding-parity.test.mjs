@@ -14,7 +14,14 @@ import * as A from "@automerge/automerge";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Leaf } from "wordgard/doc";
 import { history, undo, redo } from "wordgard/history";
-import { Command, deleteUnit, enter, insertText, toggleMark } from "wordgard/command";
+import {
+  Command,
+  deleteUnit,
+  enter,
+  insertLineBreak,
+  insertText,
+  toggleMark,
+} from "wordgard/command";
 import {
   decode,
   encode,
@@ -553,6 +560,75 @@ test("plain typing and remote text patches carry the projection without a read",
     keep(replica.doc);
     keep(twinReplica.doc);
     keep(peer);
+  });
+});
+
+test("formatting, hard line breaks, and structural writes carry the projection without a read", () => {
+  freeing((keep) => {
+    const { doc, id } = pageWith(schema.doc([Paragraph.create([Leaf.text("hello world")])]));
+    const replica = replicaFor(doc),
+      twinReplica = replicaFor(A.clone(doc, { actor: ACTORS[0] })),
+      twin = createWordgardBinding(twinReplica, id, { verify: true }),
+      paths = [];
+    const editor = editorFor(replica, id, { twin, trace: (kind) => paths.push(kind) });
+    // Formatting write (bold "hello").
+    editor.dispatch({ changes: { from: 1, to: 6, add: Strong } });
+    assert.deepEqual(paths, ["read", "local"]);
+    assertParity(editor.binding, replica, id, "after format", editor);
+    // Single hard line break inside the paragraph (at unmarked position 7).
+    editor.dispatch({ selection: GardSelection.Text.create({ anchor: 7 }) });
+    Command.dispatch(editor, insertLineBreak);
+    assert.deepEqual(paths, ["read", "local", "local"]);
+    assertParity(editor.binding, replica, id, "after hard line break", editor);
+    // General structural write (split paragraph with Enter).
+    editor.dispatch({ selection: GardSelection.Text.create({ anchor: 9 }) });
+    Command.dispatch(editor, enter);
+    assert.deepEqual(paths, ["read", "local", "local", "local"]);
+    assertParity(editor.binding, replica, id, "after enter", editor);
+    editor.binding.destroy();
+    twin.destroy();
+    keep(replica.doc);
+    keep(twinReplica.doc);
+  });
+});
+
+test("carried formatting writes match fresh decode across adjacent links, partial unmark, and surrogate pairs", () => {
+  freeing((keep) => {
+    const { doc, id } = pageWith(schema.doc([Paragraph.create([Leaf.text("hello 🌊 world")])]));
+    const replica = replicaFor(doc),
+      twinReplica = replicaFor(A.clone(doc, { actor: ACTORS[0] })),
+      twin = createWordgardBinding(twinReplica, id, { verify: true }),
+      paths = [];
+    const editor = editorFor(replica, id, { twin, trace: (kind) => paths.push(kind) });
+    // Adjacent links with different hrefs.
+    const linkA = PagesLink.of({ href: "https://a.example", title: null });
+    const linkB = PagesLink.of({ href: "https://b.example", title: null });
+    editor.dispatch({ changes: { from: 1, to: 4, add: linkA } });
+    editor.dispatch({ changes: { from: 4, to: 7, add: linkB } });
+    assertParity(editor.binding, replica, id, "adjacent links", editor);
+    // Partial unmark inside a longer bold run.
+    editor.dispatch({ changes: { from: 1, to: 15, add: Strong } });
+    editor.dispatch({ changes: { from: 3, to: 11, remove: Strong } });
+    assertParity(editor.binding, replica, id, "partial unmark", editor);
+    // Formatting adjacent to and over a surrogate pair ("🌊" is at [7, 9)).
+    editor.dispatch({ changes: { from: 6, to: 7, add: Emphasis } });
+    editor.dispatch({ changes: { from: 9, to: 10, add: Emphasis } });
+    editor.dispatch({ changes: { from: 7, to: 9, add: Emphasis } });
+    assertParity(editor.binding, replica, id, "around surrogate pair", editor);
+    assert.deepEqual(paths, [
+      "read",
+      "local",
+      "local",
+      "local",
+      "local",
+      "local",
+      "local",
+      "local",
+    ]);
+    editor.binding.destroy();
+    twin.destroy();
+    keep(replica.doc);
+    keep(twinReplica.doc);
   });
 });
 

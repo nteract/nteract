@@ -15,6 +15,7 @@ import { nodeAddresses } from "./addresses.ts";
 import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.ts";
+import { MAX_FLOW_BLOCK_LENGTH } from "./flow-placement.ts";
 
 const PAGE = "66666666-6666-4666-8666-666666666666";
 const KEY = "main";
@@ -179,6 +180,27 @@ test("a last block too long to search with a passage operation is left as it is"
   const { doc: after, result } = edit(doc, [{ op: "insert_markdown", markdown: "Tail." }]);
   assert.equal(orderedBlockIds(after).length, 2);
   assert.ok(result.edits[0].nodes.length > 0);
+});
+
+test("appending past MAX_FLOW_BLOCK_LENGTH starts a new block and preserves existing anchors", () => {
+  const doc = page(`Anchor phrase. ${"a".repeat(MAX_FLOW_BLOCK_LENGTH - 25)}`);
+  const beforeIds = nodeAddresses(doc, KEY);
+  const { comments } = comment(doc, newCommentsDoc(), {
+    action: "add",
+    block_id: KEY,
+    selected_text: "Anchor phrase",
+    body: "Anchored",
+  });
+  const { doc: after, result } = edit(doc, [
+    { op: "insert_markdown", markdown: "New section in a fresh block." },
+  ]);
+  const keys = orderedBlockIds(after);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], KEY);
+  assert.deepEqual(nodeAddresses(after, KEY), beforeIds);
+  assert.deepEqual(result.edits[0].nodes, nodeAddresses(after, keys[1]));
+  const [thread] = projectComments(after, comments);
+  assert.equal(thread.selectionContext.status, "attached");
 });
 
 test("with no blocks, a batch's appends make one new block and fill it", () => {

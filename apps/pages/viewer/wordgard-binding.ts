@@ -13,11 +13,20 @@ import {
   fromMarks,
   toMarks,
   markNames,
+  Aside,
+  Blockquote,
   BulletList,
+  Cell,
   CodeBlock,
+  HeaderCell,
+  Heading,
   LineBreak,
+  ListItem,
   OrderedList,
   PagesForeignMarks,
+  Paragraph,
+  Table,
+  TableRow,
   TaskList,
 } from "./wordgard-model.ts";
 import { projectChanges } from "./wordgard-projection.ts";
@@ -306,7 +315,40 @@ export function commitEditorTransactions(
 const isTextToken = (token: Token): token is Leaf =>
   token.tokenType === Token.Type.Node && token.isText;
 
+const isLineBreakToken = (token: Token): token is Leaf =>
+  token.tokenType === Token.Type.Node && token.type === LineBreak.type;
+
 const textOnly = (tokens: Iterable<Token>): boolean => [...tokens].every(isTextToken);
+
+/**
+ * Native block-marker ancestry for an inline position in `doc`, matching
+ * `encode` in `model/wordgard-doc.ts`, or null for an unsupported ancestor.
+ */
+function nativeAncestry(doc: WGDoc, pos: number): string[] | null {
+  const parents: string[] = [];
+  for (let level: PosPlot | null = doc.resolve(pos).parent; level?.parent; level = level.parent) {
+    const { type } = level.node;
+    if (type === BulletList.type || type === OrderedList || type === TaskList.type) continue;
+    if (type === ListItem.type) {
+      const listType = level.parent.node.type;
+      if (listType === TaskList.type) parents.push("task-list-item");
+      else if (listType === BulletList.type) parents.push("unordered-list-item");
+      else if (listType === OrderedList) parents.push("ordered-list-item");
+      else return null;
+    } else if (type === Paragraph.type) parents.push("paragraph");
+    else if (type === Heading) parents.push("heading");
+    else if (type === CodeBlock.type) parents.push("code-block");
+    else if (type === DisplayMath.type) parents.push("display-math");
+    else if (type === Blockquote.type) parents.push("blockquote");
+    else if (type === Aside.type) parents.push("aside");
+    else if (type === Table.type) parents.push("table");
+    else if (type === TableRow.type) parents.push("table-row");
+    else if (type === Cell.type) parents.push("table-cell");
+    else if (type === HeaderCell.type) parents.push("table-header");
+    else return null;
+  }
+  return parents.length ? parents.reverse() : null;
+}
 
 // Characters decode draws as something other than text: a newline becomes a
 // LineBreak leaf, and U+FFFC stands for a node.
@@ -751,15 +793,29 @@ export function createWordgardBinding(
           }
         },
       );
-      // Plain typing: the native text decodes to exactly the editor's tree, so
-      // the new projection is `tr.newDoc` with shifted position maps. Inserted
-      // text must decode as the same text with the same marks: well-formed
-      // UTF-16 (Automerge stores a lone surrogate as U+FFFD), no newline or
-      // U+FFFC, marks that survive the native codec, and none inside code.
+      const tokenMarksRoundTrip = (token: Leaf, parentType: unknown): boolean => {
+        if (!token.marks.length) return true;
+        if (PagesForeignMarks.isInSet(token.marks)) return false;
+        try {
+          return (
+            parentType !== CodeBlock.type &&
+            parentType !== DisplayMath.type &&
+            Mark.sameSet(fromMarks(toMarks(token.marks)), token.marks)
+          );
+        } catch {
+          return false;
+        }
+      };
+      // Plain typing and formatting: the native text decodes to exactly the
+      // editor's tree, so the new projection is `tr.newDoc` with shifted
+      // position maps. Inserted text and formatted runs must decode as the
+      // same text with the same marks: well-formed UTF-16 (Automerge stores a
+      // lone surrogate as U+FFFD), no newline or U+FFFC, marks that survive
+      // the native codec, and none inside code.
       const plain =
         !verify &&
         !structural &&
-        !formats.length &&
+        encodeSpans === encode &&
         replacements.every(
           (range) =>
             !splitsPair(tr.startState.doc, range.from) &&
@@ -772,19 +828,52 @@ export function createWordgardBinding(
               if (!isTextToken(token)) return false;
               const text = String(token.param);
               if (!text.isWellFormed() || SPECIAL_TEXT.test(text)) return false;
-              if (!token.marks.length) return true;
-              try {
-                const parentType = tr.newDoc.resolve(range.fromB).parent.node.type;
-                return (
-                  parentType !== CodeBlock.type &&
-                  parentType !== DisplayMath.type &&
-                  Mark.sameSet(fromMarks(toMarks(token.marks)), token.marks)
-                );
-              } catch {
-                return false;
-              }
+              return tokenMarksRoundTrip(token, tr.newDoc.resolve(range.fromB).parent.node.type);
             }),
-        );
+        ) &&
+        formats.every((format) => {
+          if (format.to <= format.from) return true;
+          if (splitsPair(tr.newDoc, format.from) || splitsPair(tr.newDoc, format.to)) return false;
+          const parentType = tr.newDoc.resolve(format.from).parent.node.type;
+          if (parentType === CodeBlock.type || parentType === DisplayMath.type) return false;
+          if (tr.newDoc.resolve(format.to).parent.node.type !== parentType) return false;
+          for (const token of tr.newDoc.slice(format.from, format.to)) {
+            if (!isTextToken(token)) return false;
+            if (!tokenMarksRoundTrip(token, parentType)) return false;
+          }
+          return true;
+        });
+      // Single hard line break inside a marked textblock: write one block
+      // marker (or "\n" in code/display-math) directly and shift the map 1:1
+      // without reading or re-encoding the whole block.
+      const singleLineBreak = (() => {
+        if (
+          verify ||
+          !structural ||
+          base.adjusted ||
+          encodeSpans !== encode ||
+          formats.length > 0 ||
+          replacements.length !== 1
+        )
+          return null;
+        const range = replacements[0];
+        if (range.inserted.length !== 1 || !isLineBreakToken(range.inserted[0])) return null;
+        if (range.inserted[0].marks.length > 0) return null;
+        if (!ownMarker(base, range.from)) return null;
+        if (range.to - range.from !== base.map.wgToAm[range.to] - base.map.wgToAm[range.from])
+          return null;
+        if (!textOnly(tr.startState.doc.slice(range.from, range.to))) return null;
+        if (splitsPair(tr.startState.doc, range.from) || splitsPair(tr.startState.doc, range.to))
+          return null;
+        const parents = nativeAncestry(tr.newDoc, range.fromB);
+        if (!parents) return null;
+        const top = parents[parents.length - 1];
+        return {
+          range,
+          parents,
+          code: top === "code-block" || top === "display-math",
+        };
+      })();
       // Replacements are text for text, so native offsets move one for one
       // with editor positions: this maps a position in `tr.newDoc` to the
       // native index after the splices.
@@ -801,10 +890,27 @@ export function createWordgardBinding(
       try {
         return replica.change((d) => {
           const stampable = d;
+          let encodedSpans: A.Span[] | null = null;
           // Schema features this transaction's content needs join the Page's
           // stamp in the same change.
-          if (structural) {
+          if (singleLineBreak) {
+            const { range, parents, code } = singleLineBreak;
+            const from = base.map.wgToAm[range.from],
+              to = base.map.wgToAm[range.to];
+            if (code) {
+              A.splice(d, path, from, to - from, "\n");
+            } else {
+              if (to > from) A.splice(d, path, from, to - from);
+              A.splitBlock(d, path, from, {
+                type: new A.ImmutableString("hard-break"),
+                parents: parents.map((p) => new A.ImmutableString(p)),
+                attrs: {},
+                isEmbed: true,
+              });
+            }
+          } else if (structural) {
             const spans = encodeSpans(tr.newDoc);
+            encodedSpans = spans;
             // A deletion that removes whole nodes (Backspace in an empty
             // paragraph, a selection across nodes) deletes exactly the
             // native characters it covers when that leaves the encoded
@@ -883,7 +989,12 @@ export function createWordgardBinding(
           let pending: BlockProjection;
 
           let inserted: InsertedCheck[] | undefined;
-          if (plain) {
+          if (singleLineBreak) {
+            const { range, code } = singleLineBreak;
+            const map = spliceProjectionMap(base.map, range.from, range.to, 1);
+            pending = { doc: tr.newDoc, map, lossy: false };
+            inserted = code ? [{ at: base.map.wgToAm[range.from], text: "\n" }] : [];
+          } else if (plain) {
             const map = replacements.reduceRight(
               (result, range) =>
                 spliceProjectionMap(result, range.from, range.to, range.toB - range.fromB),
@@ -896,6 +1007,16 @@ export function createWordgardBinding(
                 .map((token) => (isTextToken(token) ? String(token.param) : ""))
                 .join(""),
             }));
+          } else if (!verify && encodedSpans) {
+            // Decode the encoded spans in memory rather than calling A.spans
+            // again; holdsWrite checks the native text length on commit.
+            const checked = decode(encodedSpans);
+            if (!checked.doc.eq(tr.newDoc)) {
+              step({ type: "invalidate" });
+              throw Error("Wordgard operation did not reproduce its native Pages projection");
+            }
+            pending = { ...checked, doc: tr.newDoc };
+            inserted = [];
           } else {
             const checked = read(d);
             if (!checked.doc.eq(tr.newDoc)) {
