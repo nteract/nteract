@@ -2161,7 +2161,7 @@ jobs:
           # python/runtimed so `tool.pytest.ini_options` from this
           # subproject's pyproject.toml applies (asyncio_mode = "auto",
           # timeout = 600). uv-installed bindings landed in
-          # ${GITHUB_WORKSPACE}/.venv via VIRTUAL_ENV in the previous step.
+          # ${GITHUB_WORKSPACE}/.venv via `uv sync` in the previous step.
           export VIRTUAL_ENV="${GITHUB_WORKSPACE}/.venv"
           export RUNTIMED_PYTEST_WORKERS=1
           uv run pytest \
