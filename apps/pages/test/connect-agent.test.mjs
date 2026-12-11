@@ -7,6 +7,7 @@ import { identityProvider } from "../identity-provider.ts";
 import { COMMITTED_CARD, socialCardUrl } from "../worker/site-tags.ts";
 import {
   checkAccountCommand,
+  cimdClientMetadataExample,
   claudeCodeAddCommand,
   claudeCodeHeaderHelper,
   codexConfig,
@@ -350,4 +351,57 @@ test("authsu with PAGES_AUTHSU_OAUTH_MODE=pages keeps Pages OAuth recipes on /co
     "https://kilo.ai/docs/oauth/kilo/client.json",
   );
   assert.match(transitionDom.body.textContent, /Access tokens last 15 minutes/);
+});
+
+test("/connect includes a compact CIMD disclosure only when client metadata discovery is enabled", async () => {
+  // Disabled: keyed and oauth-only without PAGES_OAUTH_METADATA_EGRESS.
+  for (const extra of [{}, { PAGES_KILO_APP_URL: "https://kilo.example" }]) {
+    const response = await worker.fetch(new Request(origin + "/connect"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      ...extra,
+    });
+    const dom = new JSDOM(await response.text()).window.document;
+    assert.equal(dom.getElementById("custom-cimd"), null);
+  }
+
+  // Enabled: keyed and oauth-only with PAGES_OAUTH_METADATA_EGRESS.
+  for (const extra of [{}, { PAGES_KILO_APP_URL: "https://kilo.example" }]) {
+    const response = await worker.fetch(new Request(origin + "/connect"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+      ...extra,
+    });
+    const dom = new JSDOM(await response.text()).window.document;
+    const details = dom.getElementById("custom-cimd");
+    assert.ok(details);
+    assert.equal(details.tagName, "DETAILS");
+    assert.equal(dom.getElementById("cimd-client-json").textContent, cimdClientMetadataExample);
+    const copy = details.querySelector('[data-copy="cimd-client-json"]');
+    assert.ok(copy);
+    assert.equal(copy.hidden, true);
+    const text = details.textContent.replace(/\s+/g, " ");
+    for (const fact of [
+      "/oauth/register",
+      "S256",
+      "http://127.0.0.1",
+      "http://localhost",
+      "pages:read pages:write offline_access",
+      "30-second reuse window",
+      "separate token store per harness",
+    ])
+      assert.ok(text.includes(fact), fact);
+  }
+
+  // Enabled: authsu deployment (no offline_access, 15-minute access tokens).
+  const authsuRes = await worker.fetch(new Request(origin + "/connect"), {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth.example.org",
+  });
+  const authsuDom = new JSDOM(await authsuRes.text()).window.document;
+  const authsuDetails = authsuDom.getElementById("custom-cimd");
+  assert.ok(authsuDetails);
+  assert.equal(authsuDom.getElementById("cimd-client-json").textContent, cimdClientMetadataExample);
+  const authsuText = authsuDetails.textContent.replace(/\s+/g, " ");
+  assert.ok(authsuText.includes("Access tokens last 15 minutes"));
+  assert.doesNotMatch(authsuText, /offline_access|30-second reuse window/);
 });
