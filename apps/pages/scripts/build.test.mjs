@@ -1203,10 +1203,10 @@ test("bundled /mcp stamps __PAGES_BUILD__ into serverInfo.version for both proto
     noInvoke,
     env,
   );
-  assert.deepEqual((await legacy.json()).result.serverInfo, {
-    name: PRODUCT_NAME,
-    version: buildId,
-  });
+  const serverInfo = (await legacy.json()).result.serverInfo;
+  assert.equal(serverInfo.name, PRODUCT_NAME);
+  assert.equal(serverInfo.version, buildId);
+  assert.equal(serverInfo.icons[0].src, "https://pages.example/brand-mark.svg");
 
   const modern = await bundled.handleMcp(
     post(
@@ -1227,8 +1227,8 @@ test("bundled /mcp stamps __PAGES_BUILD__ into serverInfo.version for both proto
     noInvoke,
     env,
   );
-  assert.deepEqual((await modern.json()).result._meta["io.modelcontextprotocol/serverInfo"], {
-    name: PRODUCT_NAME,
-    version: buildId,
-  });
+  assert.deepEqual(
+    (await modern.json()).result._meta["io.modelcontextprotocol/serverInfo"],
+    serverInfo,
+  );
 });

@@ -2,6 +2,12 @@ import type { ImageManifest } from "./model/read-content.ts";
 import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
+import {
+  BRAND_MARK_DARK_PATH,
+  BRAND_MARK_PATH,
+  brandAssetHref,
+  resolveDeploymentBrand,
+} from "./worker/deployment-brand.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
 import { PAGES_BUILD } from "./shared/build-identity.ts";
 import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.ts";
@@ -770,7 +776,27 @@ export function listedTools(
   return canShare ? base : base.filter((entry) => !isShareTool(entry));
 }
 
-const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: PAGES_BUILD });
+function deploymentServerInfo(env: McpEnv, origin: string) {
+  const brand = resolveDeploymentBrand(env);
+  // Custom marks redirect to an operator-supplied asset of unknown media type.
+  const icon = (path: string, target: string | null) => ({
+    src: origin + brandAssetHref(path, target),
+    ...(target ? {} : { mimeType: "image/svg+xml", sizes: ["any"] }),
+  });
+  const light = icon(BRAND_MARK_PATH, brand.markUrl);
+  return {
+    name: PRODUCT_NAME,
+    version: PAGES_BUILD,
+    ...(brand.name ? { title: brand.name } : {}),
+    icons:
+      brand.markUrl && brand.markUrl === brand.markDarkUrl
+        ? [light]
+        : [
+            { ...light, theme: "light" as const },
+            { ...icon(BRAND_MARK_DARK_PATH, brand.markDarkUrl), theme: "dark" as const },
+          ],
+  };
+}
 
 const securityHeaders = (response: Response): Response => {
   response.headers.set("Cache-Control", "no-store");
@@ -1034,6 +1060,7 @@ export async function handleMcp(
   // A tunnel may terminate TLS before this request reaches the runtime. Only
   // deployment configuration identifies the public browser/resource origin.
   const origin = pagesPublicOrigin(env);
+  const serverInfo = deploymentServerInfo(env, origin);
   let oversizedChangeRequestId = false;
   const tooLarge = () =>
     securityHeaders(
@@ -1133,10 +1160,10 @@ export async function handleMcp(
       ? (result) => ({
           ...result,
           resultType: "complete",
-          _meta: { ...result._meta, [SERVER_INFO_META_KEY]: SERVER_INFO },
+          _meta: { ...result._meta, [SERVER_INFO_META_KEY]: serverInfo },
         })
       : (result) => result;
-    const server = new Server(SERVER_INFO, {
+    const server = new Server(serverInfo, {
       capabilities: { tools: {}, resources: {} },
       instructions:
         `Start with list_pages or list_projects. Guides: ${origin}/llms.txt (views: /llms/views.txt, uploads: /llms/assets-and-sources.txt).\n` +
