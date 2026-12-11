@@ -112,7 +112,7 @@ export function markdownSyntax() {
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (shown as live title chips; don't label with title). Use [^label] with a separate [^label]: note line for a footnote. Use $x^2$ for inline math or $$ on separate lines for display math. Raw HTML fails with unsupported_markdown; escape literal $ or < with \\.`;
+  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (live title chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline or $$ display. Optional inline components (e.g. <Icon name="…" color="…" />) are in the guide; other raw HTML fails with unsupported_markdown (escape $ or < with \\).`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'
