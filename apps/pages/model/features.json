@@ -48,6 +48,15 @@
       "id": "dataframe-source",
       "description": "Dataframes may store a source binding instead of an asset URL.",
       "attributes": [{ "block": "dataframe", "name": "binding" }]
+    },
+    {
+      "id": "icons",
+      "description": "Inline Lucide icons and swappable Lucide list item markers on unordered list items.",
+      "blocks": ["icon"],
+      "attributes": [
+        { "block": "unordered-list-item", "name": "icon" },
+        { "block": "unordered-list-item", "name": "icon_color" }
+      ]
     }
   ]
 }

@@ -18,6 +18,7 @@ import {
   readDescendants,
   readVisibleText,
 } from "./native-read.ts";
+import { ListItemIcon, parseIconParam } from "./icon-nodes.ts";
 import { Alignment, CodeBlockLanguage, TaskChecked } from "./wordgard-doc.ts";
 import { blockMarkdown } from "./richtext-page.ts";
 import { addressIndex, addressKind } from "./addresses.ts";
@@ -643,6 +644,8 @@ function namedTableRow(entry: NodeEntry, id: string, rowIndex: number) {
  * an item takes. An ordered item reads as item 1. */
 function namedListItem(entry: NodeEntry, id: string, itemIndex: number) {
   const item = readChildren(entry.node)[itemIndex];
+  const icon =
+    readKind(entry.node) === "bullet-list" ? parseIconParam(item.mark(ListItemIcon)) : null;
   return {
     node_id: id,
     type: "list-item",
@@ -651,6 +654,7 @@ function namedListItem(entry: NodeEntry, id: string, itemIndex: number) {
     index: itemIndex,
     markdown: markdownFor([(entry.node as Plot).tag.create([item])]),
     ...(readKind(entry.node) === "task-list" && { checked: item.mark(TaskChecked) === true }),
+    ...(icon && { icon: icon.name, ...(icon.color ? { icon_color: icon.color } : {}) }),
   };
 }
 

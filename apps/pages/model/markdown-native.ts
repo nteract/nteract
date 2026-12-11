@@ -1,6 +1,7 @@
 import { FootnoteRef } from "./footnote-ref.ts";
 // Markdown-it tokens become the same Wordgard tree the editor writes.
 import { InlineMath, DisplayMath, mathTextChildren } from "./math-nodes.ts";
+import { InlineIcon, ListItemIcon } from "./icon-nodes.ts";
 import { Leaf, Mark } from "wordgard/doc";
 import {
   schema,
@@ -121,6 +122,14 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
         append(InlineMath.of(token.content));
         continue;
       }
+      if (type === "pages_icon") {
+        append(InlineIcon.of(token.content));
+        continue;
+      }
+      if (type === "pages_invalid_icon") {
+        text(token.content);
+        continue;
+      }
       if (type === "pages_display_math") {
         append(DisplayMath.create(mathTextChildren(token.content)));
         continue;
@@ -208,7 +217,13 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
       if (name === "ordered_list") tag = OrderedList.of(1);
       if (name === "list_item") {
         const checked = token.attrGet("checked");
-        tag = checked == null ? ListItem : ListItem.withMarks([TaskChecked.of(checked as boolean)]);
+        const icon = token.attrGet("icon");
+        tag =
+          checked != null
+            ? ListItem.withMarks([TaskChecked.of(checked as boolean)])
+            : typeof icon === "string"
+              ? ListItem.withMarks([ListItemIcon.of(icon)])
+              : ListItem;
       }
       if (
         (name === "th" || name === "td") &&

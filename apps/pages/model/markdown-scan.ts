@@ -474,6 +474,16 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
     advice:
       "Pages images can't be linked or formatted. Put the image on its own and the link next to it.",
   },
+  "wrapped-icon": {
+    name: "An icon inside a link or formatting",
+    advice:
+      "Pages icons can't be linked or formatted. Put the icon outside the link or formatting.",
+  },
+  "invalid-icon": {
+    name: "An unknown icon or icon color",
+    advice:
+      "Use a curated Lucide kebab-case name (for example :icon[check-circle-2]{color=success}) and a semantic color (muted, success, warning, destructive, info, accent), or escape : as \\:.",
+  },
   "empty-link": {
     name: "A link with no text",
     advice: "Give the link text, as in [text](url).",

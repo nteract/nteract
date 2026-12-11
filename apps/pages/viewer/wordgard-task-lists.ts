@@ -11,6 +11,8 @@ import {
   TaskList,
   TaskChecked,
 } from "./wordgard-model.ts";
+import { ListItemIcon, parseIconParam } from "../model/icon-nodes.ts";
+import { listIconMarker } from "./wordgard-icons.ts";
 
 export type ChangeSpec = import("wordgard/doc").ChangeSet.Spec;
 export type PlotTag = import("wordgard/doc").Plot.Tag;
@@ -88,12 +90,26 @@ const taskPresentation = Decoration.Tag.shape.derived(ListItem.type, (state) => 
   const readOnly = state.readOnly;
   return (tag) => {
     const checked = TaskChecked.isInSet(tag.marks);
-    return checked
-      ? Elt.mk("li", { class: "wordgard-task-item", "data-checked": String(checked.value) }, [
-          checkbox.of({ checked: Boolean(checked.value), readOnly }),
-          Elt.mk("div", { class: "wordgard-task-content" }, [0]),
-        ])
-      : Elt.mk("li", [0]);
+    if (checked) {
+      return Elt.mk("li", { class: "wordgard-task-item", "data-checked": String(checked.value) }, [
+        checkbox.of({ checked: Boolean(checked.value), readOnly }),
+        Elt.mk("div", { class: "wordgard-task-content" }, [0]),
+      ]);
+    }
+    const listIcon = ListItemIcon.isInSet(tag.marks);
+    const parsed = listIcon ? parseIconParam(listIcon.value) : null;
+    if (parsed) {
+      return Elt.mk(
+        "li",
+        {
+          class: "wordgard-icon-item",
+          "data-list-icon": parsed.name,
+          ...(parsed.color ? { "data-list-icon-color": parsed.color } : {}),
+        },
+        [listIconMarker.of(parsed.name), Elt.mk("div", { class: "wordgard-icon-content" }, [0])],
+      );
+    }
+    return Elt.mk("li", [0]);
   };
 });
 

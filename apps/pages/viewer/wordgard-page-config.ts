@@ -3,6 +3,7 @@
 // render page (render-page.ts), so a card and a render draw every node the
 // way the Page does.
 import { mathShapes, wordgardMathEditing } from "./wordgard-math.ts";
+import { iconShapes } from "./wordgard-icons.ts";
 import { Wordgard, Decoration } from "wordgard/editor";
 import { GardState } from "wordgard/state";
 import { tables } from "wordgard/table";
@@ -45,6 +46,7 @@ export type FixedTheme = import("./wordgard-views.ts").ViewTheme;
 /** The block and mark node types every Page editor holds. */
 export const pageNodes = () => [
   ...mathShapes,
+  ...iconShapes,
   blockDoc(),
   paragraph(),
   heading(),
