@@ -4,6 +4,7 @@
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
 import { normalizeHighlight } from "./marks.ts";
+import { ICON_TAG } from "./icon-nodes.ts";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN, splitCells, tokenizer } from "./markdown-tokenizer.ts";
 
 export type LossyConstruct = import("./markdown-tokenizer.ts").LossyConstruct;
@@ -307,7 +308,8 @@ export function scanMarkdown(
         return match?.[0].length === tag.length && highlightColorValid(match);
       });
       const tableBreak = inTable && TABLE_BREAK.exec(tag)?.[0].length === tag.length;
-      if (!highlight && !tableBreak) found.push({ construct: "html", start: at, end });
+      const iconTag = !includeMath && ICON_TAG.exec(tag)?.[0].length === tag.length;
+      if (!highlight && !tableBreak && !iconTag) found.push({ construct: "html", start: at, end });
       at = text.indexOf("<", end);
     }
   }
@@ -480,9 +482,9 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
       "Pages icons can't be linked or formatted. Put the icon outside the link or formatting.",
   },
   "invalid-icon": {
-    name: "An unknown icon or icon color",
+    name: "An unknown icon, color, or <Icon /> attribute",
     advice:
-      "Use a curated Lucide kebab-case name from /llms/rich-content.txt (for example :icon[circle-check]{color=success}) and a semantic color (muted, success, warning, destructive, info, accent), or escape : as \\:.",
+      'Use <Icon name="circle-check" color="success" /> with a curated Lucide name from /llms/rich-content.txt and a semantic color (muted, success, warning, destructive, info, accent), or escape < as \\<.',
   },
   "empty-link": {
     name: "A link with no text",
@@ -501,7 +503,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown instead. Highlights use <mark data-color="...">; to keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<mark data-color="...">, <Icon name="..." color="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

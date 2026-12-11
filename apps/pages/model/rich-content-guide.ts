@@ -45,7 +45,7 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ["display-math", "$$ on separate lines around display LaTeX"],
   [
     "icon",
-    ":icon[name] or :icon[name]{color=muted|success|warning|destructive|info|accent} inline Lucide icons; leading - :icon[name] swaps a bullet list item's marker (also settable via set_node attrs {icon, icon_color})",
+    '<Icon name="…" /> or <Icon name="…" color="muted|success|warning|destructive|info|accent" /> inline Lucide icons; leading - <Icon name="…" /> swaps a bullet list item\'s marker (also settable via set_node attrs {icon, icon_color})',
   ],
   ["code-block", "fenced code blocks with a language"],
 ]);
