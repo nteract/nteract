@@ -1183,6 +1183,10 @@ jobs:
     env:
       # Shrink test-profile debuginfo to stay under the runner disk ceiling.
       CARGO_PROFILE_TEST_DEBUG: "0"
+      # Skip single-threaded fat LTO for throwaway CI/E2E binaries; shipped
+      # release artifacts in release-common.yml keep full [profile.release] LTO.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - name: Reclaim runner disk
         shell: bash
@@ -1687,6 +1691,11 @@ jobs:
             setup: echo "No extra deps needed on Windows"
             run_on_pr: false
             non_blocking: true
+    env:
+      # Skip single-threaded fat LTO for non-published macOS/Windows CI builds
+      # (cuts ~30m on macOS and ~8m on Windows); release-common.yml keeps full LTO.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - name: Skip non-source changes
         if: needs.changes.outputs.source_changed != 'true'
@@ -2042,6 +2051,10 @@ jobs:
     # on post-merge/manual runs so PR pushes do not pay that long tail.
     if: needs.changes.outputs.source_changed == 'true' && needs.changes.outputs.pr_like != 'true'
     timeout-minutes: 75
+    env:
+      # Skip single-threaded fat LTO for the throwaway integration-test daemon.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v6
         with:
