@@ -1314,8 +1314,8 @@ jobs:
         run: cargo test -p notebook --verbose
 
   # Build platform-independent wasm32 + renderer-plugin artifacts once on Linux
-  # (reusing build-ui's warm main rust-cache) for the Linux Rust/Python jobs
-  # below instead of compiling WASM four separate times (~10.5m duplicate CPU).
+  # (reusing build-ui's warm main rust-cache) for the Rust, Python, Windows,
+  # ARM64, and Browser E2E lanes instead of compiling WASM on each runner.
   # Uses its own artifact name (`wasm-artifacts-rust`) so `build-ui` stays
   # independent on merge_group and Pages pushes.
   build-wasm:
