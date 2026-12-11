@@ -635,9 +635,12 @@ function App() {
     const identity = authentication.current?.identity;
     if (!identity) return;
     const revision = ++catalogRevision.current;
-    // A failure leaves the Project filter empty and everything else usable.
-    if (listProjects) void projectList.request(identity.principal, { fresh }).catch(() => {});
     const closing = host.closingPages();
+    // A failure leaves the Project filter empty and everything else usable.
+    // When a leaving Page is still draining its final save, wait for it before
+    // refreshing Projects so the server sees a Project rename first.
+    if (listProjects && !closing.length)
+      void projectList.request(identity.principal, { fresh }).catch(() => {});
     const local = await listLocalPages(identity).catch(() => []);
     const stillCurrent = () =>
       identity.principal === authentication.current?.identity?.principal &&
@@ -648,7 +651,11 @@ function App() {
     // checkpoint (title included) in the background. Read again once it lands.
     if (closing.length)
       void Promise.all(closing)
-        .then(() => listLocalPages(identity))
+        .then(() => {
+          if (listProjects && stillCurrent())
+            void projectList.request(identity.principal, { fresh: true }).catch(() => {});
+          return listLocalPages(identity);
+        })
         .then((latest) => {
           if (stillCurrent()) setLocalPages(latest);
         })
@@ -719,8 +726,14 @@ function App() {
     // rename or a peer's, over the one it remembered. A Page the host deleted
     // or stopped sharing leaves what this tab remembers instead.
     const leaving = host.current;
+    const leavingProjectId =
+      screen.current?.projectOpen ??
+      (screen.current?.placement?.kind === "project" ? screen.current.placement.project_id : null);
     if (leaving?.hidden) listingCache.forget(leaving.pageId);
-    else if (leaving?.doc) listingCache.retitle(leaving.pageId, leaving.doc.title);
+    else if (leaving?.doc) {
+      listingCache.retitle(leaving.pageId, leaving.doc.title);
+      if (leavingProjectId) projectList.retitle(leavingProjectId, leaving.doc.title);
+    }
     placementWatch.current?.stop();
     placementWatch.current = null;
     host.release({ ...options, onError: showError });

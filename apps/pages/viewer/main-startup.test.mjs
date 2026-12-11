@@ -3310,3 +3310,66 @@ test("creating a Project falls back to get_project when the receipt omits docume
   );
   assert.equal(shownPagePath(), `/project/${PROJECT}`);
 });
+
+test("renaming a Project updates the dashboard Project filter immediately on return", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  history.replaceState(null, "", "/");
+  let projectTitle = "Launch";
+  let holdList = false;
+  const pendingLists = [];
+  const projects = () => [
+    { project_id: PROJECT, document_id: ROADMAP, title: projectTitle, role: "owner" },
+  ];
+  const session = fakeSession(ROADMAP, "one", "Launch");
+  globalThis.__openPage = () => Promise.resolve(session);
+  await boot(signedIn, {
+    list_pages: () => ({ pages: [], principal: signedIn.principal }),
+    list_projects: () => {
+      if (!holdList) return { projects: projects(), principal: signedIn.principal };
+      return new Promise((resolve) => {
+        pendingLists.push(() => resolve({ projects: projects(), principal: signedIn.principal }));
+      });
+    },
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: ROADMAP,
+      title: projectTitle,
+      role: "owner",
+      revision: 0,
+    }),
+    read_page: ({ page_id }) => ({
+      page_id,
+      project_id: PROJECT,
+      kind: "project",
+      breadcrumbs: [{ kind: "project", project_id: PROJECT, title: projectTitle }],
+    }),
+  });
+  await settle();
+  assert.equal(
+    document.querySelector(".project-chit-label")?.textContent,
+    "Launch",
+    "initial Project title shows on the dashboard",
+  );
+  // Open the Project, rename its content document, and return while the
+  // refreshed list_projects response is still in flight.
+  history.pushState(null, "", `/project/${PROJECT}`);
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+  await until(() => document.querySelector("input.document-title")?.value === "Launch");
+  holdList = true;
+  session.rename("Launch v2");
+  await settle();
+  history.back();
+  await settle();
+  assert.equal(location.pathname, "/");
+  assert.equal(
+    document.querySelector(".project-chit-label")?.textContent,
+    "Launch v2",
+    "projectList.retitle shows the renamed title before list_projects resolves",
+  );
+  projectTitle = "Launch v2";
+  holdList = false;
+  for (const release of pendingLists.splice(0)) release();
+  await settle();
+  assert.equal(document.querySelector(".project-chit-label")?.textContent, "Launch v2");
+});

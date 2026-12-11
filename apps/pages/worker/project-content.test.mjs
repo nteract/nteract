@@ -638,3 +638,173 @@ test("reading content by project_id never claims a member's pending invitation",
   before.acl.members[w.member].displayName = "Fixture Person";
   assert.deepEqual(await storage.get("space/record"), before);
 });
+
+test("renaming Project content updates list_projects, get_project, D1 space index and breadcrumbs", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  assert.equal((await grant(w, project, "editor")).status, 200);
+  // Seed the D1 space index and member listing before the rename.
+  assert.equal((await w.call("owner", "list_projects")).body.projects[0].title, "Launch");
+  assert.equal(
+    w.db.rows("SELECT title FROM pages_catalog_spaces WHERE space_id = ?", project.project_id)[0]
+      .title,
+    "Launch",
+  );
+  const read = (await w.call("owner", "read_page", { project_id: project.project_id })).body;
+  const edited = await w.call("owner", "edit_page", {
+    project_id: project.project_id,
+    revision: read.revision,
+    nonce: w.key(),
+    operations: [{ op: "set_title", title: "Launch v2" }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  await w.settle();
+
+  const listed = await w.call("owner", "list_projects");
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.projects[0].title, "Launch v2");
+  assert.equal(
+    w.db.rows("SELECT title FROM pages_catalog_spaces WHERE space_id = ?", project.project_id)[0]
+      .title,
+    "Launch v2",
+  );
+  const fetched = await w.call("owner", "get_project", { project_id: project.project_id });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.title, "Launch v2");
+  // Content title projections do not consume update_project's expected_revision fence.
+  assert.equal(fetched.body.revision, 0);
+  const reread = await w.call("owner", "read_page", { project_id: project.project_id });
+  assert.deepEqual(reread.body.breadcrumbs, [
+    { kind: "project", project_id: project.project_id, title: "Launch v2" },
+  ]);
+
+  // A Project editor's rename projects through the owner's Catalog to the Project host.
+  const editorEdit = await w.call("member", "edit_page", {
+    project_id: project.project_id,
+    revision: reread.body.revision,
+    nonce: w.key(),
+    operations: [{ op: "set_title", title: "Editor rename" }],
+  });
+  assert.equal(editorEdit.status, 200, JSON.stringify(editorEdit.body));
+  await w.settle();
+  assert.equal((await w.call("owner", "list_projects")).body.projects[0].title, "Editor rename");
+  assert.equal((await w.call("member", "list_projects")).body.projects[0].title, "Editor rename");
+});
+
+test("stale content title projection and ACL fan-out do not overwrite a newer update_project title", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const updated = await w.call("owner", "update_project", {
+    project_id: project.project_id,
+    title: "Catalog rename",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const older = new Date(Date.parse(updated.body.updated_at) - 10_000).toISOString();
+  const stale = await w.env.CATALOGS.getByName(w.owner).fetch(
+    new Request("https://pages.internal/internal/projection", {
+      method: "POST",
+      body: JSON.stringify({
+        page_id: project.document_id,
+        title: "Stale title",
+        observed_at: older,
+        keep_time: true,
+        shared: false,
+      }),
+    }),
+  );
+  assert.equal(stale.status, 200);
+  // Direct Space DO staleness fence rejects an older observed_at directly.
+  const staleSpace = await w.env.PROJECTS.getByName(project.project_id).fetch(
+    new Request("https://pages.internal/internal/space/projection", {
+      method: "POST",
+      body: JSON.stringify({
+        space_id: project.project_id,
+        document_id: project.document_id,
+        title: "Stale direct",
+        observed_at: older,
+      }),
+    }),
+  );
+  assert.equal(staleSpace.status, 200);
+  assert.equal((await staleSpace.json()).title, "Catalog rename");
+  // An ACL fan-out re-observation (newer observed_at, no keep_time) must not
+  // revert the update_project title either.
+  const newer = new Date(Date.parse(updated.body.updated_at) + 10_000).toISOString();
+  const aclFanout = await w.env.CATALOGS.getByName(w.owner).fetch(
+    new Request("https://pages.internal/internal/projection", {
+      method: "POST",
+      body: JSON.stringify({
+        page_id: project.document_id,
+        title: "Launch",
+        observed_at: newer,
+        shared: false,
+      }),
+    }),
+  );
+  assert.equal(aclFanout.status, 200);
+  assert.equal((await w.call("owner", "list_projects")).body.projects[0].title, "Catalog rename");
+  assert.equal(
+    (await w.call("owner", "get_project", { project_id: project.project_id })).body.title,
+    "Catalog rename",
+  );
+});
+
+test("a transient Project outage during title projection fails so the Page host retries", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const read = (await w.call("owner", "read_page", { project_id: project.project_id })).body;
+  const realGet = w.env.PROJECTS.getByName;
+  let failOnce = true;
+  w.env.PROJECTS.getByName = (id) => {
+    const stub = realGet(id);
+    return {
+      fetch(request) {
+        if (failOnce && new URL(request.url).pathname === "/internal/space/projection") {
+          failOnce = false;
+          return Promise.resolve(new Response("unavailable", { status: 503 }));
+        }
+        return stub.fetch(request);
+      },
+    };
+  };
+  const edited = await w.call("owner", "edit_page", {
+    project_id: project.project_id,
+    revision: read.revision,
+    nonce: w.key(),
+    operations: [{ op: "set_title", title: "After retry" }],
+  });
+  assert.equal(edited.status, 200);
+  await w.settle();
+  const page = w.page(project.document_id);
+  assert.equal(page.titleProjection.delivery.name, "needed", "marks projection for retry");
+  await page.deliverTitleProjection();
+  await w.settle();
+  assert.equal((await w.call("owner", "list_projects")).body.projects[0].title, "After retry");
+  assert.equal(
+    (await w.call("owner", "get_project", { project_id: project.project_id })).body.title,
+    "After retry",
+  );
+});
+
+test("/internal/space/projection rejects credentialed requests", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  const response = await w.env.PROJECTS.getByName(project.project_id).fetch(
+    new Request("https://pages.internal/internal/space/projection", {
+      method: "POST",
+      headers: { authorization: "Bearer anything" },
+      body: JSON.stringify({
+        space_id: project.project_id,
+        document_id: project.document_id,
+        title: "Forged",
+        observed_at: new Date().toISOString(),
+      }),
+    }),
+  );
+  assert.equal(response.status, 404);
+});

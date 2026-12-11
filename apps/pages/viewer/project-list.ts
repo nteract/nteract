@@ -239,6 +239,21 @@ export class ProjectList {
     if (!this.#flight) return Promise.reject(new Error("No request is in flight"));
     return this.#flight.promise;
   }
+  /** Patch a remembered Project's title in place so returning to the dashboard
+   * shows a rename typed in this tab before the refreshed list arrives. */
+  retitle(projectId: string, title: unknown) {
+    if (!projectId || typeof title !== "string") return;
+    this.store.update((snapshot) => {
+      if (!snapshot.ready) return snapshot;
+      let changed = false;
+      const projects = snapshot.projects.map((project) => {
+        if (project.project_id !== projectId || project.title === title) return project;
+        changed = true;
+        return { ...project, title };
+      });
+      return changed ? { ...snapshot, projects } : snapshot;
+    });
+  }
   /** Forget the account's Projects: another account signed in, or none. */
   reset() {
     this.#dispatch({ type: "reset" });
