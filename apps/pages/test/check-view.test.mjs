@@ -502,6 +502,8 @@ test("check-view.mjs validates @observablehq/plot stack offsets and warns on fun
            Plot.stackX({ offset: "normalize" }),
            Plot.stackX1({ offset: "center" }),
            Plot.stackX2({ offset: "wiggle" }, { x: "v" }),
+           Plot.stackX({ offset: "silhouette" }),
+           Plot.stackX({ offset: "Normalize" }),
            Plot.stackY({ y: "v" }, { offset: "expand" }),
            Plot.text([], { x: "a", y: "b", dx: 6, dy: -4 }),
            Plot.text([], Plot.stackY({ x: "a" })),

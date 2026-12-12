@@ -345,7 +345,7 @@ function stubModule(specifier) {
     );
   } else if (isPlot) {
     lines.push(
-      'const _validStackOffsets = new Set(["normalize", "center", "wiggle", "expand"]);',
+      'const _validStackOffsets = new Set(["normalize", "center", "silhouette", "wiggle", "expand"]);',
       "function _warnPlot(msg) {",
       '  const list = globalThis[Symbol.for("pages.checkView.warnings")];',
       "  if (Array.isArray(list) && !list.includes(msg)) list.push(msg);",
@@ -357,7 +357,7 @@ function stubModule(specifier) {
       '      if (!("offset" in arg)) continue;',
       "      const offset = arg.offset;",
       '      if (offset === undefined || offset === null || typeof offset === "function") continue;',
-      '      if (typeof offset === "string" && _validStackOffsets.has(offset)) continue;',
+      '      if (typeof offset === "string" && _validStackOffsets.has(offset.toLowerCase())) continue;',
       '      throw new Error("unknown offset: " + String(offset));',
       "    }",
       '    return makeProxy("@observablehq/plot." + name);',

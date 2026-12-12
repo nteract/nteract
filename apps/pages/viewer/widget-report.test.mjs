@@ -187,4 +187,15 @@ test("ready views and rendered charts with a 0px empty output frame report faile
       ["chart-nonempty", "drawn", ""],
     ],
   );
+  // During settle polling (`emptyAsFailed: false`), empty frames stay waiting
+  // so async-mounting views have a grace window to paint and clear the flag.
+  assert.deepEqual(
+    renderWidgets(main, { emptyAsFailed: false }).map(({ id, state }) => [id, state]),
+    [
+      ["live-empty", "waiting"],
+      ["live-nonempty", "drawn"],
+      ["chart-empty", "waiting"],
+      ["chart-nonempty", "drawn"],
+    ],
+  );
 });

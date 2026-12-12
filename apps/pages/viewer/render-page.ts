@@ -594,15 +594,31 @@ export function renderPage({
             fail("render_draw_failed")(error);
           }
           return;
-        case "watch":
+        case "watch": {
+          // Give ready 0px frames a bounded grace window so async React / data
+          // views can finish painting and clear `data-output-empty` before
+          // `conclude()` classifies still-empty views as failed.
+          const emptyGraceMs = deadlineMs === undefined ? 2_000 : Math.min(2_000, deadlineMs);
+          let emptySince: number | null = null;
+          const clock = () => (scheduler ? scheduler.now() : Date.now());
           watching = settleWatch(
-            () => mathReady && !!drawn && widgetsSettled(renderWidgets(drawn)),
+            () => {
+              if (!mathReady || !drawn) return false;
+              if (widgetsSettled(renderWidgets(drawn, { emptyAsFailed: false }))) return true;
+              if (widgetsSettled(renderWidgets(drawn, { emptyAsFailed: true }))) {
+                emptySince ??= clock();
+                return clock() - emptySince >= emptyGraceMs;
+              }
+              emptySince = null;
+              return false;
+            },
             {
               scheduler,
               deadlineMs,
             },
           ).subscribe(dispatch);
           return;
+        }
         case "finish":
           void finish();
           return;
