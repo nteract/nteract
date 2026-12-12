@@ -48,31 +48,38 @@ test("only a recipient's provider name fills a bare active grant", () => {
   );
 });
 
-test("a recipient's full provider name upgrades a stored username or email local-part fallback", () => {
-  const principal = "user:kilo:owen";
-  const fullName = { principal, accountDisplayName: "Owen Price" };
+test("a recipient's full provider name upgrades a stored handle or email local-part fallback", () => {
+  const principal = "user:kilo:wcoyote";
+  const fullName = { principal, accountDisplayName: "Wile E. Coyote" };
   const record = (member) => ({
     acl: { revision: 3, members: { [principal]: { generation: 2, role: "editor", ...member } } },
   });
   assert.deepEqual(
-    observeDirectMemberName(record({ displayName: "oprice" }), fullName),
-    record({ displayName: "Owen Price" }),
+    observeDirectMemberName(record({ displayName: "wcoyote" }), fullName),
+    record({ displayName: "Wile E. Coyote" }),
   );
   assert.deepEqual(
     observeDirectMemberName(
-      record({ displayName: "oprice", email: "oprice@anaconda.com" }),
+      record({ displayName: "wcoyote", email: "wcoyote@example.com" }),
       fullName,
     ),
-    record({ displayName: "Owen Price", email: "oprice@anaconda.com" }),
+    record({ displayName: "Wile E. Coyote", email: "wcoyote@example.com" }),
   );
-  // Already a full name or already matching needs no write.
-  assert.equal(observeDirectMemberName(record({ displayName: "Owen Price" }), fullName), null);
+  // Already a full name, non-handle script (e.g. CJK), or already matching needs no write.
+  assert.equal(observeDirectMemberName(record({ displayName: "Wile E. Coyote" }), fullName), null);
   assert.equal(observeDirectMemberName(record({ displayName: "Directory Name" }), fullName), null);
-  // Another single-token handle does not replace a stored single-token handle.
   assert.equal(
-    observeDirectMemberName(record({ displayName: "oprice" }), {
+    observeDirectMemberName(record({ displayName: "山田太郎" }), {
       principal,
-      accountDisplayName: "owenp",
+      accountDisplayName: "Taro Yamada",
+    }),
+    null,
+  );
+  // Another single-token handle does not replace a stored handle.
+  assert.equal(
+    observeDirectMemberName(record({ displayName: "wcoyote" }), {
+      principal,
+      accountDisplayName: "coyote",
     }),
     null,
   );

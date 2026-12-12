@@ -137,6 +137,8 @@ export async function sharingProjection(
     invites: Object.values(acl.invites ?? {}).filter((invite) => invite.expiresAt > now),
   };
 }
+const isAsciiHandle = (name: string): boolean => /^[a-z0-9._-]+$/i.test(name);
+
 const isEmailLocalPart = (name: string, email: unknown): boolean => {
   if (typeof email !== "string" || !email.includes("@")) return false;
   const localPart = email.trim().split("@")[0]?.toLowerCase();
@@ -145,9 +147,9 @@ const isEmailLocalPart = (name: string, email: unknown): boolean => {
 
 /**
  * An explicit open can fill the authenticated recipient's active, bare grant,
- * or upgrade a stored single-token username / email local-part fallback to a
- * multi-word full name from the host's identity provider. ACL revision and
- * member generation fence changes to access, which this observation preserves.
+ * or upgrade a stored ASCII handle / email local-part fallback to a multi-word
+ * full name from the host's identity provider. ACL revision and member
+ * generation fence changes to access, which this observation preserves.
  */
 export function observeDirectMemberName<T extends AccessMetadata>(
   record: T,
@@ -173,7 +175,7 @@ export function observeDirectMemberName<T extends AccessMetadata>(
     !!storedName &&
     storedName !== principal &&
     /\s/u.test(name) &&
-    (!/\s/u.test(storedName) || isEmailLocalPart(storedName, member.email));
+    (isAsciiHandle(storedName) || isEmailLocalPart(storedName, member.email));
   if (!isBareGrant && !upgradesUsernameFallback) return null;
   return {
     ...record,
