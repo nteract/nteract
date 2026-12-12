@@ -87,6 +87,9 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
   };
 }
 
+const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
+const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
+
 /**
  * A live executable view (anywidget-view.ts outside card mode) draws a
  * `figure.pages-anywidget-view` and says how far it got in
@@ -94,9 +97,18 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
  * given up with a message, unless `data-output-pending` says its view is
  * still coming, and anything else is still loading.
  */
-function liveViewState(figure: HTMLElement): { state: WidgetState; message: string } {
+function liveViewState(
+  figure: HTMLElement,
+  emptyAsFailed: boolean,
+): { state: WidgetState; message: string } {
   const output = figure.dataset.outputState;
-  if (output === "ready") return { state: "drawn", message: "" };
+  if (output === "ready") {
+    if (figure.querySelector(EMPTY_OUTPUT_FRAME))
+      return emptyAsFailed
+        ? { state: "failed", message: EMPTY_VIEW_MESSAGE }
+        : { state: "waiting", message: "" };
+    return { state: "drawn", message: "" };
+  }
   if (
     output === "failed" ||
     (output === "unavailable" && figure.dataset.outputPending === undefined)
@@ -115,7 +127,10 @@ function liveViewState(figure: HTMLElement): { state: WidgetState; message: stri
  * - `unreachable` data, which nothing on a render page reconnects to fetch;
  * - a chart that drew its error (vega-chart.ts `data-chart-status`).
  */
-function renderViewState(embed: HTMLElement): { state: WidgetState; message: string } | null {
+function renderViewState(
+  embed: HTMLElement,
+  emptyAsFailed: boolean,
+): { state: WidgetState; message: string } | null {
   const load = embed.querySelector("[data-view-load=failed]");
   if (load) return { state: "failed", message: text(load) };
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
@@ -132,6 +147,14 @@ function renderViewState(embed: HTMLElement): { state: WidgetState; message: str
     | undefined;
   if (view?.dataset.viewState === "drawn" && chart?.dataset.chartStatus === "error")
     return { state: "failed", message: text(chart.querySelector(".pages-chart-message")) };
+  if (
+    view?.dataset.viewState === "drawn" &&
+    chart?.dataset.chartStatus === "rendered" &&
+    embed.querySelector(EMPTY_OUTPUT_FRAME)
+  )
+    return emptyAsFailed
+      ? { state: "failed", message: EMPTY_VIEW_MESSAGE }
+      : { state: "waiting", message: "" };
   return null;
 }
 
@@ -150,7 +173,10 @@ const height = (element: Element) => Math.round(element.getBoundingClientRect().
  * asset id of the asset it drew; the asset id for an image; and otherwise
  * the widget's index among its kind. A zero-row table has drawn.
  */
-export function renderWidgets(root: Element): RenderWidget[] {
+export function renderWidgets(
+  root: Element,
+  { emptyAsFailed = true }: { emptyAsFailed?: boolean } = {},
+): RenderWidget[] {
   const widgets: RenderWidget[] = [];
   for (const node of root.querySelectorAll(".wordgard-view-embed")) {
     const embed = node as HTMLElement;
@@ -158,8 +184,8 @@ export function renderWidgets(root: Element): RenderWidget[] {
     const card = figure?.closest(".pages-view");
     const { kind, id, state, message } =
       figure && !card
-        ? { ...viewWidget(embed), ...liveViewState(figure) }
-        : { ...viewWidget(embed), ...renderViewState(embed) };
+        ? { ...viewWidget(embed), ...liveViewState(figure, emptyAsFailed) }
+        : { ...viewWidget(embed), ...renderViewState(embed, emptyAsFailed) };
     widgets.push({ kind, id, state, message, height: height(embed) });
   }
   root.querySelectorAll(".wordgard-diagram").forEach((diagram, index) => {

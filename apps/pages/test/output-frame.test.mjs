@@ -635,3 +635,139 @@ test("mountModuleOutput forwards validated host tooltips in ready and clears on 
   output.destroy();
   assert.deepEqual(received.at(-1), null);
 });
+
+test("host height handler marks 0px frames empty and clears on positive height", async (t) => {
+  const { JSDOM } = await import("jsdom");
+  const { mountModuleOutput } = await import("@nteract/output-frame");
+  const dom = new JSDOM("<main></main>", { url: "https://host.example/" });
+  t.after(() => dom.window.close());
+  let framePort;
+  const output = mountModuleOutput(
+    dom.window.document.querySelector("main"),
+    {
+      kind: "module",
+      assets: {
+        entry: {
+          bytes: new TextEncoder().encode("export function render(){}"),
+          mediaType: ESM_MEDIA_TYPE,
+        },
+      },
+    },
+    {
+      frameUrl: "https://outputs.example/frame/v2/",
+      runtime: "/* runtime */",
+      hostContext: { theme: "light" },
+    },
+  );
+  t.after(() => output.destroy());
+  Object.defineProperty(output.frame, "contentWindow", {
+    value: {
+      postMessage(_data, _origin, ports) {
+        framePort = ports[0];
+        framePort.start();
+        framePort.postMessage({ type: "connected" });
+      },
+    },
+  });
+  output.frame.dispatchEvent(new dom.window.Event("load"));
+  await new Promise((r) => setTimeout(r, 10));
+
+  framePort.postMessage({ type: "phase", event: "loaded" });
+  framePort.postMessage({ type: "phase", event: "initialized" });
+  // In "rendering", a 0px height flags outputEmpty while clamping height to 1px.
+  framePort.postMessage({ type: "height", height: 0 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(output.frame.dataset.outputEmpty, "true");
+  assert.equal(output.frame.style.height, "1px");
+
+  // Transition to "ready" and report positive height: clears outputEmpty.
+  framePort.postMessage({ type: "phase", event: "rendered" });
+  framePort.postMessage({ type: "height", height: 240.2 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(output.frame.dataset.outputEmpty, undefined);
+  assert.equal(output.frame.style.height, "241px");
+
+  // Negative height also marks empty and clamps to 1px.
+  framePort.postMessage({ type: "height", height: -4 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(output.frame.dataset.outputEmpty, "true");
+  assert.equal(output.frame.style.height, "1px");
+});
+
+test("runtime reports uncaught window errors and unhandled rejections, ignoring benign ResizeObserver loops", async (t) => {
+  const { JSDOM, VirtualConsole } = await import("jsdom");
+  const { BOOTSTRAP_HTML, BOOT_MESSAGE } = await import("@nteract/output-frame/bootstrap");
+  const { connectMessageType } = await import("@nteract/output-frame/lifecycle");
+  const { frameRuntimeText } = await import("../scripts/build-output.mjs");
+  const runtime = await frameRuntimeText();
+
+  const bootRuntime = async () => {
+    const virtualConsole = new VirtualConsole();
+    const dom = new JSDOM(BOOTSTRAP_HTML, {
+      runScripts: "dangerously",
+      url: "https://outputs.example/frame/v2/#nonce-1",
+      virtualConsole,
+    });
+    const { port1, port2 } = new MessageChannel();
+    const messages = [];
+    port1.onmessage = ({ data }) => messages.push(data);
+    port1.start();
+    t.after(() => {
+      port1.close();
+      port2.close();
+      dom.window.close();
+    });
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: {
+          type: BOOT_MESSAGE,
+          runtime,
+          connect: connectMessageType(),
+          nonce: "nonce-1",
+        },
+        source: dom.window,
+        ports: [port2],
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(messages, [{ type: "connected" }]);
+    return { window: dom.window, messages };
+  };
+
+  // Benign ResizeObserver loop notification is ignored; real error fails once.
+  const case1 = await bootRuntime();
+  case1.window.dispatchEvent(
+    new case1.window.ErrorEvent("error", {
+      error: null,
+      message: "ResizeObserver loop completed with undelivered notifications.",
+    }),
+  );
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(case1.messages.length, 1, "benign ResizeObserver loop must not fail the mount");
+
+  case1.window.dispatchEvent(
+    new case1.window.ErrorEvent("error", {
+      error: new case1.window.Error("useEffect boom"),
+      message: "useEffect boom",
+    }),
+  );
+  // Second error after abort is ignored.
+  case1.window.dispatchEvent(
+    new case1.window.ErrorEvent("error", {
+      error: new case1.window.Error("second boom"),
+      message: "second boom",
+    }),
+  );
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(case1.messages.slice(1), [{ type: "error", message: "useEffect boom" }]);
+
+  // Unhandled promise rejection reports { type: "error", message } and aborts.
+  const case2 = await bootRuntime();
+  const rej = new case2.window.Event("unhandledrejection");
+  Object.defineProperty(rej, "reason", {
+    value: new case2.window.Error("async rejection boom"),
+  });
+  case2.window.dispatchEvent(rej);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(case2.messages.slice(1), [{ type: "error", message: "async rejection boom" }]);
+});

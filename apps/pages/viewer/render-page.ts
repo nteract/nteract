@@ -61,7 +61,7 @@ import { PageReaderRefused, connectPageReader } from "./page-reader.ts";
 import { pageSyncAddress } from "./page-connection.ts";
 import { renderAssets } from "./render-assets.ts";
 import { renderTheme } from "./render-route.ts";
-import { applyTheme, type ResolvedTheme } from "./theme.ts";
+import { applyTheme } from "./theme.ts";
 import { renderWidgets, widgetsSettled } from "./widget-report.ts";
 import { preloadKatex } from "./wordgard-math.ts";
 import {
@@ -473,7 +473,10 @@ export function renderPage({
      * document up once the page reads as finished. */
     const conclude = async () => {
       const final = state as Extract<RenderState, { name: "settled" | "failed" }>;
-      if (final.name === "settled") await nextFrame(document.defaultView);
+      if (final.name === "settled") {
+        await nextFrame(document.defaultView);
+        await nextFrame(document.defaultView);
+      }
       const error = final.name === "failed" ? final.error : null;
       if (error) drawFailure(document, mount, error);
       const report: RenderReport = {
@@ -591,15 +594,31 @@ export function renderPage({
             fail("render_draw_failed")(error);
           }
           return;
-        case "watch":
+        case "watch": {
+          // Give ready 0px frames a bounded grace window so async React / data
+          // views can finish painting and clear `data-output-empty` before
+          // `conclude()` classifies still-empty views as failed.
+          const emptyGraceMs = deadlineMs === undefined ? 2_000 : Math.min(2_000, deadlineMs);
+          let emptySince: number | null = null;
+          const clock = () => (scheduler ? scheduler.now() : Date.now());
           watching = settleWatch(
-            () => mathReady && !!drawn && widgetsSettled(renderWidgets(drawn)),
+            () => {
+              if (!mathReady || !drawn) return false;
+              if (widgetsSettled(renderWidgets(drawn, { emptyAsFailed: false }))) return true;
+              if (widgetsSettled(renderWidgets(drawn, { emptyAsFailed: true }))) {
+                emptySince ??= clock();
+                return clock() - emptySince >= emptyGraceMs;
+              }
+              emptySince = null;
+              return false;
+            },
             {
               scheduler,
               deadlineMs,
             },
           ).subscribe(dispatch);
           return;
+        }
         case "finish":
           void finish();
           return;

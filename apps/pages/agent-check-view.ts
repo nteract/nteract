@@ -345,7 +345,49 @@ function stubModule(specifier) {
     );
   } else if (isPlot) {
     lines.push(
-      "const _plotOverrides = { plot: () => makePlotFigure() };",
+      'const _validStackOffsets = new Set(["normalize", "center", "silhouette", "wiggle", "expand"]);',
+      "function _warnPlot(msg) {",
+      '  const list = globalThis[Symbol.for("pages.checkView.warnings")];',
+      "  if (Array.isArray(list) && !list.includes(msg)) list.push(msg);",
+      "}",
+      "function _checkStack(name) {",
+      "  return (...args) => {",
+      "    for (const arg of args) {",
+      '      if (!arg || typeof arg !== "object" || Array.isArray(arg)) continue;',
+      '      if (!("offset" in arg)) continue;',
+      "      const offset = arg.offset;",
+      '      if (offset === undefined || offset === null || typeof offset === "function") continue;',
+      '      if (typeof offset === "string" && _validStackOffsets.has(offset.toLowerCase())) continue;',
+      '      throw new Error("unknown offset: " + String(offset));',
+      "    }",
+      '    return makeProxy("@observablehq/plot." + name);',
+      "  };",
+      "}",
+      "function _checkText(name) {",
+      "  return (...args) => {",
+      "    const opts = args.length >= 2 ? args[1] : args[0];",
+      '    if (opts && typeof opts === "object" && !Array.isArray(opts)) {',
+      '      for (const prop of ["dx", "dy"]) {',
+      '        if (typeof opts[prop] === "function") {',
+      '          _warnPlot("Plot." + name + ": " + prop + " must be a constant number, not a function.");',
+      "        }",
+      "      }",
+      "    }",
+      '    return makeProxy("@observablehq/plot." + name);',
+      "  };",
+      "}",
+      "const _plotOverrides = {",
+      "  plot: () => makePlotFigure(),",
+      '  stackX: _checkStack("stackX"),',
+      '  stackX1: _checkStack("stackX1"),',
+      '  stackX2: _checkStack("stackX2"),',
+      '  stackY: _checkStack("stackY"),',
+      '  stackY1: _checkStack("stackY1"),',
+      '  stackY2: _checkStack("stackY2"),',
+      '  text: _checkText("text"),',
+      '  textX: _checkText("textX"),',
+      '  textY: _checkText("textY"),',
+      "};",
       "const p = new Proxy(baseProxy, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_plotOverrides, prop) ? _plotOverrides[prop] : t[prop]; } });",
     );
   } else if (isPlotly) {
@@ -506,6 +548,7 @@ import { pathToFileURL } from "node:url";
 const STANDARD_LIBRARIES = ${librariesJson};
 const OUTPUT_STYLE_VARIABLES = ${styleVarsJson};
 const DATA_SYMBOL = Symbol.for("pages.checkView.data");
+const WARNINGS_SYMBOL = Symbol.for("pages.checkView.warnings");
 const HELP = \`Usage: node check-view.mjs <entry.js> [options]
 
 Options:
@@ -1732,6 +1775,7 @@ async function main() {
     }
   }
   globalThis[DATA_SYMBOL] = dataRegistry;
+  globalThis[WARNINGS_SYMBOL] = report.warnings;
   const model = createLocalModel(initialState, signal);
   const el = env.doc.createElement("div");
   env.doc.body.appendChild(el);

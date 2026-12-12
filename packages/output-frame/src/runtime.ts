@@ -87,6 +87,37 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
   }
   state = outputTransition(outputTransition(state, "boot"), "connected");
   const send = (message: unknown) => port.postMessage(message);
+  const fail = (error: unknown) => {
+    if (lifetime.signal.aborted) return;
+    state = outputTransition(state, "fail");
+    send({
+      type: "error",
+      message: String(error instanceof Error ? error.message : error).slice(0, 500),
+    });
+    lifetime.abort();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener(
+      "error",
+      (event: ErrorEvent) => {
+        if (
+          event.error == null &&
+          typeof event.message === "string" &&
+          event.message.startsWith("ResizeObserver loop")
+        )
+          return;
+        fail(event.error ?? (event.message || "Uncaught output error."));
+      },
+      { signal: lifetime.signal },
+    );
+    window.addEventListener(
+      "unhandledrejection",
+      (event: PromiseRejectionEvent) => {
+        fail(event.reason ?? "Unhandled promise rejection.");
+      },
+      { signal: lifetime.signal },
+    );
+  }
   const phase = (event: "loaded" | "initialized" | "rendered") => {
     state = outputTransition(state, event);
     send({ type: "phase", event });
@@ -255,14 +286,7 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
       observer.observe(document.body);
       cleanup(() => observer.disconnect());
     } catch (error) {
-      if (!lifetime.signal.aborted) {
-        state = outputTransition(state, "fail");
-        send({
-          type: "error",
-          message: String(error instanceof Error ? error.message : error).slice(0, 500),
-        });
-        lifetime.abort();
-      }
+      fail(error);
     }
   };
   lifetime.signal.addEventListener("abort", () => port.close(), { once: true });

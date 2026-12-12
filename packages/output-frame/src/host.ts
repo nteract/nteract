@@ -401,6 +401,8 @@ export function mountModuleOutput(
         typeof data.height === "number" &&
         Number.isFinite(data.height)
       ) {
+        if (data.height <= 0) frame.dataset.outputEmpty = "true";
+        else delete frame.dataset.outputEmpty;
         // A document output grows with its content. Retain an abuse bound, not
         // a normal widget-sized viewport that makes every tall view scroll twice.
         frame.style.height = `${Math.max(1, Math.min(100000, Math.ceil(data.height)))}px`;
