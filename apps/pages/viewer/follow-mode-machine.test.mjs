@@ -256,3 +256,16 @@ test("presenceParticipants uses brand primary colors for single-session agents a
   assert.notEqual(dupes[0].color.background, "#D97757");
   assert.notEqual(dupes[0].color.background, dupes[1].color.background);
 });
+
+test("presenceParticipants carries custom agent icon and suppresses it for peers and verified actors", () => {
+  const participants = presenceParticipants({
+    peers: [{ id: "p1", displayName: "Kyle" }],
+    agents: [
+      { key: "a1", driver: "Voice Scribe", agent: "Voice Scribe", icon: "mic", progress: [] },
+      { key: "a2", driver: "Agent", actor: "agent-7", icon: "mic", progress: [] },
+    ],
+  });
+  assert.equal(participants.find((p) => p.key === "peer:p1").icon, null);
+  assert.equal(participants.find((p) => p.key === "agent:a1").icon, "mic");
+  assert.equal(participants.find((p) => p.key === "agent:a2").icon, null);
+});

@@ -4,6 +4,7 @@ import * as A from "@automerge/automerge";
 import {
   activitySnapshot,
   activityIdentity,
+  agentParticipants,
   presenceLabel,
   progressPassages,
   pageActivity,
@@ -501,4 +502,132 @@ test("thread_activity parses stale/expiry times and formats agent states, messag
   );
   // After 5 minutes: expired and cleared.
   assert.deepEqual(threadActivityLines(session, "t1", 10_000 + 300_000), []);
+});
+
+test("activity snapshots keep canonical agent icons, drop invalid ones, and suppress icons for verified actors", () => {
+  const observed = "2026-01-01T00:00:00.000Z";
+  const expires = "2026-01-01T00:00:30.000Z";
+  const snap = activitySnapshot(
+    {
+      kind: "page-activity",
+      epoch: "e1",
+      revision: 1,
+      observed_at: observed,
+      progress: [
+        {
+          progress_id: "p1",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Chalkie",
+          agent: "Chalkie",
+          icon: "graduation-cap",
+          message: "Explaining",
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+      ],
+      agents: [
+        {
+          agent_id: "a1",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Voice Scribe",
+          agent: "Voice Scribe",
+          icon: "mic",
+          state: "reading",
+          seq: 1,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+        {
+          agent_id: "a2",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Custom",
+          agent: "Bad",
+          icon: "not-in-catalog",
+          state: "reading",
+          seq: 1,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+        {
+          agent_id: "a3",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Agent",
+          actor: { id: "agent-7" },
+          icon: "mic",
+          state: "reading",
+          seq: 1,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+      ],
+    },
+    10_000,
+  );
+  assert.equal(snap.agents.get("a1").icon, "mic");
+  assert.equal(snap.agents.get("a2").icon, null);
+  assert.equal(snap.agents.get("a3").icon, null);
+  assert.equal(snap.progress.get("p1").icon, "graduation-cap");
+
+  const merged = agentParticipants(
+    {
+      agentPresence: snap.agents,
+      agentProgress: snap.progress,
+    },
+    10_000,
+  );
+  assert.equal(merged.find((item) => item.agent === "Voice Scribe").icon, "mic");
+  assert.equal(merged.find((item) => item.agent === "Chalkie").icon, "graduation-cap");
+  assert.equal(merged.find((item) => item.actor === "agent-7").icon, null);
+
+  // Live presence clearing its icon overrides an older progress lease's icon.
+  const clearedSnap = activitySnapshot(
+    {
+      kind: "page-activity",
+      epoch: "e1",
+      revision: 2,
+      observed_at: observed,
+      progress: [
+        {
+          progress_id: "p2",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Chalkie",
+          agent: "Chalkie",
+          icon: "graduation-cap",
+          message: "Earlier",
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+      ],
+      agents: [
+        {
+          agent_id: "a4",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Chalkie",
+          agent: "Chalkie",
+          state: "reading",
+          seq: 2,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+      ],
+    },
+    10_000,
+  );
+  const cleared = agentParticipants(
+    { agentPresence: clearedSnap.agents, agentProgress: clearedSnap.progress },
+    10_000,
+  );
+  assert.equal(cleared[0].icon, null);
 });

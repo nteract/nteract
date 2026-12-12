@@ -130,3 +130,52 @@ test("a reader sees the verified picture for a different comment author", () => 
   assert.doesNotMatch(byline({ ...kyle, driver: "Kilo" }), /<img[^>]+pictures\/author/);
   assert.match(byline({ ...kyle, principal: "other" }), />KK</);
 });
+
+test("a custom agent persona icon renders inside the colored agent avatar with driver/model badge fallback", () => {
+  const standalone = render({
+    ...kyle,
+    driver: "Voice Scribe",
+    agent: { name: "Voice Scribe", icon: "mic" },
+  });
+  assert.match(standalone, /comment-avatar-agent/);
+  assert.doesNotMatch(standalone, /comment-avatar-mark/);
+  assert.match(standalone, /agent-icon-mic/);
+  assert.equal(badge(standalone), '<span class="comment-avatar-badge">K</span>');
+
+  const viaKilo = render({
+    ...kyle,
+    driver: "Kilo",
+    agent: { name: "Voice Scribe", icon: "mic" },
+  });
+  assert.match(viaKilo, /agent-icon-mic/);
+  assert.match(badge(viaKilo), /comment-avatar-badge-mark/);
+  assert.match(badge(viaKilo), /agent-mark-kilo/);
+
+  const viaKiloWithModel = render({
+    ...kyle,
+    driver: "Kilo",
+    agent: { name: "Voice Scribe", model: "claude-opus-5.5", icon: "mic" },
+  });
+  assert.match(viaKiloWithModel, /agent-icon-mic/);
+  assert.match(badge(viaKiloWithModel), /agent-mark-claude/);
+
+  // Unknown icons fall back cleanly, and browser/verified-actor authors ignore asserted icons.
+  const unknown = render({
+    ...kyle,
+    driver: "Kilo",
+    agent: { name: "Voice Scribe", icon: "not-in-catalog" },
+  });
+  assert.match(unknown, /agent-mark-kilo/);
+  assert.doesNotMatch(unknown, /agent-icon-/);
+
+  const browser = render({ ...kyle, driver: "Browser", agent: { icon: "mic" } });
+  assert.doesNotMatch(browser, /agent-icon-/);
+
+  const verifiedActor = render({
+    ...kyle,
+    driver: "Agent",
+    actor: { id: "agent-7" },
+    agent: { name: "Spoof", icon: "mic" },
+  });
+  assert.doesNotMatch(verifiedActor, /agent-icon-/);
+});
