@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import "./page-outline.css";
-import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
+import { AgentIcon, AgentMark, agentIconFor, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { CommentAuthorPictures, ProfilePicture } from "./ProfilePicture.tsx";
 import { activityIdentity, pageActivity, progressPassages } from "./activity.ts";
 import { presenceParticipants, type PresenceParticipant } from "./follow-mode-machine.ts";
@@ -25,6 +25,7 @@ export type ActivityAgent = {
   driver?: string;
   actor?: string | null;
   agent?: string | null;
+  icon?: string | null;
   session?: string | null;
   presence?: {
     state: string;
@@ -242,8 +243,9 @@ function PresenceAvatarButton({
   picture?: string | null;
   onToggleFollow?: (participant: PresenceParticipant) => void;
 }) {
+  const icon = participant.kind === "agent" ? agentIconFor(participant.icon) : null;
   const mark =
-    participant.kind === "agent" || participant.driver
+    !icon && (participant.kind === "agent" || participant.driver)
       ? (agentMarkFor(participant.driver) ?? agentMarkFor(participant.agentName))
       : null;
   const isAgent = participant.kind === "agent" || mark !== null;
@@ -261,7 +263,7 @@ function PresenceAvatarButton({
       type="button"
       className={[
         "presence-avatar",
-        isAgent ? "is-agent" : "",
+        icon ? "is-agent-icon" : isAgent ? "is-agent" : "",
         mark && markHasTile(mark) ? "has-own-tile" : "",
         following ? "is-following" : "",
       ]
@@ -273,7 +275,9 @@ function PresenceAvatarButton({
       data-presence-key={participant.key}
       onClick={() => onToggleFollow?.(participant)}
     >
-      {mark ? (
+      {icon ? (
+        <AgentIcon icon={icon} size={13} />
+      ) : mark ? (
         <AgentMark mark={mark} size={markHasTile(mark) ? 20 : 14} />
       ) : (
         <ProfilePicture

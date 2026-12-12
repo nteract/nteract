@@ -12,7 +12,7 @@ import {
   type PageOutlineItem,
 } from "../model/page-outline.ts";
 import { anchorFragment, writeRoute } from "../shared/routes.ts";
-import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
+import { AgentIcon, AgentMark, agentIconFor, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { anchorFromHash, headingElement } from "./heading-links.ts";
 import {
   usePageActivity,
@@ -58,8 +58,9 @@ function OutlinePresencePips({
     <span className="page-outline-pips">
       {peers.map((p) => {
         const isFollowing = followingKey === p.key;
+        const icon = p.kind === "agent" ? agentIconFor(p.icon) : null;
         const mark =
-          p.kind === "agent" || p.driver
+          !icon && (p.kind === "agent" || p.driver)
             ? (agentMarkFor(p.driver) ?? agentMarkFor(p.agentName))
             : null;
         const isAgent = p.kind === "agent" || mark !== null;
@@ -87,7 +88,9 @@ function OutlinePresencePips({
             aria-pressed={isFollowing}
             onClick={() => onToggleFollow?.(p)}
           >
-            {mark ? (
+            {icon ? (
+              <AgentIcon icon={icon} size={11} strokeWidth={2.3} />
+            ) : mark ? (
               <AgentMark mark={mark} size={markHasTile(mark) ? 14 : 11} />
             ) : (
               p.initials.slice(0, 2)

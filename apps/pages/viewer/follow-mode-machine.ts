@@ -117,6 +117,7 @@ export type PresenceParticipant = Readonly<{
   initials: string;
   driver: string | null;
   agentName: string | null;
+  icon: string | null;
   color: { background: string; foreground: string };
   status: string;
   isEditing: boolean;
@@ -155,9 +156,11 @@ type AgentLike = {
   driver?: string;
   actor?: string | null;
   agent?: string | null;
+  icon?: string | null;
   session?: string | null;
   presence?: {
     state: string;
+    icon?: string | null;
     targets?: ReadonlyArray<{ kind: string; block_id?: string; start_utf16?: number }>;
   } | null;
   progress: ReadonlyArray<{
@@ -328,6 +331,7 @@ export function presenceParticipants({
         initials: initialsFor(idInfo.name),
         driver: idInfo.delegated ? driver : null,
         agentName: idInfo.agentName,
+        icon: null,
         color,
         status,
         isEditing: attached,
@@ -375,6 +379,7 @@ export function presenceParticipants({
         initials: initialsFor(agent.agent ?? labelBase),
         driver: agent.driver ?? null,
         agentName: idInfo.agentName,
+        icon: idInfo.actor ? null : (agent.icon ?? agent.presence?.icon ?? null),
         color,
         status,
         isEditing: rawState === "active",

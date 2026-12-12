@@ -57,7 +57,7 @@ const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 
 const AGENT_MESSAGE = "Checking the shared passage";
-function session({ agents = 1 } = {}) {
+function session({ agents = 1, icon = null } = {}) {
   const progress = new Map();
   for (let index = 0; index < agents; index++)
     progress.set(`progress-${index}`, {
@@ -66,6 +66,7 @@ function session({ agents = 1 } = {}) {
       displayName: "Ada",
       driver: "Codex",
       agent: `agent ${index}`,
+      icon,
       session: null,
       message: AGENT_MESSAGE,
       targets: [],
@@ -87,7 +88,7 @@ function session({ agents = 1 } = {}) {
   };
 }
 
-async function fixture(t, { phone, agents = 1 } = {}) {
+async function fixture(t, { phone, agents = 1, icon = null } = {}) {
   globalThis.fetch = async () =>
     Response.json({
       owner: { principal: "account-a", displayName: "account-a owner" },
@@ -104,7 +105,7 @@ async function fixture(t, { phone, agents = 1 } = {}) {
     { key: "copy-link", label: "Copy link", run: () => ran.push("copy-link") },
     { key: "trash", label: "Move to Trash", danger: true, run: () => ran.push("trash") },
   ];
-  const current = session({ agents });
+  const current = session({ agents, icon });
   const render = (phone) =>
     root.render(
       createElement(
@@ -462,4 +463,17 @@ test("desktop to phone with Share open and its button blurred leaves focus on th
   await f.focus(f.outside);
   await f.setPhone(true);
   assert.equal(document.activeElement, f.outside);
+});
+
+test("presence avatar renders a custom persona icon inside a colored agent squircle", async (t) => {
+  const f = await fixture(t, { phone: false, agents: 1, icon: "mic" });
+  const avatar = f.container.querySelector(".presence-avatar.is-agent-icon");
+  assert.ok(avatar, "avatar uses the colored agent icon class");
+  assert.equal(avatar.classList.contains("is-agent"), false);
+  assert.ok(avatar.querySelector(".agent-icon-mic"), "renders the Lucide mic SVG");
+  assert.equal(
+    avatar.querySelector(".agent-mark"),
+    null,
+    "persona icon replaces driver brand mark",
+  );
 });

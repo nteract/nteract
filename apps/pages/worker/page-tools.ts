@@ -239,7 +239,9 @@ export async function writeComment(
     args.action === "add" ||
     args.action === "reply";
   const agent = creates
-    ? agentFromProvenance("clientProvenance" in identity ? identity.clientProvenance : undefined)
+    ? agentFromProvenance("clientProvenance" in identity ? identity.clientProvenance : undefined, {
+        includeIcon: true,
+      })
     : undefined;
   // The Page snapshot a new comment anchors in. The guard captures it and
   // the edit uses it, with no await between them.

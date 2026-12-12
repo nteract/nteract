@@ -38,12 +38,30 @@ const rpc = (agent, headers = {}, args = { page_id: pageId }) =>
 test("bounded assertions accept only #4811 name/id/model and copy immutable strings", () => {
   assert.equal(normalizeAgentAssertions(undefined), undefined);
   assert.equal(normalizeAgentAssertions({}), undefined);
-  const input = { name: " Release Agent ", id: "session-123", model: "provider/model" };
+  const input = {
+    name: " Release Agent ",
+    id: "session-123",
+    model: "provider/model",
+    icon: "Mic",
+  };
   const actual = normalizeAgentAssertions(input);
-  assert.deepEqual(actual, { name: "Release Agent", id: "session-123", model: "provider/model" });
+  assert.deepEqual(actual, {
+    name: "Release Agent",
+    id: "session-123",
+    model: "provider/model",
+    icon: "mic",
+  });
   input.name = "other";
   assert.equal(actual.name, "Release Agent");
   assert.ok(Object.isFrozen(actual));
+  // Icon normalizes aliases and silently drops unknown or malformed values.
+  assert.deepEqual(normalizeAgentAssertions({ icon: "microphone" }), { icon: "mic" });
+  assert.deepEqual(normalizeAgentAssertions({ name: "Voice", icon: "not-a-real-icon" }), {
+    name: "Voice",
+  });
+  for (const dropped of ["not-a-real-icon", "", " ", null, 42, {}, "mic\n"]) {
+    assert.equal(normalizeAgentAssertions({ icon: dropped }), undefined);
+  }
   for (const [field, bytes] of [
     ["name", 80],
     ["id", 128],
@@ -251,6 +269,54 @@ test("gateway forwards request context to authenticated owner without public ide
     environment,
   );
   assert.ok(!JSON.stringify(await whoami.json()).includes("clientProvenance"));
+
+  // X-Pages-Agent-Icon forwards canonical names, drops unknown values, and
+  // lets _meta.agent.icon override the header without a 400 conflict.
+  const iconHeader = await worker.fetch(
+    new Request(`${origin}/api/tools`, {
+      method: "POST",
+      headers: {
+        authorization: headers.authorization,
+        "x-pages-agent": "Voice Scribe",
+        "x-pages-agent-icon": "Microphone",
+      },
+      body: JSON.stringify({ operation: "read_page", arguments: { page_id: pageId } }),
+    }),
+    environment,
+  );
+  assert.equal(iconHeader.status, 200);
+  assert.equal(requests.at(-1).headers.get("x-pages-agent-icon"), "mic");
+  assert.equal(identities.at(-1).agentIcon, "mic");
+  assert.deepEqual(identities.at(-1).clientProvenance.assertions.agent, {
+    name: "Voice Scribe",
+    icon: "mic",
+  });
+
+  const override = await worker.fetch(
+    rpc({ name: "Chalkie", icon: "graduation-cap" }, { ...headers, "x-pages-agent-icon": "mic" }),
+    environment,
+  );
+  assert.equal((await override.json()).result.isError, undefined);
+  assert.equal(identities.at(-1).agentIcon, "graduation-cap");
+  assert.deepEqual(identities.at(-1).clientProvenance.assertions.agent, {
+    name: "Chalkie",
+    icon: "graduation-cap",
+  });
+
+  const unknownIcon = await worker.fetch(
+    new Request(`${origin}/api/tools`, {
+      method: "POST",
+      headers: {
+        authorization: headers.authorization,
+        "x-pages-agent-icon": "not-an-icon",
+      },
+      body: JSON.stringify({ operation: "read_page", arguments: { page_id: pageId } }),
+    }),
+    environment,
+  );
+  assert.equal(unknownIcon.status, 200);
+  assert.equal(requests.at(-1).headers.has("x-pages-agent-icon"), false);
+  assert.equal(identities.at(-1).agentIcon, undefined);
 });
 
 test("request-only context does not change existing fingerprints or pretend retries record attribution", async () => {

@@ -237,3 +237,46 @@ test("an edit keeps the author's original agent, whatever the editing request as
   const agents = authors.filter((author) => author.agent).map((author) => author.agent);
   assert.deepEqual(agents.slice(-2), [{ name: "A", model: "m1" }, { name: "Z" }]);
 });
+
+test("X-Pages-Agent-Icon and _meta.agent.icon store canonical icon names and ignore unknown ones", async (t) => {
+  const f = await agentFixture(t);
+  const viaHeader = await addVia(f, (args) =>
+    http(f.tokens.owner, "manage_page_comment", args, undefined, {
+      "x-pages-agent": "Voice Scribe",
+      "x-pages-agent-icon": "Microphone",
+    }),
+  );
+  assert.equal(viaHeader.response.status, 200);
+
+  const viaMetaOverride = await addVia(f, (args) =>
+    http(
+      f.tokens.owner,
+      "manage_page_comment",
+      args,
+      { name: "Chalkie", icon: "graduation-cap" },
+      { "x-pages-agent-icon": "mic" },
+    ),
+  );
+  assert.equal(viaMetaOverride.response.status, 200);
+
+  const viaUnknownIcon = await addVia(f, (args) =>
+    http(
+      f.tokens.owner,
+      "manage_page_comment",
+      args,
+      { name: "Plain", icon: "not-in-catalog" },
+      { "x-pages-agent-icon": "also-not-in-catalog" },
+    ),
+  );
+  assert.equal(viaUnknownIcon.response.status, 200);
+
+  const authors = await threadAuthors(f);
+  assert.deepEqual(
+    authors.slice(-3).map((author) => author.agent),
+    [
+      { name: "Voice Scribe", icon: "mic" },
+      { name: "Chalkie", icon: "graduation-cap" },
+      { name: "Plain" },
+    ],
+  );
+});

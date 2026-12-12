@@ -1,4 +1,4 @@
-// Curated Lucide inline & list-marker icon catalog.
+// Curated Lucide inline, list-marker, and agent-persona icon catalog.
 //
 // Plain data with no React or Wordgard import, so the Worker, MCP validation,
 // Markdown projection, and browser editor share one validated icon vocabulary.
@@ -32,6 +32,7 @@ export const ICON_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   "help-circle": "circle-question-mark",
   home: "house",
   "line-chart": "chart-line",
+  microphone: "mic",
   "pie-chart": "chart-pie",
   settings: "cog",
   unlock: "lock-open",
@@ -114,6 +115,44 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       "path",
       {
         d: "M7 17 17 7",
+      },
+    ],
+  ],
+  "audio-lines": [
+    [
+      "path",
+      {
+        d: "M2 10v3",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M6 6v11",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M10 3v18",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M14 8v7",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M18 5v13",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M22 10v3",
       },
     ],
   ],
@@ -206,6 +245,98 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       "path",
       {
         d: "M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z",
+      },
+    ],
+  ],
+  bot: [
+    [
+      "path",
+      {
+        d: "M12 8V4H8",
+      },
+    ],
+    [
+      "rect",
+      {
+        width: "16",
+        height: "12",
+        x: "4",
+        y: "8",
+        rx: "2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M2 14h2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M20 14h2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M15 13v2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M9 13v2",
+      },
+    ],
+  ],
+  brain: [
+    [
+      "path",
+      {
+        d: "M12 18V5",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M17.997 5.125a4 4 0 0 1 2.526 5.77",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M18 18a4 4 0 0 0 2-7.464",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M6 18a4 4 0 0 1-2-7.464",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M6.003 5.125a4 4 0 0 0-2.526 5.77",
       },
     ],
   ],
@@ -997,6 +1128,26 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  feather: [
+    [
+      "path",
+      {
+        d: "M12.67 19a2 2 0 0 0 1.416-.588l6.154-6.172a6 6 0 0 0-8.49-8.49L5.586 9.914A2 2 0 0 0 5 11.328V18a1 1 0 0 0 1 1z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M16 8 2 22",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M17.5 15H9",
+      },
+    ],
+  ],
   "file-check": [
     [
       "path",
@@ -1149,6 +1300,26 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  "flask-conical": [
+    [
+      "path",
+      {
+        d: "M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M6.453 15h11.094",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M8.5 2h7",
+      },
+    ],
+  ],
   folder: [
     [
       "path",
@@ -1286,6 +1457,26 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  "graduation-cap": [
+    [
+      "path",
+      {
+        d: "M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M22 10v6",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M6 12.5V16a6 3 0 0 0 12 0v-3.5",
+      },
+    ],
+  ],
   hash: [
     [
       "line",
@@ -1321,6 +1512,14 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
         x2: "14",
         y1: "3",
         y2: "21",
+      },
+    ],
+  ],
+  headphones: [
+    [
+      "path",
+      {
+        d: "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3",
       },
     ],
   ],
@@ -1580,6 +1779,68 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  mic: [
+    [
+      "path",
+      {
+        d: "M12 19v3",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M19 10v2a7 7 0 0 1-14 0v-2",
+      },
+    ],
+    [
+      "rect",
+      {
+        x: "9",
+        y: "2",
+        width: "6",
+        height: "13",
+        rx: "3",
+      },
+    ],
+  ],
+  microscope: [
+    [
+      "path",
+      {
+        d: "M6 18h8",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M3 22h18",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M14 22a7 7 0 1 0 0-14h-1",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M9 14h2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3",
+      },
+    ],
+  ],
   milestone: [
     [
       "path",
@@ -1642,6 +1903,130 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  orbit: [
+    [
+      "path",
+      {
+        d: "M20.341 6.484A10 10 0 0 1 10.266 21.85",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M3.659 17.516A10 10 0 0 1 13.74 2.152",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "12",
+        cy: "12",
+        r: "3",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "19",
+        cy: "5",
+        r: "2",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "5",
+        cy: "19",
+        r: "2",
+      },
+    ],
+  ],
+  palette: [
+    [
+      "path",
+      {
+        d: "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "13.5",
+        cy: "6.5",
+        r: ".5",
+        fill: "currentColor",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "17.5",
+        cy: "10.5",
+        r: ".5",
+        fill: "currentColor",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "6.5",
+        cy: "12.5",
+        r: ".5",
+        fill: "currentColor",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "8.5",
+        cy: "7.5",
+        r: ".5",
+        fill: "currentColor",
+      },
+    ],
+  ],
+  "pen-tool": [
+    [
+      "path",
+      {
+        d: "M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m2.3 2.3 7.286 7.286",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "11",
+        cy: "11",
+        r: "2",
+      },
+    ],
+  ],
+  pencil: [
+    [
+      "path",
+      {
+        d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m15 5 4 4",
+      },
+    ],
+  ],
   percent: [
     [
       "line",
@@ -1669,6 +2054,36 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  podcast: [
+    [
+      "path",
+      {
+        d: "M13 17a1 1 0 1 0-2 0l.5 4.5a0.5 0.5 0 0 0 1 0z",
+        fill: "currentColor",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M16.85 18.58a9 9 0 1 0-9.7 0",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M8 14a5 5 0 1 1 8 0",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "12",
+        cy: "11",
+        r: "1",
+        fill: "currentColor",
+      },
+    ],
+  ],
   quote: [
     [
       "path",
@@ -1680,6 +2095,40 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       "path",
       {
         d: "M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
+      },
+    ],
+  ],
+  radio: [
+    [
+      "path",
+      {
+        d: "M16.247 7.761a6 6 0 0 1 0 8.478",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M19.075 4.933a10 10 0 0 1 0 14.134",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M4.925 19.067a10 10 0 0 1 0-14.134",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M7.753 16.239a6 6 0 0 1 0-8.478",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "12",
+        cy: "12",
+        r: "2",
       },
     ],
   ],
@@ -2058,6 +2507,52 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
       },
     ],
   ],
+  telescope: [
+    [
+      "path",
+      {
+        d: "m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m13.56 11.747 4.332-.924",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m16 21-3.105-6.21",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m6.158 8.633 1.114 4.456",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m8 21 3.105-6.21",
+      },
+    ],
+    [
+      "circle",
+      {
+        cx: "12",
+        cy: "13",
+        r: "2",
+      },
+    ],
+  ],
   terminal: [
     [
       "path",
@@ -2189,6 +2684,76 @@ export const ICON_NODES: Readonly<Record<string, readonly IconSvgElement[]>> = O
         cx: "9",
         cy: "7",
         r: "4",
+      },
+    ],
+  ],
+  "volume-2": [
+    [
+      "path",
+      {
+        d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M16 9a5 5 0 0 1 0 6",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M19.364 18.364a9 9 0 0 0 0-12.728",
+      },
+    ],
+  ],
+  "wand-sparkles": [
+    [
+      "path",
+      {
+        d: "m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "m14 7 3 3",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M5 6v4",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M19 14v4",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M10 2v2",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M7 8H3",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M21 16h-4",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M11 3H9",
       },
     ],
   ],

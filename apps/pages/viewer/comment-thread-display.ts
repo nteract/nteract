@@ -14,7 +14,7 @@ export type CommentAuthor =
       displayName?: string;
       driver?: string;
       actor?: { id?: unknown } | null;
-      agent?: { name?: unknown; model?: unknown } | null;
+      agent?: { name?: unknown; model?: unknown; icon?: unknown } | null;
     }
   | null
   | undefined;
@@ -25,6 +25,7 @@ export type CommentAttribution = {
   onBehalfOf: string | null;
   via: string | null;
   model: string | null;
+  icon: string | null;
   label: string;
   initials: string;
   personInitials: string;
@@ -158,6 +159,7 @@ export function attribution(author: CommentAuthor): CommentAttribution {
   const agent = Boolean(actor) || isAgentAuthor(author);
   const agentName = actor ? agentDisplayName(actor) : agent ? label(author?.agent?.name) : null;
   const model = actor || !agent ? null : label(author?.agent?.model);
+  const icon = actor || !agent ? null : label(author?.agent?.icon);
   const name = agentName ?? (agent ? driver : person);
   const via =
     !actor && agentName && agentName.toLowerCase() !== driver.toLowerCase() ? driver : null;
@@ -169,6 +171,7 @@ export function attribution(author: CommentAuthor): CommentAttribution {
     onBehalfOf: agent ? firstName(person) : null,
     via,
     model,
+    icon,
     label: agent ? `${via ? `${name} via ${via}` : name} on behalf of ${person}` : person,
     initials: initials(name),
     personInitials: initials(person),

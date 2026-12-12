@@ -671,3 +671,76 @@ test("comment activity supports structured states, short messages, stale/expiry,
   });
   assert.equal(activity.read(f.doc).participants[0].typing_thread_id, undefined);
 });
+
+test("agent presence, progress, and comment activity publish canonical icons and suppress them for verified actors", (t) => {
+  const f = fixture(t);
+  const { activity } = f;
+  const commentsDoc = {
+    threads: {
+      "thread-1": {
+        target: { kind: "block", blockId: "b1" },
+        author: { principal: "user:owner", displayName: "Alice", driver: "Browser" },
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: { value: "open", at: "2026-01-01T00:00:00.000Z" },
+        messages: {},
+      },
+    },
+  };
+  const scribe = identity({
+    driver: "Voice Scribe",
+    agent: "Voice Scribe",
+    agentIcon: "Microphone",
+    credentialKind: "api-key",
+  });
+  assert.equal(activity.agentEvent(scribe, "read", [{ kind: "block", block_id: "b1" }]), true);
+  assert.equal(activity.snapshot().agents[0].icon, "mic");
+
+  const prog = activity.report(f.doc, scribe, { page_id: pageId, message: "Transcribing" });
+  assert.equal(prog.icon, "mic");
+
+  const cact = activity.reportCommentActivity(commentsDoc, scribe, {
+    page_id: pageId,
+    thread_id: "thread-1",
+    state: "thinking",
+  });
+  assert.equal(cact.icon, "mic");
+
+  // Unknown icons are omitted, and verified actors suppress asserted icons.
+  const bogus = identity({
+    driver: "Custom",
+    agent: "BadIcon",
+    agentIcon: "not-an-icon",
+    credentialKind: "api-key",
+  });
+  assert.equal(activity.agentEvent(bogus, "read", [{ kind: "block", block_id: "b1" }]), true);
+  assert.equal("icon" in activity.snapshot().agents.find((a) => a.agent === "BadIcon"), false);
+
+  const verified = identity({
+    driver: "Agent",
+    actor: { id: "agent-7" },
+    agentIcon: "mic",
+    credentialKind: "oauth",
+  });
+  assert.equal(activity.agentEvent(verified, "read", [{ kind: "block", block_id: "b1" }]), true);
+  const verifiedEntry = activity.snapshot().agents.find((a) => a.actor?.id === "agent-7");
+  assert.equal("icon" in verifiedEntry, false);
+
+  // Browser OIDC sessions never publish an asserted agent icon.
+  const browser = identity({
+    driver: "Browser",
+    agentIcon: "mic",
+    credentialKind: "oidc",
+  });
+  assert.equal(
+    "icon" in activity.report(f.doc, browser, { page_id: pageId, message: "Hi" }),
+    false,
+  );
+
+  // Changing an active session's icon republishes even when targets are empty.
+  const updatedScribe = { ...scribe, agentIcon: "audio-lines" };
+  assert.equal(activity.agentEvent(updatedScribe, "read", []), true);
+  assert.equal(
+    activity.snapshot().agents.find((a) => a.agent === "Voice Scribe").icon,
+    "audio-lines",
+  );
+});

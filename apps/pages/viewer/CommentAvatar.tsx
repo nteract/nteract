@@ -2,7 +2,14 @@
 // and the inbox's. It imports no editor code, so the inbox chunk, which
 // /inbox loads from the shell, stays free of it.
 import { useContext, useEffect, useState } from "react";
-import { AgentMark, agentMarkFor, markHasTile, modelMarkFor } from "./AgentMark.tsx";
+import {
+  AgentIcon,
+  AgentMark,
+  agentIconFor,
+  agentMarkFor,
+  markHasTile,
+  modelMarkFor,
+} from "./AgentMark.tsx";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
 import { attribution, modelNote } from "./comment-thread-display.ts";
 
@@ -10,7 +17,8 @@ export type CommentAuthor = {
   principal?: string;
   displayName?: string;
   driver?: string;
-  agent?: { name?: string; model?: string; id?: string } | null;
+  actor?: { id?: string } | null;
+  agent?: { name?: string; model?: string; id?: string; icon?: string } | null;
 };
 export type CommentAttribution = {
   agent: boolean;
@@ -19,6 +27,7 @@ export type CommentAttribution = {
   onBehalfOf: string | null;
   via: string | null;
   model: string | null;
+  icon: string | null;
   label: string;
   initials: string;
   personInitials: string;
@@ -47,12 +56,26 @@ export function useNow(intervalMs: number = 60_000): number {
  * the avatar (Claude Code on a Claude model). The byline's "for Kyle" names
  * the person either way.
  */
-function AvatarBadge({ who, mark }: { who: CommentAttribution; mark: string | null }) {
+function AvatarBadge({
+  who,
+  mark,
+  driverMark = null,
+}: {
+  who: CommentAttribution;
+  mark: string | null;
+  driverMark?: string | null;
+}) {
   const model = modelMarkFor(who.model);
   if (model && model !== mark)
     return (
       <span className="comment-avatar-badge comment-avatar-badge-mark">
         <AgentMark mark={model} size={9} />
+      </span>
+    );
+  if (driverMark && driverMark !== mark)
+    return (
+      <span className="comment-avatar-badge comment-avatar-badge-mark">
+        <AgentMark mark={driverMark} size={9} />
       </span>
     );
   return <span className="comment-avatar-badge">{who.personInitials.slice(0, 1)}</span>;
@@ -69,7 +92,9 @@ export function Avatar({ author, size = 24 }: { author?: CommentAuthor | null; s
         : undefined;
 
   const who: CommentAttribution = attribution(author);
-  const mark = who.agent ? agentMarkFor(author?.driver) : null;
+  const icon = who.agent ? agentIconFor(who.icon) : null;
+  const driverMark = who.agent ? agentMarkFor(author?.driver) : null;
+  const mark = icon ? null : driverMark;
   const title = [who.label, modelNote(who)].filter(Boolean).join("\n");
   if (mark) {
     const style: AvatarStyle = { "--avatar-size": `${size}px` };
@@ -101,7 +126,9 @@ export function Avatar({ author, size = 24 }: { author?: CommentAuthor | null; s
       title={title}
       aria-hidden="true"
     >
-      {!who.agent && author?.principal && picture ? (
+      {icon ? (
+        <AgentIcon icon={icon} size={Math.round(size * 0.6)} />
+      ) : !who.agent && author?.principal && picture ? (
         <ProfilePicture
           imageUrl={picture}
           className="comment-avatar-picture"
@@ -110,7 +137,7 @@ export function Avatar({ author, size = 24 }: { author?: CommentAuthor | null; s
       ) : (
         who.initials
       )}
-      {who.agent && <AvatarBadge who={who} mark={null} />}
+      {who.agent && <AvatarBadge who={who} mark={null} driverMark={icon ? driverMark : null} />}
     </span>
   );
 }

@@ -24,7 +24,7 @@ const bundled = await build({
     },
   ],
 });
-const { AgentMark, agentMarkFor, modelMarkFor } = await import(
+const { AgentIcon, AgentMark, agentIconFor, agentMarkFor, modelMarkFor } = await import(
   `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement } = await import("react");
@@ -94,4 +94,18 @@ test("color artwork renders from the bundle at the requested avatar size", () =>
     assert.match(html, /width="15" height="15"/);
     assert.match(html, /alt=""/);
   }
+});
+
+test("agentIconFor accepts canonical catalog icons and AgentIcon renders a decorative stroke SVG", () => {
+  assert.equal(agentIconFor("mic"), "mic");
+  assert.equal(agentIconFor("graduation-cap"), "graduation-cap");
+  for (const rejected of ["microphone", "Mic", "not-in-catalog", "", null, undefined, 42])
+    assert.equal(agentIconFor(rejected), null, String(rejected));
+
+  const html = renderToStaticMarkup(createElement(AgentIcon, { icon: "mic", size: 13 }));
+  assert.match(html, /<svg[^>]*class="agent-icon agent-icon-mic"/);
+  assert.match(html, /width="13" height="13"/);
+  assert.match(html, /stroke="currentColor"/);
+  assert.match(html, /aria-hidden="true"/);
+  assert.equal(renderToStaticMarkup(createElement(AgentIcon, { icon: "unknown" })), "");
 });

@@ -55,6 +55,7 @@ export type AuthenticatedPagesIdentity = PagesIdentity & {
   verifiedEmail?: string;
   verifiedEmailUntil?: number;
   emailProof?: EmailProofMetadata;
+  agentIcon?: string;
   clientProvenance?: NonNullable<ReturnType<typeof clientProvenance>>;
 };
 export type ErrorLike = {
@@ -538,7 +539,11 @@ async function authenticateRequest(
   const driver = driverLabel(request);
   const agent = agentLabel(request);
   const provenance = clientProvenance(request, agent);
-  const requestAssertions = provenance ? { clientProvenance: provenance } : {};
+  const provenanceAssertion = provenance ? { clientProvenance: provenance } : {};
+  const requestAssertions = {
+    ...provenanceAssertion,
+    ...(provenance?.assertions.agent?.icon && { agentIcon: provenance.assertions.agent.icon }),
+  };
   const authorization = request.headers.get("authorization");
   if (authorization) {
     if (!/^Bearer \S+$/i.test(authorization)) throw new HttpError(401, "Use a bearer credential");
@@ -768,7 +773,7 @@ async function authenticateRequest(
       accountDisplayName: session.displayName || null,
       ...(session.avatarUrl && { avatarUrl: session.avatarUrl }),
       driver,
-      ...requestAssertions,
+      ...provenanceAssertion,
       canWrite: true,
       credentialKind: "oidc",
       namespace: session.principalNamespace,

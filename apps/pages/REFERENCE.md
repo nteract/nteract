@@ -1475,26 +1475,37 @@ words or the owner's published preview reach its title and preview tags.
 Agent attribution headers and `_meta.agent` (all self-declared labels under the
 authenticated account, never verified identity or a permission grant):
 
-- **Headers:** API-key recipes send `X-Pages-Driver` (the harness, e.g., Kilo)
-  and an optional `X-Pages-Agent` session label (max 80 characters; blank means
-  none). Kilo's recipe sets `"X-Pages-Agent": "{env:PAGES_AGENT}"`, with each
+- **Headers:** API-key recipes send `X-Pages-Driver` (the harness, e.g., Kilo),
+  an optional `X-Pages-Agent` session label (max 80 characters; blank means
+  none), and—for custom agents and personas—an optional `X-Pages-Agent-Icon`
+  curated Lucide icon name (e.g., `mic`, `audio-lines`, `graduation-cap`,
+  `feather`; built-in harnesses like Claude Code, Kilo, Codex, ChatGPT, and
+  OpenCode already render their own brand mark, and unknown names silently fall
+  back). Kilo's recipe sets `"X-Pages-Agent": "{env:PAGES_AGENT}"`, with each
   worktree setting `PAGES_AGENT` in `.envrc`.
 - **Structured assertions (`_meta.agent`):** tool clients can assert `{name,
-  model, id}` (max 80, 120, and 128 characters; no control or bidi characters)
-  in MCP `params._meta` on `tools/call` or alongside `operation`/`arguments` on
-  `POST /api/tools`. When absent, `X-Pages-Agent` supplies `name` and
-  `X-Pages-Model` supplies `model`; headers conflicting with `_meta.agent`
-  return `invalid_arguments`. `id` is accepted and neither stored nor returned.
+  model, id, icon}` (max 80, 120, and 128 characters for `name`/`model`/`id`;
+  canonical catalog name for `icon`; no control or bidi characters) in MCP
+  `params._meta` on `tools/call` or alongside `operation`/`arguments` on
+  `POST /api/tools`. When absent, `X-Pages-Agent` supplies `name`,
+  `X-Pages-Model` supplies `model`, and `X-Pages-Agent-Icon` supplies `icon`;
+  headers conflicting with `_meta.agent` on `name` or `model` return
+  `invalid_arguments`, while `_meta.agent.icon` overrides `X-Pages-Agent-Icon`
+  and unknown icons silently fall back. `id` is accepted and neither stored nor
+  returned.
 - **Storage & fingerprinting:** `manage_page_comment` and `reply_page_comment`
-  store `{name?, model?}` once on `author.agent` (schema feature `comment-agent`
-  on the comments document; message edits never change it), include it in the
-  request fingerprint (changing labels under the same `nonce` returns
-  `nonce_conflict`), and expose it in `list_page_comments`, `read_page`, and
-  `read_page_changes`. Threads render `"<agent name> via <driver> for <person>"`
-  with the model in a tooltip. `edit_page` stores the assertion on its writer
-  ([Edit writers](#edit-writers)) but omits it from the fingerprint, so a retry
-  under the same `nonce` with different labels replays the original receipt and
-  keeps its writer.
+  store `{name?, model?, icon?}` once on `author.agent` (schema feature
+  `comment-agent` on the comments document; message edits never change it),
+  include it in the request fingerprint (changing labels under the same `nonce`
+  returns `nonce_conflict`), project it into the comment inbox, and expose it
+  in `list_page_comments`, `read_page`, and `read_page_changes`. Threads render
+  `"<agent name> via <driver> for <person>"` with the persona icon on the
+  colored agent squircle and a known model or driver mark in the corner badge.
+  Live presence broadcasts (`page-activity`) publish `icon` on agent presence,
+  progress, and comment-activity records for `oauth`, `api-key`, and
+  `kilo-token` credentials, and suppress it for browser `oidc` sessions and
+  host-verified `authsu` actors (`actor: { id }`). `edit_page`, `set_source`,
+  and `set_view` keep `{name?, model?}` without `icon`.
 
 `Browser` is the one driver a bearer credential can't claim: viewers show a
 browser session by the person's name alone, so on a request with an API key or

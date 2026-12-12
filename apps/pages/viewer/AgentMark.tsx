@@ -2,12 +2,15 @@
 // https://github.com/lobehub/lobe-icons), except for the Kilo tile from
 // https://kilo.ai/favicon/favicon.svg and Pi from https://pi.dev/logo-auto.svg.
 // Pi's viewBox is cropped to the artwork for use at avatar size.
-import { useId } from "react";
+import { createElement, useId } from "react";
+import { ICON_NODES, normalizeIconName } from "../model/icon-catalog.ts";
 import antigravitySvg from "./agent-marks/antigravity.svg" with { type: "text" };
 import openclawSvg from "./agent-marks/openclaw.svg" with { type: "text" };
 import copilotSvg from "./agent-marks/copilot.svg" with { type: "text" };
 import kiloSvg from "./agent-marks/kilo.svg" with { type: "text" };
 import piSvg from "./agent-marks/pi.svg" with { type: "text" };
+
+export type AgentIconName = string;
 
 export type AgentMarkName =
   | "claude"
@@ -363,6 +366,51 @@ export function AgentMark({
       {data.paths.map((path, index) => (
         <path key={index} d={path.d} fill={ref(path.fill)} fillRule={path.fillRule} />
       ))}
+    </svg>
+  );
+}
+
+/**
+ * The canonical Lucide catalog icon name for a client-asserted agent persona,
+ * or null when absent or outside the curated allowlist.
+ */
+export function agentIconFor(value: unknown): AgentIconName | null {
+  return typeof value === "string" && normalizeIconName(value) === value
+    ? (value as AgentIconName)
+    : null;
+}
+
+/**
+ * A curated Lucide persona icon as an inline stroke SVG in `currentColor`.
+ */
+export function AgentIcon({
+  icon,
+  size = 14,
+  strokeWidth = 2.1,
+  className = "",
+}: {
+  icon: AgentIconName | null | undefined;
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+}) {
+  const nodes = icon ? ICON_NODES[icon] : undefined;
+  if (!nodes) return null;
+  const classes = "agent-icon agent-icon-" + icon + (className ? " " + className : "");
+  return (
+    <svg
+      className={classes}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {nodes.map(([tag, attrs], index) => createElement(tag, { key: index, ...attrs }))}
     </svg>
   );
 }

@@ -11,6 +11,7 @@ import {
   validateThreadId,
 } from "../model/comment-activity.ts";
 import { AGENT_PRESENCE, STATES } from "../model/agent-presence.ts";
+import { normalizeIconName } from "../model/icon-catalog.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { actorIdOf, agentDisplayName } from "./agent-identity.ts";
 
@@ -34,6 +35,7 @@ export type ActivityProgressItem = {
   driver: string;
   actor: string | null;
   agent: string | null;
+  icon: string | null;
   session: string | null;
   message: string;
   targets: ProgressAnchor[];
@@ -47,6 +49,7 @@ export type ActivityAgentItem = {
   driver: string;
   actor: string | null;
   agent: string | null;
+  icon: string | null;
   session: string | null;
   state: AgentPresenceState;
   seq: number;
@@ -62,6 +65,7 @@ export type ActivityThreadItem = {
   driver: string;
   actor: string | null;
   agent: string | null;
+  icon: string | null;
   session: string | null;
   state: CommentActivityState;
   message: string | null;
@@ -90,6 +94,7 @@ export type AgentParticipant = {
   driver: string;
   actor: string | null;
   agent: string | null;
+  icon: string | null;
   session: string | null;
   presence: ActivityAgentItem | null;
   progress: ActivityProgressItem[];
@@ -121,6 +126,10 @@ const bounded = (value: unknown, max: number): value is string =>
 
 const sessionTagOf = (value: unknown): string | null =>
   typeof value === "string" && /^[0-9a-f]{16}$/.test(value) ? value : null;
+
+/** A canonical Lucide catalog icon name on an unverified agent item, or null. */
+const agentIconOf = (value: unknown, actor: string | null): string | null =>
+  !actor && typeof value === "string" && normalizeIconName(value) === value ? value : null;
 
 const endpoint = (value: unknown, blockId: string): value is CommentEndpoint => {
   if (!value || typeof value !== "object") return false;
@@ -213,20 +222,23 @@ export function activitySnapshot(
         },
       });
     }
-    if (remaining > 0)
+    if (remaining > 0) {
+      const actor = actorIdOf(item);
       progress.set(item.progress_id, {
         progress_id: item.progress_id,
         principal: item.principal,
         displayName: item.displayName,
         driver: item.driver,
-        actor: actorIdOf(item),
+        actor,
         agent: bounded(item.agent, 128) ? item.agent : null,
+        icon: agentIconOf(item.icon, actor),
         session: sessionTagOf(item.session),
         message: item.message,
         targets,
         until: now + remaining,
         updated: now - (Number.isFinite(age) && age >= 0 ? age : 0),
       });
+    }
   }
   return {
     epoch: msg.epoch,
@@ -272,19 +284,21 @@ function threadActivitySnapshot(
       item.message === undefined || item.message === null
         ? null
         : validateCommentActivityMessage(item.message);
+    const actor = actorIdOf(item);
     result.set(item.activity_id, {
       activity_id: item.activity_id,
       thread_id: threadId,
       principal: item.principal,
       displayName: item.displayName,
       driver: item.driver,
-      actor: actorIdOf(item),
+      actor,
       agent:
         item.agent === null || item.agent === undefined
           ? null
           : bounded(item.agent, 128)
             ? item.agent
             : null,
+      icon: agentIconOf(item.icon, actor),
       session: sessionTagOf(item.session),
       state: item.state,
       message,
@@ -356,18 +370,20 @@ function agentSnapshot(
         if (value) targets.push({ kind: target.kind, ...value });
       }
     }
+    const actor = actorIdOf(item);
     result.set(item.agent_id, {
       agent_id: item.agent_id,
       principal: item.principal,
       displayName: item.displayName,
       driver: item.driver,
-      actor: actorIdOf(item),
+      actor,
       agent:
         item.agent === null || item.agent === undefined
           ? null
           : bounded(item.agent, 128)
             ? item.agent
             : null,
+      icon: agentIconOf(item.icon, actor),
       session: sessionTagOf(item.session),
       state: item.state,
       seq: item.seq,
@@ -505,7 +521,7 @@ export function agentParticipants(
   const entry = (
     item: Pick<
       AgentParticipant,
-      "principal" | "displayName" | "driver" | "actor" | "agent" | "session"
+      "principal" | "displayName" | "driver" | "actor" | "agent" | "icon" | "session"
     >,
   ): AgentParticipant => {
     const key = agentKey(item);
@@ -518,6 +534,7 @@ export function agentParticipants(
         driver: item.driver,
         actor: item.actor ?? null,
         agent: item.agent ?? null,
+        icon: item.icon ?? null,
         session: item.session ?? null,
         presence: null,
         progress: [],
@@ -530,7 +547,12 @@ export function agentParticipants(
     if (item.until > now) entry(item).presence = { ...item, state: agentStateAt(item, now) };
   for (const item of session.agentProgress?.values() ?? [])
     if (item.until > now) entry(item).progress.push(item);
-  for (const participant of participants.values()) participant.progress.sort(newestProgressFirst);
+  for (const participant of participants.values()) {
+    participant.progress.sort(newestProgressFirst);
+    participant.icon = participant.presence
+      ? participant.presence.icon
+      : (participant.progress[0]?.icon ?? null);
+  }
   return [...participants.values()];
 }
 

@@ -2016,8 +2016,10 @@ button.anchor-chip:hover {
   border-radius: 22%;
   background: var(--card);
 }
-.comment-avatar-mark .agent-mark {
+.comment-avatar-mark .agent-mark,
+.comment-avatar .agent-icon {
   display: block;
+  flex-shrink: 0;
 }
 /* The passage card's paragraph as the Page renders it, clipped. */
 .passage-snippet {

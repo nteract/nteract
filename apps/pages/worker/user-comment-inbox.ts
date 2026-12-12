@@ -62,6 +62,7 @@
  */
 import { WRITER_LIMITS } from "../model/author.ts";
 import { isAgentAuthor } from "../model/comment-actor.ts";
+import { normalizeIconName } from "../model/icon-catalog.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import { COMMENT_INBOX_BOUNDS, COMMENT_INBOX_SOURCES } from "./comment-inbox-push.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
@@ -292,7 +293,10 @@ function validAuthor(author: unknown): InboxAuthor {
     (agent !== undefined &&
       (!isRecord(agent) ||
         (agent.name !== undefined && !isText(agent.name, WRITER_LIMITS.agentName)) ||
-        (agent.model !== undefined && !isText(agent.model, WRITER_LIMITS.agentModel))))
+        (agent.model !== undefined && !isText(agent.model, WRITER_LIMITS.agentModel)) ||
+        (agent.icon !== undefined &&
+          (!isText(agent.icon, WRITER_LIMITS.agentIcon) ||
+            normalizeIconName(agent.icon) !== agent.icon))))
   )
     throw invalid("An author needs principal, displayName and driver within their bounds");
   return {
@@ -303,6 +307,7 @@ function validAuthor(author: unknown): InboxAuthor {
       agent: {
         ...(typeof agent.name === "string" && { name: agent.name }),
         ...(typeof agent.model === "string" && { model: agent.model }),
+        ...(typeof agent.icon === "string" && { icon: agent.icon }),
       },
     }),
   };

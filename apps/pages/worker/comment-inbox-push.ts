@@ -26,6 +26,7 @@
  * rows again, changed or not.
  */
 import { WRITER_LIMITS } from "../model/author.ts";
+import { normalizeIconName } from "../model/icon-catalog.ts";
 import { actorKey } from "../model/comment-actor.ts";
 import { byCreated, createdOrder } from "../model/comment-order.ts";
 import { commentBodyProjection } from "../model/comment-read.ts";
@@ -76,7 +77,7 @@ export const COMMENT_INBOX_SOURCES: readonly InboxSource[] = Object.freeze(["own
  */
 export type InboxSource = "owned" | "shared";
 export type InboxRecipient = { principal: string; source: InboxSource };
-export type InboxAgent = { name?: string; model?: string };
+export type InboxAgent = { name?: string; model?: string; icon?: string };
 export type InboxAuthor = {
   principal: string;
   displayName: string;
@@ -144,11 +145,16 @@ function line(value: unknown, max: number) {
 function rowAuthor(author: import("../model/comments-doc.ts").CommentAuthor): InboxAuthor {
   const name = line(author?.agent?.name, WRITER_LIMITS.agentName);
   const model = line(author?.agent?.model, WRITER_LIMITS.agentModel);
+  const rawIcon = author?.agent?.icon;
+  const icon =
+    typeof rawIcon === "string" && normalizeIconName(rawIcon) === rawIcon ? rawIcon : undefined;
   return {
     principal: typeof author?.principal === "string" ? author.principal : "",
     displayName: line(author?.displayName, WRITER_LIMITS.displayName),
     driver: line(author?.driver, WRITER_LIMITS.driver),
-    ...((name || model) && { agent: { ...(name && { name }), ...(model && { model }) } }),
+    ...((name || model || icon) && {
+      agent: { ...(name && { name }), ...(model && { model }), ...(icon && { icon }) },
+    }),
   };
 }
 

@@ -612,4 +612,29 @@ test("an author keeps only an author's fields", (t) => {
     driver: "Claude Code",
     agent: { name: "Claude", model: "m" },
   });
+  // Canonical agent icon survives an inbox push; unknown or non-canonical icons are refused.
+  apply(
+    push(PAGE, 2, [
+      thread("t-icon", "m-icon", {
+        ...agent(OTHER),
+        agent: { name: "Voice Scribe", icon: "mic" },
+      }),
+    ]),
+  );
+  const withIcon = list().threads.find((row) => row.thread_id === "t-icon");
+  assert.deepEqual(withIcon.last.author.agent, { name: "Voice Scribe", icon: "mic" });
+  for (const badIcon of ["not-in-catalog", "microphone"]) {
+    assert.throws(
+      () =>
+        apply(
+          push(PAGE, 3, [
+            thread("t-bad-icon", "m-bad", {
+              ...agent(OTHER),
+              agent: { name: "Voice Scribe", icon: badIcon },
+            }),
+          ]),
+        ),
+      /bounds/,
+    );
+  }
 });
