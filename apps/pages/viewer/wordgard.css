@@ -1633,9 +1633,12 @@ div.pages-equation .pages-equation-rendered {
    Chromium's MathML Core defaults `<math>` to serif `math` and ignores
    non-`normal` `mathvariant` values, so `<mtext>` gets Pages' sans-serif body
    stack and explicit `\texttt` / `\textbf` / `\textit` styles; variables
-   (`<mi>`), operators (`<mo>`), numbers (`<mn>`), and `\mathrm{…}` stay in the
-   math font. The `.katex .text` rule covers HTML-rendered KaTeX while letting
-   child `.textrm` / `.texttt` / `.textsf` overrides win. */
+   (`<mi>`), operators (`<mo>`), numbers (`<mn>`), and `\mathrm{…}`
+   (`<mi mathvariant="normal">`) stay in the math font. KaTeX's MathML output
+   emits bare `<mtext>` for both `\text{…}` and `\textrm{…}`, so `\textrm{…}`
+   also inherits sans-serif on the MathML path. The `.katex .text` rule covers
+   HTML-rendered KaTeX while letting child `.textrm` / `.texttt` / `.textsf`
+   overrides and `.katex .text .mathrm` keep their fonts. */
 :is(.katex, .wordgard-diagram, .diagram-viewer-stage) math mtext,
 .katex .text {
   font-family: var(
