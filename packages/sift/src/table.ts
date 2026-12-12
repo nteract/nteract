@@ -1,348 +1,44 @@
 import { clearCache, layout, type PreparedText, prepare } from "@chenglou/pretext";
-import { createOdometer } from "./odometer";
-import {
-  animationFrameScheduler,
-  distinctUntilChanged,
-  interval,
-  map,
-  scan,
-  throttleTime,
-} from "rxjs";
 import { DEFAULT_CELL_FONT, fitColumnWidths } from "./auto-width";
-import { type ColumnAction, mountColumnMenu, unmountColumnMenu } from "./column-menu";
 import {
-  type ImageViewerHandle,
-  type ImageViewerItem,
-  mountImageViewer,
-} from "./components/image-viewer";
-import { predicateToEnglish } from "./filter-schema";
+  createImageViewerController,
+  renderCell as renderTableCell,
+  revokeCellBlobUrls,
+  typeIconChar,
+} from "./cell-renderer";
+import { type ColumnAction, mountColumnMenu, unmountColumnMenu } from "./column-menu";
+import { createDetailSheet } from "./detail-sheet";
+import {
+  rebuildFilterPills as rebuildFilterPillsDom,
+  updateFilteredLabels as updateFilteredLabelsDom,
+} from "./filter-labels";
 import { computePermutation } from "./permutation";
 import type { Count, TableQuery } from "./query";
 import { renderColumnSummary, unmountColumnSummary } from "./sparkline";
+import { createTableFooter } from "./table-footer";
+import type {
+  Column,
+  ColumnFilter,
+  ColumnSummary,
+  InternalTableEngine,
+  InternalTableEngineOptions,
+  ReplaceDataOptions,
+  ScrollAnchor,
+  SortState,
+  TableData,
+  TableEngine,
+  TableEngineOptions,
+  TableEngineState,
+  TableEngineTestHooks,
+} from "./table-types";
 import {
   isWindowedTableData,
   type QueryResult,
   type WindowCells,
   type WindowedTableData,
 } from "./windowed";
-// --- Types ---
 
-export type ColumnType = "numeric" | "categorical" | "timestamp" | "boolean" | "image";
-
-export type Column = {
-  key: string;
-  label: string;
-  width: number;
-  sortable: boolean;
-  numeric: boolean;
-  columnType: ColumnType;
-  timezone?: string | null;
-};
-
-// --- Metric coverage ---
-
-/** Which rows a metric describes: the resident rows, or the whole dataset. */
-export type DataScope = "loaded" | "dataset";
-/** How much to trust a metric's value. */
-export type MetricPrecision = "exact" | "estimated" | "lower-bound";
-/** Where a metric came from: resident rows, file metadata, or a pushed-down query. */
-export type MetricSource = "resident" | "metadata" | "query";
-export type Coverage = { scope: DataScope; precision: MetricPrecision; source: MetricSource };
-export type ScopedValue<T> = Coverage & { value: T };
-
-/**
- * Per-metric coverage of a column summary. Absent means every metric is
- * exact over resident rows, which are the whole dataset.
- */
-export type SummaryScope = {
-  rows: { loaded: number; dataset?: ScopedValue<number> };
-  /** Covers bins / topCategories / allCategories / trueCount / falseCount. */
-  distribution: Coverage;
-  range?: ScopedValue<{ min: number; max: number }>;
-  nullCount?: ScopedValue<number>;
-  distinctCount?: ScopedValue<number>;
-};
-
-/** Whole-dataset coverage of a TableData. Absent means every row is resident. */
-export type DatasetCoverage = {
-  loadedRows: number;
-  /** Absent when the dataset size is unknown. */
-  totalRows?: ScopedValue<number>;
-  /** Row groups in the source file, when the source has them. */
-  rowGroups?: number;
-  truncated: boolean;
-  /** True while a load is paused at a soft budget and more rows can be requested. */
-  resumable?: boolean;
-};
-
-/** Per-column statistics read from Parquet footer metadata at open. */
-export type ColumnFileStats = {
-  /** Whole-file null count, or null when any row group did not record one. */
-  nullCount: number | null;
-  min: number | string | boolean | null;
-  max: number | string | boolean | null;
-  /** Row groups whose bounds were usable. Bounds cover the file only when equal to its row-group count. */
-  boundedRowGroups: number;
-  /** True when every row group's bounds are exact (not truncated strings). */
-  boundsExact: boolean;
-  /** min or max is ±Infinity. */
-  hasInfinite: boolean;
-};
-
-export type NumericColumnSummary = {
-  kind: "numeric";
-  min: number;
-  max: number;
-  bins: { x0: number; x1: number; count: number }[];
-  /** Number of distinct finite values seen (capped at tracking limit). */
-  uniqueCount?: number;
-  /** True if this column looks like an index/ID (suppress histogram). */
-  isIndex?: boolean;
-  /** Number of null/undefined/NaN values. */
-  nullCount?: number;
-  scope?: SummaryScope;
-};
-
-export type CategoryEntry = { label: string; count: number; pct: number };
-
-export type CategoricalColumnSummary = {
-  kind: "categorical";
-  uniqueCount: number;
-  topCategories: CategoryEntry[];
-  othersCount: number;
-  othersPct: number;
-  /** All categories sorted by frequency (descending). Used by the filter popover. */
-  allCategories: CategoryEntry[];
-  /** Median string length across all unique values. Used for display heuristics. */
-  medianTextLength: number;
-  /** Number of null values. */
-  nullCount?: number;
-  scope?: SummaryScope;
-};
-
-export type BooleanColumnSummary = {
-  kind: "boolean";
-  trueCount: number;
-  falseCount: number;
-  nullCount: number;
-  total: number;
-  scope?: SummaryScope;
-};
-
-export type TimestampColumnSummary = {
-  kind: "timestamp";
-  min: number;
-  max: number;
-  bins: { x0: number; x1: number; count: number }[];
-  /** Number of null/undefined values. */
-  nullCount?: number;
-  timezone?: string | null;
-  scope?: SummaryScope;
-};
-
-export type ColumnSummary =
-  | NumericColumnSummary
-  | CategoricalColumnSummary
-  | BooleanColumnSummary
-  | TimestampColumnSummary
-  | null;
-
-export type TableData = {
-  columns: Column[];
-  rowCount: number;
-  getCell: (row: number, col: number) => string;
-  getCellRaw: (row: number, col: number) => unknown;
-  columnSummaries: ColumnSummary[];
-  /** Optional: prefetch visible rows in batch (WASM viewport optimization). */
-  prefetchViewport?: (dataRowIndices: number[]) => void;
-  /** Optional: cast a column to a different type (WASM type override). */
-  castColumn?: (colIndex: number, targetType: ColumnType) => void;
-  /** Optional: undo a column cast, restoring original type. Returns the original type. */
-  undoCastColumn?: (colIndex: number) => ColumnType;
-  /** Optional: check if a column has been cast (can be undone). */
-  isColumnCast?: (colIndex: number) => boolean;
-  /** Optional: recompute all column summaries (e.g. after a cast changes the data). */
-  recomputeSummaries?: () => void;
-  /** Optional: return sorted row indices for a column (WASM sort optimization). */
-  sortColumn?: (colIndex: number, ascending: boolean) => Uint32Array;
-  /** Optional: recompute filtered summaries in WASM (crossfilter fast path). */
-  recomputeFilteredSummaries?: (mask: Uint8Array, filteredCount: number) => void;
-  /** Optional: apply filters in WASM and return matching row indices. */
-  filterRows?: (filters: (ColumnFilter | null)[]) => Uint32Array;
-  /** Optional: release backing resources when the table engine is destroyed. */
-  dispose?: () => void;
-  /** Optional: how much of the dataset is resident. Absent means all of it. */
-  coverage?: DatasetCoverage;
-  /**
-   * Optional: footer statistics per column, in column order, fixed at open.
-   * Summaries fold them into `scope`; a cast column's entry is ignored since
-   * it describes the original type.
-   */
-  datasetStats?: readonly (ColumnFileStats | null)[];
-};
-
-// --- Filter types ---
-
-export type RangeFilter = { kind: "range"; min: number; max: number };
-export type SetFilter = { kind: "set"; values: Set<string> };
-export type NotInFilter = { kind: "not-in"; values: Set<string> };
-export type BooleanFilter = { kind: "boolean"; value: boolean };
-export type ColumnFilter = RangeFilter | SetFilter | NotInFilter | BooleanFilter | null;
-
-export type TableEngineState = {
-  sort: { column: string; direction: "asc" | "desc" } | null;
-  filters: { column: string; filter: ColumnFilter }[];
-  filteredCount: number;
-  /** Resident rows. The same number as `loadedCount`; kept for compatibility. */
-  totalCount: number;
-  /** Resident rows; a truncated load holds fewer than the dataset. */
-  loadedCount?: number;
-  /**
-   * The query the resident rows already satisfy, when a provider answered one.
-   * `null` means a provider result with no filters; absent means the rows
-   * came from a file or stream and every filter is local.
-   */
-  committedQuery?: TableQuery | null;
-  /** Rows matching `committedQuery` in the whole dataset, when known. */
-  resultCount?: Count;
-  /**
-   * True while a windowed source is answering a filter, sort, or cast;
-   * `filteredCount` is then the last known value. Always false for resident data.
-   */
-  pending?: boolean;
-  /**
-   * A windowed data side reported a fatal error. The rows on screen stay;
-   * sort, filter, and cast controls are disabled. Always false for resident data.
-   */
-  dataFailed?: boolean;
-};
-
-export type TableEngineOptions = {
-  /** Called whenever sort or filter state changes from UI interaction. */
-  onChange?: (state: TableEngineState) => void;
-  /**
-   * Called when the user removes a committed filter pill. The engine never
-   * re-runs queries; the host answers `next` and swaps the result in through
-   * `replaceData(data, { committedQuery: next })`.
-   */
-  onCommittedQueryChange?: (next: TableQuery) => void;
-  /** Optional control rendered in the stats/footer bar before built-in buttons. */
-  footerControl?: HTMLElement;
-  /**
-   * Called when the viewport reaches the last loaded rows: the last visible
-   * view row is within the overscan of the end and streaming is not active.
-   * Fires once per row count, so a paused load gets one call per pause and is
-   * re-armed when rows arrive.
-   */
-  onScrollNearEnd?: () => void;
-};
-
-export type ReplaceDataOptions = {
-  /** Drop sort state even when the sorted column survives in the new data. */
-  resetSort?: boolean;
-  /** Drop filters even when filtered columns survive in the new data. */
-  resetFilters?: boolean;
-  /**
-   * Whether the replacement data is still arriving.
-   *
-   * The engine outlives the data it renders, and the streaming guard gates
-   * casts that would crash WASM on a schema mismatch. A caller swapping in an
-   * open stream must say so, or the guard stays open from whatever the previous
-   * data settled on. Omit to leave the current state alone.
-   */
-  streaming?: boolean;
-  /**
-   * Footer control to show from now on, as `TableEngineOptions.footerControl`.
-   * `null` removes the current one; omit to keep it.
-   */
-  footerControl?: HTMLElement | null;
-  /**
-   * The new rows already satisfy this query (`null`: a provider result with no
-   * filters). Local filters and sort are reset instead of being re-applied,
-   * and committed filters render as pills the host clears through
-   * `onCommittedQueryChange`. Omit to keep the usual preservation, which also
-   * clears any committed query and result count.
-   */
-  committedQuery?: TableQuery | null;
-};
-
-/**
- * Options the engine passes itself when a column-shape change rebuilds it.
- * Not public: hosts set a committed query through `replaceData`.
- * @internal
- */
-export type InternalTableEngineOptions = TableEngineOptions & {
-  committedQuery?: TableQuery | null;
-};
-
-export type TableEngine = {
-  onBatchAppended(): void;
-  /** Signal that all batches have been loaded and streaming is complete. */
-  setStreamingDone(): void;
-  /**
-   * Re-arm the streaming guard after `setStreamingDone()`: casts are blocked
-   * again and the status indicator shows loading until the next
-   * `setStreamingDone()`. Used when a paused load resumes.
-   */
-  resumeStreaming(): void;
-  replaceData(newData: TableData | WindowedTableData, options?: ReplaceDataOptions): void;
-  /**
-   * Show `control` in the footer from now on, as
-   * `TableEngineOptions.footerControl`; `null` removes the current one. Rows,
-   * scroll position, sort, and filters are left alone.
-   */
-  setFooterControl(control: HTMLElement | null): void;
-  destroy(): void;
-  setFilter(colIndex: number, filter: ColumnFilter): void;
-  clearFilter(colIndex: number): void;
-  clearAllFilters(): void;
-  /** Get current sort state. */
-  getSort(): { column: string; direction: "asc" | "desc" } | null;
-  /** Programmatically sort by column name and direction. Pass null to clear. */
-  setSort(column: string, direction: "asc" | "desc"): void;
-  /** Get current filter state for all columns. */
-  getFilters(): { column: string; filter: ColumnFilter }[];
-  /** Get the full explorer state (sort + filters + counts) in a serializable format. */
-  getState(): TableEngineState;
-  /**
-   * Record how many whole-dataset rows match the committed query. Updates the
-   * footer; cleared by `replaceData` without `committedQuery`.
-   */
-  setResultCount(count: Count): void;
-  /**
-   * Currently focused (expanded) data row, or `null` when every row uses the
-   * collapsed text-line cap. Tracked by data row, so focus survives sort
-   * changes; reset on filter changes since the focused row may filter out.
-   */
-  getFocusedDataRow(): number | null;
-  /**
-   * Programmatically focus a data row (expanding its text cells past the
-   * collapsed cap). Pass `null` to collapse everything.
-   */
-  setFocusedDataRow(dataRow: number | null): void;
-};
-
-/**
- * A view row and an offset into it, in virtual content pixels (the space
- * `rowPositions` lives in, header excluded). See `captureScrollAnchor`.
- * @internal
- */
-export type ScrollAnchor = { row: number; offset: number };
-
-/**
- * Engine internals for tests. Not exported from `index.ts`.
- * @internal
- */
-export type TableEngineTestHooks = {
-  captureScrollAnchor(): ScrollAnchor | null;
-  /** Scroll so `anchor` sits under the header's bottom edge again. */
-  restoreScrollAnchor(anchor: ScrollAnchor): void;
-};
-
-/** @internal */
-export type InternalTableEngine = TableEngine & { __test: TableEngineTestHooks };
-
-type SortState = { col: number; dir: "asc" | "desc" } | null;
+export type * from "./table-types";
 
 // --- Constants ---
 
@@ -350,7 +46,6 @@ const LINE_HEIGHT = 20;
 const CELL_PAD_H = 24; // 12px each side
 const CELL_PAD_V = 16; // 8px top + 8px bottom
 const IMAGE_THUMB_MAX_HEIGHT = 64; // matches .sift-cell-image-thumb max-height in style.css
-const IMAGE_THUMB_CAP = 6; // max thumbnails rendered per List<Image> cell; rest collapse to "+N"
 // Text cells render at most this many lines unless their row is focused.
 // Modeled after HuggingFace's dataset viewer: long markdown columns clamp by
 // default and the user clicks a row to expand it inline.
@@ -551,7 +246,6 @@ export function createTable(
 
   let data: TableData = windowed ? viewReaderFor(initialData) : initialData;
   let columns = data.columns;
-  let footerControl = options?.footerControl;
 
   // Mutable row count — grows as batches arrive
   let rowCount = data.rowCount;
@@ -1267,7 +961,7 @@ export function createTable(
           onRowsAppended(event.rowCount, event.summariesAll);
           break;
         case "streaming-done":
-          setStreamingDone();
+          footer.setStreamingDone();
           break;
         case "schema-changed":
           // Types swap with the re-query so cells and icons change in one frame.
@@ -1292,13 +986,8 @@ export function createTable(
   container.setAttribute("aria-rowcount", String(rowCount));
   container.setAttribute("aria-colcount", String(columns.length));
 
-  // Streaming state — progress bar is appended after stats bar below
-  let streaming = true;
   // Row count at which `onScrollNearEnd` last fired; -1 means armed.
   let scrollNearEndRowCount = -1;
-  const progressBar = document.createElement("div");
-  progressBar.className = "sift-progress-bar";
-  progressBar.innerHTML = '<div class="sift-progress-bar-fill"></div>';
 
   // Header — lives inside the scroll content so it scrolls
   // horizontally with the data. position: sticky keeps it at top.
@@ -1343,14 +1032,7 @@ export function createTable(
     if (columns[c].label) {
       const typeIcon = document.createElement("span");
       typeIcon.className = "sift-type-icon";
-      typeIcon.textContent =
-        columns[c].columnType === "numeric"
-          ? "#"
-          : columns[c].columnType === "boolean"
-            ? "◉"
-            : columns[c].columnType === "timestamp"
-              ? "◷"
-              : "Aa";
+      typeIcon.textContent = typeIconChar(columns[c].columnType);
       typeIcon.title = columns[c].columnType;
       th.appendChild(typeIcon);
     }
@@ -1395,7 +1077,7 @@ export function createTable(
           isPinned: pinnedColumns.has(c),
           isCast: data.isColumnCast ? data.isColumnCast(c) : false,
           // A failed data side hides the cast entries too: nothing can answer.
-          isStreaming: streaming || toolsDisabled(),
+          isStreaming: footer.isStreaming() || toolsDisabled(),
           sortDirection: sortState?.col === c ? sortState.dir : null,
           x,
           y,
@@ -1526,172 +1208,36 @@ export function createTable(
   viewport.appendChild(scrollContent);
   container.appendChild(viewport);
 
-  // Stats bar
-  const statsEl = document.createElement("div");
-  statsEl.className = "sift-stats";
-
-  // ARIA live region for screen reader announcements (filter changes, streaming)
-  const ariaLive = document.createElement("div");
-  ariaLive.setAttribute("aria-live", "polite");
-  ariaLive.setAttribute("role", "status");
-  ariaLive.className = "sr-only";
-  ariaLive.style.cssText =
-    "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)";
-  container.appendChild(ariaLive);
-
-  function makeStatSpan(className: string): HTMLSpanElement {
-    const el = document.createElement("span");
-    el.className = `sift-stat-value ${className}`;
-    return el;
-  }
-
-  // Status indicator (streaming dot → checkmark)
-  const statusIndicator = document.createElement("span");
-  statusIndicator.className = "sift-status-indicator sift-status-streaming";
-  statusIndicator.textContent = "●";
-  statusIndicator.title = "Loading data…";
-
-  const statRows = makeStatSpan("sift-stat-rows");
-  // Local filter over a provider result: "J of K shown rows". Hidden otherwise.
-  const statLocal = makeStatSpan("sift-stat-local");
-  statLocal.style.display = "none";
-  // Debug stats (DOM rows, FPS) — hidden by default
-  const debugGroup = document.createElement("span");
-  debugGroup.className = "sift-debug-group";
-  debugGroup.style.display = "none";
-  const statDom = makeStatSpan("sift-stat-dom");
-  const statFrame = makeStatSpan("sift-stat-frame");
-
-  const rowsOdometer = createOdometer(statRows);
-
-  /**
-   * Footer copy for a provider result. `K` is the resident row count; the
-   * count describes the whole dataset. These are the strings hosts and tests
-   * match on, so they live here and nowhere else.
-   */
-  const footerText = {
-    committed(query: TableQuery | null, count: Count | undefined, shown: number): string {
-      const noun =
-        query && query.filters.length > 0 ? "whole-dataset matches" : "rows in whole dataset";
-      const k = `${shown.toLocaleString()} rows shown`;
-      switch (count?.kind) {
-        case "exact":
-          return `${count.value.toLocaleString()} ${noun} · ${k}`;
-        case "estimate":
-          return `≈${count.value.toLocaleString()} ${noun} · Estimated · ${k}`;
-        case "lower-bound":
-          return `≥${count.value.toLocaleString()} ${noun} · ${k}`;
-        default:
-          return `Counting ${noun}… · ${k}`;
-      }
+  // Footer chrome (stats bar, ARIA live region, odometer/FPS, fullscreen, progress bar)
+  const footer = createTableFooter({
+    container,
+    initialFooterControl: options?.footerControl,
+    getRowCounts: () => ({
+      // Windowed: a held query answer is reported before its rows commit.
+      filteredCount: windowed ? reportedFilteredCount() : committedFilteredCount(),
+      rowCount,
+      hasActiveFilters: hasActiveFilters(),
+      committedQuery,
+      resultCount,
+    }),
+    onFullscreenChange: () => {
+      heightsDirty = true;
+      scheduleRender();
     },
-    localOverCommitted(filtered: number, shown: number): string {
-      return `${filtered.toLocaleString()} of ${shown.toLocaleString()} shown rows · Filters use shown rows`;
+    onStreamingDone: () => {
+      // Notify consumers — totalCount may have grown across row groups, and
+      // host UIs that size their container based on row count want to settle
+      // on the final value rather than the first batch.
+      notifyChange();
+      // The near-end check only runs while at rest, so a viewport already parked
+      // at the last loaded rows needs one render now to report it.
+      if (options?.onScrollNearEnd) scheduleRender();
     },
-  };
+  });
 
   function updateRowCountDisplay() {
-    // Windowed: a held query answer is reported before its rows commit.
-    const filteredCount = windowed ? reportedFilteredCount() : committedFilteredCount();
-    if (committedQuery !== undefined) {
-      rowsOdometer.update(footerText.committed(committedQuery, resultCount, rowCount));
-      const local = hasActiveFilters();
-      statLocal.style.display = local ? "" : "none";
-      statLocal.textContent = local ? footerText.localOverCommitted(filteredCount, rowCount) : "";
-    } else {
-      statLocal.style.display = "none";
-      statLocal.textContent = "";
-      if (hasActiveFilters()) {
-        rowsOdometer.update(
-          `${filteredCount.toLocaleString()} of ${rowCount.toLocaleString()} rows`,
-        );
-      } else {
-        rowsOdometer.update(`${rowCount.toLocaleString()} rows`);
-      }
-    }
-    // Keep ARIA row count in sync
-    container.setAttribute("aria-rowcount", String(filteredCount + 1)); // +1 for header row
+    footer.updateRowCountDisplay();
   }
-  updateRowCountDisplay();
-
-  // Fullscreen toggle — only shown if the Fullscreen API is available AND
-  // permitted in the current context (not the case in some embeddings like
-  // MCP App iframes without the right Permissions Policy).
-  interface WebkitDocument extends Document {
-    webkitFullscreenEnabled?: boolean;
-    webkitFullscreenElement?: Element | null;
-    webkitExitFullscreen?: () => Promise<void> | void;
-  }
-  interface WebkitHTMLElement extends HTMLElement {
-    webkitRequestFullscreen?: () => Promise<void> | void;
-  }
-  const webkitDoc = document as WebkitDocument;
-  const webkitContainer = container as WebkitHTMLElement;
-  const fullscreenSupported =
-    (document.fullscreenEnabled ?? webkitDoc.webkitFullscreenEnabled ?? false) &&
-    !!(container.requestFullscreen ?? webkitContainer.webkitRequestFullscreen);
-  const fullscreenBtn = document.createElement("button");
-  fullscreenBtn.className = "sift-fullscreen-btn";
-  fullscreenBtn.title = "Toggle fullscreen";
-  fullscreenBtn.textContent = "⛶";
-  if (!fullscreenSupported) {
-    fullscreenBtn.style.display = "none";
-  }
-  fullscreenBtn.addEventListener("click", () => {
-    const fsElement = document.fullscreenElement ?? webkitDoc.webkitFullscreenElement ?? null;
-    if (fsElement === container) {
-      (document.exitFullscreen ?? webkitDoc.webkitExitFullscreen)?.call(document);
-    } else {
-      (container.requestFullscreen ?? webkitContainer.webkitRequestFullscreen)?.call(container);
-    }
-  });
-
-  // Update button label on fullscreen change
-  function onFullscreenChange() {
-    const fsElement = document.fullscreenElement ?? webkitDoc.webkitFullscreenElement ?? null;
-    const isFS = fsElement === container;
-    fullscreenBtn.textContent = isFS ? "⛶" : "⛶";
-    fullscreenBtn.title = isFS ? "Exit fullscreen" : "Toggle fullscreen";
-    // Trigger re-render since dimensions changed
-    heightsDirty = true;
-    scheduleRender();
-  }
-  document.addEventListener("fullscreenchange", onFullscreenChange);
-  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
-
-  const filterPillsEl = document.createElement("div");
-  filterPillsEl.className = "sift-filter-pills";
-
-  const statsSpacer = document.createElement("div");
-  statsSpacer.style.flex = "1";
-
-  // Debug toggle button
-  const debugBtn = document.createElement("button");
-  debugBtn.className = "sift-debug-btn";
-  debugBtn.title = "Toggle debug stats";
-  debugBtn.textContent = "⚙";
-  debugBtn.addEventListener("click", () => {
-    const visible = debugGroup.style.display !== "none";
-    debugGroup.style.display = visible ? "none" : "";
-    debugBtn.classList.toggle("sift-debug-active", !visible);
-  });
-
-  debugGroup.append(sep(), statDom, sep(), statFrame);
-  statsEl.append(
-    statusIndicator,
-    statRows,
-    statLocal,
-    debugGroup,
-    filterPillsEl,
-    statsSpacer,
-    ...(footerControl ? [footerControl] : []),
-    debugBtn,
-    fullscreenBtn,
-  );
-  container.appendChild(statsEl);
-
-  // Streaming progress bar — at the bottom of the table, below the stats bar
-  container.appendChild(progressBar);
 
   // Expand columns to fill container width when there are few columns
   {
@@ -1737,160 +1283,15 @@ export function createTable(
     if (schedule) scheduleRender();
   }
 
-  /** Committed filters first: they describe the rows, local pills narrow them. */
-  function appendCommittedPills() {
-    const query = committedQuery;
-    if (!query) return;
-    query.filters.forEach((predicate, index) => {
-      const pill = document.createElement("span");
-      pill.className = "sift-filter-pill sift-filter-pill--committed";
-      pill.title = "Applied to the whole dataset";
-
-      const label = document.createElement("span");
-      label.className = "sift-filter-pill-label";
-      label.textContent = predicateToEnglish(predicate);
-
-      const closeBtn = document.createElement("button");
-      closeBtn.className = "sift-filter-pill-x";
-      closeBtn.textContent = "×";
-      closeBtn.setAttribute("aria-label", "Remove this filter from the whole-dataset query");
-      closeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        options?.onCommittedQueryChange?.({
-          ...query,
-          filters: query.filters.filter((_, i) => i !== index),
-        });
-      });
-
-      pill.append(label, closeBtn);
-      filterPillsEl.appendChild(pill);
-    });
-  }
-
   function rebuildFilterPills() {
-    filterPillsEl.innerHTML = "";
-    appendCommittedPills();
-    for (let c = 0; c < columns.length; c++) {
-      const f = filters[c];
-      if (!f) continue;
-      const pill = document.createElement("span");
-      pill.className = "sift-filter-pill";
-
-      let text = columns[c].label + ": ";
-      switch (f.kind) {
-        case "range": {
-          const colType = columns[c].columnType;
-          const tz = columns[c].timezone ?? "UTC";
-          if (f.min === f.max) {
-            if (colType === "timestamp") {
-              text += new Date(f.min).toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-                year: "2-digit",
-                timeZone: tz,
-              });
-            } else {
-              text += f.min.toLocaleString(undefined, {
-                maximumFractionDigits: 1,
-              });
-            }
-          } else if (colType === "timestamp") {
-            const fmt = (v: number) =>
-              new Date(v).toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-                year: "2-digit",
-                timeZone: tz,
-              });
-            text += `${fmt(f.min)} – ${fmt(f.max)}`;
-          } else {
-            const minStr = f.min.toLocaleString(undefined, {
-              maximumFractionDigits: 1,
-            });
-            const maxStr = f.max.toLocaleString(undefined, {
-              maximumFractionDigits: 1,
-            });
-            text += minStr === maxStr ? minStr : `${minStr} – ${maxStr}`;
-          }
-          break;
-        }
-        case "set":
-          text += [...f.values].map((v) => (v.length > 12 ? v.slice(0, 11) + "…" : v)).join(", ");
-          break;
-        case "boolean":
-          text += f.value ? "Yes" : "No";
-          break;
-      }
-
-      const label = document.createElement("span");
-      label.className = "sift-filter-pill-label";
-      label.textContent = text;
-
-      const closeBtn = document.createElement("button");
-      closeBtn.className = "sift-filter-pill-x";
-      closeBtn.textContent = "×";
-      closeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        clearFilter(c);
-      });
-
-      pill.append(label, closeBtn);
-      filterPillsEl.appendChild(pill);
-    }
-  }
-
-  function sep(): HTMLSpanElement {
-    const s = document.createElement("span");
-    s.className = "sift-stat-sep";
-    s.textContent = " · ";
-    return s;
-  }
-
-  let prevDom = "";
-
-  // RxJS FPS: frame counter on animationFrameScheduler
-  const fpsOdometer = createOdometer(statFrame);
-
-  const fps$ = interval(0, animationFrameScheduler).pipe(
-    scan<number, { prevTime: number; deltas: number[] }>(
-      (state, _) => {
-        const now = performance.now();
-        if (state.prevTime > 0) {
-          const delta = now - state.prevTime;
-          const deltas = [...state.deltas, delta].slice(-30);
-          return { prevTime: now, deltas };
-        }
-        return { prevTime: now, deltas: [] };
-      },
-      { prevTime: 0, deltas: [] },
-    ),
-    map(({ deltas }) => {
-      if (deltas.length === 0) return "–";
-      const avg = deltas.reduce((a, b) => a + b, 0) / deltas.length;
-      const raw = 1000 / avg;
-      // Stabilize: round to nearest 5 above 60fps to avoid jitter
-      const fps = raw >= 60 ? Math.round(raw / 5) * 5 : Math.round(raw);
-      return String(fps);
-    }),
-  );
-  const fpsSub = fps$
-    .pipe(
-      map((fpsStr) => `${fpsStr} fps`),
-      distinctUntilChanged(),
-      throttleTime(400, animationFrameScheduler, { trailing: true }),
-    )
-    .subscribe((text) => {
-      fpsOdometer.update(text);
+    rebuildFilterPillsDom({
+      filterPillsEl: footer.filterPillsEl,
+      columns,
+      filters,
+      committedQuery,
+      onClearFilter: clearFilter,
+      onCommittedQueryChange: options?.onCommittedQueryChange,
     });
-
-  function updateStat(el: HTMLSpanElement, value: string, prev: string): string {
-    if (value !== prev) {
-      el.textContent = value;
-      el.classList.remove("sift-stat-flash");
-      void el.offsetWidth;
-      el.classList.add("sift-stat-flash");
-    }
-    return value;
   }
 
   // --- Visible range overlay for header sparklines ---
@@ -1969,260 +1370,27 @@ export function createTable(
 
   // --- Cell rendering (type-aware) ---
 
-  /**
-   * Sniff a known image MIME type from the first few bytes. We only render
-   * formats a browser can decode natively in <img>; unknown shapes degrade
-   * to a byte-count placeholder so we don't ship garbage to the decoder.
-   */
-  function sniffImageMime(bytes: Uint8Array): string | null {
-    if (
-      bytes.length >= 8 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47
-    ) {
-      return "image/png";
-    }
-    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-      return "image/jpeg";
-    }
-    if (
-      bytes.length >= 6 &&
-      bytes[0] === 0x47 &&
-      bytes[1] === 0x49 &&
-      bytes[2] === 0x46 &&
-      bytes[3] === 0x38
-    ) {
-      return "image/gif";
-    }
-    if (
-      bytes.length >= 12 &&
-      bytes[0] === 0x52 &&
-      bytes[1] === 0x49 &&
-      bytes[2] === 0x46 &&
-      bytes[3] === 0x46 &&
-      bytes[8] === 0x57 &&
-      bytes[9] === 0x45 &&
-      bytes[10] === 0x42 &&
-      bytes[11] === 0x50
-    ) {
-      return "image/webp";
-    }
-    return null;
-  }
-
-  function getImageChunks(raw: unknown): Uint8Array[] {
-    return Array.isArray(raw) ? (raw as Uint8Array[]) : raw instanceof Uint8Array ? [raw] : [];
-  }
-
-  function createImageObjectUrl(bytes: Uint8Array, mime: string): string {
-    // `bytes.buffer` is typed `ArrayBufferLike` (could be SharedArrayBuffer)
-    // in lib.dom.d.ts; `slice()` returns a fresh ArrayBuffer-backed view.
-    return URL.createObjectURL(
-      new Blob([bytes.slice() as Uint8Array<ArrayBuffer>], { type: mime }),
-    );
-  }
-
-  /**
-   * Revoke any blob URLs attached to <img> children of `cellEl`. Called
-   * before clearing the cell on rerender so the virtual scroll recycler
-   * doesn't leak object URLs as it shuffles rows.
-   */
-  function revokeCellBlobUrls(cellEl: HTMLElement) {
-    const imgs = cellEl.querySelectorAll<HTMLImageElement>("img[data-sift-blob-url]");
-    for (const img of imgs) {
-      const url = img.dataset.siftBlobUrl;
-      if (url) URL.revokeObjectURL(url);
-    }
-  }
-
-  /** Thumbnail strip for an image cell's byte chunks; `str` when there are none. */
-  function renderImageChunks(cellEl: HTMLDivElement, chunks: Uint8Array[], str: string) {
-    if (chunks.length === 0) {
-      cellEl.textContent = str;
-      return;
-    }
-    cellEl.classList.add("sift-cell-image");
-    const visible = chunks.slice(0, IMAGE_THUMB_CAP);
-    for (let imageIndex = 0; imageIndex < visible.length; imageIndex++) {
-      const bytes = visible[imageIndex];
-      const mime = sniffImageMime(bytes);
-      if (!mime) {
-        // Unknown payload — keep the strip dense; show a small marker
-        // so a malformed item doesn't push the rest off the row.
-        const span = document.createElement("span");
-        span.className = "sift-cell-image-fallback";
-        span.textContent = `${bytes.length}b`;
-        cellEl.appendChild(span);
-        continue;
-      }
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "sift-cell-image-thumb-button";
-      button.dataset.siftImageIndex = String(imageIndex);
-      button.setAttribute("aria-label", "Open image");
-      const img = document.createElement("img");
-      img.className = "sift-cell-image-thumb";
-      img.alt = "";
-      img.decoding = "async";
-      img.loading = "lazy";
-      const url = createImageObjectUrl(bytes, mime);
-      img.src = url;
-      img.dataset.siftBlobUrl = url;
-      button.appendChild(img);
-      cellEl.appendChild(button);
-    }
-    if (chunks.length > IMAGE_THUMB_CAP) {
-      const more = document.createElement("span");
-      more.className = "sift-cell-image-more";
-      more.textContent = `+${chunks.length - IMAGE_THUMB_CAP}`;
-      cellEl.appendChild(more);
-    }
-  }
-
-  /** A windowed cell whose data row has not arrived: one skeleton bar, no text. */
-  function renderPlaceholderCell(cellEl: HTMLDivElement) {
-    revokeCellBlobUrls(cellEl);
-    cellEl.textContent = "";
-    cellEl.className = "sift-cell sift-cell-skeleton";
-    const bar = document.createElement("span");
-    bar.className = "sift-skeleton-bar";
-    cellEl.appendChild(bar);
-  }
-
   function renderCell(cellEl: HTMLDivElement, dataRow: number, colIndex: number) {
-    if (dataRow < 0) {
-      renderPlaceholderCell(cellEl);
-      return;
-    }
-    const col = columns[colIndex];
-    const raw = data.getCellRaw(dataRow, colIndex);
-    const str = data.getCell(dataRow, colIndex);
-
-    // Revoke any blob URL previously rendered into this cell before we
-    // wipe the children — virtual scroll recycles cells, so leftover URLs
-    // would leak unless we revoke at the same moment we drop the <img>.
-    revokeCellBlobUrls(cellEl);
-    // Clear previous content
-    cellEl.textContent = "";
-    cellEl.className = "sift-cell";
-    // Apply the soft-fade affordance when this text cell's natural height
-    // exceeded the collapsed cap. `computeRowHeight` writes `lastTruncated`
-    // alongside `lastHeight` so we don't have to re-run pretext here.
-    const cellCache = cellCaches[dataRow]?.[colIndex];
-    if (cellCache?.lastTruncated) {
-      cellEl.classList.add("sift-cell-truncated");
-    }
-
-    // Null values get a distinct badge regardless of column type
-    if (raw == null) {
-      const badge = document.createElement("span");
-      badge.className = "sift-badge sift-badge-null";
-      badge.textContent = "null";
-      cellEl.appendChild(badge);
-      return;
-    }
-
-    switch (col.columnType) {
-      case "boolean": {
-        const badge = document.createElement("span");
-        badge.className = raw ? "sift-badge sift-badge-true" : "sift-badge sift-badge-false";
-        badge.textContent = raw ? "Yes" : "No";
-        cellEl.appendChild(badge);
-        break;
-      }
-      case "timestamp": {
-        cellEl.textContent = str;
-        cellEl.classList.add("sift-cell-timestamp");
-        break;
-      }
-      case "image": {
-        if (windowed) {
-          // Bytes arrive separately; render the shell now and fill it only if
-          // this pooled row still shows the same data row when they land.
-          cellEl.classList.add("sift-cell-image");
-          const rowEl = cellEl.parentElement;
-          windowedData!.requestImage(dataRow, colIndex).then(
-            (chunks) => {
-              const pr = pool.find((p) => p.el === rowEl);
-              if (destroyed || !pr || pr.assignedDataRow !== dataRow) return;
-              revokeCellBlobUrls(cellEl);
-              cellEl.textContent = "";
-              renderImageChunks(cellEl, chunks ?? [], str);
-            },
-            () => {},
-          );
-          break;
-        }
-        // wasm-table-data normalizes both HF `Image` and `List<Image>` to
-        // an array of byte chunks; HF `Image` is just an array of length 1.
-        renderImageChunks(cellEl, getImageChunks(raw), str);
-        break;
-      }
-      default:
-        if (col.columnType === "numeric") {
-          cellEl.classList.add("sift-cell-numeric");
-        }
-        if (
-          Array.isArray(raw) &&
-          raw.length > 0 &&
-          raw.every((item) => !Array.isArray(item) && (typeof item !== "object" || item === null))
-        ) {
-          cellEl.classList.add("sift-cell-list");
-          for (const item of raw) {
-            const badge = document.createElement("span");
-            badge.className = "sift-badge sift-badge-list-item";
-            badge.textContent = item == null ? "null" : String(item);
-            cellEl.appendChild(badge);
+    renderTableCell(cellEl, dataRow, colIndex, {
+      columns,
+      data,
+      isTruncated: (row, col) => Boolean(cellCaches[row]?.[col]?.lastTruncated),
+      requestImage: windowed ? (row, col) => windowedData!.requestImage(row, col) : undefined,
+      isRowStillAssigned: windowed
+        ? (rowEl, row) => {
+            const pr = pool.find((p) => p.el === rowEl);
+            return !destroyed && !!pr && pr.assignedDataRow === row;
           }
-        } else {
-          cellEl.textContent = str;
-        }
-    }
-  }
-
-  let activeImageViewer: ImageViewerHandle | null = null;
-
-  function dismissImageViewer() {
-    if (!activeImageViewer) return;
-    activeImageViewer.unmount();
-    activeImageViewer = null;
-  }
-
-  function getImageViewerItems(chunks: Uint8Array[]): ImageViewerItem[] {
-    return chunks.flatMap((bytes, sourceIndex) => {
-      const mime = sniffImageMime(bytes);
-      return mime ? [{ bytes, mime, sourceIndex }] : [];
+        : undefined,
     });
   }
 
-  function showImageViewer(dataRow: number, colIndex: number, imageIndex: number) {
-    if (windowed) {
-      windowedData!.requestImage(dataRow, colIndex).then(
-        (chunks) => {
-          if (!destroyed && chunks) openImageViewer(chunks, colIndex, imageIndex);
-        },
-        () => {},
-      );
-      return;
-    }
-    openImageViewer(getImageChunks(data.getCellRaw(dataRow, colIndex)), colIndex, imageIndex);
-  }
-
-  function openImageViewer(chunks: Uint8Array[], colIndex: number, imageIndex: number) {
-    const items = getImageViewerItems(chunks);
-    if (items.length === 0) return;
-    const initialIndex = items.findIndex((item) => item.sourceIndex === imageIndex);
-    if (initialIndex < 0) return;
-
-    dismissImageViewer();
-    activeImageViewer = mountImageViewer({
-      items,
-      initialIndex,
-      columnLabel: columns[colIndex]?.label ?? "Image",
-    });
-  }
+  const imageViewer = createImageViewerController({
+    getColumns: () => columns,
+    getData: () => data,
+    isDestroyed: () => destroyed,
+    requestImage: windowed ? (row, col) => windowedData!.requestImage(row, col) : undefined,
+  });
 
   // --- Render loop ---
 
@@ -2290,7 +1458,7 @@ export function createTable(
     // row count. A paused load re-arms this when it appends more rows.
     if (
       options?.onScrollNearEnd &&
-      !streaming &&
+      !footer.isStreaming() &&
       filteredCount > 0 &&
       visLast >= filteredCount - 1 - OVERSCAN &&
       scrollNearEndRowCount !== rowCount
@@ -2443,7 +1611,7 @@ export function createTable(
     lastViewportHeight = viewportH;
 
     const domStr = `${first}–${Math.min(last, filteredCount - 1)} loaded · ${pool.filter((p) => p.assignedRow !== -1).length} DOM rows`;
-    prevDom = updateStat(statDom, domStr, prevDom);
+    footer.updateDomStat(domStr);
   }
 
   // --- Scroll handler ---
@@ -2465,129 +1633,7 @@ export function createTable(
 
   // --- Mobile tap-row detail sheet ---
 
-  let activeDetailSheet: HTMLDivElement | null = null;
-
-  function typeIconChar(ct: ColumnType): string {
-    return ct === "numeric" ? "#" : ct === "boolean" ? "◉" : ct === "timestamp" ? "◷" : "Aa";
-  }
-
-  function dismissDetailSheet() {
-    if (!activeDetailSheet) return;
-    const sheet = activeDetailSheet;
-    const backdrop = sheet.previousElementSibling as HTMLElement | null;
-    sheet.classList.remove("sift-detail-sheet-open");
-    sheet.addEventListener(
-      "transitionend",
-      () => {
-        sheet.remove();
-        backdrop?.remove();
-      },
-      { once: true },
-    );
-    activeDetailSheet = null;
-  }
-
-  function showDetailSheet(viewRow: number) {
-    const dataRow = viewIndices[viewRow];
-    // A windowed placeholder has nothing to show yet.
-    if (dataRow < 0) return;
-
-    // Dismiss any existing sheet first
-    dismissDetailSheet();
-
-    // Backdrop
-    const backdrop = document.createElement("div");
-    backdrop.className = "sift-root sift-detail-backdrop";
-    backdrop.addEventListener("click", dismissDetailSheet);
-
-    // Sheet
-    const sheet = document.createElement("div");
-    sheet.className = "sift-root sift-detail-sheet";
-
-    // Header with row number and close button
-    const header = document.createElement("div");
-    header.className = "sift-detail-header";
-
-    const title = document.createElement("span");
-    title.className = "sift-detail-title";
-    title.textContent = `Row ${dataRow + 1}`;
-
-    const closeBtn = document.createElement("button");
-    closeBtn.className = "sift-detail-close";
-    closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", dismissDetailSheet);
-
-    header.appendChild(title);
-    header.appendChild(closeBtn);
-    sheet.appendChild(header);
-
-    // Column-value list
-    const list = document.createElement("div");
-    list.className = "sift-detail-list";
-
-    for (let c = 0; c < columns.length; c++) {
-      const row = document.createElement("div");
-      row.className = "sift-detail-row";
-
-      const nameEl = document.createElement("div");
-      nameEl.className = "sift-detail-col-name";
-
-      const icon = document.createElement("span");
-      icon.className = "sift-detail-type-icon";
-      icon.textContent = typeIconChar(columns[c].columnType);
-
-      const label = document.createElement("span");
-      label.textContent = columns[c].label;
-
-      nameEl.appendChild(icon);
-      nameEl.appendChild(label);
-
-      const valueEl = document.createElement("div");
-      valueEl.className = "sift-detail-col-value";
-
-      const raw = data.getCellRaw(dataRow, c);
-      if (raw == null) {
-        const badge = document.createElement("span");
-        badge.className = "sift-badge sift-badge-null";
-        badge.textContent = "null";
-        valueEl.appendChild(badge);
-      } else if (columns[c].columnType === "boolean") {
-        const badge = document.createElement("span");
-        badge.className = raw ? "sift-badge sift-badge-true" : "sift-badge sift-badge-false";
-        badge.textContent = raw ? "Yes" : "No";
-        valueEl.appendChild(badge);
-      } else if (
-        Array.isArray(raw) &&
-        raw.length > 0 &&
-        raw.every((item) => !Array.isArray(item) && (typeof item !== "object" || item === null))
-      ) {
-        valueEl.classList.add("sift-cell-list");
-        for (const item of raw) {
-          const badge = document.createElement("span");
-          badge.className = "sift-badge sift-badge-list-item";
-          badge.textContent = item == null ? "null" : String(item);
-          valueEl.appendChild(badge);
-        }
-      } else {
-        valueEl.textContent = data.getCell(dataRow, c);
-      }
-
-      row.appendChild(nameEl);
-      row.appendChild(valueEl);
-      list.appendChild(row);
-    }
-
-    sheet.appendChild(list);
-
-    document.body.appendChild(backdrop);
-    document.body.appendChild(sheet);
-    activeDetailSheet = sheet;
-
-    // Trigger slide-up animation on next frame
-    requestAnimationFrame(() => {
-      sheet.classList.add("sift-detail-sheet-open");
-    });
-  }
+  const detailSheet = createDetailSheet();
 
   // Click detection on rows: toggle inline focus (HF-style row expand) on
   // desktop / mouse, fall through to the mobile detail-sheet path below for
@@ -2618,7 +1664,7 @@ export function createTable(
 
     for (const pr of pool) {
       if (pr.el === rowEl && pr.assignedRow !== -1) {
-        showImageViewer(viewIndices[pr.assignedRow], colIndex, imageIndex);
+        imageViewer.show(viewIndices[pr.assignedRow], colIndex, imageIndex);
         break;
       }
     }
@@ -2698,7 +1744,7 @@ export function createTable(
 
     for (const pr of pool) {
       if (pr.el === rowEl && pr.assignedRow !== -1) {
-        showDetailSheet(pr.assignedRow);
+        detailSheet.show(viewIndices[pr.assignedRow], columns, data);
         break;
       }
     }
@@ -2835,61 +1881,6 @@ export function createTable(
     scheduleRender();
   }
 
-  /// Move the streaming guard in either direction as data is swapped.
-  ///
-  /// Completion routes through `setStreamingDone` so its notify and progress-bar
-  /// teardown still run exactly once.
-  function setStreamingState(next: boolean) {
-    if (streaming === next) return;
-    if (!next) {
-      setStreamingDone();
-      return;
-    }
-    streaming = true;
-    statusIndicator.classList.remove("sift-status-ready");
-    statusIndicator.classList.add("sift-status-streaming");
-    statusIndicator.textContent = "●";
-    statusIndicator.title = "Loading data…";
-    updateRowCountDisplay();
-    // The progress bar is detached from the DOM when a stream completes, so a
-    // re-armed stream shows the indicator without it.
-  }
-
-  function resumeStreaming() {
-    setStreamingState(true);
-  }
-
-  function setFooterControl(control: HTMLElement | null) {
-    const next = control ?? undefined;
-    if (next === footerControl) return;
-    footerControl?.remove();
-    if (next) statsEl.insertBefore(next, debugBtn);
-    footerControl = next;
-  }
-
-  function setStreamingDone() {
-    if (!streaming) return;
-    streaming = false;
-    progressBar.classList.add("sift-progress-bar-done");
-    updateRowCountDisplay();
-    // Switch status indicator from streaming dot to checkmark
-    statusIndicator.classList.remove("sift-status-streaming");
-    statusIndicator.classList.add("sift-status-ready");
-    statusIndicator.textContent = "✓";
-    statusIndicator.title = "All data loaded";
-    // Remove the progress bar from DOM after fade-out transition
-    progressBar.addEventListener("transitionend", () => progressBar.remove(), {
-      once: true,
-    });
-    // Notify consumers — totalCount may have grown across row groups, and
-    // host UIs that size their container based on row count want to settle
-    // on the final value rather than the first batch.
-    notifyChange();
-    // The near-end check only runs while at rest, so a viewport already parked
-    // at the last loaded rows needs one render now to report it.
-    if (options?.onScrollNearEnd) scheduleRender();
-  }
-
   function findSurvivingColumnIndices(newColumns: Column[]): Map<number, number> {
     const unusedNewIndices = new Set(newColumns.map((_, index) => index));
     const survivors = new Map<number, number>();
@@ -2972,11 +1963,11 @@ export function createTable(
     newData: TableData | WindowedTableData,
     replaceOptions?: ReplaceDataOptions,
   ) {
-    const replacementStreaming = replaceOptions?.streaming ?? streaming;
+    const replacementStreaming = replaceOptions?.streaming ?? footer.isStreaming();
     const preserved = preserveStateFor(newData.columns, replaceOptions);
     const nextFooterControl =
       replaceOptions?.footerControl === undefined
-        ? footerControl
+        ? footer.getFooterControl()
         : (replaceOptions.footerControl ?? undefined);
     const nextCommittedQuery = hasCommittedQuery(replaceOptions)
       ? replaceOptions.committedQuery
@@ -3008,10 +1999,10 @@ export function createTable(
     }
 
     if (replaceOptions?.streaming !== undefined) {
-      setStreamingState(replaceOptions.streaming);
+      footer.setStreamingState(replaceOptions.streaming);
     }
 
-    setFooterControl(nextFooterControl ?? null);
+    footer.setFooterControl(nextFooterControl ?? null);
 
     const oldData = data;
     const oldWindowedData = windowedData;
@@ -3220,14 +2211,12 @@ export function createTable(
     if (destroyed) return;
     destroyed = true;
 
-    // Cancel pending render + FPS observable
+    // Cancel pending render + footer resources (FPS observable, odometers, fullscreen listeners)
     if (scheduledRaf !== null) {
       cancelAnimationFrame(scheduledRaf);
       scheduledRaf = null;
     }
-    fpsSub.unsubscribe();
-    rowsOdometer.destroy();
-    fpsOdometer.destroy();
+    footer.destroy();
     if (summaryDebounceTimer !== null) clearTimeout(summaryDebounceTimer);
 
     // Remove event listeners and observers
@@ -3238,8 +2227,6 @@ export function createTable(
     container.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", onWindowResize);
     viewportResizeObserver?.disconnect();
-    document.removeEventListener("fullscreenchange", onFullscreenChange);
-    document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
 
     // Unmount React roots
     for (const el of summaryContainers) {
@@ -3248,8 +2235,8 @@ export function createTable(
     unmountColumnMenu();
 
     // Dismiss detail sheet if open
-    dismissDetailSheet();
-    dismissImageViewer();
+    detailSheet.dismiss();
+    imageViewer.dismiss();
 
     // Revoke every outstanding image Blob URL before we drop the DOM.
     // Cell recycling already revokes per-cell on rerender; destroy() is
@@ -3291,121 +2278,14 @@ export function createTable(
     }
   }
 
-  function filterLabel(f: ColumnFilter, colIndex?: number): string {
-    if (!f) return "";
-    switch (f.kind) {
-      case "range": {
-        if (colIndex !== undefined && columns[colIndex].columnType === "timestamp") {
-          const tz = columns[colIndex].timezone ?? "UTC";
-          const fmt = (v: number) =>
-            new Date(v).toLocaleDateString(undefined, {
-              month: "short",
-              day: "numeric",
-              year: "2-digit",
-              timeZone: tz,
-            });
-          return `${fmt(f.min)} – ${fmt(f.max)}`;
-        }
-        const minStr = f.min.toLocaleString(undefined, {
-          maximumFractionDigits: 1,
-        });
-        const maxStr = f.max.toLocaleString(undefined, {
-          maximumFractionDigits: 1,
-        });
-        return minStr === maxStr ? minStr : `${minStr} – ${maxStr}`;
-      }
-      case "set": {
-        const vals = [...f.values];
-        if (vals.length === 1) return vals[0];
-        return `${vals.length} values`;
-      }
-      case "not-in": {
-        const vals = [...f.values];
-        if (vals.length === 1) return `not ${vals[0]}`;
-        return `not ${vals.length} values`;
-      }
-      case "boolean":
-        return f.value ? "Yes" : "No";
-    }
-  }
-
-  function hiddenLabel(c: number): string | null {
-    const full = unfilteredSummaries[c];
-    const filtered = data.columnSummaries[c];
-    if (!full || !filtered) return null;
-
-    if (full.kind === "categorical" && filtered.kind === "categorical") {
-      const hidden = full.uniqueCount - filtered.uniqueCount;
-      if (hidden > 0) return `${hidden} values hidden`;
-      return null;
-    }
-    if (full.kind === "boolean" && filtered.kind === "boolean") {
-      const anyHidden =
-        (full.trueCount > 0 && filtered.trueCount === 0) ||
-        (full.falseCount > 0 && filtered.falseCount === 0) ||
-        (full.nullCount > 0 && filtered.nullCount === 0);
-      return anyHidden ? "Some values hidden" : null;
-    }
-    // Numeric/timestamp — check if range narrowed
-    if (
-      (full.kind === "numeric" && filtered.kind === "numeric") ||
-      (full.kind === "timestamp" && filtered.kind === "timestamp")
-    ) {
-      // Binary numeric columns show selection via the ratio bar — no need for "values hidden"
-      if (full.kind === "numeric" && full.uniqueCount === 2) return null;
-      if (full.min !== filtered.min || full.max !== filtered.max) {
-        return "values hidden";
-      }
-    }
-    return null;
-  }
-
   function updateFilteredLabels() {
-    const active = hasActiveFilters();
-    for (let c = 0; c < columns.length; c++) {
-      const th = headerCells[c];
-      const label = th.querySelector(".sift-th-label") as HTMLElement;
-
-      // Remove existing filter line
-      const existing = th.querySelector(".sift-filter-line");
-      if (existing) existing.remove();
-
-      const f = filters[c];
-
-      if (label) {
-        label.style.color = f ? "var(--sift-accent)" : "";
-        label.textContent = columns[c].label;
-      }
-
-      if (active) {
-        const parts: string[] = [];
-        if (f) parts.push(filterLabel(f, c));
-        const hidden = hiddenLabel(c);
-        if (hidden) parts.push(hidden);
-
-        if (parts.length > 0) {
-          const line = document.createElement("div");
-          line.className = "sift-filter-line";
-          line.textContent = parts.join(" · ");
-          th.appendChild(line);
-        }
-
-        // Detailed hover tooltip showing which filters affect this column
-        if (!f) {
-          const activeFilters: string[] = [];
-          for (let i = 0; i < columns.length; i++) {
-            if (filters[i]) {
-              activeFilters.push(`${columns[i].label}: ${filterLabel(filters[i], i)}`);
-            }
-          }
-          th.title = `Values filtered by ${activeFilters.join(", ")}`;
-        } else {
-          th.title = "";
-        }
-      } else {
-        th.title = "";
-      }
-    }
+    updateFilteredLabelsDom({
+      columns,
+      headerCells,
+      filters,
+      unfilteredSummaries,
+      filteredSummaries: data.columnSummaries,
+    });
   }
 
   // Debounced summary recomputation — expensive, deferred during brush drag
@@ -3435,7 +2315,7 @@ export function createTable(
     updateRowCountDisplay();
     rebuildFilterPills();
     // Announce to screen readers
-    ariaLive.textContent = hasActiveFilters()
+    footer.ariaLive.textContent = hasActiveFilters()
       ? `Filtered to ${filteredCount.toLocaleString()} of ${rowCount.toLocaleString()} rows`
       : `${rowCount.toLocaleString()} rows`;
     // WASM path is fast enough to compute summaries synchronously — no flicker.
@@ -3581,7 +2461,7 @@ export function createTable(
         break;
 
       case "cast":
-        if (streaming) break; // Cast blocked during streaming — schema mismatch would crash WASM
+        if (footer.isStreaming()) break; // Cast blocked during streaming — schema mismatch would crash WASM
         if (windowed) {
           startCast((w, gen) => w.castColumn?.(colIndex, action.targetType, gen));
           break;
@@ -3599,14 +2479,7 @@ export function createTable(
           // Update type icon
           const icon = headerCells[colIndex].querySelector(".sift-type-icon");
           if (icon) {
-            icon.textContent =
-              action.targetType === "numeric"
-                ? "#"
-                : action.targetType === "boolean"
-                  ? "◉"
-                  : action.targetType === "timestamp"
-                    ? "◷"
-                    : "Aa";
+            icon.textContent = typeIconChar(action.targetType);
             icon.setAttribute("title", action.targetType);
           }
           // Recompute summaries from source (WASM or accumulators)
@@ -3623,7 +2496,7 @@ export function createTable(
         break;
 
       case "undo-cast":
-        if (streaming) break;
+        if (footer.isStreaming()) break;
         if (windowed) {
           startCast((w, gen) => w.undoCastColumn?.(colIndex, gen));
           break;
@@ -3636,14 +2509,7 @@ export function createTable(
           // Update type icon
           const iconUndo = headerCells[colIndex].querySelector(".sift-type-icon");
           if (iconUndo) {
-            iconUndo.textContent =
-              restoredType === "numeric"
-                ? "#"
-                : restoredType === "boolean"
-                  ? "◉"
-                  : restoredType === "timestamp"
-                    ? "◷"
-                    : "Aa";
+            iconUndo.textContent = typeIconChar(restoredType);
             iconUndo.setAttribute("title", restoredType);
           }
           // Recompute summaries from source (WASM or accumulators)
@@ -3754,10 +2620,10 @@ export function createTable(
 
   const api: TableEngine = {
     onBatchAppended,
-    setStreamingDone,
-    resumeStreaming,
+    setStreamingDone: footer.setStreamingDone,
+    resumeStreaming: footer.resumeStreaming,
     replaceData,
-    setFooterControl,
+    setFooterControl: footer.setFooterControl,
     destroy,
     setFilter,
     clearFilter,
