@@ -61,7 +61,7 @@ import { PageReaderRefused, connectPageReader } from "./page-reader.ts";
 import { pageSyncAddress } from "./page-connection.ts";
 import { renderAssets } from "./render-assets.ts";
 import { renderTheme } from "./render-route.ts";
-import { applyTheme, type ResolvedTheme } from "./theme.ts";
+import { applyTheme } from "./theme.ts";
 import { renderWidgets, widgetsSettled } from "./widget-report.ts";
 import { preloadKatex } from "./wordgard-math.ts";
 import {
@@ -473,7 +473,10 @@ export function renderPage({
      * document up once the page reads as finished. */
     const conclude = async () => {
       const final = state as Extract<RenderState, { name: "settled" | "failed" }>;
-      if (final.name === "settled") await nextFrame(document.defaultView);
+      if (final.name === "settled") {
+        await nextFrame(document.defaultView);
+        await nextFrame(document.defaultView);
+      }
       const error = final.name === "failed" ? final.error : null;
       if (error) drawFailure(document, mount, error);
       const report: RenderReport = {

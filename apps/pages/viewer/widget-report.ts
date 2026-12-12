@@ -87,6 +87,9 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
   };
 }
 
+const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
+const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
+
 /**
  * A live executable view (anywidget-view.ts outside card mode) draws a
  * `figure.pages-anywidget-view` and says how far it got in
@@ -96,7 +99,11 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
  */
 function liveViewState(figure: HTMLElement): { state: WidgetState; message: string } {
   const output = figure.dataset.outputState;
-  if (output === "ready") return { state: "drawn", message: "" };
+  if (output === "ready") {
+    if (figure.querySelector(EMPTY_OUTPUT_FRAME))
+      return { state: "failed", message: EMPTY_VIEW_MESSAGE };
+    return { state: "drawn", message: "" };
+  }
   if (
     output === "failed" ||
     (output === "unavailable" && figure.dataset.outputPending === undefined)
@@ -132,6 +139,12 @@ function renderViewState(embed: HTMLElement): { state: WidgetState; message: str
     | undefined;
   if (view?.dataset.viewState === "drawn" && chart?.dataset.chartStatus === "error")
     return { state: "failed", message: text(chart.querySelector(".pages-chart-message")) };
+  if (
+    view?.dataset.viewState === "drawn" &&
+    chart?.dataset.chartStatus === "rendered" &&
+    embed.querySelector(EMPTY_OUTPUT_FRAME)
+  )
+    return { state: "failed", message: EMPTY_VIEW_MESSAGE };
   return null;
 }
 

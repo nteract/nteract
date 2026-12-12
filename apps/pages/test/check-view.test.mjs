@@ -480,3 +480,87 @@ test("check-view.mjs stubs host.setTooltip and rejects malformed tooltip shapes"
   assert.notEqual(bad.code, 0);
   assert.match(bad.stdout + bad.stderr, /string key and string value/);
 });
+
+test("check-view.mjs validates @observablehq/plot stack offsets and warns on function dx/dy in text marks", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-plot-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+
+  // Valid stack offsets (undefined, null, function, normalize, center, wiggle, expand) and constant dx/dy pass cleanly.
+  const validEntry = path.join(dir, "valid-plot.js");
+  writeFileSync(
+    validEntry,
+    `import * as Plot from "@observablehq/plot";
+     export function render({ el }) {
+       const fig = Plot.plot({
+         marks: [
+           Plot.stackY({ y: "v" }),
+           Plot.stackY({ offset: undefined }, { y: "v" }),
+           Plot.stackY1({ offset: null }, { y: "v" }),
+           Plot.stackY2({ offset: (series) => series }),
+           Plot.stackX({ offset: "normalize" }),
+           Plot.stackX1({ offset: "center" }),
+           Plot.stackX2({ offset: "wiggle" }, { x: "v" }),
+           Plot.stackY({ y: "v" }, { offset: "expand" }),
+           Plot.text([], { x: "a", y: "b", dx: 6, dy: -4 }),
+           Plot.text([], Plot.stackY({ x: "a" })),
+           Plot.textX([], { x: "a", dx: 0 }),
+           Plot.textY([], { y: "b", dy: 10 }),
+         ],
+       });
+       el.append(fig);
+     }`,
+  );
+  const ok = await runChecker(checker, [validEntry, "--json"]);
+  assert.equal(ok.code, 0, ok.stderr + ok.stdout);
+  const okReport = JSON.parse(ok.stdout);
+  assert.equal(okReport.ok, true);
+  assert.deepEqual(okReport.warnings, []);
+
+  // Invalid stack offset (e.g. "none") throws unknown offset in single-arg and two-arg forms.
+  for (const [label, call] of [
+    ["stackY-none", 'Plot.stackY({ offset: "none", y: "v" })'],
+    ["stackX-two-arg", 'Plot.stackX({ x: "v" }, { offset: "none" })'],
+    ["stackY1-numeric", "Plot.stackY1({ offset: 42 })"],
+  ]) {
+    const badStack = path.join(dir, `${label}.js`);
+    writeFileSync(
+      badStack,
+      `import * as Plot from "@observablehq/plot";
+       export function render({ el }) {
+         el.append(Plot.plot({ marks: [${call}] }));
+       }`,
+    );
+    const res = await runChecker(checker, [badStack, "--json"]);
+    assert.notEqual(res.code, 0, label);
+    assert.match(res.stdout + res.stderr, /unknown offset:/, label);
+  }
+
+  // Function dx / dy on text, textX, textY records runtime warnings.
+  const warnText = path.join(dir, "warn-text.js");
+  writeFileSync(
+    warnText,
+    `import * as Plot from "@observablehq/plot";
+     export function render({ el }) {
+       const fig = Plot.plot({
+         marks: [
+           Plot.text([], { x: "a", dx: (d) => d.x }),
+           Plot.textX([], { x: "a", dy: () => 4 }),
+           Plot.textY([], { y: "b", dx: () => 1, dy: () => -1 }),
+         ],
+       });
+       el.append(fig);
+     }`,
+  );
+  const warnRes = await runChecker(checker, [warnText, "--json"]);
+  assert.equal(warnRes.code, 0, warnRes.stderr + warnRes.stdout);
+  const warnReport = JSON.parse(warnRes.stdout);
+  assert.equal(warnReport.ok, true);
+  assert.deepEqual(warnReport.warnings, [
+    "Plot.text: dx must be a constant number, not a function.",
+    "Plot.textX: dy must be a constant number, not a function.",
+    "Plot.textY: dx must be a constant number, not a function.",
+    "Plot.textY: dy must be a constant number, not a function.",
+  ]);
+});
