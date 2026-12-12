@@ -234,11 +234,10 @@ try {
     "clickable header avatars and TOC presence pips appear for peer and Claude/Kilo/Gemini agents",
   );
 
-  // 4. Click peer's avatar to activate Follow Mode, then move peer to a distant
-  // heading inside the SAME block and verify Follow Mode scrolls to follow them.
+  // 4. Click peer's avatar to activate Follow Mode (highlighted avatar ring,
+  // no floating banner), then move peer to a distant heading inside the SAME
+  // block and verify Follow Mode scrolls to follow them.
   await peerAvatar.click();
-  await expect(owner.page.locator(".follow-banner")).toBeVisible({ timeout: 10000 });
-  await expect(owner.page.locator(".follow-banner")).toContainText("Executive Summary");
   await expect(peerAvatar).toHaveAttribute("aria-pressed", "true");
   await owner.page.mouse.move(800, 400);
   await owner.page.waitForTimeout(220);
@@ -246,20 +245,16 @@ try {
 
   const scrollBefore = await owner.page.evaluate(() => window.scrollY);
   await movePeerToPhrase("Final launch target marker");
-  await expect(owner.page.locator(".follow-banner")).toContainText("Launch Checklist", {
-    timeout: 15000,
-  });
   await expect
     .poll(() => owner.page.evaluate(() => window.scrollY), { timeout: 10000 })
     .toBeGreaterThan(scrollBefore + 200);
   checkpoint("Follow Mode tracks and scrolls across distant headings within the same block");
 
-  // Stop Follow Mode and scroll back to top for remaining visual checks.
-  await owner.page.locator(".follow-banner-stop").click();
-  await expect(owner.page.locator(".follow-banner")).toBeHidden();
+  // Click peer's avatar again to stop Follow Mode and scroll back to top.
+  await peerAvatar.click();
   await expect(peerAvatar).toHaveAttribute("aria-pressed", "false");
   await owner.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  checkpoint("Stop button exits Follow Mode cleanly");
+  checkpoint("clicking followed avatar again exits Follow Mode cleanly");
 
   // 5. Clicking a heading link updates location.hash and marks that heading active.
   const visualLink = outline.locator("a.page-outline-link", { hasText: "Visual Thumbnails" });

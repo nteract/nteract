@@ -217,63 +217,6 @@
   color: var(--foreground);
 }
 
-/* ===== Floating Follow Mode Pill ===== */
-.follow-banner {
-  position: fixed;
-  top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 10px);
-  right: 16px;
-  z-index: 45;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px 5px 11px;
-  border-radius: 999px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  border: 1.5px solid var(--follow-color, var(--border));
-  box-shadow: var(--shadow-popover);
-  font-size: 0.78125rem;
-  line-height: 1.2;
-  max-width: min(420px, calc(100vw - 32px));
-}
-
-.follow-banner-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--follow-color, var(--ring));
-  flex-shrink: 0;
-  animation: pages-presence-pulse 1.5s ease-in-out infinite;
-}
-
-.follow-banner-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.follow-banner-stop {
-  border: 0;
-  background: var(--muted);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 0.71875rem;
-  font-weight: 500;
-  padding: 3px 9px;
-  border-radius: 999px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.follow-banner-stop:hover {
-  background: var(--accent);
-}
-
-.follow-banner-stop:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: 0;
-}
-
 /* Prevent macOS rubber-band overscroll from pulling the sticky header down over
    the fixed left outline on desktop document views. */
 @media (pointer: fine) {
@@ -389,25 +332,27 @@
   border-radius: var(--radius-md, 6px);
   background: transparent;
   color: var(--muted-foreground);
+  opacity: 0.7;
   display: inline-grid;
   place-items: center;
   cursor: pointer;
   padding: 0;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
 }
 
 .page-outline-icon-btn:hover {
   background: var(--accent);
   color: var(--foreground);
-}
-
-.page-outline-icon-btn[aria-pressed="true"] {
-  color: var(--foreground);
-  background: color-mix(in oklab, var(--accent) 70%, transparent);
+  opacity: 1;
 }
 
 .page-outline-icon-btn:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 0;
+  opacity: 1;
 }
 
 .page-outline-list {
@@ -699,8 +644,7 @@
 }
 
 @media print {
-  .page-outline,
-  .follow-banner {
+  .page-outline {
     display: none !important;
   }
 }

@@ -225,8 +225,34 @@ test("presenceParticipants resolves live Automerge cursor text targets without a
 
   assert.equal(list.length, 1);
   assert.equal(list[0].caretOffset, second.offset + 5);
+  assert.equal(list[0].color.background, "#D97757");
   assert.equal(
     outlineItemForBlock(outline, ["b1"], list[0].blockId, { caretOffset: list[0].caretOffset }),
     second.id,
   );
+});
+
+test("presenceParticipants uses brand primary colors for single-session agents and hashes duplicates", () => {
+  const singles = presenceParticipants({
+    peers: [],
+    agents: [
+      { key: "a1", driver: "Claude Code", progress: [] },
+      { key: "a2", driver: "Kilo", progress: [] },
+      { key: "a3", driver: "Gemini CLI", progress: [] },
+    ],
+  });
+  assert.deepEqual(
+    singles.map((p) => p.color.background),
+    ["#D97757", "#EAB308", "#4285F4"],
+  );
+
+  const dupes = presenceParticipants({
+    peers: [],
+    agents: [
+      { key: "c1", driver: "Claude Code", agent: "One", progress: [] },
+      { key: "c2", driver: "Claude Code", agent: "Two", progress: [] },
+    ],
+  });
+  assert.notEqual(dupes[0].color.background, "#D97757");
+  assert.notEqual(dupes[0].color.background, dupes[1].color.background);
 });
