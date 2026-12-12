@@ -1,5 +1,6 @@
 import { oidcDatabase } from "@nteract/session";
 import { withAdmissionReason } from "./admission-reasons.ts";
+import { holdUntilSettled, type WaitUntilContext } from "./request-hold.ts";
 
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -137,7 +138,7 @@ export function setupAction(state: SetupState, now: number): "ready" | "wait" | 
  */
 export function isolateSetup<K extends object, A extends unknown[]>(
   run: (key: K, ...args: A) => unknown,
-): (key: K, ...args: A) => Promise<void> {
+): (key: K, ctx?: WaitUntilContext, ...args: A) => Promise<void> {
   const states: WeakMap<K, SetupState> = new WeakMap();
   let generations = 0;
 
@@ -146,7 +147,7 @@ export function isolateSetup<K extends object, A extends unknown[]>(
     if (!result.rejected) states.set(key, result.state);
     return result;
   };
-  return async (key, ...args) => {
+  return async (key, ctx, ...args) => {
     const deadline = Date.now() + isolateSetupTimeouts.wait;
     for (;;) {
       const action = setupAction(states.get(key) ?? { name: "idle" }, Date.now());
@@ -176,8 +177,13 @@ export function isolateSetup<K extends object, A extends unknown[]>(
         Math.max(0, expiresAt - Date.now()),
       );
     });
+    // A disconnected starter can lose both its I/O and timer, leaving
+    // other requests waiting for the full lease. Hold only its bounded
+    // setup, never a waiter or the sign-in work that follows.
+    const result = Promise.race([attempt, expired]);
     try {
-      await Promise.race([attempt, expired]);
+      holdUntilSettled(ctx, result);
+      await result;
     } finally {
       clearTimeout(timer);
     }
@@ -248,14 +254,14 @@ function readsSessionStore(request: Request, signInHome: boolean): boolean {
 
 /**
  * Set up the session schema before a gateway route reads the session store.
- * That store caches one schema promise per D1 binding, which the first
- * concurrent requests in a fresh isolate would otherwise all await. Without a
- * D1 binding this does nothing, and the route reports the missing store.
+ * The store caches successful setup. Serialize concurrent first calls here
+ * so only one request runs the schema statements per binding.
  */
 export async function sessionStoreReady(
   request: Request,
   env: PagesEnv & { DB?: PagesD1Database },
   signInHome: boolean = false,
+  ctx?: WaitUntilContext,
 ): Promise<void> {
-  if (env.DB && readsSessionStore(request, signInHome)) await sessionSchema(env.DB, env);
+  if (env.DB && readsSessionStore(request, signInHome)) await sessionSchema(env.DB, ctx, env);
 }

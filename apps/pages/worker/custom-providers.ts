@@ -40,9 +40,10 @@ export function browserSessionProvider(
 export async function handleProviderSignIn(
   request: Request,
   env: PagesEnv,
+  ctx?: import("./request-hold.ts").WaitUntilContext,
 ): Promise<Response | null> {
   return (
-    (await handleAuthsuSignIn(request, env)) ??
+    (await handleAuthsuSignIn(request, env, fetch, ctx)) ??
     (await handleTailscaleSignIn(request, env)) ??
     (await handleKiloSignIn(request, env))
   );

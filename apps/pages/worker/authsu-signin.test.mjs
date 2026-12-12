@@ -129,6 +129,19 @@ const reasons = (lines) =>
   lines.map((line) => JSON.parse(line)).filter((event) => event.action === "sign_in.failed");
 const rows = (env) => env.DB.sqlite.prepare("SELECT * FROM authsu_login_transactions").all();
 
+test("a cold login holds both schema attempts on the gateway request, a warm login holds neither", async (t) => {
+  const f = await fixture(t);
+  const holds = [];
+  const ctx = { waitUntil: (work) => holds.push(work) };
+  const login = () => worker.fetch(f.request("/api/auth/login"), f.env, ctx);
+  assert.equal((await login()).status, 302);
+  assert.equal(holds.length, 2);
+  await Promise.all(holds);
+  holds.length = 0;
+  assert.equal((await login()).status, 302);
+  assert.equal(holds.length, 0);
+});
+
 async function begin(f, { returnTo = "/pages", cookie } = {}) {
   const response = await handleAuthsuSignIn(
     f.request(`/api/auth/login?return_to=${encodeURIComponent(returnTo)}`, { cookie }),

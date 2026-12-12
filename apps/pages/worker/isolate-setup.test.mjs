@@ -78,6 +78,25 @@ test("a waiter resumes from its own timer, not from the setup it waited for", as
   assert.equal(runs, 1, "a ready setup does not run again");
 });
 
+test("only the starter holds setup through a disconnect, bounded by the attempt deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const holds = [];
+  const ctx = { waitUntil: (work) => holds.push(work) };
+  const key = {};
+  const ready = isolateSetup(() => new Promise(() => {}));
+  const owner = ready(key, ctx);
+  const waiter = ready(key, ctx);
+  assert.equal(holds.length, 1);
+  const hold = track(holds[0]);
+  t.mock.timers.tick(isolateSetupTimeouts.wait);
+  await assert.rejects(waiter, { status: 503 });
+  assert.equal(hold.settled, false);
+  t.mock.timers.tick(isolateSetupTimeouts.attempt - isolateSetupTimeouts.wait);
+  await assert.rejects(owner, { status: 503 });
+  await holds[0];
+  assert.equal(hold.settled, true);
+});
+
 test("a failed setup lets the next request start it again", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const first = deferred();
