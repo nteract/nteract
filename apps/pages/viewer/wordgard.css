@@ -397,6 +397,11 @@
   max-width: 100%;
   height: auto;
 }
+.wordgard-diagram-block[data-wide="true"] .wordgard-diagram-canvas > svg {
+  width: 100%;
+  height: auto;
+  max-height: 75vh;
+}
 /* A dataframe node (viewer/wordgard-dataframes.ts). Sift sizes its grid
    from the container, so the canvas reserves a placeholder height before the
    table loads and then fits its row count via --dataframe-height, clamped to
@@ -862,10 +867,10 @@
 }
 .pages-table-actions {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 7px;
+  right: 7px;
   z-index: 4;
-  padding: 2px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--popover);
@@ -873,6 +878,11 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease;
+}
+.pages-table-actions .wordgard-diagram-action {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
 }
 .pages-table-block:is(:hover, :focus-within) > .pages-table-actions {
   opacity: 1;
