@@ -1,13 +1,14 @@
-import { ChangeSet, Plot, Slice } from "wordgard/doc";
-import { GardSelection } from "wordgard/state";
+import { ChangeSet, Elt, Plot, Slice } from "wordgard/doc";
+import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { KeyBinding, Decoration, Wordgard as WordgardView } from "wordgard/editor";
 import { addRow } from "wordgard/table";
 import { Table, TableRow, Cell, HeaderCell } from "wordgard/types";
 import { Alignment } from "./wordgard-model.ts";
 import { validAlignment } from "../model/node-registry.ts";
+import { computeTableLayout } from "../model/table-layout.ts";
+import { browserTableMeasurer, onTableFontsLoaded } from "./table-metrics.ts";
 
 export type PosPlot = import("wordgard/doc").Pos.Plot;
-export type GardState = import("wordgard/state").GardState;
 export type Wordgard = import("wordgard/editor").Wordgard;
 
 export const selectedTable = (state: GardState): PosPlot | null =>
@@ -49,13 +50,40 @@ export const pasteWholeTables = WordgardView.clipboardInputFilter.of((slice, sta
   return Slice.of(content, slice.context.slice(table + 1));
 });
 
-// Header appearance follows the first row without replacing shared cell markers.
-// Concurrent row insertion must never turn the same retained header text into
-// two independently authored replacement cells.
-export const tablePresentation = Decoration.Point.source.of((state) => {
+const tableMetricsRefresh = Transaction.Annotation.define<boolean>();
+
+function buildTableDecorations(doc: Plot): Decoration.Point.Set {
+  const measure = browserTableMeasurer() ?? undefined;
   const entries: [Decoration.Point, number][] = [];
-  state.doc.iterate((node, position) => {
+  doc.iterate((node, position) => {
     if (node.type !== Table.type || !node.isPlot) return;
+    const layout = computeTableLayout(node, { measure });
+    const cols = layout.columns.map((col) => Elt.mk("col", { style: `width: ${col.widthPct}%` }));
+    const tableAttrs: Record<string, string> = {};
+    if (layout.minWidthPx > 0) {
+      tableAttrs.style = `--pages-table-min-width: ${layout.minWidthPx}px`;
+    }
+    const blockAttrs: Record<string, string> = {
+      class: "pages-table-block",
+      "data-table-cols": String(layout.columns.length),
+    };
+    if (layout.prefersWide) blockAttrs["data-table-prefers-wide"] = "true";
+
+    const tableChildren = cols.length
+      ? [Elt.mk("colgroup", cols), Elt.mk("tbody", [0])]
+      : [Elt.mk("tbody", [0])];
+
+    entries.push([
+      Decoration.Point.shape(
+        Elt.mk("div", blockAttrs, [
+          Elt.mk("div", { class: "pages-table-scroll" }, [
+            Elt.mk("table", tableAttrs, tableChildren),
+          ]),
+        ]),
+      ),
+      position,
+    ]);
+
     let rowPos = position + 1;
     node.content.forEach((row, index) => {
       if (row.isPlot) {
@@ -77,7 +105,198 @@ export const tablePresentation = Decoration.Point.source.of((state) => {
     return false;
   });
   return Decoration.Point.set(entries);
+}
+
+// Header appearance follows the first row without replacing shared cell markers.
+// Concurrent row insertion must never turn the same retained header text into
+// two independently authored replacement cells. Column widths are cached in a
+// state field so selection and presence updates do not re-measure every table.
+const tablePresentationField: GardState.Field<Decoration.Point.Set> = GardState.Field.define({
+  create: (state: GardState) => buildTableDecorations(state.doc),
+  update: (value: Decoration.Point.Set, tr: Transaction) =>
+    tr.docChanged || tr.annotation(tableMetricsRefresh) ? buildTableDecorations(tr.newDoc) : value,
 });
+
+function stickyFirstColumnWidth(scrollEl: HTMLElement): number {
+  const block = scrollEl.closest(".pages-table-block");
+  if (block?.getAttribute("data-scrollable") !== "true") return 0;
+  const firstCell = scrollEl.querySelector("tr > :first-child");
+  return firstCell ? firstCell.getBoundingClientRect().width : 0;
+}
+
+function isSelectionInFirstColumn(state: GardState): boolean {
+  const cell = selectedCell(state);
+  const row = state.sel.head.matchingParent((node) => node.type === TableRow.type);
+  if (!cell || !row) return false;
+  return cell.before === row.start;
+}
+
+function syncScrollIndicators(scrollEl: HTMLElement): void {
+  const block = scrollEl.closest(".pages-table-block");
+  if (!block) return;
+  const maxScroll = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+  const scrollable = maxScroll > 1;
+  if (scrollable) {
+    block.setAttribute("data-scrollable", "true");
+    if (scrollEl.scrollLeft > 1) block.setAttribute("data-scroll-left", "true");
+    else block.removeAttribute("data-scroll-left");
+    if (scrollEl.scrollLeft < maxScroll - 1) block.setAttribute("data-scroll-right", "true");
+    else block.removeAttribute("data-scroll-right");
+  } else {
+    block.removeAttribute("data-scrollable");
+    block.removeAttribute("data-scroll-left");
+    block.removeAttribute("data-scroll-right");
+  }
+}
+
+// Wordgard's built-in scrollTo only walks upward from wg-scroller, so an inner
+// horizontal table scroller needs this handler to keep typed or Tab-selected
+// cells in view (clear of the sticky first column on narrow screens).
+const tableScrollHandler = WordgardView.scrollHandler.of((wg, target) => {
+  const scrollTarget = target as typeof target & { assoc?: 1 | -1 };
+  const resolved = wg.state.doc.resolve(Math.min(scrollTarget.from, wg.state.doc.length));
+  const tablePlot = resolved.matchingParent((node) => node.type === Table.type);
+  if (!tablePlot) return false;
+  const blockDom = wg.nodeDOM(tablePlot.before);
+  if (!(blockDom instanceof Element)) return false;
+  const scrollEl = blockDom.querySelector<HTMLElement>(":scope > .pages-table-scroll");
+  if (!scrollEl || scrollEl.scrollWidth <= scrollEl.clientWidth + 1) return false;
+
+  const coords = wg.coordsAtPos(
+    scrollTarget.from,
+    scrollTarget.from === scrollTarget.to ? (scrollTarget.assoc ?? 1) : 1,
+  );
+  if (!coords) return false;
+  const box = scrollEl.getBoundingClientRect();
+  const stickyW = isSelectionInFirstColumn(wg.state) ? 0 : stickyFirstColumnWidth(scrollEl);
+  const margin = 12;
+  const visibleLeft = box.left + stickyW + margin;
+  const visibleRight = box.right - margin;
+  if (coords.left < visibleLeft) {
+    scrollEl.scrollLeft = Math.max(0, scrollEl.scrollLeft - (visibleLeft - coords.left));
+  } else if (coords.right > visibleRight) {
+    scrollEl.scrollLeft = Math.min(
+      scrollEl.scrollWidth - scrollEl.clientWidth,
+      scrollEl.scrollLeft + (coords.right - visibleRight),
+    );
+  }
+  syncScrollIndicators(scrollEl);
+  // Return false so Wordgard still performs vertical page scrolling.
+  return false;
+});
+
+// Wordgard paints its local caret inside wg-cursor-layer (outside wg-content)
+// and does not listen to descendant horizontal scrollers. Keep the local caret
+// aligned and clipped when a reader scrolls an overflowing table, and keep
+// scroll-edge shadow attributes and font-load re-measurements in sync.
+const tableScrollSync = WordgardView.Plugin.define((wg) => {
+  let stopFonts: (() => void) | null = null;
+  let observer: ResizeObserver | null = null;
+  const observed = new Set<HTMLElement>();
+  let caretFrame = 0;
+
+  const clearCaretClip = () => {
+    const cursor = wg.dom.querySelector<HTMLElement>("wg-cursor");
+    if (cursor && cursor.style.visibility === "hidden") cursor.style.visibility = "";
+  };
+
+  const syncCaretToScroller = (scrollEl: HTMLElement) => {
+    if (caretFrame) cancelAnimationFrame(caretFrame);
+    caretFrame = requestAnimationFrame(() => {
+      caretFrame = 0;
+      const cursor = wg.dom.querySelector<HTMLElement>("wg-cursor");
+      const layer = wg.dom.querySelector<HTMLElement>("wg-cursor-layer");
+      if (!cursor || !layer || !wg.state.selection.isCursor) return;
+      const tablePlot = selectedTable(wg.state);
+      if (!tablePlot) return;
+      const blockDom = wg.nodeDOM(tablePlot.before);
+      if (!(blockDom instanceof Element) || !blockDom.contains(scrollEl)) return;
+
+      const coords = wg.coordsAtPos(wg.state.selection.head, 1);
+      if (!coords) return;
+      const box = scrollEl.getBoundingClientRect();
+      const stickyW = isSelectionInFirstColumn(wg.state) ? 0 : stickyFirstColumnWidth(scrollEl);
+      const visibleLeft = box.left + stickyW;
+      const visibleRight = box.right;
+      if (coords.left < visibleLeft || coords.left > visibleRight) {
+        cursor.style.visibility = "hidden";
+        return;
+      }
+      cursor.style.visibility = "";
+      const layerBox = layer.getBoundingClientRect();
+      cursor.style.left = `${coords.left - layerBox.left}px`;
+      cursor.style.top = `${coords.top - layerBox.top}px`;
+    });
+  };
+
+  const onScroll = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !target.classList.contains("pages-table-scroll"))
+      return;
+    syncScrollIndicators(target);
+    syncCaretToScroller(target);
+  };
+
+  const refreshScrollers = () => {
+    const current = new Set(wg.contentDOM.querySelectorAll<HTMLElement>(".pages-table-scroll"));
+    for (const el of observed) {
+      if (!current.has(el)) {
+        observer?.unobserve(el);
+        observed.delete(el);
+      }
+    }
+    for (const el of current) {
+      if (!observed.has(el)) {
+        observer?.observe(el);
+        observed.add(el);
+      }
+      syncScrollIndicators(el);
+    }
+  };
+
+  return {
+    connect() {
+      wg.contentDOM.addEventListener("scroll", onScroll, true);
+      if (typeof ResizeObserver === "function") {
+        observer = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.target instanceof HTMLElement) syncScrollIndicators(entry.target);
+          }
+        });
+      }
+      stopFonts = onTableFontsLoaded(() => {
+        if (wg.dom.isConnected && !wg.composing) {
+          wg.dispatch({ annotations: tableMetricsRefresh.of(true) });
+        }
+      });
+      refreshScrollers();
+    },
+    docUpdate() {
+      clearCaretClip();
+      refreshScrollers();
+    },
+    update(update) {
+      if (update.selectionSet || update.docChanged) clearCaretClip();
+    },
+    disconnect() {
+      if (caretFrame) cancelAnimationFrame(caretFrame);
+      caretFrame = 0;
+      wg.contentDOM.removeEventListener("scroll", onScroll, true);
+      observer?.disconnect();
+      observer = null;
+      observed.clear();
+      stopFonts?.();
+      stopFonts = null;
+    },
+  };
+});
+
+export const tablePresentation = [
+  tablePresentationField,
+  Decoration.Point.source.of((state) => state.field(tablePresentationField)),
+  tableScrollHandler,
+  tableScrollSync,
+];
 
 export function insertTable(editor: Wordgard, columns: number = 3, rows: number = 3): boolean {
   if (!editor.editable || selectedTable(editor.state)) return false;
@@ -95,6 +314,7 @@ export function insertTable(editor: Wordgard, columns: number = 3, rows: number 
   editor.dispatch({
     changes,
     selection: (cx) => GardSelection.near(cx, position == null ? from : position + 3, 1),
+    scrollIntoView: true,
     userEvent: "insert.table",
   });
   return true;
@@ -122,7 +342,7 @@ export function moveTableCell(editor: Wordgard, direction: number): boolean {
   if (index < 0) return false;
   const next = positions[index + direction];
   if (next !== undefined) {
-    editor.dispatch({ selection: GardSelection.cursor(next + 1) });
+    editor.dispatch({ selection: GardSelection.cursor(next + 1), scrollIntoView: true });
     return true;
   }
   if (direction < 0) return false;
@@ -133,7 +353,10 @@ export function moveTableCell(editor: Wordgard, direction: number): boolean {
   if (!updated) return false;
   const last = updated.node.content.at(-1);
   if (!last) return false;
-  editor.dispatch({ selection: GardSelection.cursor(updated.after - last.length + 1) });
+  editor.dispatch({
+    selection: GardSelection.cursor(updated.after - last.length + 1),
+    scrollIntoView: true,
+  });
   return true;
 }
 

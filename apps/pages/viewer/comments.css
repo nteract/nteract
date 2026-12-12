@@ -548,12 +548,28 @@ button.anchor-chip:hover {
 .comments .wordgard-task-control:has(input:disabled) {
   cursor: default;
 }
+:is(.comments, .comment-popover) .wordgard-document wg-content .pages-table-block {
+  margin: 8px 0;
+}
+:is(.comments, .comment-popover) .wordgard-document wg-content .pages-table-block::before,
+:is(.comments, .comment-popover) .wordgard-document wg-content .pages-table-block::after {
+  display: none;
+}
+:is(.comments, .comment-popover)
+  .wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"]
+  tr
+  > :is(td, th):first-child {
+  position: static;
+  box-shadow: none;
+}
 :is(.comments, .comment-popover) .wordgard-document wg-content table {
-  display: block;
+  display: table;
   min-width: 0;
   width: max-content;
-  max-width: 100%;
-  overflow-x: auto;
+  max-width: none;
+  font-size: 13.5px;
 }
 :is(.comments, .comment-popover) .wordgard-document wg-content img {
   /* Keep the aspect ratio while capping a tall image's height. */
