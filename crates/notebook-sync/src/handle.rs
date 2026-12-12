@@ -1330,14 +1330,7 @@ impl DocHandle {
         self.snapshot_rx.clone()
     }
 
-    // =====================================================================
-    // Direct access to shared state (for the sync task and advanced use)
-    // =====================================================================
-
-    /// Get a reference to the shared document state.
-    ///
-    /// This is primarily for the sync task to apply incoming sync messages.
-    /// Callers should prefer `with_doc` for mutations and `snapshot()` for reads.
+    /// Test-only access to the shared document state.
     #[cfg(test)]
     pub(crate) fn shared_state(&self) -> &Arc<Mutex<SharedDocState>> {
         &self.doc
