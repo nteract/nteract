@@ -1,17 +1,8 @@
 import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
-import React, {
-  Suspense,
-  lazy,
-  useEffect,
-  useLayoutEffect,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import React, { Suspense, lazy, useEffect, useReducer, useRef, useState } from "react";
 import { Notice } from "@/components/ui/notice";
-import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   ChevronDown,
@@ -19,7 +10,6 @@ import {
   FolderInput,
   Link,
   MessageSquare,
-  MessageSquarePlus,
   Database,
   RotateCcw,
   Search,
@@ -67,7 +57,7 @@ import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
 import { maintainBrowserSession } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
-import { PageBlocks, ScreenBoundary } from "./BlockBoundary.tsx";
+import { ScreenBoundary } from "./BlockBoundary.tsx";
 import { BootPreview, visiblePreview } from "./boot-preview.ts";
 import { HeadingScroll } from "./heading-scroll.ts";
 import { followTitleInAddress, sessionTitle } from "./address-slug.ts";
@@ -76,7 +66,6 @@ import { editorFor } from "./editor-focus.ts";
 // The cold Page preview and the live editor share these prose rules.
 import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
-import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
 import { InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
@@ -108,9 +97,7 @@ import { reloadGate } from "./build-freshness.ts";
 import { EditorLoader } from "./editor-loader.ts";
 import { editorBoot, preloadWasm } from "./wasm-preload.ts";
 import { SessionHost } from "./session-host.ts";
-import { Store, useStore } from "./store.ts";
-import { focusReturnTarget } from "./focus-return.ts";
-import { timer } from "rxjs";
+import { useStore } from "./store.ts";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
@@ -125,20 +112,14 @@ import {
 } from "./ShellDialogs.tsx";
 import { WelcomeScreen } from "./WelcomeScreen.tsx";
 import { useDismissibleDisclosure } from "./use-dismissible-disclosure.ts";
+import { hasDocument, useDocumentPanels } from "./use-document-panels.ts";
 import { useFollowMode } from "./use-follow-mode.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
 import type { LibraryProps } from "./Library.tsx";
-import type { CapturedMobilePassage } from "./mobile-passage.ts";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
-
-function hasDocument(
-  session: PageSession | null,
-): session is PageSession & { readonly doc: NonNullable<PageSession["doc"]> } {
-  return !!session?.doc;
-}
 
 type ScreenKind = "home" | "pages" | "projects" | "inbox";
 type Visit = {
@@ -162,7 +143,6 @@ type ProjectEvent =
 type Placement = Awaited<ReturnType<typeof pageLocation>>;
 type Unopened = { pageId: string; principal: string };
 type BrowserAccount = { identity: Owner | null; canWrite?: boolean; accountControls?: boolean };
-type Composer = import("./comment-composer.ts").CommentComposer;
 
 const LazyTrashView = lazy(() =>
   import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
@@ -178,7 +158,6 @@ const LazyUnopenedPage = lazy(() =>
 const LazyNoAccess = lazy(() =>
   loadStateScreens().then((module) => ({ default: module.NoAccess })),
 );
-type Target = { reveal?: boolean; id: string; state: string; request: number; source: string };
 type HistoryMode = "push" | "replace" | "none";
 type OpenOptions = {
   focus?: boolean;
@@ -204,10 +183,6 @@ function routedPreviewId(href: string = location.href) {
       ? route.projectId
       : undefined;
 }
-
-const IDLE_COMPOSER_STORE = new Store(
-  Object.freeze({ state: Object.freeze({ name: "idle" }), composer: null, body: "" }),
-);
 
 // A render link (render-route.ts): its token leaves the address before
 // anything else runs, and the app never mounts. The render page loads with
@@ -319,11 +294,6 @@ const inboxCount = new InboxCount({
 // Reload.
 const ProjectsIndex = lazyDialog((module) => module.ProjectsIndex);
 const Inbox = lazy(() => import("./Inbox.tsx").then((module) => ({ default: module.Inbox })));
-// So is the Comments panel's Next waiting thread control, loaded when the
-// panel shows a thread while threads wait or the count is unknown. Its chunk
-// failing to load draws no control: the Page beside it stays up, where a
-// rejected import would reach ScreenBoundary and replace it.
-const NextWaiting = lazy(() => import("./NextWaiting.tsx").catch(() => ({ default: () => null })));
 const inboxMarks = new InboxMarks({
   call: tool,
   onUnread: (waiting) => inboxCount.observe(waiting),
@@ -357,9 +327,6 @@ function forgetRefusedAccountData() {
   pageRefs.refused();
 }
 const NO_PROJECTS: readonly Project[] = Object.freeze([]);
-// How long a new thread's passage stays emphasized after the inline composer
-// sends it.
-const CREATED_FLASH_MS = 1600;
 // The sessions this tab owns. The reload gate follows them from here.
 const host = new SessionHost<PageSession>();
 reloadGate.watch(host);
@@ -431,12 +398,6 @@ function App() {
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null),
     [toolbarOpen, setToolbarOpen] = useState(false),
     [active, setActive] = useState<string | null>(null),
-    [sidePanel, setSidePanel] = useState<"sources" | "comments" | null>(null),
-    [pickingParagraph, setPickingParagraph] = useState(false),
-    [sourceSelection, setSourceSelection] = useState<{ id: string | null } | null>(null),
-    [target, setTarget] = useState<Target | null>(null),
-    // The passage under the pointer, so the comments list can mark its row.
-    [hoveredThread, setHoveredThread] = useState<string | null>(null),
     [pickerError, setPickerError] = useState(""),
     [creating, setCreating] = useState(false),
     // One creation at a time, and placed creates to replay (page-create-machine.ts).
@@ -449,27 +410,9 @@ function App() {
     >([]),
     [dashboardQuery, setDashboardQuery] = useState("");
   const session = useStore(host.store, installedSession);
-  const commentsOpen = sidePanel === "comments";
-  const sourcesOpen = sidePanel === "sources";
+  const page = session?.snapshot(),
+    threads: CommentThread[] = page?.comments ?? [];
   const statusStack = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const stack = statusStack.current;
-    const app = stack?.parentElement;
-    if (!sidePanel || !stack || !app) return;
-    const measure = () => app.style.setProperty("--status-stack-height", `${stack.offsetHeight}px`);
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(stack);
-    return () => {
-      observer?.disconnect();
-      app.style.removeProperty("--status-stack-height");
-    };
-  }, [sidePanel]);
-  const sourceOpener = useRef<HTMLElement | null>(null);
-  function setCommentsOpen(open: boolean) {
-    if (open) setPickingParagraph(false);
-    setSidePanel((current) => (open ? "comments" : current === "comments" ? null : current));
-  }
   const bootPreviewState = useStore(bootPreview.store);
   const editorUnavailable = useStore(editor.store, editorFailed);
   // The Inbox count, for the Comments panel's Next waiting thread control:
@@ -513,49 +456,41 @@ function App() {
     continuation = useRef<string | null>(null),
     titleInput = useRef<HTMLInputElement | null>(null),
     activeBlock = useRef<string | null>(null),
-    commentsButton = useRef<HTMLButtonElement | null>(null),
-    readingCommentButton = useRef<HTMLButtonElement | null>(null),
-    pressedPassage = useRef<CapturedMobilePassage | null>(null),
-    readingComment = useRef(false),
-    composerRef = useRef<Composer | null>(null),
     headerSearchInput = useRef<HTMLInputElement | null>(null),
     librarySearchBridge = useRef<NonNullable<LibraryProps["searchBridge"]>["current"] | null>(null);
-  const { followState, dispatchFollow, toggleFollow } = useFollowMode(editor, session, article);
-  screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
-  // The inline comment composer. Instantiated once the editor chunk loads and
-  // outlives Pages; resetDocumentUI resets it, and a send that settles after
-  // the reset is ignored by its key.
-  if (!composerRef.current && editorModule?.CommentComposer) {
-    composerRef.current = new editorModule.CommentComposer({
-      send: (current, body) => {
-        const session = host.current;
-        if (!hasDocument(session) || !current) throw Error("Page closed");
-        return editorModule.sendCommentDraft(session, current.draft, body);
-      },
-      focusComposer: () =>
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLElement>('#comment-popover [role="textbox"]')
-            ?.focus({ preventScroll: true }),
-        ),
-      // Keyboard closes only; pointer dismissals leave focus where the
-      // pointer put it. The draft's block may be gone by now.
-      returnFocus: (current) =>
-        requestAnimationFrame(() =>
-          (readingComment.current && readingCommentButton.current
-            ? readingCommentButton.current
-            : focusReturnTarget(article.current, {
-                blockIds: [current?.draft.blockId, activeBlock.current],
-                title: titleInput.current,
-              })
-          )?.focus({ preventScroll: true }),
-        ),
-      flash: (threadId) =>
-        setTarget({ id: threadId, state: "open", request: performance.now(), source: "created" }),
-    });
+  // Every banner sentence for a failed action comes from failureMessage, so
+  // an unreachable server reads the same wherever it surfaced.
+  const showError = (error: unknown) => setError(failureMessage(error));
+  function activateBlock(id: string | null) {
+    setActive(id);
   }
-  const composer = composerRef.current;
-  const composerState = useStore(composer ? composer.store : IDLE_COMPOSER_STORE);
+  const { followState, dispatchFollow, toggleFollow } = useFollowMode(editor, session, article);
+  const panels = useDocumentPanels({
+    session,
+    host,
+    editor,
+    threads,
+    projectOpen,
+    article,
+    titleInput,
+    activeBlock,
+    statusStack,
+    documentDisclosure,
+    activateBlock,
+    onError: showError,
+  });
+  const {
+    commentsOpen,
+    setPickingParagraph,
+    setLinkedThread,
+    commentsButton,
+    composerRef,
+    toggleComments,
+    openSources,
+    pageActionsTrigger,
+    resetPanels,
+  } = panels;
+  screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
   // The block whose editor holds the Page's selection, read by returnFocus.
   activeBlock.current = active;
   // True while `revision` is the latest navigation and `principal` still the
@@ -599,9 +534,6 @@ function App() {
         })
         .catch(() => {});
   };
-  function activateBlock(id: string | null) {
-    setActive(id);
-  }
   function showFormatting(open: boolean, focus = false) {
     setToolbarOpen(open);
     if (documentDisclosure.current) documentDisclosure.current.open = false;
@@ -624,39 +556,15 @@ function App() {
       showFormatting(true, true);
     }
   }
-  useEffect(() => {
-    if (!pickingParagraph) return;
-    if (!session?.canComment) {
-      setPickingParagraph(false);
-      return;
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setPickingParagraph(false);
-      }
-    };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [pickingParagraph, session?.canComment]);
   function resetDocumentUI() {
-    setPickingParagraph(false);
-    pressedPassage.current = null;
-    readingComment.current = false;
+    resetPanels();
     setActive(null);
     setToolbarOpen(false);
-    composerRef.current?.reset();
-    setTarget(null);
-    setSidePanel(null);
-    setSourceSelection(null);
     setFocusBlock(null);
     continuation.current = null;
     setTitleFocusRequest(null);
     setLocalRecoveries([]);
   }
-  // Every banner sentence for a failed action comes from failureMessage, so
-  // an unreachable server reads the same wherever it surfaced.
-  const showError = (error: unknown) => setError(failureMessage(error));
   /** Leave the installed Page. It keeps syncing until its receipt (bounded)
    * so leaving never drops a save; the host tracks the close. */
   function releaseCurrent(options?: { restore?: boolean }) {
@@ -1362,8 +1270,6 @@ function App() {
       void host.close(host.current);
     };
   }, []);
-  const page = session?.snapshot(),
-    threads: CommentThread[] = page?.comments ?? [];
   const treeProject = placement?.kind === "project" ? placement.project_id : null;
   const treePrincipal = account?.principal;
   useEffect(() => {
@@ -1472,58 +1378,6 @@ function App() {
     account?.principal,
     threads,
   );
-  const [linkedThread, setLinkedThread] = useState<{
-    pageId?: string;
-    projectId?: string;
-    id: string | null;
-    reveal?: boolean;
-  }>(() => {
-    const route = readPageRoute(location.href);
-    return {
-      pageId: route.kind === "page" ? route.pageId : undefined,
-      projectId: route.kind === "project" ? route.projectId : undefined,
-      id: new URL(location.href).searchParams.get("thread"),
-      reveal: savedScroll() === null,
-    };
-  });
-  // The linked thread opens once its Page or Project's comments are in. With
-  // `reveal`, its passage comes into view once: the block editor holding it
-  // scrolls to it when it draws (WordgardEditor), and a block thread or a
-  // detached one scrolls to its block here.
-  useEffect(() => {
-    if (
-      !linkedThread.id ||
-      !session ||
-      !(
-        (linkedThread.pageId && linkedThread.pageId === session.pageId) ||
-        (linkedThread.projectId && linkedThread.projectId === projectOpen)
-      )
-    )
-      return;
-    const thread = threads.find((item) => item.id === linkedThread.id);
-    if (!thread) return;
-    const { reveal } = linkedThread;
-    setTarget({
-      id: thread.id,
-      state: thread.state,
-      request: performance.now(),
-      source: "passage",
-      reveal,
-    });
-    if (reveal) revealBlock(thread);
-    setCommentsOpen(true);
-    setLinkedThread({ id: null });
-  }, [linkedThread, projectOpen, session, threads]);
-  const targetedThreadState = target && threads.find((thread) => thread.id === target.id)?.state;
-  // Resolving clears the passage. Reopening a selected thread from history
-  // keeps it highlighted until it is resolved again or another thread is selected.
-  useEffect(() => {
-    if (!targetedThreadState || targetedThreadState === target.state) return;
-    setTarget((current) => {
-      if (current !== target) return current;
-      return targetedThreadState === "open" ? { ...current, state: "open" } : null;
-    });
-  }, [target, targetedThreadState]);
   // The Project whose content is open. A link to it there is no Project link
   // (current-page.ts); in an ordinary Page of the Project it still is.
   // projectOpen alone: it's set with the placement that finds the content and
@@ -1908,196 +1762,6 @@ function App() {
     await cleared;
     if (failed) throw failed;
     location.href = "/pages";
-  }
-  // Comment on a selection opens the inline composer beside it. Readers
-  // without comment access get the thread list instead.
-  function openReadingDraft(passage: CapturedMobilePassage | null) {
-    const activeComposer = composerRef.current;
-    if (!activeComposer) return;
-    let opened = false;
-    // Mount the rich textbox and focus it during the tap that chose the
-    // passage. Safari can decline to open the keyboard from a later frame.
-    flushSync(() => {
-      opened = passage
-        ? activeComposer.start(passage.draft, passage.quote)
-        : activeComposer.reopen();
-      if (!opened) return;
-      readingComment.current = true;
-      setPickingParagraph(false);
-      const blockId = activeComposer.snapshot().composer?.draft?.blockId;
-      if (blockId) activateBlock(blockId);
-      setTarget(null);
-    });
-    if (opened)
-      document
-        .querySelector<HTMLElement>('#comment-popover [role="textbox"]')
-        ?.focus({ preventScroll: true });
-  }
-  function beginReadingComment(passage: CapturedMobilePassage | null) {
-    if (!session?.canComment) return;
-    pressedPassage.current = null;
-    setSidePanel(null);
-    if (composerRef.current?.snapshot().state.name === "dismissed") openReadingDraft(null);
-    else if (passage) openReadingDraft(passage);
-    else {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      setPickingParagraph(true);
-    }
-  }
-  function startComment(
-    id: string,
-    selected: import("./comment-draft.ts").CommentDraftSelection & { label?: string },
-    reading = false,
-  ) {
-    if (!hasDocument(session) || !id || !selected) return;
-    if (!session.canComment) {
-      activateBlock(id);
-      setCommentsOpen(true);
-      return;
-    }
-    const activeComposer = composerRef.current;
-    if (!activeComposer) return;
-    try {
-      const draft = editor.module!.captureCommentDraft(session.doc, id, selected);
-      const quote = selected.label ?? selected.text.replaceAll("\ufffc", "\n");
-      if (reading) return openReadingDraft({ draft, quote });
-      setPickingParagraph(false);
-      readingComment.current = false;
-      if (draft && activeComposer.start(draft, quote)) {
-        activateBlock(draft.blockId);
-        setTarget(null);
-      }
-    } catch (error) {
-      showError(error);
-    }
-  }
-  // A new thread's passage shows briefly, then returns to its resting style.
-  useEffect(() => {
-    if (target?.source !== "created") return;
-    const subscription = timer(CREATED_FLASH_MS).subscribe(() =>
-      setTarget((current) => (current === target ? null : current)),
-    );
-    return () => subscription.unsubscribe();
-  }, [target]);
-  function closeComments() {
-    const trigger = commentsButton.current;
-    const closingFocus = document.activeElement;
-    const closingSession = host.current;
-    setCommentsOpen(false);
-    if (
-      closingFocus !== trigger &&
-      closingFocus !== document.body &&
-      !document.getElementById("page-comments")?.contains(closingFocus)
-    )
-      return;
-    requestAnimationFrame(() => {
-      // Native dialog close can already return focus. A later frame must not
-      // overwrite a new editor/control selection or a different Page's focus.
-      const active = document.activeElement;
-      if (
-        trigger?.isConnected &&
-        commentsButton.current === trigger &&
-        host.current === closingSession &&
-        trigger.getAttribute("aria-expanded") === "false" &&
-        (active === closingFocus || active === document.body || active === trigger)
-      )
-        trigger.focus({ preventScroll: true });
-    });
-  }
-  function toggleComments() {
-    if (commentsOpen) closeComments();
-    else setCommentsOpen(true);
-  }
-  function openSources(id: string | null, trigger: HTMLElement | null) {
-    setPickingParagraph(false);
-    sourceOpener.current = trigger;
-    setSourceSelection({ id });
-    setSidePanel("sources");
-  }
-  function pageActionsTrigger() {
-    return (
-      documentDisclosure.current?.querySelector<HTMLElement>("summary") ??
-      document.querySelector<HTMLElement>(".page-menu-button")
-    );
-  }
-  function closeSources() {
-    const trigger = sourceOpener.current;
-    const closingSession = host.current;
-    setSidePanel((current) => (current === "sources" ? null : current));
-    requestAnimationFrame(() => {
-      if (host.current !== closingSession || document.getElementById("page-sources")) return;
-      if (document.activeElement !== document.body && document.activeElement !== trigger) return;
-      (trigger?.isConnected ? trigger : pageActionsTrigger())?.focus({ preventScroll: true });
-    });
-  }
-  function revealSourceUse(
-    use: import("./SourcesPanel.tsx").SourceUse | import("./SourcesPanel.tsx").LibraryPinEntry,
-    { close = false } = {},
-  ) {
-    if (close) setSidePanel((current) => (current === "sources" ? null : current));
-    const current = session;
-    requestAnimationFrame(() => {
-      if (host.current !== current) return;
-      const block = article.current?.querySelector<HTMLElement>(
-        `[data-block-id="${CSS.escape(use.blockId)}"]`,
-      );
-      const selector = use.kind === "view" ? ".wordgard-view-embed" : ".wordgard-dataframe-table";
-      const element = block?.querySelectorAll<HTMLElement>(selector)[use.ordinal] ?? block;
-      if (!element) return;
-      article.current
-        ?.querySelectorAll(".source-revealed")
-        .forEach((item) => item.classList.remove("source-revealed"));
-      element.classList.add("source-revealed");
-      if (!element.hasAttribute("tabindex")) element.tabIndex = -1;
-      element.focus({ preventScroll: true });
-      element.scrollIntoView({ block: "center", behavior: "instant" });
-    });
-  }
-  useEffect(() => {
-    if (!sourcesOpen)
-      article.current
-        ?.querySelectorAll(".source-revealed")
-        .forEach((item) => item.classList.remove("source-revealed"));
-  }, [sourcesOpen, session]);
-  useEffect(() => {
-    const element = article.current;
-    if (!element || !commentsOpen) return;
-    const over = (event: PointerEvent) =>
-      setHoveredThread(
-        event.target instanceof Element
-          ? (event.target.closest<HTMLElement>(".comment-passage")?.dataset.commentThread ?? null)
-          : null,
-      );
-    const leave = () => setHoveredThread(null);
-    element.addEventListener("pointerover", over);
-    element.addEventListener("pointerleave", leave);
-    return () => {
-      element.removeEventListener("pointerover", over);
-      element.removeEventListener("pointerleave", leave);
-      setHoveredThread(null);
-    };
-  }, [commentsOpen, session?.pageId]);
-  function selectThreadTarget(id: string | null, source: string) {
-    const thread = id && threads.find((thread) => thread.id === id);
-    setTarget(thread ? { id, state: thread.state, request: performance.now(), source } : null);
-  }
-  function selectComment(id: string | null) {
-    selectThreadTarget(id, "passage");
-    setCommentsOpen(true);
-  }
-  function revealComment(thread: CommentThread) {
-    setTarget({ id: thread.id, state: thread.state, request: performance.now(), source: "quote" });
-    revealBlock(thread);
-  }
-  /** Scroll to the block of a block thread or a detached one. An attached
-   * passage is scrolled to by its block's editor. */
-  function revealBlock(thread: CommentThread) {
-    const id =
-      thread.target?.kind === "selection" ? thread.target.anchor?.blockId : thread.target?.blockId;
-    if (id && (thread.target?.kind === "block" || thread.selectionContext?.status === "detached"))
-      article.current
-        ?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`)
-        ?.scrollIntoView({ block: "center" });
   }
   function continueWriting() {
     if (!hasDocument(session) || host.current !== session) return;
@@ -2535,288 +2199,50 @@ function App() {
             onDeleted={projectDeleted}
           />
           {hasDocument(session) && page && editorModule ? (
-            <>
-              {editorModule.PageFollowController && (
-                <editorModule.PageFollowController
-                  article={article}
-                  session={session}
-                  followState={followState}
-                  onDispatchFollow={dispatchFollow}
-                />
-              )}
-              {editorModule.PageOutline && (
-                <editorModule.PageOutline
-                  article={article}
-                  session={session}
-                  followingKey={followState.name === "following" ? followState.targetKey : null}
-                  onToggleFollow={toggleFollow}
-                  onUserNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                />
-              )}
-              <main
-                className={sidePanel ? "workspace document with-comments" : "workspace document"}
-              >
-                <article ref={article}>
-                  <h1 className="document-print-title sr-only">{page.title || "Untitled"}</h1>
-                  {editorModule.HeadingAnchors && (
-                    <editorModule.HeadingAnchors
-                      article={article}
-                      session={session}
-                      projectId={projectOpen}
-                      scroll={headingScroll}
-                      onOpenRoute={openRoute}
-                      onError={setError}
-                    />
-                  )}
-                  {placement?.kind === "project" && placement.project_id ? (
-                    <ProjectChip />
-                  ) : (
-                    <Breadcrumbs
-                      crumbs={placement?.breadcrumbs ?? []}
-                      onOpenProject={(id) => openProject(id)}
-                      onOpenPage={open}
-                    />
-                  )}
-                  <editorModule.PageTitleInput
-                    inputRef={titleInput}
-                    articleRef={article}
-                    session={session}
-                    editor={editorModule}
-                    title={page.title}
-                    focusRequest={titleFocusRequest}
-                    currentSession={() => host.current}
-                    onClearFocus={(request) =>
-                      setTitleFocusRequest((current) => (current === request ? null : current))
-                    }
-                    onActivate={activateBlock}
-                    onFocusBlock={setFocusBlock}
-                    onContinue={continueWriting}
-                    onError={showError}
-                  />
-                  {editorModule.SourcesLine && (
-                    <editorModule.SourcesLine
-                      key={session.pageId}
-                      session={session}
-                      onOpen={openSources}
-                      open={sourcesOpen}
-                    />
-                  )}
-                  {editorModule.ProjectPages &&
-                    placement?.project_id &&
-                    placement.kind === "project" && (
-                      <editorModule.ProjectPages
-                        key={placement.project_id}
-                        title={placementProject?.title}
-                        pages={projectPagesShown ? projectPagesList : null}
-                        onOpen={open}
-                        onCreate={
-                          addsToProject
-                            ? () => createIn({ project_id: placement.project_id! })
-                            : undefined
-                        }
-                        creating={creating}
-                      />
-                    )}
-                  {editorModule.SubPages &&
-                    placement?.kind === "page" &&
-                    session &&
-                    !session.authRequired &&
-                    !session.accessProblem &&
-                    !session.accessDenied &&
-                    !session.accessReloadRequired &&
-                    !session.trash &&
-                    session.identity?.principal &&
-                    session.identity?.principal === account?.principal && (
-                      <editorModule.SubPages
-                        key={JSON.stringify([session.pageId, session.identity?.principal])}
-                        pageId={session.pageId}
-                        principal={session.identity?.principal}
-                        call={tool}
-                        onOtherAccount={() => accountHooks.otherAccount()}
-                        onOpen={open}
-                        onCreateSubPage={
-                          addsToProject ? () => createIn({ parent_id: session.pageId }) : undefined
-                        }
-                        creating={creating}
-                      />
-                    )}
-                  <PageBlocks
-                    blocks={page.blocks}
-                    renderBlock={(block) => (
-                      <editorModule.WordgardEditor
-                        replica={session}
-                        id={block.id}
-                        editable={session.canWrite}
-                        commentable={session.canComment}
-                        onError={setError}
-                        pickingParagraph={phoneHeader && session.canComment && pickingParagraph}
-                        onComment={(selected, reading) => startComment(block.id, selected, reading)}
-                        onRevealComment={selectComment}
-                        toolbarHost={active === block.id ? toolbar : null}
-                        toolbarOpen={toolbarOpen}
-                        onActivate={() => activateBlock(block.id)}
-                        threads={threads}
-                        commentTarget={target}
-                        commentDraft={
-                          composerState.composer?.draft.blockId === block.id &&
-                          (composerState.state.name === "open" ||
-                            composerState.state.name === "sending")
-                            ? composerState.composer.draft
-                            : null
-                        }
-                      />
-                    )}
-                  />
-                  {session.doc && editorModule.PageFootnotes && (
-                    <editorModule.PageFootnotes
-                      key={session.pageId}
-                      doc={session.doc}
-                      editable={session.canWrite}
-                      article={article}
-                    />
-                  )}
-                  {/* Blank space below the last block: a click there puts the
-                    caret in an empty paragraph at the end of the last block,
-                    inside it (writing-continuation.ts). Its label shows
-                    only under keyboard focus, when the editor has no caret,
-                    so it can't be mistaken for the caret's line. It stays in
-                    the tab order for a last block that ArrowDown and
-                    Mod-Enter can't leave: read-only or not rich text. */}
-                  {session.canWrite && (
-                    <button
-                      type="button"
-                      className="writing-continuation"
-                      onClick={continueWriting}
-                    >
-                      <span className="writing-continuation-label">Continue writing</span>
-                    </button>
-                  )}
-                </article>
-                {editorModule.MarginThreads && marginRequested() && !sidePanel && (
-                  <editorModule.MarginThreads
-                    key={`margin-${session.pageId}`}
-                    article={article}
-                    threads={threads}
-                    activeId={target?.id ?? null}
-                    onOpen={selectComment}
-                  />
-                )}
-                {sourcesOpen && (
-                  <editorModule.SourcesPanel
-                    key={`sources-${session.pageId}`}
-                    session={session}
-                    selection={sourceSelection}
-                    onClose={closeSources}
-                    onReveal={revealSourceUse}
-                  />
-                )}
-                {phoneHeader &&
-                  session.canComment &&
-                  !sidePanel &&
-                  !["open", "sending"].includes(composerState.state.name) && (
-                    <>
-                      {["idle", "dismissed"].includes(composerState.state.name) &&
-                        !pickingParagraph && (
-                          <editorModule.SelectionCommentButton
-                            article={article}
-                            onComment={openReadingDraft}
-                          />
-                        )}
-                      <div className="reading-comment-action">
-                        {pickingParagraph ? (
-                          <>
-                            <span role="status">Tap a paragraph</span>
-                            <button
-                              className="subtle-button"
-                              onClick={() => setPickingParagraph(false)}
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            className="subtle-button"
-                            ref={readingCommentButton}
-                            onPointerDown={(event) => {
-                              pressedPassage.current = editorModule.selectedMobilePassage(
-                                article.current,
-                              );
-                              event.preventDefault();
-                            }}
-                            onPointerCancel={() => {
-                              pressedPassage.current = null;
-                            }}
-                            onClick={(event) =>
-                              beginReadingComment(
-                                (event.detail && pressedPassage.current) ||
-                                  editorModule.selectedMobilePassage(article.current),
-                              )
-                            }
-                          >
-                            <MessageSquarePlus size={18} aria-hidden="true" />
-                            {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
-                          </button>
-                        )}
-                      </div>
-                    </>
-                  )}
-                <editorModule.CommentsPanel
-                  key={session.pageId}
-                  open={commentsOpen}
-                  session={session}
-                  threads={threads}
-                  composer={composer}
-                  target={target}
-                  principal={account?.principal ?? null}
-                  hovered={hoveredThread}
-                  onClose={closeComments}
-                  onComposeFromReading={
-                    phoneHeader && session.canComment ? () => beginReadingComment(null) : null
-                  }
-                  onReveal={revealComment}
-                  onSelect={(id) => {
-                    // Panel selections highlight the passage without drilling in.
-                    selectThreadTarget(id, "panel");
-                  }}
-                  onRead={
-                    session.credentialCanWrite
-                      ? (mark) =>
-                          inboxMarks.mark({
-                            page_id: session.pageId,
-                            principal: session.identity?.principal ?? null,
-                            ...mark,
-                          })
-                      : undefined
-                  }
-                  next={
-                    inbox.principal &&
-                    (inbox.name !== "counted" || inbox.waiting !== 0) &&
-                    inbox.name !== "unavailable"
-                      ? (thread) => (
-                          <Suspense fallback={null}>
-                            <NextWaiting
-                              call={tool}
-                              onOtherAccount={() => accountHooks.otherAccount()}
-                              open={open}
-                              count={inboxCount}
-                              pageId={session.pageId}
-                              threadId={thread.id}
-                            />
-                          </Suspense>
-                        )
-                      : null
-                  }
-                />
-                {composer && editorModule?.CommentPopover && (
-                  <editorModule.CommentPopover
-                    key={`popover-${session.pageId}`}
-                    composer={composer}
-                    session={session}
-                    containerRef={article}
-                  />
-                )}
-              </main>
-            </>
+            <editorModule.PageWorkspace
+              editor={editorModule}
+              session={session}
+              page={page}
+              threads={threads}
+              accountPrincipal={account?.principal ?? null}
+              article={article}
+              titleInput={titleInput}
+              titleFocusRequest={titleFocusRequest}
+              currentSession={() => host.current}
+              onClearTitleFocus={(request) =>
+                setTitleFocusRequest((current) => (current === request ? null : current))
+              }
+              followState={followState}
+              onDispatchFollow={dispatchFollow}
+              onToggleFollow={toggleFollow}
+              projectOpen={projectOpen}
+              headingScroll={headingScroll}
+              onOpenRoute={openRoute}
+              onError={setError}
+              onShowError={showError}
+              placement={placement}
+              placementProject={placementProject}
+              projectPagesShown={projectPagesShown}
+              projectPagesList={projectPagesList}
+              addsToProject={addsToProject}
+              creating={creating}
+              onOpenProject={(id) => openProject(id)}
+              onOpenPage={open}
+              onCreateIn={createIn}
+              tool={tool}
+              onOtherAccount={() => accountHooks.otherAccount()}
+              activeBlockId={active}
+              toolbar={toolbar}
+              toolbarOpen={toolbarOpen}
+              phoneHeader={phoneHeader}
+              onActivateBlock={activateBlock}
+              onFocusBlock={setFocusBlock}
+              onContinueWriting={continueWriting}
+              panels={panels}
+              inbox={inbox}
+              inboxCount={inboxCount}
+              inboxMarks={inboxMarks}
+            />
           ) : session?.hidden ? (
             <Suspense
               fallback={

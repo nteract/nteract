@@ -43,6 +43,7 @@ export { PageControls } from "./PageControls.tsx";
 export { PageNotices } from "./PageNotices.tsx";
 export { PageLinkCard } from "./PageLinkCard.tsx";
 export { PageTitleInput } from "./PageTitleInput.tsx";
+export { PageWorkspace } from "./PageWorkspace.tsx";
 export { captureCards } from "./card-capture.ts";
 export {
   TITLE_IDLE,
