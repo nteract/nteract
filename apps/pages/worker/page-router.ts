@@ -65,6 +65,7 @@ import {
   pickNeedsResolving,
   proposeSharingMutation,
   sharingProjection,
+  type SharingIdentity,
 } from "./sharing.ts";
 import { resolveOrganizationMember } from "./organization-members.ts";
 import { pageRelation, pageState } from "./access.ts";
@@ -84,7 +85,11 @@ import {
 import { validPageId } from "./registration.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
 import { SourceCopyRequired, sourceCopyRequiredResponse } from "./source-copies.ts";
-import type { ProjectAccessSnapshot } from "./project-access.ts";
+import {
+  claimProjectInvitation,
+  type ProjectAccessEnv,
+  type ProjectAccessSnapshot,
+} from "./project-access.ts";
 import { spaceNotFound } from "./spaces.ts";
 import { AfterQueue } from "./serial-queue.ts";
 import { BLOCK_STATS_ROUTE, blockStatsEnabled } from "./block-stats.ts";
@@ -247,6 +252,7 @@ export interface PageRouterHost {
   ): Promise<Record<string, unknown> | undefined>;
   cacheTitle(identity?: Partial<CompactIdentity> | null): void;
   projectAccessForCaller(identity?: object | null): ProjectAccessSnapshot | null;
+  refreshProjectAccessFor(identity: object, metadata: PageHostRecord): Promise<void>;
   pageTitle(): unknown;
   catalogContentTime(): string | null;
   enqueue(request: Request, prepared?: PreparedAccess): Promise<Response>;
@@ -640,12 +646,27 @@ export async function run(
       !RENDER_HOST_PATHS.includes(url.pathname)
     ) {
       await host.repairIndex();
-      const claimed = await claimInvitation(
-        loadedPageValue(host.metadata, "metadata"),
-        identity,
-        host.env,
-      );
+      const metadata = loadedPageValue(host.metadata, "metadata");
+      const claimed = await claimInvitation(metadata, identity, host.env);
       if (claimed) await host.installAccess(claimed);
+      if (
+        state === "active" &&
+        url.pathname !== DOWNLOAD_AUTHORIZE_PATH &&
+        identity.credentialKind !== UPLOAD_CREDENTIAL &&
+        identity.principal !== metadata.owner
+      ) {
+        const project = host.projectAccessForCaller(identity);
+        if (
+          await claimProjectInvitation(
+            host.env as ProjectAccessEnv,
+            request,
+            project,
+            identity as SharingIdentity,
+          )
+        ) {
+          await host.refreshProjectAccessFor(identity, metadata);
+        }
+      }
     }
     loadedPageValue(host.policy, "access policy").account(identity);
     // A record in a format this build doesn't write opens no document. The

@@ -688,9 +688,8 @@ test("ActiveNodes reports what a reference model of commits, clocks and reads ex
             const b = pick(doc, s.b);
             if (!a || !b) continue;
             reached.concurrent++;
-            // A.diff reports adjacent formatting in two text objects as one
-            // patch on one of them (the "two blocks formatted in one commit"
-            // todo in active-nodes.test.mjs), so formatting in two blocks
+            // A.diff (3.5.0-nteract.1) reports adjacent formatting in two text
+            // objects as one patch on one of them, so formatting in two blocks
             // becomes a splice in the second.
             const actions =
               s.actions[0] === "format" && s.actions[1] === "format" && a.block !== b.block

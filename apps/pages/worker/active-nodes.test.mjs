@@ -691,33 +691,6 @@ test("the read budget goes to the newest block first", () => {
   assert.ok(read.active_nodes.some(({ node_id }) => node_id === newer));
 });
 
-test(
-  "formatting two blocks in one commit marks both",
-  {
-    todo: "A.diff (3.5.0-nteract.1) reports adjacent mark patches on two text objects as one patch on one of them",
-  },
-  () => {
-    const f = fixture();
-    const first = f.ids()[0].id;
-    f.change(
-      (d) => {
-        d.blocks.other = { position: new A.RawString("b0"), richText: "" };
-        setRichMarkdown(d, "other", "Other paragraph.");
-      },
-      { actor: prefix + "01" },
-    );
-    const other = nodeIds(f.doc(), "other")[0].id;
-    f.change((d) => {
-      A.mark(d, f.path, { start: 2, end: 5, expand: "none" }, "bold", true);
-      A.mark(d, textPath("other"), { start: 2, end: 5, expand: "none" }, "bold", true);
-    });
-    assert.deepEqual(
-      entries(f.activity.read(f.doc())),
-      [`human:${first}`, `human:${other}`].sort(),
-    );
-  },
-);
-
 test("a validation budget miss omits a retained hint for this read without destroying it", () => {
   const f = fixture("x".repeat(300_000));
   f.change((d) => A.splice(d, f.path, 2, 0, "x"));

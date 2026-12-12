@@ -106,6 +106,7 @@ export type OrganizationAccessRecord = { id?: string; namespace?: string; role?:
 export type AclRecord = {
   revision?: number;
   members?: Record<string, unknown>;
+  invites?: Record<string, unknown>;
   domainView?: DomainViewRecord | null;
   organizationAccess?: OrganizationAccessRecord | null;
 };
