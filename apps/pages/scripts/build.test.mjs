@@ -711,6 +711,12 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   }
   const nextLoads = [...staticClosure(nextWaiting)];
   assert.equal(nextLoads.includes(editor), false, "the next-thread chunk doesn't load the editor");
+  assert.ok(
+    outputs[editor].imports.some(
+      (item) => item.kind === "dynamic-import" && item.path === nextWaiting,
+    ),
+    "the editor chunk loads NextWaiting lazily",
+  );
   for (const input of inputsOf(nextLoads))
     assert.doesNotMatch(input, /wordgard|CommentRichText/, `the next-thread chunk loads ${input}`);
   const starterCards = chunks.find(
@@ -798,7 +804,6 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       cardPasses,
       bodySearch,
       inbox,
-      nextWaiting,
       starterCards,
       trashView,
       accountDialogs,
