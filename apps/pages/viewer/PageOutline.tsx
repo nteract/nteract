@@ -13,7 +13,7 @@ import {
 } from "../model/page-outline.ts";
 import { anchorFragment, writeRoute } from "../shared/routes.ts";
 import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
-import { headingElement } from "./heading-links.ts";
+import { anchorFromHash, headingElement } from "./heading-links.ts";
 import {
   usePageActivity,
   type ActivitySession,
@@ -148,7 +148,7 @@ export function PageOutline({
   // inside the article, and fall back to scroll position while reading.
   useEffect(() => {
     if (items.length === 0) return;
-    let targets: Array<{ id: string; el: HTMLElement }> = [];
+    let targets: Array<{ id: string; anchor: string; el: HTMLElement }> = [];
     const resolveTargets = () => {
       const root = article.current;
       if (!root) {
@@ -158,7 +158,7 @@ export function PageOutline({
       targets = [];
       for (const item of items) {
         const el = outlineItemElement(root, item);
-        if (el) targets.push({ id: item.id, el });
+        if (el) targets.push({ id: item.id, anchor: item.anchor, el });
       }
     };
     const ensureTargets = () => {
@@ -201,11 +201,21 @@ export function PageOutline({
         window.scrollY > 0 &&
         window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
       setActiveId((prev) => {
-        if (atBottom && prev) {
-          const prevEl = targets.find((entry) => entry.id === prev)?.el;
-          if (prevEl) {
-            const rect = prevEl.getBoundingClientRect();
-            if (rect.top >= 0 && rect.top <= window.innerHeight) return prev;
+        if (atBottom) {
+          const hashAnchor = anchorFromHash(window.location.hash);
+          if (hashAnchor) {
+            const hashEntry = targets.find((entry) => entry.anchor === hashAnchor);
+            if (hashEntry) {
+              const rect = hashEntry.el.getBoundingClientRect();
+              if (rect.top >= 0 && rect.top <= window.innerHeight) return hashEntry.id;
+            }
+          }
+          if (prev) {
+            const prevEl = targets.find((entry) => entry.id === prev)?.el;
+            if (prevEl) {
+              const rect = prevEl.getBoundingClientRect();
+              if (rect.top >= 0 && rect.top <= window.innerHeight) return prev;
+            }
           }
         }
         return prev === current ? prev : current;
