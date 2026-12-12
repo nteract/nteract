@@ -56,12 +56,10 @@ const markerKey = (value: Record<string, unknown>): string =>
   ]);
 
 /**
- * The offsets of the markers whose stored value at `path` differs from the
- * one `spans` gives, with the value it gives.
+ * Stored markers that differ from the supplied spans at the same offset.
  */
 function misstored(
-  doc: A.Doc<unknown>,
-  path: A.Prop[],
+  stored: readonly A.Span[],
   spans: readonly A.Span[],
 ): [number, Record<string, A.MaterializeValue>][] {
   const wanted: Map<number, Record<string, A.MaterializeValue>> = new Map();
@@ -73,7 +71,7 @@ function misstored(
 
   const wrong: [number, Record<string, A.MaterializeValue>][] = [];
   at = 0;
-  for (const span of A.spans(doc, path)) {
+  for (const span of stored) {
     if (span.type === "block") {
       const value = wanted.get(at);
       if (value && markerKey(value) !== markerKey(span.value)) wrong.push([at, value]);
@@ -92,19 +90,24 @@ function misstored(
  * A second updateSpans, now over markers of the right types, edits those
  * lists in place, which keeps every marker and so its cursor (its node id).
  * A marker still wrong after that is replaced with `A.updateBlock`, which
- * deletes the marker and inserts a new one: its node id changes.
+ * deletes the marker and inserts a new one: its node id changes. Return
+ * the stored spans so callers can check their projections without rereading.
  */
 export function updateSpansExactly(
   doc: A.Doc<unknown>,
   path: A.Prop[],
   spans: A.Span[],
   config?: A.UpdateSpansConfig,
-): void {
+): A.Span[] {
   A.updateSpans(doc, path, spans, config);
-  if (!misstored(doc, path, spans).length) return;
+  const first = A.spans(doc, path);
+  if (!misstored(first, spans).length) return first;
   A.updateSpans(doc, path, spans, config);
-  for (const [at, value] of misstored(doc, path, spans))
+  const second = A.spans(doc, path);
+  const wrong = misstored(second, spans);
+  for (const [at, value] of wrong)
     A.updateBlock(doc, path, at, value as Record<string, A.AutomergeValue>);
+  return wrong.length ? A.spans(doc, path) : second;
 }
 // Code text is unformatted: ProseMirror's code_block allows no marks and a
 // Markdown fence can't express them. Marks a writer left on code text are not
