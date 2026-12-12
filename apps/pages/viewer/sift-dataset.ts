@@ -83,3 +83,38 @@ export function ensureSiftStyles(document: Document, css: string) {
   style.textContent = css;
   document.head.append(style);
 }
+
+// Sift chrome and row-pixel estimates (same constants as
+// src/isolated-renderer/sift-renderer.tsx; Pages fits linearly up to the ceiling).
+const SIFT_HEADER_PX = 104;
+const SIFT_FOOTER_PX = 36;
+const SIFT_ROW_PX = 40;
+export const DATAFRAME_MIN_HEIGHT_PX = 220;
+export const DATAFRAME_MAX_HEIGHT_PX = 720;
+
+/**
+ * Natural container height (px) for a Sift table of `rowCount` rows, bounded
+ * between the minimum chrome height and the desktop ceiling. CSS
+ * `--dataframe-max-height` further clamps to the current viewport.
+ */
+export function dataframeFitHeight(rowCount: number): number {
+  if (!Number.isFinite(rowCount) || rowCount <= 0) return DATAFRAME_MIN_HEIGHT_PX;
+  const maxRows = Math.ceil(
+    (DATAFRAME_MAX_HEIGHT_PX - SIFT_HEADER_PX - SIFT_FOOTER_PX) / SIFT_ROW_PX,
+  );
+  if (rowCount >= maxRows) return DATAFRAME_MAX_HEIGHT_PX;
+  const fit = SIFT_HEADER_PX + Math.floor(rowCount) * SIFT_ROW_PX + SIFT_FOOTER_PX;
+  return Math.min(DATAFRAME_MAX_HEIGHT_PX, Math.max(DATAFRAME_MIN_HEIGHT_PX, fit));
+}
+
+/**
+ * Set or clear `--dataframe-height` on a dataframe canvas container so small
+ * tables stay compact and larger tables grow up to `--dataframe-max-height`.
+ */
+export function applyDataframeHeight(container: HTMLElement, rowCount: number | null) {
+  if (rowCount === null) {
+    container.style.removeProperty("--dataframe-height");
+    return;
+  }
+  container.style.setProperty("--dataframe-height", `${dataframeFitHeight(rowCount)}px`);
+}

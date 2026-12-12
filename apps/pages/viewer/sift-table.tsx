@@ -9,7 +9,12 @@ import { SIFT_CSS, SIFT_WASM_URL } from "pages-sift-assets";
 import { PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.ts";
 import { assetPath } from "./dataframe-binding.ts";
 import { normalizedBytes } from "./normalized-bytes.ts";
-import { DATAFRAME_LIMITS, ensureSiftStyles, fetchDataset } from "./sift-dataset.ts";
+import {
+  DATAFRAME_LIMITS,
+  applyDataframeHeight,
+  ensureSiftStyles,
+  fetchDataset,
+} from "./sift-dataset.ts";
 import { followSource, markDrawnVersion } from "./source-follow.ts";
 
 export type DataframeBinding = { source_id?: string; revision?: string; asset_id?: string };
@@ -65,19 +70,32 @@ export function mount(
       render: (key, load) => {
         if (!load) {
           markDrawnVersion(container, null);
+          applyDataframeHeight(container, null);
           root.render(
             <p className="wordgard-dataframe-missing">{`Source "${sourceBinding.source_id}"${sourceBinding.revision ? ` at revision ${sourceBinding.revision}` : ""} is unavailable.`}</p>,
           );
           return;
         }
         // Sift frees the table a load returns when this keyed table unmounts.
-        const tableLoad = load as () => Promise<Awaited<ReturnType<typeof loadTableFile>>>;
+        const loadSource = load as () => Promise<Awaited<ReturnType<typeof loadTableFile>>>;
+        const tableLoad = async () => {
+          try {
+            const table = await loadSource();
+            applyDataframeHeight(container, table.rowCount);
+            return table;
+          } catch (error) {
+            if ((error as { name?: string } | null)?.name !== "AbortError")
+              applyDataframeHeight(container, null);
+            throw error;
+          }
+        };
         root.render(<SiftTable key={key} source={{ kind: "loader", load: tableLoad }} />);
       },
     });
     return {
       destroy() {
         follow.destroy();
+        applyDataframeHeight(container, null);
         root.unmount();
       },
     };
@@ -90,8 +108,8 @@ export function mount(
   const source: { kind: "loader"; load: () => Promise<Awaited<ReturnType<typeof loadTableFile>>> } =
     {
       kind: "loader",
-      load: async () =>
-        loadTableFile(
+      load: async () => {
+        const table = await loadTableFile(
           await normalizedBytes(
             version,
             await fetchDataset(asset, {
@@ -103,12 +121,20 @@ export function mount(
             DATAFRAME_LIMITS,
           ),
           DATAFRAME_LIMITS,
-        ),
+        );
+        if (controller.signal.aborted) {
+          table.dispose?.();
+          throw new DOMException("Dataset load stopped", "AbortError");
+        }
+        applyDataframeHeight(container, table.rowCount);
+        return table;
+      },
     };
   root.render(<SiftTable source={source} />);
   return {
     destroy() {
       controller.abort();
+      applyDataframeHeight(container, null);
       root.unmount();
     },
   };
