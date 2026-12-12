@@ -1513,6 +1513,11 @@ test("no MCP tool tells a caller to build its key from a prefix", () => {
     const key = tool.inputSchema.properties?.nonce;
     if (key?.description) assert.doesNotMatch(key.description, /prefix/, tool.name);
   }
+  const edit = tools.find((tool) => tool.name === "edit_page");
+  assert.match(edit.description, /set_node: \{op, node_id, match_text \(omit for dataframe\)/);
+  const comments = tools.find((tool) => tool.name === "list_page_comments");
+  assert.doesNotMatch(comments.inputSchema.properties.revision.description ?? "", /outline_offset/);
+  assert.match(comments.description, /without Page content/);
 });
 
 test("pages:share scope gating omits sharing tools from tools/list while keeping WWW-Authenticate challenge on direct calls", async () => {

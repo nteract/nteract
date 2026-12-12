@@ -14,7 +14,7 @@ import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 
 // Public, deployment-local documentation. Keep proposed schemas out of these
 // guides: examples must pass the validators shipped with the same deployment.
-const json = (value: unknown) => `\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
+const json = (value: unknown) => `\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`\n`;
 const call = (operation: string, args: Record<string, unknown>) =>
   json({ operation, arguments: args });
 const edit = (nonce: string, operations: readonly Record<string, unknown>[]) =>
@@ -116,6 +116,12 @@ export function mediaGuideIndex(origin: string) {
   ).join("\n");
 }
 
+function mediaGuideLinks(origin: string, excludePath: string) {
+  return MEDIA_GUIDES.filter(({ path }) => path !== excludePath)
+    .map(({ path, title }) => `- ${link(origin, path, title)}`)
+    .join("\n");
+}
+
 /** What a guide's text depends on beyond its origin: the deployment settings
  * that decide which capabilities it may teach. `renderLinks` is
  * `renderLinksEnabled(env)` (worker/render-links.ts); off, no media guide
@@ -130,7 +136,7 @@ export function mediaGuide(
 ) {
   const guide = MEDIA_GUIDES.find((entry) => entry.path === path);
   if (!guide) return null;
-  return `# Pages: ${guide.title}\n\nThese instructions describe the API supported by this deployment. Code examples use the HTTP tool envelope; in MCP, call the named tool with its arguments object. Replace angle-bracket placeholders with returned values. Do not send example placeholders literally.\n\n${guide.body(origin, settings)}\n\n## Related guides\n\n${link(origin, "/llms.txt", "Pages entry point and authentication")}\n\n${mediaGuideIndex(origin)}\n`;
+  return `# Pages: ${guide.title}\n\nThese instructions describe the API supported by this deployment. Code examples use the HTTP tool envelope; in MCP, call the named tool with its arguments object. Replace angle-bracket placeholders with returned values. Do not send example placeholders literally.\n\n${guide.body(origin, settings)}\n\n## Related guides\n\n- ${link(origin, "/llms.txt", "Pages entry point and authentication")}\n${mediaGuideLinks(origin, guide.path)}\n`;
 }
 
 function assetsGuide(origin: string) {
