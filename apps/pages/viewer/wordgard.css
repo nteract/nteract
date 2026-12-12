@@ -904,6 +904,12 @@
     display: none;
   }
 }
+@media screen and (width > 1440px) and (max-width: 1500px) {
+  .page-outline ~ .document .pages-wide-toggle,
+  .page-outline ~ .document .pages-table-actions {
+    display: none;
+  }
+}
 .document.with-comments .pages-wide-toggle,
 .document.with-comments .pages-table-actions,
 .document:has(> .comment-margin) .pages-wide-toggle,

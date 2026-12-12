@@ -815,6 +815,17 @@ details.document-actions > div button {
   margin: 1rem auto 0;
   padding: 0 var(--document-outer-inset) var(--document-bottom-padding);
 }
+@media screen and (width > 1440px) {
+  /* Keep centered wide blocks clear of the fixed left outline (left: 16px,
+     width: 212px -> 228px right edge) with a 32px gutter on both sides. */
+  .page-outline ~ .document {
+    --stage-max-width: clamp(
+      var(--document-max-width),
+      calc(100% - (228px + 32px - var(--document-outer-inset) - var(--article-inset)) * 2),
+      1360px
+    );
+  }
+}
 @media screen and (width > 1056px) {
   .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"]) {
     max-width: var(--stage-max-width);
