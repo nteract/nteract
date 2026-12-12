@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
@@ -698,6 +699,166 @@ test("clicking an inline equation after a display-math block opens without point
 
     const updated = findInlineMath(editor.state.doc);
     assert.equal(updated?.tex, "\\text{Composite}^{(2)}_i");
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("math text runs inherit sans-serif body typography while preserving math fonts and explicit variants", async () => {
+  await preloadKatex();
+  const displayTex =
+    "\\text{Net LCFF Local Revenue} > \\text{Gross LCFF Entitlement} - \\text{Categorical Minimum State Aid}";
+  const inlineTex =
+    "\\text{cost} = x^2 + \\texttt{id} + \\textbf{bold} + \\textit{ital} + \\textrm{roman} + \\mathrm{rm}";
+
+  const editor = createMathEditor({
+    spans: [
+      {
+        type: "block",
+        value: { type: "display-math", parents: [], attrs: {}, isEmbed: false },
+      },
+      { type: "text", value: displayTex },
+      { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
+      { type: "text", value: "Inline " },
+      {
+        type: "block",
+        value: { type: "inline-math", parents: [], attrs: { tex: inlineTex }, isEmbed: true },
+      },
+      { type: "text", value: " prose." },
+    ],
+  });
+
+  // Parse top-level `selector { declarations }` blocks from wordgard.css so
+  // assertions test real selector matching against rendered nodes instead of
+  // depending on exact CSS formatting or whitespace.
+  function parseTopLevelRules(source) {
+    const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [];
+    let i = 0;
+    while (i < stripped.length) {
+      while (i < stripped.length && /\s/.test(stripped[i])) i++;
+      if (i >= stripped.length) break;
+      const open = stripped.indexOf("{", i);
+      if (open === -1) break;
+      const header = stripped.slice(i, open).trim();
+      let depth = 1;
+      let j = open + 1;
+      while (j < stripped.length && depth > 0) {
+        if (stripped[j] === "{") depth++;
+        else if (stripped[j] === "}") depth--;
+        j++;
+      }
+      const body = stripped.slice(open + 1, j - 1);
+      i = j;
+      if (header.startsWith("@")) continue;
+      const decls = new Map();
+      for (const part of body.split(";")) {
+        const colon = part.indexOf(":");
+        if (colon === -1) continue;
+        const prop = part.slice(0, colon).trim().toLowerCase();
+        const val = part
+          .slice(colon + 1)
+          .replace(/\s+/g, " ")
+          .trim();
+        if (prop && val) decls.set(prop, val);
+      }
+      rules.push({ selector: header.replace(/\s+/g, " "), decls });
+    }
+    return rules;
+  }
+
+  function matchedProp(rules, el, prop) {
+    let value;
+    for (const rule of rules) {
+      if (!rule.decls.has(prop)) continue;
+      let matched = false;
+      try {
+        matched = el.matches(rule.selector);
+      } catch {
+        // Ignore unrelated rules using selectors JSDOM's matcher doesn't support.
+      }
+      if (matched) value = rule.decls.get(prop);
+    }
+    return value;
+  }
+
+  try {
+    const rules = parseTopLevelRules(
+      readFileSync(new URL("./wordgard.css", import.meta.url), "utf8"),
+    );
+
+    const displayMtexts = [...editor.dom.querySelectorAll(".pages-equation-display mtext")];
+    assert.equal(displayMtexts.length, 3);
+    for (const el of displayMtexts) {
+      assert.match(matchedProp(rules, el, "font-family") ?? "", /--font-sans.*Inter/);
+    }
+    const displayOps = [...editor.dom.querySelectorAll(".pages-equation-display mo")];
+    assert.equal(displayOps.length, 2);
+    for (const op of displayOps) assert.equal(matchedProp(rules, op, "font-family"), undefined);
+
+    const inlineRoot = editor.dom.querySelector(".pages-equation-inline");
+    assert.ok(inlineRoot);
+    const plainText = [...inlineRoot.querySelectorAll("mtext")].find(
+      (el) => el.textContent === "cost",
+    );
+    const romanText = [...inlineRoot.querySelectorAll("mtext")].find(
+      (el) => el.textContent === "roman",
+    );
+    const monoText = inlineRoot.querySelector('mtext[mathvariant="monospace"]');
+    const boldText = inlineRoot.querySelector('mtext[mathvariant="bold"]');
+    const italicText = inlineRoot.querySelector('mtext[mathvariant="italic"]');
+    const varX = [...inlineRoot.querySelectorAll("mi")].find((el) => el.textContent === "x");
+    const mathrmNodes = [...inlineRoot.querySelectorAll('mi[mathvariant="normal"]')];
+
+    assert.ok(plainText);
+    assert.match(matchedProp(rules, plainText, "font-family") ?? "", /--font-sans.*Inter/);
+    // KaTeX's MathML builder emits bare <mtext> for \textrm{} with no mathvariant,
+    // so it inherits the same sans-serif text rule on the MathML path.
+    assert.ok(romanText);
+    assert.equal(romanText.getAttribute("mathvariant"), null);
+    assert.match(matchedProp(rules, romanText, "font-family") ?? "", /--font-sans.*Inter/);
+
+    assert.equal(monoText?.textContent, "id");
+    assert.match(matchedProp(rules, monoText, "font-family") ?? "", /--output-mono-font/);
+    assert.equal(boldText?.textContent, "bold");
+    assert.equal(matchedProp(rules, boldText, "font-weight"), "700");
+    assert.equal(italicText?.textContent, "ital");
+    assert.equal(matchedProp(rules, italicText, "font-style"), "italic");
+
+    assert.ok(varX);
+    assert.equal(matchedProp(rules, varX, "font-family"), undefined);
+    assert.equal(mathrmNodes.map((n) => n.textContent).join(""), "rm");
+    for (const node of mathrmNodes) {
+      assert.equal(matchedProp(rules, node, "font-family"), undefined);
+    }
+
+    // Verify KaTeX HTML output applies `.katex .text` sans-serif on text runs,
+    // keeps explicit \textrm / \texttt / \textsf on child spans so KaTeX's own
+    // rules win, and restores KaTeX_Main for nested `\mathrm{}`.
+    const { default: katex } = await import("katex");
+    const probe = document.createElement("div");
+    probe.innerHTML = katex.renderToString(
+      "\\text{cost} = x^2 + \\texttt{id} + \\textrm{serif} + \\textsf{sans} + \\mathrm{rm} + \\text{a $\\mathrm{in}$ b}",
+      { displayMode: false, output: "html", strict: "ignore" },
+    );
+    const htmlText = probe.querySelector(".katex .text");
+    assert.ok(htmlText);
+    assert.match(matchedProp(rules, htmlText, "font-family") ?? "", /--font-sans.*Inter/);
+    assert.equal(probe.querySelector(".katex .texttt")?.textContent, "id");
+    assert.equal(
+      matchedProp(rules, probe.querySelector(".katex .texttt"), "font-family"),
+      undefined,
+    );
+    assert.equal(probe.querySelector(".katex .textrm")?.textContent, "serif");
+    assert.equal(
+      matchedProp(rules, probe.querySelector(".katex .textrm"), "font-family"),
+      undefined,
+    );
+    assert.equal(probe.querySelector(".katex .textsf")?.textContent, "sans");
+    assert.equal(probe.querySelector(".katex .mathnormal")?.closest(".text"), null);
+    const nestedMathrm = probe.querySelector(".katex .text .mathrm");
+    assert.equal(nestedMathrm?.textContent, "in");
+    assert.match(matchedProp(rules, nestedMathrm, "font-family") ?? "", /KaTeX_Main/);
   } finally {
     editor.dom.remove();
   }
