@@ -6,11 +6,7 @@ use runtime_doc::{KernelErrorReason, RuntimeLifecycle, TrustRuntimeState};
 pub struct TrustState {
     pub status: crate::trust::TrustStatus,
     pub pep723_dependencies: Vec<String>,
-    #[allow(dead_code)]
     pub info: crate::trust::TrustInfo,
-    /// If true, kernel launch is pending user trust approval
-    #[allow(dead_code)]
-    pub pending_launch: bool,
 }
 
 fn enrich_trust_info(room: &NotebookRoom, trust: &mut TrustState) {
@@ -1422,7 +1418,6 @@ fn trust_state_from_info(
         status: info.status.clone(),
         pep723_dependencies,
         info,
-        pending_launch: false,
     }
 }
 
@@ -1736,14 +1731,13 @@ pub(crate) enum CapturedEnv {
 }
 
 impl CapturedEnv {
-    #[allow(dead_code)]
     pub(crate) fn env_id(&self) -> &str {
         match self {
             CapturedEnv::Uv { env_id, .. } | CapturedEnv::Conda { env_id, .. } => env_id,
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn dependencies(&self) -> &[String] {
         match self {
             CapturedEnv::Uv { deps, .. } => &deps.dependencies,

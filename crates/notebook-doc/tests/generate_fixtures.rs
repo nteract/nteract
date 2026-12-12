@@ -49,14 +49,8 @@ fn set_execution_count_raw(doc: &mut NotebookDoc, cell_id: &str, count: &str) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum ContentRef {
-    Inline {
-        inline: String,
-    },
-    #[allow(dead_code)]
-    Blob {
-        blob: String,
-        size: u64,
-    },
+    Inline { inline: String },
+    Blob { blob: String, size: u64 },
 }
 
 #[derive(Debug, Clone, Serialize)]

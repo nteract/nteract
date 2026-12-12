@@ -740,7 +740,6 @@ struct SessionState {
     runtime: String,
     blob_base_url: Option<String>,
     blob_store_path: Option<PathBuf>,
-    #[allow(dead_code)]
     socket_path: PathBuf,
     working_dir: Option<String>,
     peer_label: String,

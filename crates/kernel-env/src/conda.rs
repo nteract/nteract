@@ -1271,25 +1271,6 @@ pub async fn cleanup_environment(_env: &CondaEnvironment) -> Result<()> {
     Ok(())
 }
 
-/// Force remove a cached environment.
-#[allow(dead_code)]
-pub async fn remove_environment(env: &CondaEnvironment) -> Result<()> {
-    if env.env_path.exists() {
-        tokio::fs::remove_dir_all(&env.env_path).await?;
-    }
-    Ok(())
-}
-
-/// Clear all cached conda environments.
-#[allow(dead_code)]
-pub async fn clear_cache() -> Result<()> {
-    let cache_dir = default_cache_dir_conda();
-    if cache_dir.exists() {
-        tokio::fs::remove_dir_all(&cache_dir).await?;
-    }
-    Ok(())
-}
-
 /// Recursively copy a directory, preserving symlinks.
 async fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     tokio::fs::create_dir_all(dst).await?;

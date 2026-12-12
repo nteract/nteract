@@ -238,9 +238,7 @@ impl RoomConnectionIdentity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LegacyOperatorActorPolicy {
-    // Used by future non-local constructors. Local is the only constructor
-    // today, but remote providers must start from this strict policy.
-    #[allow(dead_code)]
+    /// Remote auth providers must send fully layered actor labels.
     Reject,
     /// Local rooms historically accepted operator-only labels from same-UID
     /// clients. Keep that compatibility local-only; remote auth providers must

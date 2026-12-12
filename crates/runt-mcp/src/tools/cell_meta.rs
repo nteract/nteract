@@ -2,48 +2,10 @@
 
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::ErrorData as McpError;
-use schemars::JsonSchema;
-use serde::Deserialize;
 
 use crate::NteractMcp;
 
 use super::{arg_bool, arg_str, arg_string_array, tool_error, tool_success};
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct AddCellTagsParams {
-    /// ID of the cell.
-    pub cell_id: String,
-    /// Tags to add.
-    pub tags: Vec<String>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct RemoveCellTagsParams {
-    /// ID of the cell.
-    pub cell_id: String,
-    /// Tags to remove.
-    pub tags: Vec<String>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct SetCellsSourceHiddenParams {
-    /// IDs of cells to update.
-    pub cell_ids: Vec<String>,
-    /// True to hide source, False to show.
-    pub hidden: bool,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct SetCellsOutputsHiddenParams {
-    /// IDs of cells to update.
-    pub cell_ids: Vec<String>,
-    /// True to hide outputs, False to show.
-    pub hidden: bool,
-}
 
 /// Add tags to a cell's metadata. Existing tags are preserved.
 pub async fn add_cell_tags(

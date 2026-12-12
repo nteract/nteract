@@ -9,7 +9,6 @@ use crate::NteractMcp;
 
 use super::{reject_unknown_args, tool_success};
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCommentParams {
@@ -39,7 +38,6 @@ impl From<AnchorParam> for comments_doc::CommentAnchor {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReplyCommentParams {
@@ -49,7 +47,6 @@ pub struct ReplyCommentParams {
     pub body: String,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveCommentParams {
@@ -57,7 +54,6 @@ pub struct ResolveCommentParams {
     pub thread_id: String,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReopenCommentParams {

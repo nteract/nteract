@@ -1160,25 +1160,6 @@ pub async fn cleanup_environment(_env: &UvEnvironment) -> Result<()> {
     Ok(())
 }
 
-/// Force remove a cached environment.
-#[allow(dead_code)]
-pub async fn remove_environment(env: &UvEnvironment) -> Result<()> {
-    if env.venv_path.exists() {
-        tokio::fs::remove_dir_all(&env.venv_path).await?;
-    }
-    Ok(())
-}
-
-/// Clear all cached UV environments.
-#[allow(dead_code)]
-pub async fn clear_cache() -> Result<()> {
-    let cache_dir = default_cache_dir_uv();
-    if cache_dir.exists() {
-        tokio::fs::remove_dir_all(&cache_dir).await?;
-    }
-    Ok(())
-}
-
 /// Recursively copy a directory, preserving symlinks.
 async fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     tokio::fs::create_dir_all(dst).await?;

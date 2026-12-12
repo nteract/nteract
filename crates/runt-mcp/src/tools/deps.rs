@@ -59,35 +59,7 @@ fn parse_package_param(raw: &str) -> Vec<String> {
     vec![trimmed.to_string()]
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct AddDependencyParams {
-    /// Package to add (e.g. "pandas>=2.0").
-    pub package: String,
-    /// Action after adding: "none" (just record, default), "sync" (hot-install, UV only),
-    /// or "restart" (restart kernel with new deps).
-    #[serde(default)]
-    pub after: Option<String>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct RemoveDependencyParams {
-    /// Package to remove.
-    pub package: String,
-    /// Action after removing: "none" (just record, default) or "restart"
-    /// (restart kernel so the package is actually uninstalled).
-    /// Hot-uninstall ("sync") is not supported — removals always require
-    /// a kernel restart to take effect.
-    #[serde(default)]
-    pub after: Option<String>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct GetDependenciesParams {}
-
-#[allow(dead_code)]
+#[cfg(test)]
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ApproveTrustParams {
     /// Optional dependency fingerprint from a prior get_dependencies call.
@@ -96,7 +68,6 @@ pub struct ApproveTrustParams {
     pub dependency_fingerprint: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub struct ApproveProjectTrustParams {
     /// Folder to trust. Must be the project file's folder or an ancestor of
@@ -179,7 +150,6 @@ impl JsonSchema for DependencyApply {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManageDependenciesParams {
@@ -204,10 +174,6 @@ pub struct ManageDependenciesParams {
     #[serde(default)]
     pub apply: Option<DependencyApply>,
 }
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct SyncEnvironmentParams {}
 
 const MANAGE_DEPENDENCIES_ALLOWED_ARGS: &[&str] =
     &["add", "remove", "trust", "dependency_fingerprint", "apply"];

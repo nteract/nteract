@@ -3,16 +3,14 @@
 use serde_json::Value;
 
 /// Basic descriptive statistics for a numeric series.
-#[allow(dead_code)]
 pub struct NumericStats {
     pub min: f64,
     pub max: f64,
     pub mean: f64,
-    pub count: usize,
 }
 
 /// Extract f64 values from a JSON array, skipping nulls and non-numeric entries.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn extract_numbers(arr: &[Value]) -> Vec<f64> {
     arr.iter()
         .filter_map(|v| v.as_f64())
@@ -52,7 +50,6 @@ pub fn compute_stats(values: &[f64]) -> Option<NumericStats> {
         min,
         max,
         mean: sum / count as f64,
-        count,
     })
 }
 
@@ -165,7 +162,6 @@ mod tests {
         assert!((stats.min - 1.0).abs() < f64::EPSILON);
         assert!((stats.max - 5.0).abs() < f64::EPSILON);
         assert!((stats.mean - 3.0).abs() < f64::EPSILON);
-        assert_eq!(stats.count, 5);
     }
 
     #[test]
@@ -179,7 +175,6 @@ mod tests {
         assert!((stats.min - 42.0).abs() < f64::EPSILON);
         assert!((stats.max - 42.0).abs() < f64::EPSILON);
         assert!((stats.mean - 42.0).abs() < f64::EPSILON);
-        assert_eq!(stats.count, 1);
     }
 
     #[test]

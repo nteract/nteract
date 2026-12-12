@@ -2817,13 +2817,10 @@ async fn doctor_command(
             .map(|c| c.status == "quarantined")
             .unwrap_or(false);
         #[cfg(not(target_os = "macos"))]
-        #[allow(unused_variables)]
         let launchd_not_loaded = false;
         #[cfg(not(target_os = "macos"))]
-        #[allow(unused_variables)]
         let launchd_error = false;
         #[cfg(not(target_os = "macos"))]
-        #[allow(unused_variables)]
         let is_quarantined = false;
 
         let version_mismatch = version_match.status == "mismatch";
@@ -2926,9 +2923,6 @@ async fn doctor_command(
     } else {
         false
     };
-    #[cfg(not(target_os = "macos"))]
-    #[allow(unused_variables)]
-    let launchd_not_loaded = false;
 
     // On macOS, check if binary has quarantine xattr
     #[cfg(target_os = "macos")]
@@ -2942,9 +2936,6 @@ async fn doctor_command(
     } else {
         false
     };
-    #[cfg(not(target_os = "macos"))]
-    #[allow(unused_variables)]
-    let is_quarantined = false;
 
     // On macOS, check if .ipynb file association needs fixing
     // Accept any nteract bundle ID (stable or nightly) as OK
@@ -2954,9 +2945,6 @@ async fn doctor_command(
             .map(|h| !runt_workspace::NTERACT_BUNDLE_IDENTIFIERS.contains(&h.as_str()))
             .unwrap_or(true) // No handler set → needs fix
     };
-    #[cfg(not(target_os = "macos"))]
-    #[allow(unused_variables)]
-    let file_assoc_needs_fix = false;
 
     // Check daemon state for fix operations
     let daemon_state_status = if let Some(info) = daemon_info {
