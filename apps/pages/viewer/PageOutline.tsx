@@ -13,6 +13,7 @@ import {
   type PageOutlineItem,
   type PageOutlineVisualItem,
 } from "../model/page-outline.ts";
+import { AgentMark, agentMarkFor } from "./AgentMark.tsx";
 import { headingElement } from "./heading-links.ts";
 import {
   usePageActivity,
@@ -58,6 +59,8 @@ function writeBoolPref(key: string, value: boolean): void {
 
 /**
  * Find the rendered DOM element for an outline item inside the article.
+ * Uses `.pages-image` (excluding heading images) for images so lazy-loaded
+ * `<img>` elements and inline heading images never shift ordinal indices.
  */
 export function outlineItemElement(
   root: ParentNode | null | undefined,
@@ -76,7 +79,7 @@ export function outlineItemElement(
     item.visualKind === "mermaid"
       ? ".wordgard-diagram"
       : item.visualKind === "image"
-        ? "wg-content img"
+        ? ".pages-image:not(:is(h1, h2, h3, h4, h5, h6) *)"
         : item.visualKind === "view"
           ? ".wordgard-view-embed"
           : ".wordgard-dataframe-table";
@@ -160,6 +163,7 @@ function MermaidThumbnail({
   domTick: number;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const lastSvgRef = useRef<SVGSVGElement | null>(null);
   const [hasSvg, setHasSvg] = useState(false);
 
   useEffect(() => {
@@ -169,13 +173,19 @@ function MermaidThumbnail({
     const liveSvg = diagram?.querySelector<SVGSVGElement>(
       ".wordgard-diagram-canvas > svg, .wordgard-diagram svg.pele",
     );
-    host.replaceChildren();
     if (!liveSvg) {
-      setHasSvg(false);
+      if (lastSvgRef.current !== null) {
+        lastSvgRef.current = null;
+        host.replaceChildren();
+        setHasSvg(false);
+      }
       return;
     }
+    if (liveSvg === lastSvgRef.current) return;
+    lastSvgRef.current = liveSvg;
+
     const clone = liveSvg.cloneNode(true) as SVGSVGElement;
-    const prefix = `toc-${item.blockId.slice(0, 6)}-${item.ordinal}-`;
+    const prefix = `toc-${item.blockId}-${item.ordinal}-`;
     const idMap = new Map<string, string>();
     const rootId = clone.getAttribute("id");
     if (rootId) {
@@ -225,7 +235,7 @@ function MermaidThumbnail({
     clone.setAttribute("height", "100%");
     clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
     clone.setAttribute("aria-hidden", "true");
-    host.appendChild(clone);
+    host.replaceChildren(clone);
     setHasSvg(true);
   }, [article, item, domTick]);
 
@@ -249,7 +259,11 @@ function ImageThumbnail({
   const [broken, setBroken] = useState(false);
   const resolvedSrc = useMemo(() => {
     void domTick;
-    const liveImg = outlineItemElement(article.current, item) as HTMLImageElement | null;
+    const wrapper = outlineItemElement(article.current, item);
+    const liveImg =
+      wrapper?.tagName === "IMG"
+        ? (wrapper as HTMLImageElement)
+        : (wrapper?.querySelector<HTMLImageElement>("img") ?? null);
     const liveSrc = liveImg?.currentSrc || liveImg?.getAttribute("src");
     return liveSrc || item.src || null;
   }, [article, item, domTick]);
@@ -293,6 +307,71 @@ function VisualThumbnail({
   }
 }
 
+function nodeHasVisualChange(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.closest(".wordgard-caret-layer")) return false;
+  if (
+    node.tagName === "SVG" ||
+    node.tagName === "svg" ||
+    node.tagName === "IMG" ||
+    node.classList.contains("wordgard-diagram") ||
+    node.classList.contains("pages-image")
+  ) {
+    return true;
+  }
+  return Boolean(node.querySelector("svg, img, .wordgard-diagram, .pages-image"));
+}
+
+function OutlinePresencePips({
+  peers,
+  followingKey,
+  onToggleFollow,
+}: {
+  peers: readonly PresenceParticipant[];
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
+}) {
+  if (peers.length === 0) return null;
+  return (
+    <span className="page-outline-pips">
+      {peers.map((p) => {
+        const isFollowing = followingKey === p.key;
+        const mark =
+          p.kind === "agent" || p.driver
+            ? (agentMarkFor(p.driver) ?? agentMarkFor(p.agentName))
+            : null;
+        const isAgent = p.kind === "agent" || mark !== null;
+        return (
+          <button
+            key={p.key}
+            type="button"
+            className={[
+              "page-outline-pip",
+              isAgent ? "is-agent" : "",
+              mark ? "has-mark" : "",
+              isFollowing ? "is-following" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            style={
+              {
+                "--peer-color": p.color.background,
+                "--peer-fg": p.color.foreground,
+              } as import("react").CSSProperties
+            }
+            title={`${p.name} (${p.status}) — ${isFollowing ? "click to stop following" : "click to follow"}`}
+            aria-label={`${isFollowing ? "Stop following" : "Follow"} ${p.name}`}
+            aria-pressed={isFollowing}
+            onClick={() => onToggleFollow?.(p)}
+          >
+            {mark ? <AgentMark mark={mark} size={11} /> : p.initials.slice(0, 2)}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
 export function PageOutline({
   article,
   session,
@@ -331,8 +410,8 @@ export function PageOutline({
 
   const hasVisualItems = useMemo(() => allItems.some((item) => item.kind === "visual"), [allItems]);
 
-  // Watch article DOM mutations so Mermaid SVG clones and late-loaded images
-  // refresh in the outline thumbnails once Wordgard finishes rendering them.
+  // Watch article DOM mutations for visual renders (Mermaid SVGs, lazy images)
+  // while ignoring caret-layer and plain text edits.
   useEffect(() => {
     const root = article.current;
     if (!root || !showVisuals || !hasVisualItems) return;
@@ -344,7 +423,32 @@ export function PageOutline({
         setDomTick((n) => n + 1);
       });
     };
-    const observer = new MutationObserver(bump);
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === "attributes") {
+          if (record.target instanceof HTMLImageElement) {
+            bump();
+            return;
+          }
+          continue;
+        }
+        if (record.target instanceof Element && record.target.closest(".wordgard-caret-layer")) {
+          continue;
+        }
+        for (const node of record.addedNodes) {
+          if (nodeHasVisualChange(node)) {
+            bump();
+            return;
+          }
+        }
+        for (const node of record.removedNodes) {
+          if (nodeHasVisualChange(node)) {
+            bump();
+            return;
+          }
+        }
+      }
+    });
     observer.observe(root, {
       childList: true,
       subtree: true,
@@ -357,12 +461,13 @@ export function PageOutline({
     };
   }, [article, showVisuals, hasVisualItems]);
 
-  // Project live participants onto visible outline items.
+  // Project live participants onto visible outline items using blockId + caretOffset.
   const presenceByItem = useMemo(() => {
     const map = new Map<string, PresenceParticipant[]>();
     for (const participant of participants) {
       const targetId = outlineItemForBlock(allItems, blockOrder, participant.blockId, {
         includeVisuals: showVisuals,
+        caretOffset: participant.caretOffset,
       });
       if (!targetId) continue;
       let list = map.get(targetId);
@@ -375,27 +480,42 @@ export function PageOutline({
     return map;
   }, [participants, allItems, blockOrder, showVisuals]);
 
-  // Scroll spy (RxJS): track whichever outline item is closest above the
-  // viewport's reading offset (~120px below top).
+  // Scroll spy (RxJS): resolve DOM targets once per layout/DOM tick and reuse
+  // them across scroll frames to avoid quadratic DOM queries.
   useEffect(() => {
     if (visibleItems.length === 0) return;
-    const measure = () => {
+    let targets: Array<{ id: string; el: HTMLElement }> = [];
+    const resolveTargets = () => {
       const root = article.current;
-      if (!root) return;
-      const threshold = 128;
-      let current: string | null = visibleItems[0]?.id ?? null;
+      if (!root) {
+        targets = [];
+        return;
+      }
+      targets = [];
       for (const item of visibleItems) {
         const el = outlineItemElement(root, item);
-        if (!el) continue;
-        const top = el.getBoundingClientRect().top;
-        if (top <= threshold) {
-          current = item.id;
+        if (el) targets.push({ id: item.id, el });
+      }
+    };
+    const measure = () => {
+      if (targets.length === 0) resolveTargets();
+      if (targets.length === 0) return;
+      const threshold = 128;
+      let current: string | null = targets[0]?.id ?? null;
+      for (const entry of targets) {
+        if (!entry.el.isConnected) {
+          resolveTargets();
+          break;
+        }
+        if (entry.el.getBoundingClientRect().top <= threshold) {
+          current = entry.id;
         } else {
           break;
         }
       }
       setActiveId((prev) => (prev === current ? prev : current));
     };
+    resolveTargets();
     measure();
     const sub = merge(
       fromEvent(window, "scroll", { passive: true }),
@@ -443,15 +563,17 @@ export function PageOutline({
       block: item.kind === "visual" ? "center" : "start",
       behavior: "smooth",
     });
-    article.current
-      ?.querySelectorAll(".outline-revealed")
-      .forEach((node) => node.classList.remove("outline-revealed"));
-    el.classList.add("outline-revealed");
-    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => {
-      el.classList.remove("outline-revealed");
-      flashTimer.current = null;
-    }, 1100);
+    if (item.kind === "visual") {
+      article.current
+        ?.querySelectorAll(".outline-revealed")
+        .forEach((node) => node.classList.remove("outline-revealed"));
+      el.classList.add("outline-revealed");
+      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => {
+        el.classList.remove("outline-revealed");
+        flashTimer.current = null;
+      }, 1100);
+    }
   };
 
   return (
@@ -526,53 +648,10 @@ export function PageOutline({
           {visibleItems.map((item) => {
             const here = presenceByItem.get(item.id) ?? [];
             const isActive = activeId === item.id;
-            const pips =
-              here.length > 0 ? (
-                <span className="page-outline-pips">
-                  {here.map((p) => {
-                    const isFollowing = followingKey === p.key;
-                    return (
-                      <span
-                        key={p.key}
-                        role="button"
-                        tabIndex={0}
-                        className={[
-                          "page-outline-pip",
-                          p.kind === "agent" ? "is-agent" : "",
-                          isFollowing ? "is-following" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        style={
-                          {
-                            "--peer-color": p.color.background,
-                            "--peer-fg": p.color.foreground,
-                          } as import("react").CSSProperties
-                        }
-                        title={`${p.name} (${p.status}) — ${isFollowing ? "click to stop following" : "click to follow"}`}
-                        aria-label={`${isFollowing ? "Stop following" : "Follow"} ${p.name}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onToggleFollow?.(p);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            onToggleFollow?.(p);
-                          }
-                        }}
-                      >
-                        {p.initials.slice(0, 2)}
-                      </span>
-                    );
-                  })}
-                </span>
-              ) : null;
 
             if (item.kind === "visual") {
               return (
-                <li key={item.id}>
+                <li key={item.id} className="page-outline-row page-outline-row-visual">
                   <button
                     type="button"
                     className={isActive ? "page-outline-visual active" : "page-outline-visual"}
@@ -583,17 +662,19 @@ export function PageOutline({
                     <div className="page-outline-thumb">
                       <VisualThumbnail article={article} item={item} domTick={domTick} />
                     </div>
-                    <div className="page-outline-thumb-meta">
-                      <span className="page-outline-thumb-label">{item.label}</span>
-                      {pips}
-                    </div>
+                    <span className="page-outline-thumb-label">{item.label}</span>
                   </button>
+                  <OutlinePresencePips
+                    peers={here}
+                    followingKey={followingKey}
+                    onToggleFollow={onToggleFollow}
+                  />
                 </li>
               );
             }
 
             return (
-              <li key={item.id}>
+              <li key={item.id} className="page-outline-row">
                 <button
                   type="button"
                   className={`page-outline-link level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}
@@ -603,8 +684,12 @@ export function PageOutline({
                   onClick={() => jumpToItem(item)}
                 >
                   <span className="page-outline-label">{item.text}</span>
-                  {pips}
                 </button>
+                <OutlinePresencePips
+                  peers={here}
+                  followingKey={followingKey}
+                  onToggleFollow={onToggleFollow}
+                />
               </li>
             );
           })}

@@ -114,7 +114,7 @@ export function usePageActivity(
   );
 
   const passages: ActivityPassage[] = resolveSelections ? progressPassages(session) : [];
-  const participants = presenceParticipants({ agents, peers });
+  const participants = presenceParticipants({ agents, peers, passages });
   return {
     agents,
     peers,

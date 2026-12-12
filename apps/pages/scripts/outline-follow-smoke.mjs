@@ -39,9 +39,11 @@ async function signIn(viewport = { width: 1600, height: 900 }) {
   return { context, page };
 }
 
-async function tool(page, operation, args = {}) {
+async function tool(page, operation, args = {}, driver = undefined) {
+  const headers = { Origin: origin };
+  if (driver) headers["X-Pages-Driver"] = driver;
   const response = await page.request.post(`${origin}/api/tools`, {
-    headers: { Origin: origin },
+    headers,
     data: { operation, arguments: args },
   });
   assert.ok(response.ok(), `${operation}: ${response.status()} ${await response.text()}`);
@@ -148,66 +150,119 @@ try {
   ).toBeVisible({ timeout: 15000 });
   checkpoint("floating outline projects headings, cloned Mermaid SVG, and image thumbnail");
 
-  // 3. Pair with Browser B (peer) AND a live agent progress lease.
+  // 3. Pair with Browser B (peer) AND live Claude Code, Kilo, and Gemini agents.
   const peerContent = peer.page.locator(".page-block wg-content").first();
   await expect(peerContent).toContainText("Final launch target marker", { timeout: 20000 });
-  await peerContent.focus();
-  await peerContent.evaluate((element) => {
-    const editor = element.closest(".wordgard-document").wg;
-    const doc = editor.state.doc;
-    let pos = 0;
-    let target = null;
-    for (const node of doc.content) {
-      if (node.type.name === "Paragraph" && target === null) target = pos + 1 + 6;
-      pos += node.length;
-    }
-    if (target !== null) editor.dispatch({ selection: { anchor: target } });
-  });
-  await peer.page.keyboard.press("ArrowRight");
+  const movePeerToPhrase = async (phrase) => {
+    await peerContent.focus();
+    await peerContent.evaluate((element, needle) => {
+      const editor = element.closest(".wordgard-document").wg;
+      const doc = editor.state.doc;
+      let pos = 0;
+      let target = null;
+      for (const node of doc.content) {
+        const text = typeof node.text === "string" ? node.text : String(node.toString?.() ?? "");
+        if (node.type.name === "Paragraph" && text.includes(needle)) {
+          target = pos + 1 + Math.min(6, Math.max(0, node.length - 2));
+          break;
+        }
+        pos += node.length;
+      }
+      if (target === null) throw new Error(`no Paragraph containing "${needle}"`);
+      editor.dispatch({ selection: { anchor: target } });
+    }, phrase);
+    await peer.page.keyboard.press("ArrowRight");
+  };
+  await movePeerToPhrase("Summary detail paragraph 1");
   await expect(owner.page.locator(".peer-caret").first()).toBeVisible({ timeout: 15000 });
-  await expect(
-    owner.page.locator('.page-activity button.presence-avatar[data-presence-key^="peer:"]').first(),
-  ).toBeVisible({ timeout: 10000 });
 
-  const readForAgent = await tool(owner.page, "read_page", {
+  const readForAgents = await tool(owner.page, "read_page", {
     page_id: pageId,
-    search: ["Architecture"],
+    search: ["Architecture", "Launch Checklist"],
     context_nodes: 0,
   });
-  const archNode = readForAgent.blocks?.[0]?.nodes?.[0];
-  await tool(owner.page, "report_page_progress", {
-    page_id: pageId,
-    message: "Auditing architecture diagram",
-    targets: archNode ? [{ node_id: archNode, match_text: "Architecture" }] : [],
-    revision: readForAgent.revision,
-  });
+  const archNode = readForAgents.outline?.entries?.find(
+    (e) => e.heading === "Architecture & Presence",
+  )?.node_id;
+  const launchNode = readForAgents.outline?.entries?.find(
+    (e) => e.heading === "Launch Checklist",
+  )?.node_id;
+  await tool(
+    owner.page,
+    "report_page_progress",
+    {
+      page_id: pageId,
+      message: "Reviewing architecture section",
+      targets: archNode ? [{ node_id: archNode, match_text: "Architecture" }] : [],
+      revision: readForAgents.revision,
+    },
+    "Claude Code",
+  );
+  await tool(
+    owner.page,
+    "report_page_progress",
+    {
+      page_id: pageId,
+      message: "Updating launch checklist",
+      targets: launchNode ? [{ node_id: launchNode, match_text: "Launch Checklist" }] : [],
+      revision: readForAgents.revision,
+    },
+    "Kilo",
+  );
+  await tool(
+    owner.page,
+    "report_page_progress",
+    {
+      page_id: pageId,
+      message: "Checking visual thumbnails",
+      targets: archNode ? [{ node_id: archNode, match_text: "Architecture" }] : [],
+      revision: readForAgents.revision,
+    },
+    "Gemini CLI",
+  );
 
-  // Note: peer.page keeps its focused selection so its presence stays live on owner.page.
+  // Verify clickable presence avatars in header (browser peer + Claude + Kilo + Gemini).
   const peerAvatar = owner.page
     .locator('.page-activity button.presence-avatar[data-presence-key^="peer:"]')
     .first();
   await expect(peerAvatar).toBeVisible({ timeout: 15000 });
-  const agentAvatar = owner.page
-    .locator('.page-activity button.presence-avatar[data-presence-key^="agent:"]')
-    .first();
-  await expect(agentAvatar).toBeVisible({ timeout: 15000 });
-  // Verify presence pips appear inside the TOC outline.
+  await expect(owner.page.locator(".page-activity button.presence-avatar.is-agent")).toHaveCount(
+    3,
+    {
+      timeout: 15000,
+    },
+  );
+  // Verify presence pips (including agent marks) appear inside the TOC outline.
   await expect(outline.locator(".page-outline-pip").first()).toBeVisible({ timeout: 15000 });
-  checkpoint("clickable header avatars and TOC presence pips appear for peer and agent");
+  checkpoint(
+    "clickable header avatars and TOC presence pips appear for peer and Claude/Kilo/Gemini agents",
+  );
 
-  // 4. Click peer's avatar to activate Follow Mode and scroll to their section.
+  // 4. Click peer's avatar to activate Follow Mode, then move peer to a distant
+  // heading inside the SAME block and verify Follow Mode scrolls to follow them.
   await peerAvatar.click();
   await expect(owner.page.locator(".follow-banner")).toBeVisible({ timeout: 10000 });
+  await expect(owner.page.locator(".follow-banner")).toContainText("Executive Summary");
   await expect(peerAvatar).toHaveAttribute("aria-pressed", "true");
   await owner.page.mouse.move(800, 400);
-  await owner.page.waitForTimeout(200);
+  await owner.page.waitForTimeout(220);
   await shot(owner.page, "outline-pinned-light-1600");
-  checkpoint("clicking presence avatar activates Follow Mode with floating pill");
 
-  // Stop Follow Mode.
+  const scrollBefore = await owner.page.evaluate(() => window.scrollY);
+  await movePeerToPhrase("Final launch target marker");
+  await expect(owner.page.locator(".follow-banner")).toContainText("Launch Checklist", {
+    timeout: 15000,
+  });
+  await expect
+    .poll(() => owner.page.evaluate(() => window.scrollY), { timeout: 10000 })
+    .toBeGreaterThan(scrollBefore + 200);
+  checkpoint("Follow Mode tracks and scrolls across distant headings within the same block");
+
+  // Stop Follow Mode and scroll back to top for remaining visual checks.
   await owner.page.locator(".follow-banner-stop").click();
   await expect(owner.page.locator(".follow-banner")).toBeHidden();
   await expect(peerAvatar).toHaveAttribute("aria-pressed", "false");
+  await owner.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   checkpoint("Stop button exits Follow Mode cleanly");
 
   // 5. Toggle visual thumbnails off and back on.

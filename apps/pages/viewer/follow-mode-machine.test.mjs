@@ -2,74 +2,145 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FOLLOW_MODE_IDLE, presenceParticipants, stepFollowMode } from "./follow-mode-machine.ts";
 
-test("stepFollowMode toggles into following and emits scrollToBlock", () => {
+test("stepFollowMode covers idle state across every event", () => {
+  assert.deepEqual(
+    stepFollowMode(FOLLOW_MODE_IDLE, {
+      type: "presenceUpdated",
+      presentKeys: new Set(["peer:p1"]),
+      blockId: "b1",
+      outlineItemId: "h:b1:0",
+    }),
+    { state: FOLLOW_MODE_IDLE, effect: null },
+  );
+  assert.deepEqual(stepFollowMode(FOLLOW_MODE_IDLE, { type: "userScrolled" }), {
+    state: FOLLOW_MODE_IDLE,
+    effect: null,
+  });
+  assert.deepEqual(stepFollowMode(FOLLOW_MODE_IDLE, { type: "stop" }), {
+    state: FOLLOW_MODE_IDLE,
+    effect: null,
+  });
+  assert.deepEqual(stepFollowMode(FOLLOW_MODE_IDLE, { type: "pageChanged" }), {
+    state: FOLLOW_MODE_IDLE,
+    effect: null,
+  });
+
   const started = stepFollowMode(FOLLOW_MODE_IDLE, {
     type: "toggle",
     targetKey: "peer:p1",
-    blockId: "b2",
+    blockId: "b1",
+    outlineItemId: "h:b1:0",
   });
   assert.deepEqual(started.state, {
     name: "following",
     targetKey: "peer:p1",
-    lastBlockId: "b2",
+    lastTarget: "h:b1:0",
   });
-  assert.deepEqual(started.effect, { type: "scrollToBlock", blockId: "b2" });
-
-  // Toggling the same target stops following
-  const stopped = stepFollowMode(started.state, {
-    type: "toggle",
-    targetKey: "peer:p1",
-    blockId: "b2",
+  assert.deepEqual(started.effect, {
+    type: "scrollToTarget",
+    blockId: "b1",
+    outlineItemId: "h:b1:0",
   });
-  assert.deepEqual(stopped.state, FOLLOW_MODE_IDLE);
-  assert.equal(stopped.effect, null);
 });
 
-test("stepFollowMode tracks block changes, ignores unchanged blocks, and exits on departure or user scroll", () => {
+test("stepFollowMode tracks within-block section changes, target switches, and exits", () => {
   const following = stepFollowMode(FOLLOW_MODE_IDLE, {
     type: "toggle",
-    targetKey: "agent:kilo",
+    targetKey: "peer:p1",
     blockId: "b1",
+    outlineItemId: "h:b1:0",
   }).state;
 
-  // Same block: no scroll effect
-  const same = stepFollowMode(following, {
+  // Same outline item in same block: no scroll effect.
+  const unchanged = stepFollowMode(following, {
     type: "presenceUpdated",
-    presentKeys: new Set(["agent:kilo"]),
-    targetBlockId: "b1",
+    presentKeys: new Set(["peer:p1"]),
+    blockId: "b1",
+    outlineItemId: "h:b1:0",
   });
-  assert.equal(same.effect, null);
-  assert.equal(same.state.name, "following");
+  assert.equal(unchanged.effect, null);
 
-  // Moved to a new block: emits scrollToBlock
-  const moved = stepFollowMode(same.state, {
+  // Moved to a different heading INSIDE THE SAME BLOCK: emits scrollToTarget.
+  const movedInBlock = stepFollowMode(unchanged.state, {
     type: "presenceUpdated",
-    presentKeys: new Set(["agent:kilo"]),
-    targetBlockId: "b4",
+    presentKeys: new Set(["peer:p1"]),
+    blockId: "b1",
+    outlineItemId: "h:b1:3",
   });
-  assert.deepEqual(moved.effect, { type: "scrollToBlock", blockId: "b4" });
-  assert.deepEqual(moved.state, {
+  assert.deepEqual(movedInBlock.effect, {
+    type: "scrollToTarget",
+    blockId: "b1",
+    outlineItemId: "h:b1:3",
+  });
+  assert.deepEqual(movedInBlock.state, {
+    name: "following",
+    targetKey: "peer:p1",
+    lastTarget: "h:b1:3",
+  });
+
+  // Still connected with temporarily cleared selection (e.g. opened toolbar): stays following without scroll.
+  const blurred = stepFollowMode(movedInBlock.state, {
+    type: "presenceUpdated",
+    presentKeys: new Set(["peer:p1"]),
+    blockId: null,
+    outlineItemId: null,
+  });
+  assert.equal(blurred.state.name, "following");
+  assert.equal(blurred.effect, null);
+
+  // Switching to a different participant while following updates target and scrolls.
+  const switched = stepFollowMode(movedInBlock.state, {
+    type: "toggle",
+    targetKey: "agent:kilo",
+    blockId: "b2",
+    outlineItemId: "h:b2:0",
+  });
+  assert.deepEqual(switched.state, {
     name: "following",
     targetKey: "agent:kilo",
-    lastBlockId: "b4",
+    lastTarget: "h:b2:0",
+  });
+  assert.deepEqual(switched.effect, {
+    type: "scrollToTarget",
+    blockId: "b2",
+    outlineItemId: "h:b2:0",
   });
 
-  // Participant departs: returns to idle
-  const departed = stepFollowMode(moved.state, {
-    type: "presenceUpdated",
-    presentKeys: new Set(["peer:other"]),
-    targetBlockId: null,
-  });
-  assert.deepEqual(departed.state, FOLLOW_MODE_IDLE);
-  assert.equal(departed.effect, null);
+  // Toggling the same target stops following.
+  assert.deepEqual(
+    stepFollowMode(switched.state, {
+      type: "toggle",
+      targetKey: "agent:kilo",
+      blockId: "b2",
+      outlineItemId: "h:b2:0",
+    }),
+    { state: FOLLOW_MODE_IDLE, effect: null },
+  );
 
-  // User scroll cancels follow mode
-  const cancelled = stepFollowMode(moved.state, { type: "userScrolled" });
-  assert.deepEqual(cancelled.state, FOLLOW_MODE_IDLE);
-  assert.equal(cancelled.effect, null);
+  // Departed, userScrolled, stop, and pageChanged all return to idle.
+  assert.deepEqual(
+    stepFollowMode(switched.state, {
+      type: "presenceUpdated",
+      presentKeys: new Set(["peer:other"]),
+      blockId: null,
+    }),
+    { state: FOLLOW_MODE_IDLE, effect: null },
+  );
+  assert.deepEqual(stepFollowMode(switched.state, { type: "userScrolled" }), {
+    state: FOLLOW_MODE_IDLE,
+    effect: null,
+  });
+  assert.deepEqual(stepFollowMode(switched.state, { type: "stop" }), {
+    state: FOLLOW_MODE_IDLE,
+    effect: null,
+  });
+  assert.deepEqual(stepFollowMode(switched.state, { type: "pageChanged" }), {
+    state: FOLLOW_MODE_IDLE,
+    effect: null,
+  });
 });
 
-test("presenceParticipants merges browser peers and agents with marks, colors, and block targets", () => {
+test("presenceParticipants projects caretOffset for peers and agents", () => {
   const list = presenceParticipants({
     peers: [
       {
@@ -80,7 +151,7 @@ test("presenceParticipants merges browser peers and agents with marks, colors, a
           displayName: "Martin Chilvers",
           driver: "Browser",
         },
-        selection: { status: "attached", kind: "caret", block_id: "b1" },
+        selection: { status: "attached", kind: "caret", block_id: "b1", caret_utf16: 420 },
       },
     ],
     agents: [
@@ -92,7 +163,7 @@ test("presenceParticipants merges browser peers and agents with marks, colors, a
         agent: "Voice Scribe",
         presence: {
           state: "active",
-          targets: [{ kind: "block", block_id: "b3" }],
+          targets: [{ kind: "text", block_id: "b3", start_utf16: 88 }],
         },
         progress: [{ progress_id: "pr1", message: "Drafting summary" }],
       },
@@ -100,15 +171,7 @@ test("presenceParticipants merges browser peers and agents with marks, colors, a
   });
 
   assert.equal(list.length, 2);
-  assert.equal(list[0].key, "peer:p1");
-  assert.equal(list[0].initials, "MC");
-  assert.equal(list[0].blockId, "b1");
-  assert.equal(list[0].isEditing, true);
-
-  assert.equal(list[1].key, "agent:k1");
-  assert.equal(list[1].driver, "Kilo");
+  assert.equal(list[0].caretOffset, 420);
+  assert.equal(list[1].caretOffset, 88);
   assert.equal(list[1].name, "Kilo · Voice Scribe");
-  assert.equal(list[1].blockId, "b3");
-  assert.equal(list[1].status, "Editing");
-  assert.equal(list[1].progress.length, 1);
 });

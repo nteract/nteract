@@ -22,10 +22,11 @@
   display: inline-grid;
   place-items: center;
   font: inherit;
-  font-size: 0.6875rem;
+  font-size: 0.625rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1;
-  color: var(--peer-fg, #ffffff);
+  color: var(--peer-fg, var(--primary-foreground));
   background: var(--peer-color, var(--primary));
   transition:
     transform 140ms ease,
@@ -430,8 +431,20 @@
   scrollbar-width: thin;
 }
 
+.page-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+}
+
+.page-outline-row-visual {
+  align-items: flex-end;
+}
+
 .page-outline-link {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: 0;
   background: transparent;
   color: var(--muted-foreground);
@@ -444,7 +457,6 @@
   cursor: pointer;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
   position: relative;
   transition:
@@ -505,7 +517,8 @@
 
 /* Visual thumbnail row (images, mermaid diagrams, views/charts, dataframes) */
 .page-outline-visual {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: 0;
   background: transparent;
   padding: 4px 6px 4px 16px;
@@ -595,54 +608,64 @@
   height: auto;
 }
 
-.page-outline-thumb-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+.page-outline-thumb-label {
+  display: block;
   font-size: 0.6875rem;
   color: var(--muted-foreground);
   line-height: 1.25;
-}
-
-.page-outline-thumb-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
-  min-width: 0;
+  max-width: 100%;
 }
 
-/* Presence pips inside TOC rows */
+/* Presence pips beside TOC rows (native sibling buttons) */
 .page-outline-pips {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
+  padding-right: 2px;
 }
 
 .page-outline-pip {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
   border-radius: 999px;
   background: var(--peer-color, var(--primary));
-  color: var(--peer-fg, #ffffff);
+  color: var(--peer-fg, var(--primary-foreground));
+  font: inherit;
   font-size: 0.5625rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
   display: inline-grid;
   place-items: center;
   border: 1.5px solid var(--background);
   cursor: pointer;
   line-height: 1;
-  transition: transform 120ms ease;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .page-outline-pip.is-agent {
-  border-radius: 4px;
+  border-radius: 5px;
+}
+
+.page-outline-pip.has-mark {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--peer-color, var(--border));
 }
 
 .page-outline-pip:hover {
-  transform: scale(1.18);
+  transform: scale(1.16);
+}
+
+.page-outline-pip:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
 }
 
 .page-outline-pip.is-following {
@@ -725,14 +748,59 @@
   }
 }
 
-.document.with-comments ~ .page-outline,
 .app:has(> .document.with-comments) .page-outline {
   width: 38px;
+}
+
+.app:has(> .document.with-comments) .page-outline .page-outline-tick-rail {
+  display: flex;
+}
+
+.app:has(> .document.with-comments) .page-outline .page-outline-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 232px;
+  max-height: calc(
+    100dvh - var(--page-header-height, 56px) - var(--status-stack-height, 0px) - 44px
+  );
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  padding: 10px 8px;
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-6px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  z-index: 35;
+}
+
+.app:has(> .document.with-comments) .page-outline:hover .page-outline-panel,
+.app:has(> .document.with-comments) .page-outline:focus-within .page-outline-panel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+@media screen and (max-width: 1440px) {
+  .app:has(> .document.with-comments) .page-outline {
+    display: none;
+  }
 }
 
 @media screen and (max-width: 900px) {
   .page-outline {
     display: none;
+  }
+}
+
+@media print {
+  .page-outline,
+  .follow-banner {
+    display: none !important;
   }
 }
 

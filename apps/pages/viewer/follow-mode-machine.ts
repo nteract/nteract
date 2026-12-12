@@ -6,18 +6,45 @@ import { presenceColor } from "./presence-color.ts";
 
 export type FollowModeState =
   | Readonly<{ name: "idle" }>
-  | Readonly<{ name: "following"; targetKey: string; lastBlockId: string | null }>;
+  | Readonly<{
+      name: "following";
+      targetKey: string;
+      lastTarget: string | null;
+    }>;
 
 export type FollowModeEvent =
-  | { type: "toggle"; targetKey: string; blockId: string | null }
-  | { type: "presenceUpdated"; presentKeys: ReadonlySet<string>; targetBlockId: string | null }
+  | {
+      type: "toggle";
+      targetKey: string;
+      blockId: string | null;
+      outlineItemId?: string | null;
+    }
+  | {
+      type: "presenceUpdated";
+      presentKeys: ReadonlySet<string>;
+      blockId: string | null;
+      outlineItemId?: string | null;
+    }
   | { type: "userScrolled" }
   | { type: "stop" }
   | { type: "pageChanged" };
 
-export type FollowModeEffect = { type: "scrollToBlock"; blockId: string } | null;
+export type FollowModeEffect = {
+  type: "scrollToTarget";
+  blockId: string | null;
+  outlineItemId: string | null;
+} | null;
 
 export const FOLLOW_MODE_IDLE: FollowModeState = Object.freeze({ name: "idle" });
+
+function resolvedTargetKey(
+  blockId: string | null | undefined,
+  outlineItemId: string | null | undefined,
+): string | null {
+  if (outlineItemId) return outlineItemId;
+  if (blockId) return `block:${blockId}`;
+  return null;
+}
 
 export function stepFollowMode(
   state: FollowModeState,
@@ -28,13 +55,20 @@ export function stepFollowMode(
       if (state.name === "following" && state.targetKey === event.targetKey) {
         return { state: FOLLOW_MODE_IDLE, effect: null };
       }
+      const nextTarget = resolvedTargetKey(event.blockId, event.outlineItemId);
       return {
         state: Object.freeze({
           name: "following",
           targetKey: event.targetKey,
-          lastBlockId: event.blockId,
+          lastTarget: nextTarget,
         }),
-        effect: event.blockId ? { type: "scrollToBlock", blockId: event.blockId } : null,
+        effect: nextTarget
+          ? {
+              type: "scrollToTarget",
+              blockId: event.blockId,
+              outlineItemId: event.outlineItemId ?? null,
+            }
+          : null,
       };
     }
     case "presenceUpdated": {
@@ -42,14 +76,19 @@ export function stepFollowMode(
       if (!event.presentKeys.has(state.targetKey)) {
         return { state: FOLLOW_MODE_IDLE, effect: null };
       }
-      if (event.targetBlockId && event.targetBlockId !== state.lastBlockId) {
+      const nextTarget = resolvedTargetKey(event.blockId, event.outlineItemId);
+      if (nextTarget && nextTarget !== state.lastTarget) {
         return {
           state: Object.freeze({
             name: "following",
             targetKey: state.targetKey,
-            lastBlockId: event.targetBlockId,
+            lastTarget: nextTarget,
           }),
-          effect: { type: "scrollToBlock", blockId: event.targetBlockId },
+          effect: {
+            type: "scrollToTarget",
+            blockId: event.blockId,
+            outlineItemId: event.outlineItemId ?? null,
+          },
         };
       }
       return { state, effect: null };
@@ -76,6 +115,7 @@ export type PresenceParticipant = Readonly<{
   status: string;
   isEditing: boolean;
   blockId: string | null;
+  caretOffset: number | null;
   principal: string | null;
   progress: ReadonlyArray<{ progress_id: string; message: string }>;
 }>;
@@ -90,7 +130,16 @@ type PeerLike = {
     actor?: string | { id?: string } | null;
     agent?: string | null;
   } | null;
-  selection?: ResolvedPeerSelection | { status?: string; kind?: string; block_id?: string } | null;
+  selection?:
+    | ResolvedPeerSelection
+    | {
+        status?: string;
+        kind?: string;
+        block_id?: string;
+        caret_utf16?: number;
+        start_utf16?: number;
+      }
+    | null;
 };
 
 type AgentLike = {
@@ -103,7 +152,7 @@ type AgentLike = {
   session?: string | null;
   presence?: {
     state: string;
-    targets?: ReadonlyArray<{ kind: string; block_id?: string }>;
+    targets?: ReadonlyArray<{ kind: string; block_id?: string; start_utf16?: number }>;
   } | null;
   progress: ReadonlyArray<{
     progress_id: string;
@@ -125,10 +174,26 @@ function initialsFor(name: string): string {
   return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
 }
 
-function agentPrimaryBlockId(agent: AgentLike): string | null {
+type ResolvedPassageLike = {
+  block_id?: string;
+  start_utf16?: number;
+  progress?: { progress_id?: string };
+};
+
+function agentPrimaryTarget(
+  agent: AgentLike,
+  passagesByProgress: ReadonlyMap<string, { blockId: string; caretOffset: number | null }>,
+): { blockId: string | null; caretOffset: number | null } {
+  for (const item of agent.progress ?? []) {
+    const resolved = passagesByProgress.get(item.progress_id);
+    if (resolved) return resolved;
+  }
   for (const target of agent.presence?.targets ?? []) {
     if (typeof target.block_id === "string" && target.block_id.length > 0) {
-      return target.block_id;
+      return {
+        blockId: target.block_id,
+        caretOffset: typeof target.start_utf16 === "number" ? target.start_utf16 : null,
+      };
     }
   }
   for (const item of agent.progress ?? []) {
@@ -140,11 +205,15 @@ function agentPrimaryBlockId(agent: AgentLike): string | null {
         typeof target.block_id === "string" &&
         target.block_id.length > 0
       ) {
-        return target.block_id;
+        const start =
+          "start_utf16" in target && typeof target.start_utf16 === "number"
+            ? target.start_utf16
+            : null;
+        return { blockId: target.block_id, caretOffset: start };
       }
     }
   }
-  return null;
+  return { blockId: null, caretOffset: null };
 }
 
 /**
@@ -154,11 +223,22 @@ function agentPrimaryBlockId(agent: AgentLike): string | null {
 export function presenceParticipants({
   agents,
   peers,
+  passages = [],
 }: {
   agents: readonly AgentLike[];
   peers: readonly PeerLike[];
+  passages?: readonly ResolvedPassageLike[];
 }): PresenceParticipant[] {
   const result: PresenceParticipant[] = [];
+  const passagesByProgress = new Map<string, { blockId: string; caretOffset: number | null }>();
+  for (const passage of passages) {
+    const progressId = passage.progress?.progress_id;
+    if (!progressId || !passage.block_id || passagesByProgress.has(progressId)) continue;
+    passagesByProgress.set(progressId, {
+      blockId: passage.block_id,
+      caretOffset: typeof passage.start_utf16 === "number" ? passage.start_utf16 : null,
+    });
+  }
 
   for (const peer of peers) {
     const profile = peer.profile ?? { displayName: peer.displayName };
@@ -167,19 +247,29 @@ export function presenceParticipants({
     const driver = profile?.driver ?? "Browser";
     const color = presenceColor(principal ?? peer.id, driver, profile?.agent ?? null);
     const selection = peer.selection as
-      | { status?: string; kind?: string; block_id?: string }
+      | {
+          status?: string;
+          kind?: string;
+          block_id?: string;
+          caret_utf16?: number;
+          start_utf16?: number;
+        }
       | null
       | undefined;
-    const blockId =
-      selection?.status === "attached" && typeof selection.block_id === "string"
-        ? selection.block_id
-        : null;
-    const status =
-      selection?.status === "attached"
-        ? selection.kind === "selection"
-          ? "Selecting"
-          : "Editing"
-        : "Viewing";
+    const attached = selection?.status === "attached";
+    const blockId = attached && typeof selection.block_id === "string" ? selection.block_id : null;
+    const caretOffset = attached
+      ? typeof selection.caret_utf16 === "number"
+        ? selection.caret_utf16
+        : typeof selection.start_utf16 === "number"
+          ? selection.start_utf16
+          : null
+      : null;
+    const status = attached
+      ? selection.kind === "selection"
+        ? "Selecting"
+        : "Editing"
+      : "Viewing";
 
     result.push(
       Object.freeze({
@@ -193,8 +283,9 @@ export function presenceParticipants({
         agentName: idInfo.agentName,
         color,
         status,
-        isEditing: selection?.status === "attached",
+        isEditing: attached,
         blockId,
+        caretOffset,
         principal,
         progress: [],
       }),
@@ -214,6 +305,7 @@ export function presenceParticipants({
     );
     const rawState = agent.presence?.state ?? (agent.progress.length > 0 ? "active" : "idle");
     const status = AGENT_STATE_LABEL[rawState] ?? "Active";
+    const { blockId, caretOffset } = agentPrimaryTarget(agent, passagesByProgress);
 
     result.push(
       Object.freeze({
@@ -228,7 +320,8 @@ export function presenceParticipants({
         color,
         status,
         isEditing: rawState === "active",
-        blockId: agentPrimaryBlockId(agent),
+        blockId,
+        caretOffset,
         principal: agent.principal ?? null,
         progress: agent.progress.map((item) => ({
           progress_id: item.progress_id,

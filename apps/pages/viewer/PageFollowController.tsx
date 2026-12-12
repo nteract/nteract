@@ -4,33 +4,65 @@
 import { useEffect, useMemo, useRef } from "react";
 import { filter, fromEvent, merge } from "rxjs";
 import { orderedBlockIds } from "../model/order.ts";
-import { outlineItemForBlock, pageOutline } from "../model/page-outline.ts";
+import { outlineItemForBlock, pageOutline, type PageOutlineDoc } from "../model/page-outline.ts";
 import { FollowBanner, usePageActivity, type PresenceParticipant } from "./PageActivity.tsx";
 import {
   stepFollowMode,
   type FollowModeEvent,
   type FollowModeState,
 } from "./follow-mode-machine.ts";
-import type { PageOutlineSession } from "./PageOutline.tsx";
+import { outlineItemElement, type PageOutlineSession } from "./PageOutline.tsx";
 
 export type PageFollowControllerProps = {
   article: import("react").RefObject<Element | null>;
-  session: PageOutlineSession;
+  session: PageOutlineSession & { profiles?: Record<string, unknown> };
   followState: FollowModeState;
   onDispatchFollow: (event: FollowModeEvent) => void;
 };
 
 const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End"]);
 
-export function scrollToFollowBlock(
+export function resolveFollowOutlineItem(
+  doc: PageOutlineDoc | null | undefined,
+  participant: Pick<PresenceParticipant, "blockId" | "caretOffset">,
+): string | null {
+  if (!doc || !participant.blockId) return null;
+  const items = pageOutline(doc);
+  if (items.length === 0) return null;
+  const order = orderedBlockIds(doc);
+  return outlineItemForBlock(items, order, participant.blockId, {
+    includeVisuals: true,
+    caretOffset: participant.caretOffset,
+  });
+}
+
+export function scrollToFollowTarget(
   root: ParentNode | null | undefined,
-  blockId: string,
+  {
+    blockId,
+    outlineItemId,
+    doc,
+  }: {
+    blockId: string | null;
+    outlineItemId: string | null;
+    doc?: PageOutlineDoc | null;
+  },
 ): HTMLElement | null {
-  if (!root || !blockId) return null;
+  if (!root) return null;
+  if (outlineItemId && doc) {
+    const item = pageOutline(doc).find((entry) => entry.id === outlineItemId);
+    if (item) {
+      const target = outlineItemElement(root, item);
+      if (target) {
+        target.scrollIntoView({ block: "start", behavior: "smooth" });
+        return target;
+      }
+    }
+  }
+  if (!blockId) return null;
   const block = root.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(blockId)}"]`);
   if (!block) return null;
-  const target = block.querySelector<HTMLElement>(".remote-caret, .peer-caret") ?? block;
-  target.scrollIntoView({ block: "center", behavior: "smooth" });
+  block.scrollIntoView({ block: "center", behavior: "smooth" });
   return block;
 }
 
@@ -49,28 +81,43 @@ export function PageFollowController({
       ? (participants.find((p) => p.key === followState.targetKey) ?? null)
       : null;
 
+  const outlineItemId = useMemo(() => {
+    if (!followed) return null;
+    return resolveFollowOutlineItem(session.doc, followed);
+  }, [followed, session.doc]);
+
   // Drive presenceUpdated transitions whenever the followed participant moves
-  // or departs.
+  // or departs. Connected peer profiles keep a temporarily blurred peer
+  // (e.g. opening a toolbar) in `presentKeys` so Follow Mode does not drop.
   useEffect(() => {
     if (followState.name !== "following") return;
     const presentKeys = new Set(participants.map((p) => p.key));
-    const targetBlockId = followed?.blockId ?? null;
+    for (const peerId of Object.keys(session.profiles ?? {})) {
+      presentKeys.add(`peer:${peerId}`);
+    }
+    const blockId = followed?.blockId ?? null;
     const next = stepFollowMode(followState, {
       type: "presenceUpdated",
       presentKeys,
-      targetBlockId,
+      blockId,
+      outlineItemId,
     });
     if (next.state !== followState) {
       dispatchRef.current({
         type: "presenceUpdated",
         presentKeys,
-        targetBlockId,
+        blockId,
+        outlineItemId,
       });
     }
-    if (next.effect?.type === "scrollToBlock") {
-      scrollToFollowBlock(article.current, next.effect.blockId);
+    if (next.effect?.type === "scrollToTarget") {
+      scrollToFollowTarget(article.current, {
+        blockId: next.effect.blockId,
+        outlineItemId: next.effect.outlineItemId,
+        doc: session.doc,
+      });
     }
-  }, [article, followState, participants, followed]);
+  }, [article, followState, participants, followed, outlineItemId, session.doc, session.profiles]);
 
   // Cancel Follow Mode on intentional user scroll (wheel, touchmove, scroll
   // keys) or Escape.
@@ -89,15 +136,11 @@ export function PageFollowController({
   }, [followState.name]);
 
   const sectionLabel = useMemo(() => {
-    if (!followed?.blockId || !session.doc) return null;
-    const items = pageOutline(session.doc);
-    const order = orderedBlockIds(session.doc);
-    const itemId = outlineItemForBlock(items, order, followed.blockId, { includeVisuals: true });
-    if (!itemId) return null;
-    const item = items.find((entry) => entry.id === itemId);
+    if (!outlineItemId || !session.doc) return null;
+    const item = pageOutline(session.doc).find((entry) => entry.id === outlineItemId);
     if (!item) return null;
     return item.kind === "heading" ? item.text : item.label;
-  }, [followed, session.doc]);
+  }, [outlineItemId, session.doc]);
 
   return (
     <FollowBanner

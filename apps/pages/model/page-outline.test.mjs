@@ -26,10 +26,29 @@ function makeDoc(blocks, { views = {}, sources = {} } = {}) {
 }
 
 test("pageOutline projects headings with anchors matching pageHeadingAnchors", () => {
-  const doc = makeDoc([
+  let doc = makeDoc([
     { id: "b1", markdown: "## Executive Summary\n\nIntro text" },
     { id: "b2", markdown: "## Notes\n\n### Details\n\n## Notes" },
   ]);
+
+  // Add a heading containing an image with whitespace-only alt text to verify
+  // slug parity with pageHeadingAnchors.
+  doc = A.change(doc, (draft) => {
+    draft.blocks.b3 = { position: "a2", richText: "" };
+    A.splitBlock(draft.blocks.b3, ["richText"], 0, {
+      type: "heading",
+      parents: [],
+      attrs: { level: 2 },
+    });
+    A.splice(draft.blocks.b3, ["richText"], 1, 0, "A");
+    A.splitBlock(draft.blocks.b3, ["richText"], 2, {
+      type: "image",
+      parents: ["heading"],
+      attrs: { src: "/api/pages/p1/assets/x", alt: " " },
+      isEmbed: true,
+    });
+    A.splice(draft.blocks.b3, ["richText"], 3, 0, "B");
+  });
 
   const outline = pageOutline(doc);
   const anchors = pageHeadingAnchors(doc);
@@ -57,7 +76,8 @@ test("pageOutline projects mermaid diagrams, images, views, and dataframes in do
     [
       {
         id: "b1",
-        markdown: "## Architecture\n\n```mermaid\nflowchart LR\n  A --> B\n```",
+        markdown:
+          "## Architecture\n\n```mermaid\n---\ntitle: Launch Pipeline\n---\nflowchart LR\n  A --> B\n```",
       },
       {
         id: "b2",
@@ -74,7 +94,6 @@ test("pageOutline projects mermaid diagrams, images, views, and dataframes in do
     },
   );
 
-  // Add an image embed, a view block, and a dataframe block via Automerge markers
   doc = A.change(doc, (draft) => {
     const b2Len = draft.blocks.b2.richText.length;
     A.splitBlock(draft.blocks.b2, ["richText"], b2Len, {
@@ -117,7 +136,13 @@ test("pageOutline projects mermaid diagrams, images, views, and dataframes in do
     ),
     [
       { kind: "heading", level: 2, text: "Architecture", blockId: "b1" },
-      { kind: "visual", visualKind: "mermaid", label: "Flowchart", blockId: "b1", ordinal: 0 },
+      {
+        kind: "visual",
+        visualKind: "mermaid",
+        label: "Launch Pipeline",
+        blockId: "b1",
+        ordinal: 0,
+      },
       { kind: "heading", level: 3, text: "Screenshots", blockId: "b2" },
       { kind: "visual", visualKind: "image", label: "Dark mode header", blockId: "b2", ordinal: 0 },
       {
@@ -138,30 +163,37 @@ test("pageOutline projects mermaid diagrams, images, views, and dataframes in do
   );
 });
 
-test("outlineItemForBlock maps body paragraphs to their nearest preceding heading and respects includeVisuals", () => {
+test("outlineItemForBlock resolves within a single block by caretOffset and across blocks", () => {
   const doc = makeDoc([
-    { id: "b0", markdown: "Lead paragraph before headings" },
-    { id: "b1", markdown: "## Section One" },
-    { id: "b2", markdown: "```mermaid\nsequenceDiagram\n  A->>B: Hi\n```" },
-    { id: "b3", markdown: "Body paragraph under Section One" },
-    { id: "b4", markdown: "## Section Two" },
-    { id: "b5", markdown: "Body paragraph under Section Two" },
+    {
+      id: "b1",
+      markdown: [
+        "## First Section",
+        "Opening prose under first section.",
+        "## Second Section",
+        "Closing prose under second section.",
+      ].join("\n\n"),
+    },
+    { id: "b2", markdown: "Trailing paragraph in second block" },
   ]);
 
   const outline = pageOutline(doc);
   const order = orderedBlockIds(doc);
+  const [first, second] = outline;
+  assert.equal(first.kind, "heading");
+  assert.equal(second.kind, "heading");
+  assert.ok(second.offset > first.offset);
 
-  // Body paragraph b3 maps to Section One (not the mermaid diagram)
-  assert.equal(outlineItemForBlock(outline, order, "b3"), "h:b1:0");
-  // Mermaid block b2 maps directly to its visual item when visuals are enabled
+  // Caret in first section resolves to first heading.
   assert.equal(
-    outlineItemForBlock(outline, order, "b2", { includeVisuals: true }),
-    "v:mermaid:b2:0",
+    outlineItemForBlock(outline, order, "b1", { caretOffset: first.offset + 5 }),
+    first.id,
   );
-  // When visuals are hidden, mermaid block b2 falls back to Section One
-  assert.equal(outlineItemForBlock(outline, order, "b2", { includeVisuals: false }), "h:b1:0");
-  // Body paragraph b5 maps to Section Two
-  assert.equal(outlineItemForBlock(outline, order, "b5"), "h:b4:0");
-  // Lead paragraph before any heading maps to the first heading
-  assert.equal(outlineItemForBlock(outline, order, "b0"), "h:b1:0");
+  // Caret in second section of the SAME block resolves to second heading.
+  assert.equal(
+    outlineItemForBlock(outline, order, "b1", { caretOffset: second.offset + 12 }),
+    second.id,
+  );
+  // Caret in a subsequent block without headings maps to nearest preceding heading.
+  assert.equal(outlineItemForBlock(outline, order, "b2"), second.id);
 });
