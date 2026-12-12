@@ -9,6 +9,29 @@ interface PlotlyData {
   frames?: unknown[];
 }
 
+interface PlotlyGlobal {
+  newPlot(
+    root: HTMLElement,
+    figure: {
+      data: unknown[];
+      layout?: Record<string, unknown>;
+      config?: Record<string, unknown>;
+      frames?: unknown[];
+    },
+  ): void;
+  Plots: {
+    resize(root: HTMLElement): void;
+  };
+  relayout(root: HTMLElement, update: Record<string, unknown>): void;
+  purge(root: HTMLElement): void;
+}
+
+declare global {
+  interface Window {
+    Plotly?: PlotlyGlobal;
+  }
+}
+
 interface PlotlyOutputProps {
   data: PlotlyData;
   className?: string;
@@ -23,7 +46,7 @@ export function PlotlyOutput({ data, className }: PlotlyOutputProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const Plotly = (window as any).Plotly;
+    const Plotly = window.Plotly;
     if (!containerRef.current || !data?.data || !Plotly) return;
 
     const el = containerRef.current;

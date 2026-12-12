@@ -1,6 +1,51 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
+interface LeafletBounds {
+  isValid(): boolean;
+}
+
+interface LeafletLayer {
+  _url?: string;
+  remove(): void;
+}
+
+interface LeafletMap {
+  fitBounds(bounds: LeafletBounds, options?: { padding?: [number, number] }): void;
+  setView(center: [number, number], zoom: number): void;
+  invalidateSize(): void;
+  eachLayer(fn: (layer: LeafletLayer) => void): void;
+  remove(): void;
+}
+
+interface LeafletGeoJsonLayer {
+  addTo(map: LeafletMap): unknown;
+  getBounds(): LeafletBounds;
+  setStyle(style: Record<string, unknown>): void;
+}
+
+interface LeafletGlobal {
+  map(el: HTMLElement, options?: { zoomAnimation?: boolean }): LeafletMap;
+  tileLayer(
+    url: string,
+    options?: { attribution?: string; maxZoom?: number },
+  ): { addTo(map: LeafletMap): unknown };
+  geoJSON(
+    data: Record<string, unknown>,
+    options?: {
+      style?: Record<string, unknown>;
+      pointToLayer?: (feature: unknown, latlng: { lat: number; lng: number }) => unknown;
+    },
+  ): LeafletGeoJsonLayer;
+  circleMarker(latlng: { lat: number; lng: number }, options?: Record<string, unknown>): unknown;
+}
+
+declare global {
+  interface Window {
+    L?: LeafletGlobal;
+  }
+}
+
 interface GeoJsonOutputProps {
   data: Record<string, unknown>;
   className?: string;
@@ -17,7 +62,7 @@ export function GeoJsonOutput({ data, className }: GeoJsonOutputProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const L = (window as any).L;
+    const L = window.L;
     if (!containerRef.current || !data || !L) return;
 
     const el = containerRef.current;
@@ -57,7 +102,8 @@ export function GeoJsonOutput({ data, className }: GeoJsonOutputProps) {
           fillColor: featureColor,
         });
       },
-    }).addTo(map);
+    });
+    geojsonLayer.addTo(map);
 
     // Fit to bounds of the GeoJSON features
     const bounds = geojsonLayer.getBounds();
