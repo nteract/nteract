@@ -85,6 +85,12 @@ export const MEDIA_GUIDES = Object.freeze([
     body: viewsGuide,
   },
   {
+    path: "/llms/figures.txt",
+    title: "Editorial figures",
+    description: "Compare, trace or show a distribution with React, Semiotic and Plot.",
+    body: figuresGuide,
+  },
+  {
     path: "/llms/libraries.txt",
     title: "Hosted view libraries",
     description: "Exact bare import specifiers served by this deployment's view catalog.",
@@ -318,6 +324,101 @@ ${list(ui)}
 See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placing and theming views, and ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} to dry-run a view locally.`;
 }
 
+function figuresGuide(origin: string) {
+  return `Use a figure for a comparison a reader can explore in place. Start with the claim in a Page paragraph. Put a FigureHeader first inside Figure. Follow the view with an italic numbered paragraph for the source, units and caveats, so people can edit and comment on it. The examples below are separate browser-ready React entries. Save one with set_source and use view_type "module" as in ${link(origin, "/llms/views.txt", "Rendering and views")}. For live data, replace the sample rows with a bound file, e.g. await model.get("results").json() in render.
+
+## Compare two metrics
+
+FigureControls is a controlled single choice. Supply a label and nonempty strings or {value, label} pairs. Keep the selected value in React and update the units with it. Use Semiotic for a React chart.
+
+\`\`\`js
+import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { BarChart } from "semiotic/ordinal";
+import { Figure, FigureHeader, FigureControls, FigureReadout } from "@/components/ui/figure";
+
+function Compare() {
+  const [metric, select] = useState("Tasks");
+  const data = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}];
+  return h(Figure, null,
+    h(FigureHeader, { title:"Run comparison", meta:"89 tasks" }),
+    h(FigureControls, { label:"Metric", options:["Tasks","Minutes"], value:metric, onValueChange:select }),
+    h(BarChart, { data, categoryAccessor:"run", valueAccessor:metric, color:"var(--foreground)", responsiveWidth:true, height:180 }),
+    h(FigureReadout, {"aria-live":"polite"}, metric + " · " + data.map(d => d.run + " " + d[metric]).join(" · ")));
+}
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(Compare));
+  return () => root.unmount();
+}
+\`\`\`
+
+## Trace a series
+
+Keep a readout below the marks. Pointer and keyboard users should be able to inspect the same numbers. FigureReadout defaults to aria-live="off" for frequent pointer updates.
+
+\`\`\`js
+import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { LineChart } from "semiotic/xy";
+import { Figure, FigureHeader, FigureReadout } from "@/components/ui/figure";
+
+function Trace() {
+  const data = [32,48,43,58,65].map((score, step) => ({score, step}));
+  const [i, select] = useState(data.length-1);
+  return h(Figure, null,
+    h(FigureHeader, {title:"Validation score", meta:"Percent"}),
+    h(LineChart, { data, xAccessor:"step", yAccessor:"score", stroke:"var(--foreground)", responsiveWidth:true, height:180 }),
+    h("input", {type:"range", "aria-label":"Step", min:0, max:data.length-1, value:i,
+      onChange:e => select(e.target.valueAsNumber)}),
+    h(FigureReadout, null, "Step " + i + " · " + data[i].score + "%"));
+}
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(Trace));
+  return () => root.unmount();
+}
+\`\`\`
+
+## Show a distribution
+
+Match each FigureKey to a mark. Choose square (default), hatched, dot, line or dashed. Pass color as a CSS color. The same figure can host a Plot chart.
+
+\`\`\`js
+import { createElement as h, useLayoutEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureHeader, FigureLegend, FigureKey } from "@/components/ui/figure";
+
+function Distribution() {
+  const ref = useRef(null);
+  const muted = "var(--muted-foreground)";
+  const ink = "var(--foreground)";
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const data = [18,14,13,19,36].map((count, i) => ({count, wins:String(i)}));
+    const draw = () => node.replaceChildren(Plot.plot({
+      width:node.clientWidth, height:165, color:{type:"identity"},
+      x:{label:"Wins", type:"band"}, y:{label:"Tasks", grid:true},
+      marks:[Plot.barY(data, {x:"wins", y:"count", fill:d => ["0","4"].includes(d.wins) ? muted : ink})]
+    }));
+    const observer = new ResizeObserver(draw);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return h(Figure, null,
+    h(FigureHeader, {title:"Wins per task", meta:"Four attempts"}),
+    h(FigureLegend, null, h(FigureKey, {color:ink}, "Mixed"), h(FigureKey, {color:muted}, "All or none")),
+    h("div", {ref}));
+}
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(Distribution));
+  return () => root.unmount();
+}
+\`\`\``;
+}
+
 function componentsGuide(origin: string) {
   const rows = Object.entries(viewComponents).map(
     ([path, names]) => `| \`${path}\` | ${names.map((name) => `\`${name}\``).join(", ")} |`,
@@ -343,6 +444,8 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 | Compact dropdown (5+ options) | \`Select\` from \`@/components/ui/select\` |
 
 Reserve \`Badge\` for non-interactive status labels and \`Button\` for one-shot actions (reset, export, bookmark).
+
+For grouped chart controls and a compact header, see ${link(origin, "/llms/figures.txt", "editorial figures")} (\`@/components/ui/figure\`).
 
 ## Segmented controls, tabs and switches
 
@@ -472,6 +575,8 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
   return `For a Parquet or CSV table, use insert_node with type dataframe. For a custom JavaScript chart, control or React component, create a module view. A source names bytes. A view connects an entry module to its inputs. A view node places it on the Page.
 
 ${VISUAL_CHOICE_ADVICE}
+
+For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
 
 ## Choose a charting library
 

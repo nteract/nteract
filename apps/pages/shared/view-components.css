@@ -3,6 +3,18 @@
 @import "../viewer/tailwind.css";
 
 @layer components {
+  /* Scope Semiotic's chart surfaces to editorial figures. Unwrapped charts
+     retain their own theme and categorical palette. */
+  :where([data-slot="figure"]) {
+    --semiotic-bg: var(--background);
+    --semiotic-text: var(--foreground);
+    --semiotic-text-secondary: var(--muted-foreground);
+    --semiotic-grid: var(--border);
+    --semiotic-border: var(--border);
+    --semiotic-tooltip-bg: var(--popover);
+    --semiotic-tooltip-text: var(--popover-foreground);
+  }
+
   :where(
     button[data-slot="button"],
     button[role="checkbox"],

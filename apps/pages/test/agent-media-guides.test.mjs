@@ -626,3 +626,18 @@ test("vega-lite guide uses container width and documents layout and axis-type gu
     assert.equal(footer.includes(origin + entry.path), false, `${entry.path} self-linked`);
   }
 });
+
+test("editorial figure recipes are discoverable and import hosted libraries", () => {
+  const guide = mediaGuide("/llms/figures.txt", origin);
+  for (const path of ["/llms/views.txt", "/llms/components.txt"]) {
+    assert.ok(mediaGuide(path, origin).split("## Related guides")[0].includes("/llms/figures.txt"));
+  }
+  const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
+  assert.equal(examples.length, 3);
+  for (const [, code] of examples) {
+    assert.ok(code.includes('from "@/components/ui/figure"'));
+    assert.ok(code.includes("export function render"));
+    for (const [, spec] of code.matchAll(/from "([^"]+)"/g))
+      assert.ok(standardImports.includes(spec), spec);
+  }
+});

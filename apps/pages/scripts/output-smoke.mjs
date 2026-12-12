@@ -99,7 +99,12 @@ const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").mat
   /```js\n(import Plotly [\s\S]*?)\n```/,
 );
 assert.ok(plotlyExample, "The views guide must contain its runnable Plotly example.");
+const comparison = mediaGuide("/llms/figures.txt", "https://pages.example").match(
+  /```js\n([\s\S]*?)\n```/,
+);
+assert.ok(comparison, "The figures guide must contain its runnable comparison.");
 const entries = {
+  "figure-example": [Buffer.from(comparison[1]), "text/javascript"],
   counter: [
     await readFile(new URL("../test/fixtures/anywidget-counter/index.mjs", import.meta.url)),
     "text/javascript",
@@ -267,12 +272,22 @@ const libraryManifest =
     2,
   ) + "\n";
 const libraryRevision = sha256Hex(libraryManifest);
-const plotlyCatalog = await buildLibraryCatalog(process.cwd(), { entries: ["plotly.js"] });
+const chartCatalog = await buildLibraryCatalog(process.cwd(), {
+  entries: [
+    "plotly.js",
+    "react",
+    "react-dom/client",
+    "semiotic/ordinal",
+    "@/components/ui/figure",
+    "@/components/ui/toggle-group",
+    "@/components/ui/toggle",
+  ],
+});
 const libraryAssets = {
   async fetch(request) {
     const pathname = new URL(request.url).pathname;
-    if (pathname.startsWith(`/catalog/${plotlyCatalog.revision}/`)) {
-      const bytes = plotlyCatalog.files.get(pathname.split("/").at(-1));
+    if (pathname.startsWith(`/catalog/${chartCatalog.revision}/`)) {
+      const bytes = chartCatalog.files.get(pathname.split("/").at(-1));
       if (bytes) return new Response(bytes);
     }
     const file = {
@@ -674,9 +689,24 @@ try {
       "",
     );
     await page.evaluate(() => window.fixture.endLibraryView());
+    // Exercise the guide's actual React entry, including catalog styles, in
+    // the sandbox. A successful set_view alone cannot verify these imports.
+    await page.evaluate(
+      (pin) => window.fixture.libraryView(pin, "figure-example"),
+      chartCatalog.revision,
+    );
+    const comparisonFrame = page.frameLocator("#library-view iframe");
+    const figure = comparisonFrame.locator('[data-slot="figure"]');
+    await expect(figure).toHaveCSS("display", "flex");
+    await expect(figure.locator("canvas,svg").first()).toBeVisible();
+    const minutes = figure.getByRole("radio", { name: "Minutes" });
+    await minutes.click();
+    await expect(minutes).toBeChecked();
+    await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Tuned 25");
+    await page.evaluate(() => window.fixture.endLibraryView());
     await page.evaluate(
       (pin) => window.fixture.libraryView(pin, "plotly-example"),
-      plotlyCatalog.revision,
+      chartCatalog.revision,
     );
     const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
     await expect(chart.locator(".barlayer .point")).toHaveCount(3);
@@ -716,7 +746,7 @@ try {
     if (engine === "chromium") {
       await page.evaluate(
         (pin) => window.fixture.libraryView(pin, "plotly-scene"),
-        plotlyCatalog.revision,
+        chartCatalog.revision,
       );
       await libraryView.getByRole("button", { name: "Maximize view" }).click();
       const scene = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
