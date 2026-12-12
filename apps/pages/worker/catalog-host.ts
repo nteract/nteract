@@ -1,21 +1,16 @@
 import type { CatalogHostEnv } from "./host-env.ts";
-import { configuredStarters, isStarter, starters } from "../shared/starter-pages.ts";
-import {
-  populateStarterDashboard,
-  starterMarkdown,
-  storeDashboardDataset,
-} from "./starter-pages.ts";
-import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
+import { configuredStarters, isStarter } from "../shared/starter-pages.ts";
+import { starterMarkdown, storeDashboardDataset } from "./starter-pages.ts";
+import type {
+  LeafEvent,
+  LifecycleOperation as CatalogLifecycleOperation,
+} from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
 import type { LocationEntry } from "../model/location.ts";
 import { forwarded } from "./gateway-forward.ts";
-import {
-  callerLifecycleArguments,
-  validateCreateInput,
-  validateMoveInput,
-} from "./page-request.ts";
+import { validateCreateInput } from "./page-request.ts";
 import * as A from "@automerge/automerge";
 import { REPLAYED_RECEIPT_HEADER } from "./usage.ts";
 import {
@@ -28,27 +23,15 @@ import {
   readJson,
 } from "./auth.ts";
 import { inspectOperation, reserveOperation } from "./operation-journal.ts";
-import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
 import { readResponseJson } from "./tool-deadline.ts";
 import { operationKey, fingerprint } from "./mutations.ts";
 import {
   capacityFor,
   catalogTitle,
   countCapacity,
-  countSlot,
-  intentState,
   listAll,
-  knownRevision,
-  lifecycleSlot,
-  lifecycleSlotKey,
-  observedLifecycleRevision,
-  lifecycleIndexItem,
-  projectLifecycle,
   refreshCatalogTitle,
-  releaseLifecycleSlot,
-  runSlot,
 } from "./catalog.ts";
-import { holdsSlot, operationIntent, replies } from "./operation-intent.ts";
 import { acceptedTime, laterTime, validTime } from "./content-activity.ts";
 import { searchIndexEnabled, searchIndexEpoch } from "./search-gate.ts";
 import { commentInboxEnabled } from "./comment-inbox-gate.ts";
@@ -68,44 +51,14 @@ import {
   withTimeout,
 } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
-import {
-  appendPosition,
-  childrenOf,
-  locationAnswer,
-  locationEntries,
-  locationScan,
-  parentActive,
-  projectOf,
-  receiptLocation,
-  movedTrashEntries,
-  rekeyedEntries,
-  restoreTarget,
-} from "./catalog-location.ts";
+import { childrenOf, locationAnswer, projectOf, rekeyedEntries } from "./catalog-location.ts";
 import { migrateLocationShape } from "./location-shape.ts";
-import { LOCATION_REVISION_KEY, movePage } from "./move-page.ts";
 import { recordOpenedProject } from "./project-opened.ts";
-import {
-  FORWARD_REJECTED_HEADER,
-  PROJECT_CREATE_PATH,
-  fenceMoved,
-  forwardAnswer,
-  forwardKey,
-  forwardedCreationState,
-  forwardedCreationTransition,
-  projectOwnerQuotaError,
-  requireCreateItems,
-  validForwardId,
-} from "./project-create.ts";
-import { MAX_DEPTH, deriveLocation, planMove, subtreeOf } from "../model/location.ts";
+import { PROJECT_CREATE_PATH } from "./project-create.ts";
+import { deriveLocation } from "../model/location.ts";
 import { requirePageIdArgument, requireSpaceIdArgument, spaceNotFound } from "./spaces.ts";
 import { ALL_KEYS, countedStorage } from "./catalog-counts.ts";
-import {
-  forwardedPageLimit,
-  quotaError,
-  quotaRefusal,
-  resolvePageQuota,
-  validPageLimit,
-} from "./page-quota.ts";
+import { forwardedPageLimit, quotaError } from "./page-quota.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { INBOX_OPERATIONS, catalogLane } from "./catalog-lanes.ts";
@@ -152,14 +105,9 @@ import { lifecycleRoutes } from "./gateway.ts";
 import {
   PROJECT_CHANGES,
   createdProjectId,
-  PAGE_LIMIT_KEY,
-  slotPrefix,
   lifecycleFingerprint,
   sharedCheckBounds,
   lifecycleBounds,
-  lifecycleUnsettled,
-  hasChildren,
-  leafRefusalOf,
   withPhaseTimings,
   refusingSearch,
   notifyPagesAccessChanged,
@@ -176,6 +124,23 @@ import {
   updateSpace,
 } from "./catalog-spaces.ts";
 import { listPages, scanCandidates } from "./catalog-listing.ts";
+import {
+  completeCreation,
+  forwardCreate,
+  placedElsewhere,
+  projectCreate,
+  rememberPageLimit,
+  resolveLocation,
+} from "./catalog-creation.ts";
+import {
+  checkLeaf,
+  requireLeafPage,
+  runLifecycle,
+  settleReservation,
+  settleReservations,
+} from "./catalog-lifecycle.ts";
+import type { MoveRun } from "./catalog-move.ts";
+import { movePage, runMoveEffect } from "./catalog-move.ts";
 import type { CatalogObject, CatalogSpaceEntry, Creation } from "./catalog-spaces.ts";
 import type { ListingScope } from "./catalog-listing.ts";
 import type { CatalogEntry, LifecycleSnapshot } from "./catalog.ts";
@@ -189,70 +154,10 @@ import type {
   VerifySharedResult,
 } from "./catalog-index.ts";
 import type { OperationEntry } from "./operation-journal.ts";
-import type {
-  OperationIntentState,
-  OperationIntentEvent,
-  OperationIntentEffect,
-  PendingIntentState,
-  IntentRefusal,
-  NewRequestEvent,
-  ResumeRequestEvent,
-  PageReplyEvent,
-  LeafEvent,
-} from "./operation-intent.ts";
-import type {
-  MovePageState,
-  MovePageEvent,
-  MoveInspectedEvent,
-  MovePlannedEvent,
-  MoveCode,
-  MovePageEffect,
-  MoveReceipt,
-} from "./move-page.ts";
+import type { MovePageEffect, MovePageEvent } from "./move-page.ts";
 import type { CountedPrefix } from "./catalog-counts.ts";
 import type { SearchHit } from "./user-search-index.ts";
 
-type ForwardBinding = { forward_id: string; owner: string; space_id: string; parent_id?: string };
-function forwardBinding(row: OperationEntry | undefined): ForwardBinding {
-  const forward = row?.forward;
-  if (
-    !catalogObject(forward) ||
-    typeof forward.forward_id !== "string" ||
-    typeof forward.owner !== "string" ||
-    typeof forward.space_id !== "string" ||
-    (forward.parent_id !== undefined && typeof forward.parent_id !== "string")
-  )
-    throw new Error("Missing forwarded creation binding");
-  return {
-    forward_id: forward.forward_id,
-    owner: forward.owner,
-    space_id: forward.space_id,
-    ...(forward.parent_id !== undefined && { parent_id: forward.parent_id }),
-  };
-}
-type LifecycleRun = {
-  request: Request;
-  operation: CatalogLifecycleOperation;
-  args: CatalogObject;
-  pageId: string;
-  key: string;
-  digest: string;
-  limit: number;
-  principal: string;
-  row?: OperationEntry;
-  reply?: Response;
-  capacity?: { room: boolean; count: number; limit: number };
-};
-type MoveRun = ReturnType<typeof validateMoveInput> & {
-  identity: AuthenticatedPagesIdentity;
-  key: string;
-  digest: string;
-  plan?: import("../model/location.ts").PlannedMoveWrite;
-  receipt?: MoveReceipt;
-  sourceSpace?: string | null;
-  movedActiveIds?: string[];
-  trashedDescendants?: string[];
-};
 type Inspection = Awaited<ReturnType<typeof inspectOperation>>;
 // A Catalog serializes creations. Until the dataset is confirmed, every Dashboard
 // attempt reuses this unassigned Page ID. An uncertain R2 write therefore
@@ -446,21 +351,6 @@ export class Catalog {
       slotKey,
       current: (pageId) => this.pageLifecycle(pageId),
     });
-  }
-  /** Room at a lifecycle request's destination: `{ room, count, limit }`.
-   * Restore applies the account's Page limit, and Trash the same limit, except
-   * that a paused account (limit 0) can always move Pages to Trash. Its Trash
-   * then holds at most the Pages it already had, since it can't create more. */
-  async destinationCapacity(run: LifecycleRun, slotKey?: string) {
-    if (run.operation === "purge_page") throw new Error("Purge does not reserve capacity");
-    const limit = run.limit;
-    const exempt = run.operation === "delete_page" && limit === 0;
-    const capacity = await this.capacity(
-      slotPrefix[run.operation] as CountedPrefix,
-      exempt ? Infinity : limit,
-      slotKey,
-    );
-    return { ...capacity, limit };
   }
   /** Refuse a new Page when the account is at its limit. */
   async requirePageRoom(limit: number) {
@@ -1029,21 +919,9 @@ export class Catalog {
     }
   }
 
-  /** Finish a reserved create_page or register_page: the Page host creates
-   * the document, then this Catalog commits the entry and the receipt. A
-   * pending entry with a `creator` is a forwarded creation (projectCreate):
-   * the Page host learns this Catalog's account as its owner and checks the
-   * creator with this Catalog before it accepts. */
   async completeCreation(
     request: Request,
-    {
-      key,
-      intent,
-      args,
-      registering = false,
-      resumed,
-      owner,
-    }: {
+    options: {
       key: string;
       intent: Creation;
       args: CatalogObject;
@@ -1052,1262 +930,71 @@ export class Catalog {
       owner: string;
     },
   ) {
-    const pageId = intent.pageId;
-    const starter = !registering && isStarter(args.starter) ? args.starter : null;
-    const pending =
-      starter === "dashboard" ? undefined : await this.storage.get<CatalogEntry>(`page/${pageId}`);
-    if (!pending && starter !== "dashboard")
-      throw new Error("A pending creation has no Catalog entry");
-    if (resumed && pending?.parent_id) await this.activeParent(pending.parent_id);
-    const delegated = typeof pending?.creator === "string";
-    // The Page learns its content and owner, never its location.
-    const response = await this.env.PAGES.getByName(pageId).fetch(
-      forwarded(
-        request,
-        registering ? "/internal/register" : "/internal/create",
-        registering
-          ? { ...args, page_id: pageId }
-          : {
-              title: starter ? starters[starter].title : args.title,
-              markdown: starter ? intent.templateBody : args.markdown,
-              page_id: pageId,
-              ...(delegated && { owner }),
-            },
-      ),
-    );
-    if (!response.ok && response.headers.get("x-pages-create-rejected") === "before-intent") {
-      // Only this explicit pre-intent rejection proves there is no Page
-      // creation to recover. Ambiguous failures retain their reservation.
-      await this.storage.delete(`page/${pageId}`);
-      await this.storage.delete(key);
-      await this.storage.sync();
-    }
-    if (!response.ok) return response;
-    // The receipt reports the location this Catalog recorded.
-    const createdReceipt = await response.json();
-    if (starter === "dashboard") {
-      if (!this.env.PAGES_ASSETS)
-        throw new HttpError(503, "Dashboard asset storage is unavailable");
-      const result = await populateStarterDashboard(
-        request,
-        this.env.PAGES.getByName(pageId),
-        typeof intent.dataset === "string"
-          ? intent.dataset
-          : await storeDashboardDataset(this.env.PAGES_ASSETS, pageId),
-        pageId,
-        createdReceipt.revision,
-      );
-      if (result instanceof Response) return result;
-      createdReceipt.revision = result;
-    }
-    // The Catalog serializes creates through publication. An interrupted
-    // Dashboard joins the current root order when it finally succeeds.
-    const placement = pending ? undefined : await this.resolveLocation(request, {});
-    const recorded: CatalogEntry = pending ?? {
-      page_id: pageId,
-      ...(typeof intent.createdAt === "string" && {
-        created_at: intent.createdAt,
-        updated_at: intent.createdAt,
-      }),
-      ...placement?.location,
-    };
-    intent.receipt = {
-      ...createdReceipt,
-      ...(pending && receiptLocation(await locationEntries(this.storage), pageId)),
-    };
-    intent.pending = false;
-    const { pending: _pending, owner_name: _ownerName, ...created } = recorded;
-    const entry = { ...created, title: catalogTitle(intent.receipt?.title) };
-    // The mark lands before the entry, so no listing reads D1 without the
-    // new Page; the owner's row is written after the response.
-    const marks = await markPagesForIndex(this.env, this.storage, [pageId]);
-    await this.storage.put({
-      ...(placement && (await rekeyedEntries(this.storage, placement.rekeyed))),
-      [key]: intent,
-      [`page/${pageId}`]: entry,
-    });
-    await this.storage.sync();
-    this.indexInBackground(owner, [{ entry, state: "active" }], marks);
-    return json(intent.receipt);
+    return completeCreation(this, request, options);
   }
 
-  /** Keep the fallback from the owner's listing for Project editors. The
-   * current principal override is resolved independently on each creation. */
   async rememberPageLimit(limit: unknown) {
-    if (!validPageLimit(limit)) return;
-    if ((await this.storage.get<{ limit: number }>(PAGE_LIMIT_KEY))?.limit === limit) return;
-    await this.storage.put(PAGE_LIMIT_KEY, { limit, at: Date.now() });
+    return rememberPageLimit(this, limit);
   }
 
-  /** The owner may be offline while an editor adds a Page. Only the email
-   * fallback needs the owner's last listing; the principal is known here. */
-  async ownerPageLimit(owner: string) {
-    const quota = await resolvePageQuota(this.env, { principal: owner, canWrite: false });
-    if (quota.source === "principal") return quota.limit;
-    return forwardedPageLimit(
-      (await this.storage.get<{ limit: number }>(PAGE_LIMIT_KEY))?.limit,
-      this.env,
-    );
-  }
-
-  /** Whether create_page's placement names a Project or parent this account
-   * doesn't hold: a parent with no entry of its own, or a Project with no
-   * `space/` record. Such a placement is a Project member's request. */
   async placedElsewhere(args: CatalogObject) {
-    if (args.parent_id !== undefined && args.parent_id !== null) {
-      const parentId = requirePageIdArgument(args.parent_id, "parent_id");
-      if (args.space_id !== undefined && args.space_id !== null)
-        requireSpaceIdArgument(args.space_id);
-      return (
-        !(await this.storage.get<CatalogEntry>(`page/${parentId}`)) &&
-        !(await this.storage.get<CatalogEntry>(`trash/${parentId}`))
-      );
-    }
-    if (args.space_id === undefined || args.space_id === null) return false;
-    return !(await this.storage.get<CatalogSpaceEntry>(
-      `space/${requireSpaceIdArgument(args.space_id)}`,
-    ));
+    return placedElsewhere(this, args);
   }
 
-  /** The policy snapshot of Project `spaceId` as its owner `owner` holds it:
-   * `{ space_id, owner, owner_name, acl }`. Host only, never the caller's
-   * credential. */
-  async projectPolicy(spaceId: string | null, owner: string | undefined) {
-    if (spaceId === null) throw spaceNotFound();
-    const response = await this.env.PROJECTS.getByName(spaceId).fetch(
-      new Request("https://pages.internal/internal/space/policy", {
-        method: "POST",
-        body: JSON.stringify({ space_id: spaceId, owner }),
-      }),
-    );
-    if (response.status === 404) throw spaceNotFound();
-    if (!response.ok) throw new HttpError(503, "Project is temporarily unavailable");
-    return response.json();
-  }
-
-  /** Where a member's create_page goes: `{ owner, space_id, parent_id,
-   * fence }`. A parent names its owner (the Page host answers to a reader)
-   * and its Project (the owner's Catalog derives it). The caller must hold
-   * create_items on that Project at ACL revision `fence`. A Project or
-   * parent the caller can't open looks missing, as it does today. */
-  async projectCreateTarget(
-    request: Request,
-    identity: AuthenticatedPagesIdentity,
-    args: CatalogObject,
-  ) {
-    const spaceArg =
-      args.space_id === undefined || args.space_id === null
-        ? null
-        : requireSpaceIdArgument(args.space_id);
-    const parentId =
-      args.parent_id === undefined || args.parent_id === null
-        ? null
-        : requirePageIdArgument(args.parent_id, "parent_id");
-    const parentMissing = () =>
-      new HttpError(
-        404,
-        "Parent Page not found. Sub-pages go under Pages you own, or Pages in a Project where you're an editor.",
-        "parent_unavailable",
-      );
-    let owner;
-    let spaceId = spaceArg;
-    if (parentId) {
-      const page = await this.env.PAGES.getByName(parentId).fetch(
-        forwarded(request, "/internal/catalog", {}),
-      );
-      if (!page.ok) throw parentMissing();
-      owner = (await page.json()).owner;
-      if (typeof owner !== "string" || owner === identity.principal) throw parentMissing();
-      const located = await this.env.CATALOGS.getByName(owner).fetch(
-        new Request("https://pages.internal/internal/location", {
-          method: "POST",
-          body: JSON.stringify({ page_id: parentId }),
-        }),
-      );
-      if (!located.ok) throw parentMissing();
-      const location = await located.json();
-      if (location.state === "trashed")
-        throw new HttpError(
-          409,
-          "The parent Page is in Trash; restore it before adding Pages under it",
-          "parent_unavailable",
-        );
-      if (location.state !== "active" || location.content || !location.complete)
-        throw parentMissing();
-      if (!location.space_id) throw parentMissing();
-      if (spaceArg && location.space_id !== spaceArg)
-        throw new HttpError(
-          400,
-          "parent_id is not in that Project. Omit project_id: a parent implies its Project.",
-          "placement_mismatch",
-        );
-      spaceId = location.space_id;
-    } else {
-      if (spaceArg === null) throw spaceNotFound();
-      const read = await this.env.PROJECTS.getByName(spaceArg).fetch(
-        forwarded(request, "/internal/space/read", { space_id: spaceArg }),
-      );
-      if (read.status === 404) throw spaceNotFound();
-      if (!read.ok) throw new HttpError(503, "Project is temporarily unavailable");
-      owner = (await read.json()).owner;
-      if (typeof owner !== "string" || owner === identity.principal) throw spaceNotFound();
-    }
-    const record = await this.projectPolicy(spaceId, owner);
-    requireCreateItems(record, identity, parentId ? parentMissing : spaceNotFound);
-    return { owner, space_id: spaceId, parent_id: parentId, fence: record.acl?.revision ?? 0 };
-  }
-
-  /**
-   * A Project member's create_page from this Catalog, driven by the
-   * forwarding-record machine (project-create.ts). The record lives under
-   * the caller's nonce and names the owner-side forward_id, so a
-   * retry resumes the creation the owner's Catalog reserved. The caller's
-   * own Page limit is untouched; the owner's Catalog applies its owner's.
-   */
   async forwardCreate(
     request: Request,
     identity: AuthenticatedPagesIdentity,
     args: CatalogObject,
-    { key, digest, inspected }: { key: string; digest: string; inspected: Inspection },
+    options: { key: string; digest: string; inspected: Inspection },
   ) {
-    const storage = this.storage;
-    let record = inspected.entry;
-    let state: import("./project-create.ts").ForwardedCreationState =
-      forwardedCreationState(record);
-    let event: {
-      type: Parameters<typeof forwardedCreationTransition>[1];
-      receipt?: CatalogObject | null;
-      error?: unknown;
-      response?: Response;
-    } = { type: "request" };
-    let target;
-    let fence = null;
-    let fences = 0;
-    for (;;) {
-      const step = forwardedCreationTransition(state, event.type);
-      state = step.state;
-      switch (step.effect) {
-        case "replay": {
-          // A previous attempt may have stored its receipt before sync failed.
-          await storage.sync();
-          if (!record) throw new Error("Missing forwarded creation receipt");
-          const replay = json(record.receipt);
-          replay.headers.set(REPLAYED_RECEIPT_HEADER, "1");
-          return replay;
-        }
-        case "resolve":
-          try {
-            target = await this.projectCreateTarget(request, identity, args);
-            event = { type: "authorized" };
-          } catch (error) {
-            event = { type: "denied", error };
-          }
-          break;
-        case "reserve":
-          if (!target) throw new Error("Missing forwarded creation target");
-          record = await reserveOperation(storage, {
-            key,
-            entry: {
-              fingerprint: digest,
-              pending: true,
-              forward: {
-                forward_id: crypto.randomUUID(),
-                owner: target.owner,
-                space_id: target.space_id,
-                ...(target.parent_id && { parent_id: target.parent_id }),
-              },
-            },
-          });
-          await storage.put(key, record);
-          fence = target.fence;
-          event = { type: "reserved" };
-          break;
-        case "fence": {
-          // The revision this attempt carries. A forward the owner already
-          // reserved ignores it; a new one is refused unless it is current.
-          const { owner, space_id } = forwardBinding(record);
-          fence = await this.projectPolicy(space_id, owner).then(
-            (policy) => policy.acl?.revision ?? 0,
-            (error) => {
-              if (error.code !== "project_not_found") throw error;
-              return null;
-            },
-          );
-          event = { type: "fenced" };
-          break;
-        }
-        case "forward": {
-          const { forward_id, owner, space_id, parent_id } = forwardBinding(record);
-          const response = await this.env.CATALOGS.getByName(owner).fetch(
-            forwarded(request, PROJECT_CREATE_PATH, {
-              forward_id,
-              fence,
-              space_id,
-              ...(parent_id && { parent_id }),
-              title: args.title,
-              markdown: args.markdown,
-            }),
-          );
-          const body = await response
-            .clone()
-            .json()
-            .catch(() => null);
-          event = { ...forwardAnswer(response, body, ++fences), response };
-          break;
-        }
-        case "complete":
-          if (!record || !event.receipt) throw new Error("Missing forwarded creation receipt");
-          record = { ...record, pending: false, receipt: event.receipt };
-          await storage.put(key, record);
-          await storage.sync();
-          return json(record.receipt);
-        case "release":
-          // The owner's Catalog reserved nothing: this key is free again.
-          await storage.delete(key);
-          await storage.sync();
-          if (!event.response) throw new Error("Missing forwarded creation response");
-          return event.response;
-        case "reply":
-          if (event.error) throw event.error;
-          if (!event.response) throw new Error("Missing forwarded creation response");
-          return event.response;
-        default:
-          throw new Error(`Unknown forwarded creation effect ${step.effect}`);
-      }
-    }
+    return forwardCreate(this, request, identity, args, options);
   }
 
-  /**
-   * The owner's side of a Project member's create_page (forwardCreate). It
-   * runs in this Catalog's queue as the member, whose credential the Page
-   * host needs to issue the member's edit authority. The new Page is this
-   * account's: it takes a slot of this account's Page limit and its entry
-   * records the member as `creator`.
-   *
-   * A new forward is checked here before anything is reserved: the ACL
-   * revision fence the member decided at, create_items for the member,
-   * this account's limit, and the placement. Each refusal says it reserved
-   * nothing (FORWARD_REJECTED_HEADER). A reserved forward resumes or
-   * replays without deciding again: reservation was the authorized moment,
-   * so a creation completes once even if the member's role changes after.
-   */
   async projectCreate(request: Request) {
-    const storage = this.storage;
-    const owner = this.ctx.id.name;
-    let reserved = false;
-    try {
-      const identity = await authenticate(request, this.env);
-      requireWrite(identity);
-      if (!owner || identity.principal === owner)
-        throw new HttpError(400, "A forwarded creation comes from a Project member");
-      const body = catalogFields(await readJson(request));
-      if (!validForwardId(body?.forward_id)) throw new HttpError(400, "Invalid forward_id");
-      requireSpaceIdArgument(body.space_id);
-      const parentId =
-        body.parent_id === undefined ? null : requirePageIdArgument(body.parent_id, "parent_id");
-      if (body.fence !== null && !Number.isSafeInteger(body.fence))
-        throw new HttpError(400, "Invalid fence");
-      validateCreateInput(body);
-      await this.locationShape();
-      const key = forwardKey(body.forward_id);
-      const digest = await fingerprint(
-        "create_page_forwarded",
-        {
-          forward_id: body.forward_id,
-          space_id: body.space_id,
-          parent_id: parentId,
-          title: body.title,
-          markdown: body.markdown,
-        },
-        identity,
-      );
-      let intent = await storage.get<Creation>(key);
-      if (intent && intent.fingerprint !== digest)
-        throw new HttpError(409, "This nonce was used for a different request", "nonce_conflict");
-      reserved = !!intent;
-      if (intent && !intent.pending) {
-        await storage.sync();
-        return json(intent.receipt);
-      }
-      if (!intent) {
-        const policy = await this.forwardedPolicy(identity, body, parentId);
-        const limit = await this.ownerPageLimit(owner);
-        const { room } = await this.capacity("page/", limit);
-        if (!room) throw projectOwnerQuotaError(limit);
-        const { location, rekeyed } = await this.resolveLocation(
-          request,
-          parentId ? { parent_id: parentId } : { space_id: body.space_id },
-        );
-        intent = {
-          fingerprint: digest,
-          pending: true,
-          pageId: crypto.randomUUID(),
-          createdAt: new Date().toISOString(),
-        };
-        intent = await reserveOperation(storage, { key, entry: intent });
-        reserved = true;
-        await storage.put({
-          ...(await rekeyedEntries(storage, rekeyed)),
-          [key]: intent,
-          [`page/${intent.pageId}`]: {
-            page_id: intent.pageId,
-            title: catalogTitle(body.title),
-            created_at: intent.createdAt,
-            updated_at: intent.createdAt,
-            pending: true,
-            creator: identity.principal,
-            ...(typeof policy.owner_name === "string" && { owner_name: policy.owner_name }),
-            ...location,
-          },
-        });
-      }
-      if (!hasCreationId(intent)) throw new Error("Missing creation page ID");
-      return await this.completeCreation(request, {
-        key,
-        intent,
-        args: body,
-        resumed: reserved,
-        owner,
-      });
-    } catch (error) {
-      const response = errorResponse(error, "catalog");
-      if (!reserved && response.status < 500)
-        response.headers.set(FORWARD_REJECTED_HEADER, "before-intent");
-      return response;
-    }
+    return projectCreate(this, request);
   }
 
-  /** The checks a new forward passes before it reserves anything: the
-   * Project is this account's and live, a parent is still in it, the ACL is
-   * still at the member's fence, and the member holds create_items. Returns
-   * the Project policy snapshot. */
-  async forwardedPolicy(
-    identity: AuthenticatedPagesIdentity,
-    body: CatalogObject,
-    parentId: string | null,
-  ) {
-    const storage = this.storage;
-    if (parentId) {
-      const entries = await locationEntries(storage);
-      const derived = entries.get(parentId) ? deriveLocation(entries, parentId) : null;
-      if (!derived?.ok || derived.space_id !== body.space_id)
-        throw new HttpError(
-          409,
-          "The parent Page is no longer in that Project",
-          "parent_unavailable",
-        );
-    }
-    const space = await storage.get<CatalogSpaceEntry>(`space/${body.space_id}`);
-    if (!space || space.pending || space.deletion) throw spaceNotFound();
-    const policy = await this.projectPolicy(
-      requireSpaceIdArgument(body.space_id),
-      this.ctx.id.name,
-    );
-    if ((policy.acl?.revision ?? 0) !== body.fence) throw fenceMoved();
-    requireCreateItems(policy, identity, spaceNotFound);
-    return policy;
+  async resolveLocation(request: Request, args: CatalogObject) {
+    return resolveLocation(this, request, args);
   }
 
-  /**
-   * Run one delete_page, restore_page or purge_page confirmation through the
-   * operation-intent machine. The machine decides each transition. This
-   * method reads the facts it needs, runs its effects against storage and the
-   * Page in order, and feeds the Page's answers back in until it replies.
-   * Requests reach it one at a time through this Catalog's queue.
-   */
   async runLifecycle(
     request: Request,
     operation: CatalogLifecycleOperation,
     args: CatalogObject & { page_id: string },
-    {
-      key,
-      digest,
-      inspected,
-      limit,
-      principal,
-    }: { key: string; digest: string; inspected: Inspection; limit: number; principal: string },
+    options: {
+      key: string;
+      digest: string;
+      inspected: Inspection;
+      limit: number;
+      principal: string;
+    },
   ) {
-    const storage = this.storage;
-    const pageId = args.page_id;
-    const run: LifecycleRun = {
-      request,
-      operation,
-      args,
-      pageId,
-      key,
-      digest,
-      limit,
-      principal,
-    };
-    run.row = inspected.entry;
-    let state = await intentState(storage, key, operation, pageId);
-    let outcome;
-    // A permanent deletion this account observed is terminal, even when a
-    // build without Trash wrote the tombstone. A completed request replays
-    // first; any other checks here, so a Page never has to ask its owner's
-    // Catalog.
-    if (
-      !["completed", "superseded"].includes(state.name) &&
-      (await storage.get(`host/deleted/${pageId}`))
-    ) {
-      outcome = await this.stepIntent(run, state, { type: "tombstone" });
-      if (outcome.reply) return outcome.reply;
-      state = outcome.state;
-    }
-    if (state.name === "absent") {
-      outcome = await this.stepIntent(run, state, await this.newIntentFacts(run));
-      if (outcome.reply) return outcome.reply;
-      state = outcome.state;
-    }
-    let event: OperationIntentEvent = { type: "request" };
-    if (state.name === "reserved" || state.name === "forwarded")
-      ({ event, state } = await this.pendingIntentFacts(run, state));
-    for (;;) {
-      outcome = await this.stepIntent(run, state, event);
-      if (outcome.reply) return outcome.reply;
-      if (!outcome.next) throw new Error("An operation intent stopped without a reply");
-      ({ state, next: event } = outcome);
-    }
+    return runLifecycle(this, request, operation, args, options);
   }
 
-  /** Step the machine and run its effects. `next` is the event the last
-   * effect produced (the Page's reply to a forward); `reply` is the HTTP
-   * response when the machine answered. */
-  async stepIntent(run: LifecycleRun, state: OperationIntentState, event: OperationIntentEvent) {
-    const result = operationIntent.step(state, event);
-    if (result.rejected !== undefined && result.response === undefined)
-      throw new Error(`An operation intent refused ${event.type}: ${result.rejected}`);
-    let next;
-    for (const effect of result.effects) next = await this.runIntentEffect(run, effect);
-    const { response } = result;
-    return {
-      state: result.state,
-      next,
-      reply:
-        response === undefined
-          ? undefined
-          : "source" in response && response.source === "page"
-            ? run.reply
-            : "body" in response
-              ? this.intentReply(run, response)
-              : undefined,
-    };
-  }
-
-  /** A reply the machine gave. A full destination's reply names its code
-   * only; the message, limit and count come from the capacity check. */
-  intentReply(run: LifecycleRun, response: IntentRefusal) {
-    if (
-      response.body?.code === replies.trashFull.body.code ||
-      response.body?.code === replies.pageQuota.body.code
-    ) {
-      if (run.operation === "purge_page" || !run.capacity)
-        throw new Error("Missing lifecycle capacity");
-      const prefix = slotPrefix[run.operation];
-      // Every path to a full reply runs a capacity check first.
-      const { status, body } = quotaRefusal(prefix, run.capacity);
-      return json(body, status);
-    }
-    return json(response.body, response.status);
-  }
-
-  async runIntentEffect(
-    run: LifecycleRun,
-    effect: OperationIntentEffect,
-  ): Promise<OperationIntentEvent | undefined> {
-    const storage = this.storage;
-    const { operation, pageId, key } = run;
-    switch (effect.type) {
-      case "persist":
-        if (effect.state === "reserved") {
-          run.row = await reserveOperation(storage, {
-            key,
-            entry: {
-              fingerprint: run.digest,
-              pending: true,
-              pageId,
-              createdAt: new Date().toISOString(),
-              // The Page applies a lifecycle request only at this revision.
-              expectedRevision: effect.expectedRevision,
-            },
-          });
-          // The capacity check holds while the slot stays reserved. The
-          // intent and its slot commit in one write.
-          if (effect.slot)
-            await storage.put({
-              [key]: run.row,
-              ...lifecycleSlot(
-                operation,
-                pageId,
-                key,
-                undefined,
-                await this.slotPlacement(operation, pageId),
-              ),
-            });
-          else await storage.put(key, run.row);
-          return;
-        }
-        // Once forwarded, the Page may apply the request, so its slot can no
-        // longer simply expire. The output gate holds the Page request until
-        // this write is durable.
-        if (!run.row) throw new Error("Missing lifecycle intent row");
-        if (effect.state === "forwarded") run.row.forwarded = true;
-        if (effect.expectedRevision !== undefined)
-          run.row.expectedRevision = effect.expectedRevision;
-        if (effect.receipt) {
-          run.row.receipt = effect.receipt;
-          run.row.pending = false;
-        }
-        await storage.put(key, run.row);
-        return;
-      case "reserve_slot":
-        await storage.put(
-          lifecycleSlot(
-            operation,
-            pageId,
-            key,
-            undefined,
-            await this.slotPlacement(operation, pageId),
-          ),
-        );
-        return;
-      case "release_slot":
-        await releaseLifecycleSlot(storage, operation, pageId, key);
-        return;
-      case "delete_intent":
-        await storage.delete(key);
-        return;
-      case "sync":
-        await storage.sync();
-        return;
-      case "project": {
-        // A replayed receipt may be older than the Page's current state.
-        // The mark lands before the projection, so it survives a projection
-        // that fails: the next listing settles the Page from whatever entry
-        // it has. The owner's row is written after the response.
-        const now = new Date().toISOString();
-        const item = await lifecycleIndexItem(storage, pageId, effect.current, now);
-        const marks = item ? await markPagesForIndex(this.env, storage, [pageId]) : [];
-        await projectLifecycle(storage, pageId, effect.current, { marked: true, now });
-        if (item && run.principal) this.indexInBackground(run.principal, [item], marks);
-        return;
-      }
-      case "forget_trash":
-        await storage.delete(`trash/${pageId}`);
-        return;
-      case "notify_tombstone":
-        await this.notifyTombstone(pageId);
-        return;
-      case "forward":
-        return this.forwardIntent(run, effect);
-      case "check_leaf":
-        return this.checkLeaf(pageId);
-    }
-    throw new Error(`An operation intent can't run ${effect.type}`);
-  }
-
-  /** The leaf guard as a `leaf` event. It runs requireLeafPage whatever the
-   * Page's revision, settling children's unsettled reservations first. */
   async checkLeaf(pageId: string): Promise<LeafEvent> {
-    try {
-      await this.requireLeafPage(pageId);
-      return { type: "leaf" };
-    } catch (error) {
-      if (catalogObject(error) && error.code === replies.unsettled.body.code)
-        return { type: "leaf", unavailable: true };
-      const refusal = leafRefusalOf(error);
-      if (!refusal) throw error;
-      return { type: "leaf", refusal };
-    }
+    return checkLeaf(this, pageId);
   }
 
-  /** Forward the request to its Page and return the Page's answer as a
-   * `page_reply`. An unread failure is kept to pass through unchanged. */
-  async forwardIntent(
-    run: LifecycleRun,
-    effect: Extract<OperationIntentEffect, { type: "forward" }>,
-  ): Promise<PageReplyEvent> {
-    const { request, operation, args, pageId } = run;
-    if (operation === "restore_page") await this.settleRestoreParent(pageId);
-    let response;
-    try {
-      response = await this.env.PAGES.getByName(pageId).fetch(
-        forwarded(request, lifecycleRoutes[operation], {
-          ...callerLifecycleArguments(args),
-          page_id: pageId,
-          ...(effect.expectedRevision !== undefined && {
-            expected_revision: effect.expectedRevision,
-          }),
-          ...(effect.replayOnly && { replay_only: true }),
-        }),
-      );
-    } catch (error) {
-      logFailure(error, "catalog");
-      return { type: "page_reply", unavailable: true };
-    }
-    run.reply = response;
-    if (!response.ok) {
-      const rejected = response.headers.get("x-pages-lifecycle-rejected");
-      return {
-        type: "page_reply",
-        status: response.status,
-        ...(rejected === "before-change" && { rejected }),
-      };
-    }
-    const { receipt, current } = await response.json();
-    // A restore's receipt reports where this Catalog's projection, the next
-    // effect, puts the Page.
-    if (operation === "restore_page" && receipt?.restored === true && current?.state === "active") {
-      const { location } = await restoreTarget(this.storage, pageId);
-      const spaceId =
-        typeof location.parent_id === "string"
-          ? projectOf(await locationEntries(this.storage), location.parent_id)
-          : (location.space_id ?? null);
-      if (spaceId || location.parent_id)
-        Object.assign(receipt, { space_id: spaceId, parent_id: location.parent_id });
-    }
-    const known = await knownRevision(this.storage, pageId);
-    return {
-      type: "page_reply",
-      status: response.status,
-      receipt,
-      current,
-      ...(known !== undefined && { known }),
-    };
-  }
-
-  /** What a new lifecycle request needs before it is reserved: the leaf
-   * guard for Trash, room at its destination, and the lifecycle revision
-   * this account last observed for the Page. */
-  async newIntentFacts(run: LifecycleRun): Promise<NewRequestEvent> {
-    const { operation, pageId } = run;
-    const storage = this.storage;
-    if (operation === "delete_page") await this.requireLeafPage(pageId);
-    const slotKey = lifecycleSlotKey(operation, pageId);
-    let destination: NewRequestEvent["destination"] = "none";
-    if (slotKey) {
-      // The check counts this Page's own slot first, removing it when stale.
-      run.capacity = await this.destinationCapacity(run, slotKey);
-      const entry = await storage.get<CatalogEntry>(slotKey);
-      destination = !entry
-        ? run.capacity.room
-          ? "room"
-          : "full"
-        : entry.reservation
-          ? "taken"
-          : "entry";
-    }
-    const revision = await observedLifecycleRevision(storage, pageId);
-    return { type: "request", operation, pageId, destination, revision };
-  }
-
-  /** What a pending request needs before it continues. Capacity, and for
-   * Trash the leaf guard, are read only when it no longer holds its slot. */
-  async pendingIntentFacts(run: LifecycleRun, state: PendingIntentState) {
-    const storage = this.storage;
-    const { operation, pageId, key } = run;
-    const entry =
-      state.slot === "live" && operation !== "purge_page"
-        ? await storage.get<CatalogEntry>(slotPrefix[operation] + pageId)
-        : null;
-    const event: ResumeRequestEvent = {
-      type: "request",
-      expired: entry ? !((entry.expires_at ?? 0) > Date.now()) : false,
-    };
-    if (holdsSlot(state, event.expired)) return { event, state };
-    const slotKey = lifecycleSlotKey(operation, pageId);
-    run.capacity = await this.destinationCapacity(run, slotKey);
-    event.capacity = run.capacity.room;
-    // Counting may have removed this intent's own expired slot.
-    const refreshed = await intentState(storage, key, operation, pageId);
-    if (refreshed.name !== "forwarded" && refreshed.name !== "reserved")
-      throw new Error("Missing reserved lifecycle state");
-    state = { ...state, slot: refreshed.slot };
-    // A trash that lost its slot never applied (an applied one leaves a real
-    // Trash entry), so it runs the leaf guard again before it may apply: a
-    // child can have arrived since.
-    if (event.capacity && operation === "delete_page") {
-      const refusal = await this.leafRefusal(pageId, state);
-      event.leaf = refusal ? "refused" : "ok";
-      if (refusal) event.refusal = refusal;
-    }
-    return { event, state };
-  }
-
-  /** The leaf guard for a resumed trash that lost its slot. If the Page's
-   * lifecycle is still at the intent's revision, forwarding would apply the
-   * request, so a new child refuses it here. If the lifecycle moved,
-   * forwarding replays a recorded receipt or comes back superseded, and the
-   * machine runs the guard again before any retarget. */
-  async leafRefusal(pageId: string, state: PendingIntentState) {
-    const current = await this.boundedLifecycle(pageId, Date.now() + lifecycleBounds.passMs);
-    if (current.state !== "active" || (current.revision ?? 0) !== state.expectedRevision) return;
-    try {
-      await this.requireLeafPage(pageId);
-      return undefined;
-    } catch (error) {
-      const refusal = leafRefusalOf(error);
-      if (!refusal) throw error;
-      return refusal;
-    }
-  }
-
-  /** A new Page's Catalog location from create_page's space_id and
-   * parent_id: `{ location, rekeyed }`. A parent implies its Project, which
-   * is derived from the parent's root; naming a different Project is an
-   * error. A Project alone means its top level: a root carrying its
-   * space_id. Neither means a root in Your items. Only Pages and
-   * Projects this account owns can hold new Pages in this build, so this
-   * account's own entries settle parent, depth and sibling order, and the
-   * Project record confirms the Project.
-   */
-  async resolveLocation(request: Request, args: CatalogObject) {
-    const storage = this.storage;
-    const spaceArg =
-      args.space_id === undefined || args.space_id === null
-        ? null
-        : requireSpaceIdArgument(args.space_id);
-    let parentId =
-      args.parent_id === undefined || args.parent_id === null
-        ? null
-        : requirePageIdArgument(args.parent_id, "parent_id");
-    if (spaceArg && !parentId) {
-      const entry = await storage.get<CatalogSpaceEntry>(`space/${spaceArg}`);
-      if (!entry || entry.pending || entry.deletion) throw spaceNotFound();
-      const response = await this.env.PROJECTS.getByName(spaceArg).fetch(
-        forwarded(request, "/internal/space/read", { space_id: spaceArg }),
-      );
-      if (response.status === 404) throw spaceNotFound();
-      if (!response.ok) throw new HttpError(503, "Project is temporarily unavailable");
-    }
-    if (parentId) await this.activeParent(parentId);
-    const entries = await locationEntries(storage);
-    if (parentId) {
-      const parent = deriveLocation(entries, parentId);
-      if (!parent.ok)
-        throw new HttpError(
-          409,
-          "The parent Page's location can't be resolved",
-          "parent_unavailable",
-        );
-      if (spaceArg && parent.space_id !== spaceArg)
-        throw new HttpError(
-          400,
-          "parent_id is not in that Project. Omit project_id: a parent implies its Project.",
-          "placement_mismatch",
-        );
-      // Depth is the model's: a root is at depth 1, and the new Page sits one
-      // below its parent.
-      if (parent.depth + 1 > MAX_DEPTH)
-        throw new HttpError(
-          400,
-          `Pages nest at most ${MAX_DEPTH} levels deep`,
-          "nesting_depth_exceeded",
-        );
-      const { position, rekeyed } = appendPosition(entries, parentId, undefined);
-      return { location: { parent_id: parentId, position }, rekeyed };
-    }
-    const { position, rekeyed } = appendPosition(entries, null, undefined, spaceArg);
-    return {
-      location: { parent_id: null, position, ...(spaceArg && { space_id: spaceArg }) },
-      rekeyed,
-    };
-  }
-
-  /** The parent's Catalog entry when it can take a new child: owned, created
-   * and not in Trash. A trash slot (even one still being reserved) counts as
-   * Trash, so a child is never created under a Page that is leaving. The slot
-   * is counted first, so one that went stale no longer holds the parent. */
-  async activeParent(parentId: string) {
-    const storage = this.storage;
-    await countSlot(storage, `trash/${parentId}`, {
-      current: (pageId) => this.pageLifecycle(pageId),
-    });
-    if (await storage.get<CatalogEntry>(`trash/${parentId}`))
-      throw new HttpError(
-        409,
-        "The parent Page is in Trash; restore it before adding Pages under it",
-        "parent_unavailable",
-      );
-    const parent = await storage.get<CatalogEntry>(`page/${parentId}`);
-    if (!parent || parent.pending || parent.reservation)
-      throw new HttpError(
-        404,
-        "Parent Page not found. In this build, only Pages you own can have sub-pages.",
-        "parent_unavailable",
-      );
-    return parent;
-  }
-
-  /** Trash moves one Page at a time in this build. A Page with active
-   * children, or children still being created, stays put until they move,
-   * so no Page is ever active under a trashed parent. A Project's content
-   * document stays with its Project. Both checks run before anything is
-   * reserved.
-   *
-   * A child with an unsettled Trash or restore reservation is settled against
-   * its Page first: a lost response can hide a transition that already
-   * applied. A restore reservation counts through the parent it records. One
-   * still unapplied afterwards is not a child: once this Page is in Trash,
-   * that restore returns to the top level. */
   async requireLeafPage(pageId: string) {
-    const storage = this.storage;
-    const entry = await storage.get<CatalogEntry>(`page/${pageId}`);
-    if (!entry) return;
-    if (entry.project_content)
-      throw new HttpError(
-        409,
-        "This is a Project's content. It belongs to its Project and can't move to Trash",
-        "project_content_protected",
-      );
-    const unsettled = [];
-    for (const child of (await listAll<CatalogEntry>(storage, "page/")).values()) {
-      if (!child?.page_id || child.page_id === pageId) continue;
-      const trashed = await storage.get<CatalogEntry>(`trash/${child.page_id}`);
-      const parent =
-        child.parent_id ?? (child.reservation && trashed ? (trashed.parent_id ?? null) : null);
-      if (parent !== pageId) continue;
-      if (child.reservation || trashed?.reservation) unsettled.push(child.page_id);
-      else throw hasChildren();
-    }
-    await this.settleReservations(unsettled);
-    for (const childId of unsettled) {
-      const child = await storage.get<CatalogEntry>(`page/${childId}`);
-      if (child && !child.reservation) throw hasChildren();
-    }
+    return requireLeafPage(this, pageId);
   }
 
-  /** Settle several Pages' reservations within one budget: at most
-   * `lifecycleBounds.concurrency` reads at a time, each bounded, and no read
-   * starts after the pass deadline. An exhausted budget refuses the request
-   * as retryable instead of holding the Catalog queue. */
-  async settleReservations(pageIds: string[], deadline = Date.now() + lifecycleBounds.passMs) {
-    const queue = [...pageIds];
-    const failures: unknown[] = [];
-    const worker = async () => {
-      while (queue.length && !failures.length) {
-        try {
-          const pageId = queue.shift();
-          if (pageId === undefined) break;
-          await this.settleReservation(pageId, deadline);
-        } catch (error) {
-          failures.push(error);
-        }
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(lifecycleBounds.concurrency, queue.length) }, worker),
-    );
-    if (failures.length) throw failures[0];
+  async settleReservations(pageIds: string[], deadline?: number) {
+    return settleReservations(this, pageIds, deadline);
   }
 
-  /** Reconcile a Page's pending Trash or restore reservation with the Page,
-   * the authority for its lifecycle. A transition the Page already applied is
-   * projected into this account's entries; an unapplied one keeps its
-   * reservation, since its intent may still apply on retry. A reservation
-   * whose intent is no longer pending is stale and removed. When the Page
-   * can't answer, the caller is refused rather than left to guess. Each
-   * reservation is a `settle` event for its operation intent. */
-  async settleReservation(pageId: string, deadline = Date.now() + lifecycleBounds.passMs) {
-    const storage = this.storage;
-    for (const key of [`page/${pageId}`, `trash/${pageId}`]) {
-      const entry = await storage.get<CatalogEntry>(key);
-      if (!entry?.reservation) continue;
-      const { response } = await runSlot(storage, key, entry, { type: "settle" }, (id) =>
-        this.boundedLifecycle(id, deadline),
-      );
-      if (response && "body" in response)
-        throw new HttpError(
-          response.status,
-          String(response.body.error),
-          String(response.body.code),
-        );
-    }
+  async settleReservation(pageId: string, deadline?: number) {
+    return settleReservation(this, pageId, deadline);
   }
 
-  /** A Page's lifecycle read within `deadline`, or a retryable refusal. */
-  async boundedLifecycle(pageId: string, deadline: number) {
-    const left = deadline - Date.now();
-    if (left <= 0) throw lifecycleUnsettled();
-    try {
-      return await this.pageLifecycle(pageId, Math.min(lifecycleBounds.readMs, left));
-    } catch (error) {
-      logFailure(error, "lifecycle-state");
-      throw lifecycleUnsettled();
-    }
-  }
-
-  /** Where a pending restore returns its Page: the parent (or a root's
-   * Project) its Trash entry records. */
-  async slotPlacement(operation: string, pageId: string) {
-    if (operation !== "restore_page") return undefined;
-    const entry = await this.storage.get<CatalogEntry>(`trash/${pageId}`);
-    return entry && !entry.reservation
-      ? { space_id: entry.space_id ?? null, parent_id: entry.parent_id ?? null }
-      : undefined;
-  }
-
-  /** Settle the restoring Page's parent's Trash reservation, so a trash that
-   * already applied is projected before this restore's projection decides
-   * whether the parent can still hold it. */
-  async settleRestoreParent(pageId: string) {
-    const storage = this.storage;
-    const parentId = (await storage.get<CatalogEntry>(`trash/${pageId}`))?.parent_id;
-    if (parentId && (await storage.get<CatalogEntry>(`trash/${parentId}`))?.reservation)
-      await this.settleReservation(parentId);
-  }
-
-  /**
-   * Run one move_page through the move-page machine (move-page.ts). This
-   * method validates the input, runs the shape pass, then feeds the machine
-   * what it reads: the journal row, the settled reservations, the plan and
-   * the barrier. The machine decides every step; the plan it approves is kept
-   * here for the one put. Requests reach this one at a time through the
-   * Catalog's queue.
-   */
   async movePage(identity: AuthenticatedPagesIdentity, args: CatalogObject) {
-    const { pageId, parentId, spaceId, position } = validateMoveInput(args);
-    // Input is sound: the shape pass runs first, as for every queued write.
-    await this.locationShape();
-    const run: MoveRun = {
-      identity,
-      pageId,
-      parentId,
-      spaceId,
-      position,
-      key: await operationKey(args, identity, "catalog"),
-      digest: await fingerprint("move_page", args, identity),
-    };
-    let state: MovePageState = { name: "received" };
-    let event: MovePageEvent = await this.inspectMove(run);
-    for (;;) {
-      const result = movePage.step(state, event);
-      if (result.rejected !== undefined)
-        throw new Error(`move_page refused ${event.type}: ${result.rejected}`);
-      let next;
-      for (const effect of result.effects) next = await this.runMoveEffect(run, effect);
-      if (result.response !== undefined) return json(result.response.body, result.response.status);
-      if (!next) throw new Error("move_page stopped without a reply");
-      ({ state } = result);
-      event = next;
-    }
-  }
-
-  /** The journal's answer for this key as an `inspected` event. */
-  async inspectMove(run: MoveRun): Promise<MoveInspectedEvent> {
-    let inspected;
-    try {
-      inspected = await inspectOperation(this.storage, { key: run.key, digest: run.digest });
-    } catch (error) {
-      if (catalogObject(error) && error.code === "nonce_conflict")
-        return { type: "inspected", row: "conflict" };
-      throw error;
-    }
-    const row = inspected.entry;
-    if (!row) return { type: "inspected", row: "absent" };
-    if (row.pending) return { type: "inspected", row: "pending" };
-    const receipt = row.receipt;
-    if (
-      !catalogObject(receipt) ||
-      typeof receipt.page_id !== "string" ||
-      (receipt.parent_id !== null && typeof receipt.parent_id !== "string") ||
-      typeof receipt.position !== "string" ||
-      typeof receipt.location_revision !== "number"
-    )
-      throw new Error("Invalid completed move receipt");
-    return {
-      type: "inspected",
-      row: "completed",
-      receipt: {
-        ...receipt,
-        page_id: receipt.page_id,
-        parent_id: receipt.parent_id,
-        position: receipt.position,
-        location_revision: receipt.location_revision,
-      },
-    };
+    return movePage(this, identity, args);
   }
 
   async runMoveEffect(run: MoveRun, effect: MovePageEffect): Promise<MovePageEvent | undefined> {
-    const storage = this.storage;
-    switch (effect.type) {
-      case "settle":
-        try {
-          await this.settleReservations([
-            ...new Set([run.pageId, run.parentId].filter((id) => id !== null)),
-          ]);
-          return { type: "settled", ok: true };
-        } catch (error) {
-          if (catalogObject(error) && error.code === replies.unsettled.body.code)
-            return { type: "settled", ok: false };
-          throw error;
-        }
-      case "plan":
-        return this.planMoveEvent(run);
-      case "write":
-        await this.writeMove(run);
-        return undefined;
-      case "sync":
-        try {
-          await storage.sync();
-          return { type: "synced", ok: true };
-        } catch (error) {
-          logFailure(error, "catalog-move");
-          return { type: "synced", ok: false };
-        }
-    }
-    throw new Error(`move_page can't run ${effect.type}`);
-  }
-
-  /**
-   * Plan the move as a `planned` event. The model's `planMove` decides over
-   * this Catalog's location entries; what it can't see is checked here first:
-   * a Page this account only has shared (`not_page_owner`), one still being
-   * created (`page_not_found`, as listings hide it), a parent leaving for
-   * Trash (its reservation, which the entries skip), and a named Project
-   * this account doesn't own (`project_not_found`). A Page can move between
-   * containers: from Your items into a Project, out of one to Your items, or
-   * from one Project to another. Trashed descendants move with the subtree
-   * and are reported apart from the active ones.
-   */
-  async planMoveEvent(run: MoveRun): Promise<MovePlannedEvent> {
-    const storage = this.storage;
-    const { pageId, parentId, spaceId, position } = run;
-    const refuse = (code: MoveCode, message: string): MovePlannedEvent => ({
-      type: "planned",
-      ok: false,
-      code,
-      message,
-    });
-    const { entries, contents } = await locationScan(storage);
-    if (contents.has(pageId))
-      return refuse(
-        "project_content_protected",
-        "This is a Project's content. It belongs to its Project and can't be moved",
-      );
-    const entry = entries.get(pageId);
-    if (!entry) {
-      if (await storage.get<CatalogEntry>(`shared/${pageId}`))
-        return refuse(
-          "not_page_owner",
-          "Only the Page's owner can move it; this Page is shared with you",
-        );
-      return refuse("page_not_found", "Page not found");
-    }
-    if (entry.state === "pending") return refuse("page_not_found", "Page not found");
-    if (parentId && !(await parentActive(storage, parentId)))
-      return refuse("parent_unavailable", "The parent Page is missing, pending or in Trash");
-    // Placement supplies inherited Project access; direct Page grants stay on
-    // the Page. Both source and destination belong to this owner's Catalog,
-    // and cross-container moves notify moved Pages to refresh their lease.
-    const derivedParent = parentId ? deriveLocation(entries, parentId) : null;
-    const destinationSpace =
-      typeof spaceId === "string" ? spaceId : derivedParent?.ok ? derivedParent.space_id : null;
-    if (typeof destinationSpace === "string") {
-      const record = await storage.get<CatalogSpaceEntry>(`space/${destinationSpace}`);
-      if (!record || record.pending || record.deletion)
-        return refuse("project_not_found", "Project not found");
-    }
-    const sourceSpace = projectOf(entries, pageId);
-    const destination = {
-      ...(spaceId !== undefined && { project_id: spaceId }),
-      ...(parentId && { parent_id: parentId }),
-    };
-    const revision = (await storage.get<number>(LOCATION_REVISION_KEY)) ?? 0;
-    const projects = [...(await listAll<CatalogSpaceEntry>(storage, "space/")).values()]
-      .filter((record) => record?.space_id && !record.pending && !record.deletion)
-      .map((record) => record.space_id);
-    const plan = planMove({ revision, entries, contents, projects }, pageId, destination, position);
-    if (!plan.ok) return refuse(plan.code, plan.message);
-    const trashedIds = subtreeOf(entries, pageId)
-      .filter(({ page_id }) => entries.get(page_id)?.state === "trashed")
-      .map(({ page_id }) => page_id);
-    const trashed = trashedIds.length;
-    run.sourceSpace = sourceSpace;
-    run.movedActiveIds = subtreeOf(entries, pageId)
-      .filter(({ page_id }) => entries.get(page_id)?.state !== "trashed")
-      .map(({ page_id }) => page_id);
-    run.plan = plan;
-    run.trashedDescendants = trashedIds;
-    run.receipt = {
-      page_id: pageId,
-      space_id: plan.moved.space_id,
-      parent_id: plan.moved.parent_id,
-      position: plan.moved.position,
-      location_revision: plan.revision,
-      descendants: plan.moved.descendants - trashed,
-      trashed_descendants: trashed,
-    };
-    return { type: "planned", ok: true, receipt: run.receipt };
-  }
-
-  /**
-   * The one put: the moved entry with its new parent and position, the
-   * destination siblings the plan rekeyed, the location revision, the
-   * completed journal row with its receipt. D1 rows carry no location, so
-   * a move writes no index mark.
-   * `reserveOperation` checks capacity and writes nothing, so the row goes
-   * in with the rest. Storage takes at most STORAGE_KEYS_PER_CALL keys per
-   * put, so a large rebalance is several puts inside one transaction; a
-   * counted put may add the two count keys to a chunk, so chunks leave room.
-   * Trashed descendants' `trash/` entries are rewritten in the same
-   * transaction and count toward the same per-put limit.
-   */
-  async writeMove(run: MoveRun) {
-    const storage = this.storage;
-    const { pageId, key, plan } = run;
-    if (!plan || !run.receipt) throw new Error("Missing planned move");
-    const row: OperationEntry = await reserveOperation(storage, {
-      key,
-      entry: {
-        fingerprint: run.digest,
-        pending: true,
-        pageId,
-        createdAt: new Date().toISOString(),
-      },
-    });
-    row.pending = false;
-    row.receipt = run.receipt;
-    const rekeyed: Record<string, string> = {};
-    for (const [id, entry] of Object.entries(plan.entries))
-      if (id !== pageId) rekeyed[id] = entry.position;
-    const transact = (
-      work: (
-        target: Pick<DurableObjectStorage, "get" | "put" | "delete" | "list">,
-      ) => Promise<void>,
-    ) => (typeof storage.transaction === "function" ? storage.transaction(work) : work(storage));
-    await transact(async (target) => {
-      const current = await target.get<CatalogEntry>(`page/${pageId}`);
-      if (!current || current.reservation) throw new Error("The moved Page lost its entry");
-      const { space_id: _space, ...kept } = current;
-      const puts = Object.entries({
-        ...(await rekeyedEntries(target, rekeyed)),
-        [`page/${pageId}`]: {
-          ...kept,
-          parent_id: plan.moved.parent_id,
-          position: plan.moved.position,
-          // Only a root carries its Project.
-          ...(plan.moved.parent_id === null &&
-            plan.moved.space_id && { space_id: plan.moved.space_id }),
-        },
-        // Trashed sub-pages record the Project they would restore to if
-        // their parent is gone by then; after a move that is the
-        // destination's Project, or none for Your items.
-        ...(await movedTrashEntries(target, run.trashedDescendants ?? [], plan.moved.space_id)),
-        [LOCATION_REVISION_KEY]: plan.revision,
-        [key]: row,
-      });
-      // D1 rows carry no location, so a move leaves the account index as it
-      // was. Location filters read these entries.
-      const perPut = STORAGE_KEYS_PER_CALL - 2;
-      for (let at = 0; at < puts.length; at += perPut)
-        await target.put(Object.fromEntries(puts.slice(at, at + perPut)));
-    });
-    if (run.sourceSpace !== plan.moved.space_id && run.movedActiveIds?.length) {
-      const push = notifyPagesAccessChanged(this.env, run.movedActiveIds);
-      if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(push);
-      else void push;
-    }
+    return runMoveEffect(this, run, effect);
   }
 
   async createSpace(
