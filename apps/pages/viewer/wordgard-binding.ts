@@ -890,7 +890,7 @@ export function createWordgardBinding(
       try {
         return replica.change((d) => {
           const stampable = d;
-          let encodedSpans: A.Span[] | null = null;
+          let structuralProjection: BlockProjection | null = null;
           // Schema features this transaction's content needs join the Page's
           // stamp in the same change.
           if (singleLineBreak) {
@@ -910,7 +910,6 @@ export function createWordgardBinding(
             }
           } else if (structural) {
             const spans = encodeSpans(tr.newDoc);
-            encodedSpans = spans;
             // A deletion that removes whole nodes (Backspace in an empty
             // paragraph, a selection across nodes) deletes exactly the
             // native characters it covers when that leaves the encoded
@@ -928,9 +927,18 @@ export function createWordgardBinding(
                     base.map.wgToAm[range.to],
                   ])
                 : null;
-            if (deleted && sameSpans(withoutRanges(A.spans(d, path), deleted), spans))
+            if (verify) trace("read");
+            if (deleted && sameSpans(withoutRanges(A.spans(d, path), deleted), spans)) {
               for (const [from, to] of [...deleted].reverse()) A.splice(d, path, from, to - from);
-            else updateSpansExactly(d, path, spans, expand);
+              structuralProjection = decode(A.spans(d, path));
+            } else {
+              structuralProjection = decode(updateSpansExactly(d, path, spans, expand));
+              if (!structuralProjection.doc.eq(tr.newDoc)) {
+                // A structural rewrite can leave text behind. Retry against
+                // the new native layout, which retains the surviving markers.
+                structuralProjection = decode(updateSpansExactly(d, path, spans, expand));
+              }
+            }
             stampSpans(stampable, spans);
           } else {
             const written: Set<string> = new Set();
@@ -1007,24 +1015,15 @@ export function createWordgardBinding(
                 .map((token) => (isTextToken(token) ? String(token.param) : ""))
                 .join(""),
             }));
-          } else if (!verify && encodedSpans) {
-            // Decode the encoded spans in memory rather than calling A.spans
-            // again; holdsWrite checks the native text length on commit.
-            const checked = decode(encodedSpans);
-            if (!checked.doc.eq(tr.newDoc)) {
-              step({ type: "invalidate" });
-              throw Error("Wordgard operation did not reproduce its native Pages projection");
-            }
-            pending = { ...checked, doc: tr.newDoc };
-            inserted = [];
           } else {
-            const checked = read(d);
+            const checked = structuralProjection ?? read(d);
             if (!checked.doc.eq(tr.newDoc)) {
               step({ type: "invalidate" });
               throw Error("Wordgard operation did not reproduce its native Pages projection");
             }
             // The editor's own tree, so the next event's identity check holds.
             pending = { ...checked, doc: tr.newDoc };
+            if (!verify && structuralProjection) inserted = [];
           }
           step({ type: "begin", heads, pending, check: inserted });
         });

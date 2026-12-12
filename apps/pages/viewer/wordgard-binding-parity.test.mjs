@@ -28,9 +28,13 @@ import {
   schema,
   Code,
   Emphasis,
+  HeaderCell,
+  Heading,
   PagesLink,
   Paragraph,
   Strong,
+  Table,
+  TableRow,
 } from "./wordgard-model.ts";
 import { projectChanges } from "./wordgard-projection.ts";
 import {
@@ -529,6 +533,51 @@ test("the binding's projection equals a fresh decode after every local and remot
   // The search must reach both carried paths, not only reads.
   assert.ok(totals.local > 0, `local carries: ${JSON.stringify(totals)}`);
   assert.ok(totals.remote > 0, `remote carries: ${JSON.stringify(totals)}`);
+});
+
+test("deleting from a table header into a heading stores the surviving text exactly", () => {
+  freeing((keep) => {
+    const header = "e\u0301 naïve";
+    const prefix = " a ";
+    const suffix = "東京 👩‍💻";
+    const table = Table.create([TableRow.create([HeaderCell.create([Leaf.text(header)])])]);
+    const heading = Heading.of(1).create([Leaf.text(prefix + suffix)]);
+    const { doc, id } = pageWith(schema.doc([table, heading]));
+    const path = textPath(id);
+    const replica = replicaFor(doc);
+    const twinReplica = replicaFor(A.clone(doc, { actor: ACTORS[0] }));
+    const twin = createWordgardBinding(twinReplica, id, { verify: true });
+    const editor = editorFor(replica, id, { twin });
+
+    try {
+      const [from] = textPositions(editor.state.doc);
+      const to = table.length + 1 + prefix.length;
+      const { wgToAm } = editor.binding.current.map;
+      const headerOffset = wgToAm[from - 1];
+      const headerCursor = A.getCursor(doc, path, headerOffset);
+      const suffixCursor = A.getCursor(doc, path, wgToAm[to]);
+
+      editor.dispatch({ selection: GardSelection.Text.create({ anchor: to, head: from }) });
+      Command.dispatch(editor, deleteUnit, "backward");
+
+      assert.deepEqual(editor.outcomes.at(-1), { fast: "accepted", checked: "accepted" });
+      const fresh = decode(A.spans(replica.doc, path));
+      assert.ok(
+        fresh.doc.eq(
+          schema.doc([Table.create([TableRow.create([HeaderCell.create([Leaf.text(suffix)])])])]),
+        ),
+      );
+      assertParity(editor.binding, replica, id, "after deleting into the heading", editor);
+      const stored = replica.doc.blocks[id].richText;
+      assert.equal(A.getCursor(replica.doc, path, headerOffset), headerCursor);
+      assert.equal(A.getCursor(replica.doc, path, stored.indexOf(suffix)), suffixCursor);
+    } finally {
+      editor.binding.destroy();
+      twin.destroy();
+      keep(replica.doc);
+      keep(twinReplica.doc);
+    }
+  });
 });
 
 test("plain typing and remote text patches carry the projection without a read", () => {
