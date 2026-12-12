@@ -6,6 +6,136 @@ import { matchesCurrentFocus, openExpandedHistory, watchFocusHistory } from "./e
 import { validViewId } from "../shared/views.ts";
 import type { ExpandedHistoryHandle } from "./expanded-history.ts";
 
+export type LiveViewMaximizeState =
+  | Readonly<{ name: "inline" }>
+  | Readonly<{ name: "open" }>
+  | Readonly<{ name: "closing" }>
+  | Readonly<{ name: "destroyed" }>;
+
+export type LiveViewMaximizeEvent =
+  | { type: "open"; fromUrl: boolean; hasFrame: boolean }
+  | { type: "requestClose" }
+  | { type: "beforeClose" }
+  | { type: "finalizeCheck"; popoverOpen: boolean }
+  | { type: "toggleClosed"; popoverOpen: boolean }
+  | { type: "destroy" };
+
+export type LiveViewMaximizeEffect =
+  | { type: "enterExpanded"; fromUrl: boolean }
+  | { type: "hidePopover" }
+  | { type: "leaveExpanded"; unmounting: boolean }
+  | { type: "scheduleFinalizeCheck" }
+  | { type: "stripPopover" }
+  | { type: "restoreFocus" };
+
+const INLINE: LiveViewMaximizeState = Object.freeze({ name: "inline" });
+const OPEN: LiveViewMaximizeState = Object.freeze({ name: "open" });
+const CLOSING: LiveViewMaximizeState = Object.freeze({ name: "closing" });
+const DESTROYED: LiveViewMaximizeState = Object.freeze({ name: "destroyed" });
+
+export const initialLiveViewMaximizeState: LiveViewMaximizeState = INLINE;
+
+export function transitionLiveViewMaximize(
+  state: LiveViewMaximizeState,
+  event: LiveViewMaximizeEvent,
+): { state: LiveViewMaximizeState; effects: LiveViewMaximizeEffect[] } {
+  switch (state.name) {
+    case "destroyed":
+      return { state, effects: [] };
+
+    case "inline":
+      switch (event.type) {
+        case "open":
+          if (!event.hasFrame) return { state, effects: [] };
+          return {
+            state: OPEN,
+            effects: [{ type: "stripPopover" }, { type: "enterExpanded", fromUrl: event.fromUrl }],
+          };
+        case "destroy":
+          return { state: DESTROYED, effects: [{ type: "stripPopover" }] };
+        default:
+          return { state, effects: [] };
+      }
+
+    case "open":
+      switch (event.type) {
+        case "open":
+          if (event.fromUrl) return { state, effects: [] };
+          return { state, effects: [{ type: "hidePopover" }] };
+        case "requestClose":
+          return { state, effects: [{ type: "hidePopover" }] };
+        case "beforeClose":
+          return {
+            state: CLOSING,
+            effects: [
+              { type: "leaveExpanded", unmounting: false },
+              { type: "scheduleFinalizeCheck" },
+            ],
+          };
+        case "toggleClosed":
+          if (event.popoverOpen) return { state, effects: [] };
+          return {
+            state: INLINE,
+            effects: [
+              { type: "leaveExpanded", unmounting: false },
+              { type: "stripPopover" },
+              { type: "restoreFocus" },
+            ],
+          };
+        case "destroy":
+          return {
+            state: DESTROYED,
+            effects: [
+              { type: "leaveExpanded", unmounting: true },
+              { type: "hidePopover" },
+              { type: "stripPopover" },
+            ],
+          };
+        case "finalizeCheck":
+          return { state, effects: [] };
+      }
+
+    case "closing":
+      switch (event.type) {
+        case "open":
+          if (!event.hasFrame) return { state: INLINE, effects: [{ type: "stripPopover" }] };
+          return {
+            state: OPEN,
+            effects: [{ type: "stripPopover" }, { type: "enterExpanded", fromUrl: event.fromUrl }],
+          };
+        case "finalizeCheck":
+        case "toggleClosed":
+          if (event.popoverOpen) return { state, effects: [] };
+          return {
+            state: INLINE,
+            effects: [{ type: "stripPopover" }, { type: "restoreFocus" }],
+          };
+        case "destroy":
+          return {
+            state: DESTROYED,
+            effects: [{ type: "hidePopover" }, { type: "stripPopover" }],
+          };
+        case "requestClose":
+        case "beforeClose":
+          return { state, effects: [] };
+      }
+  }
+}
+
+function isPopoverOpen(root: HTMLElement): boolean {
+  try {
+    return root.matches(":popover-open");
+  } catch {
+    return false;
+  }
+}
+
+function toggleNewState(event: Event): string | undefined {
+  return "newState" in event && typeof (event as ToggleEvent).newState === "string"
+    ? (event as ToggleEvent).newState
+    : undefined;
+}
+
 export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: string) {
   const doc = root.ownerDocument;
   const button = diagramButton(label, "maximize", "wordgard-diagram-maximize", doc);
@@ -13,7 +143,8 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
   button.setAttribute("aria-expanded", "false");
   stage.classList.add("live-view-stage");
 
-  let endSession: ((unmounting?: boolean) => void) | undefined;
+  let state: LiveViewMaximizeState = initialLiveViewMaximizeState;
+  let session: { teardown: (unmounting: boolean) => void } | null = null;
   let autoOpened = false;
 
   const currentViewId = (): string | null => {
@@ -21,16 +152,12 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     return validViewId(id) ? id : null;
   };
 
-  const open = (fromUrl: boolean) => {
-    if (root.matches(":popover-open")) {
-      root.hidePopover();
+  const enterExpanded = (fromUrl: boolean) => {
+    const frame = stage.querySelector("iframe");
+    if (!frame) {
+      state = INLINE;
       return;
     }
-    // A native close queues its toggle notification. Restore inline layout
-    // before measuring even if another click arrives in the same task.
-    root.removeAttribute("popover");
-    const frame = stage.querySelector("iframe");
-    if (!frame) return;
     const size = frame.getBoundingClientRect();
     const zoom = doc.createElement("span");
     zoom.className = "live-view-zoom";
@@ -49,15 +176,24 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     root.setAttribute("role", "dialog");
     root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-label", inlineLabel || frame.title || "Interactive view");
-    root.showPopover();
+    try {
+      root.showPopover();
+    } catch {
+      zoom.remove();
+      root.removeAttribute("role");
+      root.removeAttribute("aria-modal");
+      if (inlineLabel === null) root.removeAttribute("aria-label");
+      stage.style.removeProperty("--live-view-width");
+      root.removeAttribute("popover");
+      state = INLINE;
+      return;
+    }
 
     const viewId = currentViewId();
     const historyHandle: ExpandedHistoryHandle = openExpandedHistory({
       focus: viewId ? { kind: "view", id: viewId } : null,
       fromUrl,
-      onClose: () => {
-        if (root.matches(":popover-open")) root.hidePopover();
-      },
+      onClose: () => dispatch({ type: "requestClose" }),
       win: doc.defaultView,
     });
 
@@ -91,46 +227,107 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
       resize();
     };
     resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(stage);
+    const ResizeObserverCtor = doc.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+    const observer = ResizeObserverCtor ? new ResizeObserverCtor(resize) : null;
+    observer?.observe(stage);
 
     const keepFocus = (event: FocusEvent) => {
       if (!event.composedPath().includes(root)) button.focus({ preventScroll: true });
     };
     doc.addEventListener("focusin", keepFocus);
-    const end = (unmounting = false) => {
-      endSession = undefined;
-      root.removeEventListener("beforetoggle", onBeforeToggle);
-      doc.removeEventListener("focusin", keepFocus);
-      observer.disconnect();
-      historyHandle.close({ unmounting });
-      zoom.remove();
-      root.removeAttribute("role");
-      root.removeAttribute("aria-modal");
-      if (inlineLabel === null) root.removeAttribute("aria-label");
-      stage.style.removeProperty("--live-view-width");
-      stage.style.removeProperty("--live-view-scale");
-      stage.scrollTo(0, 0);
-      button.title = label;
-      button.setAttribute("aria-label", label);
-      button.setAttribute("aria-expanded", "false");
-      button.replaceChildren(diagramIcon("maximize", doc));
-      queueMicrotask(() => {
-        if (root.matches(":popover-open")) return;
-        root.removeAttribute("popover");
-        if (root.isConnected && doc.activeElement === doc.body)
-          button.focus({ preventScroll: true });
-      });
+
+    session = {
+      teardown(unmounting: boolean) {
+        doc.removeEventListener("focusin", keepFocus);
+        observer?.disconnect();
+        historyHandle.close({ unmounting });
+        zoom.remove();
+        root.removeAttribute("role");
+        root.removeAttribute("aria-modal");
+        if (inlineLabel === null) root.removeAttribute("aria-label");
+        stage.style.removeProperty("--live-view-width");
+        stage.style.removeProperty("--live-view-scale");
+        stage.scrollTo?.(0, 0);
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-expanded", "false");
+        button.replaceChildren(diagramIcon("maximize", doc));
+      },
     };
-    const onBeforeToggle = () => end(false);
-    endSession = end;
-    root.addEventListener("beforetoggle", onBeforeToggle);
+  };
+
+  const runEffect = (effect: LiveViewMaximizeEffect) => {
+    switch (effect.type) {
+      case "enterExpanded":
+        enterExpanded(effect.fromUrl);
+        break;
+      case "hidePopover":
+        if (isPopoverOpen(root)) {
+          root.hidePopover();
+        } else if (state.name === "open") {
+          dispatch({ type: "toggleClosed", popoverOpen: false });
+        }
+        break;
+      case "leaveExpanded": {
+        const active = session;
+        session = null;
+        active?.teardown(effect.unmounting);
+        break;
+      }
+      case "scheduleFinalizeCheck":
+        // Native light dismiss (Escape / outside click) can run a microtask
+        // checkpoint before :popover-open flips to false; when that happens,
+        // the closing state stays active until toggle(newState: "closed").
+        queueMicrotask(() => {
+          dispatch({ type: "finalizeCheck", popoverOpen: isPopoverOpen(root) });
+        });
+        break;
+      case "stripPopover":
+        root.removeAttribute("popover");
+        break;
+      case "restoreFocus":
+        if (root.isConnected && doc.activeElement === doc.body) {
+          button.focus({ preventScroll: true });
+        }
+        break;
+    }
+  };
+
+  const dispatch = (event: LiveViewMaximizeEvent) => {
+    const next = transitionLiveViewMaximize(state, event);
+    state = next.state;
+    for (const effect of next.effects) runEffect(effect);
+  };
+
+  const onBeforeToggle = (event: Event) => {
+    if (toggleNewState(event) !== "closed") return;
+    dispatch({ type: "beforeClose" });
+  };
+
+  const onToggle = (event: Event) => {
+    if (toggleNewState(event) !== "closed") return;
+    dispatch({ type: "toggleClosed", popoverOpen: isPopoverOpen(root) });
+  };
+
+  root.addEventListener("beforetoggle", onBeforeToggle);
+  root.addEventListener("toggle", onToggle);
+
+  const open = (fromUrl: boolean) => {
+    dispatch({ type: "open", fromUrl, hasFrame: Boolean(stage.querySelector("iframe")) });
   };
 
   button.onclick = () => open(false);
 
   const maybeAutoOpen = () => {
-    if (!root.isConnected || autoOpened || button.hidden || root.matches(":popover-open")) return;
+    if (
+      !root.isConnected ||
+      autoOpened ||
+      button.hidden ||
+      state.name !== "inline" ||
+      isPopoverOpen(root)
+    ) {
+      return;
+    }
     const viewId = currentViewId();
     if (!viewId || !matchesCurrentFocus({ kind: "view", id: viewId }, doc.defaultView)) return;
     if (
@@ -151,7 +348,9 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     maybeAutoOpen,
     destroy: () => {
       stop();
-      endSession?.(true);
+      root.removeEventListener("beforetoggle", onBeforeToggle);
+      root.removeEventListener("toggle", onToggle);
+      dispatch({ type: "destroy" });
     },
   };
 }
