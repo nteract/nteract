@@ -274,7 +274,7 @@ function PresenceAvatarButton({
       onClick={() => onToggleFollow?.(participant)}
     >
       {mark ? (
-        <AgentMark mark={mark} size={15} />
+        <AgentMark mark={mark} size={markHasTile(mark) ? 20 : 14} />
       ) : (
         <ProfilePicture
           imageUrl={picture}
@@ -282,10 +282,6 @@ function PresenceAvatarButton({
           fallback={<span className="presence-avatar-initials">{participant.initials}</span>}
         />
       )}
-      <span
-        className={participant.isEditing ? "presence-status-dot is-editing" : "presence-status-dot"}
-        aria-hidden="true"
-      />
       <span className="presence-tooltip" role="tooltip">
         <span className="presence-tooltip-name">
           <span>{participant.name}</span>

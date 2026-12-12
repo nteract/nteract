@@ -13,7 +13,7 @@ import {
   type PageOutlineItem,
   type PageOutlineVisualItem,
 } from "../model/page-outline.ts";
-import { AgentMark, agentMarkFor } from "./AgentMark.tsx";
+import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { headingElement } from "./heading-links.ts";
 import {
   usePageActivity,
@@ -349,6 +349,7 @@ function OutlinePresencePips({
               "page-outline-pip",
               isAgent ? "is-agent" : "",
               mark ? "has-mark" : "",
+              mark && markHasTile(mark) ? "has-own-tile" : "",
               isFollowing ? "is-following" : "",
             ]
               .filter(Boolean)
@@ -364,7 +365,11 @@ function OutlinePresencePips({
             aria-pressed={isFollowing}
             onClick={() => onToggleFollow?.(p)}
           >
-            {mark ? <AgentMark mark={mark} size={11} /> : p.initials.slice(0, 2)}
+            {mark ? (
+              <AgentMark mark={mark} size={markHasTile(mark) ? 14 : 11} />
+            ) : (
+              p.initials.slice(0, 2)
+            )}
           </button>
         );
       })}
@@ -385,7 +390,6 @@ export function PageOutline({
   const [pinned, setPinned] = useState(() => readBoolPref(PINNED_STORAGE_KEY, true));
   const [showVisuals, setShowVisuals] = useState(() => readBoolPref(VISUALS_STORAGE_KEY, true));
   const [activeId, setActiveId] = useState<string | null>(null);
-  const flashTimer = useRef<number | null>(null);
 
   useEffect(() => {
     return session.observeChange(() => setDocTick((n) => n + 1));
@@ -526,12 +530,6 @@ export function PageOutline({
     return () => sub.unsubscribe();
   }, [article, visibleItems, domTick]);
 
-  useEffect(() => {
-    return () => {
-      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
-    };
-  }, []);
-
   if (allItems.length === 0) return null;
 
   const togglePinned = () => {
@@ -563,17 +561,6 @@ export function PageOutline({
       block: item.kind === "visual" ? "center" : "start",
       behavior: "smooth",
     });
-    if (item.kind === "visual") {
-      article.current
-        ?.querySelectorAll(".outline-revealed")
-        .forEach((node) => node.classList.remove("outline-revealed"));
-      el.classList.add("outline-revealed");
-      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
-      flashTimer.current = window.setTimeout(() => {
-        el.classList.remove("outline-revealed");
-        flashTimer.current = null;
-      }, 1100);
-    }
   };
 
   return (

@@ -2,36 +2,39 @@
    clickable header presence avatar stack, and floating Follow Mode pill.
    Uses semantic tokens from src/styles/notebook-tokens.css. */
 
-/* ===== Header Presence Avatar Stack ===== */
+/* ===== Header Presence Avatar Stack (matches CommentAvatar in comments.css) ===== */
 .page-activity {
   display: inline-flex;
   align-items: center;
   position: relative;
-  margin-right: 2px;
+  margin-right: 4px;
 }
 
 .presence-avatar {
   position: relative;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  border: 2px solid var(--background);
-  margin-left: -6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  margin-left: -4px;
   padding: 0;
   cursor: pointer;
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font: inherit;
-  font-size: 0.625rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-size: 0.6rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
   line-height: 1;
   color: var(--peer-fg, var(--primary-foreground));
-  background: var(--peer-color, var(--primary));
+  background: var(--peer-color, var(--muted));
+  box-shadow: 0 0 0 1.5px var(--background);
   transition:
     transform 140ms ease,
     box-shadow 140ms ease;
   flex-shrink: 0;
+  user-select: none;
 }
 
 .presence-avatar:first-child {
@@ -40,38 +43,47 @@
 
 .presence-avatar:hover,
 .presence-avatar:focus-visible {
-  transform: translateY(-1px) scale(1.06);
+  transform: translateY(-1px);
   z-index: 6;
 }
 
 .presence-avatar:focus-visible {
   outline: 1px solid var(--ring);
-  outline-offset: 0;
+  outline-offset: 1px;
 }
 
 .presence-avatar.is-agent {
-  border-radius: var(--radius-md, 6px);
+  border-radius: 30%;
   background: var(--card);
   color: var(--foreground);
-  box-shadow: inset 0 0 0 1.5px var(--peer-color, var(--border));
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 0 0 1.5px var(--background);
 }
 
 .presence-avatar.has-own-tile {
+  background: transparent;
+  box-shadow: 0 0 0 1.5px var(--background);
   overflow: visible;
+}
+
+.presence-avatar.has-own-tile .agent-mark-kilo {
+  border-radius: 22%;
+  background: var(--card);
 }
 
 .presence-avatar.is-following {
   z-index: 7;
   box-shadow:
     0 0 0 2px var(--background),
-    0 0 0 4px var(--peer-color, var(--ring));
+    0 0 0 3.5px var(--peer-color, var(--ring));
 }
 
 .presence-avatar.is-agent.is-following {
   box-shadow:
-    inset 0 0 0 1.5px var(--peer-color, var(--ring)),
+    inset 0 0 0 1px var(--border),
     0 0 0 2px var(--background),
-    0 0 0 4px var(--peer-color, var(--ring));
+    0 0 0 3.5px var(--peer-color, var(--ring));
 }
 
 .presence-avatar-img {
@@ -85,22 +97,6 @@
 .presence-avatar-initials {
   pointer-events: none;
   user-select: none;
-}
-
-.presence-status-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  border: 1.5px solid var(--background);
-  background: var(--peer-color, var(--sev-ok));
-  pointer-events: none;
-}
-
-.presence-status-dot.is-editing {
-  animation: pages-presence-pulse 1.5s ease-in-out infinite;
 }
 
 @keyframes pages-presence-pulse {
@@ -182,16 +178,21 @@
 .presence-overflow {
   position: relative;
   display: inline-flex;
-  margin-left: -6px;
+  margin-left: 2px;
 }
 
 .presence-overflow-trigger {
   list-style: none;
   margin-left: 0;
-  background: var(--muted);
-  color: var(--foreground);
-  border-color: var(--background);
+  background: transparent;
+  color: var(--muted-foreground);
+  box-shadow: none;
   font-size: 0.6875rem;
+}
+
+.presence-overflow-trigger:hover {
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 .presence-overflow-trigger::-webkit-details-marker {
@@ -557,21 +558,15 @@
 
 .page-outline-thumb {
   width: 100%;
-  height: 46px;
-  border-radius: var(--radius-md, 6px);
-  border: 1px solid var(--border);
-  background: var(--card);
+  height: 44px;
+  border-radius: var(--radius-sm, 4px);
+  border: 0;
+  background: transparent;
   overflow: hidden;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 2px;
-  transition: border-color 120ms ease;
-}
-
-.page-outline-visual:hover .page-outline-thumb,
-.page-outline-visual.active .page-outline-thumb {
-  border-color: var(--ring);
+  justify-content: flex-start;
+  padding: 0;
 }
 
 .page-outline-thumb-img {
@@ -579,7 +574,7 @@
   max-height: 100%;
   object-fit: contain;
   display: block;
-  border-radius: 3px;
+  border-radius: var(--radius-sm, 4px);
 }
 
 .page-outline-thumb-svg {
@@ -631,16 +626,18 @@
   width: 16px;
   height: 16px;
   padding: 0;
-  border-radius: 999px;
-  background: var(--peer-color, var(--primary));
+  border-radius: 50%;
+  background: var(--peer-color, var(--muted));
   color: var(--peer-fg, var(--primary-foreground));
   font: inherit;
   font-size: 0.5rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  display: inline-grid;
-  place-items: center;
-  border: 1.5px solid var(--background);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  box-shadow: 0 0 0 1px var(--background);
   cursor: pointer;
   line-height: 1;
   transition:
@@ -649,17 +646,27 @@
 }
 
 .page-outline-pip.is-agent {
-  border-radius: 5px;
+  border-radius: 30%;
 }
 
 .page-outline-pip.has-mark {
   background: var(--card);
   color: var(--foreground);
-  border-color: var(--peer-color, var(--border));
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.page-outline-pip.has-own-tile {
+  background: transparent;
+  box-shadow: none;
+}
+
+.page-outline-pip.has-own-tile .agent-mark-kilo {
+  border-radius: 22%;
+  background: var(--card);
 }
 
 .page-outline-pip:hover {
-  transform: scale(1.16);
+  transform: scale(1.12);
 }
 
 .page-outline-pip:focus-visible {
@@ -668,7 +675,9 @@
 }
 
 .page-outline-pip.is-following {
-  box-shadow: 0 0 0 1.5px var(--peer-color, var(--ring));
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 0 0 3px var(--peer-color, var(--ring));
 }
 
 /* Unpinned / Compact Tick-Rail mode (hover or focus peeks the floating outline) */
@@ -790,13 +799,7 @@
   }
 }
 
-@media screen and (max-width: 1024px) {
-  .page-outline {
-    left: 8px;
-  }
-}
-
-@media screen and (max-width: 640px) {
+@media screen and (max-width: 1120px) {
   .page-outline {
     display: none;
   }
@@ -807,12 +810,4 @@
   .follow-banner {
     display: none !important;
   }
-}
-
-/* Subtle highlight flash when jumping to a visual or following a participant */
-.outline-revealed {
-  outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
-  outline-offset: 4px;
-  border-radius: var(--radius-md, 6px);
-  transition: outline-color 400ms ease;
 }
