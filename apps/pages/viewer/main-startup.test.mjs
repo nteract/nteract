@@ -138,6 +138,7 @@ const bundle = await build({
           resolveDir: path.dirname(fileURLToPath(import.meta.url)),
           contents:
             'import { ProjectPages as RealProjectPages } from "./ProjectPages.tsx";\n' +
+            'import { PageTitleInput as RealPageTitleInput } from "./PageTitleInput.tsx";\n' +
             "globalThis.__editorImports = (globalThis.__editorImports ?? 0) + 1;\n" +
             'if (globalThis.__editorFails) throw new TypeError("Failed to fetch dynamically imported module");\n' +
             "export function onRendererUnavailable() {}\n" +
@@ -152,6 +153,7 @@ const bundle = await build({
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +
             "export const SourcesLine = pick('SourcesLine', () => null);\n" +
             "export const ProjectPages = pick('ProjectPages', RealProjectPages);\n" +
+            "export const PageTitleInput = pick('PageTitleInput', RealPageTitleInput);\n" +
             "export const CommentPopover = pick('CommentPopover', () => null);\n" +
             "export const WordgardEditor = pick('WordgardEditor', () => null);\n" +
             "export const orderedBlockIds = pick('orderedBlockIds', () => []);\n" +
