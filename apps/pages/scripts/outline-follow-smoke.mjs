@@ -139,10 +139,9 @@ try {
   });
   checkpoint("rich Page with headings, Mermaid diagram, and image loads");
 
-  // 2. Verify pinned Google Docs floating outline with native #anchor heading links.
+  // 2. Verify floating left outline projects headings as native #anchor links.
   const outline = owner.page.getByTestId("page-outline");
   await expect(outline).toBeVisible();
-  await expect(outline).not.toHaveClass(/is-collapsed/);
   await expect(outline.locator("a.page-outline-link")).toHaveCount(4);
   checkpoint("floating outline projects headings as native #anchor links");
 
@@ -264,37 +263,18 @@ try {
   await owner.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   checkpoint("clicking TOC heading link updates URL #anchor and active state");
 
-  // 6. Collapse to Tick Rail, move pointer away so the peek closes, and capture screenshot.
-  await outline.getByRole("button", { name: "Collapse to tick rail" }).click();
-  await expect(outline).toHaveClass(/is-collapsed/);
-  await owner.page.mouse.move(800, 400);
-  await owner.page.evaluate(() => document.activeElement?.blur?.());
-  await expect(outline.locator(".page-outline-tick-rail")).toBeVisible();
-  await expect(outline.locator(".page-outline-tick-bar")).toHaveCount(4);
-  await owner.page.waitForTimeout(220);
-  await shot(owner.page, "outline-tick-rail-1600");
-
-  // Hover the tick rail to peek the outline back out, then re-pin for dark mode screenshot.
-  await outline.locator(".page-outline-tick-rail").hover({ force: true });
-  await outline.getByRole("button", { name: "Pin outline open" }).click();
-  await expect(outline).not.toHaveClass(/is-collapsed/);
-  checkpoint("pin/unpin switches cleanly between floating outline and tick rail");
-
-  // 7. Dark mode verification.
+  // 6. Dark mode verification.
   await setTheme(owner.page, "dark");
   await owner.page.mouse.move(800, 400);
   await owner.page.waitForTimeout(220);
   await shot(owner.page, "outline-dark-1600");
   await setTheme(owner.page, "light");
 
-  // 8. Medium viewport (1280px) auto-collapses to tick rail without squeezing prose.
+  // 7. Narrower viewport (1280px) hides the floating outline cleanly without overlapping prose.
   await owner.page.setViewportSize({ width: 1280, height: 800 });
-  await owner.page.mouse.move(800, 400);
-  await owner.page.evaluate(() => document.activeElement?.blur?.());
-  await expect(outline.locator(".page-outline-tick-rail")).toBeVisible();
-  await owner.page.waitForTimeout(220);
+  await expect(outline).toBeHidden();
   await shot(owner.page, "outline-narrow-1280");
-  checkpoint("medium viewport auto-collapses outline to tick rail");
+  checkpoint("narrower viewport hides outline cleanly without overlapping prose");
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
   console.log(JSON.stringify({ pageId, completed, screenshots }, null, 2));
