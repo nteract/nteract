@@ -264,7 +264,7 @@ export interface PageRouterHost {
   ): ReturnType<NonNullable<import("./tool-reads.ts").ReadToolOptions["datasetSummary"]>>;
   sourceText(
     assetId: string,
-    maxBytes?: number,
+    maxBytes: number,
   ): ReturnType<NonNullable<import("./tool-reads.ts").ReadToolOptions["sourceText"]>>;
   viewReads(): NonNullable<import("./tool-reads.ts").ReadToolOptions["views"]>;
   revisionTable(): NonNullable<import("./tool-reads.ts").ReadToolOptions["revisions"]>;
