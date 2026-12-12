@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
@@ -698,6 +699,117 @@ test("clicking an inline equation after a display-math block opens without point
 
     const updated = findInlineMath(editor.state.doc);
     assert.equal(updated?.tex, "\\text{Composite}^{(2)}_i");
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("math text runs inherit sans-serif body typography while preserving math fonts and explicit variants", async () => {
+  await preloadKatex();
+  const displayTex =
+    "\\text{Net LCFF Local Revenue} > \\text{Gross LCFF Entitlement} - \\text{Categorical Minimum State Aid}";
+  const inlineTex =
+    "\\text{cost} = x^2 + \\texttt{id} + \\textbf{bold} + \\textit{ital} + \\mathrm{rm}";
+
+  const editor = createMathEditor({
+    spans: [
+      {
+        type: "block",
+        value: { type: "display-math", parents: [], attrs: {}, isEmbed: false },
+      },
+      { type: "text", value: displayTex },
+      { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
+      { type: "text", value: "Inline " },
+      {
+        type: "block",
+        value: { type: "inline-math", parents: [], attrs: { tex: inlineTex }, isEmbed: true },
+      },
+      { type: "text", value: " prose." },
+    ],
+  });
+
+  try {
+    const css = readFileSync(new URL("./wordgard.css", import.meta.url), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    const ruleBody = (pattern) => css.match(pattern)?.[1] ?? "";
+
+    const textFontRule = ruleBody(
+      /:is\(\.katex,\s*\.wordgard-diagram,\s*\.diagram-viewer-stage\)\s+math\s+mtext,\s*\.katex\s+\.text\s*\{([^}]*)\}/,
+    );
+    assert.match(textFontRule, /font-family:\s*var\(\s*--font-sans,\s*Inter,/);
+
+    const monoRule = ruleBody(
+      /:is\(\.katex,\s*\.wordgard-diagram,\s*\.diagram-viewer-stage\)\s+math\s+mtext\[mathvariant="monospace"\]\s*\{([^}]*)\}/,
+    );
+    assert.match(monoRule, /font-family:\s*var\(--output-mono-font,/);
+
+    const boldRule = ruleBody(
+      /:is\(\.katex,\s*\.wordgard-diagram,\s*\.diagram-viewer-stage\)\s+math\s+mtext:is\(\s*\[mathvariant="bold"\][^)]*\)\s*\{([^}]*)\}/,
+    );
+    assert.match(boldRule, /font-weight:\s*700/);
+
+    const italicRule = ruleBody(
+      /:is\(\.katex,\s*\.wordgard-diagram,\s*\.diagram-viewer-stage\)\s+math\s+mtext:is\(\s*\[mathvariant="italic"\][^)]*\)\s*\{([^}]*)\}/,
+    );
+    assert.match(italicRule, /font-style:\s*italic/);
+
+    const mathrmRule = ruleBody(/\.katex\s+\.text\s+\.mathrm\s*\{([^}]*)\}/);
+    assert.match(mathrmRule, /font-family:\s*KaTeX_Main/);
+
+    // Verify rendered MathML DOM matches the sans-serif / monospace / bold / italic
+    // selectors while variables (<mi>), operators (<mo>), numbers (<mn>), and
+    // \mathrm{} (<mi mathvariant="normal">) do not.
+    const mtextSelector = ":is(.katex, .wordgard-diagram, .diagram-viewer-stage) math mtext";
+    const monoSelector = `${mtextSelector}[mathvariant="monospace"]`;
+
+    const displayMtexts = [...editor.dom.querySelectorAll(".pages-equation-display mtext")];
+    assert.equal(displayMtexts.length, 3);
+    for (const el of displayMtexts) {
+      assert.equal(el.matches(mtextSelector), true);
+      assert.equal(el.matches(monoSelector), false);
+    }
+    const displayOps = [...editor.dom.querySelectorAll(".pages-equation-display mo")];
+    assert.equal(displayOps.length, 2);
+    for (const op of displayOps) assert.equal(op.matches(mtextSelector), false);
+
+    const inlineRoot = editor.dom.querySelector(".pages-equation-inline");
+    assert.ok(inlineRoot);
+    const plainText = [...inlineRoot.querySelectorAll("mtext")].find(
+      (el) => el.textContent === "cost",
+    );
+    const monoText = inlineRoot.querySelector('mtext[mathvariant="monospace"]');
+    const boldText = inlineRoot.querySelector('mtext[mathvariant="bold"]');
+    const italicText = inlineRoot.querySelector('mtext[mathvariant="italic"]');
+    const varX = [...inlineRoot.querySelectorAll("mi")].find((el) => el.textContent === "x");
+    const mathrmNodes = [...inlineRoot.querySelectorAll('mi[mathvariant="normal"]')];
+
+    assert.ok(plainText?.matches(mtextSelector));
+    assert.equal(plainText?.matches(monoSelector), false);
+    assert.equal(monoText?.textContent, "id");
+    assert.ok(monoText?.matches(monoSelector));
+    assert.equal(boldText?.textContent, "bold");
+    assert.equal(italicText?.textContent, "ital");
+    assert.ok(varX);
+    assert.equal(varX.matches(mtextSelector), false);
+    assert.equal(mathrmNodes.map((n) => n.textContent).join(""), "rm");
+    for (const node of mathrmNodes) assert.equal(node.matches(mtextSelector), false);
+
+    // Verify KaTeX HTML output keeps explicit \textrm / \texttt / \textsf on
+    // child spans so KaTeX's own font rules win over inherited `.katex .text`.
+    const { default: katex } = await import("katex");
+    const probe = document.createElement("div");
+    probe.innerHTML = katex.renderToString(
+      "\\text{cost} = x^2 + \\texttt{id} + \\textrm{serif} + \\textsf{sans} + \\mathrm{rm}",
+      { displayMode: false, output: "html", strict: "ignore" },
+    );
+    assert.ok(probe.querySelector(".katex .text"));
+    assert.equal(probe.querySelector(".katex .texttt")?.textContent, "id");
+    assert.equal(probe.querySelector(".katex .textrm")?.textContent, "serif");
+    assert.equal(probe.querySelector(".katex .textsf")?.textContent, "sans");
+    assert.equal(probe.querySelector(".katex .mathnormal")?.closest(".text"), null);
+    assert.equal(probe.querySelector(".katex .mathrm")?.closest(".text"), null);
   } finally {
     editor.dom.remove();
   }
