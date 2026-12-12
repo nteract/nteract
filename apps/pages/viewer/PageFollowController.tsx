@@ -31,7 +31,6 @@ export function resolveFollowOutlineItem(
   if (items.length === 0) return null;
   const order = orderedBlockIds(doc);
   return outlineItemForBlock(items, order, participant.blockId, {
-    includeVisuals: true,
     caretOffset: participant.caretOffset,
   });
 }
@@ -137,8 +136,7 @@ export function PageFollowController({
   const sectionLabel = useMemo(() => {
     if (!outlineItemId || !session.doc) return null;
     const item = pageOutline(session.doc).find((entry) => entry.id === outlineItemId);
-    if (!item) return null;
-    return item.kind === "heading" ? item.text : item.label;
+    return item ? item.text : null;
   }, [outlineItemId, session.doc]);
 
   return (

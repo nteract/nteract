@@ -139,16 +139,12 @@ try {
   });
   checkpoint("rich Page with headings, Mermaid diagram, and image loads");
 
-  // 2. Verify pinned Google Docs floating outline with headings + scaled Mermaid SVG + image thumbnail.
+  // 2. Verify pinned Google Docs floating outline with native #anchor heading links.
   const outline = owner.page.getByTestId("page-outline");
   await expect(outline).toBeVisible();
   await expect(outline).not.toHaveClass(/is-collapsed/);
-  await expect(outline.locator(".page-outline-link")).toHaveCount(4);
-  await expect(outline.locator('[data-visual-kind="mermaid"] svg')).toBeVisible({ timeout: 15000 });
-  await expect(
-    outline.locator('[data-visual-kind="image"] img.page-outline-thumb-img'),
-  ).toBeVisible({ timeout: 15000 });
-  checkpoint("floating outline projects headings, cloned Mermaid SVG, and image thumbnail");
+  await expect(outline.locator("a.page-outline-link")).toHaveCount(4);
+  checkpoint("floating outline projects headings as native #anchor links");
 
   // 3. Pair with Browser B (peer) AND live Claude Code, Kilo, and Gemini agents.
   const peerContent = peer.page.locator(".page-block wg-content").first();
@@ -265,13 +261,13 @@ try {
   await owner.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   checkpoint("Stop button exits Follow Mode cleanly");
 
-  // 5. Toggle visual thumbnails off and back on.
-  const visualsToggle = outline.getByRole("button", { name: "Hide visual thumbnails" });
-  await visualsToggle.click();
-  await expect(outline.locator(".page-outline-visual")).toHaveCount(0);
-  await outline.getByRole("button", { name: "Show visual thumbnails" }).click();
-  await expect(outline.locator(".page-outline-visual")).toHaveCount(2);
-  checkpoint("visual thumbnails toggle cleanly in the outline header");
+  // 5. Clicking a heading link updates location.hash and marks that heading active.
+  const visualLink = outline.locator("a.page-outline-link", { hasText: "Visual Thumbnails" });
+  await visualLink.click();
+  await expect(owner.page).toHaveURL(/#visual-thumbnails$/);
+  await expect(visualLink).toHaveAttribute("aria-current", "location");
+  await owner.page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  checkpoint("clicking TOC heading link updates URL #anchor and active state");
 
   // 6. Collapse to Tick Rail, move pointer away so the peek closes, and capture screenshot.
   await outline.getByRole("button", { name: "Collapse to tick rail" }).click();
@@ -279,7 +275,7 @@ try {
   await owner.page.mouse.move(800, 400);
   await owner.page.evaluate(() => document.activeElement?.blur?.());
   await expect(outline.locator(".page-outline-tick-rail")).toBeVisible();
-  await expect(outline.locator(".page-outline-tick-visual")).toHaveCount(2);
+  await expect(outline.locator(".page-outline-tick-bar")).toHaveCount(4);
   await owner.page.waitForTimeout(220);
   await shot(owner.page, "outline-tick-rail-1600");
 
