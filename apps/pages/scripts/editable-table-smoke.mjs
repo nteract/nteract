@@ -122,7 +122,13 @@ try {
     await expect(cell(page, 1, 1).locator("strong")).toHaveText("Ready");
     await expect(cell(page, 2, 2).locator("a")).toHaveText("Guide");
     await expect(cell(page, 2, 2).locator("code")).toHaveText("code");
-    await expect(table(page).locator('[contenteditable="false"]')).toHaveCount(0);
+    // Wordgard marks the layout-only colgroup non-editable.
+    const cells = table(page).locator("th, td");
+    assert.equal(
+      await cells.evaluateAll((nodes) => nodes.every((node) => node.isContentEditable)),
+      true,
+    );
+    await expect(cells.locator('[contenteditable="false"]')).toHaveCount(0);
     await expect(page.locator("[data-pages-opaque]")).toHaveCount(0);
     for (const row of [0, 1, 2]) {
       assert.equal(
