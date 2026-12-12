@@ -1211,3 +1211,58 @@ test("thread view renders typing/thinking/stale activity and emits browser typin
   );
   assert.equal(typingCalls.at(-1), null);
 });
+
+test("opening the non-modal panel from a clicked passage keeps focus in an editable document", async (t) => {
+  const originalShow = dom.window.HTMLDialogElement.prototype.show;
+  dom.window.HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+    // Mirror Chromium's HTML dialog focusing steps: show() focuses the first
+    // focusable descendant inside the dialog.
+    this.querySelector("button")?.focus();
+  };
+  t.after(() => {
+    dom.window.HTMLDialogElement.prototype.show = originalShow;
+  });
+
+  const editor = document.body.appendChild(document.createElement("div"));
+  editor.setAttribute("contenteditable", "true");
+  editor.tabIndex = 0;
+  editor.textContent = "Only collaborators should read this sentence.";
+  t.after(() => editor.remove());
+
+  const f = await fixture(t, { open: false });
+  editor.focus();
+  const range = document.createRange();
+  range.setStart(editor.firstChild, 5);
+  range.collapse(true);
+  const selection = document.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  f.props.open = true;
+  f.props.target = { id: "first", source: "passage", request: 1 };
+  await f.render();
+
+  assert.equal(
+    document.activeElement,
+    editor,
+    "dialog.show() does not steal focus from the editor",
+  );
+  assert.equal(document.getSelection().anchorNode, editor.firstChild);
+  assert.equal(document.getSelection().anchorOffset, 5);
+  assert.ok(f.view(), "the clicked passage's thread still opens in the side panel");
+
+  // Opening from a non-editable trigger button still moves focus into the dialog.
+  const trigger = document.body.appendChild(document.createElement("button"));
+  t.after(() => trigger.remove());
+  f.props.open = false;
+  f.props.target = null;
+  await f.render();
+  trigger.focus();
+  f.props.open = true;
+  await f.render();
+  assert.ok(
+    f.container.querySelector("dialog").contains(document.activeElement),
+    "opening from a header button still focuses the dialog",
+  );
+});

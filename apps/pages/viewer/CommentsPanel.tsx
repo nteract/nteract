@@ -239,7 +239,17 @@ export function CommentsPanel({
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
-    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    const active = document.activeElement;
+    const focused = element.contains(active) ? active : null;
+    // Opening the non-modal side panel from a clicked passage must not pull
+    // keyboard focus out of an editable document surface via dialog.show().
+    const externalEditable =
+      !modal &&
+      active instanceof HTMLElement &&
+      !element.contains(active) &&
+      (active.isContentEditable || Boolean(active.closest('[contenteditable="true"]')))
+        ? active
+        : null;
     const textarea = focused?.tagName === "TEXTAREA" ? (focused as HTMLTextAreaElement) : null;
 
     const selection: [number, number, "forward" | "backward" | "none"] | null = textarea
@@ -247,7 +257,7 @@ export function CommentsPanel({
       : null;
     const browserSelection = document.getSelection();
     const richSelection =
-      focused?.closest(".comment-rich-editor") && browserSelection?.rangeCount
+      (focused?.closest(".comment-rich-editor") || externalEditable) && browserSelection?.rangeCount
         ? browserSelection.getRangeAt(0).cloneRange()
         : null;
     // Keep the same forms mounted when the viewport changes. Only modality changes.
@@ -255,8 +265,11 @@ export function CommentsPanel({
     if (open) {
       if (modal) element.showModal();
       else element.show();
-      const focusable = focused as HTMLElement | null;
-      if (focusable?.isConnected && element.contains(focusable)) {
+      const focusable = (focused ?? externalEditable) as HTMLElement | null;
+      if (
+        focusable?.isConnected &&
+        (element.contains(focusable) || focusable === externalEditable)
+      ) {
         focusable.focus({ preventScroll: true });
         if (selection && textarea) textarea.setSelectionRange(...selection);
         if (
