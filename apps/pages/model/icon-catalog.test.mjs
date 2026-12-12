@@ -31,6 +31,15 @@ test("every curated icon in icon-catalog.ts matches lucide-react's SVG primitive
       return [tag, clean];
     });
     assert.deepEqual(ICON_NODES[name], expected, `SVG drift for icon ${name}`);
+    for (const [, attrs] of ICON_NODES[name]) {
+      for (const attr of Object.keys(attrs)) {
+        assert.match(
+          attr,
+          /^[a-z][a-zA-Z0-9]*$/,
+          `${name} attribute ${attr} must be a valid React SVG prop name`,
+        );
+      }
+    }
   }
   for (const [alias, target] of Object.entries(ICON_ALIASES)) {
     assert.ok(Object.hasOwn(ICON_NODES, target), `alias ${alias} -> missing target ${target}`);
@@ -42,6 +51,10 @@ test("normalizeIconName and normalizeIconColor validate strictly", () => {
   assert.equal(normalizeIconName("check-circle-2"), "circle-check");
   assert.equal(normalizeIconName("  Alert-Triangle  "), "triangle-alert");
   assert.equal(normalizeIconName("database"), "database");
+  assert.equal(normalizeIconName("microphone"), "mic");
+  assert.equal(normalizeIconName("audio-lines"), "audio-lines");
+  assert.equal(normalizeIconName("graduation-cap"), "graduation-cap");
+  assert.equal(normalizeIconName("feather"), "feather");
   assert.equal(normalizeIconName("not-an-icon"), null);
   assert.equal(normalizeIconName(""), null);
   assert.equal(normalizeIconName(null), null);
