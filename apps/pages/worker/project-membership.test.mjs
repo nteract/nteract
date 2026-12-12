@@ -308,34 +308,80 @@ for (const role of ["editor", "commenter", "viewer"])
     assert.deepEqual((await w.call("member", "list_projects")).body.projects, []);
   });
 
-// Only a Project read claims a Project invitation (`/internal/space/read`).
-// The Page host resolves inherited access through `/internal/space/policy`,
-// which carries no caller, so an invitee who opens a child Page's link first
-// is refused until they open the Project or their Page list.
-test(
-  "an invitee who opens a child Page link first claims the Project invitation",
-  { todo: "a child Page open never claims its Project's invitation" },
-  async (t) => {
-    const w = await world(t);
-    const project = await w.createProject("Email Project");
-    const child = (await w.createPage({ title: "Child", project_id: project.project_id })).body;
-    const invited = await w.call("owner", "manage_project_access", {
-      project_id: project.project_id,
-      action: "invite",
-      email: "fixture@example.invalid",
-      role: "viewer",
-      expected_revision: 0,
-      nonce: w.key(),
-    });
-    assert.equal(invited.status, 200, JSON.stringify(invited.body));
-    const opened = await w.call("member", "read_page", { page_id: child.page_id });
-    assert.equal(opened.status, 200, JSON.stringify(opened.body));
-    const roster = (await w.call("owner", "get_project_access", { project_id: project.project_id }))
-      .body;
-    assert.equal(roster.invites.length, 0);
-    assert.equal(roster.members[w.member].role, "viewer");
-  },
-);
+test("an invitee who opens a child Page link first claims the Project invitation", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Email Project");
+  const child = (await w.createPage({ title: "Child", project_id: project.project_id })).body;
+  const invited = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "invite",
+    email: "fixture@example.invalid",
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+  const opened = await w.call("member", "read_page", { page_id: child.page_id });
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  const roster = (await w.call("owner", "get_project_access", { project_id: project.project_id }))
+    .body;
+  assert.equal(roster.invites.length, 0);
+  assert.equal(roster.members[w.member].role, "viewer");
+  const listed = (await w.call("member", "list_projects")).body.projects;
+  assert.ok(listed.some((row) => row.project_id === project.project_id));
+});
+
+test("an invitee who opens a child Page via /api/connect claims the Project invitation", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Browser Child Project");
+  const child = (await w.createPage({ title: "Child", project_id: project.project_id })).body;
+  const invited = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "invite",
+    email: "fixture@example.invalid",
+    role: "editor",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+  const connected = await w.rest(
+    "member",
+    "GET",
+    `/api/connect?page=${child.page_id}&sync=automerge`,
+  );
+  assert.equal(connected.status, 200, JSON.stringify(connected.body));
+  assert.equal(connected.body.access.role, "editor");
+  const roster = (await w.call("owner", "get_project_access", { project_id: project.project_id }))
+    .body;
+  assert.equal(roster.invites.length, 0);
+  assert.equal(roster.members[w.member].role, "editor");
+});
+
+test("a trashed child Page never claims its Project's invitation", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Trashed Child Project");
+  const child = (await w.createPage({ title: "Trashed Child", project_id: project.project_id }))
+    .body;
+  assert.equal(
+    (await w.call("owner", "delete_page", { page_id: child.page_id, nonce: w.key() })).status,
+    200,
+  );
+  const invited = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "invite",
+    email: "fixture@example.invalid",
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+  const opened = await w.call("member", "read_page", { page_id: child.page_id });
+  assert.equal(opened.status, 404);
+  const roster = (await w.call("owner", "get_project_access", { project_id: project.project_id }))
+    .body;
+  assert.equal(roster.invites.length, 1);
+  assert.equal(roster.members[w.member], undefined);
+});
 
 test("revoked and nonmatching exact-email invites never discover or authorize Projects", async (t) => {
   const w = await world(t);

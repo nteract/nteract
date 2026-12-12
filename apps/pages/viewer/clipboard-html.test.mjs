@@ -40,19 +40,38 @@ test("HTML without b or i is returned unchanged", () => {
   assert.equal(normalize("<body><big>not bold</big></body>"), "<body><big>not bold</big></body>");
 });
 
-test(
-  "Word list paragraphs become a bulleted list",
-  { todo: "QA overnight Nov 1: Word bulleted lists paste as literal bullet paragraphs" },
-  () => {
-    const html =
-      `<p class=MsoListParagraphCxSpFirst style='mso-list:l0 level1 lfo1'><![if !supportLists]>` +
-      `<span style='font-family:Symbol'>·<span>&nbsp;&nbsp; </span></span><![endif]>one</p>` +
-      `<p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'><![if !supportLists]>` +
-      `<span style='font-family:Symbol'>·</span><![endif]>two</p>`;
-    const out = normalize(html);
-    assert.match(out, /<ul>\s*<li>[^<]*one<\/li>\s*<li>[^<]*two<\/li>\s*<\/ul>/);
-  },
-);
+test("Word list paragraphs become bulleted, ordered, and nested lists", () => {
+  const bullets =
+    `<p class=MsoListParagraphCxSpFirst style='mso-list:l0 level1 lfo1'><![if !supportLists]>` +
+    `<span style='font-family:Symbol'>·<span>&nbsp;&nbsp; </span></span><![endif]>one</p>` +
+    `<p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'><![if !supportLists]>` +
+    `<span style='font-family:Symbol'>·</span><![endif]>two</p>`;
+  assert.match(normalize(bullets), /<ul>\s*<li>[^<]*one<\/li>\s*<li>[^<]*two<\/li>\s*<\/ul>/);
+
+  // Ordered lists, newlines between paragraphs, mso-list:Ignore markers, nested
+  // levels (including Courier New 'o' sub-bullets), and inline <b> formatting.
+  const ordered =
+    `<p class=MsoListParagraphCxSpFirst style='mso-list:l1 level1 lfo2'>` +
+    `<span style='mso-list:Ignore'>1.<span>&nbsp;</span></span><b>first</b></p>\n` +
+    `<p class=MsoListParagraphCxSpMiddle style='mso-list:l1 level2 lfo2'>` +
+    `<![if !supportLists]><span style='font-family:"Courier New"'>o<span>&nbsp;</span></span><![endif]>nested</p>\n` +
+    `<p class=MsoListParagraphCxSpLast style='mso-list:l1 level1 lfo2'>` +
+    `<span style='mso-list:Ignore'>2.<span>&nbsp;</span></span>second</p>`;
+  assert.equal(
+    normalize(ordered),
+    `<ol><li><strong>first</strong><ul><li>nested</li></ul></li><li>second</li></ol>`,
+  );
+
+  // Separate runs with a normal paragraph between them stay two lists.
+  const split =
+    `<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]><span>·</span><![endif]>a</p>` +
+    `<p class=MsoNormal>between</p>` +
+    `<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]><span>·</span><![endif]>b</p>`;
+  assert.equal(
+    normalize(split),
+    `<ul><li>a</li></ul><p class="MsoNormal">between</p><ul><li>b</li></ul>`,
+  );
+});
 
 // A Page cell holds inline content only, so each block in a pasted cell
 // becomes a line of it.

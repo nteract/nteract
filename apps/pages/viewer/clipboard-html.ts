@@ -4,27 +4,189 @@
 // web pages write. Each <b> and <i> becomes <strong> or <em> unless its own
 // style turns the weight or slant back off: Google Docs wraps a whole copy in
 // <b style="font-weight:normal">, and that wrapper must not bold the paste.
+// Word also writes lists as MsoListParagraph/mso-list paragraphs carrying a
+// literal bullet or number marker; consecutive list paragraphs become <ul> or
+// <ol> lists with the generated marker stripped.
 
 const RENAMES: readonly [string, string, string, (value: string) => boolean][] = [
   ["b", "strong", "font-weight", (value) => /^(normal|lighter|[1-4]\d{2})$/.test(value)],
   ["i", "em", "font-style", (value) => value === "normal"],
 ];
 
-export function normalizePastedHTML(html: string, parser: DOMParser = new DOMParser()): string {
-  if (!/<[bi][\s>]/i.test(html)) return html;
-  const doc = parser.parseFromString(html, "text/html");
+const MAX_WORD_LIST_LEVEL = 8;
+
+type WordListInfo = { tag: "ul" | "ol"; level: number };
+
+function wordListParagraph(element: Element): { level: number; numberedClass: boolean } | null {
+  if (element.tagName !== "P") return null;
+  const style = element.getAttribute("style") ?? "";
+  const msoList = /\bmso-list\s*:\s*([^;]+)/i.exec(style);
+  const className = element.getAttribute("class") ?? "";
+  const isMsoListClass = /\bMsoList(?:Paragraph|Bullet|Number)/i.test(className);
+  if (msoList) {
+    if (/^\s*ignore\b/i.test(msoList[1])) return null;
+    const levelMatch = /\blevel(\d+)\b/i.exec(msoList[1]);
+    const level = levelMatch
+      ? Math.min(Math.max(1, Number(levelMatch[1])), MAX_WORD_LIST_LEVEL)
+      : 1;
+    return { level, numberedClass: /\bMsoListNumber/i.test(className) };
+  }
+  if (!isMsoListClass) return null;
+  return { level: 1, numberedClass: /\bMsoListNumber/i.test(className) };
+}
+
+function stripWordListMarker(paragraph: Element): string {
+  const state = { ignoring: false, markerText: "" };
+  const walk = (parent: Node) => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child.nodeType === 8) {
+        const text = (child.nodeValue ?? "").trim();
+        if (/^\[if\s+!supportLists\]$/i.test(text)) {
+          state.ignoring = true;
+          child.remove();
+          continue;
+        }
+        if (state.ignoring && /^\[endif\]$/i.test(text)) {
+          state.ignoring = false;
+          child.remove();
+          continue;
+        }
+      }
+      if (state.ignoring) {
+        state.markerText += child.textContent ?? "";
+        child.remove();
+        continue;
+      }
+      if (child.nodeType === 1) {
+        const element = child as Element;
+        if (/\bmso-list\s*:\s*ignore\b/i.test(element.getAttribute("style") ?? "")) {
+          state.markerText += element.textContent ?? "";
+          element.remove();
+          continue;
+        }
+        const hadChildren = element.childNodes.length > 0;
+        walk(element);
+        if (hadChildren && !element.childNodes.length && element.tagName === "SPAN") {
+          element.remove();
+        }
+      }
+    }
+  };
+  walk(paragraph);
+  return state.markerText.replace(/[\s\u00a0]+/g, " ").trim();
+}
+
+function wordListKind(markerText: string, numberedClass: boolean): "ul" | "ol" {
+  if (/^\(?(\d+|[a-z]|[ivxlcdm]+)[.)]$/i.test(markerText)) return "ol";
+  if (!markerText && numberedClass) return "ol";
+  return "ul";
+}
+
+function normalizeWordLists(doc: Document): boolean {
+  const paragraphs = [...doc.body.querySelectorAll("p")].filter((p) => wordListParagraph(p));
+  if (!paragraphs.length) return false;
+  const visited = new Set<Element>();
   let changed = false;
-  for (const [from, to, property, off] of RENAMES) {
-    const elements = doc.body.querySelectorAll(from) as NodeListOf<HTMLElement>;
-    for (const element of elements) {
-      if (off(element.style?.getPropertyValue(property).trim().toLowerCase() ?? "")) continue;
-      const replacement = doc.createElement(to);
-      for (const { name, value } of element.attributes) replacement.setAttribute(name, value);
-      replacement.append(...element.childNodes);
-      element.replaceWith(replacement);
-      changed = true;
+
+  for (const start of paragraphs) {
+    if (visited.has(start) || !start.parentNode) continue;
+    const parent = start.parentNode;
+    const run: { element: Element; info: WordListInfo; skipped: Node[] }[] = [];
+
+    let cursor: Node | null = start;
+    let pendingSkipped: Node[] = [];
+    while (cursor) {
+      if (cursor.nodeType === 1) {
+        const parsed = wordListParagraph(cursor as Element);
+        if (!parsed) break;
+        const element = cursor as Element;
+        visited.add(element);
+        const markerText = stripWordListMarker(element);
+        run.push({
+          element,
+          info: { tag: wordListKind(markerText, parsed.numberedClass), level: parsed.level },
+          skipped: pendingSkipped,
+        });
+        pendingSkipped = [];
+      } else if (
+        (cursor.nodeType === 3 && !(cursor.nodeValue ?? "").trim()) ||
+        cursor.nodeType === 8
+      ) {
+        pendingSkipped.push(cursor);
+      } else {
+        break;
+      }
+      cursor = cursor.nextSibling;
+    }
+
+    if (!run.length) continue;
+    changed = true;
+    type Frame = {
+      level: number;
+      tag: "ul" | "ol";
+      list: HTMLElement;
+      lastItem: HTMLLIElement | null;
+    };
+    const rootList = doc.createElement(run[0].info.tag);
+    parent.insertBefore(rootList, run[0].element);
+    const stack: Frame[] = [
+      { level: run[0].info.level, tag: run[0].info.tag, list: rootList, lastItem: null },
+    ];
+
+    for (const item of run) {
+      for (const node of item.skipped) node.parentNode?.removeChild(node);
+      const { tag, level } = item.info;
+      while (stack.length > 1 && stack[stack.length - 1].level > level) stack.pop();
+      let top = stack[stack.length - 1];
+      if (level > top.level && top.lastItem) {
+        const nested = doc.createElement(tag);
+        top.lastItem.append(nested);
+        top = { level, tag, list: nested, lastItem: null };
+        stack.push(top);
+      } else if (top.tag !== tag) {
+        const nextList = doc.createElement(tag);
+        if (stack.length === 1) {
+          top.list.parentNode?.insertBefore(nextList, top.list.nextSibling);
+          stack[0] = { level, tag, list: nextList, lastItem: null };
+          top = stack[0];
+        } else {
+          const parentItem = stack[stack.length - 2].lastItem;
+          parentItem?.append(nextList);
+          top = { level, tag, list: nextList, lastItem: null };
+          stack[stack.length - 1] = top;
+        }
+      }
+      const li = doc.createElement("li");
+      li.append(...item.element.childNodes);
+      top.list.append(li);
+      top.lastItem = li;
+      item.element.remove();
     }
   }
+
+  return changed;
+}
+
+export function normalizePastedHTML(html: string, parser: DOMParser = new DOMParser()): string {
+  const hasBi = /<[bi][\s>]/i.test(html);
+  const hasWordList = /mso-list|MsoList/i.test(html);
+  if (!hasBi && !hasWordList) return html;
+  const doc = parser.parseFromString(html, "text/html");
+  let changed = false;
+  if (hasBi) {
+    for (const [from, to, property, off] of RENAMES) {
+      const elements = doc.body.querySelectorAll(from) as NodeListOf<HTMLElement>;
+      for (const element of elements) {
+        if (off(element.style?.getPropertyValue(property).trim().toLowerCase() ?? "")) continue;
+        const replacement = doc.createElement(to);
+        for (const { name, value } of element.attributes) replacement.setAttribute(name, value);
+        replacement.append(...element.childNodes);
+        element.replaceWith(replacement);
+        changed = true;
+      }
+    }
+  }
+  if (hasWordList && normalizeWordLists(doc)) changed = true;
   return changed ? doc.body.innerHTML : html;
 }
 

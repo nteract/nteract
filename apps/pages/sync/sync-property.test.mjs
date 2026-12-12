@@ -72,9 +72,6 @@ const turnTimer = {
 // ---- Backend construction ---------------------------------------------------
 // The only code that names the sync backend. Everything below uses `Client`.
 
-/** Set to a non-empty reason only on backends that cannot pass LIMITS. */
-const LIMITS_TODO = "";
-
 /** @param {Handle} handle */
 const treeIdOf = (handle) =>
   Buffer.from(
@@ -566,8 +563,5 @@ async function property(profile) {
 test("sync property: edits, disconnects, reloads and persist failures converge without loss", () =>
   property(DURABILITY));
 
-test(
-  "sync property: an edit at or past the size limit is refused and the replica keeps working",
-  { todo: LIMITS_TODO || undefined },
-  () => property(LIMITS),
-);
+test("sync property: an edit at or past the size limit is refused and the replica keeps working", () =>
+  property(LIMITS));

@@ -115,7 +115,12 @@ import {
 } from "./catalog-index.ts";
 import { validPageId } from "./registration.ts";
 import { deleteUploadedAssets } from "./image-assets.ts";
-import { PROJECT_ACCESS_EMPTY, projectAccessStep, resolveProjectAccess } from "./project-access.ts";
+import {
+  hasClaimableProjectInvitation,
+  PROJECT_ACCESS_EMPTY,
+  projectAccessStep,
+  resolveProjectAccess,
+} from "./project-access.ts";
 import { type AfterQueue, serialQueueBounds } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { blockStatsEnabled, reportBlockStats } from "./block-stats.ts";
@@ -548,6 +553,7 @@ export class Page {
     if (deleted) throw deleted;
     if (pageState(metadata) === "trashed") return null;
     if (await claimInvitation(metadata, identity, this.env)) return null;
+    if (await hasClaimableProjectInvitation(projectAccess, identity, this.env)) return null;
     new DocumentPolicy({
       metadata: () => effective,
       projectUnavailable: (who) => this.projectUnavailable(who),
@@ -637,28 +643,8 @@ export class Page {
               ),
               this.env,
             ));
-    if (identity.principal !== this.metadata?.owner) {
-      const metadata = this.metadata;
-      const observed = this.projectAccessState ?? PROJECT_ACCESS_EMPTY;
-      const { snapshot, unavailable } = await this.resolveProjectAccessFor(identity, metadata);
-      // An unfinished read is this caller's alone. Only a settled answer
-      // replaces the snapshot every caller is decided against.
-      if (
-        metadata &&
-        !unavailable &&
-        metadata?.owner === this.metadata?.owner &&
-        metadata?.pageId === this.metadata?.pageId
-      ) {
-        this.projectAccessState = projectAccessStep(
-          this.projectAccessState ?? PROJECT_ACCESS_EMPTY,
-          {
-            observed,
-            owner: metadata?.owner,
-            snapshot,
-          },
-        );
-        this.applyProjectAccessUpdate();
-      }
+    if (identity.principal !== this.metadata?.owner && this.metadata) {
+      await this.refreshProjectAccessFor(identity, this.metadata);
     }
     if (
       this.supportsHibernation() &&
@@ -745,6 +731,29 @@ export class Page {
 
   resolveProjectAccessFor(identity: object, metadata: Parameters<typeof resolveProjectAccess>[1]) {
     return pageHibernation.resolveProjectAccessFor(this, identity, metadata);
+  }
+
+  async refreshProjectAccessFor(
+    identity: object,
+    metadata: Parameters<typeof resolveProjectAccess>[1],
+  ) {
+    const observed = this.projectAccessState ?? PROJECT_ACCESS_EMPTY;
+    const { snapshot, unavailable } = await this.resolveProjectAccessFor(identity, metadata);
+    // An unfinished read is this caller's alone. Only a settled answer
+    // replaces the snapshot every caller is decided against.
+    if (
+      metadata?.owner &&
+      !unavailable &&
+      metadata.owner === this.metadata?.owner &&
+      metadata.pageId === this.metadata?.pageId
+    ) {
+      this.projectAccessState = projectAccessStep(this.projectAccessState ?? PROJECT_ACCESS_EMPTY, {
+        observed,
+        owner: metadata.owner,
+        snapshot,
+      });
+      this.applyProjectAccessUpdate();
+    }
   }
 
   projectUnavailable(identity?: object | null) {
