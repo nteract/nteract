@@ -10,7 +10,6 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -18,23 +17,19 @@ import {
   ChevronDown,
   FilePlus,
   FolderInput,
-  LogOut,
   Link,
   MessageSquare,
   MessageSquarePlus,
   Database,
-  Plug,
   RotateCcw,
   Search,
   Type,
   Trash2,
-  UserRound,
-  Unplug,
   X,
 } from "lucide-react";
 import { useCommentAuthorPictures } from "./comment-author-pictures.ts";
 import { sharingAvailable } from "./sharing-access.ts";
-import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
+import { CommentAuthorPictures, ViewerProfile } from "./ProfilePicture.tsx";
 import { isUnansweredFailure, observeSignedOut, request, tool } from "./request.ts";
 import {
   PAGE_RECONNECTING,
@@ -103,12 +98,9 @@ import { PickerWalk } from "./picker-walk.ts";
 import { SignedOutRecovery } from "./signed-out-recovery.ts";
 import { ProjectList } from "./project-list.ts";
 import { quotaNotice } from "./quota.ts";
-import { AppearanceControls } from "./AppearanceControls.tsx";
 import "./style.css";
 import "./card-image.css";
-import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
 import { BuildUpdate, BuildUpdateAction, buildMonitor, useBuildUpdate } from "./BuildUpdate.tsx";
-import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
 import { SessionGate } from "./SessionGate.tsx";
 import { NO_ACCESS_INITIAL, noAccessRefusal, noAccessStep } from "./no-access.ts";
@@ -123,13 +115,23 @@ import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
 import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
+import { AccountMenu, displayAccountName, type MenuAccount, type Owner } from "./AccountMenu.tsx";
+import {
+  ShellDialogs,
+  lazyDialog,
+  projectFromReceipt,
+  type ContainerDialog,
+  type Project,
+} from "./ShellDialogs.tsx";
+import { WelcomeScreen } from "./WelcomeScreen.tsx";
+import { useDismissibleDisclosure } from "./use-dismissible-disclosure.ts";
+import { useFollowMode } from "./use-follow-mode.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
-import type { LibraryProject, LibraryProps } from "./Library.tsx";
+import type { LibraryProps } from "./Library.tsx";
 import type { CapturedMobilePassage } from "./mobile-passage.ts";
 import type { CommentThread } from "./CommentsPanel.tsx";
-import type { TitleInputState, TitleInputEvent, TitleSnapshot } from "./title-selection.ts";
 import type { NoAccessState } from "./no-access.ts";
 
 function hasDocument(
@@ -138,7 +140,6 @@ function hasDocument(
   return !!session?.doc;
 }
 
-type Project = LibraryProject & { role: string };
 type ScreenKind = "home" | "pages" | "projects" | "inbox";
 type Visit = {
   kind: ScreenKind;
@@ -160,33 +161,12 @@ type ProjectEvent =
   | { type: "failed"; error: string };
 type Placement = Awaited<ReturnType<typeof pageLocation>>;
 type Unopened = { pageId: string; principal: string };
-type Owner = { principal: string; displayName?: string; email?: string; [key: string]: unknown };
 type BrowserAccount = { identity: Owner | null; canWrite?: boolean; accountControls?: boolean };
-type MenuAccount = Owner & { organizations?: string[]; picture?: string };
 type Composer = import("./comment-composer.ts").CommentComposer;
-type ContainerDialog =
-  | { kind: "create" }
-  | ({ kind: "move" } & Pick<
-      React.ComponentProps<typeof import("./MoveDialog.tsx").MoveDialog>,
-      "pageId" | "title" | "origin" | "currentProject"
-    >)
-  | { kind: "delete-project"; projectId: string; documentId: string; title: string };
-
-const loadAccountDialogs = () => import("./AccountDialogs.tsx");
-const lazyDialog = <P extends object>(
-  pick: (module: Awaited<ReturnType<typeof loadAccountDialogs>>) => React.ComponentType<P>,
-) => lazy(() => loadAccountDialogs().then((module) => ({ default: pick(module) })));
 
 const LazyTrashView = lazy(() =>
   import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
 );
-const LazyPagePicker = lazy(() =>
-  import("./PagePicker.tsx").then((module) => ({ default: module.PagePicker })),
-);
-const LazyProjectCreator = lazyDialog((module) => module.ProjectCreator);
-const LazyConnectedAgents = lazyDialog((module) => module.ConnectedAgents);
-const LazyMoveDialog = lazyDialog((module) => module.MoveDialog);
-const LazyDeleteProjectDialog = lazyDialog((module) => module.DeleteProjectDialog);
 
 const loadStateScreens = () => import("./StateScreens.tsx");
 const LazyRetiredPage = lazy(() =>
@@ -209,34 +189,6 @@ type OpenOptions = {
   anchor?: string | null;
   slug?: string | null;
   thread?: string | null;
-};
-
-/** Extract a usable `Project` record from a `create_project` receipt when it
- * already carries `document_id`, so opening the newly created Project skips a
- * redundant `get_project` round trip. */
-function projectFromReceipt(receipt: unknown): Project | null {
-  if (!receipt || typeof receipt !== "object") return null;
-  const candidate = receipt as Partial<Project>;
-  if (
-    typeof candidate.project_id !== "string" ||
-    !candidate.project_id ||
-    typeof candidate.document_id !== "string" ||
-    !candidate.document_id
-  )
-    return null;
-  return {
-    ...candidate,
-    project_id: candidate.project_id,
-    document_id: candidate.document_id,
-    role: candidate.role ?? "owner",
-  } as Project;
-}
-type WithoutSession<E> = E extends unknown ? Omit<E, "session"> : never;
-type ShellTitleEvent = WithoutSession<TitleInputEvent>;
-type TitleSelection = TitleSnapshot & {
-  session: PageSession;
-  input: HTMLInputElement;
-  direction: HTMLInputElement["selectionDirection"];
 };
 
 function routedDocument() {
@@ -429,8 +381,7 @@ const bannerShows = (error: unknown) =>
   !!error && typeof error === "object" && "code" in error && error.code === "EDITOR_UNAVAILABLE";
 
 function App() {
-  const accountDisclosure = useDismissibleDisclosure(),
-    documentDisclosure = useDismissibleDisclosure(),
+  const documentDisclosure = useDismissibleDisclosure(),
     activityDisclosure = useDismissibleDisclosure();
   const [account, setAccount] = useState<Owner | null | undefined>(undefined),
     [menuAccount, setMenuAccount] = useState<MenuAccount | null>(null),
@@ -476,12 +427,7 @@ function App() {
     } | null>(null),
     // The New Project or Move to… dialog: null, { kind: "create" } or
     // { kind: "move", pageId, title, projectId }. Each runs its own machine.
-    [containerDialog, setContainerDialog] = useState<ContainerDialog | null>(null),
-    // The Connected agents dialog, opened from the account menu.
-    [agentsOpen, setAgentsOpen] = useState(false),
-    // The host advertised account controls but its list route answered 404,
-    // as an older ingress does: the menu stops offering them.
-    [agentsMissing, setAgentsMissing] = useState(false);
+    [containerDialog, setContainerDialog] = useState<ContainerDialog | null>(null);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null),
     [toolbarOpen, setToolbarOpen] = useState(false),
     [active, setActive] = useState<string | null>(null),
@@ -535,54 +481,14 @@ function App() {
     !!account?.principal && projectState.principal === account.principal && projectState.ready;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
-  // Latch it mounted after its first open so closing keeps <dialog> connected
-  // while native `close()` restores focus to the switcher trigger.
   const pickerSnapshot = useStore(picker.store);
   const pickerOpen = pickerSnapshot.state.name !== "closed";
-  const [pickerMounted, setPickerMounted] = useState(false);
-  useEffect(() => {
-    if (pickerOpen) setPickerMounted(true);
-  }, [pickerOpen]);
   const pickerLoading =
     pickerSnapshot.state.name === "loading" || pickerSnapshot.state.name === "refreshing";
   const pickerFailed =
     pickerSnapshot.state.name === "failed" || pickerSnapshot.state.name === "checking";
   // Rendered only beside a session; handlers read editor.module when they run.
   const editorModule = editor.module;
-  const [followState, setFollowState] = useState<
-    import("./follow-mode-machine.ts").FollowModeState
-  >({ name: "idle" });
-  const followPageId = session?.pageId ?? null;
-  useEffect(() => {
-    const step = editor.module?.stepFollowMode;
-    setFollowState((current) =>
-      step ? step(current, { type: "pageChanged" }).state : { name: "idle" },
-    );
-  }, [followPageId]);
-  function dispatchFollow(event: import("./follow-mode-machine.ts").FollowModeEvent) {
-    const step = editor.module?.stepFollowMode;
-    if (!step) return;
-    setFollowState((current) => step(current, event).state);
-  }
-  function toggleFollow(participant: import("./PageActivity.tsx").PresenceParticipant) {
-    const mod = editor.module;
-    if (!mod?.stepFollowMode) return;
-    const outlineItemId = mod.resolveFollowOutlineItem?.(session?.doc, participant) ?? null;
-    const next = mod.stepFollowMode(followState, {
-      type: "toggle",
-      targetKey: participant.key,
-      blockId: participant.blockId,
-      outlineItemId,
-    });
-    setFollowState(next.state);
-    if (next.effect?.type === "scrollToTarget") {
-      mod.scrollToFollowTarget?.(article.current, {
-        blockId: next.effect.blockId,
-        outlineItemId: next.effect.outlineItemId,
-        doc: session?.doc,
-      });
-    }
-  }
   const auth = useRef<ReturnType<typeof maintainBrowserSession> | null>(null),
     authentication = useRef<BrowserAccount | null>(null),
     // Where the installed Page is (projects.ts watchPageLocation), asked
@@ -606,12 +512,6 @@ function App() {
     // goes at the end of the block (placeContinuationCaret), not at its start.
     continuation = useRef<string | null>(null),
     titleInput = useRef<HTMLInputElement | null>(null),
-    // The title value this tab last showed and its selection as native
-    // cursors, so a peer's edit can put the caret back on its side.
-    titleSelection = useRef<TitleSelection | null>(null),
-    // The title input's composition state (title-selection.ts). The ref is
-    // read by event handlers; the state re-renders the value an IME shows.
-    titleCompositionRef = useRef<TitleInputState | null>(null),
     activeBlock = useRef<string | null>(null),
     commentsButton = useRef<HTMLButtonElement | null>(null),
     readingCommentButton = useRef<HTMLButtonElement | null>(null),
@@ -620,6 +520,7 @@ function App() {
     composerRef = useRef<Composer | null>(null),
     headerSearchInput = useRef<HTMLInputElement | null>(null),
     librarySearchBridge = useRef<NonNullable<LibraryProps["searchBridge"]>["current"] | null>(null);
+  const { followState, dispatchFollow, toggleFollow } = useFollowMode(editor, session, article);
   screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
   // The inline comment composer. Instantiated once the editor chunk loads and
   // outlives Pages; resetDocumentUI resets it, and a send that settles after
@@ -1643,23 +1544,6 @@ function App() {
     sessionNotice: account === undefined ? null : sessionNotice,
     page: page ? session : null,
   });
-  useEffect(() => {
-    if (!titleFocusRequest) return;
-    const frame = requestAnimationFrame(() => {
-      focusCreatedPageTitle(titleInput.current, titleFocusRequest, host.current);
-      setTitleFocusRequest((request) => (request === titleFocusRequest ? null : request));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [titleFocusRequest, session]);
-  // React writes a peer's title into the focused input, which moves the
-  // caret to the end. Resolve the selection's cursors in the new document.
-  const shownTitle = page?.title;
-  const [titleComposing, setTitleComposing] = useState<string | null>(null);
-  // A composition belongs to the Page it began on.
-  useEffect(() => {
-    titleCompositionRef.current = null;
-    setTitleComposing(null);
-  }, [session]);
   // The owner's tab draws the Page's grid card images (card-capture.ts);
   // it watches the session for the owner's access itself.
   useEffect(() => (session ? editor.module?.captureCards?.(session) : undefined), [session]);
@@ -1668,83 +1552,6 @@ function App() {
     () => (session ? followTitleInAddress(session, { projectId: projectOpen }) : undefined),
     [session, projectOpen],
   );
-  function composing() {
-    const state = titleCompositionRef.current;
-    return !!state && !!editor.module?.composingTitle(state, session);
-  }
-  function titleBase() {
-    const seen = titleSelection.current;
-    return seen?.session === session ? seen : null;
-  }
-  // Every title input event goes through one transition (titleInput in
-  // title-selection.ts); its effect runs here.
-  function titleEvent(event: ShellTitleEvent, input: HTMLInputElement) {
-    const module = editor.module;
-    if (!module || !session) return;
-    const { state, effect } = module.titleInput(
-      titleCompositionRef.current ?? module.TITLE_IDLE,
-      "base" in event ? { ...event, session } : event,
-    );
-    titleCompositionRef.current = state;
-    setTitleComposing(
-      state.phase === "composing" && module.composingTitle(state, session) ? state.value : null,
-    );
-    if (effect?.type !== "commit") return;
-    try {
-      commitTitle(input, effect.base);
-    } catch (error) {
-      showError(error);
-    }
-  }
-  // One title keystroke, or a finished composition, read against the
-  // revision the input showed and written to the current document. When a
-  // peer's change React hadn't shown yet was kept, the input shows the merged
-  // title with the caret carried across, so it matches a revision again.
-  function commitTitle(input: HTMLInputElement, base: TitleSnapshot | null) {
-    const module = editor.module;
-    if (!module || !hasDocument(session)) return;
-    const value = input.value;
-    const plan = module.titleChange(session.doc, base, value, input.selectionStart!);
-    if (!plan) return;
-    session.change((doc) => module.writeTitle(doc, plan.edits));
-    if (session.doc.title !== value) {
-      input.value = session.doc.title ?? "";
-      input.setSelectionRange(plan.caret, plan.caret);
-    }
-    rememberTitleSelection(input);
-  }
-  function rememberTitleSelection(input = titleInput.current) {
-    const module = editor.module;
-    // While an IME composes, the snapshot stays on the revision it began on.
-    if (!input || !session || !module || composing()) return;
-    const previous = titleSelection.current;
-    const snapshot = module.titleSnapshot(
-      session.doc,
-      previous?.input === input && previous.session === session ? previous : null,
-      input.value,
-      input.selectionStart!,
-      input.selectionEnd!,
-    );
-    if (snapshot)
-      titleSelection.current = { ...snapshot, input, session, direction: input.selectionDirection };
-  }
-  useLayoutEffect(() => {
-    const input = titleInput.current,
-      seen = titleSelection.current;
-    if (!input || shownTitle === undefined) return;
-    if (
-      seen?.input === input &&
-      seen.session === session &&
-      seen.value !== shownTitle &&
-      session?.doc?.title === shownTitle &&
-      !composing() &&
-      document.activeElement === input
-    ) {
-      const next = editor.module?.resolveTitleSelection(session.doc, seen.cursors);
-      if (next) input.setSelectionRange(next.start, next.end, seen.direction ?? undefined);
-    }
-    rememberTitleSelection(input);
-  }, [shownTitle, session]);
   useEffect(() => {
     if (!focusBlock || !session?.canWrite) return;
     const frame = requestAnimationFrame(() => {
@@ -2367,16 +2174,7 @@ function App() {
     projectPagesShown && projectPages
       ? projectPages.pages.filter((item) => item.project_id === placement.project_id).map(ownTitle)
       : [];
-  // The account's name as its menu shows it, or null when it has none to
-  // show and the menu reads "Your account".
-  const shownAccountName =
-    menuAccount?.displayName &&
-    menuAccount.displayName !== menuAccount.principal &&
-    !/@|%40/i.test(menuAccount.displayName)
-      ? menuAccount.displayName
-      : null;
-  const accountName = shownAccountName ?? "Your account";
-  const organizationNames = menuAccount?.organizations?.join(", ");
+  const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaNotice(quota);
   const openComments = threads.filter((thread) => thread.state === "open").length;
   // The page menu: Document actions on desktop, the ⋯ menu on phones.
@@ -2648,65 +2446,13 @@ function App() {
               </div>
             </div>
           )}
-          {menuAccount && (
-            <details className="account-actions" ref={accountDisclosure}>
-              <summary className="icon-button" aria-label="Account" title="Account">
-                <ProfilePicture
-                  imageUrl={menuAccount.picture}
-                  className="account-avatar"
-                  fallback={<UserRound size={19} aria-hidden="true" />}
-                />
-              </summary>
-              <div className="menu-popover">
-                <p
-                  className="account-name"
-                  title={organizationNames ? undefined : menuAccount.email}
-                >
-                  {accountName}
-                  {organizationNames && (
-                    <span className="account-organizations" title={organizationNames}>
-                      {organizationNames}
-                    </span>
-                  )}
-                </p>
-                <AppearanceControls />
-                <a
-                  href="/connect"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => {
-                    if (accountDisclosure.current) accountDisclosure.current.open = false;
-                  }}
-                >
-                  <Plug size={16} aria-hidden="true" /> Connect an agent
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-                {authentication.current?.accountControls === true && !agentsMissing && (
-                  <button
-                    onClick={() => {
-                      if (accountDisclosure.current) accountDisclosure.current.open = false;
-                      setAgentsOpen(true);
-                    }}
-                  >
-                    <Unplug size={16} aria-hidden="true" /> Connected agents
-                  </button>
-                )}
-                <button onClick={signout}>
-                  <LogOut size={16} aria-hidden="true" /> Sign out
-                </button>
-              </div>
-            </details>
-          )}
-          {account && agentsOpen && (
-            <LazyDialogBoundary label="Connected agents" onClose={() => setAgentsOpen(false)}>
-              <LazyConnectedAgents
-                returnFocus={() => accountDisclosure.current?.querySelector<HTMLElement>("summary")}
-                onClose={() => setAgentsOpen(false)}
-                onSignedOut={() => void leaveSignedOut().catch(showError)}
-                onUnavailable={() => setAgentsMissing(true)}
-              />
-            </LazyDialogBoundary>
-          )}
+          <AccountMenu
+            account={menuAccount}
+            signedIn={!!account}
+            controls={authentication.current?.accountControls === true}
+            onSignOut={signout}
+            onSignedOut={() => void leaveSignedOut().catch(showError)}
+          />
         </div>
       </header>
       {/* Sticks under the header: the pinned toolbar, reload strip, and page-level chrome banners. */}
@@ -2754,113 +2500,40 @@ function App() {
           onReload={() => location.reload()}
         />
       ) : !account ? (
-        <main className="welcome">
-          <h1>
-            {["page", "project"].includes(readPageRoute(location.href).kind)
-              ? `Sign in to open this ${readPageRoute(location.href).kind === "project" ? "Project" : "Page"}.`
-              : "A place to write together."}
-          </h1>
-          <p>Shared documents that people and agents edit together. Agents connect over MCP.</p>
-          {/* Tools that run the script read this view, not the shell's
-              <noscript>, so the agent pointers are prose here too. */}
-          <p className="welcome-agents">
-            Connecting an agent? Read the <a href="/llms.txt">agent guide</a> or{" "}
-            <a href="/connect">set up a connection</a>.
-          </p>
-          <div className="welcome-actions">
-            <Button asChild>
-              <a
-                href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`}
-              >
-                Sign in
-              </a>
-            </Button>
-            <Button asChild variant="outline">
-              <a href="/connect">Connect an agent</a>
-            </Button>
-          </div>
-        </main>
+        <WelcomeScreen />
       ) : (
         <>
-          {(pickerMounted || pickerOpen) && (
-            <LazyDialogBoundary label="the page switcher" onClose={() => picker.close()}>
-              <LazyPagePicker
-                open={pickerOpen}
-                pages={listedPages}
-                loading={pickerLoading}
-                currentId={page?.page_id}
-                onClose={() => picker.close()}
-                onOpen={open}
-                onCreate={create}
-                createProject={
-                  addsToProject && placement?.project_id
-                    ? { project_id: placement.project_id, title: placementProject?.title }
-                    : null
-                }
-                onCreateInProject={(projectId) => createIn({ project_id: projectId })}
-                onTrash={showTrash}
-                onOpenIndex={navigateIndex}
-                projects={projects}
-                currentProjectId={projectOpen}
-                onOpenProject={(id) => openProject(id)}
-                onCreateProject={() => setContainerDialog({ kind: "create" })}
-                creating={creating || !!session?.authRequired}
-                error={pickerError}
-              />
-            </LazyDialogBoundary>
-          )}
-          {containerDialog?.kind === "create" && (
-            <LazyDialogBoundary
-              label="the New Project dialog"
-              onClose={() => setContainerDialog(null)}
-            >
-              <LazyProjectCreator
-                tool={tool}
-                onClose={() => setContainerDialog(null)}
-                onCreated={(receipt) => {
-                  if (
-                    receipt &&
-                    typeof receipt === "object" &&
-                    "project_id" in receipt &&
-                    typeof receipt.project_id === "string"
-                  )
-                    projectCreated(receipt.project_id, receipt);
-                }}
-              />
-            </LazyDialogBoundary>
-          )}
-          {containerDialog?.kind === "move" && (
-            <LazyDialogBoundary label="the Move dialog" onClose={() => setContainerDialog(null)}>
-              <LazyMoveDialog
-                key={containerDialog.pageId}
-                tool={tool}
-                pageId={containerDialog.pageId}
-                title={containerDialog.title}
-                origin={containerDialog.origin}
-                currentProject={containerDialog.currentProject}
-                returnFocus={pageMenuButton}
-                projects={projects}
-                onClose={() => setContainerDialog(null)}
-                onMoved={moved}
-              />
-            </LazyDialogBoundary>
-          )}
-          {containerDialog?.kind === "delete-project" && (
-            <LazyDialogBoundary
-              label="the Delete Project dialog"
-              onClose={() => setContainerDialog(null)}
-            >
-              <LazyDeleteProjectDialog
-                key={containerDialog.projectId}
-                tool={tool}
-                projectId={containerDialog.projectId}
-                title={containerDialog.title}
-                returnFocus={pageMenuButton}
-                onClose={() => setContainerDialog(null)}
-                onDeleted={(id) => projectDeleted(id, containerDialog.documentId)}
-              />
-            </LazyDialogBoundary>
-          )}
+          <ShellDialogs
+            tool={tool}
+            picker={{
+              open: pickerOpen,
+              pages: listedPages,
+              loading: pickerLoading,
+              currentId: page?.page_id,
+              onClose: () => picker.close(),
+              onOpen: open,
+              onCreate: create,
+              createProject:
+                addsToProject && placement?.project_id
+                  ? { project_id: placement.project_id, title: placementProject?.title }
+                  : null,
+              onCreateInProject: (projectId) => createIn({ project_id: projectId }),
+              onTrash: showTrash,
+              onOpenIndex: navigateIndex,
+              projects,
+              currentProjectId: projectOpen,
+              onOpenProject: (id) => openProject(id),
+              onCreateProject: () => setContainerDialog({ kind: "create" }),
+              creating: creating || !!session?.authRequired,
+              error: pickerError,
+            }}
+            dialog={containerDialog}
+            returnFocus={pageMenuButton}
+            onCloseDialog={() => setContainerDialog(null)}
+            onCreated={projectCreated}
+            onMoved={moved}
+            onDeleted={projectDeleted}
+          />
           {hasDocument(session) && page && editorModule ? (
             <>
               {editorModule.PageFollowController && (
@@ -2904,71 +2577,21 @@ function App() {
                       onOpenPage={open}
                     />
                   )}
-                  <input
-                    ref={titleInput}
-                    className="document-title"
-                    aria-label="Page title"
-                    title={page.title || "Untitled"}
-                    placeholder="Untitled"
-                    // Prose, not a form field: see prose-entry.mjs.
-                    autoComplete="off"
-                    autoCorrect="on"
-                    autoCapitalize="sentences"
-                    maxLength={editor.module?.TITLE_MAX_LENGTH}
-                    value={titleComposing ?? page.title}
-                    readOnly={!session.canWrite}
-                    onSelect={(event) => rememberTitleSelection(event.currentTarget)}
-                    onCompositionStart={(event) =>
-                      titleEvent(
-                        {
-                          type: "compositionstart",
-                          base: titleBase(),
-                          value: event.currentTarget.value,
-                        },
-                        event.currentTarget,
-                      )
+                  <editorModule.PageTitleInput
+                    inputRef={titleInput}
+                    articleRef={article}
+                    session={session}
+                    editor={editorModule}
+                    title={page.title}
+                    focusRequest={titleFocusRequest}
+                    currentSession={() => host.current}
+                    onClearFocus={(request) =>
+                      setTitleFocusRequest((current) => (current === request ? null : current))
                     }
-                    onCompositionEnd={(event) =>
-                      titleEvent({ type: "compositionend" }, event.currentTarget)
-                    }
-                    onBlur={(event) =>
-                      titleEvent(
-                        { type: "blur", value: event.currentTarget.value },
-                        event.currentTarget,
-                      )
-                    }
-                    onChange={(event) =>
-                      titleEvent(
-                        {
-                          type: "input",
-                          composing: !!(event.nativeEvent as InputEvent).isComposing,
-                          base: titleBase(),
-                          value: event.currentTarget.value,
-                        },
-                        event.currentTarget,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (!titleHandsOffToBody(event, session.canWrite)) return;
-                      event.preventDefault();
-                      const first = editorModule.orderedBlockIds(session.doc)[0];
-                      // Mount and focus the body before the next key: a new Page
-                      // has no block yet, and keys typed while one renders would
-                      // land in the title.
-                      flushSync(() => {
-                        if (first) {
-                          activateBlock(first);
-                          setFocusBlock(first);
-                        } else continueWriting();
-                      });
-                      const id = first ?? editorModule.orderedBlockIds(session.doc)[0];
-                      if (id)
-                        article.current
-                          ?.querySelector<HTMLElement>(
-                            `[data-block-id="${CSS.escape(id)}"] wg-content`,
-                          )
-                          ?.focus();
-                    }}
+                    onActivate={activateBlock}
+                    onFocusBlock={setFocusBlock}
+                    onContinue={continueWriting}
+                    onError={showError}
                   />
                   {editorModule.SourcesLine && (
                     <editorModule.SourcesLine
@@ -3431,33 +3054,6 @@ function App() {
       </CurrentProject.Provider>
     </CurrentPage.Provider>
   );
-}
-
-function useDismissibleDisclosure() {
-  const disclosure = useRef<HTMLDetailsElement | null>(null);
-  useEffect(() => {
-    const dismissOutside = (event: Event) => {
-      const element = disclosure.current;
-      if (element?.open && event.target instanceof Node && !element.contains(event.target))
-        element.open = false;
-    };
-    const dismissEscape = (event: KeyboardEvent) => {
-      const element = disclosure.current;
-      if (event.key !== "Escape" || !element?.open) return;
-      event.preventDefault();
-      element.open = false;
-      element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
-    };
-    document.addEventListener("pointerdown", dismissOutside, true);
-    document.addEventListener("focusin", dismissOutside, true);
-    document.addEventListener("keydown", dismissEscape);
-    return () => {
-      document.removeEventListener("pointerdown", dismissOutside, true);
-      document.removeEventListener("focusin", dismissOutside, true);
-      document.removeEventListener("keydown", dismissEscape);
-    };
-  }, []);
-  return disclosure;
 }
 
 // A render page never mounts the app (bootRenderPage, above).
