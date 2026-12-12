@@ -1,13 +1,12 @@
 import type { HostEnv } from "./host-env.ts";
 import { ActiveNodes, activeNodesEnabled } from "./active-nodes.ts";
 import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
-import { pageDocument, commentsDocument, viewDocument } from "./page-document.ts";
+import { pageDocument, commentsDocument } from "./page-document.ts";
 import { isMap } from "../model/view-record.ts";
 import type { DurableObjectState, WebSocket as WorkerSocket } from "@cloudflare/workers-types";
 import { socketPair, socketUpgrade } from "./socket-upgrade.ts";
 import { validateCreateInput } from "./page-request.ts";
 import { standardImports } from "../shared/widget-imports.ts";
-import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import {
@@ -23,26 +22,14 @@ import {
   documentFeatures,
   missingFeatures,
   parseDeclaredFeatures,
-  requireSupportedSchema,
   schemaUnsupported,
   unsupportedFeatures,
 } from "../model/schema-features.ts";
 import { isAgentAuthor } from "../model/comment-actor.ts";
 import { commentThreads } from "../model/comments-doc.ts";
-import { applyComment, commentsMigrated } from "../model/comments.ts";
-import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
-import { authorOf } from "../model/author.ts";
-import {
-  checkValidatedSources,
-  setSources,
-  validatedSourceBatch,
-  readSource,
-} from "../model/sources-doc.ts";
-import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.ts";
-import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
-import { inlineSourceArguments, storeInlineSources } from "./inline-sources.ts";
+import { commentsMigrated } from "../model/comments.ts";
+import { readSource } from "../model/sources-doc.ts";
 import { SourceBytesCache } from "./source-bytes.ts";
-import { MAX_VIEWS, validViewId } from "../shared/views.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
 import {
   commentsDocUuid,
@@ -96,29 +83,16 @@ import {
   issueAssetDownload,
 } from "./asset-downloads.ts";
 import {
-  RENDER_ASSET_PATH,
   RENDER_HOST_PATHS,
   RENDER_LINK_HEADER,
-  RENDER_LINK_PREFIX,
   RENDER_SESSION_PATH,
   RENDER_SYNC_PATH,
-  canIssueRenderLink,
-  exchangeRenderLink,
-  issueRenderLink,
   renderIdentity,
-  renderLinkIneligible,
-  renderLinkRefusal,
-  renderLinksEnabled,
   renderSessionCandidates,
-  renderSessionRefusal,
   type RenderClaims,
-  renderUnavailable,
-  screenRenderLink,
-  screenRenderSession,
   verifyRenderLink,
   verifyRenderSession,
 } from "./render-links.ts";
-import { validAssetId } from "../shared/image-assets.ts";
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
@@ -135,7 +109,6 @@ import {
   errorResponse,
   logFailure,
   json,
-  readJson,
   withDomainAccess,
 } from "./auth.ts";
 import {
@@ -153,15 +126,8 @@ import {
   isHistoryCapacityError,
   logIncompleteHistory,
 } from "./history-admission.ts";
-import {
-  journalTime,
-  operationEntryBytes,
-  raiseHorizon,
-  readRevisions,
-  requireJournalRoom,
-  revisionClock,
-} from "./operation-journal.ts";
-import { fencedHeads, headsFor, revisionPlan } from "./revisions.ts";
+import { revisionClock } from "./operation-journal.ts";
+import { headsFor, revisionPlan } from "./revisions.ts";
 import { guardContext } from "./storage-guard.ts";
 import {
   COMMENTS_MODULE,
@@ -200,8 +166,6 @@ import {
   SOURCES_DOC,
   documentMutation,
   recoverDocumentMutations,
-  operationKey,
-  requireNonce,
   fingerprint,
 } from "./mutations.ts";
 import {
@@ -249,7 +213,7 @@ import {
   deleteCardObjects,
 } from "./card-images.ts";
 import { TagError, normalizeTag } from "./page-tags.ts";
-import { addPageTag, deletePageTags, removePageTag } from "./page-tags-store.ts";
+import { deletePageTags } from "./page-tags-store.ts";
 import {
   catalogIndexEpoch,
   catalogIndexTimeouts,
@@ -260,14 +224,10 @@ import {
   retirePageIndex,
   withTimeout,
 } from "./catalog-index.ts";
-import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
-import { deleteUploadedAssets, requireStoredDatasetAsset } from "./image-assets.ts";
+import { validPageId } from "./registration.ts";
+import { deleteUploadedAssets } from "./image-assets.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
-import {
-  SourceCopyRequired,
-  parseSourceCopies,
-  sourceCopyRequiredResponse,
-} from "./source-copies.ts";
+import { SourceCopyRequired, sourceCopyRequiredResponse } from "./source-copies.ts";
 import { PROJECT_ACCESS_EMPTY, projectAccessStep, resolveProjectAccess } from "./project-access.ts";
 import { spaceNotFound } from "./spaces.ts";
 import { AfterQueue, serialQueueBounds } from "./serial-queue.ts";
@@ -275,52 +235,31 @@ import { holdUntilSettled } from "./request-hold.ts";
 import { BLOCK_STATS_ROUTE, blockStatsEnabled, reportBlockStats } from "./block-stats.ts";
 import { blockReport } from "../model/block-stats.ts";
 import type { PageDoc } from "../types/pages.d.ts";
-import { readTool, requireView } from "./tool-reads.ts";
+import { readTool } from "./tool-reads.ts";
 import { RoomReadProjection } from "../model/room-read-projection.ts";
 import { DatasetSummaries } from "./dataset-summary.ts";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { readChangesTool } from "./tool-changes.ts";
 import { resolveWriters } from "./host-writers.ts";
 import { PageActivity } from "./page-activity.ts";
-import {
-  checkPurgePreview,
-  discussionOf,
-  issuePurgePreview,
-  publicTrash,
-  purgeImpact,
-  trashRecord,
-} from "./trash.ts";
-import {
-  CREATION_COMMIT,
-  CREATION_REPLAY,
-  hostState,
-  isSuperseded,
-  pageLifecycle,
-  recordOf,
-  summarizeReceipt,
-} from "./page-lifecycle.ts";
+import { discussionOf, publicTrash } from "./trash.ts";
+import { CREATION_COMMIT, CREATION_REPLAY, pageLifecycle, recordOf } from "./page-lifecycle.ts";
 import {
   pageStartup,
-  recordAnswerable,
   recordCommentsUuid,
   recordFallback,
   startupOf,
   storedTitleProjection,
 } from "./page-startup.ts";
-import { LINK_PREVIEW_PATH, PAGE_UNAVAILABLE, linkUnavailable } from "./link-previews.ts";
+import { LINK_PREVIEW_PATH } from "./link-previews.ts";
 import { titleProjection } from "./title-projection.ts";
 import { noop, publicIdentity } from "./gateway.ts";
 import {
   ASSET_CHECKS,
   CONTENT_IMPACT_PATH,
-  tagsUnavailable,
-  pageTagsDatabase,
   abandonedError,
   requirePlainSyncClient,
   requireReadableDocuments,
   recordNamesSources,
-  sourceRefusal,
-  viewRefusal,
   VIEW_KEY_PREFIX,
   viewKey,
   RECORD_ROUTES,
@@ -335,13 +274,8 @@ import {
   TITLE_PROJECTION_KEY,
   ACTIVITY_EPOCH_KEY,
   PROJECTION_PENDING,
-  LIFECYCLE_RECEIPT_LIMIT,
-  lifecycleReceiptKey,
   logCreationIntentConflict,
   LIFECYCLE_OPERATIONS,
-  headsCheck,
-  sameHeads,
-  commentHeadsCheck,
   firstBlockAddresses,
   formatsReported,
   catalogAnswer,
@@ -349,45 +283,31 @@ import {
   searchSyncBody,
   syncCloseReason,
 } from "./host-support.ts";
-import type {
-  HeadsCheck,
-  LifecycleEffect,
-  LifecycleOperation,
-  LifecycleRequestEvent,
-  LifecycleResponse,
-  PageLifecycleState,
-} from "./page-lifecycle.ts";
+import type { LifecycleEffect, LifecycleResponse } from "./page-lifecycle.ts";
+import {
+  type HostHandle,
+  type LifecycleContext,
+  type PageCreationIntent,
+  type PageHostRecord,
+  type PageIdentity,
+  type PageToolCall,
+  type PendingLifecycle,
+  type SocketTerms,
+  type ViewEntry,
+  finishPageRequest,
+  loadedPageValue,
+  pageArguments,
+  trashedMetadata,
+} from "./page-host-types.ts";
+import * as pageRender from "./page-render.ts";
+import * as pageTools from "./page-tools.ts";
+import * as pageLifecycleHost from "./page-lifecycle-host.ts";
 
-function loadedPageValue<T>(value: T | undefined | null, name: string): T {
-  if (value == null) throw Error(`Page ${name} is unavailable`);
-  return value;
-}
-type HostHandle = import("../sync/host-handle.ts").HostHandle;
 type HostChange = import("../sync/host-handle.ts").HostHandleEventMap["change"];
-type ViewEntry = {
-  uuid: string;
-  handle: HostHandle | undefined;
-  state: import("./view-lifecycle.ts").ViewState;
-  queue: Promise<void>;
-};
 
 type CompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
 type Attachment = import("../types/pages.d.ts").PagesSocketAttachment;
 type PlainConnection = import("./plain-sync.ts").PlainConnection;
-async function pageArguments(request: Request): Promise<Record<string, unknown>> {
-  const input = await readJson(request);
-  if (!isMap(input)) throw new HttpError(400, "Page arguments must be an object");
-  return input;
-}
-
-type PageToolCall = {
-  operation: string;
-  arguments?: Record<string, unknown>;
-  asset_hints?: unknown;
-  source_copies?: unknown;
-  project_content?: boolean;
-  _owner?: unknown;
-};
 async function pageToolCall(request: Request): Promise<PageToolCall> {
   const input = await pageArguments(request);
   if (typeof input.operation !== "string") throw new HttpError(400, "Page operation required");
@@ -400,8 +320,6 @@ const LIFECYCLE_ROUTES: Readonly<Record<string, keyof typeof LIFECYCLE_OPERATION
   "/internal/restore": "restore",
   "/internal/purge": "purge",
 };
-const finishPageRequest = (result: Response | AfterQueue<Response>) =>
-  result instanceof AfterQueue ? result.finish() : result;
 
 type SelectionAnchor = import("../model/comments.ts").SelectionAnchor;
 function isReanchorPlan(
@@ -435,90 +353,6 @@ type PreparedAccess = {
   picked?: Awaited<ReturnType<typeof resolveOrganizationMember>>;
   pickError?: unknown;
 };
-type LifecycleReceipt = import("./page-lifecycle.ts").ReceiptSummary & Record<string, unknown>;
-type LifecycleJournalEntry = {
-  operation: LifecycleOperation;
-  fingerprint: string;
-  revision: number;
-  receipt: LifecycleReceipt;
-  at: number;
-};
-type PendingLifecycle = {
-  operation: LifecycleOperation;
-  key: string;
-  record: LifecycleJournalEntry;
-  metadata?: PageHostRecord;
-};
-type LifecycleContext = {
-  identity?: PageIdentity;
-  key?: string;
-  digest?: string;
-  recorded?: LifecycleJournalEntry;
-  record?: LifecycleJournalEntry;
-  pending?: PendingLifecycle;
-  next?: PageHostRecord;
-  receipt?: LifecycleReceipt;
-  intent?: PageCreationIntent;
-};
-function trashedMetadata(metadata: PageHostRecord | undefined) {
-  if (!metadata?.trash) throw new Error("A trashed Page must have a Trash record");
-  return { ...metadata, trash: metadata.trash };
-}
-type PageIdentity = Awaited<ReturnType<Page["identify"]>>;
-/**
- * How a socket differs from a signed-in reader's (`Page.connect`). Each is
- * unset for a viewer's socket.
- */
-type SocketTerms = {
-  /** The member types the client must declare it reads, in place of
-   * MEMBER_TYPES (host-support.ts requireReadableDocuments). */
-  requiredTypes?: readonly string[];
-  /** The only document kinds the connection reads (PlainConnection). */
-  readableKinds?: ReadonlySet<string>;
-  /** Every change the connection sends is stripped before admission
-   * (PlainConnection). */
-  readOnly?: true;
-  /** `false` keeps the connection out of presence: no profile, no ephemeral
-   * frame in or out (HostConnection), and opening or closing it starts no
-   * presence, activity or comment inbox work. */
-  ephemeral?: false;
-  /** The renewed identity, every 15 seconds, in place of authenticating the
-   * upgrade request again. A socket with its own renewal never hibernates,
-   * nor does one with any other term: a hibernated socket's attachment
-   * carries none of them. */
-  renew?: () => Promise<PageIdentity>;
-};
-/** What a render socket reads: the Page and its sources and views, never
- * its comments. */
-const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
-  PAGE_MODULE.kind,
-  SOURCES_MODULE.kind,
-  VIEW_MODULE.kind,
-]);
-type PageHostRecord = import("./access.ts").AccessMetadata &
-  import("./page-lifecycle.ts").LifecycleMetadata & {
-    documentId: string;
-    pageId: string;
-    owner: string;
-    recordStorage: string;
-    trash?: import("./trash.ts").TrashRecord & { receipt: LifecycleReceipt };
-    deletion?: boolean | null | { key?: string; fingerprint?: string; receipt: LifecycleReceipt };
-    recordStorageMigratedFrom?: string;
-    comments_doc?: string;
-    sources_doc?: string;
-    documentFormats?: Record<string, number>;
-    registration?: string;
-    creator?: { principal: string; displayName?: string };
-    createdReceipt: {
-      page_id: string;
-      document_id?: string;
-      title?: string;
-      heads: string[];
-      revision?: string;
-      [field: string]: unknown;
-    };
-  };
-type PageCreationIntent = { metadata: PageHostRecord; bytes: Uint8Array };
 
 type AuthenticatedConnection = PlainConnection & {
   senderId: string;
@@ -946,128 +780,8 @@ export class Page {
   }
 
   /** linkPreview's answer, or the one refusal for every reason it has. */
-  async linkPreviewResponse(request: Request) {
-    try {
-      return await this.linkPreview(request);
-    } catch (error) {
-      if (
-        !(
-          error &&
-          typeof error === "object" &&
-          "status" in error &&
-          typeof error.status === "number" &&
-          error.status < 500
-        )
-      )
-        logFailure(error, "link-preview-host");
-      return Response.json(PAGE_UNAVAILABLE, { status: 404 });
-    }
-  }
-
-  /**
-   * A link preview's check (link-previews.ts): `{ page_id, title, state,
-   * role, content_updated_at }` for a caller who may open this Page, or
-   * linkUnavailable for anyone else.
-   *
-   * It decides as a shared-Page check from the record does
-   * (catalogFromRecord), with the host record as the authority, except:
-   *
-   * - It claims no invitation. A pending invitee is refused like a
-   *   stranger; opening the Page still claims it.
-   * - It decides every refusal from the record without starting a boot
-   *   itself. It starts or waits for one only for a reader it admitted
-   *   whose title the record can't supply (no stored projection, or one not
-   *   yet seen to land), and then decides again over the loaded record.
-   * - It records no usage and writes no title projection, index report or
-   *   Catalog entry. `identify` isn't used, so not even the cached Project
-   *   access changes.
-   *
-   * Like every route, it can't stop the constructor booting a cold host
-   * whose record starts eagerly, nor run()'s shared cleanup flushing
-   * content activity that earlier requests deferred.
-   *
-   * State is `active`, or `trashed` for a caller who may restore it; anyone
-   * else is refused for a Page in Trash. A Page whose recovery is blocked
-   * answers as usual: its readers can still open it read only.
-   */
-  async linkPreview(request: Request) {
-    // Only the caller's own credentials: an upload capability opens nothing.
-    if (hostUploadCapability(request) !== undefined) throw linkUnavailable();
-    // Who asks comes first, so a missing Page and a refused one do the same
-    // work before they answer.
-    const identity = await this.linkIdentity(request);
-    for (;;) {
-      const serve = this.startupDecision("catalog");
-      if (serve === "record" || serve === "document") break;
-      if (serve === "failed") throw linkUnavailable();
-      await this.settledBoot();
-    }
-    const loaded = this.startup.name === "ready";
-    const storage = this.ctx.storage;
-    const [stored, creation, projection, activity, projectionPending] = await Promise.all([
-      loaded
-        ? (this.policyMetadata ?? this.metadata)
-        : storage.get<PageHostRecord>("host/document"),
-      storage.get<PageCreationIntent>("host/creation"),
-      storage.get<import("./page-startup.ts").StoredTitleProjection>(TITLE_PROJECTION_KEY),
-      storage.get<{ content_updated_at?: string }>(CONTENT_ACTIVITY_KEY),
-      storage.get<boolean>(PROJECTION_PENDING),
-    ]);
-    // A record this build can't answer from (recordAnswerable) is one the
-    // boot refuses: refused here, without the boot.
-    if (!stored || creation || this.pendingLifecycle || (!loaded && !recordAnswerable(stored)))
-      throw linkUnavailable();
-    const projectAccess =
-      identity.principal === stored.owner
-        ? null
-        : await resolveProjectAccess(this.env, stored).catch(() => null);
-    const admit = (metadata: PageHostRecord) => {
-      const effective = { ...metadata, projectAccess };
-      if (
-        this.hiddenRefusal(identity, false, effective) ||
-        this.deletedRefusal(identity, false, effective)
-      )
-        throw linkUnavailable();
-      let access;
-      try {
-        access = new DocumentPolicy({ metadata: () => effective }).account(identity);
-      } catch {
-        throw linkUnavailable();
-      }
-      if (access.trashed && !access.canRestore) throw linkUnavailable();
-      return effective;
-    };
-    let effective = admit(stored);
-    let title, contentUpdatedAt;
-    const projected = projectionPending === true ? null : storedTitleProjection(projection);
-    if (loaded && this.handle) {
-      title = this.handle.doc().title;
-      contentUpdatedAt = this.contentActivity?.value ?? null;
-    } else if (projected) {
-      title = projected.title;
-      contentUpdatedAt = acceptedTime(activity?.content_updated_at);
-    } else {
-      // An admitted reader whose title the record can't name. The startup
-      // state is read now, not before the reads above: another request
-      // (/api/sync and /api/saved skip the queue) may have started the boot,
-      // or finished it, meanwhile. Start it, or wait for it, unless it
-      // failed or the object is going away.
-      if (this.startup.name === "failed" || this.startup.name === "abandoned")
-        throw linkUnavailable();
-      await this.documentReady();
-      if (this.pendingLifecycle || !this.handle) throw linkUnavailable();
-      effective = admit(loadedPageValue(this.policyMetadata ?? this.metadata, "metadata"));
-      title = this.handle.doc().title;
-      contentUpdatedAt = this.contentActivity?.value ?? null;
-    }
-    const answer = catalogAnswer(effective, identity, { title, contentUpdatedAt });
-    return json({
-      page_id: answer.page_id,
-      title: answer.title,
-      state: answer.state,
-      role: answer.role,
-      content_updated_at: answer.content_updated_at,
-    });
+  linkPreviewResponse(request: Request) {
+    return pageRender.linkPreviewResponse(this, request);
   }
 
   /** The caller of a link preview's check: its own session or API key,
@@ -3704,138 +3418,16 @@ export class Page {
     return this.enqueue(request);
   }
 
-  /** Reject a render route before it may queue or boot documents: the
-   * feature is off on this deployment, or its capability (the link on the
-   * exchange, a session on the reads) doesn't open for this Page now. The
-   * admitted request repeats verification and checks the OAuth grant and the
-   * Page's access (render-links.ts). */
-  async screenRender(request: Request) {
-    try {
-      if (!renderLinksEnabled(this.env)) throw renderUnavailable();
-      await this.ready;
-      const at = { pageId: this.metadata?.pageId, now: Date.now() };
-      if (new URL(request.url).pathname === RENDER_SESSION_PATH) {
-        if (
-          !(await screenRenderLink(this.ctx.storage, request.headers.get(RENDER_LINK_HEADER), at))
-        )
-          throw renderLinkRefusal();
-      } else if (
-        !(await screenRenderSession(this.ctx.storage, renderSessionCandidates(request), at))
-      )
-        throw renderSessionRefusal();
-    } catch (error) {
-      return errorResponse(error, "page");
-    }
-    return new URL(request.url).pathname === RENDER_SYNC_PATH
-      ? this.run(request).then(finishPageRequest)
-      : this.enqueue(request);
+  screenRender(request: Request) {
+    return pageRender.screenRender(this, request);
   }
 
-  /**
-   * A render route, after admission has checked the minter's read access
-   * (render-links.ts). Each reads an active Page only. The exchange consumes
-   * the link and answers the session token to the gateway, which sets it as
-   * a cookie. Connect answers what a render page needs to read the Page and
-   * its views and sources, and nothing about who minted the link: no
-   * identity, role or grant, no comments document, profiles, activity or
-   * presence, and no write access. It records no member name and caches no
-   * title. The asset route authorizes a read of the Page's asset bytes. The
-   * socket is a viewer's socket on the render terms (renderSocketTerms).
-   */
-  async render(request: Request, identity: PageIdentity) {
-    if (pageState(this.metadata) !== "active")
-      throw new HttpError(410, "Page is in Trash", "page_trashed");
-    const metadata = loadedPageValue(this.metadata, "metadata");
-    const policy = loadedPageValue(this.policy, "access policy");
-    policy.account(identity, false);
-    const path = new URL(request.url).pathname;
-    if (path === RENDER_SYNC_PATH)
-      return this.connect(request, identity, this.renderSocketTerms(request));
-    if (path === RENDER_SESSION_PATH) {
-      const claims = await screenRenderLink(
-        this.ctx.storage,
-        request.headers.get(RENDER_LINK_HEADER),
-        { pageId: metadata.pageId, now: Date.now() },
-      );
-      if (!claims) throw renderLinkRefusal();
-      const { session, expires_at } = await exchangeRenderLink(
-        this.ctx.storage,
-        claims,
-        metadata.owner,
-      );
-      logUsage(
-        {
-          action: "render.open",
-          surface: "browser-sync",
-          identity,
-          pageId: metadata.pageId,
-          outcome: "ok",
-        },
-        this.env,
-      );
-      return json({ page_id: metadata.pageId, session, expires_at });
-    }
-    const args = await pageArguments(request);
-    if (args.page_id !== metadata.pageId) throw new HttpError(400, "Invalid render reference");
-    if (path === RENDER_ASSET_PATH) {
-      if (!validAssetId(args.asset_id)) throw new HttpError(400, "Invalid render reference");
-      return json({ page_id: metadata.pageId });
-    }
-    return json({
-      page_id: metadata.pageId,
-      documentId: metadata.documentId,
-      documents: pageDocuments(
-        loadedPageValue(recordDocumentFormats(metadata), "document formats"),
-        metadata.documentId,
-        undefined,
-        this.sourcesView()
-          ? derivedDocumentId(loadedPageValue(this.sourcesUuid, "sources UUID"))
-          : undefined,
-        this.viewDocumentIds(),
-      ),
-      recordStorage: "automerge",
-      serverSenderId: this.serverSenderId,
-      canWrite: false,
-      access: { canRead: true, canWrite: false, canComment: false },
-    });
+  render(request: Request, identity: PageIdentity) {
+    return pageRender.render(this, request, identity);
   }
 
-  /**
-   * A render socket reads the Page and its sources and views and never its
-   * comments, writes nothing, takes no part in presence, and renews against
-   * its session capability: the hop's own header, verified again with its
-   * OAuth grant, never authenticate(). The rebuilt identity's leases are
-   * derived again, so the socket ends at the capability's `exp` at the
-   * latest.
-   */
   renderSocketTerms(request: Request): SocketTerms {
-    // Renewal accepts the admitted session and no other. The pin is its
-    // `jti`, which is exact: the session carries its link's id, the host
-    // signs one session per link (the consumed id refuses a second exchange),
-    // and the signature binds the id to that session's `exp`. Another valid
-    // cookie on the request carries another id and never counts.
-    const jti = this.renderSessionPins.get(request);
-    if (jti === undefined) throw renderSessionRefusal();
-    return {
-      requiredTypes: [PAGE_MODULE.type],
-      readableKinds: RENDER_READABLE_KINDS,
-      readOnly: true,
-      ephemeral: false,
-      renew: async () =>
-        withDomainAccess(
-          renderIdentity(
-            await verifyRenderSession(
-              this.ctx.storage,
-              renderSessionCandidates(request),
-              this.metadata?.pageId,
-              (grant) => oauthGrantActive(this.env, grant),
-              Date.now(),
-              jti,
-            ),
-          ),
-          this.env,
-        ),
-    };
+    return pageRender.renderSocketTerms(this, request);
   }
 
   /** The session a render socket's request was admitted with, by `jti`, for
@@ -3850,65 +3442,12 @@ export class Page {
     return claims;
   }
 
-  /** A one-time render link to this Page, or to one saved view when `viewId`
-   * is set (render-links.ts issueRenderLink). */
-  mintRenderLink(identity: PageIdentity, viewId: string | undefined) {
-    return issueRenderLink(this.ctx.storage, {
-      pageId: loadedPageValue(this.metadata, "metadata").pageId,
-      viewId,
-      identity,
-      origin: pagesPublicOrigin({
-        NOTEBOOK_CLOUD_PUBLIC_ORIGIN: loadedPageValue(
-          this.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN,
-          "public origin",
-        ),
-      }),
-    });
+  viewPreview(identity: PageIdentity, viewId: string) {
+    return pageRender.viewPreview(this, identity, viewId);
   }
 
-  /** Mint a one-time preview link for a saved view after the write commits
-   * (render-links.ts). Runs outside the persisted receipt so every retry gets
-   * a fresh link, and swallows minting failures so a committed write still
-   * reports success. */
-  async viewPreview(identity: PageIdentity, viewId: string) {
-    try {
-      return await this.mintRenderLink(identity, viewId);
-    } catch (error) {
-      logFailure(error, "render-preview");
-      return undefined;
-    }
-  }
-
-  /**
-   * `read_page` with `render: "link"`: a render link to the whole Page, or to
-   * one saved view when `view_id` is set. Nothing else mints one from a read,
-   * so ordinary reads mint nothing. The agent asked for the link, so each
-   * condition under which `set_view` leaves out its preview is a refusal here.
-   * It stores nothing, so a repeat makes another link. It records no member
-   * name and publishes no presence: a browser reads the link later.
-   */
-  async renderLink(identity: PageIdentity, args: Record<string, unknown>) {
-    if (!renderLinksEnabled(this.env)) throw renderUnavailable();
-    if (args.render === "image") throw renderUnavailable(true);
-    if (args.render !== "link")
-      throw new HttpError(400, 'render takes "link"', "invalid_arguments");
-    if (Object.keys(args).some((key) => !["page_id", "view_id", "render"].includes(key)))
-      throw new HttpError(
-        400,
-        "With render, read_page takes page_id and an optional view_id only",
-        "invalid_read_selector",
-      );
-    if (!canIssueRenderLink(identity)) throw renderLinkIneligible();
-    if (pageState(this.metadata) !== "active")
-      throw new HttpError(410, "Page is in Trash", "page_trashed");
-    const viewId = args.view_id;
-    if (viewId !== undefined) requireView(this.viewReads(), viewId);
-    const link = await this.mintRenderLink(identity, viewId as string | undefined);
-    return {
-      kind: "render_link",
-      page_id: loadedPageValue(this.metadata, "metadata").pageId,
-      ...link,
-    };
+  renderLink(identity: PageIdentity, args: Record<string, unknown>) {
+    return pageRender.renderLink(this, identity, args);
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -5088,27 +4627,8 @@ export class Page {
     }
   }
 
-  /**
-   * A creation that names an owner other than its caller: a Project member
-   * adding a Page to a Project another account owns (project-create.ts).
-   * The owner's Catalog vouches for it only while it holds the Page's
-   * pending entry with this caller as creator, which it reserves after
-   * deciding create_items for the caller. A forged owner, a Page reserved
-   * for someone else, or a finished creation is refused.
-   */
-  async requireDelegatedCreation(owner: unknown, pageId: unknown, identity: PageIdentity) {
-    if (typeof owner !== "string" || !owner) throw new HttpError(400, "Invalid owner");
-    const response = await this.env.CATALOGS.getByName(owner).fetch(
-      new Request("https://pages.internal/internal/location", {
-        method: "POST",
-        body: JSON.stringify({ creation_of: pageId }),
-      }),
-    );
-    if (!response.ok) throw new HttpError(403, "Document access denied");
-    const creation = await response.json();
-    if (creation?.page_id !== pageId || creation.creator !== identity.principal)
-      throw new HttpError(403, "Document access denied");
-    return creation;
+  requireDelegatedCreation(owner: unknown, pageId: unknown, identity: PageIdentity) {
+    return pageTools.requireDelegatedCreation(this, owner, pageId, identity);
   }
 
   /** The create_page receipt as an agent reads it: the created revision as a
@@ -5128,59 +4648,12 @@ export class Page {
     };
   }
 
-  /** This Page's revision handles, as the agent-edge reads use them:
-   * `handles([[doc, heads], ...])` names revisions, minting in one put when
-   * needed, `handle(doc, heads)` names one, and `heads(doc, handle, name)`
-   * resolves one. Runs in the Page's queue. */
   revisionTable() {
-    const storage = this.ctx.storage;
-    const handles = (requests: Parameters<typeof readRevisions>[1]) =>
-      readRevisions(storage, requests);
-    return {
-      handles,
-      handle: async (doc: string, heads: readonly string[]) => (await handles([[doc, heads]]))[0],
-      heads: (
-        doc: Parameters<typeof headsFor>[1],
-        handle: Parameters<typeof headsFor>[2],
-        name?: string,
-      ) => headsFor(storage, doc, handle, name),
-    };
+    return pageTools.revisionTable(this);
   }
 
-  /** `error` as an agent receives it. A revision refusal (stale_revision,
-   * edit_conflict, resync_required) carries the live Page heads in
-   * `details.current_heads`; they become `current_revision`, beside the
-   * comments document's `comment_revision`, so the caller holds both
-   * baselines without a read. Heads never leave the host: if a handle can't
-   * be minted, the refusal goes without one. Other errors pass through. */
-  async agentRefusal(caught: unknown) {
-    if (!isMap(caught)) return caught;
-    const error = caught;
-    if (
-      typeof error.code !== "string" ||
-      !["stale_revision", "edit_conflict", "resync_required"].includes(error.code) ||
-      !isMap(error.details)
-    )
-      return error;
-    const { current_heads, comment_heads: _comments, ...details } = error.details;
-    try {
-      const comments = this.commentsView();
-      const [current_revision, comment_revision] = Array.isArray(current_heads)
-        ? await this.revisionTable().handles([
-            [PAGE_DOC, current_heads],
-            ...(comments ? [[COMMENTS_DOC, A.getHeads(comments)] as const] : []),
-          ])
-        : [];
-      error.details = {
-        ...details,
-        ...(current_revision && { current_revision }),
-        ...(comment_revision && { comment_revision }),
-      };
-    } catch (failure) {
-      logFailure(failure, "page-revision");
-      error.details = details;
-    }
-    return error;
+  agentRefusal(caught: unknown) {
+    return pageTools.agentRefusal(this, caught);
   }
 
   /**
@@ -5196,570 +4669,20 @@ export class Page {
     }
   }
 
-  /**
-   * One tag put on or deleted from the Page, after the queue has released the
-   * request. The caller has edit access and the Page was not in Trash when the
-   * queue admitted it. The Page host only authorizes the call; it keeps no tag
-   * state, and no Durable Object does. Tags are rows in the D1 `page_tags`
-   * table, the only record of them (page-tags-store.ts), and never part of
-   * the document: this changes neither the Page's content nor its revision.
-   * Tags are a set, so a repeat changes nothing. The result is the Page's
-   * `tags` and whether this call changed them: `added` or `removed`. A Trash or
-   * purge between the admission and the write is fenced in D1; a timeout
-   * answers `tags_unavailable`, which doesn't say whether the write landed, and
-   * the same call is safe to repeat.
-   */
-  async writeTag(adding: boolean, identity: PageIdentity, pageId: string, tag: string) {
-    const db = await pageTagsDatabase(this.env, this.ctx);
-    try {
-      const result = adding
-        ? await addPageTag(db, {
-            pageId,
-            principal: identity.principal,
-            tag,
-            now: new Date().toISOString(),
-          })
-        : await removePageTag(db, { pageId, tag });
-      return { page_id: pageId, tag, ...result };
-    } catch (error) {
-      if (error instanceof HttpError) throw error;
-      logFailure(error, "page-tags");
-      throw tagsUnavailable();
-    }
+  writeTag(adding: boolean, identity: PageIdentity, pageId: string, tag: string) {
+    return pageTools.writeTag(this, adding, identity, pageId, tag);
   }
 
-  /**
-   * One manage_page_comment or reply_page_comment call, written to the
-   * comments document. It needs `comment`, never `edit`, and never changes
-   * the Page document. The receipt's `comment_revision` names the comments
-   * document after the write, and `revision` the Page revision it was based
-   * on, journaled with it: a browser edit landing meanwhile stays after it,
-   * so read_page_changes from it still returns that edit, and an exact retry
-   * returns the same handles. Only a comment on selected text names a Page
-   * `revision` in its request, to find the text.
-   */
-  async writeComment(request: Request, identity: PageIdentity, body: PageToolCall) {
-    loadedPageValue(this.policy, "access policy").account(identity, "comment");
-    this.commentsView();
-    const role = loadedPageValue(this.policy, "access policy").account(identity).role;
-    const operation = body.operation;
-    const args = body.arguments ?? {};
-    // A new message keeps what the client said about itself; an edit, resolve
-    // or delete stores none, so a changed label never conflicts with one.
-    const creates =
-      operation === "reply_page_comment" ||
-      args.action == null ||
-      args.action === "add" ||
-      args.action === "reply";
-    const agent = creates
-      ? agentFromProvenance("clientProvenance" in identity ? identity.clientProvenance : undefined)
-      : undefined;
-    // The Page snapshot a new comment anchors in. The guard captures it and
-    // the edit uses it, with no await between them.
-    let page: ReturnType<typeof pageDocument> | undefined;
-    let applied: string[] | undefined;
-    const receipt = await documentMutation({
-      storage: this.ctx.storage,
-      hostActorPrefix: loadedPageValue(this.plain, "sync host").hostActorPrefix,
-      handle: loadedPageValue(this.commentsHandle, "comments handle"),
-      doc: COMMENTS_DOC,
-      pageId: loadedPageValue(this.metadata, "metadata").pageId,
-      operation,
-      args,
-      identity,
-      agent,
-      baseRevision: (input) =>
-        passageComment(operation, { action: input.action, selected_text: input.selected_text })
-          ? input.revision
-          : undefined,
-      // Receipts carry no image prerequisites; this only re-checks access
-      // after the journal inspection awaited storage.
-      prepare: async () => {
-        loadedPageValue(this.policy, "access policy").account(
-          await authenticate(request, this.env),
-          "comment",
-        );
-      },
-      guard: (input, baseHeads) => {
-        page = pageDocument(loadedPageValue(this.handle, "document handle").doc());
-        // The Page's stamp gates both documents, as SyncHost's gate does. A
-        // recorded receipt still replays; this runs for new intents only.
-        requireSupportedSchema(page);
-        return guardCommentIntent(page, operation, input, baseHeads);
-      },
-      // The Page revision this write read, journaled with its receipt.
-      receiptFields: async (plan) => ({
-        revision: await plan.handle(
-          PAGE_DOC,
-          A.getHeads(loadedPageValue(page, "comment Page snapshot")),
-        ),
-      }),
-      onHeads: (heads) => (applied = heads),
-      pageHeads: () => A.getHeads(loadedPageValue(this.handle, "document handle").doc()),
-      apply: (draft, effectiveArgs) => {
-        try {
-          const action =
-            operation === "reply_page_comment" ? "reply" : (effectiveArgs.action ?? "add");
-          if (typeof action !== "string") throw Error("Unsupported comment action");
-          return applyComment(
-            commentsDocument(draft),
-            { ...effectiveArgs, action },
-            publicIdentity(identity),
-            undefined,
-            { page, role, agent },
-          );
-        } catch (error) {
-          throw Object.assign(
-            new HttpError(
-              isMap(error) && typeof error.status === "number" ? error.status : 400,
-              error instanceof Error ? error.message : String(error),
-              isMap(error) && typeof error.code === "string"
-                ? error.code
-                : "invalid_comment_selector",
-            ),
-            isMap(error) && isMap(error.details) && { details: error.details },
-          );
-        }
-      },
-      flush: () => this.flush(),
-    });
-    loadedPageValue(this.commentsHandle, "comments handle").broadcast({
-      kind: "tool-edit",
-      identity: {
-        ...publicIdentity(identity),
-        ...("agent" in identity && identity.agent && { agent: identity.agent }),
-        ...("session" in identity && identity.session && { session: identity.session }),
-      },
-      heads: applied,
-      comments: true,
-    });
-    if (operation === "reply_page_comment" || args.action === "reply")
-      this.activity?.clearCommentActivity(identity, args.thread_id);
-    return receipt;
+  writeComment(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return pageTools.writeComment(this, request, identity, body);
   }
 
-  /**
-   * One edit_page batch of set_source operations, written to the sources
-   * document (model/sources-doc.ts) through the journal. The caller holds
-   * edit access. The request names the Page `revision` it read, fenced like
-   * any edit_page write, but a source write never conflicts with a Page
-   * change: a Page revision that isn't current still writes. Each operation
-   * names the source revision its caller saw instead.
-   *
-   * A journaled source write whose apply didn't finish (its barrier failed)
-   * is replayed first, so a new write checks source revisions against every
-   * write that has a receipt. For a new intent, `prepare` checks the batch
-   * against the sources the Page holds (none before its document exists),
-   * checks that every named asset is a dataset stored on this Page, takes its
-   * media type from the stored record, and only then creates the sources
-   * document when the Page has none (sources-lifecycle.ts), so a refused
-   * write creates nothing. Until then the journal reads the fixed genesis.
-   * The receipt's `sources_revision` names the sources document after the
-   * write, and each edit the source's new `source_revision`; an exact retry
-   * replays it.
-   *
-   * A set_source with inline `text` (inline-sources.ts) is journaled as the
-   * asset_id operation of its bytes, with its media type in the fingerprinted
-   * arguments, and `prepare` stores those bytes, as an upload of them would
-   * be stored, after the source revisions, the other assets and the caller's
-   * access are checked, and before its own asset is read back or the intent
-   * journaled.
-   */
-  async writeSources(request: Request, identity: PageIdentity, body: PageToolCall) {
-    let args, inline;
-    try {
-      ({ args, inline } = await inlineSourceArguments(body.arguments ?? {}));
-    } catch (error) {
-      throw sourceRefusal(error);
-    }
-
-    const mediaTypes = new Map<string, string>();
-    let importWarnings: Awaited<ReturnType<typeof sourceImportWarnings>> = [];
-    // Stored on the source as its writer's agent, so the retry fingerprint
-    // covers it, as a comment's does.
-    const agent = agentFromProvenance(
-      "clientProvenance" in identity ? identity.clientProvenance : undefined,
-    );
-    await this.sourcesDocumentId();
-    if (this.sourcesView() && this.pageEditable())
-      await recoverDocumentMutations(
-        this.ctx.storage,
-        loadedPageValue(this.sourcesHandle, "sources handle"),
-        () => this.flush(),
-        SOURCES_DOC,
-      );
-    let genesis: A.Doc<Record<string, unknown>> | undefined;
-    const handle: import("./mutations.ts").DocumentHandle = {
-      doc: () =>
-        this.sourcesView() ??
-        (genesis ??= SOURCES_MODULE.derived.genesis(
-          loadedPageValue(this.sourcesUuid, "sources UUID"),
-        )),
-      update: (fn, options) =>
-        loadedPageValue(this.sourcesHandle, "sources handle").update(fn, options),
-    };
-    try {
-      const receipt = await documentMutation({
-        storage: this.ctx.storage,
-        hostActorPrefix: loadedPageValue(this.plain, "sync host").hostActorPrefix,
-        handle,
-        doc: SOURCES_DOC,
-        // edit_page's nonces share one lane, whichever document a batch writes.
-        lane: PAGE_DOC,
-        // A named upload is fenced by create-only source_revision. Its caller
-        // has read no Page revision. Ordinary edits keep their revision check.
-        ...(body.operation === ASSET_UPLOAD_OPERATION && { baseRevision: () => undefined }),
-        pageId: loadedPageValue(this.metadata, "metadata").pageId,
-        operation: body.operation,
-        args,
-        identity,
-        agent,
-        // The Page's stamp gates every document of the Page, as SyncHost's
-        // gate does, so it is checked before the intent is journaled. A
-        // recorded receipt still replays.
-        guard: (input) => {
-          requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
-          return input;
-        },
-        schemaDoc: () => loadedPageValue(this.handle, "document handle").doc(),
-        pageHeads: () => A.getHeads(loadedPageValue(this.handle, "document handle").doc()),
-        prepare: async () => {
-          let checkedBatch;
-          try {
-            checkedBatch = validatedSourceBatch(args.operations);
-            checkValidatedSources(handle.doc(), checkedBatch.operations);
-          } catch (error) {
-            throw sourceRefusal(error);
-          }
-          const checkAsset = async ({ assetId }: { assetId: string }) => {
-            const dataset = await requireStoredDatasetAsset(this.env.PAGES_ASSETS, {
-              pageId: loadedPageValue(this.metadata, "metadata").pageId,
-              assetId,
-              mediaType: null, // Sources may bind any admitted non-image asset.
-            });
-            mediaTypes.set(assetId, dataset.mime_type);
-          };
-          // Validate ordinary (non-inline, non-hinted) assets before asking the
-          // gateway to copy any upstream source so a predictably invalid mixed
-          // batch never publishes copied bytes to destination storage.
-          const hintedSet = new Set(
-            Array.isArray(body.asset_hints)
-              ? body.asset_hints.filter((id): id is string => typeof id === "string")
-              : [],
-          );
-          for (const assetId of checkedBatch.assetIds) {
-            if (!inline.has(assetId) && !hintedSet.has(assetId)) await checkAsset({ assetId });
-          }
-          const resolvedCopies = parseSourceCopies(body.source_copies);
-          const missingSourceCopies = checkedBatch.operations
-            .filter(
-              (op) => op.op === "set_source" && op.source_from && !resolvedCopies.has(op.source_id),
-            )
-            .map((op) => op.source_id);
-          if (missingSourceCopies.length) throw new SourceCopyRequired(missingSourceCopies);
-          for (const op of checkedBatch.operations) {
-            if (op.op === "set_source" && op.source_from) {
-              const copied = resolvedCopies.get(op.source_id);
-              if (copied) await checkAsset({ assetId: copied.asset_id });
-            }
-          }
-          // As for a Page edit, a missing asset with an asset_from asks the
-          // gateway to copy it. Inline text names no asset until it is stored.
-          await checkHintedAssets(
-            checkedBatch.assetIds
-              .filter((assetId) => !inline.has(assetId) && hintedSet.has(assetId))
-              .map((assetId) => ({ assetId })),
-            body.asset_hints,
-            checkAsset,
-          );
-          if (inline.size) {
-            // Inline text is stored after every check that can refuse
-            // without it, access included, and its stored record is read
-            // back as an uploaded asset's is.
-            loadedPageValue(this.policy, "access policy").account(
-              await this.identify(request),
-              true,
-            );
-            await storeInlineSources(
-              this.env.PAGES_ASSETS,
-              loadedPageValue(this.metadata, "metadata").pageId,
-              inline,
-            );
-            const cache = this.sourceBytesCache();
-            if (cache) for (const [assetId, { bytes }] of inline) cache.put(assetId, bytes);
-            for (const assetId of inline.keys()) await checkAsset({ assetId });
-          }
-          // Each loaded view that follows a module this batch changes is
-          // checked against the new code; its findings are warnings.
-          const resolvedOps = checkedBatch.operations.map((op) => {
-            if (op.op === "set_source" && op.source_from) {
-              const copied = resolvedCopies.get(op.source_id);
-              if (copied) return { ...op, asset_id: copied.asset_id };
-            }
-            return op;
-          });
-          importWarnings = await sourceImportWarnings({
-            operations: resolvedOps,
-            mediaTypes,
-            views: this.servedViews().map(([viewId]) => {
-              try {
-                return readView(this.viewDoc(viewId), viewId);
-              } catch {
-                return undefined;
-              }
-            }),
-            sourcesDoc: handle.doc(),
-            readImports: this.moduleReader(),
-          });
-          // Access can change while the asset records are read.
-          loadedPageValue(this.policy, "access policy").account(await this.identify(request), true);
-          await this.sourcesEvent({ type: "create", recorded: recordNamesSources(this.metadata) });
-        },
-        apply: (draft, effectiveArgs) => {
-          try {
-            return {
-              edits: setSources(draft, effectiveArgs.operations, {
-                mediaTypes,
-                by: authorOf(publicIdentity(identity), agent),
-                resolvedCopies: parseSourceCopies(body.source_copies),
-              }).map((edit, index) =>
-                importWarnings[index]?.length ? { ...edit, warnings: importWarnings[index] } : edit,
-              ),
-            };
-          } catch (error) {
-            throw sourceRefusal(error);
-          }
-        },
-        flush: () => this.flush(),
-      });
-      // Summarize each named dataset now, so the first read of the source
-      // finds its summary stored. A replayed receipt names no new asset.
-      for (const [assetId, mediaType] of mediaTypes)
-        if (mediaType === PARQUET_MEDIA_TYPE) this.ctx.waitUntil(this.datasetSummary(assetId));
-      return receipt;
-    } finally {
-      if (genesis) A.free(genesis);
-    }
+  writeSources(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return pageTools.writeSources(this, request, identity, body);
   }
 
-  /** The pre-slot checks of set_view `op`, then its view slot: the Page's
-   * stamp, the operation against the view as it stands, the cap, room in
-   * the journal and the caller's access, then the view's document (created
-   * when the Page has none under this id). Every refusal known in advance
-   * comes before the slot is taken, so a write that fails after it fails
-   * from I/O or a crash; its slot stays, unlisted until a write lands, and
-   * the next boot releases it if none does. An executable view's modules
-   * are read and their imports checked (view-imports.ts) after the
-   * operation and before the slot. Returns the warnings that check gives
-   * the edit, or false, having taken nothing, when it first finished a
-   * release a boot or an earlier write left unfinished: the caller runs it
-   * again, since the release awaited storage. */
-  async takeViewSlot(
-    request: Request,
-    identity: PageIdentity,
-    op: Record<string, unknown> & { view_id: string },
-    args: Record<string, unknown>,
-    handle: import("./mutations.ts").DocumentHandle,
-  ): Promise<false | { warnings: Awaited<ReturnType<typeof viewImportCheck>> }> {
-    const viewId = op.view_id;
-    requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
-    let warnings;
-    try {
-      const sourcesDoc = this.sourcesView();
-      const checked = validateViewOperation(op);
-      checkViewBindings(handle.doc(), checked, sourcesDoc);
-      warnings = await viewImportCheck(checked, {
-        sourcesDoc,
-        readImports: this.moduleReader(),
-      });
-    } catch (error) {
-      throw viewRefusal(error);
-    }
-    const taken = await this.viewSlot(async () => {
-      const listed = await this.storedViewIds();
-      if (!listed.includes(viewId) && listed.length >= MAX_VIEWS)
-        throw Object.assign(
-          new HttpError(
-            400,
-            `A Page holds up to ${MAX_VIEWS} views, and this one holds ${listed.join(", ")}. Rewrite one of them with set_view and its view_revision.`,
-            "view_limit",
-          ),
-          { details: { view_ids: listed } },
-        );
-      // The journal's own check stays the check of record; this one is
-      // generous, so it refuses before the slot.
-      await requireJournalRoom(this.ctx.storage, {
-        bytes: 2 * operationEntryBytes("", args) + 4096,
-      });
-      // Access can change while the view list is read. The credential is the
-      // request's own, so it names the principal the write is attributed to,
-      // or the write is refused.
-      const current = await authenticate(request, this.env);
-      if (current.principal !== identity.principal)
-        throw new HttpError(403, "Document access denied");
-      loadedPageValue(this.policy, "access policy").account(current, true);
-      const entry = await this.viewEntry(viewId);
-      try {
-        // Until a release a boot or an earlier write left unfinished ends,
-        // the id takes no write.
-        if (entry.state.name === "releasing") {
-          try {
-            await this.viewEvent(viewId, { type: "release" });
-          } catch (error) {
-            logFailure(error, "view-release");
-            throw new HttpError(
-              503,
-              `The view "${viewId}" is still being cleared after a failed write. Try again shortly.`,
-              "view_unavailable",
-            );
-          }
-          return false;
-        }
-        await this.viewEvent(viewId, { type: "create", recorded: listed.includes(viewId) });
-        return true;
-      } finally {
-        this.forgetIdleView(viewId);
-      }
-    });
-    return taken ? { warnings } : false;
-  }
-
-  /** A reader of module imports for one write's import check, over this
-   * Page's warm source-bytes LRU with R2 fallback (view-imports.ts). */
-  moduleReader() {
-    const cache = this.sourceBytesCache();
-    return createModuleReader({
-      get: cache ? (assetId) => cache.readModuleObject(assetId) : undefined,
-      onError: (error) => logFailure(error, "view-module-read"),
-    });
-  }
-
-  /**
-   * One edit_page set_view: the view's document (model/view-doc.ts),
-   * written through the journal. The caller holds edit access. Like a source
-   * write, it names the Page `revision` it read, fenced like any edit_page
-   * write, and never conflicts with a Page change; the operation's
-   * `view_revision` is the revision it checks instead.
-   *
-   * A journaled write to this view whose apply didn't finish is replayed
-   * first. For a new intent, `prepare` checks the operation, its spec
-   * (shared/view-spec.ts) and its bindings against the Page's sources,
-   * then, in the slot queue, the view cap and the caller's access, and only
-   * then creates the view's document when the Page has none under this id
-   * (view-lifecycle.ts). Until then the journal reads the fixed genesis
-   * and the host holds no entry for the view. The journal's room is checked
-   * before the slot too, so a write that fails after it fails from I/O or a
-   * crash: its slot stays unlisted until a write lands, and the next boot
-   * releases it if none does. A view whose key names a format this build
-   * doesn't write is refused first. The receipt's `view_revision` is the
-   * view's revision after the write; an exact retry replays it.
-   */
-  async writeView(request: Request, identity: PageIdentity, body: PageToolCall) {
-    const args = body.arguments ?? {};
-    const raw: unknown = Array.isArray(args.operations) ? args.operations[0] : undefined;
-    // The view id names the document, so it is checked before anything
-    // else; the rest is checked in `prepare`, against the stored view.
-    try {
-      if (!isMap(raw) || !validViewId(raw.view_id)) validateViewOperation(raw);
-    } catch (error) {
-      throw viewRefusal(error);
-    }
-    if (!isMap(raw) || !validViewId(raw.view_id)) throw Error("Missing validated view ID");
-    const viewId = raw.view_id;
-    const op = { ...raw, view_id: viewId };
-    const doc = keyedDoc(VIEW_MODULE, viewId);
-    const unsupported = await this.viewFormatRefusal(viewId);
-    if (unsupported) throw unsupported;
-    // Stored as the view's producer, so the retry fingerprint covers it, as
-    // a source's does.
-    const agent = agentFromProvenance(
-      "clientProvenance" in identity ? identity.clientProvenance : undefined,
-    );
-    const uuid =
-      this.views?.get(viewId)?.uuid ??
-      (await viewDocUuid(loadedPageValue(this.metadata, "metadata").pageId, viewId));
-    if (this.viewDoc(viewId) && this.pageEditable())
-      await recoverDocumentMutations(
-        this.ctx.storage,
-        loadedPageValue(this.views?.get(viewId)?.handle, "view handle"),
-        () => this.flush(),
-        doc,
-      );
-    let genesis: A.Doc<Record<string, unknown>> | undefined;
-    let viewRevision: string | undefined;
-    let warnings: Awaited<ReturnType<typeof viewImportCheck>> = [];
-    const handle: import("./mutations.ts").DocumentHandle = {
-      doc: () => this.viewDoc(viewId) ?? (genesis ??= VIEW_MODULE.derived.genesis(uuid)),
-      update: (fn, options) =>
-        loadedPageValue(this.views?.get(viewId)?.handle, "view handle").update(fn, options),
-    };
-    try {
-      const receipt = await documentMutation({
-        storage: this.ctx.storage,
-        hostActorPrefix: loadedPageValue(this.plain, "sync host").hostActorPrefix,
-        handle,
-        doc,
-        // edit_page's nonces share one lane, whichever document a batch writes.
-        lane: PAGE_DOC,
-        pageId: loadedPageValue(this.metadata, "metadata").pageId,
-        operation: body.operation,
-        args,
-        identity,
-        agent,
-        // The Page's stamp gates every document of the Page, as SyncHost's
-        // gate does, so it is checked before the intent is journaled. A
-        // recorded receipt still replays.
-        guard: (input) => {
-          requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
-          return input;
-        },
-        schemaDoc: () => loadedPageValue(this.handle, "document handle").doc(),
-        pageHeads: () => A.getHeads(loadedPageValue(this.handle, "document handle").doc()),
-        prepare: async () => {
-          // A release this write finishes first awaits storage, so every
-          // check runs again after it, from the top. A release only runs
-          // from `releasing`, so the second pass takes the slot or refuses.
-          let taken;
-          while (!(taken = await this.takeViewSlot(request, identity, op, args, handle)));
-          ({ warnings } = taken);
-        },
-        apply: (draft, effectiveArgs) => {
-          try {
-            const edit = setView(
-              viewDocument(draft),
-              Array.isArray(effectiveArgs.operations) ? effectiveArgs.operations[0] : undefined,
-              {
-                catalogRevision: LIBRARY_CATALOG_REVISION,
-                sourcesDoc: this.sourcesView(),
-                by: authorOf(publicIdentity(identity), agent),
-              },
-            );
-            viewRevision = edit.view_revision;
-            // The import check's findings, journaled with the receipt.
-            return { edits: [warnings.length ? { ...edit, warnings } : edit] };
-          } catch (error) {
-            throw viewRefusal(error);
-          }
-        },
-        receiptFields: async () => ({ view_revision: viewRevision }),
-        flush: () => this.flush(),
-      });
-      // The preview link is minted when forming the authorized response,
-      // outside the persisted receipt: each retry gets a fresh unspent URL,
-      // flag changes take effect immediately, Project content and ineligible
-      // credentials get none, and a minting failure never fails the save.
-      const preview =
-        receipt &&
-        !body.project_content &&
-        renderLinksEnabled(this.env) &&
-        canIssueRenderLink(identity) &&
-        pageState(this.metadata) === "active"
-          ? await this.viewPreview(identity, viewId)
-          : undefined;
-      return preview ? { ...receipt, preview } : receipt;
-    } finally {
-      if (genesis) A.free(genesis);
-    }
+  writeView(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return pageTools.writeView(this, request, identity, body);
   }
 
   /** Owner or a valid viewer/editor grant on the deleted metadata. A role
@@ -5798,755 +4721,36 @@ export class Page {
     return withAdmissionReason(new HttpError(404, "Page not found"), "page_deleted");
   }
 
-  /** The state page-lifecycle.ts reads: the installed record, the
-   * memory-only commit phase and the deletion barrier flag.
-   */
   lifecycleState() {
-    return hostState({
-      metadata: this.metadata,
-      pending: this.pendingLifecycle,
-      deletionFinished: this.deletionFinished,
-    });
+    return pageLifecycleHost.lifecycleState(this);
   }
 
-  /** The Page's current lifecycle state, projected into the owner's Catalog
-   * even when a retry replays an older receipt.
-   */
   lifecycleCurrent() {
-    const state = pageState(this.metadata);
-    return {
-      page_id: loadedPageValue(this.metadata, "metadata").pageId,
-      state,
-      revision: loadedPageValue(this.metadata, "metadata").lifecycleRevision ?? 0,
-      ...(state !== "deleted" &&
-        (this.handle || this.pageTitle() !== undefined) && {
-          title: catalogTitle(this.pageTitle()),
-        }),
-      ...(state === "trashed" && publicTrash(trashedMetadata(this.metadata))),
-    };
+    return pageLifecycleHost.lifecycleCurrent(this);
   }
 
-  lifecycleResponse(receipt: unknown) {
-    return json({ receipt, current: this.lifecycleCurrent() });
+  lifecycle(request: Request, identity: PageIdentity, route: keyof typeof LIFECYCLE_OPERATIONS) {
+    return pageLifecycleHost.lifecycle(this, request, identity, route);
   }
 
-  /** Interpret an owner Catalog's trash, restore or purge request. run() has
-   * settled any pending commit, hidden a trashed Page from everyone without a
-   * grant, and loaded a trashed Page's document. This observes what the
-   * transition reads, steps page-lifecycle, and runs its effects in order.
-   */
-  async lifecycle(
-    request: Request,
-    identity: PageIdentity,
-    route: keyof typeof LIFECYCLE_OPERATIONS,
-  ) {
-    requireWrite(identity);
-    const owner = pageRelation(this.metadata, identity.principal) === "owner";
-    const actor = owner
-      ? "owner"
-      : this.disclosesDeletion(identity.principal)
-        ? "member"
-        : "stranger";
-    // A non-owner is refused before the body is read.
-    if (!owner) {
-      const type = route === "purge" ? "purgeConfirm" : route;
-      return this.lifecycleReply(
-        pageLifecycle.step(this.lifecycleState(), { type, actor }).response,
-      );
-    }
-    const args = await pageArguments(request);
-    if (args.page_id !== loadedPageValue(this.metadata, "metadata").pageId)
-      throw new HttpError(400, "Invalid page_id");
-    const type =
-      route !== "purge" ? route : args.action === "preview" ? "purgePreview" : "purgeConfirm";
-    const event: LifecycleRequestEvent = { type, actor };
-    const context: LifecycleContext = { identity };
-    if (event.type !== "purgePreview") {
-      const key = await operationKey(args, identity, "lifecycle");
-      // The Catalog adds compare-and-set controls; they never change identity.
-      const { expected_revision: _expected, replay_only: _replay, ...requested } = args;
-      const digest = await fingerprint(LIFECYCLE_OPERATIONS[route], requested, identity);
-      const recorded = await this.ctx.storage.get<LifecycleJournalEntry>(lifecycleReceiptKey(key));
-      Object.assign(context, { key, digest, recorded });
-      event.key = !recorded ? "fresh" : recorded.fingerprint === digest ? "recorded" : "conflict";
-      if (recorded && event.key === "recorded") event.recorded = summarizeReceipt(recorded.receipt);
-      if (args.expected_revision !== undefined) {
-        // A malformed revision never matches, so it is superseded like a
-        // request whose slot the Catalog could not hold.
-        if (
-          typeof args.expected_revision === "number" &&
-          Number.isSafeInteger(args.expected_revision) &&
-          args.expected_revision >= 0
-        )
-          event.expected = args.expected_revision;
-        else event.replayOnly = true;
-      }
-      if (args.replay_only === true) event.replayOnly = true;
-      if (
-        event.type === "purgeConfirm" &&
-        pageState(this.metadata) === "deleted" &&
-        loadedPageValue(this.metadata, "metadata").deletion
-      )
-        event.deletion = summarizeReceipt(
-          loadedPageValue(this.deletionReceipt(), "deletion receipt"),
-        );
-    }
-    // A comments guard compares against the loaded comments document, which
-    // a record in a format this build doesn't write never opens.
-    if (type === "trash" && Array.isArray(args.base_comment_heads) && !this.formatRefusal())
-      await this.loadComments();
-    // A caller's trash may name a revision handle, resolved here through the
-    // same fence as an edit, before the head guard: a malformed one is
-    // invalid, and one that is unknown, pruned, or minted at or before the
-    // receipt horizon needs a fresh read. A browser session names the heads it
-    // shows instead (BROWSER_TRASH_GUARD; the gateway refuses them from any
-    // other credential), never both. delete_project's own trash sends heads
-    // with base_comment_heads.
-    let callerHeads: unknown;
-    if (type === "trash" && args.base_comment_heads === undefined && args.base_heads !== undefined)
-      callerHeads = args.revision === undefined ? args.base_heads : "invalid";
-    else if (
-      type === "trash" &&
-      args.base_comment_heads === undefined &&
-      args.revision !== undefined
-    )
-      try {
-        const { horizon } = await revisionClock(this.ctx.storage);
-        callerHeads = await fencedHeads(this.ctx.storage, PAGE_DOC, args.revision, horizon);
-      } catch (error) {
-        if (
-          typeof error === "object" &&
-          error !== null &&
-          "code" in error &&
-          error.code === "invalid_revision"
-        )
-          callerHeads = "invalid";
-        else if (
-          typeof error === "object" &&
-          error !== null &&
-          "code" in error &&
-          error.code === "resync_required"
-        )
-          callerHeads = "unknown";
-        else throw error;
-      }
-    const callerCheck = (doc: A.Doc<unknown>): HeadsCheck =>
-      callerHeads === "invalid"
-        ? "invalid"
-        : callerHeads === "unknown"
-          ? "unknown"
-          : headsCheck(doc, callerHeads);
-    let state = this.lifecycleState();
-    if (
-      event.type === "purgeConfirm" &&
-      event.key === "fresh" &&
-      state.name === "trashed" &&
-      !isSuperseded(state, event)
-    ) {
-      const verified = this.metadata;
-      // Null for a Page whose documents this host doesn't open.
-      const doc = this.handle?.doc() ?? null;
-      event.preview = await checkPurgePreview(
-        this.ctx.storage,
-        trashedMetadata(verified),
-        doc,
-        identity.principal,
-        args.preview_token,
-      );
-      // Verification awaited crypto and storage. Recheck the live document and
-      // record in the same synchronous step that tombstones the Page. While
-      // trashed the policy refuses every sync write, so this only catches a
-      // change accepted before Trash that applied late.
-      if (
-        event.preview === "valid" &&
-        (this.metadata !== verified ||
-          (doc &&
-            !sameHeads(
-              A.getHeads(loadedPageValue(this.handle, "document handle").doc()),
-              A.getHeads(doc),
-            )))
-      )
-        event.preview = "changed";
-      state = this.lifecycleState();
-    }
-    // No await from the head guard to the policy-visible record.
-    if (event.type === "trash") {
-      const unopened = Boolean(this.formatRefusal());
-      // A caller's trash: a Page whose documents this host doesn't open has
-      // no revision to match, so a trash without one proceeds and one with
-      // it is invalid. delete_project's own trash sends base_comment_heads,
-      // null when the deletion read a record whose documents this host
-      // doesn't open; it applies only while the host still opens exactly
-      // what the deletion read, at those heads.
-      const checks: HeadsCheck[] =
-        args.base_comment_heads === undefined
-          ? [
-              this.handle
-                ? callerCheck(this.handle.doc())
-                : unopened && callerHeads === undefined
-                  ? "absent"
-                  : "invalid",
-            ]
-          : (args.base_comment_heads === null) !== unopened
-            ? ["mismatch"]
-            : unopened
-              ? ["absent"]
-              : [
-                  this.handle ? headsCheck(this.handle.doc(), args.base_heads) : "invalid",
-                  commentHeadsCheck(this.commentsHandle?.doc(), args.base_comment_heads),
-                ];
-      event.heads = checks.includes("invalid")
-        ? "invalid"
-        : checks.includes("mismatch")
-          ? "mismatch"
-          : checks[0];
-    }
-    const result = pageLifecycle.step(state, event);
-    if (result.effects.length) {
-      this.prepareLifecycle(type, state, context);
-      await this.applyLifecycle(result.effects, context);
-    }
-    return this.lifecycleReply(result.response, context);
+  applyLifecycle(effects: readonly LifecycleEffect[], context: LifecycleContext = {}) {
+    return pageLifecycleHost.applyLifecycle(this, effects, context);
   }
 
-  /** Build the records a transition commits: the next record, its receipt,
-   * and the pending commit that `begin` installs.
-   */
-  prepareLifecycle(
-    type: LifecycleRequestEvent["type"],
-    state: PageLifecycleState,
-    context: LifecycleContext,
-  ) {
-    if (type === "purgePreview") return;
-    const key = loadedPageValue(context.key, "operation key");
-    const digest = loadedPageValue(context.digest, "operation digest");
-    const identity = loadedPageValue(context.identity, "request identity");
-    const metadata = loadedPageValue(this.metadata, "metadata");
-    const pageId = metadata.pageId;
-    const revision = metadata.lifecycleRevision ?? 0;
-    if (type === "trash") {
-      if (state.name === "trashed") {
-        context.record = this.lifecycleRecord(
-          "trash_page",
-          digest,
-          trashedMetadata(metadata).trash.receipt,
-        );
-        context.receipt = context.record.receipt;
-        return;
-      }
-      const now = new Date().toISOString();
-      const receipt: LifecycleReceipt = {
-        page_id: pageId,
-        state: "trashed",
-        trashed: true,
-        title: catalogTitle(this.pageTitle()),
-        trashed_at: now,
-        trashed_by: identity.principal,
-        trash_root_id: pageId,
-      };
-      const next = {
-        ...metadata,
-        deleted: true,
-        lifecycleRevision: revision + 1,
-        trash: trashRecord({ pageId, principal: identity.principal, now, receipt }),
-        // Builds that predate Trash read only `deletion`: their delete retry
-        // conflicts, and a fresh key completes an ordinary permanent deletion.
-        deletion: { key, fingerprint: digest, receipt: { page_id: pageId, deleted: true } },
-      };
-      context.next = next;
-      context.pending = {
-        operation: "trash_page",
-        key,
-        record: this.lifecycleRecord("trash_page", digest, receipt, revision + 1),
-        metadata: next,
-      };
-      context.receipt = receipt;
-      return;
-    }
-    if (type === "restore") {
-      const title = catalogTitle(this.pageTitle());
-      if (state.name === "active") {
-        context.record = this.lifecycleRecord("restore_page", digest, {
-          page_id: pageId,
-          state: "active",
-          restored: false,
-          title,
-        });
-        context.receipt = context.record.receipt;
-        return;
-      }
-      const { trash: _trash, deletion: _deletion, ...rest } = metadata;
-      const next = { ...rest, deleted: false, lifecycleRevision: revision + 1 };
-      // Where the Page returns is the owner's Catalog's decision; it adds the
-      // location to this receipt.
-      const receipt: LifecycleReceipt = {
-        page_id: pageId,
-        state: "active",
-        restored: true,
-        title,
-        restored_at: new Date().toISOString(),
-      };
-      context.pending = {
-        operation: "restore_page",
-        key,
-        record: this.lifecycleRecord("restore_page", digest, receipt, revision + 1),
-        metadata: next,
-      };
-      context.receipt = receipt;
-      return;
-    }
-    // A deleted record repeats its barriers; nothing new is recorded.
-    if (type === "purgeConfirm" && state.name === "trashed") {
-      const receipt = { page_id: pageId, deleted: true, purged: true };
-      context.next = {
-        ...metadata,
-        lifecycleRevision: revision + 1,
-        purged: { purged_at: new Date().toISOString(), purged_by: identity.principal },
-        deletion: { key, fingerprint: digest, receipt },
-      };
-      context.pending = {
-        operation: "purge_page",
-        key,
-        record: this.lifecycleRecord("purge_page", digest, receipt, revision + 1),
-      };
-      context.receipt = receipt;
-    }
+  settleLifecycle() {
+    return pageLifecycleHost.settleLifecycle(this);
   }
 
-  /** Run page-lifecycle effects in order. If one fails, a begun phase stays in
-   * `pendingLifecycle` and the next request repeats its sequence (commitOk).
-   */
-  async applyLifecycle(effects: readonly LifecycleEffect[], context: LifecycleContext = {}) {
-    for (const effect of effects) await this.lifecycleEffect(effect, context);
+  lifecycleReply(replyFromMachine: LifecycleResponse | undefined, context: LifecycleContext = {}) {
+    return pageLifecycleHost.lifecycleReply(this, replyFromMachine, context);
   }
 
-  async lifecycleEffect(effect: LifecycleEffect, context: LifecycleContext) {
-    const pending = this.pendingLifecycle;
-    switch (effect.type) {
-      case "withdrawAccess":
-        // Access is withdrawn before the record is durable, like an ACL
-        // reduction. Disconnected peers rebroadcast profiles as they close.
-        this.metadata = loadedPageValue(context.next, "next lifecycle record");
-        return;
-      case "begin":
-        this.pendingLifecycle = loadedPageValue(context.pending, "pending lifecycle");
-        return;
-      case "restrictIndex":
-        // Removes non-owner listing rows before the record is durable.
-        if (catalogIndexEpoch(this.env))
-          await this.restrictIndex(loadedPageValue(this.metadata, "metadata"), undefined);
-        return;
-      case "putRecord":
-        if (!effect.receipt) await this.ctx.storage.put("host/document", this.metadata);
-        else if (pending)
-          await this.commitLifecycle(
-            pending.key,
-            pending.record,
-            effect.record ? (pending.metadata ?? this.metadata) : undefined,
-          );
-        else
-          await this.commitLifecycle(
-            loadedPageValue(context.key, "operation key"),
-            loadedPageValue(context.record, "lifecycle receipt"),
-          );
-        return;
-      case "sync":
-        await this.ctx.storage.sync();
-        return;
-      case "install":
-        if (context.intent) {
-          this.metadata = context.intent.metadata;
-          this.observeActivity();
-        } else this.metadata = loadedPageValue(pending?.metadata, "pending lifecycle metadata");
-        return;
-      case "refreshAccess":
-        loadedPageValue(this.plain, "sync host").refresh();
-        this.activity?.prune();
-        return;
-      case "projectTitle":
-        // The restore commit already recorded the observation. Deliver it
-        // with its original time, including after a retry or a restart.
-        await this.deliverTitleProjection();
-        this.searchPush?.request();
-        this.searchPush?.pump();
-        this.commentInbox?.request();
-        this.commentInbox?.pump();
-        return;
-      case "retireIndex":
-        await this.retireIndex();
-        // A trashed Page leaves its readers' search indexes once its record
-        // is durable. A deletion stopped the writer at `closePolicy` or
-        // `dropDocument`; retireIndex sends its removals.
-        if (pageState(this.metadata) === "trashed") {
-          this.searchPush?.request();
-          this.searchPush?.pump();
-          this.commentInbox?.request();
-          this.commentInbox?.pump();
-        }
-        return;
-      case "closePolicy":
-        this.contentActivity?.stop();
-        this.projectLease?.stop();
-        this.pageCard?.stop();
-        this.searchPush?.stop();
-        this.commentInbox?.stop();
-        this.scheduledAlarmAt = undefined;
-        this.unwatchContent();
-        this.activity?.close();
-        loadedPageValue(this.plain, "sync host").disconnectAll();
-        return;
-      case "deleteDocument": {
-        await this.forgetContent();
-        // Every document goes together: the Page, its comments, its sources
-        // and its views. From metadata and the view list, not loaded
-        // handles: a deleted Page boots without them.
-        const sourcesId =
-          (recordNamesSources(this.metadata) || this.sourcesHandle) &&
-          (await this.sourcesDocumentId());
-        // Every listed view, and any served whose record step didn't finish.
-        const viewIds = new Set([
-          ...(await this.storedViewIds()),
-          ...this.servedViews().map(([viewId]) => viewId),
-        ]);
-        const viewDocumentIds = [];
-        for (const viewId of viewIds)
-          viewDocumentIds.push(
-            derivedDocumentId(
-              this.views?.get(viewId)?.uuid ??
-                (await viewDocUuid(loadedPageValue(this.metadata, "metadata").pageId, viewId)),
-            ),
-          );
-        await loadedPageValue(this.repo, "document repository").delete(
-          loadedPageValue(this.metadata, "metadata").documentId,
-        );
-        if (this.commentsUuid)
-          await loadedPageValue(this.repo, "document repository").delete(
-            commentsDocumentId(this.commentsUuid),
-          );
-        if (sourcesId) await loadedPageValue(this.repo, "document repository").delete(sourcesId);
-        for (const documentId of viewDocumentIds)
-          await loadedPageValue(this.repo, "document repository").delete(documentId);
-        this.dropSources();
-        this.dropViews();
-        // Before the asset prefix goes, so no summary or cached bytes land after it.
-        this.datasetSummariesClosed = true;
-        this.datasetSummaries?.close();
-        this.sourceBytesClosed = true;
-        this.sourceBytes?.close();
-        await this.deleteAssets();
-        await loadedPageValue(this.plain, "sync host").forget(
-          [
-            loadedPageValue(this.metadata, "metadata").documentId,
-            this.commentsUuid && commentsDocumentId(this.commentsUuid),
-            sourcesId,
-            ...viewDocumentIds,
-          ].filter((id): id is string => typeof id === "string" && id.length !== 0),
-        );
-        // After the documents: a restart that still finds the list repeats
-        // the deletes above.
-        await clearPrefixes(this.ctx.storage, [VIEW_KEY_PREFIX, RENDER_LINK_PREFIX]);
-        if (loadedPageValue(this.metadata, "metadata").recordStorageMigratedFrom)
-          await this.purgeConvertedRecords();
-        return;
-      }
-      case "flush":
-        // A deleted document has nothing left to flush; the barrier stays.
-        await loadedPageValue(this.plain, "sync host").flush(
-          pageState(this.metadata) === "deleted" ? [] : this.documentIds(),
-        );
-        return;
-      case "finishDeletion":
-        // Barriers are complete for this process; a restart repeats them.
-        this.deletionFinished = true;
-        return;
-      case "dropDocument":
-        // A tombstone deletes the Page as a purge does.
-        await this.forgetContent();
-        this.handle = undefined;
-        this.commentsHandle = undefined;
-        this.dropSources();
-        this.dropViews();
-        return;
-      case "loadDocument":
-        await this.loadDocument();
-        return;
-      case "importDocument": {
-        const intent = loadedPageValue(context.intent, "creation intent");
-        // An intent whose record names formats this build doesn't write
-        // imports nothing: its record installs and the host refuses it.
-        if (!recordFormatsWritten(intent.metadata)) return;
-        // A replayed creation may find the document stored already.
-        loadedPageValue(this.plain, "sync host").serve(
-          intent.metadata.documentId,
-          PAGE_MODULE.kind,
-        );
-        this.handle = await loadedPageValue(this.repo, "document repository").import(intent.bytes, {
-          docId: intent.metadata.documentId,
-        });
-        await this.loadComments();
-        await this.watchContent();
-        // Before its record is installed, `install` starts presence instead.
-        if (this.metadata) this.observeActivity();
-        return;
-      }
-      case "deleteCreation":
-        await this.ctx.storage.delete("host/creation");
-        return;
-      case "end":
-        this.pendingLifecycle = undefined;
-        return;
-      default:
-        throw new Error("Unknown lifecycle effect");
-    }
+  acceptTombstone() {
+    return pageLifecycleHost.acceptTombstone(this);
   }
 
-  /** Repeat a pending commit's sequence from its first step (commitOk). A
-   * failure leaves the phase for the next request.
-   */
-  async settleLifecycle() {
-    const { effects } = pageLifecycle.step(this.lifecycleState(), { type: "commitOk" });
-    await this.applyLifecycle(effects);
-  }
-
-  /** The HTTP reply a page-lifecycle response describes. */
-  async lifecycleReply(
-    replyFromMachine: LifecycleResponse | undefined,
-    context: LifecycleContext = {},
-  ) {
-    const response = loadedPageValue(replyFromMachine, "lifecycle response");
-    if ("error" in response) {
-      if (response.status >= 500) return json({ error: response.error }, response.status);
-      const error = new HttpError(response.status, response.error, response.code);
-      // A trash refused for a stale or unknown revision names the live one, as
-      // an edit refusal does.
-      if (["stale_revision", "resync_required"].includes(response.code ?? "") && this.handle)
-        Object.assign(error, { details: { current_heads: A.getHeads(this.handle.doc()) } });
-      const reply = errorResponse(await this.agentRefusal(error), "page-lifecycle");
-      // Every refusal before the record changes lets the Catalog release its
-      // reservation, as for a rejected creation.
-      if (response.beforeChange) reply.headers.set("x-pages-lifecycle-rejected", "before-change");
-      return reply;
-    }
-    switch (response.reply) {
-      case "receipt":
-        return this.lifecycleResponse(context.receipt);
-      case "recorded": {
-        const recorded = loadedPageValue(context.recorded, "recorded receipt");
-        if (
-          recorded.operation === "trash_page" &&
-          this.metadata &&
-          pageState(this.metadata) === "trashed" &&
-          recorded.revision === (this.metadata.lifecycleRevision ?? 0)
-        )
-          await this.retireCatalogIndex(this.metadata);
-        return this.lifecycleResponse(recorded.receipt);
-      }
-      case "deletion":
-        return this.lifecycleResponse(this.deletionReceipt());
-      case "superseded":
-        return this.supersededResponse();
-      case "preview": {
-        // A Page whose documents this host doesn't open is described from
-        // its record and the title it last projected. The preview_token
-        // binds the content it describes; the preview names no revision.
-        const doc = this.handle?.doc() ?? null;
-        const metadata = trashedMetadata(this.metadata);
-        return json({
-          page_id: metadata.pageId,
-          ...publicTrash(metadata),
-          ...(doc
-            ? purgeImpact(metadata, doc, this.commentsView())
-            : purgeImpact(metadata, null, undefined, this.pageTitle())),
-          ...(await issuePurgePreview(
-            this.ctx.storage,
-            metadata,
-            doc,
-            loadedPageValue(context.identity, "preview identity").principal,
-          )),
-        });
-      }
-      case "current":
-        return json(this.metadata ? this.lifecycleCurrent() : { state: "missing" });
-      case "state":
-        return json({ state: response.state });
-    }
-    throw new Error("Unknown lifecycle reply");
-  }
-
-  /** The owner's Catalog holds a permanent-deletion tombstone for this Page.
-   * Only a trashed record can disagree with it: a build without Trash deleted
-   * the document but left the record. Record that deletion so the Page answers
-   * like a missing one instead of retrying an absent document.
-   */
-  async acceptTombstone() {
-    const result = pageLifecycle.step(this.lifecycleState(), { type: "tombstone" });
-    const context: LifecycleContext = {};
-    if (result.effects.length)
-      context.next = {
-        ...loadedPageValue(this.metadata, "metadata"),
-        lifecycleRevision: (loadedPageValue(this.metadata, "metadata").lifecycleRevision ?? 0) + 1,
-        purged: { purged_at: new Date().toISOString(), reason: "deleted_by_earlier_build" },
-      };
-    await this.applyLifecycle(result.effects, context);
-    return this.lifecycleReply(result.response);
-  }
-
-  deletionReceipt() {
-    const deletion = this.metadata?.deletion;
-    return deletion && typeof deletion === "object" ? deletion.receipt : undefined;
-  }
-
-  lifecycleRecord(
-    operation: LifecycleOperation,
-    digest: string,
-    receipt: LifecycleReceipt,
-    revision = loadedPageValue(this.metadata, "metadata").lifecycleRevision ?? 0,
-  ) {
-    return { operation, fingerprint: digest, revision, receipt, at: Date.now() };
-  }
-
-  /** Persist a lifecycle receipt, optionally with the new record, in one
-   * multi-key write. Receipts are bounded: the Catalog's expected revision
-   * keeps an old request from applying again. A receipt is stamped with the
-   * journal time, and pruning raises the receipt horizon to the newest
-   * pruned stamp first, so a trash that names a revision handle meets the
-   * same fence as an edit once its receipt is gone.
-   */
-  async commitLifecycle(key: string, record: LifecycleJournalEntry, metadata?: PageHostRecord) {
-    const storage = this.ctx.storage;
-    const at = await journalTime(storage, record.at);
-    const restoredTitle =
-      metadata && record.operation === "restore_page" && record.receipt.restored
-        ? {
-            title: catalogTitle(record.receipt.title),
-            observed_at: new Date(at).toISOString(),
-            keep: false,
-          }
-        : undefined;
-    if (restoredTitle) {
-      // Supersede older observations before waiting for any issued write.
-      // Their queued writes and late Catalog acknowledgments are token-fenced.
-      this.titleProjection = titleProjection(undefined, {
-        type: "restore",
-        record: restoredTitle,
-      }).state;
-      await this.titleStorageTail;
-    }
-    await storage.put({
-      [lifecycleReceiptKey(key)]: { ...record, at },
-      ...(metadata && { "host/document": metadata }),
-      ...(restoredTitle && { [TITLE_PROJECTION_KEY]: restoredTitle, [PROJECTION_PENDING]: true }),
-    });
-    const records = await storage.list<LifecycleJournalEntry>({ prefix: "host/lifecycle/" });
-    if (records.size <= LIFECYCLE_RECEIPT_LIMIT) return;
-    const oldest = [...records]
-      .sort(([, a], [, b]) => a.at - b.at)
-      .slice(0, records.size - LIFECYCLE_RECEIPT_LIMIT);
-    await raiseHorizon(storage, Math.max(...oldest.map(([, value]) => value.at ?? 0)));
-    for (const [name] of oldest) await storage.delete(name);
-  }
-
-  supersededResponse() {
-    // Not recorded: the revision only grows, so a stale expectation stays
-    // stale, and the Catalog may retarget a request it has just reserved.
-    return this.lifecycleResponse({
-      page_id: loadedPageValue(this.metadata, "metadata").pageId,
-      superseded: true,
-      applied: false,
-      state: pageState(this.metadata),
-    });
-  }
-
-  async register(request: Request, identity: PageIdentity) {
-    requireWrite(identity);
-    let intent;
-    // Only rejections before recording a creation may release the Catalog slot.
-    // An interrupted import keeps its immutable bytes and exact request digest.
-    try {
-      const args = await pageArguments(request);
-      requireRegistrationAccount(args, identity);
-      if (!validPageId(args.page_id) || (this.ctx.id.name && args.page_id !== this.ctx.id.name))
-        throw new HttpError(400, "Invalid page_id");
-      requireNonce(args);
-      const digest = await fingerprint("register_page", args, identity);
-      intent = await this.ctx.storage.get<PageCreationIntent>("host/creation");
-      const metadata = this.metadata ?? intent?.metadata;
-      if (metadata) {
-        if (metadata.owner !== identity.principal)
-          throw new HttpError(403, "Document access denied");
-        // A completed registration still replays after trashing; the browser
-        // treats "Page was deleted" as permanent and forgets its local copy.
-        if (pageState(metadata) === "deleted") throw new HttpError(409, "Page was deleted");
-        if (metadata.registration !== digest)
-          throw new HttpError(
-            409,
-            "Page already has another creation request",
-            "creation_conflict",
-          );
-      } else {
-        const { doc, bytes } = readRegistration(args);
-        try {
-          // The Page's comments and sources documents derive their ids from
-          // the Page id. A draft under one of those ids would be served
-          // under two kinds, and its initialization would fail on every
-          // boot, so it is refused before the intent is stored. A view's id
-          // is open-ended; the view write refuses that collision itself.
-          if (typeof args.document_id !== "string") throw new HttpError(400, "Invalid document_id");
-          const documentId = args.document_id;
-          const derived = [
-            commentsDocumentId(await commentsDocUuid(args.page_id)),
-            derivedDocumentId(await derivedDocUuid(SOURCES_MODULE.derived.label, args.page_id)),
-          ];
-          if (derived.some((id) => treeOf(id) === treeOf(documentId)))
-            throw new HttpError(
-              409,
-              "This document_id is one the Page derives for its own comments or sources. Register the draft under a new document id.",
-              "document_conflict",
-            );
-          const metadata = {
-            recordStorage: "automerge",
-            pageId: args.page_id,
-            owner: identity.principal,
-            ownerName: identity.displayName,
-            documentId: args.document_id,
-            comments_doc: await commentsDocUuid(args.page_id),
-            // readRegistration admitted the draft in the format this build writes.
-            documentFormats: { ...MEMBER_FORMATS },
-            deleted: false,
-            registration: digest,
-            createdReceipt: {
-              page_id: args.page_id,
-              document_id: args.document_id,
-              title: loadedPageValue(doc.title, "registered document title"),
-              heads: A.getHeads(doc),
-            },
-          };
-          intent = { metadata, bytes };
-          assertIntentSize("host/creation", [bytes], { metadata });
-        } finally {
-          A.free(doc);
-        }
-      }
-    } catch (error) {
-      if (
-        typeof error !== "object" ||
-        error === null ||
-        !("status" in error) ||
-        typeof error.status !== "number" ||
-        ![400, 403, 409, 413].includes(error.status)
-      )
-        throw error;
-      const response = errorResponse(error, "page-registration");
-      response.headers.set("x-pages-create-rejected", "before-intent");
-      return response;
-    }
-    if (intent) {
-      // Put again on replay in case the prior barrier failed ambiguously.
-      await this.ctx.storage.put("host/creation", intent);
-      await this.initializeRepo(intent.metadata);
-      await this.finishCreation(intent);
-    } else await this.flush();
-    return json(loadedPageValue(this.metadata, "metadata").createdReceipt, 201);
+  register(request: Request, identity: PageIdentity) {
+    return pageLifecycleHost.register(this, request, identity);
   }
 
   async waitForHeads(heads: unknown, declared?: unknown, target = this.handle) {
