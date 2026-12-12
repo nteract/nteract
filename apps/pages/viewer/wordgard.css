@@ -1158,14 +1158,10 @@
   background: color-mix(in oklab, var(--muted) 75%, var(--card));
   z-index: 3;
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell,
-.wordgard-document
-  wg-content
-  .pages-table-block[data-scrollable="true"]
-  tr
-  > .wg-selected-cell:first-child {
-  background: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--primary);
+/* Selection takes precedence over header, hover and sticky-column styling. */
+.wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell {
+  background: var(--accent) !important;
+  box-shadow: inset 0 0 0 1px var(--primary) !important;
 }
 .pages-table-menu {
   position: fixed;

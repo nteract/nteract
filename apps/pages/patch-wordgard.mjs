@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-// Three fixes to Wordgard 0.7.0's dist/editor.js, applied to the pinned source
+// Four fixes to Wordgard 0.7.0's dist/editor.js, applied to the pinned source
 // only. Remove each when upgrading to a release that has it.
 //
 // - setUneditable marks a rendered widget's DOM contenteditable="false"
@@ -20,6 +20,8 @@ import { createHash } from "node:crypto";
 //   but doesn't mark it reused, so the update then disconnects a widget that
 //   stays drawn and never connects it again. A Mermaid diagram stops at
 //   "Rendering diagram…" when a peer's selection moves inside its source.
+// - Nested shape elements also own inner children. Copy them recursively so
+//   focusing or editing a table keeps its table and tbody around the rows.
 //
 // The published JS has no sourceMappingURL, and each edit stays on its own
 // line, so no other source line moves.
@@ -33,6 +35,11 @@ export const WORDGARD_PATCHES = Object.freeze([
     "        let result = tile.posAtCoords(this.state, coords.x, coords.y);",
     "tile.posAtCoords(this.state,",
     "tile.posAtCoords(this.flushedState,",
+  ],
+  [
+    "        if (tile.isNodeOuter)\n            for (let child of tile.children)",
+    "if (tile.isNodeOuter)",
+    "if (tile.isNodeOuter || tile.isNodeInner)",
   ],
   [
     "                    copy.addChild((child.flags & 2048) ? this.copyEltStructure(child) : child);",
