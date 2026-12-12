@@ -291,6 +291,32 @@ try {
     `hostile origin leaked into rendered DOM attributes: ${hostileDom.leaked.join(", ")}`,
   );
 
+  // 8. Maximize -> Escape light dismiss keeps the chart visible inline (no stale
+  // popover attribute) and allows reopening and closing via the close button.
+  const firstFigure = figures.nth(0);
+  const inlineBox = await firstFigure.boundingBox();
+  assert.ok(inlineBox && inlineBox.width > 100 && inlineBox.height > 100, "inline chart has size");
+  const maxBtn = firstFigure.getByRole("button", { name: "Maximize chart" });
+  await maxBtn.click();
+  await expect(firstFigure).toHaveAttribute("popover", "auto");
+  await expect(firstFigure).toHaveAttribute("role", "dialog");
+  await expect.poll(() => firstFigure.evaluate((el) => el.matches(":popover-open"))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(firstFigure).not.toHaveAttribute("popover");
+  await expect(firstFigure).toBeVisible();
+  await expect(firstFrameEl).toBeVisible();
+  await expect(maxBtn).toBeFocused();
+  const afterEscapeBox = await firstFigure.boundingBox();
+  assert.ok(
+    afterEscapeBox && afterEscapeBox.width > 100 && afterEscapeBox.height > 100,
+    `chart stayed visible inline after Escape: ${JSON.stringify(afterEscapeBox)}`,
+  );
+  await maxBtn.click();
+  await expect.poll(() => firstFigure.evaluate((el) => el.matches(":popover-open"))).toBe(true);
+  await firstFigure.getByRole("button", { name: "Close expanded view" }).click();
+  await expect(firstFigure).not.toHaveAttribute("popover");
+  await expect(firstFigure).toBeVisible();
+
   await page.screenshot({ path: path.join(outDir, "chart-smoke-dark.png"), fullPage: true });
 
   // Assert zero off-origin requests last (after hover and screenshot) so any
