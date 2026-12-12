@@ -12,6 +12,7 @@ import { normalizedBytes } from "./normalized-bytes.ts";
 import {
   DATAFRAME_LIMITS,
   applyDataframeHeight,
+  applyDataframeWide,
   ensureSiftStyles,
   fetchDataset,
 } from "./sift-dataset.ts";
@@ -71,6 +72,7 @@ export function mount(
         if (!load) {
           markDrawnVersion(container, null);
           applyDataframeHeight(container, null);
+          applyDataframeWide(container, null);
           root.render(
             <p className="wordgard-dataframe-missing">{`Source "${sourceBinding.source_id}"${sourceBinding.revision ? ` at revision ${sourceBinding.revision}` : ""} is unavailable.`}</p>,
           );
@@ -82,10 +84,13 @@ export function mount(
           try {
             const table = await loadSource();
             applyDataframeHeight(container, table.rowCount);
+            applyDataframeWide(container, table.columns);
             return table;
           } catch (error) {
-            if ((error as { name?: string } | null)?.name !== "AbortError")
+            if ((error as { name?: string } | null)?.name !== "AbortError") {
               applyDataframeHeight(container, null);
+              applyDataframeWide(container, null);
+            }
             throw error;
           }
         };
@@ -96,6 +101,7 @@ export function mount(
       destroy() {
         follow.destroy();
         applyDataframeHeight(container, null);
+        applyDataframeWide(container, null);
         root.unmount();
       },
     };
@@ -127,6 +133,7 @@ export function mount(
           throw new DOMException("Dataset load stopped", "AbortError");
         }
         applyDataframeHeight(container, table.rowCount);
+        applyDataframeWide(container, table.columns);
         return table;
       },
     };
@@ -135,6 +142,7 @@ export function mount(
     destroy() {
       controller.abort();
       applyDataframeHeight(container, null);
+      applyDataframeWide(container, null);
       root.unmount();
     },
   };

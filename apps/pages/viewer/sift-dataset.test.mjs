@@ -7,10 +7,13 @@ import {
   DATAFRAME_MAX_HEIGHT_PX,
   DATAFRAME_MIN_HEIGHT_PX,
   applyDataframeHeight,
+  applyDataframeWide,
   dataframeFitHeight,
+  dataframePrefersWide,
   ensureSiftStyles,
   fetchDataset,
 } from "./sift-dataset.ts";
+import { createWideToggle } from "./wide-blocks.ts";
 
 const src = `/api/pages/33333333-3333-4333-8333-333333333333/assets/${"b".repeat(64)}`;
 const respond =
@@ -122,4 +125,70 @@ test("applyDataframeHeight sets and clears --dataframe-height on the canvas", ()
   applyDataframeHeight(el, null);
   assert.equal(el.style.getPropertyValue("--dataframe-height"), "");
   window.close();
+});
+
+test("dataframePrefersWide detects wide Sift schemas past the 960px prose measure", () => {
+  assert.equal(dataframePrefersWide(null), false);
+  assert.equal(dataframePrefersWide([{ width: 320 }, { width: 320 }, { width: 320 }]), false);
+  // 4 narrow numeric columns fit inside 960px (64 + 600 = 664px).
+  assert.equal(
+    dataframePrefersWide([{ width: 150 }, { width: 150 }, { width: 150 }, { width: 150 }]),
+    false,
+  );
+  // 4 wide columns overflow 960px (64 + 960 = 1024px).
+  assert.equal(
+    dataframePrefersWide([{ width: 240 }, { width: 240 }, { width: 240 }, { width: 240 }]),
+    true,
+  );
+  // 6 typical columns overflow 960px (64 + 960 = 1024px).
+  assert.equal(dataframePrefersWide(Array.from({ length: 6 }, () => ({ width: 160 }))), true);
+});
+
+test("applyDataframeWide auto-widens the host dataframe frame without overriding explicit reader choice", () => {
+  const dom = new JSDOM(
+    '<!doctype html><body><section class="wordgard-dataframe-table"><div class="wordgard-dataframe-canvas"></div></section></body>',
+  );
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+  try {
+    const data = new Map();
+    const storage = {
+      getItem: (k) => (data.has(k) ? data.get(k) : null),
+      setItem: (k, v) => data.set(k, String(v)),
+    };
+    const frame = dom.window.document.querySelector(".wordgard-dataframe-table");
+    const canvas = dom.window.document.querySelector(".wordgard-dataframe-canvas");
+    const { button } = createWideToggle({
+      target: () => frame,
+      pageId: "p-sift",
+      blockKey: "dataframe:wide",
+      defaultWide: false,
+      noun: "table",
+      storage,
+    });
+    assert.equal(frame.getAttribute("data-wide"), null);
+
+    applyDataframeWide(
+      canvas,
+      Array.from({ length: 6 }, () => ({ width: 170 })),
+    );
+    assert.equal(frame.getAttribute("data-wide"), "true");
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+
+    // Reader explicitly collapses to prose width; subsequent source reloads respect it.
+    button.click();
+    assert.equal(frame.getAttribute("data-wide"), null);
+    applyDataframeWide(
+      canvas,
+      Array.from({ length: 8 }, () => ({ width: 170 })),
+    );
+    assert.equal(frame.getAttribute("data-wide"), null);
+
+    // Clearing on unmount/error still respects the saved override.
+    applyDataframeWide(canvas, null);
+    assert.equal(frame.getAttribute("data-wide"), null);
+  } finally {
+    globalThis.document = prevDoc;
+    dom.window.close();
+  }
 });

@@ -1,4 +1,6 @@
+import { TABLE_PROSE_WIDTH_PX } from "../model/table-layout.ts";
 import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.ts";
+import { updateWideDefault } from "./wide-blocks.ts";
 
 export type DataframeLimits = Readonly<{
   maxBytes: number;
@@ -117,4 +119,39 @@ export function applyDataframeHeight(container: HTMLElement, rowCount: number | 
     return;
   }
   container.style.setProperty("--dataframe-height", `${dataframeFitHeight(rowCount)}px`);
+}
+
+// Sift's row-number gutter (~48px) plus vertical scrollbar and frame border.
+const SIFT_CHROME_WIDTH_PX = 64;
+const SIFT_FALLBACK_COLUMN_PX = 160;
+
+/**
+ * True when a loaded Sift table's natural column widths exceed the 960px prose
+ * measure so it benefits from opening on the wide breakout stage by default.
+ */
+export function dataframePrefersWide(
+  columns: readonly { width?: number }[] | null | undefined,
+  proseWidthPx: number = TABLE_PROSE_WIDTH_PX,
+): boolean {
+  if (!columns || columns.length < 4) return false;
+  let total = SIFT_CHROME_WIDTH_PX;
+  for (const col of columns) {
+    total +=
+      typeof col.width === "number" && Number.isFinite(col.width) && col.width > 0
+        ? col.width
+        : SIFT_FALLBACK_COLUMN_PX;
+  }
+  return total > proseWidthPx;
+}
+
+/**
+ * Apply or clear the inferred auto-wide default on a dataframe's host frame.
+ * Explicit reader toggles saved in `localStorage` remain untouched.
+ */
+export function applyDataframeWide(
+  container: HTMLElement,
+  columns: readonly { width?: number }[] | null | undefined,
+): void {
+  const frame = container.closest?.(".wordgard-dataframe-table") ?? null;
+  updateWideDefault(frame, dataframePrefersWide(columns));
 }
