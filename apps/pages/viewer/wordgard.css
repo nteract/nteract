@@ -398,7 +398,10 @@
   height: auto;
 }
 /* A dataframe node (viewer/wordgard-dataframes.ts). Sift sizes its grid
-   from the container, so the canvas has a fixed height. Sift's own stylesheet
+   from the container, so the canvas reserves a placeholder height before the
+   table loads and then fits its row count via --dataframe-height, clamped to
+   --dataframe-max-height (svh stays stable while mobile browser chrome moves).
+   Sift's own stylesheet
    is keyed on .sift-root and loads with the table; its neutrals fall back to
    the theme tokens (--background, --card, --foreground, --border).
    The accent (histogram bars, category bars, selection, focus) is the data
@@ -439,7 +442,8 @@
   padding: 12px 0;
 }
 .wordgard-dataframe-canvas {
-  height: 360px;
+  --dataframe-max-height: clamp(440px, 65svh, 720px);
+  height: min(var(--dataframe-height, 360px), var(--dataframe-max-height));
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -492,7 +496,8 @@
    editor outlines; it needs no second outline. */
 @media (max-width: 640px) {
   .wordgard-dataframe-canvas {
-    height: 320px;
+    --dataframe-max-height: clamp(360px, 55svh, 480px);
+    height: min(var(--dataframe-height, 320px), var(--dataframe-max-height));
   }
 }
 /* A Vega-Lite chart (viewer/vega-chart.ts): a figure in the text column.

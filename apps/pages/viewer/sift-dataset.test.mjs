@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
-import { DATAFRAME_LIMITS, ensureSiftStyles, fetchDataset } from "./sift-dataset.ts";
+import {
+  DATAFRAME_LIMITS,
+  DATAFRAME_MAX_HEIGHT_PX,
+  DATAFRAME_MIN_HEIGHT_PX,
+  applyDataframeHeight,
+  dataframeFitHeight,
+  ensureSiftStyles,
+  fetchDataset,
+} from "./sift-dataset.ts";
 
 const src = `/api/pages/33333333-3333-4333-8333-333333333333/assets/${"b".repeat(64)}`;
 const respond =
@@ -91,4 +99,27 @@ test("Page datasets decode under explicit limits", () => {
 
 test("a fetch without the host Page's id is refused", async () => {
   await assert.rejects(fetchDataset(src, { request: respond(200) }), /another Page/);
+});
+
+test("dataframeFitHeight keeps small tables compact and clamps tall tables at the ceiling", () => {
+  assert.equal(dataframeFitHeight(0), DATAFRAME_MIN_HEIGHT_PX);
+  assert.equal(dataframeFitHeight(-5), DATAFRAME_MIN_HEIGHT_PX);
+  assert.equal(dataframeFitHeight(Number.NaN), DATAFRAME_MIN_HEIGHT_PX);
+  assert.equal(dataframeFitHeight(2), DATAFRAME_MIN_HEIGHT_PX);
+  assert.equal(dataframeFitHeight(3), 260);
+  assert.equal(dataframeFitHeight(10), 540);
+  assert.equal(dataframeFitHeight(15), DATAFRAME_MAX_HEIGHT_PX);
+  assert.equal(dataframeFitHeight(250_000), DATAFRAME_MAX_HEIGHT_PX);
+});
+
+test("applyDataframeHeight sets and clears --dataframe-height on the canvas", () => {
+  const { window } = new JSDOM("<!doctype html><div></div>");
+  const el = window.document.querySelector("div");
+  applyDataframeHeight(el, 2);
+  assert.equal(el.style.getPropertyValue("--dataframe-height"), `${DATAFRAME_MIN_HEIGHT_PX}px`);
+  applyDataframeHeight(el, 20);
+  assert.equal(el.style.getPropertyValue("--dataframe-height"), `${DATAFRAME_MAX_HEIGHT_PX}px`);
+  applyDataframeHeight(el, null);
+  assert.equal(el.style.getPropertyValue("--dataframe-height"), "");
+  window.close();
 });

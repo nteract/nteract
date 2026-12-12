@@ -175,6 +175,14 @@ try {
     .evaluate((element) => getComputedStyle(element).getPropertyValue("--sift-accent").trim());
   const chroma = Number(/oklch\(\s*[\d.]+%?\s+([\d.]+)/.exec(accent)?.[1]);
   assert.ok(chroma > 0.05, `Sift accent is achromatic: ${accent}`);
+  const desktopCanvas = await tables(owner)
+    .first()
+    .locator(".wordgard-dataframe-canvas")
+    .boundingBox();
+  assert.ok(
+    desktopCanvas && desktopCanvas.height >= 200 && desktopCanvas.height <= 240,
+    `expected 2-row dataframe canvas height to stay compact (~220px), got ${desktopCanvas?.height}`,
+  );
   await owner.screenshot({ path: `${output}/sift-table-owner.png`, fullPage: true });
   await viewer.screenshot({ path: `${output}/sift-table-viewer.png`, fullPage: true });
   complete("insert_node places a dataframe that renders as a Sift table for owner and viewer");
@@ -246,6 +254,12 @@ try {
     await expect(tables(phone)).toHaveCount(1, { timeout: 15000 });
     const table = tables(phone).first();
     await table.scrollIntoViewIfNeeded();
+    await expect(table).toContainText("browser", { timeout: 20000 });
+    const phoneCanvas = await table.locator(".wordgard-dataframe-canvas").boundingBox();
+    assert.ok(
+      phoneCanvas && phoneCanvas.height >= 200 && phoneCanvas.height <= 240,
+      `expected 2-row phone dataframe canvas height to stay compact (~220px), got ${phoneCanvas?.height}`,
+    );
     await table.locator(".wordgard-dataframe-title").tap();
     await expect(
       table.locator("xpath=ancestor::*[contains(@class,'wg-selected-node')]"),
@@ -468,7 +482,15 @@ try {
       return asset;
     };
     const first = await upload("day,surface,events\n2026-11-01,csvbrowser,42\n2026-11-02,mcp,7\n");
-    const second = await upload("day,surface,events\n2026-11-03,csvdesktop,99\n");
+    const manyRows = [
+      "day,surface,events",
+      "2026-11-03,csvdesktop,99",
+      ...Array.from(
+        { length: 19 },
+        (_, i) => `2026-11-${String(i + 4).padStart(2, "0")},mcp,${10 + i}`,
+      ),
+    ].join("\n");
+    const second = await upload(`${manyRows}\n`);
     const edit = async (operations) => {
       const read = (await tool(owner, "read_page", { page_id: csvPageId })).body;
       const result = await tool(owner, "edit_page", {
@@ -529,6 +551,16 @@ try {
     await expect(follows).toContainText("csvdesktop", { timeout: 20000 });
     await expect(follows).not.toContainText("csvbrowser");
     await expect(asset).toContainText("csvbrowser");
+    const tallCanvas = await followsCanvas.boundingBox();
+    const shortCanvas = await asset.locator(".wordgard-dataframe-canvas").boundingBox();
+    assert.ok(
+      tallCanvas && tallCanvas.height >= 440 && tallCanvas.height <= 720,
+      `expected 20-row dataframe canvas height in [440, 720], got ${tallCanvas?.height}`,
+    );
+    assert.ok(
+      shortCanvas && shortCanvas.height >= 200 && shortCanvas.height <= 240,
+      `expected pinned 2-row dataframe canvas height to stay compact (~220px), got ${shortCanvas?.height}`,
+    );
     await reader.screenshot({ path: `${output}/csv-tables-after.png`, fullPage: true });
     await reader.context().close();
     people.set("dev@localhost", owner);
