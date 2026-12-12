@@ -12,6 +12,21 @@ const MAX_ENTRIES = 200;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
+let cachedStorageRef: StorageLike | null = null;
+let cachedMap: Map<string, boolean> | null = null;
+let storageEventHooked = false;
+
+function hookStorageInvalidation(): void {
+  if (storageEventHooked || typeof window === "undefined") return;
+  if (typeof window.addEventListener !== "function") return;
+  storageEventHooked = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === WIDE_BLOCKS_STORAGE_KEY) {
+      cachedMap = null;
+    }
+  });
+}
+
 function defaultStorage(): StorageLike | null {
   try {
     return typeof localStorage !== "undefined" ? localStorage : null;
@@ -36,26 +51,32 @@ function entryKey(pageId: string | null | undefined, blockKey: string): string {
 }
 
 function readMap(storage: StorageLike | null): Map<string, boolean> {
+  if (!storage) return new Map();
+  if (storage === cachedStorageRef && cachedMap) return cachedMap;
+  hookStorageInvalidation();
   const map = new Map<string, boolean>();
-  if (!storage) return map;
   try {
     const raw = storage.getItem(WIDE_BLOCKS_STORAGE_KEY);
-    if (!raw) return map;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return map;
-    for (const item of parsed) {
-      if (
-        Array.isArray(item) &&
-        item.length === 2 &&
-        typeof item[0] === "string" &&
-        typeof item[1] === "boolean"
-      ) {
-        map.set(item[0], item[1]);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (
+            Array.isArray(item) &&
+            item.length === 2 &&
+            typeof item[0] === "string" &&
+            typeof item[1] === "boolean"
+          ) {
+            map.set(item[0], item[1]);
+          }
+        }
       }
     }
   } catch {
     // Blocked or corrupt storage falls back cleanly to defaults.
   }
+  cachedStorageRef = storage;
+  cachedMap = map;
   return map;
 }
 
@@ -64,6 +85,10 @@ function writeMap(storage: StorageLike | null, map: Map<string, boolean>): void 
   try {
     const entries = [...map.entries()];
     const trimmed = entries.length > MAX_ENTRIES ? entries.slice(-MAX_ENTRIES) : entries;
+    if (trimmed.length !== entries.length) {
+      map.clear();
+      for (const [k, v] of trimmed) map.set(k, v);
+    }
     storage.setItem(WIDE_BLOCKS_STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // Private browsing or quota errors are non-fatal.

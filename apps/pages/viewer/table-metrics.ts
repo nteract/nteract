@@ -21,6 +21,7 @@ type Canvas2DLike = {
 };
 
 let cachedContext: Canvas2DLike | null | undefined;
+let cachedMeasurers = new Map<number, TextMeasurer | null>();
 let resolvedSans: string | null = null;
 let resolvedMono: string | null = null;
 const widthCache = new Map<string, number>();
@@ -119,6 +120,7 @@ function hookDocumentFonts(): void {
 /** Clear cached glyph widths and re-probe document fonts on next measurement. */
 export function clearTableMetricsCache(): void {
   widthCache.clear();
+  cachedMeasurers.clear();
   resolvedSans = null;
   resolvedMono = null;
 }
@@ -141,18 +143,26 @@ export function onTableFontsLoaded(listener: () => void): () => void {
  * available, or `null` in Node/Worker/JSDOM so callers fall back to Tier 0.
  */
 export function browserTableMeasurer(fontSizePx: number = TABLE_FONT_SIZE_PX): TextMeasurer | null {
+  if (cachedMeasurers.has(fontSizePx)) return cachedMeasurers.get(fontSizePx) ?? null;
   const ctx = getCanvasContext();
-  if (!ctx) return null;
-  // Probe a simple assignment once to guard against exotic runtime RangeErrors.
+  if (!ctx) {
+    cachedMeasurers.set(fontSizePx, null);
+    return null;
+  }
+  // Probe a simple assignment once per font size to guard against exotic runtime RangeErrors.
   try {
     ctx.font = fontString({ weight: 400, italic: false, mono: false }, fontSizePx);
     const probe = ctx.measureText("M").width;
-    if (!Number.isFinite(probe) || probe <= 0) return null;
+    if (!Number.isFinite(probe) || probe <= 0) {
+      cachedMeasurers.set(fontSizePx, null);
+      return null;
+    }
   } catch {
+    cachedMeasurers.set(fontSizePx, null);
     return null;
   }
   hookDocumentFonts();
-  return (text: string, style: MeasureStyle): number => {
+  const measurer: TextMeasurer = (text: string, style: MeasureStyle): number => {
     if (!text) return 0;
     const font = fontString(style, fontSizePx);
     const key = `${font}\0${text}`;
@@ -171,4 +181,6 @@ export function browserTableMeasurer(fontSizePx: number = TABLE_FONT_SIZE_PX): T
     }
     return text.length * fontSizePx * 0.55;
   };
+  cachedMeasurers.set(fontSizePx, measurer);
+  return measurer;
 }

@@ -96,3 +96,44 @@ test("custom TextMeasurer overrides Tier 0 character estimates", () => {
   assert.equal(measured.columns.length, 2);
   assert.ok(measured.columns[1].idealPx > measured.columns[0].idealPx);
 });
+
+test("ragged rows, all-empty body cells, and 12+ column tables quantize cleanly to 100%", () => {
+  // All-empty body cells fall back cleanly to header measurements.
+  const emptyBody = computeTableLayout(
+    tableNode("| Priority | Description | Owner |\n| --- | --- | --- |\n| | | |\n| | | |"),
+  );
+  assert.equal(emptyBody.columns.length, 3);
+  assert.equal(
+    emptyBody.columns.reduce((sum, c) => sum + c.widthPct, 0),
+    100,
+  );
+  assert.ok(emptyBody.columns.every((c) => Number.isInteger(c.widthPct) && c.widthPct >= 5));
+
+  // 12-column dense table exercises baseMinPct = 3 and floor-sum scaling past 96%.
+  const headers = Array.from({ length: 12 }, (_, i) => `Column_${i + 1}`);
+  const sep = Array.from({ length: 12 }, () => "---");
+  const values = Array.from({ length: 12 }, (_, i) => `pkg-name/module-${i + 1}`);
+  const wide12 = computeTableLayout(
+    tableNode(`| ${headers.join(" | ")} |\n| ${sep.join(" | ")} |\n| ${values.join(" | ")} |`),
+  );
+  assert.equal(wide12.columns.length, 12);
+  assert.equal(
+    wide12.columns.reduce((sum, c) => sum + c.widthPct, 0),
+    100,
+  );
+  assert.ok(wide12.columns.every((c) => Number.isInteger(c.widthPct) && c.widthPct >= 1));
+  assert.equal(wide12.prefersWide, true);
+  assert.ok(
+    wide12.minWidthPx > 960,
+    `12-column table should scroll past prose (${wide12.minWidthPx})`,
+  );
+
+  // Ragged table with fewer cells in a body row than in the header.
+  const raggedDoc = tableNode("| A | B | C | D |\n| --- | --- | --- | --- |\n| 1 | 2 |");
+  const ragged = computeTableLayout(raggedDoc);
+  assert.equal(ragged.columns.length, 4);
+  assert.equal(
+    ragged.columns.reduce((sum, c) => sum + c.widthPct, 0),
+    100,
+  );
+});

@@ -81,6 +81,8 @@ const tableActionsWidget: Widget.Type<TableActionsValue> = Widget.define({
   propagateEvent: () => false,
 });
 
+// Best-effort view-local key (index + opening header prefix). Concurrent table
+// insertions above or edits to the first header cell fall back to defaultWide.
 function tableBlockKey(table: Plot, index: number): string {
   const firstRow = table.content[0];
   let headerSample = "";

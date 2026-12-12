@@ -472,26 +472,17 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
   const naturalWidthPx = columns.reduce((sum, col) => sum + col.idealPx, 0);
   const rawMinWidth = columns.reduce((sum, col) => sum + col.minPx, 0);
 
+  const roleBoost = (role: TableColumnRole) =>
+    role === "prose" ? 3 : role === "medium" ? 2 : role === "compact" ? 1 : 0.25;
+  const totalBoost =
+    naturalWidthPx < proseWidthPx ? columns.reduce((sum, col) => sum + roleBoost(col.role), 0) : 0;
+
   // When a table is narrower than the prose column, give surplus room to prose
   // and medium columns rather than inflating tight columns like Priority/Owner.
   const weights = columns.map((col) => {
     if (naturalWidthPx < proseWidthPx) {
       const surplus = proseWidthPx - naturalWidthPx;
-      const flexBoost =
-        col.role === "prose" ? 3 : col.role === "medium" ? 2 : col.role === "compact" ? 1 : 0.25;
-      const totalBoost = columns.reduce(
-        (sum, other) =>
-          sum +
-          (other.role === "prose"
-            ? 3
-            : other.role === "medium"
-              ? 2
-              : other.role === "compact"
-                ? 1
-                : 0.25),
-        0,
-      );
-      return col.idealPx + (surplus * flexBoost) / totalBoost;
+      return col.idealPx + (surplus * roleBoost(col.role)) / totalBoost;
     }
     return col.role === "prose" ? col.idealPx * 1.15 : col.idealPx;
   });
