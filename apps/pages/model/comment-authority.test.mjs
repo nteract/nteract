@@ -869,6 +869,22 @@ test("an agent-bearing author is refused unless the comments document carries th
     rawReplyWith(agentOf(BOB, agent), false)(d, { thread: ids.aliceThread }),
   );
   assert.equal(later.ok, true, JSON.stringify(later.reason));
+  // Canonical catalog icons are admitted; unknown or non-canonical icons are refused.
+  const withIcon = admit(stamped, BOB, "commenter", (d) =>
+    rawReplyWith(agentOf(BOB, { name: "Voice Scribe", icon: "mic" }), false)(d, {
+      thread: ids.aliceThread,
+    }),
+  );
+  assert.equal(withIcon.ok, true, JSON.stringify(withIcon.reason));
+  for (const badIcon of ["not-in-catalog", "microphone", " Mic ", ""]) {
+    const refused = admit(stamped, BOB, "commenter", (d) =>
+      rawReplyWith(agentOf(BOB, { name: "Voice Scribe", icon: badIcon }), false)(d, {
+        thread: ids.aliceThread,
+      }),
+    );
+    assert.equal(refused.ok, false, badIcon);
+    assert.equal(refused.reason.code, REJECTION.INVALID_VALUE, badIcon);
+  }
 });
 
 // A feature stamp only grows. A build without a feature opens the comments

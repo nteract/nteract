@@ -88,6 +88,7 @@ export const WRITER_LIMITS = Object.freeze({
   driver: 80,
   agentName: 80,
   agentModel: 120,
+  agentIcon: 64,
 });
 
 /**

@@ -1,4 +1,4 @@
-import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
+import { normalizeAgentAssertions, normalizeAgentIcon } from "../shared/client-provenance.ts";
 import { declaredLabels, requestClient } from "./usage.ts";
 
 export type PagesAgentAssertion = import("../types/pages.d.ts").PagesAgentAssertion;
@@ -6,13 +6,18 @@ export type ClientProvenance = Readonly<{
   schema_version: 1;
   assertions: Readonly<{
     harness?: string;
-    agent?: Readonly<{ name?: string; id?: string }>;
+    agent?: Readonly<{ name?: string; id?: string; icon?: string }>;
     model?: string;
   }>;
 }>;
 
 const requestAgents: WeakMap<Request, Readonly<PagesAgentAssertion> | undefined> = new WeakMap();
 const INTERNAL_AGENT = "x-pages-internal-request-agent";
+const AGENT_ICON_HEADER = "x-pages-agent-icon";
+
+function agentIconHeader(request: Request): string | undefined {
+  return normalizeAgentIcon(request.headers.get(AGENT_ICON_HEADER));
+}
 
 /**
  * Attach MCP request assertions without adding tool arguments or accepting a
@@ -57,24 +62,29 @@ export function forwardClientProvenance(request: Request, headers: Headers) {
     const value = labels[field];
     if (value) headers.set(`x-pages-${field}`, value);
   }
+  const icon = agentIconHeader(request);
+  if (icon) headers.set(AGENT_ICON_HEADER, icon);
   const agent = requestAgent(request);
   if (agent) headers.set(INTERNAL_AGENT, encodeURIComponent(JSON.stringify(agent)));
 }
 
 /**
- * What a client said about itself, as `{ name?, model? }` or undefined:
- * `_meta.agent` first, then the X-Pages-Agent name and X-Pages-Model model
- * that `provenance` (from clientProvenance) already resolved. The harness and
- * `agent.id` are not part of it. Text outside the `_meta.agent` bounds,
- * such as a header name with a bidi control, refuses with invalid_arguments.
+ * What a client said about itself, as `{ name?, model? }` (or `{ name?, model?, icon? }`
+ * when `includeIcon` is set for comment authors that render agent avatars) or undefined:
+ * `_meta.agent` first, then the X-Pages-Agent name, X-Pages-Model model, and
+ * X-Pages-Agent-Icon persona glyph that `provenance` (from clientProvenance)
+ * already resolved. Sources and views keep `{ name?, model? }` so cached browser
+ * bundles running `readSource` stay compatible across deploys.
  */
 export function agentFromProvenance(
   provenance: ClientProvenance | null | undefined,
+  options?: { includeIcon?: boolean },
 ): Readonly<PagesAgentAssertion> | undefined {
   const { agent, model } = provenance?.assertions ?? {};
   return normalizeAgentAssertions({
     ...(agent?.name && { name: agent.name }),
     ...(model && { model }),
+    ...(options?.includeIcon && agent?.icon && { icon: agent.icon }),
   });
 }
 
@@ -85,8 +95,9 @@ export function agentFromProvenance(
 export function agentAssertion(
   request: Request,
   legacyAgent?: string | undefined,
+  options?: { includeIcon?: boolean },
 ): Readonly<PagesAgentAssertion> | undefined {
-  return agentFromProvenance(clientProvenance(request, legacyAgent));
+  return agentFromProvenance(clientProvenance(request, legacyAgent), options);
 }
 
 /**
@@ -108,6 +119,7 @@ export function clientProvenance(
     client?: string;
     model?: string;
   };
+  const headerIcon = agentIconHeader(request);
   if (
     (explicit?.name && legacyAgent && explicit.name !== legacyAgent) ||
     (explicit?.model && labels.model && explicit.model !== labels.model)
@@ -119,8 +131,15 @@ export function clientProvenance(
   }
   const name = explicit?.name ?? legacyAgent;
   const model = explicit?.model ?? labels.model;
-  if (!labels.client && !name && !explicit?.id && !model) return undefined;
-  const agent = { ...(name && { name }), ...(explicit?.id && { id: explicit.id }) };
+  // `_meta.agent.icon` overrides `X-Pages-Agent-Icon` so a client config can
+  // declare a default header icon while per-call metadata sets a sub-persona.
+  const icon = explicit?.icon ?? headerIcon;
+  if (!labels.client && !name && !explicit?.id && !model && !icon) return undefined;
+  const agent = {
+    ...(name && { name }),
+    ...(explicit?.id && { id: explicit.id }),
+    ...(icon && { icon }),
+  };
   return Object.freeze({
     schema_version: 1 as const,
     assertions: Object.freeze({

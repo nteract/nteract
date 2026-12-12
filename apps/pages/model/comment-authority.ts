@@ -202,20 +202,20 @@ function validateAnchor(anchor: unknown, quotes: boolean): boolean {
 }
 
 /**
- * `author.agent` is `{ name?, model? }` in the bounds of the request
+ * `author.agent` is `{ name?, model?, icon? }` in the bounds of the request
  * assertions it came from, with no other key and no untrimmed text.
  */
 function validateAgent(agent: unknown, where: Record<string, unknown>): void {
   function invalid(): never {
     return reject(
       REJECTION.INVALID_VALUE,
-      "author.agent must be { name?, model? } within bounds",
+      "author.agent must be { name?, model?, icon? } within bounds",
       where,
     );
   }
   if (!isMap(agent)) invalid();
   const keys = Object.keys(agent);
-  if (!keys.length || keys.some((k) => !["name", "model"].includes(k))) invalid();
+  if (!keys.length || keys.some((k) => !["name", "model", "icon"].includes(k))) invalid();
 
   const plain: Record<string, string> = {};
   for (const key of keys) {

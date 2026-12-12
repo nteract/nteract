@@ -27,6 +27,7 @@ export interface PagesAgentAssertion {
   name?: string;
   id?: string;
   model?: string;
+  icon?: string;
 }
 
 export interface PagesCompactIdentity {

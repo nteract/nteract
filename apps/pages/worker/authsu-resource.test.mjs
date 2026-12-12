@@ -670,6 +670,7 @@ test("what the client says about itself never sets or changes the actor", async 
   const f = await fixture(t);
   const headers = {
     "x-pages-agent": "agent-99",
+    "x-pages-agent-icon": "mic",
     "x-pages-actor": "agent-99",
     "x-pages-driver": "Browser",
   };
@@ -679,6 +680,7 @@ test("what the client says about itself never sets or changes the actor", async 
   // The header is the client's word: it is not read, not kept, and the driver
   // is the host's label for an agent token.
   assert.equal(spoofed.agent, undefined);
+  assert.equal(spoofed.agentIcon, undefined);
   assert.equal(spoofed.driver, "Agent");
   assert.equal(spoofed.clientProvenance, undefined);
   // Nor can it make a user-held grant an agent.

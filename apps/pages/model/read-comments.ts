@@ -2,6 +2,7 @@ import { selectionContext, threadsOf, validCommentId as validId } from "./commen
 import { commentBodyProjection } from "./comment-content.ts";
 import { addressIndex, nodeAddressAt, nodeAt, resolveAddressFor } from "./addresses.ts";
 import { blockReads, type BlockReads } from "./block-reads.ts";
+import { normalizeIconName } from "./icon-catalog.ts";
 
 export type PageAutomergeDoc = import("@automerge/automerge/slim").Doc<
   import("../types/pages.d.ts").PageDoc
@@ -111,10 +112,13 @@ function actorLabel(actor: unknown): { actor?: { id: string } } {
 
 /**
  * What the writing client said about itself, when the author holds it:
- * `{ name?, model? }`. Never verified identity.
+ * `{ name?, model?, icon? }`. Never verified identity.
  */
 function agentLabels(agent: unknown): { agent?: Record<string, string> } {
   const labels = strings(agent, ["name", "model"]);
+  const rawIcon =
+    agent && typeof agent === "object" ? (agent as Record<string, unknown>).icon : undefined;
+  if (typeof rawIcon === "string" && normalizeIconName(rawIcon) === rawIcon) labels.icon = rawIcon;
   return Object.keys(labels).length ? { agent: labels } : {};
 }
 
