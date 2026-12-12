@@ -1403,7 +1403,16 @@ test("a person's evidence ends with the evidence window, and a lease never outli
 
 test("private home starts sign-in for guests and opens Pages for a returning session", async (t) => {
   const f = await fixture(t);
-  const env = { ...f.env, PAGES_SIGNED_OUT_HOME: "sign-in" };
+  const env = {
+    ...f.env,
+    PAGES_SIGNED_OUT_HOME: "sign-in",
+    ASSETS: {
+      fetch: () =>
+        new Response("<html><head></head><body>Library shell</body></html>", {
+          headers: { "content-type": "text/html" },
+        }),
+    },
+  };
   const visit = (cookie) =>
     worker.fetch(
       new Request(f.origin + "/", {
@@ -1418,8 +1427,12 @@ test("private home starts sign-in for guests and opens Pages for a returning ses
   const started = await begin(f);
   const completed = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   const returning = await visit(setCookie(completed, SERVER_SESSION_COOKIE));
-  assert.equal(returning.status, 302);
-  assert.equal(returning.headers.get("location"), "/pages");
+  assert.equal(returning.status, 200);
+  assert.equal(returning.headers.get("location"), null);
+  assert.match(await returning.text(), /Library shell/);
+  assert.equal(returning.headers.get("cache-control"), "private, no-store");
+  assert.match(returning.headers.get("vary"), /Cookie/);
+  assert.equal((await visit(`${SERVER_SESSION_COOKIE}=invalid`)).status, 302);
 });
 
 function browserRoutes(f, w) {

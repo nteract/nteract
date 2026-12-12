@@ -1386,6 +1386,14 @@ export default {
   },
 };
 
+// The same home URL can answer with the library shell or a sign-in redirect.
+function privateHome(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "private, no-store");
+  headers.append("Vary", "Accept, Cookie, Authorization, Sec-Fetch-Mode");
+  return new Response(response.body, { status: response.status, headers });
+}
+
 const gateway = {
   async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
     try {
@@ -1434,14 +1442,14 @@ const gateway = {
       }
       if (signInHome) {
         const session = await loadServerSession(env, request, Math.floor(Date.now() / 1000));
-        return new Response(null, {
-          status: 302,
-          headers: {
-            Location: session ? "/pages" : "/api/auth/login?return_to=%2Fpages",
-            "Cache-Control": "private, no-store",
-            Vary: "Accept, Cookie, Authorization, Sec-Fetch-Mode",
-          },
-        });
+        if (!session)
+          return privateHome(
+            new Response(null, {
+              status: 302,
+              headers: { Location: "/api/auth/login?return_to=%2Fpages" },
+            }),
+          );
+        // The viewer already opens the library at /. Serve the normal shell below.
       }
       const providerDocument = handleProviderDocument(request, env);
       if (providerDocument) return providerDocument;
@@ -2024,7 +2032,7 @@ const gateway = {
               : await fallback();
         return await decorateHtmlResponse(agentShellResponse(request, shell), env, url);
       }
-      return await decorateHtmlResponse(
+      const shell = await decorateHtmlResponse(
         agentShellResponse(
           request,
           await siteShellResponse(request, env.ASSETS, publicOrigin, card),
@@ -2032,6 +2040,7 @@ const gateway = {
         env,
         url,
       );
+      return signInHome ? privateHome(shell) : shell;
     } catch (error) {
       // A browser opening a sign-in route while Pages starts gets a page
       // that loads it again, not the JSON refusal.
