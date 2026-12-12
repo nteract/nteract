@@ -448,6 +448,7 @@
   border: 0;
   background: transparent;
   color: var(--muted-foreground);
+  text-decoration: none;
   font: inherit;
   font-size: 0.78125rem;
   line-height: 1.35;

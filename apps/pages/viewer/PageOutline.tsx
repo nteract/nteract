@@ -13,6 +13,7 @@ import {
   type PageOutlineItem,
   type PageOutlineVisualItem,
 } from "../model/page-outline.ts";
+import { anchorFragment } from "../shared/routes.ts";
 import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { headingElement } from "./heading-links.ts";
 import {
@@ -34,7 +35,6 @@ export type PageOutlineProps = {
   session: PageOutlineSession;
   followingKey?: string | null;
   onToggleFollow?: (participant: PresenceParticipant) => void;
-  onNavigateHeading?: (anchor: string) => void;
   onUserNavigate?: () => void;
 };
 
@@ -382,7 +382,6 @@ export function PageOutline({
   session,
   followingKey,
   onToggleFollow,
-  onNavigateHeading,
   onUserNavigate,
 }: PageOutlineProps) {
   const [docTick, setDocTick] = useState(0);
@@ -517,7 +516,19 @@ export function PageOutline({
           break;
         }
       }
-      setActiveId((prev) => (prev === current ? prev : current));
+      const atBottom =
+        window.scrollY > 0 &&
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+      setActiveId((prev) => {
+        if (atBottom && prev) {
+          const prevEl = targets.find((entry) => entry.id === prev)?.el;
+          if (prevEl) {
+            const rect = prevEl.getBoundingClientRect();
+            if (rect.top >= 0 && rect.top <= window.innerHeight) return prev;
+          }
+        }
+        return prev === current ? prev : current;
+      });
     };
     resolveTargets();
     measure();
@@ -548,17 +559,13 @@ export function PageOutline({
     });
   };
 
-  const jumpToItem = (item: PageOutlineItem) => {
+  const jumpToVisual = (item: PageOutlineVisualItem) => {
     onUserNavigate?.();
     setActiveId(item.id);
-    if (item.kind === "heading" && onNavigateHeading) {
-      onNavigateHeading(item.anchor);
-      return;
-    }
     const el = outlineItemElement(article.current, item);
     if (!el) return;
     el.scrollIntoView({
-      block: item.kind === "visual" ? "center" : "start",
+      block: "center",
       behavior: "smooth",
     });
   };
@@ -644,7 +651,7 @@ export function PageOutline({
                     className={isActive ? "page-outline-visual active" : "page-outline-visual"}
                     data-outline-item={item.id}
                     data-visual-kind={item.visualKind}
-                    onClick={() => jumpToItem(item)}
+                    onClick={() => jumpToVisual(item)}
                   >
                     <div className="page-outline-thumb">
                       <VisualThumbnail article={article} item={item} domTick={domTick} />
@@ -662,16 +669,19 @@ export function PageOutline({
 
             return (
               <li key={item.id} className="page-outline-row">
-                <button
-                  type="button"
+                <a
+                  href={anchorFragment(item.anchor)}
                   className={`page-outline-link level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}
                   data-outline-item={item.id}
                   data-heading-anchor={item.anchor}
                   aria-current={isActive ? "location" : undefined}
-                  onClick={() => jumpToItem(item)}
+                  onClick={() => {
+                    onUserNavigate?.();
+                    setActiveId(item.id);
+                  }}
                 >
                   <span className="page-outline-label">{item.text}</span>
-                </button>
+                </a>
                 <OutlinePresencePips
                   peers={here}
                   followingKey={followingKey}

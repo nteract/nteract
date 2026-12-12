@@ -2877,10 +2877,6 @@ function App() {
                   session={session}
                   followingKey={followState.name === "following" ? followState.targetKey : null}
                   onToggleFollow={toggleFollow}
-                  onNavigateHeading={(anchor) => {
-                    dispatchFollow({ type: "userScrolled" });
-                    headingScroll.request(projectOpen ?? session.pageId, anchor);
-                  }}
                   onUserNavigate={() => dispatchFollow({ type: "userScrolled" })}
                 />
               )}

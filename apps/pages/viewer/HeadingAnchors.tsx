@@ -218,7 +218,7 @@ export function HeadingAnchors({
       const targetEl = event.target as Element | null;
       const link = targetEl?.closest?.("a[href]");
       if (!link || link.hasAttribute("download") || link.closest(".wordgard-widget")) return;
-      if (!link.closest("[data-block-id], .link-popover")) return;
+      if (!link.closest("[data-block-id], .link-popover, .page-outline")) return;
       const target = inAppLink(link.getAttribute("href"), location.href);
       if (!target) return;
       event.preventDefault();
