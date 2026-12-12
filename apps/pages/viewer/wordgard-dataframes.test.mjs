@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
+import { BehaviorSubject } from "rxjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { DATAFRAME_MEDIA_TYPES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const {
@@ -9,12 +12,63 @@ const {
   PRELOAD_MARGIN,
   dataframeFrame,
   dataframeLifecycle,
+  dataframeTitleFollower,
   viewportWatcher,
 } = await import("./wordgard-dataframes.ts");
+const { PageSourceStore } = await import("./page-source-store.ts");
 const { dataframeTableMachine } = await import("./dataframe-table-machine.ts");
 const { loadTable, runTable } = await import("../shared/machine-test.ts");
 const { VirtualTimeScheduler } = await import("rxjs");
-const src = `/api/pages/33333333-3333-4333-8333-333333333333/assets/${"e".repeat(64)}`;
+const PAGE_ID = "33333333-3333-4333-8333-333333333333";
+const ASSET_ID = "e".repeat(64);
+const src = `/api/pages/${PAGE_ID}/assets/${ASSET_ID}`;
+const WRITER = { principal: "agent", displayName: "Agent", driver: "MCP" };
+
+function sourceStoreFixture({ initial = [] } = {}) {
+  let doc = sourcesGenesis(crypto.randomUUID());
+  const revisions = {};
+  const set = (sourceId, name, assetId = ASSET_ID) => {
+    doc = A.change(doc, (draft) => {
+      setSources(
+        draft,
+        [
+          {
+            op: "set_source",
+            source_id: sourceId,
+            name,
+            asset_id: assetId,
+            source_revision: revisions[sourceId] ?? null,
+          },
+        ],
+        { mediaTypes: new Map([[assetId, PARQUET_MEDIA_TYPE]]), by: WRITER },
+      );
+    });
+    revisions[sourceId] = doc.sources[sourceId].revision;
+    doc$.next(doc);
+  };
+  let demands = 0;
+  const doc$ = new BehaviorSubject(undefined);
+  const store = new PageSourceStore({
+    pageId: PAGE_ID,
+    doc$,
+    demand: () => {
+      demands++;
+      return () => {
+        demands--;
+      };
+    },
+  });
+  for (const [id, name] of initial) set(id, name);
+  return {
+    store,
+    set,
+    clear: () => doc$.next(undefined),
+    get demands() {
+      return demands;
+    },
+    destroy: () => store.destroy(),
+  };
+}
 
 function withDocument(run) {
   const { window } = new JSDOM("<!doctype html><body></body>");
@@ -75,6 +129,135 @@ test('an untitled dataframe is named and captioned "Table", muted', () =>
     assert.equal(caption.textContent, "Table");
     assert.ok(caption.classList.contains("is-untitled"));
     assert.equal(dom.querySelector("button"), null);
+  }));
+
+test("an untitled source-bound dataframe falls back to the bound source name", () =>
+  withDocument(() => {
+    const fixture = sourceStoreFixture({ initial: [["sales", "<b>Monthly</b> sales"]] });
+    try {
+      for (const title of [null, "", "   "]) {
+        const { dom } = dataframeFrame({
+          media_type: PARQUET_MEDIA_TYPE,
+          title,
+          binding: { source_id: "sales" },
+          sources: fixture.store,
+        });
+        assert.equal(dom.getAttribute("aria-label"), "<b>Monthly</b> sales");
+        const caption = dom.querySelector(".wordgard-dataframe-title");
+        assert.equal(caption.textContent, "<b>Monthly</b> sales");
+        assert.equal(caption.classList.contains("is-untitled"), false);
+        assert.equal(dom.querySelector("b"), null);
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }));
+
+test("an explicit dataframe title takes precedence over the bound source name", () =>
+  withDocument(() => {
+    const fixture = sourceStoreFixture({ initial: [["sales", "Monthly sales"]] });
+    try {
+      const frame = dataframeFrame({
+        media_type: PARQUET_MEDIA_TYPE,
+        title: "Q4 revenue summary",
+        binding: { source_id: "sales" },
+        sources: fixture.store,
+      });
+      const follower = dataframeTitleFollower({
+        title: "Q4 revenue summary",
+        binding: { source_id: "sales" },
+        sources: fixture.store,
+        setTitle: frame.setTitle,
+      });
+      follower.connect();
+      fixture.set("sales", "Renamed sales");
+      assert.equal(frame.dom.getAttribute("aria-label"), "Q4 revenue summary");
+      assert.equal(frame.caption.textContent, "Q4 revenue summary");
+      assert.equal(frame.caption.classList.contains("is-untitled"), false);
+      assert.equal(fixture.demands, 0);
+      follower.disconnect();
+    } finally {
+      fixture.destroy();
+    }
+  }));
+
+test("an untitled source-bound dataframe reacts to source arrival, rename, removal, and disconnects cleanly", () =>
+  withDocument(() => {
+    const fixture = sourceStoreFixture();
+    try {
+      const frame = dataframeFrame({
+        media_type: PARQUET_MEDIA_TYPE,
+        title: null,
+        binding: { source_id: "sales" },
+        sources: fixture.store,
+      });
+      // Before metadata arrives, it stays untitled "Table".
+      assert.equal(frame.dom.getAttribute("aria-label"), "Table");
+      assert.equal(frame.caption.textContent, "Table");
+      assert.equal(frame.caption.classList.contains("is-untitled"), true);
+
+      const follower = dataframeTitleFollower({
+        title: null,
+        binding: { source_id: "sales" },
+        sources: fixture.store,
+        setTitle: frame.setTitle,
+      });
+      follower.connect();
+      follower.connect(); // idempotent
+      assert.equal(fixture.demands, 1);
+
+      // Source metadata arrives after mount.
+      fixture.set("sales", "Regional sales");
+      assert.equal(frame.dom.getAttribute("aria-label"), "Regional sales");
+      assert.equal(frame.caption.textContent, "Regional sales");
+      assert.equal(frame.caption.classList.contains("is-untitled"), false);
+      assert.equal(fixture.demands, 0);
+
+      // Source is renamed.
+      fixture.set("sales", "Global sales");
+      assert.equal(frame.dom.getAttribute("aria-label"), "Global sales");
+      assert.equal(frame.caption.textContent, "Global sales");
+      assert.equal(frame.caption.classList.contains("is-untitled"), false);
+
+      // Source disappears -> reverts to muted "Table".
+      fixture.clear();
+      assert.equal(frame.dom.getAttribute("aria-label"), "Table");
+      assert.equal(frame.caption.textContent, "Table");
+      assert.equal(frame.caption.classList.contains("is-untitled"), true);
+      assert.equal(fixture.demands, 1);
+
+      // Disconnecting unsubscribes and releases demand; later updates do not touch the frame.
+      follower.disconnect();
+      assert.equal(fixture.demands, 0);
+      fixture.set("sales", "After disconnect");
+      assert.equal(frame.caption.textContent, "Table");
+      assert.equal(frame.caption.classList.contains("is-untitled"), true);
+    } finally {
+      fixture.destroy();
+    }
+  }));
+
+test('an untitled dataframe without a matching named source stays "Table"', () =>
+  withDocument(() => {
+    const fixture = sourceStoreFixture({ initial: [["other", "Other source"]] });
+    try {
+      for (const attrs of [
+        { binding: { source_id: "missing" }, sources: fixture.store },
+        { binding: { asset_id: ASSET_ID }, sources: fixture.store },
+        { binding: { source_id: "other" }, sources: null },
+      ]) {
+        const { dom, caption } = dataframeFrame({
+          media_type: PARQUET_MEDIA_TYPE,
+          title: null,
+          ...attrs,
+        });
+        assert.equal(dom.getAttribute("aria-label"), "Table");
+        assert.equal(caption.textContent, "Table");
+        assert.equal(caption.classList.contains("is-untitled"), true);
+      }
+    } finally {
+      fixture.destroy();
+    }
   }));
 
 test("a media type this build can't render says so instead of loading", () =>
