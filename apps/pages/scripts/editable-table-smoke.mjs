@@ -442,6 +442,52 @@ try {
   assert.equal(await cell(a, 1, 0).evaluate((el) => getComputedStyle(el).textAlign), "right");
   checkpoint();
 
+  stage = "wide-candidate tables default to fit and widen borderlessly via the hover toggle";
+  const denseSource = [
+    "| Priority | Status / PR | Action Item | Repo / Surface | Owner | Details |",
+    "| --- | --- | --- | --- | --- | --- |",
+    '| **P0** | <mark data-color="green">Merged (3 PRs)</mark> | **Fix username/identity normalization & WorkOS display names** | `Kilo-Org/cloud` + `nteract/nteract` | Kyle | Shipped across nteract#5647, cloud#14597, and cloud#14598 with end-to-end verification |',
+    '| **P1** | <mark data-color="yellow">PR open (#5649)</mark> | **Auto-generated Table of Contents (TOC) projection + Follow Mode** | `nteract/nteract` (`apps/pages`) | Kyle | Implements auto-generated TOC outline, visual thumbnails, presence avatars, and Follow Mode |',
+  ].join("\n");
+  await a.setViewportSize({ width: 1400, height: 900 });
+  await create(denseSource, "Dense table fit default");
+  const denseBlock = content(a).locator(".pages-table-block").first();
+  const denseScroll = denseBlock.locator(":scope > .pages-table-scroll");
+  await expect(denseBlock).toHaveAttribute("data-table-prefers-wide", "true");
+  await expect(denseBlock).not.toHaveAttribute("data-wide");
+  const fitWidth = await denseBlock.evaluate((el) => el.getBoundingClientRect().width);
+  await denseBlock.hover();
+  const wideToggle = denseBlock.locator(":scope > .pages-table-actions > .pages-wide-toggle");
+  await expect(wideToggle).toBeVisible();
+  await expect(wideToggle).toHaveAttribute("aria-pressed", "false");
+  await wideToggle.click();
+  await expect(denseBlock).toHaveAttribute("data-wide", "true");
+  await expect(wideToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(denseBlock).not.toHaveAttribute("data-scrollable");
+  const wideBox = await denseBlock.evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(wideBox > fitWidth + 50, `expected widened table (${wideBox}) > fit (${fitWidth})`);
+  const scrollChrome = await denseScroll.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      borderLeftWidth: s.borderLeftWidth,
+      borderRightWidth: s.borderRightWidth,
+      borderTopWidth: s.borderTopWidth,
+      borderBottomWidth: s.borderBottomWidth,
+      borderTopLeftRadius: s.borderTopLeftRadius,
+    };
+  });
+  assert.deepEqual(scrollChrome, {
+    borderLeftWidth: "0px",
+    borderRightWidth: "0px",
+    borderTopWidth: "1px",
+    borderBottomWidth: "1px",
+    borderTopLeftRadius: "0px",
+  });
+  await wideToggle.click();
+  await expect(denseBlock).not.toHaveAttribute("data-wide");
+  await expect(wideToggle).toHaveAttribute("aria-pressed", "false");
+  checkpoint();
+
   for (const page of [a, b]) await expect(page.locator(".app > .error")).toHaveCount(0);
   assert.deepEqual(errors, [], "no unhandled browser errors");
   report.result = "pass";
