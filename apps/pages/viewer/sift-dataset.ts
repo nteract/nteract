@@ -84,7 +84,8 @@ export function ensureSiftStyles(document: Document, css: string) {
   document.head.append(style);
 }
 
-// Sift chrome + row estimates matching src/isolated-renderer/sift-renderer.tsx.
+// Sift chrome and row-pixel estimates (same constants as
+// src/isolated-renderer/sift-renderer.tsx; Pages fits linearly up to the ceiling).
 const SIFT_HEADER_PX = 104;
 const SIFT_FOOTER_PX = 36;
 const SIFT_ROW_PX = 40;

@@ -79,9 +79,15 @@ export function mount(
         // Sift frees the table a load returns when this keyed table unmounts.
         const loadSource = load as () => Promise<Awaited<ReturnType<typeof loadTableFile>>>;
         const tableLoad = async () => {
-          const table = await loadSource();
-          applyDataframeHeight(container, table.rowCount);
-          return table;
+          try {
+            const table = await loadSource();
+            applyDataframeHeight(container, table.rowCount);
+            return table;
+          } catch (error) {
+            if ((error as { name?: string } | null)?.name !== "AbortError")
+              applyDataframeHeight(container, null);
+            throw error;
+          }
         };
         root.render(<SiftTable key={key} source={{ kind: "loader", load: tableLoad }} />);
       },
@@ -116,6 +122,10 @@ export function mount(
           ),
           DATAFRAME_LIMITS,
         );
+        if (controller.signal.aborted) {
+          table.dispose?.();
+          throw new DOMException("Dataset load stopped", "AbortError");
+        }
         applyDataframeHeight(container, table.rowCount);
         return table;
       },
