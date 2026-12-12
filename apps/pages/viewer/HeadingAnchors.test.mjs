@@ -413,3 +413,37 @@ test("a sample from before the pointer left the Page doesn't show the #", async 
     await done();
   }
 });
+
+test("headings inside embedded widgets do not shift document heading ordinals or show #", async () => {
+  history.replaceState(null, "", `/p/${pageId}#getting-lean-automerge`);
+  scrolled.length = 0;
+  const scroll = controller();
+  scroll.requestFromAddress();
+  const { article, root } = await mount({ scroll });
+  drawBlock(
+    article,
+    "two",
+    '<h2>Plan</h2><section class="wordgard-widget wordgard-view-embed"><div class="wordgard-view-canvas"><figure class="pages-anywidget-view"><div class="pages-chart-header"><h3 class="pages-chart-title">Pareto View</h3></div></figure></div></section><h2>Getting lean: Automerge</h2>',
+  );
+  await frames();
+  assert.deepEqual(scrolled, ["Getting lean: Automerge"]);
+
+  const widgetHeading = article.querySelector(".pages-chart-title");
+  await act(async () =>
+    widgetHeading.dispatchEvent(new window.MouseEvent("pointerover", { bubbles: true })),
+  );
+  await frames();
+  assert.equal(document.querySelector(".heading-anchor"), null, "widget h3 gets no #");
+
+  const docHeading = article.querySelectorAll("h2")[1];
+  await act(async () =>
+    docHeading.dispatchEvent(new window.MouseEvent("pointerover", { bubbles: true })),
+  );
+  await frames();
+  const button = document.querySelector(".heading-anchor");
+  assert.ok(button, "document heading after widget still shows #");
+  assert.equal(button.getAttribute("aria-label"), "Copy link to section Getting lean: Automerge");
+
+  await act(async () => root.unmount());
+  scroll.stop();
+});

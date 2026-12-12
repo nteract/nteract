@@ -95,31 +95,43 @@ const blockContent = (root: ParentNode | null | undefined, blockId: string): Ele
   null;
 
 /**
+ * Drawn document headings inside a block's `wg-content`, excluding headings
+ * rendered inside embedded widgets (such as a view's `.pages-chart-header h3`).
+ */
+const blockHeadings = (content: Element | null | undefined): Element[] =>
+  content
+    ? [...content.querySelectorAll(HEADING_SELECTOR)].filter(
+        (el) => !el.closest(".wordgard-widget"),
+      )
+    : [];
+
+/**
  * The drawn element of heading `entry` ({ blockId, index }) under `root`,
  * or null while its block hasn't drawn it. The editor draws every heading
- * marker as an h1–h6, so the index-th one in the block is the heading.
+ * marker as an h1–h6, so the index-th document heading in the block is the
+ * heading.
  */
 export function headingElement(
   root: ParentNode | null | undefined,
   entry: { blockId: string; index: number } | null | undefined,
 ): Element | null {
   if (!entry) return null;
-  return blockContent(root, entry.blockId)?.querySelectorAll(HEADING_SELECTOR)[entry.index] ?? null;
+  return blockHeadings(blockContent(root, entry.blockId))[entry.index] ?? null;
 }
 
 /**
  * Which heading a drawn element is: `{ blockId, index }`, or null for an
- * element outside a Page block's editor.
+ * element outside a Page block's editor or inside an embedded widget.
  */
 export function headingPosition(
   element: Element | null | undefined,
 ): { blockId: string | undefined; index: number; heading: Element } | null {
   const heading = element?.closest?.(HEADING_SELECTOR);
   const section = heading?.closest?.("[data-block-id]");
-  if (!heading || !section) return null;
+  if (!heading || !section || heading.closest(".wordgard-widget")) return null;
   const content = section.querySelector("wg-content");
   if (!content?.contains(heading)) return null;
-  const index = [...content.querySelectorAll(HEADING_SELECTOR)].indexOf(heading);
+  const index = blockHeadings(content).indexOf(heading);
   const blockId = (section as HTMLElement).dataset?.blockId;
   return index < 0 ? null : { blockId, index, heading };
 }
