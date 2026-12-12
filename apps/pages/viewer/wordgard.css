@@ -1109,19 +1109,34 @@
   border-radius: var(--radius-md);
   background: var(--card);
 }
+.wordgard-document wg-content .pages-table-block::before,
 .wordgard-document wg-content .pages-table-block::after {
   content: "";
   position: absolute;
   top: 1px;
-  right: 1px;
   bottom: 1px;
   width: 28px;
   pointer-events: none;
   opacity: 0;
   transition: opacity 150ms ease;
   z-index: 3;
+}
+.wordgard-document wg-content .pages-table-block::before {
+  left: 1px;
+  background: linear-gradient(to right, var(--card), transparent);
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+.wordgard-document wg-content .pages-table-block::after {
+  right: 1px;
   background: linear-gradient(to left, var(--card), transparent);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"][data-scroll-left="true"]:not(
+    [data-sticky-first-col="true"]
+  )::before {
+  opacity: 1;
 }
 .wordgard-document
   wg-content
@@ -1133,7 +1148,7 @@
 }
 .wordgard-document
   wg-content
-  .pages-table-block[data-scrollable="true"]
+  .pages-table-block[data-sticky-first-col="true"]
   tr
   > :is(td, th):first-child {
   position: sticky;
@@ -1143,7 +1158,7 @@
 }
 .wordgard-document
   wg-content
-  .pages-table-block[data-scrollable="true"]
+  .pages-table-block[data-sticky-first-col="true"]
   tbody
   > tr:not(:first-child):hover
   > :is(td, th):first-child {
@@ -1151,14 +1166,14 @@
 }
 .wordgard-document
   wg-content
-  .pages-table-block[data-scrollable="true"][data-scroll-left="true"]
+  .pages-table-block[data-sticky-first-col="true"][data-scroll-left="true"]
   tr
   > :is(td, th):first-child {
   box-shadow: 1px 0 0 var(--border);
 }
 .wordgard-document
   wg-content
-  .pages-table-block[data-scrollable="true"]
+  .pages-table-block[data-sticky-first-col="true"]
   tr
   > [data-table-header="true"]:first-child {
   background: color-mix(in oklab, var(--muted) 75%, var(--card));

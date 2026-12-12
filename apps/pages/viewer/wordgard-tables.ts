@@ -5,7 +5,7 @@ import { addRow } from "wordgard/table";
 import { Table, TableRow, Cell, HeaderCell } from "wordgard/types";
 import { Alignment } from "./wordgard-model.ts";
 import { validAlignment } from "../model/node-registry.ts";
-import { computeTableLayout } from "../model/table-layout.ts";
+import { computeTableLayout, shouldPinFirstColumn } from "../model/table-layout.ts";
 import { browserTableMeasurer, onTableFontsLoaded } from "./table-metrics.ts";
 import { createWideToggle, widePreference } from "./wide-blocks.ts";
 
@@ -171,11 +171,15 @@ const tablePresentationField: GardState.Field<Decoration.Point.Set> = GardState.
     tr.docChanged || tr.annotation(tableMetricsRefresh) ? buildTableDecorations(tr.newDoc) : value,
 });
 
-function stickyFirstColumnWidth(scrollEl: HTMLElement): number {
-  const block = scrollEl.closest(".pages-table-block");
-  if (block?.getAttribute("data-scrollable") !== "true") return 0;
+function firstColumnWidth(scrollEl: HTMLElement): number {
   const firstCell = scrollEl.querySelector("tr > :first-child");
   return firstCell ? firstCell.getBoundingClientRect().width : 0;
+}
+
+function stickyFirstColumnWidth(scrollEl: HTMLElement): number {
+  const block = scrollEl.closest(".pages-table-block");
+  if (block?.getAttribute("data-sticky-first-col") !== "true") return 0;
+  return firstColumnWidth(scrollEl);
 }
 
 function isSelectionInFirstColumn(state: GardState): boolean {
@@ -185,19 +189,25 @@ function isSelectionInFirstColumn(state: GardState): boolean {
   return cell.before === row.start;
 }
 
-function syncScrollIndicators(scrollEl: HTMLElement): void {
+export function syncScrollIndicators(scrollEl: HTMLElement): void {
   const block = scrollEl.closest(".pages-table-block");
   if (!block) return;
   const maxScroll = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
   const scrollable = maxScroll > 1;
   if (scrollable) {
     block.setAttribute("data-scrollable", "true");
+    if (shouldPinFirstColumn(firstColumnWidth(scrollEl), scrollEl.clientWidth)) {
+      block.setAttribute("data-sticky-first-col", "true");
+    } else {
+      block.removeAttribute("data-sticky-first-col");
+    }
     if (scrollEl.scrollLeft > 1) block.setAttribute("data-scroll-left", "true");
     else block.removeAttribute("data-scroll-left");
     if (scrollEl.scrollLeft < maxScroll - 1) block.setAttribute("data-scroll-right", "true");
     else block.removeAttribute("data-scroll-right");
   } else {
     block.removeAttribute("data-scrollable");
+    block.removeAttribute("data-sticky-first-col");
     block.removeAttribute("data-scroll-left");
     block.removeAttribute("data-scroll-right");
   }
@@ -331,6 +341,9 @@ const tableScrollSync = WordgardView.Plugin.define((wg) => {
     },
     update(update) {
       if (update.selectionSet || update.docChanged) clearCaretClip();
+      if (update.transactions.some((tr) => tr.annotation(tableMetricsRefresh))) {
+        refreshScrollers();
+      }
     },
     disconnect() {
       if (caretFrame) cancelAnimationFrame(caretFrame);

@@ -164,13 +164,17 @@ export function browserTableMeasurer(fontSizePx: number = TABLE_FONT_SIZE_PX): T
   hookDocumentFonts();
   const measurer: TextMeasurer = (text: string, style: MeasureStyle): number => {
     if (!text) return 0;
+    // Tables render with `font-variant-numeric: tabular-nums`, which Canvas 2D
+    // `ctx.font` cannot set. Measuring digits as "0" matches tabular figure
+    // advances so numbers containing narrow digits like "1" do not wrap.
+    const sample = !style.mono && /[0-9]/.test(text) ? text.replace(/[0-9]/g, "0") : text;
     const font = fontString(style, fontSizePx);
-    const key = `${font}\0${text}`;
+    const key = `${font}\0${sample}`;
     const hit = widthCache.get(key);
     if (hit !== undefined) return hit;
     try {
       ctx.font = font;
-      const width = ctx.measureText(text).width;
+      const width = ctx.measureText(sample).width;
       if (Number.isFinite(width) && width >= 0) {
         if (widthCache.size >= CACHE_LIMIT) widthCache.clear();
         widthCache.set(key, width);

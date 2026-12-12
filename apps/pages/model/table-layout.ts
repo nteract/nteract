@@ -56,8 +56,18 @@ export type TableLayoutOptions = {
 export const TABLE_FONT_SIZE_PX = 15;
 /** Default prose column measure in CSS px (1056px document - 96px insets). */
 export const TABLE_PROSE_WIDTH_PX = 960;
+/** Maximum pixel width for a pinned first column when a table scrolls horizontally. */
+export const STICKY_FIRST_COL_MAX_PX = 160;
+/** Maximum fraction of the visible scroll viewport a pinned first column may occupy. */
+export const STICKY_FIRST_COL_MAX_RATIO = 0.35;
+/** Minimum unobstructed scroll viewport (px) that must remain beside a pinned first column. */
+export const STICKY_FIRST_COL_MIN_REMAINING_PX = 220;
+/** Narrower desktop fit width protected for numeric/currency columns (split window / comments). */
+const NUMERIC_FIT_FLOOR_PX = 840;
 /** Horizontal padding per cell (12px left + 12px right). */
 const CELL_HORIZONTAL_PADDING_PX = 24;
+/** Extra horizontal breathing room for numeric/currency columns (subpixel / font variance). */
+const NUMERIC_CELL_BUFFER_PX = 8;
 /** Narrow viewport threshold below which a table scrolls rather than crushing cells. */
 const MOBILE_FIT_FLOOR_PX = 360;
 /** Maximum token width that can raise a column's unbreakable minimum floor. */
@@ -65,13 +75,32 @@ const MAX_UNBREAKABLE_TOKEN_PX = 196;
 /** Maximum .wg-chit width in em units (matches wordgard.css). */
 const CHIT_MAX_EM = 32;
 
-const NARROW_CHARS = new Set("ilI1!|.,:;`'\"()[]{}tfrj ");
+// Tables render with `font-variant-numeric: tabular-nums`, so "1" uses the same
+// tabular digit advance as "0"–"9" rather than a narrow proportional advance.
+const NARROW_CHARS = new Set("ilI!|.,:;`'\"()[]{}tfrj ");
 const WIDE_CHARS = new Set("mwMW@%#&");
+const CURRENCY_CHARS = new Set("$€£¥₹₩¢");
+
+const PLACEHOLDER_CELL_RE = /^(?:—|–|-|--|n\/a|na|tbd|none|\.{2,3})$/i;
+const NUMERIC_CELL_RE =
+  /^[+−–-]?\s*(?:(?:(?:US|CA|AU|NZ|HK|SG)?[$€£¥₹₩¢]|(?:USD|EUR|GBP|JPY|CAD|AUD|CHF)\s+)[+−–-]?\s*)?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?|\.\d+)(?:\s?(?:%|pp|bps|x|×|[kKmMbBtT]|bn|mn|ms|s|px|em|rem|KB|MB|GB|TB|KiB|MiB|GiB))?$/;
+
+/**
+ * Whether a horizontally scrollable table's first column is compact enough to
+ * pin as a sticky index without blocking the scrolled columns.
+ */
+export function shouldPinFirstColumn(firstColWidth: number, viewportWidth: number): boolean {
+  if (!(firstColWidth > 0) || !(viewportWidth > 0)) return false;
+  if (firstColWidth > STICKY_FIRST_COL_MAX_PX) return false;
+  if (firstColWidth > viewportWidth * STICKY_FIRST_COL_MAX_RATIO) return false;
+  return viewportWidth - firstColWidth >= STICKY_FIRST_COL_MIN_REMAINING_PX;
+}
 
 /**
  * Pure deterministic single-line text width estimator in CSS px for Inter /
- * system sans at `fontSizePx` (default 15px). Used directly in Worker previews,
- * Node/JSDOM tests, and first paint before Canvas metrics run.
+ * system sans at `fontSizePx` (default 15px) with `tabular-nums` digits.
+ * Used directly in Worker previews, Node/JSDOM tests, and first paint before
+ * Canvas metrics run.
  */
 export function estimateTextWidth(
   text: string,
@@ -97,8 +126,10 @@ export function estimateTextWidth(
     if (cp > 0x2e7f) factor = 1.0;
     else if (NARROW_CHARS.has(ch)) factor = 0.31;
     else if (WIDE_CHARS.has(ch)) factor = 0.82;
+    else if (CURRENCY_CHARS.has(ch)) factor = 0.64;
+    else if (ch === "−" || ch === "–" || ch === "+") factor = 0.6;
     else if (ch >= "A" && ch <= "Z") factor = 0.68;
-    else if (ch >= "0" && ch <= "9") factor = 0.58;
+    else if (ch >= "0" && ch <= "9") factor = 0.63;
     else factor = 0.53;
     total += factor * fontSizePx * weightScale;
   }
@@ -117,11 +148,24 @@ function estimateInlineMathWidth(tex: string, fontSizePx: number): number {
   return Math.max(fontSizePx * 1.2, Math.min(260, cleaned.length * fontSizePx * 0.58)) + 2;
 }
 
+type CellValueKind = "numeric" | "placeholder" | "other";
+
 type CellMeasurement = {
   naturalPx: number;
   minTokenPx: number;
   nonEmpty: boolean;
+  valueKind: CellValueKind;
 };
+
+function classifyCellValue(text: string, hasNonTextInline: boolean): CellValueKind {
+  if (hasNonTextInline) return "other";
+  const trimmed = text.trim();
+  if (!trimmed) return "other";
+  if (PLACEHOLDER_CELL_RE.test(trimmed)) return "placeholder";
+  const unwrapped =
+    trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
+  return NUMERIC_CELL_RE.test(unwrapped) ? "numeric" : "other";
+}
 
 function isBareInternalLink(cellNodes: readonly Node[]): { href: string } | null {
   if (cellNodes.length !== 1) return null;
@@ -152,7 +196,7 @@ function measureCell(
   resolveLinkTitle?: (href: string) => string | null,
 ): CellMeasurement {
   if (!cell.isPlot || cell.content.length === 0) {
-    return { naturalPx: 0, minTokenPx: 0, nonEmpty: false };
+    return { naturalPx: 0, minTokenPx: 0, nonEmpty: false, valueKind: "other" };
   }
 
   // Bare Page/Project links render as single-line .wg-chit pills capped at 32em.
@@ -169,6 +213,7 @@ function measureCell(
       naturalPx: chitW,
       minTokenPx: Math.min(MAX_UNBREAKABLE_TOKEN_PX, chitW),
       nonEmpty: true,
+      valueKind: "other",
     };
   }
 
@@ -179,6 +224,8 @@ function measureCell(
   let nonEmpty = false;
   let hasSingleHighlightOnly = true;
   let highlightCount = 0;
+  let plainText = "";
+  let hasNonTextInline = false;
 
   const commitToken = () => {
     if (currentTokenPx > maxTokenPx) maxTokenPx = currentTokenPx;
@@ -195,6 +242,7 @@ function measureCell(
     const child = cell.content[i];
     if (child.isText) {
       const text = String((child as Leaf).param ?? "");
+      plainText += text;
       if (text.trim().length > 0) nonEmpty = true;
       const isStrong = hasMark(child, Strong.type);
       const isItalic = hasMark(child, Emphasis.type);
@@ -245,13 +293,16 @@ function measureCell(
 
     hasSingleHighlightOnly = false;
     if (child.type === LineBreak.type) {
+      hasNonTextInline = true;
       commitLine();
     } else if (child.type === InlineIcon) {
+      hasNonTextInline = true;
       nonEmpty = true;
       const iconW = fontSizePx + (i < count - 1 ? fontSizePx * 0.2 : 0);
       currentLinePx += iconW;
       currentTokenPx += iconW;
     } else if (child.type === InlineMath) {
+      hasNonTextInline = true;
       nonEmpty = true;
       const tex = String((child as Leaf).param ?? "");
       const mathW = estimateInlineMathWidth(tex, fontSizePx);
@@ -262,11 +313,13 @@ function measureCell(
       currentLinePx += 16;
       currentTokenPx += 16;
     } else if (child.type === PagesImage) {
+      hasNonTextInline = true;
       nonEmpty = true;
       currentLinePx += 120;
       currentTokenPx += 120;
     } else if (child.isPlot) {
       // Defensive recursion if an unexpected inline plot appears.
+      hasNonTextInline = true;
       const nested = measureCell(child, isHeader, measure, fontSizePx, resolveLinkTitle);
       if (nested.nonEmpty) nonEmpty = true;
       currentLinePx += nested.naturalPx;
@@ -286,6 +339,7 @@ function measureCell(
     naturalPx: maxLinePx,
     minTokenPx: Math.min(MAX_UNBREAKABLE_TOKEN_PX, maxTokenPx),
     nonEmpty,
+    valueKind: classifyCellValue(plainText, hasNonTextInline),
   };
 }
 
@@ -301,9 +355,16 @@ function clamp(value: number, min: number, max: number): number {
 }
 /**
  * Quantize floating percentages to integers that sum to 100 using the largest-
- * remainder method, respecting per-column minimum percentage floors.
+ * remainder method, respecting per-column minimum percentage floors. Columns
+ * flagged in `strictCeil` round their floor up with `Math.ceil` (when feasible
+ * within 100%) so unbreakable numeric/currency values never lose pixels to
+ * integer truncation.
  */
-function quantizePercentages(raw: readonly number[], minPcts: readonly number[]): number[] {
+function quantizePercentages(
+  raw: readonly number[],
+  minPcts: readonly number[],
+  strictCeil: readonly boolean[],
+): number[] {
   const n = raw.length;
   if (n === 0) return [];
   if (n === 1) return [100];
@@ -315,6 +376,14 @@ function quantizePercentages(raw: readonly number[], minPcts: readonly number[])
     floorSum > 96
       ? minPcts.map((v) => Math.max(1, (v / floorSum) * 96))
       : minPcts.map((v) => Math.max(1, v));
+
+  const preferredFloors = floorsRequired.map((v, i) =>
+    Math.max(1, strictCeil[i] ? Math.ceil(v) : Math.floor(v)),
+  );
+  const intFloors =
+    preferredFloors.reduce((sum, v) => sum + v, 0) <= 100
+      ? preferredFloors
+      : floorsRequired.map((v) => Math.max(1, Math.floor(v)));
 
   const total = raw.reduce((sum, v) => sum + v, 0);
   const normalized = total > 0 ? raw.map((v) => (v / total) * 100) : raw.map(() => 100 / n);
@@ -333,8 +402,8 @@ function quantizePercentages(raw: readonly number[], minPcts: readonly number[])
     for (let i = 0; i < n; i++) {
       if (locked[i]) continue;
       const scaled = freeSum > 0 ? (clamped[i] / freeSum) * freeBudget : freeBudget / n;
-      if (scaled < floorsRequired[i]) {
-        clamped[i] = floorsRequired[i];
+      if (scaled < intFloors[i]) {
+        clamped[i] = intFloors[i];
         locked[i] = true;
         changed = true;
       } else {
@@ -344,7 +413,6 @@ function quantizePercentages(raw: readonly number[], minPcts: readonly number[])
     if (!changed) break;
   }
 
-  const intFloors = floorsRequired.map((v) => Math.max(1, Math.floor(v)));
   const ints = clamped.map((v, i) => Math.max(intFloors[i], Math.floor(v)));
   let remainder = 100 - ints.reduce((sum, v) => sum + v, 0);
   const order = clamped
@@ -353,11 +421,16 @@ function quantizePercentages(raw: readonly number[], minPcts: readonly number[])
   for (let i = 0; remainder > 0 && i < order.length; i++, remainder--) {
     ints[order[i].index] += 1;
   }
-  for (let i = order.length - 1; remainder < 0 && i >= 0; i--) {
-    if (ints[order[i].index] > intFloors[order[i].index]) {
-      ints[order[i].index] -= 1;
-      remainder += 1;
+  while (remainder < 0) {
+    let shrunk = false;
+    for (let i = order.length - 1; remainder < 0 && i >= 0; i--) {
+      if (ints[order[i].index] > intFloors[order[i].index]) {
+        ints[order[i].index] -= 1;
+        remainder += 1;
+        shrunk = true;
+      }
     }
+    if (!shrunk) break;
   }
   return ints;
 }
@@ -399,6 +472,8 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
   const headerMinTokens = Array.from({ length: colCount }, () => 0);
   const bodyWidths: number[][] = Array.from({ length: colCount }, () => []);
   const bodyMinTokens: number[][] = Array.from({ length: colCount }, () => []);
+  const numericCounts = Array.from({ length: colCount }, () => 0);
+  const placeholderCounts = Array.from({ length: colCount }, () => 0);
 
   rows.forEach((row, rowIndex) => {
     const isHeader = rowIndex === 0;
@@ -417,11 +492,14 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
       } else if (measured.nonEmpty) {
         bodyWidths[c].push(measured.naturalPx);
         bodyMinTokens[c].push(measured.minTokenPx);
+        if (measured.valueKind === "numeric") numericCounts[c]++;
+        else if (measured.valueKind === "placeholder") placeholderCounts[c]++;
       }
     }
   });
 
   const columns: TableColumnLayout[] = [];
+  const isNumericColumn: boolean[] = [];
   for (let c = 0; c < colCount; c++) {
     const widths = bodyWidths[c].slice().sort((a, b) => a - b);
     const tokens = bodyMinTokens[c].slice().sort((a, b) => a - b);
@@ -439,11 +517,33 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
       headerWidths[c] <= 108 ? headerNeed + 4 : headerMinTokens[c] + CELL_HORIZONTAL_PADDING_PX;
     const tokenFloor = Math.max(shortHeaderFloor, p90Token + CELL_HORIZONTAL_PADDING_PX + 4);
 
+    // Predominantly scalar numeric/currency columns (allowing dash/N/A
+    // placeholders) always preserve their widest value on one line while
+    // allowing adjacent prose columns (and long multi-word headers) to wrap.
+    const isNumeric =
+      widths.length > 0 &&
+      numericCounts[c] >= 1 &&
+      (numericCounts[c] + placeholderCounts[c]) / widths.length >= 0.75 &&
+      maxBody <= 220;
+    isNumericColumn.push(isNumeric);
+
     let role: TableColumnRole;
     let idealPx: number;
     let minPx: number;
 
-    if (maxNeed <= 140) {
+    if (isNumeric) {
+      const numericFloor = Math.min(
+        MAX_UNBREAKABLE_TOKEN_PX + CELL_HORIZONTAL_PADDING_PX,
+        maxBody + CELL_HORIZONTAL_PADDING_PX + NUMERIC_CELL_BUFFER_PX,
+      );
+      const effectiveHeader =
+        headerNeed <= 160
+          ? headerNeed + 6
+          : Math.min(200, Math.max(shortHeaderFloor, headerNeed * 0.62));
+      minPx = clamp(Math.max(shortHeaderFloor, tokenFloor, numericFloor), 68, 220);
+      idealPx = clamp(Math.max(effectiveHeader, numericFloor + 8), minPx, 220);
+      role = idealPx <= 148 ? "tight" : "compact";
+    } else if (maxNeed <= 140) {
       role = "tight";
       idealPx = clamp(maxNeed + 6, 68, 148);
       minPx = clamp(Math.max(shortHeaderFloor, tokenFloor), 64, idealPx);
@@ -472,27 +572,47 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
   const naturalWidthPx = columns.reduce((sum, col) => sum + col.idealPx, 0);
   const rawMinWidth = columns.reduce((sum, col) => sum + col.minPx, 0);
 
-  const roleBoost = (role: TableColumnRole) =>
-    role === "prose" ? 3 : role === "medium" ? 2 : role === "compact" ? 1 : 0.25;
+  const roleBoost = (col: TableColumnLayout, index: number) =>
+    isNumericColumn[index]
+      ? 0.25
+      : col.role === "prose"
+        ? 3
+        : col.role === "medium"
+          ? 2
+          : col.role === "compact"
+            ? 1
+            : 0.25;
   const totalBoost =
-    naturalWidthPx < proseWidthPx ? columns.reduce((sum, col) => sum + roleBoost(col.role), 0) : 0;
+    naturalWidthPx < proseWidthPx
+      ? columns.reduce((sum, col, index) => sum + roleBoost(col, index), 0)
+      : 0;
 
   // When a table is narrower than the prose column, give surplus room to prose
-  // and medium columns rather than inflating tight columns like Priority/Owner.
-  const weights = columns.map((col) => {
+  // and medium columns rather than inflating tight/numeric columns.
+  const weights = columns.map((col, index) => {
     if (naturalWidthPx < proseWidthPx) {
       const surplus = proseWidthPx - naturalWidthPx;
-      return col.idealPx + (surplus * roleBoost(col.role)) / totalBoost;
+      return col.idealPx + (surplus * roleBoost(col, index)) / totalBoost;
     }
     return col.role === "prose" ? col.idealPx * 1.15 : col.idealPx;
   });
 
   // Per-column percentage floors guarantee every column keeps at least its
-  // unbreakable minPx inside the prose measure (and on mobile scroll).
+  // unbreakable minPx inside the prose measure (and numeric columns keep theirs
+  // even when desktop fit width narrows slightly for split panes or comments).
   const floorBase = Math.max(proseWidthPx, rawMinWidth);
+  const numericFloorBase = Math.max(rawMinWidth, Math.min(proseWidthPx, NUMERIC_FIT_FLOOR_PX));
   const baseMinPct = colCount <= 10 ? 5 : 3;
-  const colMinPcts = columns.map((col) => Math.max(baseMinPct, (col.minPx / floorBase) * 100));
-  const quantized = quantizePercentages(weights, colMinPcts);
+  const colMinPcts = columns.map((col, index) =>
+    Math.max(
+      baseMinPct,
+      (col.minPx / (isNumericColumn[index] ? numericFloorBase : floorBase)) * 100,
+    ),
+  );
+  const strictCeil = columns.map(
+    (col, index) => isNumericColumn[index] || col.role === "tight" || col.role === "compact",
+  );
+  const quantized = quantizePercentages(weights, colMinPcts, strictCeil);
   for (let c = 0; c < colCount; c++) {
     columns[c].widthPct = quantized[c];
   }
