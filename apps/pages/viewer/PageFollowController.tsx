@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { filter, fromEvent, merge } from "rxjs";
 import { orderedBlockIds } from "../model/order.ts";
 import { outlineItemForBlock, pageOutline, type PageOutlineDoc } from "../model/page-outline.ts";
-import { FollowBanner, usePageActivity, type PresenceParticipant } from "./PageActivity.tsx";
+import { usePageActivity, type PresenceParticipant } from "./PageActivity.tsx";
 import {
   stepFollowMode,
   type FollowModeEvent,
@@ -133,17 +133,5 @@ export function PageFollowController({
     return () => sub.unsubscribe();
   }, [followState.name]);
 
-  const sectionLabel = useMemo(() => {
-    if (!outlineItemId || !session.doc) return null;
-    const item = pageOutline(session.doc).find((entry) => entry.id === outlineItemId);
-    return item ? item.text : null;
-  }, [outlineItemId, session.doc]);
-
-  return (
-    <FollowBanner
-      participant={followed}
-      sectionLabel={sectionLabel}
-      onStop={() => dispatchRef.current({ type: "stop" })}
-    />
-  );
+  return null;
 }

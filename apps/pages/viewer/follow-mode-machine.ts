@@ -1,6 +1,7 @@
 // Explicit state machine for Follow Mode and unified participant presence
 // projection. Shared by the header avatar stack, the floating Follow Mode pill,
 // and the left-rail TOC presence pips.
+import { readableForegroundForColor } from "@nteract/identity";
 import {
   resolvePeerSelection,
   type PresencePageDoc,
@@ -172,6 +173,28 @@ const AGENT_STATE_LABEL: Record<string, string> = {
   idle: "Idle",
 };
 
+// Primary brand colors for well-known agent harnesses, used when only one
+// session of that brand is active on the Page so highlights stay recognizable
+// instead of landing on arbitrary hash colors.
+const AGENT_BRAND_COLOR: Record<string, string> = {
+  claude: "#D97757",
+  kilo: "#EAB308",
+  gemini: "#4285F4",
+  codex: "#10A37F",
+  openai: "#10A37F",
+  cursor: "#6366F1",
+  copilot: "#8B5CF6",
+  githubcopilot: "#8B5CF6",
+};
+
+function agentBrandKey(driver: string | null | undefined, agentName: string | null): string | null {
+  const raw = `${driver ?? ""} ${agentName ?? ""}`.toLowerCase();
+  for (const key of Object.keys(AGENT_BRAND_COLOR)) {
+    if (raw.includes(key)) return key;
+  }
+  return null;
+}
+
 function initialsFor(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -316,17 +339,28 @@ export function presenceParticipants({
     );
   }
 
+  const brandCounts = new Map<string, number>();
+  for (const agent of agents) {
+    const idInfo = activityIdentity(agent);
+    const brand = agentBrandKey(agent.driver, idInfo.agentName);
+    if (brand) brandCounts.set(brand, (brandCounts.get(brand) ?? 0) + 1);
+  }
+
   for (const agent of agents) {
     const idInfo = activityIdentity(agent);
     const labelBase =
       idInfo.agentName ?? (idInfo.delegated ? (idInfo.driver ?? idInfo.name) : idInfo.name);
     const name = agent.agent ? `${labelBase} · ${agent.agent}` : labelBase;
-    const color = presenceColor(
-      agent.principal ?? agent.key,
-      agent.driver,
-      agent.agent ?? null,
-      agent.session ?? null,
-    );
+    const brand = agentBrandKey(agent.driver, idInfo.agentName);
+    const brandHex = brand && brandCounts.get(brand) === 1 ? AGENT_BRAND_COLOR[brand] : null;
+    const color = brandHex
+      ? { background: brandHex, foreground: readableForegroundForColor(brandHex) }
+      : presenceColor(
+          agent.principal ?? agent.key,
+          agent.driver,
+          agent.agent ?? null,
+          agent.session ?? null,
+        );
     const rawState = agent.presence?.state ?? (agent.progress.length > 0 ? "active" : "idle");
     const status = AGENT_STATE_LABEL[rawState] ?? "Active";
     const { blockId, caretOffset } = agentPrimaryTarget(agent, passagesByProgress, doc);

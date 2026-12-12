@@ -1,7 +1,7 @@
 // Floating Google Docs-style Table of Contents projection with collapsible
 // Tick Rail, native #anchor links, RxJS scroll spy, and presence pips.
 import { useEffect, useMemo, useState } from "react";
-import { Pin, PinOff } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
 import "./page-outline.css";
 import { orderedBlockIds } from "../model/order.ts";
@@ -269,9 +269,9 @@ export function PageOutline({
               onClick={togglePinned}
             >
               {pinned ? (
-                <PinOff size={13} aria-hidden="true" />
+                <PanelLeftClose size={14} strokeWidth={1.5} aria-hidden="true" />
               ) : (
-                <Pin size={13} aria-hidden="true" />
+                <PanelLeftOpen size={14} strokeWidth={1.5} aria-hidden="true" />
               )}
             </button>
           </div>

@@ -382,34 +382,3 @@ export function PageActivity({
     </div>
   );
 }
-
-/**
- * Floating pill shown while Follow Mode is active. Positioned outside document
- * flow so starting/stopping Follow Mode causes zero vertical layout shift.
- */
-export function FollowBanner({
-  participant,
-  sectionLabel,
-  onStop,
-}: {
-  participant: PresenceParticipant | null;
-  sectionLabel?: string | null;
-  onStop: () => void;
-}) {
-  if (!participant) return null;
-  const style = {
-    "--follow-color": participant.color.background,
-  } as import("react").CSSProperties;
-  return (
-    <div className="follow-banner" role="status" aria-live="polite" style={style}>
-      <span className="follow-banner-dot" aria-hidden="true" />
-      <span className="follow-banner-text">
-        Following <strong>{participant.shortName}</strong>
-        {sectionLabel ? ` · ${sectionLabel}` : ""}
-      </span>
-      <button type="button" className="follow-banner-stop" onClick={onStop}>
-        Stop
-      </button>
-    </div>
-  );
-}
