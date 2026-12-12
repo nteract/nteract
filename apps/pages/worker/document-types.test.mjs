@@ -191,7 +191,10 @@ function fakeSockets(t, host) {
     });
   }
   t.mock.method(console, "warn", () => {});
-  const accepted = t.mock.method(host, "connectPlain", () => ({ status: 101, accepted: true }));
+  const accepted = t.mock.fn(() => ({
+    transport: { onClose: (listener) => queueMicrotask(listener) },
+  }));
+  if (host.plain) host.plain.accept = accepted;
   return { sockets, accepted };
 }
 
@@ -214,7 +217,7 @@ function openSocket(f, sockets, formats) {
     new Request(url, { headers: { upgrade: "websocket" } }),
     identity,
   );
-  return { response, closed: response.accepted ? undefined : sockets.at(-1).closed };
+  return { response, closed: sockets.at(-1).closed };
 }
 
 test("a socket declaring the current formats is accepted", async (t) => {
@@ -280,12 +283,12 @@ test("a client that doesn't read pages.sources opens a Page that holds sources",
   assert.equal(accepted.mock.callCount(), 2);
   // The socket's declared formats go to plain sync, which serves the sources
   // document only to the client that declared it.
-  assert.deepEqual(accepted.mock.calls[0].arguments[4], [
+  assert.deepEqual(accepted.mock.calls[0].arguments[2].formats, [
     { type: "pages.comments", format: 2 },
     { type: "pages.page", format: 3 },
   ]);
   assert.ok(
-    accepted.mock.calls[1].arguments[4].some(
+    accepted.mock.calls[1].arguments[2].formats.some(
       ({ type, format }) => type === "pages.sources" && format === 1,
     ),
   );
@@ -308,9 +311,9 @@ test("a client that doesn't read pages.view opens a Page that holds views", asyn
   const current = openSocket(f, sockets, BUILD_FORMATS);
   assert.equal(current.closed, undefined);
   assert.equal(accepted.mock.callCount(), 2);
-  assert.ok(!accepted.mock.calls[0].arguments[4].some(({ type }) => type === "pages.view"));
+  assert.ok(!accepted.mock.calls[0].arguments[2].formats.some(({ type }) => type === "pages.view"));
   assert.ok(
-    accepted.mock.calls[1].arguments[4].some(
+    accepted.mock.calls[1].arguments[2].formats.some(
       ({ type, format }) => type === "pages.view" && format === 1,
     ),
     "this build declares the view format",
