@@ -558,7 +558,7 @@ button.anchor-chip:hover {
 :is(.comments, .comment-popover)
   .wordgard-document
   wg-content
-  .pages-table-block[data-scrollable="true"]
+  .pages-table-block[data-sticky-first-col="true"]
   tr
   > :is(td, th):first-child {
   position: static;

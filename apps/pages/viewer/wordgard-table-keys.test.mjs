@@ -41,7 +41,8 @@ const { Cell, HeaderCell } = await import("wordgard/types");
 const { textPath } = await import("../model/richtext.ts");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
 const { decode, schema } = await import("./wordgard-model.ts");
-const { selectedTable, tableKeys, tablePresentation } = await import("./wordgard-tables.ts");
+const { selectedTable, syncScrollIndicators, tableKeys, tablePresentation } =
+  await import("./wordgard-tables.ts");
 
 function editor(markdown) {
   const native = A.change(A.from({ blocks: { one: { markdown } } }), (d) =>
@@ -126,5 +127,56 @@ test("tablePresentation mounts scroll wrapper, proportional colgroup, and header
   assert.equal(block.getAttribute("data-wide"), "true");
   toggle.click();
   assert.equal(block.getAttribute("data-wide"), null);
+  wg.dom.remove();
+});
+
+test("syncScrollIndicators pins only compact first columns and leaves wide first columns scrollable", () => {
+  const wg = editor(
+    [
+      "| CDE award | Elementary | High | Combined |",
+      "| --- | ---: | ---: | ---: |",
+      "| 2026–27 Student Support and Professional Development Discretionary | $1,624,223 | $3,693,766 | $5,317,989 |",
+    ].join("\n"),
+  );
+  const block = wg.contentDOM.querySelector(".pages-table-block");
+  const scroller = block.querySelector(":scope > .pages-table-scroll");
+  const firstCell = scroller.querySelector("tr > :first-child");
+  assert.ok(firstCell);
+
+  const mockMetrics = ({ scrollWidth, clientWidth, scrollLeft, firstColWidth }) => {
+    Object.defineProperty(scroller, "scrollWidth", { value: scrollWidth, configurable: true });
+    Object.defineProperty(scroller, "clientWidth", { value: clientWidth, configurable: true });
+    scroller.scrollLeft = scrollLeft;
+    firstCell.getBoundingClientRect = () => ({
+      top: 0,
+      bottom: 40,
+      left: 0,
+      right: firstColWidth,
+      width: firstColWidth,
+      height: 40,
+      x: 0,
+      y: 0,
+    });
+    syncScrollIndicators(scroller);
+  };
+
+  // Narrow mobile viewport with a wide first column: scrollable, NOT sticky.
+  mockMetrics({ scrollWidth: 896, clientWidth: 358, scrollLeft: 120, firstColWidth: 390 });
+  assert.equal(block.getAttribute("data-scrollable"), "true");
+  assert.equal(block.getAttribute("data-sticky-first-col"), null);
+  assert.equal(block.getAttribute("data-scroll-left"), "true");
+  assert.equal(block.getAttribute("data-scroll-right"), "true");
+
+  // Compact index first column on the same narrow viewport: scrollable AND sticky.
+  mockMetrics({ scrollWidth: 896, clientWidth: 358, scrollLeft: 0, firstColWidth: 80 });
+  assert.equal(block.getAttribute("data-scrollable"), "true");
+  assert.equal(block.getAttribute("data-sticky-first-col"), "true");
+  assert.equal(block.getAttribute("data-scroll-left"), null);
+  assert.equal(block.getAttribute("data-scroll-right"), "true");
+
+  // Non-scrollable desktop viewport clears both scrollable and sticky markers.
+  mockMetrics({ scrollWidth: 896, clientWidth: 960, scrollLeft: 0, firstColWidth: 80 });
+  assert.equal(block.getAttribute("data-scrollable"), null);
+  assert.equal(block.getAttribute("data-sticky-first-col"), null);
   wg.dom.remove();
 });
