@@ -1617,9 +1617,19 @@ export function createTable(
   // Fullscreen toggle — only shown if the Fullscreen API is available AND
   // permitted in the current context (not the case in some embeddings like
   // MCP App iframes without the right Permissions Policy).
+  interface WebkitDocument extends Document {
+    webkitFullscreenEnabled?: boolean;
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+  }
+  interface WebkitHTMLElement extends HTMLElement {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  }
+  const webkitDoc = document as WebkitDocument;
+  const webkitContainer = container as WebkitHTMLElement;
   const fullscreenSupported =
-    (document.fullscreenEnabled ?? (document as any).webkitFullscreenEnabled ?? false) &&
-    !!(container.requestFullscreen ?? (container as any).webkitRequestFullscreen);
+    (document.fullscreenEnabled ?? webkitDoc.webkitFullscreenEnabled ?? false) &&
+    !!(container.requestFullscreen ?? webkitContainer.webkitRequestFullscreen);
   const fullscreenBtn = document.createElement("button");
   fullscreenBtn.className = "sift-fullscreen-btn";
   fullscreenBtn.title = "Toggle fullscreen";
@@ -1628,19 +1638,17 @@ export function createTable(
     fullscreenBtn.style.display = "none";
   }
   fullscreenBtn.addEventListener("click", () => {
-    const fsElement =
-      document.fullscreenElement ?? (document as any).webkitFullscreenElement ?? null;
+    const fsElement = document.fullscreenElement ?? webkitDoc.webkitFullscreenElement ?? null;
     if (fsElement === container) {
-      (document.exitFullscreen ?? (document as any).webkitExitFullscreen)?.call(document);
+      (document.exitFullscreen ?? webkitDoc.webkitExitFullscreen)?.call(document);
     } else {
-      (container.requestFullscreen ?? (container as any).webkitRequestFullscreen)?.call(container);
+      (container.requestFullscreen ?? webkitContainer.webkitRequestFullscreen)?.call(container);
     }
   });
 
   // Update button label on fullscreen change
   function onFullscreenChange() {
-    const fsElement =
-      document.fullscreenElement ?? (document as any).webkitFullscreenElement ?? null;
+    const fsElement = document.fullscreenElement ?? webkitDoc.webkitFullscreenElement ?? null;
     const isFS = fsElement === container;
     fullscreenBtn.textContent = isFS ? "⛶" : "⛶";
     fullscreenBtn.title = isFS ? "Exit fullscreen" : "Toggle fullscreen";
@@ -3277,8 +3285,8 @@ export function createTable(
     for (let c = 0; c < columns.length; c++) {
       const unfiltered = unfilteredSummaries[c];
       const filtered = data.columnSummaries[c];
-      if (unfiltered && filtered && (unfiltered as any).isIndex) {
-        (filtered as any).isIndex = true;
+      if (unfiltered?.kind === "numeric" && filtered?.kind === "numeric" && unfiltered.isIndex) {
+        filtered.isIndex = true;
       }
     }
   }
@@ -3344,7 +3352,7 @@ export function createTable(
       (full.kind === "timestamp" && filtered.kind === "timestamp")
     ) {
       // Binary numeric columns show selection via the ratio bar — no need for "values hidden"
-      if (full.kind === "numeric" && (full as any).uniqueCount === 2) return null;
+      if (full.kind === "numeric" && full.uniqueCount === 2) return null;
       if (full.min !== filtered.min || full.max !== filtered.max) {
         return "values hidden";
       }

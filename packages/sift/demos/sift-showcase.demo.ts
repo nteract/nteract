@@ -1,26 +1,34 @@
+import type { Locator, Page } from "@playwright/test";
 import { test } from "@argo-video/cli";
 import { showOverlay, showConfetti } from "@argo-video/cli";
 import { spotlight, focusRing, zoomTo, resetCamera } from "@argo-video/cli";
 import { cursorHighlight, trackCursor } from "@argo-video/cli";
 
 /** Mark scene + let sift's render settle before overlay injection. */
-async function mark(page: any, narration: any, scene: string) {
+async function mark(page: Page, narration: { mark(scene: string): void }, scene: string) {
   narration.mark(scene);
   await page.waitForSelector(".sift-row", { state: "visible", timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(1000);
 }
 
 /** Scroll the table container by a given offset. */
-async function scroll(page: any, container: any, top: number, smooth = false) {
+async function scroll(_page: Page, container: Locator, top: number, smooth = false) {
   await container.evaluate(
-    (el: HTMLElement, opts: any) =>
+    (el: HTMLElement, opts: { top: number; smooth: boolean }) =>
       el.scrollBy({ top: opts.top, behavior: opts.smooth ? "smooth" : undefined }),
     { top, smooth },
   );
 }
 
 /** Drag the mouse horizontally through a range of x-offsets (7px per step). */
-async function dragX(page: any, sx: number, sy: number, from: number, to: number, delayMs: number) {
+async function dragX(
+  page: Page,
+  sx: number,
+  sy: number,
+  from: number,
+  to: number,
+  delayMs: number,
+) {
   const step = from < to ? 1 : -1;
   for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
     await page.mouse.move(sx + i * 7, sy);

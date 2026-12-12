@@ -11,6 +11,22 @@ interface VegaView {
   background: (color: string | null) => void;
 }
 
+type VegaEmbedFn = (
+  el: HTMLElement,
+  spec: Record<string, unknown>,
+  options: {
+    actions?: boolean;
+    renderer?: "canvas" | "svg";
+    theme?: "dark";
+  },
+) => Promise<{ view: VegaView }>;
+
+declare global {
+  interface Window {
+    vegaEmbed?: VegaEmbedFn;
+  }
+}
+
 function embedOptions(isDark: boolean) {
   return {
     actions: false,
@@ -33,7 +49,7 @@ export function VegaOutput({ data, className }: VegaOutputProps) {
   useEffect(() => {
     setError(null);
 
-    const vegaEmbed = (window as any).vegaEmbed;
+    const vegaEmbed = window.vegaEmbed;
     if (!containerRef.current || !data || !vegaEmbed) return;
 
     const el = containerRef.current;
@@ -81,7 +97,7 @@ export function VegaOutput({ data, className }: VegaOutputProps) {
 
   if (!data) return null;
 
-  const vegaEmbed = (window as any).vegaEmbed;
+  const vegaEmbed = window.vegaEmbed;
   if (!vegaEmbed) {
     return (
       <div className="text-sm text-muted-foreground py-2">

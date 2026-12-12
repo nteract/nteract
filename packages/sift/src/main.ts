@@ -13,7 +13,13 @@ import { ensureModule, getModuleSync, loadIpc } from "./predicate";
 import { byteSourceFromBytes } from "./parquet-file";
 import { createArrowIpcSession } from "./query-fake";
 import { SiftTable } from "./react";
-import { type Column, createTable, type TableData, type TableEngine } from "./table";
+import {
+  type Column,
+  createTable,
+  type NumericColumnSummary,
+  type TableData,
+  type TableEngine,
+} from "./table";
 import { createResidentWindowedData } from "./windowed-resident";
 import { setWorkerFactory } from "./worker/factory";
 import { createWasmTableData } from "./wasm-table-data";
@@ -639,14 +645,7 @@ function updateWasmSummaries(
         if (bins.length === 0) return null;
         const totalInBins = bins.reduce((s, b) => s + b.count, 0);
         const nullCount = numRows - totalInBins;
-        const summary: {
-          kind: "numeric";
-          min: number;
-          max: number;
-          bins: typeof bins;
-          uniqueCount?: number;
-          nullCount?: number;
-        } = {
+        const summary: NumericColumnSummary = {
           kind: "numeric",
           min: bins[0].x0,
           max: bins[bins.length - 1].x1,
@@ -661,7 +660,7 @@ function updateWasmSummaries(
         // Parquet loads carry `pandasIndexCols` from the Rust hints; Arrow IPC
         // and other sources without footer metadata fall back to a name match.
         if (pandasIndexCols?.has(col.key) ?? looksLikeIndexColumnName(col.key)) {
-          (summary as any).isIndex = true;
+          summary.isIndex = true;
         }
         return summary;
       }

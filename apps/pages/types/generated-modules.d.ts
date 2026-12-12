@@ -57,22 +57,22 @@ declare module "markdown-it" {
     attrSet(name: string, value: string): void;
   }
 
-  interface MarkdownItRuler {
+  type MarkdownItCoreRule = (state: never) => boolean | void;
+  type MarkdownItBlockRule = (
+    state: never,
+    startLine: number,
+    endLine: number,
+    silent: boolean,
+  ) => boolean;
+  type MarkdownItInlineRule = (state: never, silent: boolean) => boolean;
+  type MarkdownItInlineRule2 = (state: never) => boolean | void;
+
+  interface MarkdownItRuler<Fn> {
     __rules__: unknown[];
-    before(
-      beforeName: string,
-      ruleName: string,
-      fn: (...args: any[]) => unknown,
-      options?: unknown,
-    ): void;
-    after(
-      afterName: string,
-      ruleName: string,
-      fn: (...args: any[]) => unknown,
-      options?: unknown,
-    ): void;
-    push(ruleName: string, fn: (...args: any[]) => unknown, options?: unknown): void;
-    at(ruleName: string, fn: (...args: any[]) => unknown, options?: unknown): void;
+    before(beforeName: string, ruleName: string, fn: Fn, options?: unknown): void;
+    after(afterName: string, ruleName: string, fn: Fn, options?: unknown): void;
+    push(ruleName: string, fn: Fn, options?: unknown): void;
+    at(ruleName: string, fn: Fn, options?: unknown): void;
   }
 
   interface MarkdownItOptions {
@@ -84,11 +84,11 @@ declare module "markdown-it" {
 
   export default class MarkdownIt {
     constructor(presetName?: string | MarkdownItOptions, options?: MarkdownItOptions);
-    core: { ruler: MarkdownItRuler };
-    block: { ruler: MarkdownItRuler };
+    core: { ruler: MarkdownItRuler<MarkdownItCoreRule> };
+    block: { ruler: MarkdownItRuler<MarkdownItBlockRule> };
     inline: {
-      ruler: MarkdownItRuler;
-      ruler2: MarkdownItRuler;
+      ruler: MarkdownItRuler<MarkdownItInlineRule>;
+      ruler2: MarkdownItRuler<MarkdownItInlineRule2>;
       parse(src: string, md: MarkdownIt, env: unknown, outTokens: MarkdownItToken[]): void;
     };
     helpers: {
