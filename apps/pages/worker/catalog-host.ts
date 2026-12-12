@@ -8,9 +8,8 @@ import {
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
-import type { DurableObjectStorage } from "@cloudflare/workers-types";
+import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
 import type { LocationEntry } from "../model/location.ts";
-import type { DurableObjectState } from "@cloudflare/workers-types";
 import { forwarded } from "./gateway-forward.ts";
 import {
   callerLifecycleArguments,
@@ -21,7 +20,6 @@ import * as A from "@automerge/automerge";
 import { REPLAYED_RECEIPT_HEADER } from "./usage.ts";
 import {
   authenticate,
-  accountIdentity,
   requireWrite,
   HttpError,
   errorResponse,
@@ -33,7 +31,6 @@ import { inspectOperation, reserveOperation } from "./operation-journal.ts";
 import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
 import { readResponseJson } from "./tool-deadline.ts";
 import { operationKey, fingerprint } from "./mutations.ts";
-import { identityAudienceKeys } from "./organization-access.ts";
 import {
   capacityFor,
   catalogTitle,
@@ -47,11 +44,9 @@ import {
   observedLifecycleRevision,
   lifecycleIndexItem,
   projectLifecycle,
-  pruneTombstonedTrash,
   refreshCatalogTitle,
   releaseLifecycleSlot,
   runSlot,
-  trashFields,
 } from "./catalog.ts";
 import { holdsSlot, operationIntent, replies } from "./operation-intent.ts";
 import { acceptedTime, laterTime, validTime } from "./content-activity.ts";
@@ -66,39 +61,10 @@ import {
   timingFor,
 } from "./server-timing.ts";
 import {
-  pageTagsDatabase as openPageTags,
-  readPageTags,
-  tagMatchingIds,
-} from "./page-tags-store.ts";
-import {
-  CatalogIndexUnavailable,
-  SHORT_CURSOR_MAX_LENGTH,
-  catalogIndexDatabase,
-  catalogIndexEpoch,
   catalogIndexTimeouts,
-  catalogSource,
-  childIdSource,
   indexOwnedEntries,
-  indexSource,
-  listScope,
-  markCatalogIndexDirty,
-  coolIndex,
   markPagesForIndex,
-  markSpaceIndexDirty,
-  openCursor,
-  openListingCursor,
-  positionOf,
-  parseListArguments,
-  reconcileSpaceIndex,
-  spaceCatalogSource,
-  spaceIndexSource,
-  pruneIndexRows,
-  readIndexCooldown,
-  reconcileAccountIndex,
-  sealCursor,
-  sealPosition,
   settlePageMark,
-  titleMatches,
   withTimeout,
 } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
@@ -109,9 +75,7 @@ import {
   locationEntries,
   locationScan,
   parentActive,
-  projectHoldsPages,
   projectOf,
-  publicLocation,
   receiptLocation,
   movedTrashEntries,
   rekeyedEntries,
@@ -119,8 +83,7 @@ import {
 } from "./catalog-location.ts";
 import { migrateLocationShape } from "./location-shape.ts";
 import { LOCATION_REVISION_KEY, movePage } from "./move-page.ts";
-import { invitedProjects } from "./project-invitations.ts";
-import { openedProjects, recordOpenedProject } from "./project-opened.ts";
+import { recordOpenedProject } from "./project-opened.ts";
 import {
   FORWARD_REJECTED_HEADER,
   PROJECT_CREATE_PATH,
@@ -134,22 +97,7 @@ import {
   validForwardId,
 } from "./project-create.ts";
 import { MAX_DEPTH, deriveLocation, planMove, subtreeOf } from "../model/location.ts";
-import {
-  SPACE_LIMIT,
-  projectContentMarkdown,
-  newSpaceId,
-  requirePageIdArgument,
-  requireSpaceIdArgument,
-  spaceNotFound,
-  validateSpaceDeletion,
-  validateSpaceInput,
-} from "./spaces.ts";
-import {
-  PROJECT_NOT_EMPTY,
-  spaceCreationEffect,
-  spaceCreationTransition,
-  spaceDeletion,
-} from "./space-lifecycle.ts";
+import { requirePageIdArgument, requireSpaceIdArgument, spaceNotFound } from "./spaces.ts";
 import { ALL_KEYS, countedStorage } from "./catalog-counts.ts";
 import {
   forwardedPageLimit,
@@ -158,8 +106,7 @@ import {
   resolvePageQuota,
   validPageLimit,
 } from "./page-quota.ts";
-import { AfterQueue, serialQueue, serialQueueBounds } from "./serial-queue.ts";
-import { opensIndex } from "./account-index-machine.ts";
+import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { INBOX_OPERATIONS, catalogLane } from "./catalog-lanes.ts";
 import {
@@ -199,38 +146,40 @@ import {
   searchBackfillBounds,
 } from "./search-backfill.ts";
 import { locationScanMemo } from "./catalog-scan-memo.ts";
-import { accessBasis, projectReads } from "./project-read-memo.ts";
+import { projectReads } from "./project-read-memo.ts";
 import { boundedMap } from "./bounded-map.ts";
-import { lifecycleRoutes, locationRequest } from "./gateway.ts";
+import { lifecycleRoutes } from "./gateway.ts";
 import {
   PROJECT_CHANGES,
   createdProjectId,
   PAGE_LIMIT_KEY,
-  CONTENT_IMPACT_PATH,
-  requireAnswer,
-  refusalOf,
   slotPrefix,
   lifecycleFingerprint,
-  sharedPagesUnavailable,
-  tagsUnavailable,
-  pageTagsDatabase,
-  sharedChildBounds,
   sharedCheckBounds,
-  projectReadBounds,
   lifecycleBounds,
   lifecycleUnsettled,
   hasChildren,
   leafRefusalOf,
-  contentMarker,
-  logCountRepair,
   withPhaseTimings,
   refusingSearch,
   notifyPagesAccessChanged,
 } from "./host-support.ts";
-import { SPACE_CREATION_STATES, SPACE_DELETION_STATES } from "./space-lifecycle.ts";
+import {
+  catalogFields,
+  catalogObject,
+  createSpace,
+  deleteSpace,
+  getSpace,
+  hasCreationId,
+  listSpaces,
+  projectSpaceTitle,
+  updateSpace,
+} from "./catalog-spaces.ts";
+import { listPages, scanCandidates } from "./catalog-listing.ts";
+import type { CatalogObject, CatalogSpaceEntry, Creation } from "./catalog-spaces.ts";
+import type { ListingScope } from "./catalog-listing.ts";
 import type { CatalogEntry, LifecycleSnapshot } from "./catalog.ts";
 import type {
-  CandidateRow,
   CandidateSource,
   ListingPosition,
   ListOptions,
@@ -238,8 +187,6 @@ import type {
   PageIndexMark,
   OwnedIndexItem,
   VerifySharedResult,
-  PruneIndexRow,
-  ListingRow,
 } from "./catalog-index.ts";
 import type { OperationEntry } from "./operation-journal.ts";
 import type {
@@ -254,14 +201,6 @@ import type {
   LeafEvent,
 } from "./operation-intent.ts";
 import type {
-  SpaceCreationState,
-  SpaceCreationEvent,
-  SpaceDeletionState,
-  SpaceDeletionPhase,
-  SpaceDeletionEvent,
-  SpaceDeletionEffect,
-} from "./space-lifecycle.ts";
-import type {
   MovePageState,
   MovePageEvent,
   MoveInspectedEvent,
@@ -271,27 +210,8 @@ import type {
   MoveReceipt,
 } from "./move-page.ts";
 import type { CountedPrefix } from "./catalog-counts.ts";
-import type { SpaceRecord } from "./spaces.ts";
 import type { SearchHit } from "./user-search-index.ts";
 
-type CatalogSpaceEntry = Pick<
-  SpaceRecord,
-  "space_id" | "title" | "description" | "document_id" | "created_at" | "updated_at" | "pending"
-> & { deletion?: string };
-type ProjectMetadata = Pick<
-  SpaceRecord,
-  "space_id" | "title" | "description" | "created_at" | "updated_at"
->;
-function isProjectMetadata(value: unknown): value is ProjectMetadata {
-  return (
-    catalogObject(value) &&
-    typeof value.space_id === "string" &&
-    typeof value.title === "string" &&
-    (value.description === undefined || typeof value.description === "string") &&
-    typeof value.created_at === "string" &&
-    typeof value.updated_at === "string"
-  );
-}
 type ForwardBinding = { forward_id: string; owner: string; space_id: string; parent_id?: string };
 function forwardBinding(row: OperationEntry | undefined): ForwardBinding {
   const forward = row?.forward;
@@ -309,50 +229,6 @@ function forwardBinding(row: OperationEntry | undefined): ForwardBinding {
     space_id: forward.space_id,
     ...(forward.parent_id !== undefined && { parent_id: forward.parent_id }),
   };
-}
-function hasCreationId(entry: OperationEntry): entry is Creation {
-  return (
-    typeof entry.pageId === "string" &&
-    (entry.receipt === undefined || catalogObject(entry.receipt))
-  );
-}
-function projectCreation(entry: OperationEntry): entry is ProjectCreation {
-  return (
-    hasCreationId(entry) &&
-    (entry.space === undefined || isProjectMetadata(entry.space)) &&
-    (entry.contentTitle === undefined || typeof entry.contentTitle === "string") &&
-    (entry.description === undefined || typeof entry.description === "string") &&
-    (entry.title === undefined || typeof entry.title === "string") &&
-    typeof entry.spaceId === "string" &&
-    typeof entry.createdAt === "string" &&
-    (entry.phase === undefined || SPACE_CREATION_STATES.some((phase) => phase === entry.phase))
-  );
-}
-function projectDeletion(entry: OperationEntry): entry is ProjectDeletion {
-  return (
-    typeof entry.spaceId === "string" &&
-    typeof entry.documentId === "string" &&
-    typeof entry.deletionId === "string" &&
-    typeof entry.previewToken === "string" &&
-    typeof entry.trashKey === "string" &&
-    (entry.heads == null ||
-      (Array.isArray(entry.heads) && entry.heads.every((head) => typeof head === "string"))) &&
-    (entry.contentRevision === undefined || typeof entry.contentRevision === "number") &&
-    (entry.receipt === undefined || catalogObject(entry.receipt)) &&
-    (entry.purge === undefined ||
-      (catalogObject(entry.purge) &&
-        typeof entry.purge.key === "string" &&
-        typeof entry.purge.token === "string")) &&
-    SPACE_DELETION_STATES.some((phase) => phase === entry.phase)
-  );
-}
-type CatalogObject = Record<string, unknown>;
-function catalogObject(value: unknown): value is CatalogObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function catalogFields(value: unknown): CatalogObject {
-  if (!catalogObject(value)) throw new HttpError(400, "Expected a JSON object");
-  return value;
 }
 type LifecycleRun = {
   request: Request;
@@ -382,42 +258,6 @@ type Inspection = Awaited<ReturnType<typeof inspectOperation>>;
 // attempt reuses this unassigned Page ID. An uncertain R2 write therefore
 // consumes neither a Page slot nor a second asset key after a reload.
 const DASHBOARD_STAGE = "host/starter-dashboard-stage";
-type Creation = OperationEntry & { pageId: string; receipt?: CatalogObject };
-type ProjectCreation = Creation & {
-  spaceId: string;
-  phase?: SpaceCreationState;
-  space?: ProjectMetadata;
-  title?: string;
-  contentTitle?: string;
-  description?: string;
-  createdAt: string;
-};
-type ProjectDeletion = OperationEntry & {
-  spaceId: string;
-  documentId: string;
-  deletionId: string;
-  previewToken: string;
-  trashKey: string;
-  phase: SpaceDeletionPhase;
-  heads?: string[] | null;
-  purge?: { key: string; token: string };
-  contentRevision?: number;
-  receipt?: CatalogObject;
-};
-type DeletionRun = {
-  request: Request;
-  key: string;
-  intent: ProjectDeletion;
-  principal: string | null;
-  reply?: Response;
-};
-type ListingScope = {
-  locations: Map<string, LocationEntry>;
-  located: (id: string) => boolean;
-  sharedChildren: Set<string> | null | undefined;
-  exhaustive: boolean;
-  keepVerified: ((ids: string[]) => Promise<Set<string>>) | null;
-};
 /** Small, private per-account index. Document ownership stays in each Page DO. */
 export class Catalog {
   declare counted?: ReturnType<typeof countedStorage<DurableObjectStorage>>;
@@ -2476,823 +2316,32 @@ export class Catalog {
     args: CatalogObject,
     limit: number,
   ) {
-    const storage = this.storage;
-    const { title, description } = validateSpaceInput(args, { creating: true });
-    // Input is sound: the shape pass runs first, as for every queued write.
-    await this.locationShape();
-    const key = await operationKey(args, identity, "catalog");
-    const digest = await fingerprint("create_space", args, identity);
-    const inspected = await inspectOperation(storage, { key, digest });
-    let intent = inspected.entry;
-    if (intent && !intent.pending) {
-      await storage.sync();
-      return json(intent.receipt);
-    }
-    if (!intent) {
-      const spaces = await storage.list<CatalogSpaceEntry>({
-        prefix: "space/",
-        limit: SPACE_LIMIT + 1,
-      });
-      if (spaces.size >= SPACE_LIMIT)
-        throw new HttpError(
-          409,
-          `This prototype permits ${SPACE_LIMIT} Projects per account`,
-          "project_capacity",
-        );
-      await this.requirePageRoom(limit);
-      const createdAt = new Date().toISOString();
-      intent = await reserveOperation(storage, {
-        key,
-        entry: {
-          fingerprint: digest,
-          pending: true,
-          spaceId: newSpaceId(),
-          pageId: crypto.randomUUID(),
-          phase: "reserved",
-          createdAt,
-          title,
-          description: description ?? "",
-        },
-      });
-      // The intent, the Space entry and the content document's quota slot
-      // commit together. A crash after this resumes from the same IDs.
-      await storage.put({
-        [key]: intent,
-        [`space/${intent.spaceId}`]: {
-          space_id: intent.spaceId,
-          title,
-          description: intent.description,
-          document_id: intent.pageId,
-          created_at: createdAt,
-          updated_at: createdAt,
-          pending: true,
-        },
-        [`page/${intent.pageId}`]: {
-          page_id: intent.pageId,
-          title: catalogTitle(title),
-          created_at: createdAt,
-          updated_at: createdAt,
-          pending: true,
-          ...contentMarker(intent.spaceId),
-        },
-      });
-    }
-    if (!projectCreation(intent)) throw new Error("Invalid project creation journal entry");
-    return this.completeSpaceCreation(request, key, intent, identity.principal);
-  }
-
-  /** Run the creation lifecycle from its persisted state. Each effect is
-   * idempotent; its outcome is persisted with the next state before the
-   * following effect starts, so a retry resumes where the last one stopped. */
-  async completeSpaceCreation(
-    request: Request,
-    key: string,
-    intent: ProjectCreation,
-    principal: string,
-  ) {
-    const storage = this.storage;
-    intent.phase ??= "reserved";
-    for (let effect = spaceCreationEffect(intent.phase); effect; ) {
-      let event: SpaceCreationEvent;
-      if (effect === "create_space_record") {
-        const response = await this.env.PROJECTS.getByName(intent.spaceId).fetch(
-          forwarded(request, "/internal/space/create", {
-            space_id: intent.spaceId,
-            title: intent.title,
-            description: intent.description,
-            document_id: intent.pageId,
-          }),
-        );
-        if (!response.ok) return response;
-        const space: unknown = await response.json();
-        if (!isProjectMetadata(space)) throw new Error("Invalid created Project metadata");
-        intent.space = space;
-        event = "space_recorded";
-      } else if (effect === "create_content_document") {
-        const response = await this.env.PAGES.getByName(intent.pageId).fetch(
-          forwarded(request, "/internal/create", {
-            page_id: intent.pageId,
-            title: intent.title,
-            markdown: projectContentMarkdown(intent.description),
-          }),
-        );
-        if (!response.ok) return response;
-        const content: unknown = await response.json();
-        if (!catalogObject(content) || typeof content.title !== "string")
-          throw new Error("Invalid created content title");
-        intent.contentTitle = content.title;
-        event = "content_created";
-      } else {
-        const space = intent.space;
-        if (!space) throw new Error("Missing created project record");
-        intent.receipt = { ...space };
-        const content = {
-          page_id: intent.pageId,
-          title: catalogTitle(intent.contentTitle),
-          created_at: intent.createdAt,
-          updated_at: intent.createdAt,
-          ...contentMarker(intent.spaceId),
-        };
-        // Marked before its entry, as a creation is.
-        const marks = await markPagesForIndex(this.env, storage, [intent.pageId]);
-        await storage.put({
-          [`space/${intent.spaceId}`]: {
-            space_id: intent.spaceId,
-            title: space.title,
-            description: space.description,
-            document_id: intent.pageId,
-            created_at: space.created_at,
-            updated_at: space.updated_at,
-          },
-          [`page/${intent.pageId}`]: content,
-        });
-        this.indexInBackground(principal, [{ entry: content, state: "active" }], marks);
-        await markSpaceIndexDirty(storage);
-        intent.pending = false;
-        event = "committed";
-      }
-      ({ state: intent.phase, effect } = spaceCreationTransition(intent.phase, event));
-      await storage.put(key, intent);
-    }
-    await storage.sync();
-    return json(intent.receipt);
+    return createSpace(this, request, identity, args, limit);
   }
 
   async updateSpace(request: Request, identity: AuthenticatedPagesIdentity, args: CatalogObject) {
-    const storage = this.storage;
-    validateSpaceInput(args, { creating: false });
-    await this.locationShape();
-    const key = await operationKey(args, identity, "catalog");
-    const digest = await fingerprint("update_space", args, identity);
-    const inspected = await inspectOperation(storage, { key, digest });
-    let intent = inspected.entry;
-    if (intent && !intent.pending) {
-      await storage.sync();
-      return json(intent.receipt);
-    }
-    // The intent records its revision fence before the Space sees the
-    // request. Every attempt carries that fence, so once the Space moves past
-    // it the request can never apply again, even after the Space has evicted
-    // this key's receipt.
-    if (!intent) {
-      intent = await reserveOperation(storage, {
-        key,
-        entry: {
-          fingerprint: digest,
-          pending: true,
-          spaceId: args.space_id,
-          expectedRevision: args.expected_revision,
-        },
-      });
-      await storage.put(key, intent);
-    }
-    if (typeof intent.spaceId !== "string") throw new Error("Missing Project ID in update intent");
-    const response = await this.env.PROJECTS.getByName(intent.spaceId).fetch(
-      forwarded(request, "/internal/space/update", {
-        space_id: intent.spaceId,
-        // The Space keys its receipt as this Catalog does: by account and nonce.
-        nonce: args.nonce,
-        expected_revision: intent.expectedRevision,
-        ...(args.title !== undefined && { title: args.title }),
-        ...(args.description !== undefined && { description: args.description }),
-      }),
-    );
-    if (response.status >= 400 && response.status < 500) {
-      const failure = await response.json();
-      // A retry past its fence may already have applied before its receipt
-      // was evicted, or lost to a newer change. Either way it must not apply
-      // now; the outcome is the Space as it is.
-      if (inspected.entry && failure.code === "project_revision_conflict") {
-        const current = await this.env.PROJECTS.getByName(intent.spaceId).fetch(
-          forwarded(request, "/internal/space/read", { space_id: intent.spaceId }),
-        );
-        if (!current.ok) return current;
-        intent.receipt = { superseded: true, applied: false, space: await current.json() };
-        intent.pending = false;
-        await storage.put(key, intent);
-        await storage.sync();
-        return json(intent.receipt);
-      }
-      // Otherwise the Space rejected input, access or a stale fence before
-      // changing anything; the key is free for a corrected request.
-      await storage.delete(key);
-      await storage.sync();
-      return json(failure, response.status);
-    }
-    if (!response.ok) return response;
-    const receipt: unknown = await response.json();
-    if (!catalogObject(receipt) || typeof receipt.updated_at !== "string")
-      throw new Error("Invalid Project update receipt");
-    intent.receipt = receipt;
-    const entry = await storage.get<CatalogSpaceEntry>(`space/${intent.spaceId}`);
-    if (entry && !entry.pending && entry.updated_at <= receipt.updated_at) {
-      await storage.put(`space/${intent.spaceId}`, {
-        ...entry,
-        title: receipt.title,
-        description: receipt.description,
-        updated_at: receipt.updated_at,
-      });
-      await markSpaceIndexDirty(storage);
-    }
-    intent.pending = false;
-    await storage.put(key, intent);
-    await storage.sync();
-    return json(intent.receipt);
+    return updateSpace(this, request, identity, args);
   }
 
-  /**
-   * delete_project. Only the owner's Catalog holds the Project's `space/`
-   * entry; anyone else is refused as update_project refuses them. A Project
-   * that still holds a Page, active, being created or in Trash, is refused.
-   * A preview reads and reserves nothing. A confirm runs the spaceDeletion
-   * machine (space-lifecycle.ts) from its intent's persisted phase, so an
-   * exact retry resumes or replays it.
-   */
   async deleteSpace(request: Request, identity: AuthenticatedPagesIdentity, args: CatalogObject) {
-    const storage = this.storage;
-    const action = validateSpaceDeletion(args);
-    const spaceId = requireSpaceIdArgument(args.space_id);
-    let key;
-    let digest;
-    let inspected;
-    if (action === "confirm") {
-      await this.locationShape();
-      key = await operationKey(args, identity, "catalog");
-      digest = await fingerprint("delete_project", args, identity);
-      inspected = await inspectOperation(storage, { key, digest });
-      const recorded = inspected.entry;
-      if (recorded && !recorded.pending) {
-        await storage.sync();
-        return json(recorded.receipt);
-      }
-      if (recorded) {
-        if (!projectDeletion(recorded)) throw new Error("Invalid project deletion journal entry");
-        return await this.runSpaceDeletion(request, key, recorded);
-      }
-    }
-    const entry = await storage.get<CatalogSpaceEntry>(`space/${spaceId}`);
-    if (!entry || entry.deletion) return await this.spaceDeletionRefusal(request, spaceId);
-    if (entry.pending)
-      throw new HttpError(
-        409,
-        "This Project is still being created. Retry create_project with the same nonce and arguments.",
-        "project_pending",
-      );
-    if (await projectHoldsPages(storage, spaceId)) {
-      const { status, body } = PROJECT_NOT_EMPTY;
-      return json(body, status);
-    }
-    if (action === "preview") return await this.previewSpaceDeletion(request, entry);
-    if (!key || !digest || typeof args.preview_token !== "string")
-      throw new Error("Missing confirmed deletion key or token");
-    const intent = await reserveOperation(storage, {
-      key,
-      entry: {
-        fingerprint: digest,
-        pending: true,
-        spaceId,
-        documentId: entry.document_id,
-        // Names this deletion to the Space, which holds it while it runs.
-        deletionId: crypto.randomUUID(),
-        previewToken: args.preview_token,
-        // The content's Trash request key, fixed so a resumed trash replays.
-        trashKey: `pd_${crypto.randomUUID()}`,
-        phase: "reserved" as const,
-        createdAt: new Date().toISOString(),
-      },
-    });
-    await storage.put(key, intent);
-    return await this.runSpaceDeletion(request, key, intent);
+    return deleteSpace(this, request, identity, args);
   }
 
-  /** The refusal for a Project this Catalog doesn't own: the owner-only
-   * refusal for a member, and a missing Project for everyone else. */
-  async spaceDeletionRefusal(request: Request, spaceId: string) {
-    const response = await this.env.PROJECTS.getByName(spaceId).fetch(
-      forwarded(request, "/internal/space/read", { space_id: spaceId, claim: false }),
-    );
-    await response.body?.cancel();
-    if (response.ok) throw new HttpError(403, "Only the Project owner can delete it");
-    if (response.status >= 500) throw new HttpError(503, "Project is temporarily unavailable");
-    throw spaceNotFound();
-  }
-
-  /** What the owner's content document holds now: its heads and discussion. */
-  contentImpact(request: Request, documentId: string) {
-    return this.env.PAGES.getByName(documentId).fetch(
-      forwarded(request, CONTENT_IMPACT_PATH, { page_id: documentId }),
-    );
-  }
-
-  /** delete_project's preview: what the deletion removes, from the Space and
-   * the content document, and the Space's token bound to both. */
-  async previewSpaceDeletion(request: Request, entry: CatalogSpaceEntry) {
-    const content = await this.contentImpact(request, entry.document_id);
-    if (!content.ok) return content;
-    const { revision, heads, comment_heads, comment_threads, comment_count } = await content.json();
-    const response = await this.env.PROJECTS.getByName(entry.space_id).fetch(
-      forwarded(request, "/internal/space/delete", {
-        space_id: entry.space_id,
-        step: "preview",
-        content_revision: revision,
-        heads,
-        comment_heads,
-      }),
-    );
-    if (!response.ok) return response;
-    const { preview_token, preview_expires_at, ...space } = await response.json();
-    // The preview token binds the content's heads; the agent needs none.
-    return json({
-      ...space,
-      comment_threads,
-      comment_count,
-      preview_token,
-      preview_expires_at,
-    });
-  }
-
-  /** Step the spaceDeletion machine from the intent's phase and run its
-   * effects until it answers. A failure that leaves the outcome open throws,
-   * and the intent stays at its last persisted phase for the retry. */
-  async runSpaceDeletion(request: Request, key: string, intent: ProjectDeletion) {
-    const run: DeletionRun = { request, key, intent, principal: this.ctx.id.name ?? null };
-    let state: SpaceDeletionState = { name: intent.phase };
-    let event: SpaceDeletionEvent = { type: "resume" };
-    for (;;) {
-      const result = spaceDeletion.step(state, event);
-      let next;
-      for (const effect of result.effects)
-        next = (await this.runDeletionEffect(run, effect)) ?? next;
-      if (result.response) {
-        if ("reply" in result.response && result.response.reply === "receipt")
-          return json(intent.receipt);
-        if ("reply" in result.response) return run.reply;
-        return json(result.response.body, result.response.status);
-      }
-      if (!next) throw new Error("A Project deletion stopped without an answer");
-      ({ state } = result);
-      event = next;
-    }
-  }
-
-  async runDeletionEffect(
-    run: DeletionRun,
-    effect: SpaceDeletionEffect,
-  ): Promise<SpaceDeletionEvent | undefined> {
-    const storage = this.storage;
-    const { request, key, intent } = run;
-    const spaceKey = `space/${intent.spaceId}`;
-    const page = this.env.PAGES.getByName(intent.documentId);
-    const space = (body: CatalogObject) =>
-      this.env.PROJECTS.getByName(intent.spaceId).fetch(
-        forwarded(request, "/internal/space/delete", {
-          space_id: intent.spaceId,
-          deletion_id: intent.deletionId,
-          ...body,
-        }),
-      );
-    switch (effect.type) {
-      case "close_space": {
-        // Resumed after a crash, the Project may have gained a Page.
-        if (await projectHoldsPages(storage, intent.spaceId))
-          return { type: "closed", ok: false, refusal: "not_empty" };
-        const content = await this.contentImpact(request, intent.documentId);
-        if (!content.ok) {
-          await requireAnswer(content);
-          run.reply = content;
-          return { type: "closed", ok: false, refusal: "space" };
-        }
-        const { revision, heads, comment_heads } = await content.json();
-        const closed = await space({
-          step: "close",
-          content_revision: revision,
-          heads,
-          comment_heads,
-          preview_token: intent.previewToken,
-        });
-        if (!closed.ok) {
-          await requireAnswer(closed);
-          run.reply = closed;
-          return { type: "closed", ok: false, refusal: "space" };
-        }
-        // The heads the Space recorded when it closed, which a repeated close
-        // answers too: the trash compares against exactly these.
-        const recorded = await closed.json();
-        intent.heads = recorded.heads;
-        intent.commentHeads = recorded.comment_heads;
-        return { type: "closed", ok: true };
-      }
-      case "hide_project": {
-        const entry = await storage.get<CatalogSpaceEntry>(spaceKey);
-        if (entry && entry.deletion !== intent.deletionId)
-          await storage.put(spaceKey, { ...entry, deletion: intent.deletionId });
-        await markSpaceIndexDirty(storage);
-        return;
-      }
-      case "show_project": {
-        const entry = await storage.get<CatalogSpaceEntry>(spaceKey);
-        if (entry?.deletion === intent.deletionId) {
-          const { deletion: _deletion, ...shown } = entry;
-          await storage.put(spaceKey, shown);
-          await markSpaceIndexDirty(storage);
-        }
-        return;
-      }
-      case "persist":
-        intent.phase = effect.state;
-        if (effect.state === "deleted") {
-          intent.pending = false;
-          intent.receipt = { space_id: intent.spaceId, deleted: true };
-        }
-        await storage.put(key, intent);
-        return;
-      case "trash_content": {
-        const response = await page.fetch(
-          forwarded(request, "/internal/trash", {
-            page_id: intent.documentId,
-            nonce: intent.trashKey,
-            // Null heads: the content's documents weren't opened, and the
-            // trash applies only while that holds.
-            ...(intent.heads && { base_heads: intent.heads }),
-            base_comment_heads: intent.commentHeads,
-          }),
-        );
-        if (response.ok) {
-          // The purge applies only at the revision this trash reached.
-          intent.contentRevision = (await response.json()).current.revision;
-          return { type: "trashed", outcome: "trashed" };
-        }
-        if (response.status === 404) return { type: "trashed", outcome: "missing" };
-        const failure = await refusalOf(response);
-        if (failure.code === "stale_revision") return { type: "trashed", outcome: "changed" };
-        throw failure;
-      }
-      case "reopen_space": {
-        const response = await space({ step: "reopen" });
-        if (!response.ok) throw await refusalOf(response);
-        return { type: "reopened" };
-      }
-      case "purge_content":
-        for (let previewed = false; ; previewed = true) {
-          if (!intent.purge) {
-            const preview = await page.fetch(
-              forwarded(request, "/internal/purge", {
-                page_id: intent.documentId,
-                action: "preview",
-              }),
-            );
-            if (preview.status === 404) return { type: "purged" };
-            if (!preview.ok) throw await refusalOf(preview);
-            // Kept with the intent: a resumed confirm repeats the same
-            // payload, so the Page replays a purge it already applied.
-            intent.purge = {
-              key: `pd_${crypto.randomUUID()}`,
-              token: (await preview.json()).preview_token,
-            };
-            await storage.put(key, intent);
-          }
-          const confirmed = await page.fetch(
-            forwarded(request, "/internal/purge", {
-              page_id: intent.documentId,
-              action: "confirm",
-              preview_token: intent.purge.token,
-              nonce: intent.purge.key,
-              expected_revision: intent.contentRevision,
-            }),
-          );
-          if (confirmed.status === 404) return { type: "purged" };
-          if (confirmed.ok) {
-            if ((await confirmed.json()).current?.state === "deleted") return { type: "purged" };
-            throw new HttpError(503, "The Project's content was not deleted; retry");
-          }
-          const failure = await refusalOf(confirmed);
-          // A stored preview that expired was refused before anything
-          // changed: preview once more under a new key.
-          if (failure.code !== "purge_preview_invalid" || previewed) throw failure;
-          delete intent.purge;
-          await storage.put(key, intent);
-        }
-      case "forget_catalog": {
-        const now = new Date().toISOString();
-        const current = { state: "deleted", revision: (intent.contentRevision ?? 0) + 1 };
-        const item = await lifecycleIndexItem(storage, intent.documentId, current, now);
-        const marks = item ? await markPagesForIndex(this.env, storage, [intent.documentId]) : [];
-        // The deletion tombstone lands with the content's entry removal, so a
-        // late title projection never lists the content again.
-        await projectLifecycle(storage, intent.documentId, current, { marked: true, now });
-        await storage.delete(spaceKey);
-        await markSpaceIndexDirty(storage);
-        if (item && run.principal) this.indexInBackground(run.principal, [item], marks);
-        return { type: "forgotten" };
-      }
-      case "remove_space": {
-        const response = await space({ step: "delete" });
-        if (!response.ok) throw await refusalOf(response);
-        return { type: "removed" };
-      }
-      case "release":
-        await storage.delete(key);
-        await storage.sync();
-        return;
-      case "sync":
-        await storage.sync();
-        return;
-    }
-    throw new Error("Unknown Project deletion effect");
-  }
-
-  /** Project a renamed Project content document's title to the Project host,
-   * the owner's `space/` entry and the D1 space index. Throws 503 when the
-   * Project host is unavailable so the Page host's title projection retries. */
   async projectSpaceTitle(
     spaceId: string,
     documentId: string,
     title: string,
     observedAt: string,
   ): Promise<void> {
-    const spaceKey = `space/${spaceId}`;
-    const entry = await this.storage.get<CatalogSpaceEntry>(spaceKey);
-    if (
-      !entry ||
-      entry.pending ||
-      entry.deletion ||
-      entry.updated_at > observedAt ||
-      entry.title === title
-    )
-      return;
-    let nextTitle = title;
-    let nextUpdatedAt = observedAt;
-    if (this.env.PROJECTS) {
-      const response = await withTimeout(
-        this.env.PROJECTS.getByName(spaceId).fetch(
-          new Request("https://pages.internal/internal/space/projection", {
-            method: "POST",
-            body: JSON.stringify({
-              space_id: spaceId,
-              document_id: documentId,
-              title,
-              observed_at: observedAt,
-            }),
-          }),
-        ),
-        serialQueueBounds.projectionMs,
-        "Project title projection timed out",
-      );
-      if (response.status >= 500) throw new HttpError(503, "Project unavailable");
-      if (!response.ok) {
-        await response.body?.cancel?.();
-        return;
-      }
-      const projected = catalogFields(await response.json());
-      if (typeof projected.title === "string") nextTitle = projected.title;
-      if (typeof projected.updated_at === "string") nextUpdatedAt = projected.updated_at;
-    }
-    if (entry.title === nextTitle && entry.updated_at >= nextUpdatedAt) return;
-    await this.storage.put(spaceKey, {
-      ...entry,
-      title: nextTitle,
-      updated_at: nextUpdatedAt,
-    });
-    await markSpaceIndexDirty(this.storage);
-    this.projectReads.evict(spaceId);
+    return projectSpaceTitle(this, spaceId, documentId, title, observedAt);
   }
 
-  /** The Space record answers with the caller's credentials. This account's
-   * own entry only says whether its creation finished. */
   async getSpace(request: Request, args: CatalogObject) {
-    const spaceId = requireSpaceIdArgument(args.space_id);
-    if (Object.keys(args).some((name) => name !== "space_id"))
-      throw new HttpError(400, "get_project takes only project_id");
-    const entry = await this.storage.get<CatalogSpaceEntry>(`space/${spaceId}`);
-    if (entry?.pending)
-      throw new HttpError(
-        409,
-        "This Project is still being created. Retry create_project with the same nonce and arguments.",
-        "project_pending",
-      );
-    const response = await this.env.PROJECTS.getByName(spaceId).fetch(
-      forwarded(request, "/internal/space/read", { space_id: spaceId, opened: true }),
-    );
-    if (!response.ok) return response;
-    const space = await response.json();
-    if (entry && entry.updated_at < space.updated_at) {
-      await this.storage.put(`space/${spaceId}`, {
-        ...entry,
-        title: space.title,
-        description: space.description,
-        updated_at: space.updated_at,
-      });
-      await markSpaceIndexDirty(this.storage);
-    }
-    return json(space);
+    return getSpace(this, request, args);
   }
 
-  /** Spaces this account owns, newest change first. D1 rows choose
-   * candidates; each must match this account's own `space/` entry, which
-   * supplies what is returned. */
   async listSpaces(request: Request, identity: AuthenticatedPagesIdentity, args: CatalogObject) {
-    const storage = this.storage;
-    if (!args || typeof args !== "object" || Array.isArray(args))
-      throw new HttpError(400, "Invalid list arguments", "invalid_list_arguments");
-    const limit = args.limit ?? 50;
-    if (
-      typeof limit !== "number" ||
-      (args.limit !== undefined && !Number.isSafeInteger(args.limit)) ||
-      limit < 1 ||
-      limit > 100
-    )
-      throw new HttpError(400, "limit must be an integer from 1 to 100", "invalid_list_arguments");
-    if (args.cursor !== undefined && args.cursor !== null && typeof args.cursor !== "string")
-      throw new HttpError(400, "Invalid cursor; restart from the first page", "invalid_cursor");
-    const timing = timingFor(request);
-    // One Project host read, timed as a `space_read` run.
-    const readSpace = (spaceId: string) =>
-      timing.measure("space_read", () =>
-        this.env.PROJECTS.getByName(spaceId).fetch(
-          forwarded(request, "/internal/space/read", { space_id: spaceId }),
-        ),
-      );
-    for (const spaceId of await timing.measure("invites", () =>
-      invitedProjects(this.env, identity),
-    )) {
-      // A read here may claim the invitation on the Project's side, so it
-      // runs on every listing and is never answered from memory.
-      // An invitation is an untrusted candidate, not an existing membership.
-      // Capacity conflicts or unavailable candidate hosts must not prevent
-      // this account from listing unrelated Projects. The next listing retries.
-      try {
-        const response = await readSpace(spaceId);
-        await response.body?.cancel();
-      } catch {
-        // Nothing from a failed candidate, including its title, is disclosed.
-      }
-    }
-    const endDiscovery = timing.start("discovery");
-    const discovered = await storage.list<{ space_id: string; owner: string }>({
-      prefix: "project-discovery/",
-    });
-    const opened = await openedProjects(storage);
-    endDiscovery();
-    if (discovered.size || opened.length) {
-      // Owned Projects, member hints and opened hints, one candidate per
-      // Project, so a Project with more than one is read once.
-      type Candidate = { space_id: string; pending?: boolean; deletion?: string };
-      const candidates = new Map<string, Candidate>();
-      for (const candidate of [
-        ...(await storage.list<CatalogSpaceEntry>({ prefix: "space/" })).values(),
-        ...discovered.values(),
-        ...opened,
-      ])
-        if (!candidates.has(candidate.space_id)) candidates.set(candidate.space_id, candidate);
-      // Each candidate's answer is remembered for 30 seconds
-      // (project-read-memo.ts); a reuse counts as `space_memo`. Only a 200
-      // answer is kept.
-      const basis = accessBasis(identity);
-      // Each Project is its own host, so the reads run
-      // `projectReadBounds.concurrency` at a time: a listing waits about as
-      // long as its slowest reads, not their sum. The answers are sorted
-      // below, so the order they arrive in decides nothing. `space_read`
-      // still sums every read, so it can exceed the listing's own time.
-      const readCandidate = async (candidate: Candidate) => {
-        if (candidate.pending || candidate.deletion) return null;
-        const kept = this.projectReads.lookup(candidate.space_id, basis, Date.now());
-        if (isProjectMetadata(kept)) {
-          timing.count("space_memo");
-          return kept;
-        }
-        const generation = this.projectReads.begin(candidate.space_id);
-        const response = await readSpace(candidate.space_id);
-        if (response.ok) {
-          const space: unknown = await response.json();
-          if (!isProjectMetadata(space)) throw new Error("Invalid listed Project metadata");
-          this.projectReads.answered(candidate.space_id, generation, basis, space, Date.now());
-          return space;
-        }
-        if (![403, 404, 409].includes(response.status))
-          throw new HttpError(503, "Project access is temporarily unavailable");
-        return null;
-      };
-      const spaces = (
-        await boundedMap([...candidates.values()], projectReadBounds.concurrency, readCandidate)
-      ).filter((space) => space !== null);
-      const context = {
-        principal: identity.principal,
-        needle: null,
-        inTrash: false,
-        scope: "spaces",
-      };
-      const after = args.cursor
-        ? await openCursor(this.env, context, args.cursor, undefined, {
-            maxLength: SHORT_CURSOR_MAX_LENGTH,
-          })
-        : null;
-      const sorted = [...new Map(spaces.map((space) => [space.space_id, space])).values()]
-        .sort(
-          (a, b) =>
-            b.updated_at.localeCompare(a.updated_at) || b.space_id.localeCompare(a.space_id),
-        )
-        .filter(
-          (space) =>
-            !after ||
-            space.updated_at < after.updated_at ||
-            (space.updated_at === after.updated_at && space.space_id < after.page_id),
-        );
-      const last = sorted[limit - 1];
-      return json({
-        spaces: sorted.slice(0, limit),
-        limit,
-        next_cursor:
-          sorted.length > limit
-            ? await sealCursor(this.env, context, {
-                updated_at: last.updated_at,
-                page_id: last.space_id,
-              })
-            : null,
-        principal: identity.principal,
-      });
-    }
-    const context = {
-      principal: identity.principal,
-      needle: null,
-      inTrash: false,
-      scope: "spaces",
-    };
-    // Project positions are an update time and a Project ID, never a title
-    // key, so their cursors keep the short bound.
-    const after = args.cursor
-      ? await openCursor(this.env, context, args.cursor, undefined, {
-          maxLength: SHORT_CURSOR_MAX_LENGTH,
-        })
-      : null;
-    let source;
-    const epoch = catalogIndexEpoch(this.env);
-    if (epoch) {
-      try {
-        const db = await timing.measure("d1_open", () =>
-          withTimeout(catalogIndexDatabase(this.env, this.ctx), catalogIndexTimeouts.read),
-        );
-        await timing.measure("reconcile", () =>
-          reconcileSpaceIndex({ db, storage, principal: identity.principal, epoch }),
-        );
-        source = spaceIndexSource(db, { principal: identity.principal });
-      } catch (error) {
-        logFailure(error, "catalog-index");
-      }
-    }
-    const scan = async (candidates: import("./catalog-index.ts").SpaceCandidateSource) => {
-      const spaces = [];
-      let position: import("./catalog-index.ts").SpacePosition | null = after;
-      // Stale candidates are skipped; an account has at most SPACE_LIMIT.
-      for (let scanned = 0; scanned < SPACE_LIMIT * 4; ) {
-        const want = limit + 1 - spaces.length;
-        const rows = await candidates.next(position, want);
-        scanned += rows.length;
-        for (const row of rows) {
-          const entry = await storage.get<CatalogSpaceEntry>(`space/${row.page_id}`);
-          if (!entry || entry.pending || entry.deletion) continue;
-          spaces.push({
-            row,
-            space: {
-              space_id: entry.space_id,
-              role: "owner",
-              owner: identity.principal,
-              title: entry.title,
-              description: entry.description ?? "",
-              document_id: entry.document_id,
-              created_at: entry.created_at,
-              updated_at: entry.updated_at,
-            },
-          });
-        }
-        position = rows.at(-1) ?? position;
-        if (spaces.length > limit || rows.length < want) return spaces;
-      }
-      return spaces;
-    };
-    let found;
-    if (source) {
-      try {
-        found = await timing.measure("candidates", () => scan(source));
-      } catch (error) {
-        if (!(error instanceof CatalogIndexUnavailable)) throw error;
-        logFailure(error, "catalog-index");
-      }
-    }
-    found ??= await timing.measure("candidates", async () =>
-      scan(await spaceCatalogSource(storage)),
-    );
-    const more = found.length > limit;
-    return json({
-      spaces: found.slice(0, limit).map(({ space }) => space),
-      limit,
-      next_cursor: more
-        ? await sealCursor(this.env, context, {
-            updated_at: found[limit - 1].row.updated_at,
-            page_id: found[limit - 1].row.page_id,
-          })
-        : null,
-      principal: identity.principal,
-    });
+    return listSpaces(this, request, identity, args);
   }
 
   /** Write owned entries' D1 rows (catalog-index.ts `indexOwnedEntries`)
@@ -3725,414 +2774,13 @@ export class Catalog {
     await this.searchBackfill.alarm();
   }
 
-  /** Child IDs of a Page another account owns, from that account's
-   * Catalog. Only its owner's Catalog records what sits under it. */
-  async childIdsFromOwner(owner: unknown, parentId: string, timing = NO_TIMING) {
-    try {
-      if (typeof owner !== "string") throw Error("Shared Page check named no owner");
-      const response = await timing.measure("location", () =>
-        withTimeout(
-          this.env.CATALOGS.getByName(owner).fetch(locationRequest({ children_of: parentId })),
-          catalogIndexTimeouts.verify,
-          "Owner location read timed out",
-        ),
-      );
-      if (!response.ok) throw Error(`Owner location read failed: ${response.status}`);
-      const { children } = await response.json();
-      return Array.isArray(children) ? children.filter(validPageId) : [];
-    } catch (error) {
-      logFailure(error, "catalog-location");
-      throw sharedPagesUnavailable({
-        overloaded: catalogObject(error) && error.overloaded === true,
-      });
-    }
-  }
-
-  /**
-   * D1 or this Catalog's entries supply candidates; neither is authority for a
-   * title. Owner rows must match this account's own `page/` (or `trash/`)
-   * entry, and every other row is checked by its Page host. Titles shown come
-   * from those checks; search matches the caller's own authorized snapshots.
-   * The scan looks ahead for one verified row past the page, so rejected rows
-   * set next_cursor only when the scan stops at its bound, and then only over
-   * stale rows whose snapshots the caller was previously authorized to see.
-   * The cursor is sealed to the caller, query, in_trash and filters (location,
-   * kind, access and sort), and rejected rows are pruned on encounter. Rows
-   * come back in the candidate source's order; a title sort orders by the
-   * source's title snapshot, not the verified title shown.
-   */
   async listPages(
     request: Request,
     identity: AuthenticatedPagesIdentity,
     args: CatalogObject,
     limit: number,
   ) {
-    const timing = timingFor(request);
-    const options = parseListArguments(args);
-    const storage = this.storage;
-    const tagDb = options.tags ? await timing.measure("tag_db", () => this.tagDatabase()) : null;
-    const keep = this.tagKeep(options, tagDb);
-    if (options.inTrash) await pruneTombstonedTrash(storage);
-    if (options.spaceId) {
-      // Only the owner can see a Space in this build, and the owner's own
-      // entry records it. A Space the caller can't see looks missing.
-      const space = await storage.get<CatalogSpaceEntry>(`space/${options.spaceId}`);
-      if (!space) return this.listSharedProjectPages(request, identity, options);
-      if (space.pending || space.deletion) throw spaceNotFound();
-    }
-    // This account's entries record where each owned Page is, and its
-    // Project is derived from them. A listing reads the map once, from the
-    // scan memo when no write has changed an entry since the last scan
-    // (counted as `scan_memo`). The scan counts every key, which checks the
-    // stored counts: a build that wrote keys without them leaves them wrong
-    // until this repairs them. A kept scan is checked once; until a write
-    // drops it, nothing can change either count.
-    const endScan = timing.start("scan");
-    const scanned = await this.scans.read(storage);
-    if (scanned.hit) timing.count("scan_memo");
-    const { entries: locations, counts } = scanned.scan;
-    if (!scanned.verified) {
-      if (await storage.verifyCounts(counts)) logCountRepair(counts);
-      this.scans.verified(scanned.token);
-    }
-    endScan();
-    const quota = { limit, count: counts["page/"], trash_count: counts["trash/"] };
-    // Child IDs of a shared parent, from its owner's Catalog.
-    let sharedChildren: string[] | null | undefined;
-    if (typeof options.parentId === "string") {
-      if (locations.get(options.parentId)?.state === "active") {
-        if (options.spaceId && projectOf(locations, options.parentId) !== options.spaceId)
-          throw new HttpError(400, "parent_id is not in that Project", "placement_mismatch");
-      } else {
-        // Children of a Page shared with this account: the caller must be
-        // able to read the parent before learning what sits under it.
-        const shared = await this.verifyShared(request, options.parentId);
-        if (shared.status === "unavailable") throw sharedPagesUnavailable(shared);
-        if (shared.status !== "ok" || (shared.page.state && shared.page.state !== "active"))
-          throw new HttpError(404, "Parent Page not found", "parent_unavailable");
-        // Only a Page's owner places Pages under it, so no child of a shared
-        // parent is the caller's own: an owned-only listing of one is empty.
-        sharedChildren =
-          options.access === "owned"
-            ? []
-            : await this.childIdsFromOwner(shared.page.owner, options.parentId, timing);
-      }
-    }
-    // A Project's top level (`project_id` with `parent_id: null`) is its
-    // roots. Its content document is not in `locations`, so never listed.
-    const located = (pageId: string) => {
-      const entry = locations.get(pageId);
-      if (!entry) return false;
-      if (options.spaceId && projectOf(locations, pageId) !== options.spaceId) return false;
-      if (options.parentId === null && entry.parent_id !== null) return false;
-      if (options.parentId && entry.parent_id !== options.parentId) return false;
-      return true;
-    };
-    const filtered = options.spaceId !== null || options.parentId !== undefined;
-    // Children of a shared parent come from its owner's Catalog, so a
-    // rejected one may be a Page the caller can't see at all. That listing
-    // checks every child before it paginates or filters by tag; see
-    // scanCandidates.
-    const scope = {
-      locations,
-      located,
-      sharedChildren: sharedChildren && new Set(sharedChildren),
-      exhaustive: !!sharedChildren,
-      // The owner's Catalog names these children whether or not the caller
-      // can read them, so the tag filter runs only on the ones that passed
-      // the access check (scanCandidates).
-      keepVerified: sharedChildren ? keep : null,
-    };
-    const context = {
-      principal: identity.principal,
-      needle: options.needle,
-      inTrash: options.inTrash,
-      scope: listScope(options),
-    };
-    // Every item is a Page today; other kinds list nothing until they exist.
-    if (options.kind && options.kind !== "page")
-      return json({
-        pages: [],
-        limit: options.limit,
-        next_cursor: null,
-        quota,
-        principal: identity.principal,
-        account: accountIdentity(identity),
-      });
-    // A position in this sort's shape (positionOf); the scan and the next
-    // cursor keep that shape. `pinned` is the source that issued the cursor,
-    // or null for a first page or a cursor from an earlier build.
-    const { position: after, source: pinned } = options.cursor
-      ? await openListingCursor(this.env, context, options.cursor, options.sort)
-      : { position: null, source: null };
-    const epoch = catalogIndexEpoch(this.env);
-    let db: D1Database | null = null;
-    let source;
-    // While D1 is cooling after failing a D1 walk, only that kind of walk
-    // opens it, so a restart can't pin D1 again (opensIndex).
-    const opens = opensIndex({ pinned, cooldown: await readIndexCooldown(storage) });
-    // D1 rows don't carry the location derived from this account's entries,
-    // so a listing filtered by Project or parent reads the entries.
-    if (epoch && !filtered && opens) {
-      try {
-        db = await timing.measure("d1_open", () =>
-          withTimeout(catalogIndexDatabase(this.env, this.ctx), catalogIndexTimeouts.read),
-        );
-        const handle = db;
-        const ready = await timing.measure("reconcile", () =>
-          reconcileAccountIndex({
-            db: handle,
-            storage,
-            principal: identity.principal,
-            epoch,
-            verify: (pageId) => this.verifyShared(request, pageId),
-          }),
-        );
-        // While D1 may miss a Catalog write, a walk over it would end
-        // early with no cursor; the Catalog entries serve while the pass
-        // and the Page marks settle. A walk continues on the source that
-        // issued its cursor, whatever the account's state now: the two order
-        // shared rows differently (LIST_SOURCES). A walk that began on a
-        // ready D1 misses at most rows written since it began. If D1 can't
-        // serve a walk that began there, it restarts (below).
-        if (pinned === "index" || (pinned === null && ready))
-          source = indexSource(db, {
-            principal: identity.principal,
-            audiences: identityAudienceKeys(identity),
-            inTrash: options.inTrash,
-            needle: options.needle,
-            access: options.access,
-            sort: options.sort,
-            tags: options.tags?.ast ?? null,
-          });
-      } catch (error) {
-        // Listing degrades to the Catalog entries; editing never waits on D1.
-        logFailure(error, "catalog-index");
-      }
-    }
-    let result;
-    if (source) {
-      try {
-        result = {
-          ...(await timing.measure("candidates", () =>
-            this.scanCandidates(request, identity, source, options, scope, after, db),
-          )),
-          source: "index" as const,
-        };
-      } catch (error) {
-        if (!(error instanceof CatalogIndexUnavailable)) throw error;
-        logFailure(error, "catalog-index");
-      }
-    }
-    // A walk that began on D1 never continues on the Catalog entries: its
-    // position is in D1's order. When D1 can't serve it (the database, the
-    // pass or the scan failed, or the index is off), the walk restarts from
-    // its first page. The refusal starts a cooldown, during which first
-    // pages read the Catalog, so the restart lands there and stays there
-    // even if D1 serves first pages and fails later ones. A Catalog walk
-    // never needs D1.
-    if (!result && pinned === "index") {
-      await coolIndex(storage);
-      throw new HttpError(
-        400,
-        "This listing's source is unavailable; restart from the first page",
-        "invalid_cursor",
-      );
-    }
-    result ??= {
-      ...(await timing.measure("candidates", async () =>
-        this.scanCandidates(
-          request,
-          identity,
-          // Children of a shared parent are the IDs its owner's Catalog
-          // returned, whether or not this account has discovered them.
-          sharedChildren
-            ? childIdSource(sharedChildren, options.sort)
-            : await catalogSource(storage, {
-                inTrash: options.inTrash,
-                needle: options.needle,
-                sort: options.sort,
-                keep,
-                owned:
-                  options.access === "shared" ? () => false : (entry) => located(entry.page_id),
-                // Shared Pages are never in a Project here, and never under a
-                // parent this account owns.
-                shared:
-                  options.access !== "owned" && !options.spaceId && options.parentId === undefined,
-              }),
-          options,
-          scope,
-          after,
-          null,
-        ),
-      )),
-      source: "catalog" as const,
-    };
-    if (options.tags || options.includeTags)
-      await timing.measure("tags", () => this.attachTags(result.pages, tagDb, !!options.tags));
-    const response = json({
-      pages: result.pages,
-      limit: options.limit,
-      next_cursor: result.next
-        ? await sealPosition(
-            this.env,
-            { ...context, source: result.source },
-            options.sort,
-            result.next,
-          )
-        : null,
-      quota,
-      principal: identity.principal,
-      account: accountIdentity(identity),
-      ...(options.tags && { tag_filter: options.tags.canonical }),
-    });
-    response.headers.set("x-pages-catalog-source", result.source);
-    return response;
-  }
-
-  async tagDatabase() {
-    return pageTagsDatabase(this.env, this.ctx);
-  }
-
-  /** For a listing with a tag filter, `keep(pageIds)` answers the Set of IDs
-   * that satisfy it, read from the `page_tags` table in D1. A failure is `tags_unavailable`: the
-   * Catalog entries have no tags, so the listing can't answer without it. */
-  tagKeep(options: ListOptions, db: Awaited<ReturnType<typeof openPageTags>> | null) {
-    const tags = options.tags;
-    if (!tags) return null;
-    return async (pageIds: string[]) => {
-      try {
-        if (!db) throw tagsUnavailable();
-        return await tagMatchingIds(db, tags.ast, pageIds);
-      } catch (error) {
-        logFailure(error, "page-tags");
-        throw tagsUnavailable();
-      }
-    };
-  }
-
-  /** Set `tags` on each listed Page: an array, empty when it has none. Best
-   * effort without a tag filter: a listing never fails for want of tags, and
-   * a Page with no `tags` field means they could not be read. A tag filter
-   * promises `tags` on every Page it returns, so when it can't read them the
-   * listing is `tags_unavailable`, never Pages without their tags (`strict`).
-   * `tagDb` is a handle from `tagDatabase`, or null to open one here: either
-   * way the tag schema is current before the read. */
-  async attachTags(
-    pages: { page_id: string; tags?: string[] }[],
-    tagDb: Awaited<ReturnType<typeof openPageTags>> | null,
-    strict = false,
-  ) {
-    if (!pages.length) return;
-    try {
-      const handle =
-        tagDb ?? (catalogIndexEpoch(this.env) ? await openPageTags(this.env, this.ctx) : null);
-      if (!handle) {
-        if (strict) throw tagsUnavailable();
-        return;
-      }
-      const tags = await readPageTags(
-        handle,
-        pages.map((page) => page.page_id),
-      );
-      for (const page of pages) page.tags = tags.get(page.page_id) ?? [];
-    } catch (error) {
-      logFailure(error, "page-tags");
-      if (strict) throw tagsUnavailable();
-    }
-  }
-
-  /** Up to `options.limit` verified Pages after the position `after`, and the
-   * position the next page resumes from, or null. Every position here is
-   * `positionOf(options.sort, row)`: the refetch after a rejected candidate
-   * and the next cursor resume from the order's key, never a row's own
-   * `updated_at`. */
-  async listSharedProjectPages(
-    request: Request,
-    identity: AuthenticatedPagesIdentity,
-    options: ListOptions,
-  ) {
-    const tagDb = options.tags ? await this.tagDatabase() : null;
-    const keep = this.tagKeep(options, tagDb);
-    const timing = timingFor(request);
-    const spaceId = options.spaceId;
-    if (!spaceId) throw spaceNotFound();
-    const response = await timing.measure("space_read", () =>
-      this.env.PROJECTS.getByName(spaceId).fetch(
-        forwarded(request, "/internal/space/read", { space_id: options.spaceId }),
-      ),
-    );
-    if (!response.ok) throw spaceNotFound();
-    const project = await response.json();
-    const locations = await timing.measure("location", () =>
-      this.env.CATALOGS.getByName(project.owner).fetch(
-        locationRequest({ project_pages: options.spaceId }),
-      ),
-    );
-    if (!locations.ok) throw new HttpError(503, "Project Pages are temporarily unavailable");
-    const payload: unknown = await locations.json();
-    if (!catalogObject(payload) || !Array.isArray(payload.pages))
-      throw new Error("Invalid Project locations");
-    const entries = payload.pages.map((entry: unknown) => {
-      if (
-        !catalogObject(entry) ||
-        typeof entry.page_id !== "string" ||
-        (entry.parent_id !== null && typeof entry.parent_id !== "string")
-      )
-        throw new Error("Invalid Project location");
-      return { page_id: entry.page_id, parent_id: entry.parent_id };
-    });
-    if (options.parentId && !entries.some((entry) => entry.page_id === options.parentId))
-      throw new HttpError(400, "parent_id is not in that Project", "placement_mismatch");
-    const ids = entries.filter(
-      (entry) =>
-        options.parentId === undefined ||
-        (options.parentId === null
-          ? entry.parent_id === null
-          : entry.parent_id === options.parentId),
-    );
-    const context = {
-      principal: identity.principal,
-      needle: options.needle,
-      inTrash: options.inTrash,
-      scope: listScope(options),
-    };
-    const { position: after } = options.cursor
-      ? await openListingCursor(this.env, context, options.cursor, options.sort)
-      : { position: null };
-    const candidates =
-      options.inTrash || options.access === "owned" ? [] : ids.map((e) => e.page_id);
-    const result = await this.scanCandidates(
-      request,
-      identity,
-      childIdSource(candidates, options.sort),
-      { ...options, spaceId: null },
-      {
-        locations: new Map(),
-        located: () => false,
-        sharedChildren: new Set(ids.map((entry) => entry.page_id)),
-        exhaustive: true,
-        // Filtered after each Page's access check, never before it.
-        keepVerified: keep,
-      },
-      after,
-      null,
-    );
-    const pages = result.pages.map((page) => ({
-      ...page,
-      space_id: options.spaceId,
-      parent_id: entries.find((entry) => entry.page_id === page.page_id)?.parent_id,
-    }));
-    if (options.tags || options.includeTags) await this.attachTags(pages, tagDb, !!options.tags);
-    return json({
-      pages,
-      limit: options.limit,
-      next_cursor: result.next
-        ? await sealPosition(this.env, { ...context, source: "catalog" }, options.sort, result.next)
-        : null,
-      principal: identity.principal,
-      ...(options.tags && { tag_filter: options.tags.canonical }),
-    });
+    return listPages(this, request, identity, args, limit);
   }
 
   async scanCandidates(
@@ -4144,147 +2792,6 @@ export class Catalog {
     after: ListingPosition | null,
     db: D1Database | null,
   ) {
-    const storage = this.storage;
-    const resumeAt = (row: ListingRow) => positionOf(options.sort, row);
-    const pruned: PruneIndexRow[] = [];
-    let stale = false;
-    const check = async (row: CandidateRow) => {
-      // A D1 row that matched only the cut search pattern (likePattern): it
-      // counts as scanned and moves the position, but its snapshot lacks
-      // the needle, so it lists nothing and asks no Page host.
-      if (row.unmatched) return null;
-      // Sources already apply `access`; these guards keep the other kind of
-      // row out even if one doesn't, and keep owned-only listings from ever
-      // asking a Page host about a shared row.
-      if (row.owned ? options.access === "shared" : options.access === "owned") return null;
-      if (row.owned) {
-        const entry = await storage.get<CatalogEntry>(
-          `${options.inTrash ? "trash/" : "page/"}${row.page_id}`,
-        );
-        if (!entry) {
-          stale = true;
-          pruned.push({
-            page_id: row.page_id,
-            principal: identity.principal,
-            revision: row.revision,
-            // Index rows carry the access row's time; a newer write survives.
-            ...(row.revision !== undefined && { updated_at: row.updated_at }),
-          });
-        }
-        if (!entry || entry.pending) return null;
-        const title = catalogTitle(entry.title);
-        if (!titleMatches(title, options.needle)) return null;
-        // This account's entries record location; a candidate row only chose it.
-        if (!options.inTrash && !scope.located(row.page_id)) return null;
-        return {
-          page_id: row.page_id,
-          title,
-          // D1 indexes an entry with no listing time at '', where the
-          // Catalog fallback has no key: both leave the field out.
-          created_at: entry.created_at ?? (row.created_at || undefined),
-          updated_at: row.updated_at || undefined,
-          // Both are this owner's observations of its own Page.
-          content_updated_at: laterTime(entry.content_updated_at, row.content_updated_at),
-          ...(entry.trashed_at ? { trashed_at: entry.trashed_at } : {}),
-          ...(options.inTrash && trashFields({ ...entry, page_id: row.page_id })),
-          // Top-level Pages in Your items keep the original row shape.
-          ...publicLocation(scope.locations, row.page_id),
-        };
-      }
-      // Pages in a Project belong to its owner in this build, and only owned
-      // Pages hold sub-pages: a shared Page is listed under a parent only
-      // when that parent's owner lists it as a child.
-      if (options.inTrash || options.spaceId) return null;
-      if (options.parentId !== undefined && !scope.sharedChildren?.has(row.page_id)) return null;
-      const result = await this.verifyShared(request, row.page_id);
-      if (result.status === "unavailable") throw sharedPagesUnavailable(result);
-      if (result.status === "denied" || (result.page.state && result.page.state !== "active")) {
-        pruned.push({
-          page_id: row.page_id,
-          principal: identity.principal,
-          revision: row.revision,
-          ...(row.revision !== undefined && { updated_at: row.updated_at }),
-        });
-        await storage.delete(`shared/${row.page_id}`);
-        return null;
-      }
-      const title = catalogTitle(result.page.title);
-      if (!titleMatches(title, options.needle)) return null;
-      // A shared Page's parent shows only under a parent the caller can
-      // already read; its Project never shows.
-      // A child found through its parent's owner has no discovery time; the
-      // host's title observation stands in.
-      const observed = row.updated_at || result.page.title_observed_at;
-      return {
-        page_id: row.page_id,
-        title,
-        created_at: row.created_at || observed,
-        updated_at: observed,
-        // From the check, never from the candidate row: the caller can read
-        // the Page, so when it last changed is theirs to see.
-        content_updated_at: validTime(result.page.content_updated_at)
-          ? result.page.content_updated_at
-          : null,
-        shared: true,
-        ...(options.parentId !== undefined && { parent_id: options.parentId }),
-      };
-    };
-    const limit = options.limit;
-    // A bounded scan may stop on rejected candidates and return a cursor
-    // over them. That is safe when every candidate is already disclosed to
-    // the caller: its own entries, or Pages it discovered. A D1 row a cut
-    // search pattern matched without the whole needle is the caller's own
-    // row too, and the position after it carries only its own snapshot.
-    // Candidates from another account's Catalog are not. An exhaustive scan checks up to
-    // sharedChildBounds.scan of them per request, sharedCheckBounds at a time. Within that
-    // bound it returns a cursor only when another authorized result follows
-    // the page. Past it, the sealed cursor continues from the last child
-    // checked; it shows the caller only that the parent has more children.
-    const scanBound = scope.exhaustive ? sharedChildBounds.scan : limit * 2 + 16;
-    const verified = [];
-    let position = after;
-    let scanned = 0;
-    let exhausted = false;
-    while (verified.length <= limit && scanned < scanBound) {
-      const want = Math.min(limit + 1 - verified.length, scanBound - scanned);
-      const rows = await source.next(position, want);
-      let checked = await boundedMap(rows, sharedCheckBounds.concurrency, check);
-      // A tag filter on candidates the caller may not be able to see runs on
-      // the ones that passed their check, so a tag never decides what a
-      // refused Page reveals, and a Page that fails the filter still counts
-      // as scanned.
-      if (scope.keepVerified && checked.some(Boolean)) {
-        const matched = await scope.keepVerified(
-          checked.filter((page) => page !== null).map((page) => page.page_id),
-        );
-        checked = checked.map((page) => (page && matched.has(page.page_id) ? page : null));
-      }
-      for (const [index, page] of checked.entries())
-        if (page) verified.push({ page, row: rows[index] });
-      scanned += rows.length;
-      const lastRow = rows.at(-1);
-      if (lastRow) position = resumeAt(lastRow);
-      if (rows.length < want) {
-        exhausted = true;
-        break;
-      }
-    }
-    // An exhaustive scan that stopped at its bound continues only if another
-    // child remains. Its source is in memory, so the check is free.
-    if (scope.exhaustive && !exhausted && verified.length <= limit)
-      exhausted = (await source.next(position, 1)).length === 0;
-    if (db) {
-      // A rejected owner row means D1 missed a lifecycle change; reconcile it.
-      if (stale) await markCatalogIndexDirty(storage);
-      await pruneIndexRows(db, pruned).catch((error) => logFailure(error, "catalog-index-prune"));
-    }
-    if (verified.length > limit)
-      return {
-        pages: verified.slice(0, limit).map(({ page }) => page),
-        next: resumeAt(verified[limit - 1].row),
-      };
-    // Only a scan stopped by its bound, not by the end of the candidates,
-    // continues from the last scanned row.
-    return { pages: verified.map(({ page }) => page), next: exhausted ? null : position };
+    return scanCandidates(this, request, identity, source, options, scope, after, db);
   }
 }
