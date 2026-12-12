@@ -2472,22 +2472,6 @@ struct SupervisorStatus {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[allow(dead_code)] // `target` is read via serde deserialization, not directly
-struct SupervisorRestartParams {
-    /// What to restart: "child" (default) or "daemon" (restarts both).
-    #[serde(default = "default_restart_target")]
-    target: String,
-}
-
-#[allow(
-    dead_code,
-    reason = "Default for the retained supervisor restart parameter schema"
-)]
-fn default_restart_target() -> String {
-    "child".to_string()
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[allow(dead_code)] // `lines` is read via serde deserialization, not directly
 struct SupervisorLogsParams {
     /// Number of lines to return from the end of the log. Defaults to 50.
@@ -2497,13 +2481,6 @@ struct SupervisorLogsParams {
 
 fn default_log_lines() -> usize {
     50
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[allow(dead_code)]
-struct StopProcessParams {
-    /// Name of the managed process to stop (e.g. "vite").
-    name: String,
 }
 
 // The supervisor_status tool schema — no input params needed.
@@ -2547,17 +2524,9 @@ fn schema_object<T: schemars::JsonSchema>() -> Result<serde_json::Map<String, Va
     }
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[allow(dead_code)] // `mode` is read via serde deserialization, not directly
-struct SetModeParams {
-    /// The build mode: "debug" or "release".
-    mode: String,
-}
-
 /// Arguments for the `up` tool. All fields optional — `up` with no args
 /// is the idiomatic "get me to a working state" call.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[allow(dead_code)]
 struct UpParams {
     /// Start the Vite dev server in addition to the daemon + child.
     /// Defaults to `false` (daemon + child only). Safe to pass `true`
@@ -2579,7 +2548,6 @@ struct UpParams {
 
 /// Arguments for the `down` tool.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[allow(dead_code)]
 struct DownParams {
     /// Also stop the daemon (not just vite + child). Defaults to
     /// `false` — `down` by default stops everything *except* the
@@ -5300,7 +5268,6 @@ mod tests {
     #[test]
     fn should_skip_blob_sweep_helpers_have_sane_defaults() {
         // Sanity guards on the small accessor functions the dispatcher reads.
-        assert_eq!(default_restart_target(), "child");
         assert_eq!(default_log_lines(), 50);
     }
 

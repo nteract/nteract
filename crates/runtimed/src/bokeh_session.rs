@@ -53,8 +53,6 @@ pub(crate) const BOKEH_BUFFER_MEDIA_TYPE: &str = "application/octet-stream";
 pub(crate) struct RawBokehKernelMessage {
     pub(crate) msg_type: String,
     pub(crate) content: Value,
-    #[allow(dead_code)]
-    pub(crate) buffers: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -373,7 +371,6 @@ mod tests {
                 "stdout": "out", "stderr": "",
                 "error": {"ename": "ValueError", "evalue": "bad", "traceback": ["tb"]},
             }),
-            buffers: Vec::new(),
         })
         .unwrap();
         assert_eq!(

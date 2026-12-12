@@ -1338,19 +1338,9 @@ impl DocHandle {
     ///
     /// This is primarily for the sync task to apply incoming sync messages.
     /// Callers should prefer `with_doc` for mutations and `snapshot()` for reads.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn shared_state(&self) -> &Arc<Mutex<SharedDocState>> {
         &self.doc
-    }
-
-    /// Publish a snapshot from the current document state.
-    ///
-    /// Called by the sync task after applying incoming changes from the daemon.
-    /// Handle callers don't need this — `with_doc` publishes automatically.
-    #[allow(dead_code)]
-    pub(crate) fn publish_snapshot_from_doc(&self, doc: &AutoCommit) {
-        let snapshot = NotebookSnapshot::from_doc(doc);
-        let _ = self.snapshot_tx.send(snapshot);
     }
 }
 

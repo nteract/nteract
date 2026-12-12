@@ -37,7 +37,6 @@ impl From<ShellReply> for RawBokehKernelMessage {
         Self {
             msg_type: reply.msg_type,
             content: reply.content,
-            buffers: reply.buffers,
         }
     }
 }

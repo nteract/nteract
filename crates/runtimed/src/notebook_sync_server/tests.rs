@@ -2695,7 +2695,6 @@ fn test_room_with_path_and_store(
                 pixi_channels: vec![],
                 approved_pixi_channels: vec![],
             },
-            pending_launch: false,
         })),
         trusted_packages,
         project_trust_session_decline: std::sync::Mutex::new(None),
@@ -9100,7 +9099,6 @@ fn test_verify_trust_from_snapshot_no_deps() {
     let snapshot = snapshot_empty();
     let result = verify_trust_from_snapshot(&snapshot, &unavailable_test_store());
     assert_eq!(result.status, crate::trust::TrustStatus::NoDependencies);
-    assert!(!result.pending_launch);
 }
 
 /// The file check runs before load and the document check after it. Both
@@ -9342,7 +9340,6 @@ fn test_verify_trust_from_snapshot_uv_unapproved() {
     let snapshot = snapshot_with_uv(vec!["numpy".to_string()]);
     let result = verify_trust_from_snapshot(&snapshot, &unavailable_test_store());
     assert_eq!(result.status, crate::trust::TrustStatus::Untrusted);
-    assert!(!result.pending_launch);
 }
 
 #[test]
@@ -9352,7 +9349,6 @@ fn test_verify_trust_from_snapshot_pixi_unapproved() {
     assert_eq!(result.status, crate::trust::TrustStatus::Untrusted);
     assert_eq!(result.info.pixi_dependencies, vec!["pandas"]);
     assert_eq!(result.info.pixi_pypi_dependencies, vec!["requests"]);
-    assert!(!result.pending_launch);
 }
 
 #[test]
@@ -9367,7 +9363,6 @@ fn test_verify_trust_from_snapshot_uv_allowlisted_is_trusted() {
 
     let result = verify_trust_from_snapshot(&snapshot, &store);
     assert_eq!(result.status, crate::trust::TrustStatus::Trusted);
-    assert!(!result.pending_launch);
 }
 
 #[test]

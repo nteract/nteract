@@ -76,14 +76,6 @@ pub struct MoveCellParams {
     pub after_cell_id: Option<String>,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ClearOutputsParams {
-    /// Cell IDs to clear outputs for. If omitted or empty, clears outputs for ALL cells (destructive).
-    pub cell_ids: Option<Vec<String>>,
-}
-
 /// Valid cell types per the nbformat spec.
 ///
 /// TODO: promote to a shared `CellType` enum in `notebook-doc` so
