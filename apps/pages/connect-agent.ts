@@ -82,7 +82,7 @@ const sessionLabelsDetails = ({
   helperParagraph,
   unlabeledParagraph,
 }: typeof KEYED_LABELS) => `<details class="setup-details" id="session-labels"><summary>Name each session</summary>
-      <p>Two headers name the agent in a Page. <code>X-Pages-Driver</code> is the harness, such as Kilo. <code>X-Pages-Agent</code> is a short session label, such as "release agent", at most 80 characters. A blank value means no label. A caret then reads "Kyle's Kilo · release agent".</p>
+      <p>Three optional headers identify the agent in a Page. <code>X-Pages-Driver</code> is the harness, such as Kilo. <code>X-Pages-Agent</code> is a short session label, such as "release agent", at most 80 characters (blank means no label). <code>X-Pages-Agent-Icon</code> picks a curated Lucide avatar icon, such as <code>mic</code> or <code>graduation-cap</code> (<a href="/llms/rich-content.txt">icon list</a>; unknown names fall back cleanly). A caret then reads "Kyle's Kilo · release agent".</p>
       ${scopeParagraph}
       ${kiloParagraph}
       <pre class="setup-value"><code id="pages-agent-envrc">${escapeHtml(pagesAgentEnvrc)}</code></pre>

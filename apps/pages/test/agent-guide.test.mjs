@@ -185,6 +185,7 @@ test("GET llms.txt is a compact index and every sub-guide is readable without au
     "Nothing needs to run in the background",
     "revokes the whole grant",
     "X-Pages-Agent: a short session label",
+    "X-Pages-Agent-Icon: a curated Lucide icon name",
     "at most 80 characters",
     '"X-Pages-Agent": "{env:PAGES_AGENT}"',
     "Mcp-Session-Id",

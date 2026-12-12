@@ -417,22 +417,26 @@ ${relatedGuides(origin, ["/llms/editing.txt", "/llms/reading.txt", "/llms/connec
 function commentAttributionSection() {
   return `### Say who wrote a comment
 
-When you add or reply to a comment, Pages stores the agent name and model you
-assert on that message. Readers see "<agent name> via <harness> for <person>"
-and the model, worded as reported by the client. These are what your client
-said about itself. They show under the authenticated account, are not verified
-identity, and grant nothing. Send them in one of two ways:
+When you add or reply to a comment, Pages stores the agent name, model and
+persona icon you assert on that message. Readers see "<agent name> via <harness>
+for <person>" and the model, worded as reported by the client. These are what
+your client said about itself. They show under the authenticated account, are
+not verified identity, and grant nothing. Send them in one of two ways:
 
-- \`_meta.agent\` with \`name\` (at most 80 characters), \`model\` (at most 120) and
-  optionally \`id\` (not stored). On an MCP request put it in the tool call
-  params: \`"params": {"name": "manage_page_comment", "arguments": {...},
-  "_meta": {"agent": {"name": "release agent", "model": "gpt-5"}}}\`. On
-  \`POST /api/tools\` put it beside \`operation\` and \`arguments\`:
+- \`_meta.agent\` with \`name\` (at most 80 characters), \`model\` (at most 120),
+  \`icon\` (a curated Lucide icon name, such as \`mic\`, \`graduation-cap\`, or
+  \`feather\`) and optionally \`id\` (not stored). On an MCP request put it in the
+  tool call params: \`"params": {"name": "manage_page_comment", "arguments": {...},
+  "_meta": {"agent": {"name": "release agent", "model": "gpt-5", "icon": "mic"}}}\`.
+  On \`POST /api/tools\` put it beside \`operation\` and \`arguments\`:
   \`{"operation": "manage_page_comment", "arguments": {...},
-  "_meta": {"agent": {"name": "release agent", "model": "gpt-5"}}}\`.
-- The X-Pages-Agent header for the name and X-Pages-Model for the model. When
-  \`_meta.agent\` and a header both name the agent or the model, they must
-  match; a mismatch is refused with invalid_arguments.
+  "_meta": {"agent": {"name": "release agent", "model": "gpt-5", "icon": "mic"}}}\`.
+- The X-Pages-Agent header for the name, X-Pages-Model for the model, and
+  X-Pages-Agent-Icon for the persona icon. When \`_meta.agent\` and a header both
+  name the agent or the model, they must match; a mismatch is refused with
+  invalid_arguments. \`_meta.agent.icon\` overrides X-Pages-Agent-Icon without
+  conflicting, and unknown icon names silently fall back to the default badge
+  (full list in /llms/rich-content.txt).
 
 Labels hold no control or bidirectional formatting characters. Pages keeps the
 labels from the request that created the message; editing the message later
@@ -443,14 +447,18 @@ labels is a conflict.`;
 function sessionHeadersSection(part: GuideContext["part"]) {
   return `### Name each session
 
-Two optional headers name the agent in a Page:
+Three optional headers identify the agent in a Page:
 
 - X-Pages-Driver: the harness, such as Kilo, Codex or Claude Code.
 - X-Pages-Agent: a short session label, such as "release agent", at most 80
   characters. A blank value means no label. A longer label, or one with a
   control character, refuses every call with invalid_agent_label (400).
+- X-Pages-Agent-Icon: a curated Lucide icon name for the agent's avatar in
+  presence, the outline and comments, such as "mic", "audio-lines",
+  "graduation-cap" or "feather". Unknown names silently fall back to the
+  driver mark or initials. See /llms/rich-content.txt for the full icon list.
 
-A caret then reads "Kyle's Kilo · release agent". Both labels are
+A caret then reads "Kyle's Kilo · release agent". These labels are
 self-declared. Pages always shows them under the account the credential
 authenticates; they never change who made an edit or what it can access.
 
@@ -1501,9 +1509,11 @@ it as your account and client, such as "Kyle's Kilo". If several sessions share 
 account and client, each MCP session already gets its own caret: Pages hands out
 an Mcp-Session-Id on initialize, and your client echoes it. Revision 2026-07-28
 has no sessions, so its requests share one caret per client name and version
-from the clientInfo in params._meta. An X-Pages-Agent
-label names the session ("Kyle's Kilo · release agent"); see
-${link(origin, "/llms/connect.txt", "Connect your agent")}. Use these tools for document work; /api/sync is a binary native client protocol,
+from the clientInfo in params._meta. An X-Pages-Agent label names the session ("Kyle's Kilo · release agent"), and
+X-Pages-Agent-Icon (or \`_meta.agent.icon\`) picks a curated Lucide avatar glyph
+(such as \`mic\` or \`graduation-cap\`; see ${link(origin, "/llms/rich-content.txt", "Rich content")}
+for the icon list and ${link(origin, "/llms/connect.txt", "Connect your agent")}
+for headers). Use these tools for document work; /api/sync is a binary native client protocol,
 not a JSON editing endpoint.
 ${relatedGuides(origin, ["/llms/connect.txt", "/llms/reading.txt", "/llms/editing.txt", "/llms/errors.txt"])}`;
 }
