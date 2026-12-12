@@ -137,11 +137,17 @@ export async function sharingProjection(
     invites: Object.values(acl.invites ?? {}).filter((invite) => invite.expiresAt > now),
   };
 }
+const isEmailLocalPart = (name: string, email: unknown): boolean => {
+  if (typeof email !== "string" || !email.includes("@")) return false;
+  const localPart = email.trim().split("@")[0]?.toLowerCase();
+  return !!localPart && name.toLowerCase() === localPart;
+};
+
 /**
- * An explicit open can fill just the authenticated recipient's active, bare grant.
- * accountDisplayName comes from the host's identity provider. ACL revision and
+ * An explicit open can fill the authenticated recipient's active, bare grant,
+ * or upgrade a stored single-token username / email local-part fallback to a
+ * multi-word full name from the host's identity provider. ACL revision and
  * member generation fence changes to access, which this observation preserves.
- * A saved name is a snapshot, like a directory pick. Later visits keep it.
  */
 export function observeDirectMemberName<T extends AccessMetadata>(
   record: T,
@@ -155,14 +161,20 @@ export function observeDirectMemberName<T extends AccessMetadata>(
   if (
     !member ||
     !roleValid(member.role) ||
-    (storedName && storedName !== principal) ||
-    member.email ||
     !name ||
     name === principal ||
     name.length > 128 ||
-    /[@＠\p{Cc}\p{Cf}]/u.test(name)
+    /[@＠\p{Cc}\p{Cf}]/u.test(name) ||
+    storedName === name
   )
     return null;
+  const isBareGrant = (!storedName || storedName === principal) && !member.email;
+  const upgradesUsernameFallback =
+    !!storedName &&
+    storedName !== principal &&
+    /\s/u.test(name) &&
+    (!/\s/u.test(storedName) || isEmailLocalPart(storedName, member.email));
+  if (!isBareGrant && !upgradesUsernameFallback) return null;
   return {
     ...record,
     acl: {

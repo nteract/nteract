@@ -48,6 +48,36 @@ test("only a recipient's provider name fills a bare active grant", () => {
   );
 });
 
+test("a recipient's full provider name upgrades a stored username or email local-part fallback", () => {
+  const principal = "user:kilo:owen";
+  const fullName = { principal, accountDisplayName: "Owen Price" };
+  const record = (member) => ({
+    acl: { revision: 3, members: { [principal]: { generation: 2, role: "editor", ...member } } },
+  });
+  assert.deepEqual(
+    observeDirectMemberName(record({ displayName: "oprice" }), fullName),
+    record({ displayName: "Owen Price" }),
+  );
+  assert.deepEqual(
+    observeDirectMemberName(
+      record({ displayName: "oprice", email: "oprice@anaconda.com" }),
+      fullName,
+    ),
+    record({ displayName: "Owen Price", email: "oprice@anaconda.com" }),
+  );
+  // Already a full name or already matching needs no write.
+  assert.equal(observeDirectMemberName(record({ displayName: "Owen Price" }), fullName), null);
+  assert.equal(observeDirectMemberName(record({ displayName: "Directory Name" }), fullName), null);
+  // Another single-token handle does not replace a stored single-token handle.
+  assert.equal(
+    observeDirectMemberName(record({ displayName: "oprice" }), {
+      principal,
+      accountDisplayName: "owenp",
+    }),
+    null,
+  );
+});
+
 test("a name write is optional and repeated reads of a named grant need no storage", async () => {
   const identity = { principal: "account:recipient", accountDisplayName: "Recipient" };
   const bare = { acl: { members: { [identity.principal]: { role: "viewer" } } } };
