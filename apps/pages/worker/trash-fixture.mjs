@@ -186,6 +186,7 @@ export async function fixture(
       ctx: { storage, waitUntil: (promise) => tasks.push(promise) },
       metadata,
       handle,
+      hibernated: new Map(),
       wires: new Set(),
       wirePrincipals: new Map(),
       serverSenderId: "server-sender",

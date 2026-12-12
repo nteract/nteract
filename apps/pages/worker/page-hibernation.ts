@@ -743,7 +743,7 @@ export async function webSocketMessage(
 /** A hibernated socket has no resident serve loop. Its change listener
  * records work when the sync host applies the queued frame. Start that
  * work on the live message handler after the document queue settles. */
-async function pumpAfterSyncFrame(
+export async function pumpAfterSyncFrame(
   host: PageHibernationHost,
   frame?: import("../sync/wire.ts").WireFrame,
 ): Promise<void> {

@@ -5,6 +5,7 @@ import { sqliteObject } from "../test/sqlite-object.mjs";
 import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.ts";
 import { commentsDocumentId } from "./comments-store.ts";
 import { Page } from "./index.ts";
+import { pumpAfterSyncFrame } from "./page-hibernation.ts";
 import { treeOf } from "./plain-sync.ts";
 import { Storage } from "./trash-fixture.mjs";
 import {
@@ -319,13 +320,13 @@ test("a comments frame's handler starts the pass only once the frame is applied"
     pump();
   };
 
-  await page.pumpAfterSyncFrame({ t: "sync", doc: "another-document" });
-  await page.pumpAfterSyncFrame({ t: "eph", doc: frame.doc });
-  await page.pumpAfterSyncFrame(undefined);
+  await pumpAfterSyncFrame(page, { t: "sync", doc: "another-document" });
+  await pumpAfterSyncFrame(page, { t: "eph", doc: frame.doc });
+  await pumpAfterSyncFrame(page, undefined);
   assert.equal(pumps, 0, "only a comments sync frame waits and pumps");
 
   const calls = h.inboxCalls().length;
-  const handled = page.pumpAfterSyncFrame(frame);
+  const handled = pumpAfterSyncFrame(page, frame);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(pumps, 0, "the frame is not applied yet");
   // The frame's change is applied on the sync host's queue, under no
