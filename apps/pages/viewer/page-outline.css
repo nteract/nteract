@@ -790,7 +790,13 @@
   }
 }
 
-@media screen and (max-width: 900px) {
+@media screen and (max-width: 1024px) {
+  .page-outline {
+    left: 8px;
+  }
+}
+
+@media screen and (max-width: 640px) {
   .page-outline {
     display: none;
   }
