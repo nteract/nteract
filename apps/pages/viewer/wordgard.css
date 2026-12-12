@@ -888,11 +888,6 @@
   opacity: 1;
   pointer-events: auto;
 }
-.wordgard-document wg-content .pages-table-block[data-wide="true"] > .pages-table-scroll {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-}
 .wordgard-dataframe-header .wordgard-diagram-actions {
   margin-left: auto;
   flex-shrink: 0;

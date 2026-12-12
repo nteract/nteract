@@ -107,7 +107,7 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
     if (node.type !== Table.type || !node.isPlot) return;
     const layout = computeTableLayout(node, { measure });
     const blockKey = tableBlockKey(node, tableIndex++);
-    const wide = widePreference(null, blockKey, layout.prefersWide);
+    const wide = widePreference(null, blockKey, false);
     const cols = layout.columns.map((col) =>
       Elt.mk<Widget>("col", { style: `width: ${col.widthPct}%` }),
     );
@@ -129,7 +129,7 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
     entries.push([
       Decoration.Point.shape(
         Elt.mk<Widget>("div", blockAttrs, [
-          tableActionsWidget.of({ blockKey, defaultWide: layout.prefersWide }),
+          tableActionsWidget.of({ blockKey, defaultWide: false }),
           Elt.mk<Widget>("div", { class: "pages-table-scroll" }, [
             Elt.mk<Widget>("table", tableAttrs, tableChildren),
           ]),

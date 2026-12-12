@@ -141,8 +141,9 @@ test("the preview renders auto-fitted tables in the editor's scroll wrapper and 
   ]);
   assert.match(
     html,
-    /<div class="pages-table-block" data-table-prefers-wide="true" data-wide="true"><div class="pages-table-scroll"><table style="--pages-table-min-width:720px"><colgroup><col style="width:20%"\/><col style="width:80%"\/><col\/><\/colgroup>/,
+    /<div class="pages-table-block" data-table-prefers-wide="true"><div class="pages-table-scroll"><table style="--pages-table-min-width:720px"><colgroup><col style="width:20%"\/><col style="width:80%"\/><col\/><\/colgroup>/,
   );
+  assert.equal(html.includes('data-wide="true"'), false);
   assert.match(html, /<th data-table-header="true" data-align="left">Key<\/th>/);
   assert.equal(html.includes("color:red"), false);
 });

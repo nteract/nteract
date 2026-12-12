@@ -180,3 +180,58 @@ test("syncScrollIndicators pins only compact first columns and leaves wide first
   assert.equal(block.getAttribute("data-sticky-first-col"), null);
   wg.dom.remove();
 });
+
+test("4-column and 6-column tables default to fit and can still widen via the hover toggle", () => {
+  const fixtures = [
+    {
+      label: "4-column",
+      cols: "4",
+      markdown: [
+        "| Milestone | Surface | Owner | Summary and verification notes |",
+        "| --- | --- | --- | --- |",
+        "| Q3 release | `nteract/nteract` (`apps/pages`) | Platform | Ships proportional column sizing, unbroken currency columns, and clean fit-width tables across desktop and mobile |",
+      ].join("\n"),
+    },
+    {
+      label: "6-column",
+      cols: "6",
+      markdown: [
+        "| Priority | Status / PR | Action Item | Repo / Surface | Owner | Details |",
+        "| --- | --- | --- | --- | --- | --- |",
+        '| **P0** | <mark data-color="green">Merged (3 PRs)</mark> | **Fix username/identity normalization & WorkOS display names** | `Kilo-Org/cloud` + `nteract/nteract` | Kyle | Shipped across nteract#5647, cloud#14597, and cloud#14598 with end-to-end verification |',
+      ].join("\n"),
+    },
+  ];
+
+  for (const { label, cols, markdown } of fixtures) {
+    const wg = editor(markdown);
+    const block = wg.contentDOM.querySelector(".pages-table-block");
+    assert.ok(block, `${label} table mounts .pages-table-block`);
+    assert.equal(block.getAttribute("data-table-cols"), cols);
+    assert.equal(
+      block.getAttribute("data-table-prefers-wide"),
+      "true",
+      `${label} table keeps prefers-wide metadata`,
+    );
+    assert.equal(
+      block.getAttribute("data-wide"),
+      null,
+      `${label} table opens in Fit (data-wide unset) by default`,
+    );
+
+    const toggle = block.querySelector(":scope > .pages-table-actions > .pages-wide-toggle");
+    assert.ok(toggle, `${label} table mounts Wide/Fit toggle`);
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(toggle.getAttribute("aria-label"), "Widen table");
+
+    toggle.click();
+    assert.equal(block.getAttribute("data-wide"), "true");
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.equal(toggle.getAttribute("aria-label"), "Fit table to page width");
+
+    toggle.click();
+    assert.equal(block.getAttribute("data-wide"), null);
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    wg.dom.remove();
+  }
+});
