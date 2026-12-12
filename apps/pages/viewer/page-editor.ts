@@ -30,6 +30,13 @@ export { SubPages } from "./SubPages.tsx";
 export { ProjectPages } from "./ProjectPages.tsx";
 export { PageFootnotes } from "./PageFootnotes.tsx";
 export { HeadingAnchors } from "./HeadingAnchors.tsx";
+export { PageOutline } from "./PageOutline.tsx";
+export {
+  PageFollowController,
+  resolveFollowOutlineItem,
+  scrollToFollowTarget,
+} from "./PageFollowController.tsx";
+export { FOLLOW_MODE_IDLE, stepFollowMode } from "./follow-mode-machine.ts";
 export { CommentPopover } from "./CommentPopover.tsx";
 export { SaveStatus } from "./SaveStatus.tsx";
 export { PageControls } from "./PageControls.tsx";

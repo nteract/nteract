@@ -105,6 +105,12 @@ const SUITES = Object.freeze([
     weight: 14,
   },
   {
+    name: "outline-follow",
+    script: "scripts/outline-follow-smoke.mjs",
+    timeout: 3 * minute,
+    weight: 14,
+  },
+  {
     name: "page-links",
     script: "scripts/page-links-smoke.mjs",
     timeout: 3 * minute,

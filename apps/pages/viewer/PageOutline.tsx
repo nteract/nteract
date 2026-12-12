@@ -1,0 +1,311 @@
+// Floating Google Docs-style Table of Contents projection with collapsible
+// Tick Rail, native #anchor links, RxJS scroll spy, and presence pips.
+import { useEffect, useMemo, useState } from "react";
+import { Pin, PinOff } from "lucide-react";
+import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
+import "./page-outline.css";
+import { orderedBlockIds } from "../model/order.ts";
+import {
+  outlineItemForBlock,
+  pageOutline,
+  type PageOutlineDoc,
+  type PageOutlineItem,
+} from "../model/page-outline.ts";
+import { anchorFragment } from "../shared/routes.ts";
+import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
+import { headingElement } from "./heading-links.ts";
+import {
+  usePageActivity,
+  type ActivitySession,
+  type PresenceParticipant,
+} from "./PageActivity.tsx";
+
+const PINNED_STORAGE_KEY = "pages.outline.pinned";
+
+export type PageOutlineSession = ActivitySession & {
+  pageId?: string | null;
+  doc?: (PageOutlineDoc & import("./activity.ts").PresencePageDoc) | null;
+};
+
+export type PageOutlineProps = {
+  article: import("react").RefObject<Element | null>;
+  session: PageOutlineSession;
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
+  onUserNavigate?: () => void;
+};
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch {
+    // Storage unavailable (private mode or sandboxed frame).
+  }
+  return fallback;
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    window.localStorage.setItem(key, value ? "true" : "false");
+  } catch {
+    // Ignore storage quota or security errors.
+  }
+}
+
+/**
+ * Find the rendered DOM heading element for an outline item inside the article.
+ */
+export function outlineItemElement(
+  root: ParentNode | null | undefined,
+  item: PageOutlineItem,
+): HTMLElement | null {
+  if (!root) return null;
+  return headingElement(root, { blockId: item.blockId, index: item.ordinal }) as HTMLElement | null;
+}
+
+function OutlinePresencePips({
+  peers,
+  followingKey,
+  onToggleFollow,
+}: {
+  peers: readonly PresenceParticipant[];
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
+}) {
+  if (peers.length === 0) return null;
+  return (
+    <span className="page-outline-pips">
+      {peers.map((p) => {
+        const isFollowing = followingKey === p.key;
+        const mark =
+          p.kind === "agent" || p.driver
+            ? (agentMarkFor(p.driver) ?? agentMarkFor(p.agentName))
+            : null;
+        const isAgent = p.kind === "agent" || mark !== null;
+        return (
+          <button
+            key={p.key}
+            type="button"
+            className={[
+              "page-outline-pip",
+              isAgent ? "is-agent" : "",
+              mark ? "has-mark" : "",
+              mark && markHasTile(mark) ? "has-own-tile" : "",
+              isFollowing ? "is-following" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            style={
+              {
+                "--peer-color": p.color.background,
+                "--peer-fg": p.color.foreground,
+              } as import("react").CSSProperties
+            }
+            title={`${p.name} (${p.status}) — ${isFollowing ? "click to stop following" : "click to follow"}`}
+            aria-label={`${isFollowing ? "Stop following" : "Follow"} ${p.name}`}
+            aria-pressed={isFollowing}
+            onClick={() => onToggleFollow?.(p)}
+          >
+            {mark ? (
+              <AgentMark mark={mark} size={markHasTile(mark) ? 14 : 11} />
+            ) : (
+              p.initials.slice(0, 2)
+            )}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+export function PageOutline({
+  article,
+  session,
+  followingKey,
+  onToggleFollow,
+  onUserNavigate,
+}: PageOutlineProps) {
+  const [docTick, setDocTick] = useState(0);
+  const [pinned, setPinned] = useState(() => readBoolPref(PINNED_STORAGE_KEY, true));
+  const [activeId, setActiveId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return session.observeChange(() => setDocTick((n) => n + 1));
+  }, [session]);
+
+  const { participants } = usePageActivity(session, true);
+
+  const items = useMemo(() => {
+    void docTick;
+    return pageOutline(session.doc);
+  }, [session.doc, docTick]);
+
+  const blockOrder = useMemo(() => {
+    void docTick;
+    return session.doc ? orderedBlockIds(session.doc) : [];
+  }, [session.doc, docTick]);
+
+  // Project live participants onto headings using blockId + caretOffset.
+  const presenceByItem = useMemo(() => {
+    const map = new Map<string, PresenceParticipant[]>();
+    for (const participant of participants) {
+      const targetId = outlineItemForBlock(items, blockOrder, participant.blockId, {
+        caretOffset: participant.caretOffset,
+      });
+      if (!targetId) continue;
+      let list = map.get(targetId);
+      if (!list) {
+        list = [];
+        map.set(targetId, list);
+      }
+      list.push(participant);
+    }
+    return map;
+  }, [participants, items, blockOrder]);
+
+  // Scroll spy (RxJS): resolve heading elements once per doc tick and track
+  // the last heading above the reading threshold.
+  useEffect(() => {
+    if (items.length === 0) return;
+    let targets: Array<{ id: string; el: HTMLElement }> = [];
+    const resolveTargets = () => {
+      const root = article.current;
+      if (!root) {
+        targets = [];
+        return;
+      }
+      targets = [];
+      for (const item of items) {
+        const el = outlineItemElement(root, item);
+        if (el) targets.push({ id: item.id, el });
+      }
+    };
+    const measure = () => {
+      if (targets.length === 0 || targets.some((entry) => !entry.el.isConnected)) {
+        resolveTargets();
+      }
+      if (targets.length === 0) return;
+      const threshold = 136;
+      let current: string | null = targets[0]?.id ?? null;
+      for (const entry of targets) {
+        if (entry.el.getBoundingClientRect().top <= threshold) {
+          current = entry.id;
+        }
+      }
+      const atBottom =
+        window.scrollY > 0 &&
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+      setActiveId((prev) => {
+        if (atBottom && prev) {
+          const prevEl = targets.find((entry) => entry.id === prev)?.el;
+          if (prevEl) {
+            const rect = prevEl.getBoundingClientRect();
+            if (rect.top >= 0 && rect.top <= window.innerHeight) return prev;
+          }
+        }
+        return prev === current ? prev : current;
+      });
+    };
+    resolveTargets();
+    measure();
+    const sub = merge(
+      fromEvent(window, "scroll", { passive: true }),
+      fromEvent(window, "resize", { passive: true }),
+    )
+      .pipe(auditTime(0, animationFrameScheduler))
+      .subscribe(measure);
+    return () => sub.unsubscribe();
+  }, [article, items]);
+
+  if (items.length === 0) return null;
+
+  const togglePinned = () => {
+    setPinned((prev) => {
+      const next = !prev;
+      writeBoolPref(PINNED_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  return (
+    <aside
+      className={pinned ? "page-outline" : "page-outline is-collapsed"}
+      aria-label="Document outline"
+      data-testid="page-outline"
+    >
+      <div className="page-outline-tick-rail" aria-hidden="true">
+        {items.map((item) => {
+          const here = presenceByItem.get(item.id) ?? [];
+          const isActive = activeId === item.id;
+          return (
+            <div key={item.id} className="page-outline-tick-row">
+              <span
+                className={`page-outline-tick-bar level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}
+              />
+              {here.map((p) => (
+                <span
+                  key={p.key}
+                  className="page-outline-tick-dot"
+                  style={{ "--peer-color": p.color.background } as import("react").CSSProperties}
+                />
+              ))}
+            </div>
+          );
+        })}
+      </div>
+
+      <nav className="page-outline-panel" aria-label="Table of contents">
+        <div className="page-outline-header">
+          <span className="page-outline-title">Outline</span>
+          <div className="page-outline-actions">
+            <button
+              type="button"
+              className="page-outline-icon-btn"
+              aria-label={pinned ? "Collapse to tick rail" : "Pin outline open"}
+              aria-pressed={pinned}
+              title={pinned ? "Collapse to tick rail" : "Pin outline open"}
+              onClick={togglePinned}
+            >
+              {pinned ? (
+                <PinOff size={13} aria-hidden="true" />
+              ) : (
+                <Pin size={13} aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <ul className="page-outline-list">
+          {items.map((item) => {
+            const here = presenceByItem.get(item.id) ?? [];
+            const isActive = activeId === item.id;
+            return (
+              <li key={item.id} className="page-outline-row">
+                <a
+                  href={anchorFragment(item.anchor)}
+                  className={`page-outline-link level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}
+                  data-outline-item={item.id}
+                  data-heading-anchor={item.anchor}
+                  aria-current={isActive ? "location" : undefined}
+                  onClick={() => {
+                    onUserNavigate?.();
+                    setActiveId(item.id);
+                  }}
+                >
+                  <span className="page-outline-label">{item.text}</span>
+                </a>
+                <OutlinePresencePips
+                  peers={here}
+                  followingKey={followingKey}
+                  onToggleFollow={onToggleFollow}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+    </aside>
+  );
+}

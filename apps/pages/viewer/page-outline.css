@@ -1,0 +1,706 @@
+/* Page Outline (floating Google Docs-style TOC + collapsed Tick Rail),
+   clickable header presence avatar stack, and floating Follow Mode pill.
+   Uses semantic tokens from src/styles/notebook-tokens.css. */
+
+/* ===== Header Presence Avatar Stack (matches CommentAvatar in comments.css) ===== */
+.page-activity {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  margin-right: 4px;
+}
+
+.presence-avatar {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  margin-left: -4px;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 0.6rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  color: var(--peer-fg, var(--primary-foreground));
+  background: var(--peer-color, var(--muted));
+  box-shadow: 0 0 0 1.5px var(--background);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.presence-avatar:first-child {
+  margin-left: 0;
+}
+
+.presence-avatar:hover,
+.presence-avatar:focus-visible {
+  transform: translateY(-1px);
+  z-index: 6;
+}
+
+.presence-avatar:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.presence-avatar.is-agent {
+  border-radius: 30%;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 0 0 1.5px var(--background);
+}
+
+.presence-avatar.has-own-tile {
+  background: transparent;
+  box-shadow: 0 0 0 1.5px var(--background);
+  overflow: visible;
+}
+
+.presence-avatar.has-own-tile .agent-mark-kilo {
+  border-radius: 22%;
+  background: var(--card);
+}
+
+.presence-avatar.is-following {
+  z-index: 7;
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 3.5px var(--peer-color, var(--ring));
+}
+
+.presence-avatar.is-agent.is-following {
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 0 0 2px var(--background),
+    0 0 0 3.5px var(--peer-color, var(--ring));
+}
+
+.presence-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
+}
+
+.presence-avatar-initials {
+  pointer-events: none;
+  user-select: none;
+}
+
+@keyframes pages-presence-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.3);
+  }
+}
+
+.presence-tooltip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 220px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  text-align: left;
+  font-weight: 400;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.presence-avatar:hover .presence-tooltip,
+.presence-avatar:focus-visible .presence-tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.presence-tooltip-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--popover-foreground);
+}
+
+.presence-tooltip-status {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--peer-color, var(--muted-foreground));
+  flex-shrink: 0;
+}
+
+.presence-tooltip-sub {
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.presence-tooltip-hint {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+}
+
+.presence-overflow {
+  position: relative;
+  display: inline-flex;
+  margin-left: 2px;
+}
+
+.presence-overflow-trigger {
+  list-style: none;
+  margin-left: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  box-shadow: none;
+  font-size: 0.6875rem;
+}
+
+.presence-overflow-trigger:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.presence-overflow-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.activity-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-follow {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  min-height: 24px;
+}
+
+.activity-follow.active {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* ===== Floating Follow Mode Pill ===== */
+.follow-banner {
+  position: fixed;
+  top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 10px);
+  right: 16px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 11px;
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1.5px solid var(--follow-color, var(--border));
+  box-shadow: var(--shadow-popover);
+  font-size: 0.78125rem;
+  line-height: 1.2;
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.follow-banner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--follow-color, var(--ring));
+  flex-shrink: 0;
+  animation: pages-presence-pulse 1.5s ease-in-out infinite;
+}
+
+.follow-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.follow-banner-stop {
+  border: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.71875rem;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.follow-banner-stop:hover {
+  background: var(--accent);
+}
+
+.follow-banner-stop:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+/* Prevent macOS rubber-band overscroll from pulling the sticky header down over
+   the fixed left outline on desktop document views. */
+@media (pointer: fine) {
+  html:has(.document) {
+    overscroll-behavior-y: none;
+  }
+}
+
+/* ===== Floating Google Docs Outline + Tick Rail ===== */
+.page-outline {
+  position: fixed;
+  left: 16px;
+  top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 20px);
+  bottom: 24px;
+  width: 212px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.page-outline-tick-rail {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 6px;
+  width: 38px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.page-outline-tick-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 8px;
+}
+
+.page-outline-tick-bar {
+  height: 2.5px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--muted-foreground) 42%, transparent);
+  transition: background 120ms ease;
+}
+
+.page-outline-tick-bar.level-1,
+.page-outline-tick-bar.level-2 {
+  width: 16px;
+}
+
+.page-outline-tick-bar.level-3 {
+  width: 11px;
+  margin-left: 4px;
+}
+
+.page-outline-tick-bar.level-4,
+.page-outline-tick-bar.level-5,
+.page-outline-tick-bar.level-6 {
+  width: 8px;
+  margin-left: 7px;
+}
+
+.page-outline-tick-bar.active {
+  background: var(--foreground);
+}
+
+.page-outline-tick-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--peer-color, var(--ring));
+  flex-shrink: 0;
+}
+
+.page-outline-panel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+.page-outline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 0 4px 0 8px;
+  flex-shrink: 0;
+}
+
+.page-outline-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.page-outline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.page-outline-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.page-outline-icon-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.page-outline-icon-btn[aria-pressed="true"] {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--accent) 70%, transparent);
+}
+
+.page-outline-icon-btn:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.page-outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 2px 16px 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+}
+
+.page-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+}
+
+.page-outline-row-visual {
+  align-items: flex-end;
+}
+
+.page-outline-link {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  font: inherit;
+  font-size: 0.78125rem;
+  line-height: 1.35;
+  text-align: left;
+  padding: 5px 6px 5px 10px;
+  border-radius: var(--radius-md, 6px);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.page-outline-link::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.page-outline-link:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.page-outline-link:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.page-outline-link.active {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.page-outline-link.active::before {
+  background: var(--foreground);
+}
+
+.page-outline-link.level-3 {
+  padding-left: 18px;
+  font-size: 0.75rem;
+}
+
+.page-outline-link.level-4,
+.page-outline-link.level-5,
+.page-outline-link.level-6 {
+  padding-left: 26px;
+  font-size: 0.71875rem;
+}
+
+.page-outline-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Presence pips beside TOC rows (native sibling buttons) */
+.page-outline-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding-right: 2px;
+}
+
+.page-outline-pip {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--peer-color, var(--muted));
+  color: var(--peer-fg, var(--primary-foreground));
+  font: inherit;
+  font-size: 0.5rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  box-shadow: 0 0 0 1px var(--background);
+  cursor: pointer;
+  line-height: 1;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.page-outline-pip.is-agent {
+  border-radius: 30%;
+}
+
+.page-outline-pip.has-mark {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.page-outline-pip.has-own-tile {
+  background: transparent;
+  box-shadow: none;
+}
+
+.page-outline-pip.has-own-tile .agent-mark-kilo {
+  border-radius: 22%;
+  background: var(--card);
+}
+
+.page-outline-pip:hover {
+  transform: scale(1.12);
+}
+
+.page-outline-pip:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.page-outline-pip.is-following {
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 0 0 3px var(--peer-color, var(--ring));
+}
+
+/* Unpinned / Compact Tick-Rail mode (hover or focus peeks the floating outline) */
+.page-outline.is-collapsed {
+  width: 38px;
+}
+
+.page-outline.is-collapsed .page-outline-tick-rail {
+  display: flex;
+}
+
+.page-outline.is-collapsed .page-outline-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 232px;
+  max-height: calc(
+    100dvh - var(--page-header-height, 56px) - var(--status-stack-height, 0px) - 44px
+  );
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  padding: 10px 8px;
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-6px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  z-index: 35;
+}
+
+.page-outline.is-collapsed:hover .page-outline-panel,
+.page-outline.is-collapsed:focus-within .page-outline-panel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+/* Auto-collapse to tick rail when viewport gutter is tighter than the pinned
+   outline, or when the right comments panel shifts the document left. */
+@media screen and (max-width: 1480px) {
+  .page-outline {
+    width: 38px;
+  }
+  .page-outline .page-outline-tick-rail {
+    display: flex;
+  }
+  .page-outline .page-outline-panel {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 232px;
+    max-height: calc(
+      100dvh - var(--page-header-height, 56px) - var(--status-stack-height, 0px) - 44px
+    );
+    background: var(--popover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg, 10px);
+    padding: 10px 8px;
+    box-shadow: var(--shadow-popover);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-6px);
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease;
+    z-index: 35;
+  }
+  .page-outline:hover .page-outline-panel,
+  .page-outline:focus-within .page-outline-panel {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0);
+  }
+}
+
+.app:has(> .document.with-comments) .page-outline {
+  width: 38px;
+}
+
+.app:has(> .document.with-comments) .page-outline .page-outline-tick-rail {
+  display: flex;
+}
+
+.app:has(> .document.with-comments) .page-outline .page-outline-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 232px;
+  max-height: calc(
+    100dvh - var(--page-header-height, 56px) - var(--status-stack-height, 0px) - 44px
+  );
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  padding: 10px 8px;
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-6px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  z-index: 35;
+}
+
+.app:has(> .document.with-comments) .page-outline:hover .page-outline-panel,
+.app:has(> .document.with-comments) .page-outline:focus-within .page-outline-panel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+@media screen and (max-width: 1440px) {
+  .app:has(> .document.with-comments) .page-outline {
+    display: none;
+  }
+}
+
+@media screen and (max-width: 1120px) {
+  .page-outline {
+    display: none;
+  }
+}
+
+@media print {
+  .page-outline,
+  .follow-banner {
+    display: none !important;
+  }
+}
