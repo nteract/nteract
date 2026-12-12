@@ -7,6 +7,7 @@ import { initialPageMenu, pageMenuEffects, transition } from "./page-menu-machin
 
 export type ActivitySession = import("./PageActivity.tsx").ActivitySession;
 export type ActivityPassage = import("./PageActivity.tsx").ActivityPassage;
+export type PresenceParticipant = import("./PageActivity.tsx").PresenceParticipant;
 export type PageMenuEvent = import("./page-menu-machine.ts").PageMenuEvent;
 export type PageMenuEffect = import("./page-menu-machine.ts").PageMenuEffect;
 export type PageMenuView = import("./page-menu-machine.ts").PageMenuView;
@@ -33,6 +34,8 @@ export type PageControlsProps = {
   tool?: ProjectSharingTool;
   inheritedProject?: string | null;
   actions: readonly PageMenuAction[];
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
   onReveal?: (passage: ActivityPassage) => void;
   activityDisclosure?: import("react").Ref<HTMLDetailsElement>;
   actionsDisclosure?: import("react").Ref<HTMLDetailsElement>;
@@ -69,6 +72,8 @@ function Controls({
   tool,
   inheritedProject,
   actions,
+  followingKey,
+  onToggleFollow,
   onReveal,
   activityDisclosure,
   actionsDisclosure,
@@ -163,6 +168,8 @@ function Controls({
         key="menu"
         session={session}
         actions={actions}
+        followingKey={followingKey}
+        onToggleFollow={onToggleFollow}
         onReveal={onReveal}
         view={shown.view}
         dispatch={dispatch}
@@ -175,6 +182,8 @@ function Controls({
       key="activity"
       session={session}
       disclosure={activityDisclosure}
+      followingKey={followingKey}
+      onToggleFollow={onToggleFollow}
       onReveal={onReveal}
     />,
     sharing,
@@ -206,6 +215,8 @@ function Controls({
 function PageMenu({
   session,
   actions,
+  followingKey,
+  onToggleFollow,
   onReveal,
   view,
   dispatch,
@@ -214,6 +225,8 @@ function PageMenu({
 }: {
   session: ActivitySession;
   actions: readonly PageMenuAction[];
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
   onReveal?: (passage: ActivityPassage) => void;
   view: PageMenuView;
   dispatch: (event: PageMenuEvent, domEvent?: { preventDefault(): void }) => void;
@@ -380,7 +393,12 @@ function PageMenu({
           aria-label="Page activity"
           tabIndex={-1}
         >
-          <ActivityList {...activity} onReveal={onReveal} />
+          <ActivityList
+            {...activity}
+            followingKey={followingKey}
+            onToggleFollow={onToggleFollow}
+            onReveal={onReveal}
+          />
         </div>
       )}
     </div>

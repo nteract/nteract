@@ -1,0 +1,745 @@
+/* Page Outline (floating Google Docs-style TOC + collapsed Tick Rail),
+   clickable header presence avatar stack, and floating Follow Mode pill.
+   Uses semantic tokens from src/styles/notebook-tokens.css. */
+
+/* ===== Header Presence Avatar Stack ===== */
+.page-activity {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  margin-right: 2px;
+}
+
+.presence-avatar {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid var(--background);
+  margin-left: -6px;
+  padding: 0;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--peer-fg, #ffffff);
+  background: var(--peer-color, var(--primary));
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+  flex-shrink: 0;
+}
+
+.presence-avatar:first-child {
+  margin-left: 0;
+}
+
+.presence-avatar:hover,
+.presence-avatar:focus-visible {
+  transform: translateY(-1px) scale(1.06);
+  z-index: 6;
+}
+
+.presence-avatar:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.presence-avatar.is-agent {
+  border-radius: var(--radius-md, 6px);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1.5px var(--peer-color, var(--border));
+}
+
+.presence-avatar.has-own-tile {
+  overflow: visible;
+}
+
+.presence-avatar.is-following {
+  z-index: 7;
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--peer-color, var(--ring));
+}
+
+.presence-avatar.is-agent.is-following {
+  box-shadow:
+    inset 0 0 0 1.5px var(--peer-color, var(--ring)),
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--peer-color, var(--ring));
+}
+
+.presence-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
+}
+
+.presence-avatar-initials {
+  pointer-events: none;
+  user-select: none;
+}
+
+.presence-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--background);
+  background: var(--peer-color, var(--sev-ok));
+  pointer-events: none;
+}
+
+.presence-status-dot.is-editing {
+  animation: pages-presence-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pages-presence-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.3);
+  }
+}
+
+.presence-tooltip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 220px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  text-align: left;
+  font-weight: 400;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.presence-avatar:hover .presence-tooltip,
+.presence-avatar:focus-visible .presence-tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.presence-tooltip-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--popover-foreground);
+}
+
+.presence-tooltip-status {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--peer-color, var(--muted-foreground));
+  flex-shrink: 0;
+}
+
+.presence-tooltip-sub {
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.presence-tooltip-hint {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+}
+
+.presence-overflow {
+  position: relative;
+  display: inline-flex;
+  margin-left: -6px;
+}
+
+.presence-overflow-trigger {
+  list-style: none;
+  margin-left: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  border-color: var(--background);
+  font-size: 0.6875rem;
+}
+
+.presence-overflow-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.activity-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-follow {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  min-height: 24px;
+}
+
+.activity-follow.active {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* ===== Floating Follow Mode Pill ===== */
+.follow-banner {
+  position: fixed;
+  top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 11px;
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1.5px solid var(--follow-color, var(--border));
+  box-shadow: var(--shadow-popover);
+  font-size: 0.78125rem;
+  line-height: 1.2;
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+.follow-banner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--follow-color, var(--ring));
+  flex-shrink: 0;
+  animation: pages-presence-pulse 1.5s ease-in-out infinite;
+}
+
+.follow-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.follow-banner-stop {
+  border: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.71875rem;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.follow-banner-stop:hover {
+  background: var(--accent);
+}
+
+.follow-banner-stop:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+/* ===== Floating Google Docs Outline + Tick Rail ===== */
+.page-outline {
+  position: fixed;
+  left: 16px;
+  top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 20px);
+  bottom: 24px;
+  width: 212px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.page-outline-tick-rail {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 6px;
+  width: 38px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.page-outline-tick-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 8px;
+}
+
+.page-outline-tick-bar {
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: background 120ms ease;
+}
+
+.page-outline-tick-bar.level-1,
+.page-outline-tick-bar.level-2 {
+  width: 16px;
+}
+
+.page-outline-tick-bar.level-3 {
+  width: 11px;
+  margin-left: 4px;
+}
+
+.page-outline-tick-bar.level-4,
+.page-outline-tick-bar.level-5,
+.page-outline-tick-bar.level-6 {
+  width: 8px;
+  margin-left: 7px;
+}
+
+.page-outline-tick-bar.active {
+  background: var(--foreground);
+}
+
+.page-outline-tick-visual {
+  width: 11px;
+  height: 7px;
+  margin-left: 5px;
+  border-radius: 2px;
+  border: 1.5px solid var(--muted-foreground);
+  opacity: 0.55;
+  transition:
+    opacity 120ms ease,
+    border-color 120ms ease;
+}
+
+.page-outline-tick-visual.active {
+  opacity: 1;
+  border-color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+.page-outline-tick-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--peer-color, var(--ring));
+  flex-shrink: 0;
+}
+
+.page-outline-panel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+.page-outline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 0 4px 0 8px;
+  flex-shrink: 0;
+}
+
+.page-outline-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.page-outline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.page-outline-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.page-outline-icon-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.page-outline-icon-btn[aria-pressed="true"] {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--accent) 70%, transparent);
+}
+
+.page-outline-icon-btn:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.page-outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 2px 16px 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+}
+
+.page-outline-link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.78125rem;
+  line-height: 1.35;
+  text-align: left;
+  padding: 5px 6px 5px 10px;
+  border-radius: var(--radius-md, 6px);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  position: relative;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.page-outline-link::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.page-outline-link:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.page-outline-link:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.page-outline-link.active {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.page-outline-link.active::before {
+  background: var(--foreground);
+}
+
+.page-outline-link.level-3 {
+  padding-left: 18px;
+  font-size: 0.75rem;
+}
+
+.page-outline-link.level-4,
+.page-outline-link.level-5,
+.page-outline-link.level-6 {
+  padding-left: 26px;
+  font-size: 0.71875rem;
+}
+
+.page-outline-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Visual thumbnail row (images, mermaid diagrams, views/charts, dataframes) */
+.page-outline-visual {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px 4px 16px;
+  border-radius: var(--radius-md, 6px);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  position: relative;
+  transition: background 100ms ease;
+}
+
+.page-outline-visual::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+}
+
+.page-outline-visual:hover {
+  background: var(--accent);
+}
+
+.page-outline-visual:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+.page-outline-visual.active::before {
+  background: var(--foreground);
+}
+
+.page-outline-thumb {
+  width: 100%;
+  height: 46px;
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--border);
+  background: var(--card);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  transition: border-color 120ms ease;
+}
+
+.page-outline-visual:hover .page-outline-thumb,
+.page-outline-visual.active .page-outline-thumb {
+  border-color: var(--ring);
+}
+
+.page-outline-thumb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: 3px;
+}
+
+.page-outline-thumb-svg {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  --pele-bg: var(--card);
+  --pele-fg: var(--foreground);
+  --pele-muted: var(--muted-foreground);
+  --pele-line: var(--foreground);
+  --pele-surface: var(--muted);
+  --pele-surface-alt: var(--secondary);
+  --pele-border: var(--border);
+  --pele-accent: var(--primary);
+  --pele-font: var(--output-ui-font, sans-serif);
+  --pele-font-mono: var(--output-mono-font, monospace);
+}
+
+.page-outline-thumb-svg svg {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+
+.page-outline-thumb-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+  line-height: 1.25;
+}
+
+.page-outline-thumb-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Presence pips inside TOC rows */
+.page-outline-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.page-outline-pip {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--peer-color, var(--primary));
+  color: var(--peer-fg, #ffffff);
+  font-size: 0.5625rem;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  border: 1.5px solid var(--background);
+  cursor: pointer;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+
+.page-outline-pip.is-agent {
+  border-radius: 4px;
+}
+
+.page-outline-pip:hover {
+  transform: scale(1.18);
+}
+
+.page-outline-pip.is-following {
+  box-shadow: 0 0 0 1.5px var(--peer-color, var(--ring));
+}
+
+/* Unpinned / Compact Tick-Rail mode (hover or focus peeks the floating outline) */
+.page-outline.is-collapsed {
+  width: 38px;
+}
+
+.page-outline.is-collapsed .page-outline-tick-rail {
+  display: flex;
+}
+
+.page-outline.is-collapsed .page-outline-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 232px;
+  max-height: calc(
+    100dvh - var(--page-header-height, 56px) - var(--status-stack-height, 0px) - 44px
+  );
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  padding: 10px 8px;
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-6px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  z-index: 35;
+}
+
+.page-outline.is-collapsed:hover .page-outline-panel,
+.page-outline.is-collapsed:focus-within .page-outline-panel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+/* Auto-collapse to tick rail when viewport gutter is tighter than the pinned
+   outline, or when the right comments panel shifts the document left. */
+@media screen and (max-width: 1480px) {
+  .page-outline {
+    width: 38px;
+  }
+  .page-outline .page-outline-tick-rail {
+    display: flex;
+  }
+  .page-outline .page-outline-panel {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 232px;
+    max-height: calc(
+      100dvh - var(--page-header-height, 56px) - var(--status-stack-height, 0px) - 44px
+    );
+    background: var(--popover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg, 10px);
+    padding: 10px 8px;
+    box-shadow: var(--shadow-popover);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-6px);
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease;
+    z-index: 35;
+  }
+  .page-outline:hover .page-outline-panel,
+  .page-outline:focus-within .page-outline-panel {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0);
+  }
+}
+
+.document.with-comments ~ .page-outline,
+.app:has(> .document.with-comments) .page-outline {
+  width: 38px;
+}
+
+@media screen and (max-width: 900px) {
+  .page-outline {
+    display: none;
+  }
+}
+
+/* Subtle highlight flash when jumping to a visual or following a participant */
+.outline-revealed {
+  outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
+  outline-offset: 4px;
+  border-radius: var(--radius-md, 6px);
+  transition: outline-color 400ms ease;
+}

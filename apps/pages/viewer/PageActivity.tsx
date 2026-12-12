@@ -1,6 +1,11 @@
-import { useEffect, useState } from "react";
-import { UsersRound } from "lucide-react";
+import { useContext, useEffect, useState } from "react";
+import "./page-outline.css";
+import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
+import { CommentAuthorPictures, ProfilePicture } from "./ProfilePicture.tsx";
 import { activityIdentity, pageActivity, progressPassages } from "./activity.ts";
+import { presenceParticipants, type PresenceParticipant } from "./follow-mode-machine.ts";
+
+export type { PresenceParticipant };
 
 export type ActivityIdentityInput = {
   displayName?: string;
@@ -14,17 +19,23 @@ export type AgentProgressItem = {
 };
 export type ActivityAgent = {
   key: string;
+  principal?: string;
   displayName?: string;
   driver?: string;
+  actor?: string | null;
   agent?: string | null;
-  presence?: { state: string } | null;
+  session?: string | null;
+  presence?: {
+    state: string;
+    targets?: ReadonlyArray<{ kind: string; block_id?: string }>;
+  } | null;
   progress: AgentProgressItem[];
 };
 export type ActivityPeer = {
   id: string;
   displayName?: string;
   profile?: ActivityIdentityInput | null;
-  selection?: { status?: string; kind?: string } | null;
+  selection?: { status?: string; kind?: string; block_id?: string } | null;
 };
 export type ActivityPassage = {
   index: number | string;
@@ -37,6 +48,8 @@ export type ActivitySession = import("./activity.ts").ActivitySessionLike & {
   observeChange: (listener: () => void) => () => void;
   now: () => number;
 };
+
+const MAX_VISIBLE_AVATARS = 4;
 
 function Identity({ identity }: { identity: ActivityIdentityInput }) {
   const { name, driver, delegated } = activityIdentity(identity);
@@ -65,12 +78,19 @@ export const activitySessions = (count: number): string =>
 
 /**
  * The agents and peers in this Page, repainted as presence arrives and as
- * leases age out. Passages and peer selections resolve only while `open`.
+ * leases age out. Passages and peer selections resolve while `resolveSelections`
+ * is true (always on for live presence avatars / TOC projection).
  */
 export function usePageActivity(
   session: ActivitySession,
-  open: boolean,
-): { agents: ActivityAgent[]; peers: ActivityPeer[]; count: number; passages: ActivityPassage[] } {
+  resolveSelections: boolean,
+): {
+  agents: ActivityAgent[];
+  peers: ActivityPeer[];
+  participants: PresenceParticipant[];
+  count: number;
+  passages: ActivityPassage[];
+} {
   const [, update] = useState(0);
   useEffect(() => {
     const paint = () => update((value) => value + 1);
@@ -82,115 +102,317 @@ export function usePageActivity(
     };
   }, [session]);
   useEffect(() => {
-    return open ? session.observeChange(() => update((value) => value + 1)) : undefined;
-  }, [session, open]);
+    return resolveSelections
+      ? session.observeChange(() => update((value) => value + 1))
+      : undefined;
+  }, [session, resolveSelections]);
 
   const { agents, peers }: { agents: ActivityAgent[]; peers: ActivityPeer[] } = pageActivity(
     session,
     session.now(),
-    { resolveSelections: open },
+    { resolveSelections },
   );
 
-  const passages: ActivityPassage[] = open ? progressPassages(session) : [];
+  const passages: ActivityPassage[] = resolveSelections ? progressPassages(session) : [];
+  const participants = presenceParticipants({ agents, peers });
   return {
     agents,
     peers,
+    participants,
     count: agents.length + peers.length,
     passages,
   };
 }
 
 /**
- * The activity heading and list, shared by the header popover and the phone menu's panel.
+ * The activity heading and list, shared by the overflow popover and the phone menu's panel.
  */
 export function ActivityList({
   agents,
   peers,
+  participants,
   passages,
+  followingKey,
+  onToggleFollow,
   onReveal,
 }: {
   agents: ActivityAgent[];
   peers: ActivityPeer[];
+  participants?: readonly PresenceParticipant[];
   passages: ActivityPassage[];
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
   onReveal?: (passage: ActivityPassage) => void;
 }) {
+  const byKey = new Map((participants ?? []).map((p) => [p.key, p]));
+
   return (
     <>
       <strong className="activity-heading">Page activity</strong>
       <ul>
-        {agents.map((agent) => (
-          <li key={`agent:${agent.key}`}>
-            <Identity identity={agent} />
-            {agent.presence && <p className="muted">{PRESENCE_STATE[agent.presence.state]}</p>}
-            {agent.progress.map((item) => (
-              <div key={item.progress_id}>
-                <p>{item.message}</p>
-                {passages
-                  .filter((passage) => passage.progress.progress_id === item.progress_id)
-                  .map((passage) => (
-                    <button
-                      key={passage.index}
-                      className="activity-passage"
-                      onClick={() => onReveal?.(passage)}
-                    >
-                      <span>Show passage</span>
-                      <q>{passage.quote}</q>
-                    </button>
-                  ))}
+        {agents.map((agent) => {
+          const participant = byKey.get(`agent:${agent.key}`);
+          const following = followingKey === `agent:${agent.key}`;
+          return (
+            <li key={`agent:${agent.key}`}>
+              <div className="activity-row-head">
+                <Identity identity={agent} />
+                {onToggleFollow && participant && (
+                  <button
+                    type="button"
+                    className={
+                      following
+                        ? "subtle-button activity-follow active"
+                        : "subtle-button activity-follow"
+                    }
+                    aria-pressed={following}
+                    onClick={() => onToggleFollow(participant)}
+                  >
+                    {following ? "Following" : "Follow"}
+                  </button>
+                )}
               </div>
-            ))}
-          </li>
-        ))}
-        {peers.map((peer) => (
-          <li key={`peer:${peer.id}`}>
-            <Identity identity={peer.profile ?? { displayName: peer.displayName }} />
-            <p className="muted">
-              {peer.selection?.status === "attached"
-                ? peer.selection.kind === "selection"
-                  ? "Text selected"
-                  : "Cursor in this Page"
-                : "Selection in this Page"}
-            </p>
-          </li>
-        ))}
+              {agent.presence && <p className="muted">{PRESENCE_STATE[agent.presence.state]}</p>}
+              {agent.progress.map((item) => (
+                <div key={item.progress_id}>
+                  <p>{item.message}</p>
+                  {passages
+                    .filter((passage) => passage.progress.progress_id === item.progress_id)
+                    .map((passage) => (
+                      <button
+                        key={passage.index}
+                        className="activity-passage"
+                        onClick={() => onReveal?.(passage)}
+                      >
+                        <span>Show passage</span>
+                        <q>{passage.quote}</q>
+                      </button>
+                    ))}
+                </div>
+              ))}
+            </li>
+          );
+        })}
+        {peers.map((peer) => {
+          const participant = byKey.get(`peer:${peer.id}`);
+          const following = followingKey === `peer:${peer.id}`;
+          return (
+            <li key={`peer:${peer.id}`}>
+              <div className="activity-row-head">
+                <Identity identity={peer.profile ?? { displayName: peer.displayName }} />
+                {onToggleFollow && participant && (
+                  <button
+                    type="button"
+                    className={
+                      following
+                        ? "subtle-button activity-follow active"
+                        : "subtle-button activity-follow"
+                    }
+                    aria-pressed={following}
+                    onClick={() => onToggleFollow(participant)}
+                  >
+                    {following ? "Following" : "Follow"}
+                  </button>
+                )}
+              </div>
+              <p className="muted">
+                {peer.selection?.status === "attached"
+                  ? peer.selection.kind === "selection"
+                    ? "Text selected"
+                    : "Cursor in this Page"
+                  : "Selection in this Page"}
+              </p>
+            </li>
+          );
+        })}
       </ul>
     </>
   );
 }
 
+function PresenceAvatarButton({
+  participant,
+  following,
+  picture,
+  onToggleFollow,
+}: {
+  participant: PresenceParticipant;
+  following: boolean;
+  picture?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
+}) {
+  const mark =
+    participant.kind === "agent" || participant.driver
+      ? (agentMarkFor(participant.driver) ?? agentMarkFor(participant.agentName))
+      : null;
+  const isAgent = participant.kind === "agent" || mark !== null;
+  const style = {
+    "--peer-color": participant.color.background,
+    "--peer-fg": participant.color.foreground,
+  } as import("react").CSSProperties;
+  const progressLine = participant.progress[0]?.message ?? null;
+  const actionLabel = following
+    ? `Stop following ${participant.name}`
+    : `Follow ${participant.name} (${participant.status})`;
+
+  return (
+    <button
+      type="button"
+      className={[
+        "presence-avatar",
+        isAgent ? "is-agent" : "",
+        mark && markHasTile(mark) ? "has-own-tile" : "",
+        following ? "is-following" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      style={style}
+      aria-label={actionLabel}
+      aria-pressed={following}
+      data-presence-key={participant.key}
+      onClick={() => onToggleFollow?.(participant)}
+    >
+      {mark ? (
+        <AgentMark mark={mark} size={15} />
+      ) : (
+        <ProfilePicture
+          imageUrl={picture}
+          className="presence-avatar-img"
+          fallback={<span className="presence-avatar-initials">{participant.initials}</span>}
+        />
+      )}
+      <span
+        className={participant.isEditing ? "presence-status-dot is-editing" : "presence-status-dot"}
+        aria-hidden="true"
+      />
+      <span className="presence-tooltip" role="tooltip">
+        <span className="presence-tooltip-name">
+          <span>{participant.name}</span>
+          <span className="presence-tooltip-status">{participant.status}</span>
+        </span>
+        {participant.subtitle && (
+          <span className="presence-tooltip-sub">{participant.subtitle}</span>
+        )}
+        {progressLine && <span className="presence-tooltip-sub">{progressLine}</span>}
+        <span className="presence-tooltip-hint">
+          {following ? "Click to stop following" : "Click to jump & follow"}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Clickable presence avatar stack in the desktop Page header. Clicking any
+ * avatar jumps to and follows that participant's live cursor or block target.
+ */
 export function PageActivity({
   session,
   disclosure,
+  followingKey,
+  onToggleFollow,
   onReveal,
 }: {
   session: ActivitySession;
   disclosure?: import("react").Ref<HTMLDetailsElement>;
+  followingKey?: string | null;
+  onToggleFollow?: (participant: PresenceParticipant) => void;
   onReveal?: (passage: ActivityPassage) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const activity = usePageActivity(session, open);
-  const { count } = activity;
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const activity = usePageActivity(session, true);
+  const pictures = useContext(CommentAuthorPictures);
+  const { count, participants } = activity;
+
   useEffect(() => {
-    if (!count) setOpen(false);
+    if (!count) setOverflowOpen(false);
   }, [count]);
+
   if (!count) return null;
+
+  const visible = participants.slice(0, MAX_VISIBLE_AVATARS);
+  const overflowCount = participants.length - visible.length;
+  const hasProgress = activity.agents.some((agent) => agent.progress.length > 0);
+  const showDetailsTrigger = overflowCount > 0 || hasProgress;
+
   return (
-    <details
+    <div
       className="page-activity"
-      ref={disclosure}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      role="group"
+      aria-label={`Page activity, ${activitySessions(count)}`}
     >
-      <summary
-        className="subtle-button"
-        aria-label={`Page activity, ${activitySessions(count)}`}
-        title="Page activity"
-      >
-        <UsersRound size={18} aria-hidden="true" />
-        <span className="activity-count">{count}</span>
-      </summary>
-      <div className="activity-popover">
-        <ActivityList {...activity} onReveal={onReveal} />
-      </div>
-    </details>
+      {visible.map((participant) => (
+        <PresenceAvatarButton
+          key={participant.key}
+          participant={participant}
+          following={followingKey === participant.key}
+          picture={
+            participant.principal && participant.kind === "peer"
+              ? pictures?.get(participant.principal)
+              : null
+          }
+          onToggleFollow={onToggleFollow}
+        />
+      ))}
+      {showDetailsTrigger && (
+        <details
+          className="presence-overflow"
+          ref={disclosure}
+          open={overflowOpen}
+          onToggle={(event) => setOverflowOpen(event.currentTarget.open)}
+        >
+          <summary
+            className="presence-avatar presence-overflow-trigger"
+            aria-label={
+              overflowCount > 0
+                ? `${overflowCount} more active ${overflowCount === 1 ? "participant" : "participants"}`
+                : `Page activity details, ${activitySessions(count)}`
+            }
+            title="Show activity details"
+          >
+            {overflowCount > 0 ? `+${overflowCount}` : "▾"}
+          </summary>
+          <div className="activity-popover">
+            <ActivityList
+              {...activity}
+              followingKey={followingKey}
+              onToggleFollow={onToggleFollow}
+              onReveal={onReveal}
+            />
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Floating pill shown while Follow Mode is active. Positioned outside document
+ * flow so starting/stopping Follow Mode causes zero vertical layout shift.
+ */
+export function FollowBanner({
+  participant,
+  sectionLabel,
+  onStop,
+}: {
+  participant: PresenceParticipant | null;
+  sectionLabel?: string | null;
+  onStop: () => void;
+}) {
+  if (!participant) return null;
+  const style = {
+    "--follow-color": participant.color.background,
+  } as import("react").CSSProperties;
+  return (
+    <div className="follow-banner" role="status" aria-live="polite" style={style}>
+      <span className="follow-banner-dot" aria-hidden="true" />
+      <span className="follow-banner-text">
+        Following <strong>{participant.shortName}</strong>
+        {sectionLabel ? ` · ${sectionLabel}` : ""}
+      </span>
+      <button type="button" className="follow-banner-stop" onClick={onStop}>
+        Stop
+      </button>
+    </div>
   );
 }

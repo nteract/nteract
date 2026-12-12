@@ -549,6 +549,31 @@ function App() {
     pickerSnapshot.state.name === "failed" || pickerSnapshot.state.name === "checking";
   // Rendered only beside a session; handlers read editor.module when they run.
   const editorModule = editor.module;
+  const [followState, setFollowState] = useState<
+    import("./follow-mode-machine.ts").FollowModeState
+  >({ name: "idle" });
+  const followPageId = session?.pageId ?? null;
+  useEffect(() => {
+    setFollowState({ name: "idle" });
+  }, [followPageId]);
+  function dispatchFollow(event: import("./follow-mode-machine.ts").FollowModeEvent) {
+    const step = editor.module?.stepFollowMode;
+    if (!step) return;
+    setFollowState((current) => step(current, event).state);
+  }
+  function toggleFollow(participant: import("./PageActivity.tsx").PresenceParticipant) {
+    const mod = editor.module;
+    if (!mod?.stepFollowMode) return;
+    const next = mod.stepFollowMode(followState, {
+      type: "toggle",
+      targetKey: participant.key,
+      blockId: participant.blockId,
+    });
+    setFollowState(next.state);
+    if (next.effect?.type === "scrollToBlock") {
+      mod.scrollToFollowBlock?.(article.current, next.effect.blockId);
+    }
+  }
   const auth = useRef<ReturnType<typeof maintainBrowserSession> | null>(null),
     authentication = useRef<BrowserAccount | null>(null),
     // Where the installed Page is (projects.ts watchPageLocation), asked
@@ -2588,6 +2613,8 @@ function App() {
                     placement?.project_id ? placementProject?.title || "Project" : null
                   }
                   actions={pageActions}
+                  followingKey={followState.name === "following" ? followState.targetKey : null}
+                  onToggleFollow={toggleFollow}
                   onReveal={revealProgress}
                   activityDisclosure={activityDisclosure}
                   actionsDisclosure={documentDisclosure}
@@ -2826,313 +2853,342 @@ function App() {
             </LazyDialogBoundary>
           )}
           {hasDocument(session) && page && editorModule ? (
-            <main className={sidePanel ? "workspace document with-comments" : "workspace document"}>
-              <article ref={article}>
-                <h1 className="document-print-title sr-only">{page.title || "Untitled"}</h1>
-                {editorModule.HeadingAnchors && (
-                  <editorModule.HeadingAnchors
-                    article={article}
-                    session={session}
-                    projectId={projectOpen}
-                    scroll={headingScroll}
-                    onOpenRoute={openRoute}
-                    onError={setError}
-                  />
-                )}
-                {placement?.kind === "project" && placement.project_id ? (
-                  <ProjectChip />
-                ) : (
-                  <Breadcrumbs
-                    crumbs={placement?.breadcrumbs ?? []}
-                    onOpenProject={(id) => openProject(id)}
-                    onOpenPage={open}
-                  />
-                )}
-                <input
-                  ref={titleInput}
-                  className="document-title"
-                  aria-label="Page title"
-                  title={page.title || "Untitled"}
-                  placeholder="Untitled"
-                  // Prose, not a form field: see prose-entry.mjs.
-                  autoComplete="off"
-                  autoCorrect="on"
-                  autoCapitalize="sentences"
-                  maxLength={editor.module?.TITLE_MAX_LENGTH}
-                  value={titleComposing ?? page.title}
-                  readOnly={!session.canWrite}
-                  onSelect={(event) => rememberTitleSelection(event.currentTarget)}
-                  onCompositionStart={(event) =>
-                    titleEvent(
-                      {
-                        type: "compositionstart",
-                        base: titleBase(),
-                        value: event.currentTarget.value,
-                      },
-                      event.currentTarget,
-                    )
-                  }
-                  onCompositionEnd={(event) =>
-                    titleEvent({ type: "compositionend" }, event.currentTarget)
-                  }
-                  onBlur={(event) =>
-                    titleEvent(
-                      { type: "blur", value: event.currentTarget.value },
-                      event.currentTarget,
-                    )
-                  }
-                  onChange={(event) =>
-                    titleEvent(
-                      {
-                        type: "input",
-                        composing: !!(event.nativeEvent as InputEvent).isComposing,
-                        base: titleBase(),
-                        value: event.currentTarget.value,
-                      },
-                      event.currentTarget,
-                    )
-                  }
-                  onKeyDown={(event) => {
-                    if (!titleHandsOffToBody(event, session.canWrite)) return;
-                    event.preventDefault();
-                    const first = editorModule.orderedBlockIds(session.doc)[0];
-                    // Mount and focus the body before the next key: a new Page
-                    // has no block yet, and keys typed while one renders would
-                    // land in the title.
-                    flushSync(() => {
-                      if (first) {
-                        activateBlock(first);
-                        setFocusBlock(first);
-                      } else continueWriting();
-                    });
-                    const id = first ?? editorModule.orderedBlockIds(session.doc)[0];
-                    if (id)
-                      article.current
-                        ?.querySelector<HTMLElement>(
-                          `[data-block-id="${CSS.escape(id)}"] wg-content`,
-                        )
-                        ?.focus();
+            <>
+              {editorModule.PageFollowController && (
+                <editorModule.PageFollowController
+                  article={article}
+                  session={session}
+                  followState={followState}
+                  onDispatchFollow={dispatchFollow}
+                />
+              )}
+              {editorModule.PageOutline && (
+                <editorModule.PageOutline
+                  article={article}
+                  session={session}
+                  followingKey={followState.name === "following" ? followState.targetKey : null}
+                  onToggleFollow={toggleFollow}
+                  onNavigateHeading={(anchor) => {
+                    dispatchFollow({ type: "userScrolled" });
+                    headingScroll.request(projectOpen ?? session.pageId, anchor);
                   }}
+                  onUserNavigate={() => dispatchFollow({ type: "userScrolled" })}
                 />
-                {editorModule.SourcesLine && (
-                  <editorModule.SourcesLine
-                    key={session.pageId}
-                    session={session}
-                    onOpen={openSources}
-                    open={sourcesOpen}
-                  />
-                )}
-                {editorModule.ProjectPages &&
-                  placement?.project_id &&
-                  placement.kind === "project" && (
-                    <editorModule.ProjectPages
-                      key={placement.project_id}
-                      title={placementProject?.title}
-                      pages={projectPagesShown ? projectPagesList : null}
-                      onOpen={open}
-                      onCreate={
-                        addsToProject
-                          ? () => createIn({ project_id: placement.project_id! })
-                          : undefined
-                      }
-                      creating={creating}
-                    />
-                  )}
-                {editorModule.SubPages &&
-                  placement?.kind === "page" &&
-                  session &&
-                  !session.authRequired &&
-                  !session.accessProblem &&
-                  !session.accessDenied &&
-                  !session.accessReloadRequired &&
-                  !session.trash &&
-                  session.identity?.principal &&
-                  session.identity?.principal === account?.principal && (
-                    <editorModule.SubPages
-                      key={JSON.stringify([session.pageId, session.identity?.principal])}
-                      pageId={session.pageId}
-                      principal={session.identity?.principal}
-                      call={tool}
-                      onOtherAccount={() => accountHooks.otherAccount()}
-                      onOpen={open}
-                      onCreateSubPage={
-                        addsToProject ? () => createIn({ parent_id: session.pageId }) : undefined
-                      }
-                      creating={creating}
-                    />
-                  )}
-                <PageBlocks
-                  blocks={page.blocks}
-                  renderBlock={(block) => (
-                    <editorModule.WordgardEditor
-                      replica={session}
-                      id={block.id}
-                      editable={session.canWrite}
-                      commentable={session.canComment}
+              )}
+              <main
+                className={sidePanel ? "workspace document with-comments" : "workspace document"}
+              >
+                <article ref={article}>
+                  <h1 className="document-print-title sr-only">{page.title || "Untitled"}</h1>
+                  {editorModule.HeadingAnchors && (
+                    <editorModule.HeadingAnchors
+                      article={article}
+                      session={session}
+                      projectId={projectOpen}
+                      scroll={headingScroll}
+                      onOpenRoute={openRoute}
                       onError={setError}
-                      pickingParagraph={phoneHeader && session.canComment && pickingParagraph}
-                      onComment={(selected, reading) => startComment(block.id, selected, reading)}
-                      onRevealComment={selectComment}
-                      toolbarHost={active === block.id ? toolbar : null}
-                      toolbarOpen={toolbarOpen}
-                      onActivate={() => activateBlock(block.id)}
-                      threads={threads}
-                      commentTarget={target}
-                      commentDraft={
-                        composerState.composer?.draft.blockId === block.id &&
-                        (composerState.state.name === "open" ||
-                          composerState.state.name === "sending")
-                          ? composerState.composer.draft
-                          : null
-                      }
                     />
                   )}
-                />
-                {session.doc && editorModule.PageFootnotes && (
-                  <editorModule.PageFootnotes
-                    key={session.pageId}
-                    doc={session.doc}
-                    editable={session.canWrite}
-                    article={article}
+                  {placement?.kind === "project" && placement.project_id ? (
+                    <ProjectChip />
+                  ) : (
+                    <Breadcrumbs
+                      crumbs={placement?.breadcrumbs ?? []}
+                      onOpenProject={(id) => openProject(id)}
+                      onOpenPage={open}
+                    />
+                  )}
+                  <input
+                    ref={titleInput}
+                    className="document-title"
+                    aria-label="Page title"
+                    title={page.title || "Untitled"}
+                    placeholder="Untitled"
+                    // Prose, not a form field: see prose-entry.mjs.
+                    autoComplete="off"
+                    autoCorrect="on"
+                    autoCapitalize="sentences"
+                    maxLength={editor.module?.TITLE_MAX_LENGTH}
+                    value={titleComposing ?? page.title}
+                    readOnly={!session.canWrite}
+                    onSelect={(event) => rememberTitleSelection(event.currentTarget)}
+                    onCompositionStart={(event) =>
+                      titleEvent(
+                        {
+                          type: "compositionstart",
+                          base: titleBase(),
+                          value: event.currentTarget.value,
+                        },
+                        event.currentTarget,
+                      )
+                    }
+                    onCompositionEnd={(event) =>
+                      titleEvent({ type: "compositionend" }, event.currentTarget)
+                    }
+                    onBlur={(event) =>
+                      titleEvent(
+                        { type: "blur", value: event.currentTarget.value },
+                        event.currentTarget,
+                      )
+                    }
+                    onChange={(event) =>
+                      titleEvent(
+                        {
+                          type: "input",
+                          composing: !!(event.nativeEvent as InputEvent).isComposing,
+                          base: titleBase(),
+                          value: event.currentTarget.value,
+                        },
+                        event.currentTarget,
+                      )
+                    }
+                    onKeyDown={(event) => {
+                      if (!titleHandsOffToBody(event, session.canWrite)) return;
+                      event.preventDefault();
+                      const first = editorModule.orderedBlockIds(session.doc)[0];
+                      // Mount and focus the body before the next key: a new Page
+                      // has no block yet, and keys typed while one renders would
+                      // land in the title.
+                      flushSync(() => {
+                        if (first) {
+                          activateBlock(first);
+                          setFocusBlock(first);
+                        } else continueWriting();
+                      });
+                      const id = first ?? editorModule.orderedBlockIds(session.doc)[0];
+                      if (id)
+                        article.current
+                          ?.querySelector<HTMLElement>(
+                            `[data-block-id="${CSS.escape(id)}"] wg-content`,
+                          )
+                          ?.focus();
+                    }}
                   />
-                )}
-                {/* Blank space below the last block: a click there puts the
+                  {editorModule.SourcesLine && (
+                    <editorModule.SourcesLine
+                      key={session.pageId}
+                      session={session}
+                      onOpen={openSources}
+                      open={sourcesOpen}
+                    />
+                  )}
+                  {editorModule.ProjectPages &&
+                    placement?.project_id &&
+                    placement.kind === "project" && (
+                      <editorModule.ProjectPages
+                        key={placement.project_id}
+                        title={placementProject?.title}
+                        pages={projectPagesShown ? projectPagesList : null}
+                        onOpen={open}
+                        onCreate={
+                          addsToProject
+                            ? () => createIn({ project_id: placement.project_id! })
+                            : undefined
+                        }
+                        creating={creating}
+                      />
+                    )}
+                  {editorModule.SubPages &&
+                    placement?.kind === "page" &&
+                    session &&
+                    !session.authRequired &&
+                    !session.accessProblem &&
+                    !session.accessDenied &&
+                    !session.accessReloadRequired &&
+                    !session.trash &&
+                    session.identity?.principal &&
+                    session.identity?.principal === account?.principal && (
+                      <editorModule.SubPages
+                        key={JSON.stringify([session.pageId, session.identity?.principal])}
+                        pageId={session.pageId}
+                        principal={session.identity?.principal}
+                        call={tool}
+                        onOtherAccount={() => accountHooks.otherAccount()}
+                        onOpen={open}
+                        onCreateSubPage={
+                          addsToProject ? () => createIn({ parent_id: session.pageId }) : undefined
+                        }
+                        creating={creating}
+                      />
+                    )}
+                  <PageBlocks
+                    blocks={page.blocks}
+                    renderBlock={(block) => (
+                      <editorModule.WordgardEditor
+                        replica={session}
+                        id={block.id}
+                        editable={session.canWrite}
+                        commentable={session.canComment}
+                        onError={setError}
+                        pickingParagraph={phoneHeader && session.canComment && pickingParagraph}
+                        onComment={(selected, reading) => startComment(block.id, selected, reading)}
+                        onRevealComment={selectComment}
+                        toolbarHost={active === block.id ? toolbar : null}
+                        toolbarOpen={toolbarOpen}
+                        onActivate={() => activateBlock(block.id)}
+                        threads={threads}
+                        commentTarget={target}
+                        commentDraft={
+                          composerState.composer?.draft.blockId === block.id &&
+                          (composerState.state.name === "open" ||
+                            composerState.state.name === "sending")
+                            ? composerState.composer.draft
+                            : null
+                        }
+                      />
+                    )}
+                  />
+                  {session.doc && editorModule.PageFootnotes && (
+                    <editorModule.PageFootnotes
+                      key={session.pageId}
+                      doc={session.doc}
+                      editable={session.canWrite}
+                      article={article}
+                    />
+                  )}
+                  {/* Blank space below the last block: a click there puts the
                     caret in an empty paragraph at the end of the last block,
                     inside it (writing-continuation.ts). Its label shows
                     only under keyboard focus, when the editor has no caret,
                     so it can't be mistaken for the caret's line. It stays in
                     the tab order for a last block that ArrowDown and
                     Mod-Enter can't leave: read-only or not rich text. */}
-                {session.canWrite && (
-                  <button type="button" className="writing-continuation" onClick={continueWriting}>
-                    <span className="writing-continuation-label">Continue writing</span>
-                  </button>
+                  {session.canWrite && (
+                    <button
+                      type="button"
+                      className="writing-continuation"
+                      onClick={continueWriting}
+                    >
+                      <span className="writing-continuation-label">Continue writing</span>
+                    </button>
+                  )}
+                </article>
+                {editorModule.MarginThreads && marginRequested() && !sidePanel && (
+                  <editorModule.MarginThreads
+                    key={`margin-${session.pageId}`}
+                    article={article}
+                    threads={threads}
+                    activeId={target?.id ?? null}
+                    onOpen={selectComment}
+                  />
                 )}
-              </article>
-              {editorModule.MarginThreads && marginRequested() && !sidePanel && (
-                <editorModule.MarginThreads
-                  key={`margin-${session.pageId}`}
-                  article={article}
-                  threads={threads}
-                  activeId={target?.id ?? null}
-                  onOpen={selectComment}
-                />
-              )}
-              {sourcesOpen && (
-                <editorModule.SourcesPanel
-                  key={`sources-${session.pageId}`}
-                  session={session}
-                  selection={sourceSelection}
-                  onClose={closeSources}
-                  onReveal={revealSourceUse}
-                />
-              )}
-              {phoneHeader &&
-                session.canComment &&
-                !sidePanel &&
-                !["open", "sending"].includes(composerState.state.name) && (
-                  <>
-                    {["idle", "dismissed"].includes(composerState.state.name) &&
-                      !pickingParagraph && (
-                        <editorModule.SelectionCommentButton
-                          article={article}
-                          onComment={openReadingDraft}
-                        />
-                      )}
-                    <div className="reading-comment-action">
-                      {pickingParagraph ? (
-                        <>
-                          <span role="status">Tap a paragraph</span>
+                {sourcesOpen && (
+                  <editorModule.SourcesPanel
+                    key={`sources-${session.pageId}`}
+                    session={session}
+                    selection={sourceSelection}
+                    onClose={closeSources}
+                    onReveal={revealSourceUse}
+                  />
+                )}
+                {phoneHeader &&
+                  session.canComment &&
+                  !sidePanel &&
+                  !["open", "sending"].includes(composerState.state.name) && (
+                    <>
+                      {["idle", "dismissed"].includes(composerState.state.name) &&
+                        !pickingParagraph && (
+                          <editorModule.SelectionCommentButton
+                            article={article}
+                            onComment={openReadingDraft}
+                          />
+                        )}
+                      <div className="reading-comment-action">
+                        {pickingParagraph ? (
+                          <>
+                            <span role="status">Tap a paragraph</span>
+                            <button
+                              className="subtle-button"
+                              onClick={() => setPickingParagraph(false)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
                           <button
                             className="subtle-button"
-                            onClick={() => setPickingParagraph(false)}
+                            ref={readingCommentButton}
+                            onPointerDown={(event) => {
+                              pressedPassage.current = editorModule.selectedMobilePassage(
+                                article.current,
+                              );
+                              event.preventDefault();
+                            }}
+                            onPointerCancel={() => {
+                              pressedPassage.current = null;
+                            }}
+                            onClick={(event) =>
+                              beginReadingComment(
+                                (event.detail && pressedPassage.current) ||
+                                  editorModule.selectedMobilePassage(article.current),
+                              )
+                            }
                           >
-                            Cancel
+                            <MessageSquarePlus size={18} aria-hidden="true" />
+                            {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
                           </button>
-                        </>
-                      ) : (
-                        <button
-                          className="subtle-button"
-                          ref={readingCommentButton}
-                          onPointerDown={(event) => {
-                            pressedPassage.current = editorModule.selectedMobilePassage(
-                              article.current,
-                            );
-                            event.preventDefault();
-                          }}
-                          onPointerCancel={() => {
-                            pressedPassage.current = null;
-                          }}
-                          onClick={(event) =>
-                            beginReadingComment(
-                              (event.detail && pressedPassage.current) ||
-                                editorModule.selectedMobilePassage(article.current),
-                            )
-                          }
-                        >
-                          <MessageSquarePlus size={18} aria-hidden="true" />
-                          {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              <editorModule.CommentsPanel
-                key={session.pageId}
-                open={commentsOpen}
-                session={session}
-                threads={threads}
-                composer={composer}
-                target={target}
-                principal={account?.principal ?? null}
-                hovered={hoveredThread}
-                onClose={closeComments}
-                onComposeFromReading={
-                  phoneHeader && session.canComment ? () => beginReadingComment(null) : null
-                }
-                onReveal={revealComment}
-                onSelect={(id) => {
-                  // Panel selections highlight the passage without drilling in.
-                  selectThreadTarget(id, "panel");
-                }}
-                onRead={
-                  session.credentialCanWrite
-                    ? (mark) =>
-                        inboxMarks.mark({
-                          page_id: session.pageId,
-                          principal: session.identity?.principal ?? null,
-                          ...mark,
-                        })
-                    : undefined
-                }
-                next={
-                  inbox.principal &&
-                  (inbox.name !== "counted" || inbox.waiting !== 0) &&
-                  inbox.name !== "unavailable"
-                    ? (thread) => (
-                        <Suspense fallback={null}>
-                          <NextWaiting
-                            call={tool}
-                            onOtherAccount={() => accountHooks.otherAccount()}
-                            open={open}
-                            count={inboxCount}
-                            pageId={session.pageId}
-                            threadId={thread.id}
-                          />
-                        </Suspense>
-                      )
-                    : null
-                }
-              />
-              {composer && editorModule?.CommentPopover && (
-                <editorModule.CommentPopover
-                  key={`popover-${session.pageId}`}
-                  composer={composer}
+                        )}
+                      </div>
+                    </>
+                  )}
+                <editorModule.CommentsPanel
+                  key={session.pageId}
+                  open={commentsOpen}
                   session={session}
-                  containerRef={article}
+                  threads={threads}
+                  composer={composer}
+                  target={target}
+                  principal={account?.principal ?? null}
+                  hovered={hoveredThread}
+                  onClose={closeComments}
+                  onComposeFromReading={
+                    phoneHeader && session.canComment ? () => beginReadingComment(null) : null
+                  }
+                  onReveal={revealComment}
+                  onSelect={(id) => {
+                    // Panel selections highlight the passage without drilling in.
+                    selectThreadTarget(id, "panel");
+                  }}
+                  onRead={
+                    session.credentialCanWrite
+                      ? (mark) =>
+                          inboxMarks.mark({
+                            page_id: session.pageId,
+                            principal: session.identity?.principal ?? null,
+                            ...mark,
+                          })
+                      : undefined
+                  }
+                  next={
+                    inbox.principal &&
+                    (inbox.name !== "counted" || inbox.waiting !== 0) &&
+                    inbox.name !== "unavailable"
+                      ? (thread) => (
+                          <Suspense fallback={null}>
+                            <NextWaiting
+                              call={tool}
+                              onOtherAccount={() => accountHooks.otherAccount()}
+                              open={open}
+                              count={inboxCount}
+                              pageId={session.pageId}
+                              threadId={thread.id}
+                            />
+                          </Suspense>
+                        )
+                      : null
+                  }
                 />
-              )}
-            </main>
+                {composer && editorModule?.CommentPopover && (
+                  <editorModule.CommentPopover
+                    key={`popover-${session.pageId}`}
+                    composer={composer}
+                    session={session}
+                    containerRef={article}
+                  />
+                )}
+              </main>
+            </>
           ) : session?.hidden ? (
             <Suspense
               fallback={

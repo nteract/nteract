@@ -186,8 +186,9 @@ async function openActivity(page) {
     }
   } else {
     await expect(activity(page)).toBeVisible();
-    if (!(await activity(page).evaluate((element) => element.open)))
-      await activity(page).locator("summary").click();
+    const details = activity(page).locator("details");
+    if (!(await details.evaluate((element) => element.open)))
+      await details.locator("summary").click();
   }
   await expect(popover(page)).toBeVisible();
 }

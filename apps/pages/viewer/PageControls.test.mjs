@@ -215,7 +215,10 @@ test("desktop header keeps activity, Share, Comments and Document actions, and h
   const f = await fixture(t, { phone: false });
   assert.equal(f.more(), null);
   assert.ok(f.byName("Share"));
-  assert.ok(f.byName("Page activity, 1 active session"));
+  assert.ok(
+    f.container.querySelector('[role="group"][aria-label="Page activity, 1 active session"]'),
+  );
+  assert.ok(f.container.querySelector(".page-activity .presence-avatar"));
   assert.ok(f.byName("Comments"));
   assert.ok(f.byName("Document actions"));
   const order = [...f.container.querySelectorAll(".page-activity, .page-sharing, button, details")]
