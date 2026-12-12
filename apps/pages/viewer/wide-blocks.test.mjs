@@ -6,6 +6,7 @@ import {
   widePreference,
   setWidePreference,
   createWideToggle,
+  updateWideDefault,
 } from "./wide-blocks.ts";
 
 function memoryStorage() {
@@ -76,6 +77,42 @@ test("createWideToggle toggles data-wide, aria-pressed, and persists state", () 
     assert.equal(button.getAttribute("aria-pressed"), "false");
     assert.equal(button.getAttribute("aria-label"), "Widen table");
     assert.equal(widePreference("p1", "table:0", true, storage), false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("updateWideDefault widens blocks without saved preference and respects explicit reader choice", () => {
+  const dom = new JSDOM("<!doctype html><body><section class='df'></section></body>");
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+  try {
+    const storage = memoryStorage();
+    const df = dom.window.document.querySelector(".df");
+    const { button, isWide } = createWideToggle({
+      target: () => df,
+      pageId: "p1",
+      blockKey: "dataframe:s1",
+      defaultWide: false,
+      noun: "table",
+      storage,
+    });
+    assert.equal(isWide(), false);
+    assert.equal(df.getAttribute("data-wide"), null);
+
+    // Async schema detection widens automatically when no override exists.
+    updateWideDefault(df, true);
+    assert.equal(isWide(), true);
+    assert.equal(df.getAttribute("data-wide"), "true");
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    assert.equal(button.getAttribute("aria-label"), "Fit table to page width");
+
+    // Reader explicitly collapses back to prose width; later reloads keep that choice.
+    button.click();
+    assert.equal(isWide(), false);
+    updateWideDefault(df, true);
+    assert.equal(isWide(), false);
+    assert.equal(df.getAttribute("data-wide"), null);
   } finally {
     globalThis.document = prevDoc;
   }

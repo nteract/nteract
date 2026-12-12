@@ -128,6 +128,18 @@ export function applyWideAttribute(target: Element | null | undefined, wide: boo
   else target.removeAttribute("data-wide");
 }
 
+const defaultUpdaters = new WeakMap<Element, (defaultWide: boolean) => void>();
+
+/**
+ * Update the inferred default wide state for a block whose Wide/Fit toggle was
+ * mounted before its natural width was known (e.g. an async Sift DataFrame).
+ * Readers' explicit saved preferences always take precedence.
+ */
+export function updateWideDefault(target: Element | null | undefined, defaultWide: boolean): void {
+  if (!target) return;
+  defaultUpdaters.get(target)?.(defaultWide);
+}
+
 export type WideToggleOptions = {
   /** Resolves the block root element that receives `data-wide="true"`. */
   target: () => Element | null;
@@ -155,12 +167,18 @@ export function createWideToggle({
 }: WideToggleOptions): {
   button: HTMLButtonElement;
   sync: () => void;
+  setDefaultWide: (nextDefault: boolean) => void;
   isWide: () => boolean;
 } {
-  let wide = widePreference(pageId, blockKey, defaultWide, storage);
+  let currentDefault = defaultWide;
+  let wide = widePreference(pageId, blockKey, currentDefault, storage);
   const button = document.createElement("button");
   button.type = "button";
   button.className = "icon-button wordgard-diagram-action pages-wide-toggle";
+
+  const registerUpdater = (el: Element | null) => {
+    if (el) defaultUpdaters.set(el, setDefaultWide);
+  };
 
   const paint = () => {
     const label = wide ? `Fit ${noun} to page width` : `Widen ${noun}`;
@@ -168,7 +186,19 @@ export function createWideToggle({
     button.setAttribute("aria-pressed", String(wide));
     button.title = label;
     button.replaceChildren(diagramIcon(wide ? "fitWidth" : "expandWidth", button.ownerDocument));
-    applyWideAttribute(target(), wide);
+    const el = target();
+    registerUpdater(el);
+    applyWideAttribute(el, wide);
+  };
+
+  const setDefaultWide = (nextDefault: boolean) => {
+    currentDefault = nextDefault;
+    const nextWide = widePreference(pageId, blockKey, currentDefault, storage);
+    if (nextWide === wide && target()?.getAttribute("data-wide") === (nextWide ? "true" : null))
+      return;
+    wide = nextWide;
+    paint();
+    onChange?.(wide);
   };
 
   button.addEventListener("mousedown", (event) => {
@@ -188,6 +218,7 @@ export function createWideToggle({
   return {
     button,
     sync: paint,
+    setDefaultWide,
     isWide: () => wide,
   };
 }
