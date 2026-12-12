@@ -274,6 +274,14 @@
   outline-offset: 0;
 }
 
+/* Prevent macOS rubber-band overscroll from pulling the sticky header down over
+   the fixed left outline on desktop document views. */
+@media (pointer: fine) {
+  html:has(.document) {
+    overscroll-behavior-y: none;
+  }
+}
+
 /* ===== Floating Google Docs Outline + Tick Rail ===== */
 .page-outline {
   position: fixed;
@@ -281,7 +289,7 @@
   top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 20px);
   bottom: 24px;
   width: 212px;
-  z-index: 15;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   pointer-events: none;
