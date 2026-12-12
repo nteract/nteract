@@ -181,9 +181,18 @@ const guideEntry = (origin: string, path: string) => {
   return `- ${link(origin, entry.path, entry.title)}: ${entry.description}`;
 };
 
+const guideLink = (origin: string, path: string) => {
+  const entry =
+    CORE_GUIDES.find((item) => item.path === path) ??
+    CONNECT_CLIENT_GUIDES.find((item) => item.path === path) ??
+    MEDIA_GUIDES.find((item) => item.path === path);
+  if (!entry) throw new Error(`Unknown guide path: ${path}`);
+  return `- ${link(origin, entry.path, entry.title)}`;
+};
+
 const relatedGuides = (origin: string, paths: readonly string[]) =>
   `\n## Related guides\n\n- ${link(origin, "/llms.txt", "Pages index and quick start")}\n${paths
-    .map((path) => guideEntry(origin, path))
+    .map((path) => guideLink(origin, path))
     .join("\n")}\n`;
 
 type GuideContext = {
@@ -227,22 +236,11 @@ const searchGuideLine = (env: OnboardingEnvironment, origin: string) =>
 
 const DOCUMENTS_AND_PERMISSIONS = `## Documents and permissions
 
-Realtime documents for people and agents. Markdown tools, comments, and browser
-edits use the same document. Pages start private. The owner can invite signed-in
-people as viewers, commenters or editors. If enabled by the deployment, the owner can also
-allow signed-in people with a verified company email domain to view by link.
-Pages stay Restricted until the owner chooses that audience. Personal email
-providers are never offered, and only an owner signed in with a verified email at
-that company domain can choose it. Where the deployment's sign-in reports
-organizations, the owner can instead let members of one organization they
-belong to open the Page, or a whole Project, by link as viewers, commenters or
-editors. Nobody is
-added to the member list; a person keeps that access only while their
-membership is current. Editors
-can write and comment, commenters can read and comment, viewers can read, and
-only the owner can manage access,
-move a Page to Trash, restore it, or delete it permanently. Credential scope
-further limits the account's Page permissions.`;
+Pages start private. Editors can write and comment, commenters can read and
+comment, viewers can read, and only the owner can manage access, move a Page
+to Trash, restore it, or purge it. Credential scope further limits the account's
+Page permissions. See Sharing and access above for direct grants, Project
+membership, company-domain view links, and organization sharing.`;
 
 export function agentGuide(env: OnboardingEnvironment) {
   const { origin, part } = buildGuideContext(env);
@@ -392,7 +390,7 @@ ${part.authErrorItems}
 - Projects: project_not_found (404), project_pending (retry same nonce/payload), project_capacity, project_revision_conflict (reread \`list_projects\`), project_not_empty (empty before \`delete_project\`), project_id_as_page_id, page_id_as_project_id, project_create_forbidden (403), project_owner_quota_exceeded (409), project_access_changed (409, retry).
 - Placement & \`move_page\`: placement_mismatch, parent_unavailable, nesting_depth_exceeded (>9 levels), placement_cycle, project_content_protected, not_page_owner, move_destination_required, invalid_position, position_sibling_unknown, move_unconfirmed (503, retryable:true; retry same nonce/payload).
 - Trash: page_trashed, page_not_in_trash, page_has_children, purge_preview_required, purge_preview_invalid, lifecycle_unsettled (retry shortly).
-- Comments: comment_access_denied, comment_not_author.
+- Comments: comment_access_denied, comment_not_author, comment_too_many_lines (400; exceeds rich-text line limit, split into replies or move table to document).
 - Progress (\`/api/tools\`): invalid_presence_target, presence_target_not_found, presence_revision_changed, progress_session_expired, progress_capacity_exceeded, progress_budget_exceeded.
 - Assets & downloads: image_not_found (404), asset_not_found (404), download_capability_invalid (401; call \`read_asset\` again).
 - render_unavailable (404): render links are off on this deployment, or
@@ -446,7 +444,7 @@ does not change them. Retrying a write with the same nonce and different
 labels is a conflict.`;
 }
 
-function sessionHeadersSection(part: GuideContext["part"]) {
+function sessionHeadersSection(origin: string, part: GuideContext["part"]) {
   return `### Name each session
 
 Three optional headers identify the agent in a Page:
@@ -492,7 +490,8 @@ revision 2026-07-28. MCP has no model field, so
 send X-Pages-Model if you know it. For Kilo, add
 "X-Pages-Model": "{env:PAGES_MODEL}" beside X-Pages-Agent.
 
-${commentAttributionSection()}`;
+For structured per-call comment attribution (\`_meta.agent\` with \`name\`,
+\`model\`, \`icon\`, and \`id\`), see ${link(origin, "/llms/comments.txt", "Comments")}.`;
 }
 
 function kiloOAuthRecipe({ env, origin, authsuOAuth, part }: GuideContext) {
@@ -585,7 +584,7 @@ ${part.authenticationSection}
 ## OAuth overview
 
 ${clientDiscovery ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}- Server URL: ${origin}/mcp
-- Authentication: OAuth with discovery / client metadata (CIMD)
+- Authentication: ${clientDiscovery ? "OAuth with discovery / client metadata (CIMD)" : "OAuth (configured clients)"}
 - Permissions: pages:read; add pages:write for editing. Sharing tools require
   separate pages:share consent; existing editing grants do not gain it. Each Page's current
   sharing permissions still apply. The consent screen also explains that the
@@ -605,7 +604,7 @@ ${part.oauthRouteParagraph}
 
 ## Session, client and model headers
 
-${sessionHeadersSection(part)}
+${sessionHeadersSection(origin, part)}
 ${relatedGuides(origin, ["/llms/mcp.txt", "/llms/errors.txt"])}`;
 }
 
@@ -687,7 +686,7 @@ ${instructionsSource(origin)}
 ${authsuOAuth || metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}Add a custom MCP server in the client's connection or plugin settings:
 
 - Server URL: ${origin}/mcp
-- Authentication: OAuth with discovery / client metadata (CIMD)
+- Authentication: ${authsuOAuth || metadataEgressConfigured(env) ? "OAuth with discovery / client metadata (CIMD)" : "OAuth (configured clients)"}
 - Permissions: pages:read; add pages:write for editing. Sharing tools require
   separate pages:share consent; existing editing grants do not gain it. Each Page's current
   sharing permissions still apply. The consent screen also explains that the
@@ -1144,7 +1143,7 @@ node_id, heading and match_kind. The heading may be a bounded preview
 (heading_truncated:true). Warnings are part of the exact stored receipt and
 describe its revision, even on retries after later edits. A warning means the
 write succeeded; it is not a reason to repeat it. edit_page receipts use the
-same list for marks_dropped (see Guarded edits). create_page and Markdown edits
+same list for marks_dropped (see Operations). create_page and Markdown edits
 use it for list_numbers_reset and mermaid_syntax_error. set_view and set_source
 use it for a view import that can't load (see /llms/views.txt).
 
@@ -1810,12 +1809,11 @@ JSON file, insert is null. Pass source on upload to create its named source.
 Repeating an import of identical bytes to the same Page reuses the asset.
 No additional API key or public hosting is needed. If ChatGPT doesn't offer the
 file argument yet, refresh the connection's tool list. Newly generated images
-must be available as transferable files in that client; this handoff still
-needs a separate live ChatGPT trial. An uploaded attachment and a generated
-image are not interchangeable proof of support. If the client cannot supply a
-file descriptor but can run curl, call create_page_asset_upload without file
-and POST the bytes; otherwise ask the human to upload through Pages' image
-control instead of inserting a broken placeholder link.`,
+must be available as transferable files in that client; an uploaded attachment
+and a generated image are not interchangeable proof of support. If the client
+cannot supply a file descriptor but can run curl, call create_page_asset_upload
+without file and POST the bytes; otherwise ask the human to upload through
+Pages' image control instead of inserting a broken placeholder link.`,
     uploadCapabilityParagraph: `An OAuth token itself works only on /mcp and GET /whoami, and never authorizes
 the asset route.
 OAuth clients upload with create_page_asset_upload instead: its Pages-Upload
@@ -1846,7 +1844,7 @@ does not decode the file on the server, so read the Parquet yourself when you
 need its rows, schema or row count; GET of asset_url with your bearer header
 returns the bytes. The table loads with the reader's own session.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. API-key clients send an ${provider.label} API
 key; supported OAuth clients send a Pages access token. Both authenticate with
 Authorization: Bearer (see ${origin}/llms/connect.txt).`,
@@ -1925,7 +1923,7 @@ Content-Type: application/json
 
 Use your application's name for X-Pages-Driver (for example Codex or Kilo).
 X-Pages-Agent is an optional session label; omit it or send it blank for no
-label. X-Pages-Client and X-Pages-Model are optional usage labels; see "Name
+label. X-Pages-Client and X-Pages-Model are optional usage labels; see
 "Session, client and model headers" below. The verified key supplies the account and
 author name; driver and agent labels are self-declared, not proof of a vendor
 or a permission grant. Keys need cloud:read for
@@ -2151,8 +2149,7 @@ config.
 ${origin}/api/pages/<page_id>/assets with the client's configured bearer header,
 and answers the same way. GET or HEAD of the returned path requires this Page's
 current read permission.`,
-    jsonToolsParagraph: `POST ${origin}/api/tools with {"operation":"<name>","arguments":{...}}, as in
-POST {"operation":"<tool>","arguments":{...}} to ${origin}/api/tools (see ${origin}/llms.txt).`,
+    jsonToolsParagraph: `POST ${origin}/api/tools with {"operation":"<name>","arguments":{...}} (see ${origin}/llms.txt).`,
     hostedMcpHeaders: `Endpoint: ${origin}/mcp (Streamable HTTP, POST).
 Use the same authentication headers plus:`,
   };
@@ -2224,7 +2221,7 @@ keeps using it, up to 30 days between uses. Do not send or search for any other
 credential. list_pages returns the account (principal, display_name). If the
 account is unexpected, check it with the human.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. A supported OAuth client sends its
 access token as Authorization: Bearer.`,
     authErrorItems: `- auth_required (401): no credential was sent. Connect the MCP client by OAuth;
@@ -2398,7 +2395,7 @@ decode the file on the server, so read the Parquet yourself when you need its
 rows, schema or row count; an OAuth token cannot GET asset_url, so keep the
 source file. The table loads with the reader's own session.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. A supported OAuth client sends a
 Pages access token as Authorization: Bearer.`,
     opening: `Shared documents that people and agents edit together. Agents connect over MCP

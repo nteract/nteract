@@ -117,7 +117,7 @@ test("a Page author can discover the same catalog setup through MCP and the publ
       editTool.inputSchema.properties.operations.items.properties.view_type.enum.sort(),
       ["anywidget", "module", "vega-lite"],
     );
-    assert.ok(guide.includes('"view_type": "module"'));
+    assert.ok(guide.includes('"view_type":"module"'));
     assert.ok(guide.includes('"activity-controls"'));
     assert.ok(guide.includes(`${site}/llms/libraries.txt`));
     assert.ok(guide.includes("view.catalog_revision"));
@@ -375,7 +375,7 @@ test("edit_page and the guides state the inline text form, its types and its cap
     assets,
     /Use an upload, below, for Parquet, images, audio, binary data and text over the limit\./,
   );
-  assert.ok(views.indexOf('"text": "import * as Plot') < views.indexOf('"op": "set_view"'));
+  assert.ok(views.indexOf('"text":"import * as Plot') < views.indexOf('"op":"set_view"'));
   // The main guide's inline example is a valid operation whose text an upload
   // of the same bytes would store.
   const [line] = main.match(/\{"op": "set_source"[^\n]*"text"[^\n]*\}/) ?? [];
@@ -431,7 +431,7 @@ const RENDER_GUIDE_FACTS = [
   "When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call.",
   "Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node.",
   "A Page link draws the whole Page: prose, math, tables, diagrams and every view placed on it. Ask read_page for one:",
-  '"render": "link"',
+  '"render":"link"',
   'The answer is { kind: "render_link", page_id, url, expires_at, hint }. Add view_id to draw that one saved view instead.',
   "With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument",
   "A view_id the Page doesn't hold is refused as view_not_found.",
@@ -515,7 +515,7 @@ test("with render links on, the views guide says how to see a render, and the gu
     assert.ok(served[path].includes(pointer), path);
   assert.equal(views, mediaGuide("/llms/views.txt", origin, { renderLinks: true }));
   // The guide's read_page example passes only the arguments render takes.
-  const example = views.match(/\{[^{}]*"render": "link"[^{}]*\}/);
+  const example = views.match(/\{[^{}]*"render":"link"[^{}]*\}/);
   assert.ok(example, "the guide shows a read_page call with render");
   assert.deepEqual(Object.keys(JSON.parse(example[0])).sort(), ["page_id", "render"]);
 });
@@ -611,7 +611,7 @@ test("views and components guides steer toward charting libraries and shipped co
 
 test("vega-lite guide uses container width and documents layout and axis-type guidance", () => {
   const vega = mediaGuide("/llms/vega-lite.txt", origin);
-  assert.ok(vega.includes('"width": "container"'));
+  assert.ok(vega.includes('"width":"container"'));
   assert.match(vega, /width` is `"container"` or omitted/);
   assert.match(vega, /avoid hardcoded narrow pixel widths/);
   assert.match(vega, /vconcat[\s\S]*hconcat/);
@@ -619,4 +619,10 @@ test("vega-lite guide uses container width and documents layout and axis-type gu
     vega,
     /quantitative` or `temporal` x-axes \(not `ordinal`\) when intervals are uneven/,
   );
+  // Media guides never self-link in their Related guides footer.
+  for (const entry of MEDIA_GUIDES) {
+    const body = mediaGuide(entry.path, origin);
+    const footer = body.slice(body.lastIndexOf("## Related guides"));
+    assert.equal(footer.includes(origin + entry.path), false, `${entry.path} self-linked`);
+  }
 });

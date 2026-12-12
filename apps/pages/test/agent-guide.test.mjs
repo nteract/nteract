@@ -749,3 +749,25 @@ test("connect guide documents minimal CIMD client.json and custom-harness rules 
   assert.ok(authsuConnect.includes("separate token store per harness"));
   assert.doesNotMatch(authsuConnect, /offline_access|30-second reuse window/);
 });
+
+test("guides stay free of drift, broken links, and duplicate boilerplate", () => {
+  const origin = "https://pages.example";
+  const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin };
+  const connect = agentSubGuide("/llms/connect.txt", env);
+  const chatgpt = agentSubGuide("/llms/connect/chatgpt.txt", env);
+  const reading = agentSubGuide("/llms/reading.txt", env);
+  const editing = agentSubGuide("/llms/editing.txt", env);
+  const errors = agentSubGuide("/llms/errors.txt", env);
+  const images = agentSubGuide("/llms/images-and-datasets.txt", env);
+  const mcp = agentSubGuide("/llms/mcp.txt", env);
+
+  // Disabled CIMD must not claim CIMD authentication in the next bullet.
+  assert.doesNotMatch(connect, /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/);
+  assert.doesNotMatch(chatgpt, /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/);
+  assert.doesNotMatch(connect, /see "Name\n"Session/);
+  assert.doesNotMatch(reading, /as in\nPOST/);
+  assert.doesNotMatch(editing, /see Guarded edits/);
+  assert.match(errors, /comment_too_many_lines/);
+  assert.doesNotMatch(images, /separate live ChatGPT trial/);
+  assert.match(mcp, /manage_access, delete_page, purge_page and delete_project destructiveHint/);
+});
