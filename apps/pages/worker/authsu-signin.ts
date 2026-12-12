@@ -985,6 +985,7 @@ export async function handleAuthsuSignIn(
   request: Request,
   env: PagesEnv,
   fetcher: typeof fetch = fetch,
+  ctx?: import("./request-hold.ts").WaitUntilContext,
 ): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   if (pathname !== LOGIN_PATH && pathname !== CALLBACK_PATH) return null;
@@ -992,7 +993,7 @@ export async function handleAuthsuSignIn(
   if (!config) return null;
   if (request.method !== "GET") return noStore(new Response(null, { status: 405 }));
   const db = env.DB as PagesD1Database;
-  await ready(db);
+  await ready(db, ctx);
   return pathname === LOGIN_PATH
     ? beginLogin(request, env, config, fetcher)
     : completeLogin(request, env, config, fetcher);
