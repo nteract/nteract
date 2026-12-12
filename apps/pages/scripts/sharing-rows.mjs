@@ -8,6 +8,7 @@ import { ROLE_LABELS } from "../viewer/sharing-roles.ts";
 /**
  * `alice@localhost` → `a•••@localhost`. Mirrors `concealEmail` in
  * packages/sharing-panel/src/SharingPanel.tsx; change both together.
+ * @param {string} email
  */
 export const maskedEmail = (email) => `${email[0]}•••${email.slice(email.indexOf("@"))}`;
 
@@ -16,6 +17,10 @@ export const maskedEmail = (email) => `${email[0]}•••${email.slice(email.i
  * access list: masked at rest, full while hovered or while focus is inside
  * the row, masked again once the pointer or focus leaves. `panel` is the
  * sharing dialog Locator.
+ * @param {import("@playwright/test").Locator} panel
+ * @param {string} email
+ * @param {keyof typeof ROLE_LABELS} role
+ * @param {string} [resource]
  */
 export async function expectPendingInvite(panel, email, role, resource = "Page") {
   const page = panel.page();
