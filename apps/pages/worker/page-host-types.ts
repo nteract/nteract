@@ -1,3 +1,4 @@
+import type { WebSocket as WorkerSocket } from "@cloudflare/workers-types";
 import { isMap } from "../model/view-record.ts";
 import { HttpError, readJson } from "./auth.ts";
 import type { authenticate, withDomainAccess } from "./auth.ts";
@@ -8,9 +9,66 @@ import type { AccessMetadata } from "./access.ts";
 import type { LifecycleMetadata, LifecycleOperation, ReceiptSummary } from "./page-lifecycle.ts";
 import type { TrashRecord } from "./trash.ts";
 import type { ViewState } from "./view-lifecycle.ts";
+import type { resolveOrganizationMember } from "./organization-members.ts";
+import type { hibernatingSocketTransport } from "../sync/wire.ts";
+import type { UsageSession } from "./usage-session.ts";
+import type { ProjectAccessSnapshot } from "./project-access.ts";
 import { AfterQueue } from "./serial-queue.ts";
 
 export type HostHandle = import("../sync/host-handle.ts").HostHandle;
+
+type CompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
+type Attachment = import("../types/pages.d.ts").PagesSocketAttachment;
+type PlainConnection = import("./plain-sync.ts").PlainConnection;
+
+export const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
+/** When the Page's JSON card is next due from its alarm (cardDuePass). */
+export const CARD_DUE_KEY = "host/card-due";
+
+export type PreparedAccess = {
+  args: Record<string, unknown>;
+  identity: PageIdentity;
+  picked?: Awaited<ReturnType<typeof resolveOrganizationMember>>;
+  pickError?: unknown;
+};
+
+export type AuthenticatedConnection = PlainConnection & {
+  senderId: string;
+  identity: Partial<CompactIdentity> & { principal: string };
+};
+
+export type HibernatedAttach = {
+  ws: WorkerSocket;
+  att: Attachment;
+  labels?: import("./usage.ts").UsageLabels;
+  rehydrated?: boolean;
+};
+
+export type SocketWire = { disconnect(code?: number, reason?: string): Promise<void> };
+
+export type HibernatedEntry = {
+  ws: WorkerSocket;
+  wire: SocketWire;
+  conn: AuthenticatedConnection;
+  controller: ReturnType<typeof hibernatingSocketTransport>;
+  started: number;
+  reauthAt?: number;
+  joined: Set<string>;
+  joinedStored: boolean;
+  sessionCheck: Attachment["sessionCheck"];
+  usageSession: UsageSession;
+  syncUsage: Pick<
+    import("./usage.ts").UsageEventInput,
+    "surface" | "identity" | "labels" | "pageId"
+  >;
+};
+
+export type ProjectAccessResolution = {
+  owner: string | undefined;
+  pageId: string | null | undefined;
+  snapshot: ProjectAccessSnapshot | null;
+  unavailable: boolean;
+};
 
 export type ViewEntry = {
   uuid: string;
