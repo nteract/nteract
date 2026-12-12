@@ -231,6 +231,7 @@
 }
 .wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-scroll > table {
   margin: 0;
+  overflow: visible;
 }
 .wordgard-document :is(wg-content, :where(.preview-content)) td,
 .wordgard-document :is(wg-content, :where(.preview-content)) th {

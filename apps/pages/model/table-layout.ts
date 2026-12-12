@@ -299,20 +299,26 @@ function percentile(sorted: readonly number[], p: number): number {
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
-
 /**
  * Quantize floating percentages to integers that sum to 100 using the largest-
- * remainder method, respecting per-column minimum floors.
+ * remainder method, respecting per-column minimum percentage floors.
  */
-function quantizePercentages(raw: readonly number[], minPct: number): number[] {
+function quantizePercentages(raw: readonly number[], minPcts: readonly number[]): number[] {
   const n = raw.length;
   if (n === 0) return [];
   if (n === 1) return [100];
-  const effectiveMin = Math.min(minPct, Math.floor(100 / n));
+
+  // If per-column floors exceed 100%, scale them down proportionally so every
+  // column still receives at least 1% and the floors remain feasible.
+  const floorSum = minPcts.reduce((sum, v) => sum + v, 0);
+  const floorsRequired =
+    floorSum > 96
+      ? minPcts.map((v) => Math.max(1, (v / floorSum) * 96))
+      : minPcts.map((v) => Math.max(1, v));
+
   const total = raw.reduce((sum, v) => sum + v, 0);
   const normalized = total > 0 ? raw.map((v) => (v / total) * 100) : raw.map(() => 100 / n);
 
-  // Enforce floors while keeping the remaining budget proportional.
   const clamped = normalized.slice();
   const locked = Array.from({ length: n }, () => false);
   for (;;) {
@@ -327,8 +333,8 @@ function quantizePercentages(raw: readonly number[], minPct: number): number[] {
     for (let i = 0; i < n; i++) {
       if (locked[i]) continue;
       const scaled = freeSum > 0 ? (clamped[i] / freeSum) * freeBudget : freeBudget / n;
-      if (scaled < effectiveMin) {
-        clamped[i] = effectiveMin;
+      if (scaled < floorsRequired[i]) {
+        clamped[i] = floorsRequired[i];
         locked[i] = true;
         changed = true;
       } else {
@@ -338,21 +344,22 @@ function quantizePercentages(raw: readonly number[], minPct: number): number[] {
     if (!changed) break;
   }
 
-  const floors = clamped.map((v) => Math.max(effectiveMin, Math.floor(v)));
-  let remainder = 100 - floors.reduce((sum, v) => sum + v, 0);
+  const intFloors = floorsRequired.map((v) => Math.max(1, Math.floor(v)));
+  const ints = clamped.map((v, i) => Math.max(intFloors[i], Math.floor(v)));
+  let remainder = 100 - ints.reduce((sum, v) => sum + v, 0);
   const order = clamped
-    .map((v, index) => ({ index, frac: v - floors[index] }))
+    .map((v, index) => ({ index, frac: v - ints[index] }))
     .sort((a, b) => b.frac - a.frac || a.index - b.index);
   for (let i = 0; remainder > 0 && i < order.length; i++, remainder--) {
-    floors[order[i].index] += 1;
+    ints[order[i].index] += 1;
   }
   for (let i = order.length - 1; remainder < 0 && i >= 0; i--) {
-    if (floors[order[i].index] > effectiveMin) {
-      floors[order[i].index] -= 1;
+    if (ints[order[i].index] > intFloors[order[i].index]) {
+      ints[order[i].index] -= 1;
       remainder += 1;
     }
   }
-  return floors;
+  return ints;
 }
 
 /**
@@ -425,7 +432,12 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
     const headerNeed = headerWidths[c] + CELL_HORIZONTAL_PADDING_PX;
     const maxNeed = Math.max(headerNeed, maxBody + CELL_HORIZONTAL_PADDING_PX);
     const p75Need = Math.max(headerNeed, p75Body + CELL_HORIZONTAL_PADDING_PX);
-    const tokenFloor = Math.max(headerMinTokens[c], p90Token) + CELL_HORIZONTAL_PADDING_PX;
+    // Keep short single-word headers like "Priority" and "Owner" on one line,
+    // and ensure unbreakable tokens like `nteract/nteract` or `(cloud#14600)`
+    // stay intact at both prose width and the mobile scroll floor.
+    const shortHeaderFloor =
+      headerWidths[c] <= 108 ? headerNeed + 4 : headerMinTokens[c] + CELL_HORIZONTAL_PADDING_PX;
+    const tokenFloor = Math.max(shortHeaderFloor, p90Token + CELL_HORIZONTAL_PADDING_PX + 4);
 
     let role: TableColumnRole;
     let idealPx: number;
@@ -433,19 +445,19 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
 
     if (maxNeed <= 140) {
       role = "tight";
-      idealPx = clamp(maxNeed + 4, 58, 144);
-      minPx = clamp(Math.max(headerNeed, tokenFloor), 56, idealPx);
+      idealPx = clamp(maxNeed + 6, 68, 148);
+      minPx = clamp(Math.max(shortHeaderFloor, tokenFloor), 64, idealPx);
     } else if (p75Need <= 220) {
       role = "compact";
-      idealPx = clamp(p75Need + 6, Math.max(84, tokenFloor), 236);
-      minPx = clamp(tokenFloor, 76, Math.min(188, idealPx));
+      idealPx = clamp(p75Need + 8, Math.max(96, tokenFloor), 240);
+      minPx = clamp(tokenFloor, 88, Math.min(196, idealPx));
     } else if (p75Need <= 340) {
       role = "medium";
-      idealPx = clamp(p75Need, Math.max(140, tokenFloor), 320);
-      minPx = clamp(Math.max(128, tokenFloor), 120, Math.min(200, idealPx));
+      idealPx = clamp(p75Need, Math.max(148, tokenFloor), 310);
+      minPx = clamp(Math.max(132, tokenFloor), 124, Math.min(200, idealPx));
     } else {
       role = "prose";
-      idealPx = clamp(p75Need, Math.max(240, tokenFloor), 540);
+      idealPx = clamp(p75Need, Math.max(240, tokenFloor), 780);
       minPx = clamp(Math.max(colCount >= 4 ? 200 : 150, tokenFloor), 150, 240);
     }
 
@@ -458,6 +470,7 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
   }
 
   const naturalWidthPx = columns.reduce((sum, col) => sum + col.idealPx, 0);
+  const rawMinWidth = columns.reduce((sum, col) => sum + col.minPx, 0);
 
   // When a table is narrower than the prose column, give surplus room to prose
   // and medium columns rather than inflating tight columns like Priority/Owner.
@@ -480,20 +493,33 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
       );
       return col.idealPx + (surplus * flexBoost) / totalBoost;
     }
-    // When a table is wider than prose, protect tight columns' natural size and
-    // let prose/medium columns absorb the wide-stage budget cleanly.
     return col.role === "prose" ? col.idealPx * 1.15 : col.idealPx;
   });
 
-  const quantized = quantizePercentages(weights, colCount <= 10 ? 5 : 3);
+  // Per-column percentage floors guarantee every column keeps at least its
+  // unbreakable minPx inside the prose measure (and on mobile scroll).
+  const floorBase = Math.max(proseWidthPx, rawMinWidth);
+  const baseMinPct = colCount <= 10 ? 5 : 3;
+  const colMinPcts = columns.map((col) => Math.max(baseMinPct, (col.minPx / floorBase) * 100));
+  const quantized = quantizePercentages(weights, colMinPcts);
   for (let c = 0; c < colCount; c++) {
     columns[c].widthPct = quantized[c];
   }
 
-  const rawMinWidth = columns.reduce((sum, col) => sum + col.minPx, 0);
-  // Quantize scroll floor to 16px steps so single-character edits don't churn
-  // DOM attributes; omit a floor entirely for compact tables that fit on phones.
-  const minWidthPx = rawMinWidth <= MOBILE_FIT_FLOOR_PX ? 0 : Math.ceil(rawMinWidth / 16) * 16;
+  // Ensure the mobile horizontal scroll floor gives every column >= minPx while
+  // letting up-to-6-column tables fit inside the prose measure (e.g. when the
+  // Comments rail is docked or the user toggles Fit) without triggering h-scroll.
+  const pctSafeMinWidth = columns.reduce(
+    (max, col) => Math.max(max, Math.ceil((col.minPx * 100) / col.widthPct)),
+    rawMinWidth,
+  );
+  const maxScrollFloor = colCount <= 6 ? proseWidthPx : Math.min(1280, colCount * 160);
+  const effectiveMinWidth = Math.min(maxScrollFloor, pctSafeMinWidth);
+  // Quantize scroll floor to 16px steps (floor at maxScrollFloor so prose fits).
+  const minWidthPx =
+    effectiveMinWidth <= MOBILE_FIT_FLOOR_PX
+      ? 0
+      : Math.min(maxScrollFloor, Math.ceil(effectiveMinWidth / 16) * 16);
   const prefersWide = colCount >= 4 && naturalWidthPx > proseWidthPx;
 
   return {
