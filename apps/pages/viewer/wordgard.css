@@ -857,8 +857,52 @@
   color: var(--foreground);
 }
 .wordgard-diagram-action:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.pages-table-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+.pages-table-block:is(:hover, :focus-within) > .pages-table-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.wordgard-document wg-content .pages-table-block[data-wide="true"] > .pages-table-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.wordgard-dataframe-header .wordgard-diagram-actions {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+/* Hide the Wide/Fit toggle whenever no margin room exists to widen into. */
+@media (max-width: 1120px) {
+  .pages-wide-toggle,
+  .pages-table-actions {
+    display: none;
+  }
+}
+.document.with-comments .pages-wide-toggle,
+.document.with-comments .pages-table-actions,
+.document:has(> .comment-margin) .pages-wide-toggle,
+.document:has(> .comment-margin) .pages-table-actions,
+:is(.comments, .comment-popover) .pages-wide-toggle,
+:is(.comments, .comment-popover) .pages-table-actions,
+.render-page .pages-wide-toggle,
+.render-page .pages-table-actions {
+  display: none;
 }
 .wordgard-diagram-copy-error {
   position: absolute;

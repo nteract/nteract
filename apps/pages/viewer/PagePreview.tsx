@@ -280,7 +280,7 @@ function drawNodes(
         {
           key: tableKey as string,
           className: "pages-table-block",
-          ...(prefersWide && { "data-table-prefers-wide": "true" }),
+          ...(prefersWide && { "data-table-prefers-wide": "true", "data-wide": "true" }),
         },
         createElement("div", { className: "pages-table-scroll" }, tableEl),
       );

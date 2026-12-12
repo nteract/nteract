@@ -13,6 +13,7 @@ import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE, readDataframe } from "../shared/dat
 import { asyncScheduler, timer as rxTimer } from "rxjs";
 import { dataframeTableMachine } from "./dataframe-table-machine.ts";
 import { bindingKey, storedBinding } from "./dataframe-binding.ts";
+import { createWideToggle } from "./wide-blocks.ts";
 
 export type SchedulerLike = import("rxjs").SchedulerLike;
 export type Subscription = import("rxjs").Subscription;
@@ -83,9 +84,13 @@ export const DATAFRAME_RENDERERS: Readonly<
 export function dataframeFrame({
   title,
   media_type,
+  pageId,
+  wideKey,
 }: {
   title?: string | null;
   media_type: string;
+  pageId?: string;
+  wideKey?: string;
 }) {
   const dom = document.createElement("section");
   dom.className = "wordgard-widget wordgard-dataframe-table";
@@ -98,6 +103,18 @@ export function dataframeFrame({
   caption.className = "wordgard-dataframe-title";
   caption.textContent = title ?? "Table";
   caption.classList.toggle("is-untitled", !title);
+  if (wideKey) {
+    const actions = header.appendChild(document.createElement("div"));
+    actions.className = "wordgard-diagram-actions";
+    const toggle = createWideToggle({
+      target: () => dom,
+      pageId: pageId ?? null,
+      blockKey: `dataframe:${wideKey}`,
+      defaultWide: false,
+      noun: "table",
+    });
+    actions.append(toggle.button);
+  }
   // The status sits over the canvas, not above it, so hiding it when the
   // table draws doesn't move anything.
   const body = dom.appendChild(document.createElement("div"));
@@ -123,7 +140,7 @@ export function dataframeFrame({
  * Everything on the frame reaches Wordgard, which selects the node.
  */
 export const dataframeEventReachesEditor = (event: Event): boolean =>
-  !closestElement(event.target, ".wordgard-dataframe-canvas");
+  !closestElement(event.target, ".wordgard-dataframe-canvas, .wordgard-diagram-actions");
 
 /** Status text while a table waits for the viewport, and while it loads. */
 export const DATAFRAME_STATUS = Object.freeze({
@@ -342,7 +359,8 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
     a.sources === b.sources &&
     a.request === b.request,
   render(attrs, editor) {
-    const frame = dataframeFrame(attrs);
+    const wideKey = bindingKey(attrs.binding) || attrs.src || attrs.title || "table";
+    const frame = dataframeFrame({ ...attrs, wideKey });
     leaveGridOnEscape(editor, frame.dom);
     keepArrowsInGrid(frame.dom);
     selectOnTap(editor, frame.dom);
@@ -499,7 +517,8 @@ function selectOnTap(editor: Wordgard, frame: HTMLElement) {
     // A modified click extends or edits a selection; leave it to the editor,
     // as WordgardEditor's own click handler does.
     if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (closestElement(event.target, ".wordgard-dataframe-canvas")) return;
+    if (closestElement(event.target, ".wordgard-dataframe-canvas, .wordgard-diagram-actions"))
+      return;
     const block = editor.nodeFromDOM(frame);
     if (!block || block.node.type !== PagesDataframe) return;
     const selection = editor.state.selection;

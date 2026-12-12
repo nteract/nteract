@@ -13,6 +13,7 @@ import { createOutputTooltip } from "./output-tooltip.ts";
 import { pngDataUrl, registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
+import { createWideToggle } from "./wide-blocks.ts";
 
 export type ColumnSet = import("@nteract/output-frame").ColumnSet;
 export type ColumnSetColumn = import("@nteract/output-frame").ColumnSetColumn;
@@ -284,6 +285,17 @@ export function mount(
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Chart actions");
   const comment = comments && embedDiscussion(actions, "chart", comments);
+  const viewId = container.closest?.(".wordgard-view-embed")?.getAttribute("data-view-id");
+  const wideToggle =
+    !card && viewId
+      ? createWideToggle({
+          target: () => header.closest(".wordgard-view-node"),
+          blockKey: `view:${viewId}`,
+          defaultWide: false,
+          noun: "chart",
+        })
+      : null;
+  if (wideToggle) actions.append(wideToggle.button);
   const frame = figure.appendChild(doc.createElement("div"));
   frame.className = "pages-chart-frame";
   const expanded = liveViewMaximize(figure, frame, "Maximize chart");

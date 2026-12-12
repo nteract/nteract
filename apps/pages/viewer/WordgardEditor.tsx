@@ -1088,10 +1088,11 @@ export function WordgardEditor(props: WordgardEditorProps) {
                   last = editor.coordsAtPos(peer.to ?? 0);
                 if (!first || !last || last.bottom < visibleTop || first.top > visibleBottom)
                   return [];
+                const blockLeft = Math.max(bounds.left, Math.min(first.left, last.left));
                 return [
                   {
                     ...peer,
-                    left: bounds.left - origin.left,
+                    left: blockLeft - origin.left,
                     top: first.top - origin.top,
                     height: Math.max(last.bottom - first.top, first.bottom - first.top),
                   },

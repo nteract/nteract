@@ -119,5 +119,12 @@ test("tablePresentation mounts scroll wrapper, proportional colgroup, and header
   );
   const headers = [...scroller.querySelectorAll('[data-table-header="true"]')];
   assert.equal(headers.length, 2);
+  const toggle = block.querySelector(":scope > .pages-table-actions > .pages-wide-toggle");
+  assert.ok(toggle, "table mounts Wide/Fit toggle inside .pages-table-actions");
+  assert.equal(block.getAttribute("data-wide"), null);
+  toggle.click();
+  assert.equal(block.getAttribute("data-wide"), "true");
+  toggle.click();
+  assert.equal(block.getAttribute("data-wide"), null);
   wg.dom.remove();
 });

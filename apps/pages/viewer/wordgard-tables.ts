@@ -1,12 +1,13 @@
 import { ChangeSet, Elt, Plot, Slice } from "wordgard/doc";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
-import { KeyBinding, Decoration, Wordgard as WordgardView } from "wordgard/editor";
+import { KeyBinding, Decoration, Widget, Wordgard as WordgardView } from "wordgard/editor";
 import { addRow } from "wordgard/table";
 import { Table, TableRow, Cell, HeaderCell } from "wordgard/types";
 import { Alignment } from "./wordgard-model.ts";
 import { validAlignment } from "../model/node-registry.ts";
 import { computeTableLayout } from "../model/table-layout.ts";
 import { browserTableMeasurer, onTableFontsLoaded } from "./table-metrics.ts";
+import { createWideToggle, widePreference } from "./wide-blocks.ts";
 
 export type PosPlot = import("wordgard/doc").Pos.Plot;
 export type Wordgard = import("wordgard/editor").Wordgard;
@@ -52,13 +53,62 @@ export const pasteWholeTables = WordgardView.clipboardInputFilter.of((slice, sta
 
 const tableMetricsRefresh = Transaction.Annotation.define<boolean>();
 
+type TableActionsValue = {
+  blockKey: string;
+  defaultWide: boolean;
+};
+
+const tableActionsSync = new WeakMap<Node, () => void>();
+
+const tableActionsWidget: Widget.Type<TableActionsValue> = Widget.define({
+  eq: (a, b) => a.blockKey === b.blockKey && a.defaultWide === b.defaultWide,
+  render(value) {
+    const bar = document.createElement("div");
+    bar.className = "wordgard-diagram-actions pages-table-actions";
+    const toggle = createWideToggle({
+      target: () => bar.closest(".pages-table-block"),
+      blockKey: value.blockKey,
+      defaultWide: value.defaultWide,
+      noun: "table",
+    });
+    bar.append(toggle.button);
+    tableActionsSync.set(bar, toggle.sync);
+    return bar;
+  },
+  connect(_value, dom) {
+    tableActionsSync.get(dom)?.();
+  },
+  propagateEvent: () => false,
+});
+
+function tableBlockKey(table: Plot, index: number): string {
+  const firstRow = table.content[0];
+  let headerSample = "";
+  if (firstRow?.isPlot) {
+    for (const cell of firstRow.content) {
+      if (!cell.isPlot) continue;
+      for (const child of cell.content) {
+        if (child.isText) headerSample += String(child.param ?? "");
+      }
+      if (headerSample.length >= 24) break;
+    }
+  }
+  const slug = headerSample.trim().slice(0, 24).toLowerCase();
+  return `table:${index}:${slug}`;
+}
+
 function buildTableDecorations(doc: Plot): Decoration.Point.Set {
   const measure = browserTableMeasurer() ?? undefined;
   const entries: [Decoration.Point, number][] = [];
+  let tableIndex = 0;
   doc.iterate((node, position) => {
     if (node.type !== Table.type || !node.isPlot) return;
     const layout = computeTableLayout(node, { measure });
-    const cols = layout.columns.map((col) => Elt.mk("col", { style: `width: ${col.widthPct}%` }));
+    const blockKey = tableBlockKey(node, tableIndex++);
+    const wide = widePreference(null, blockKey, layout.prefersWide);
+    const cols = layout.columns.map((col) =>
+      Elt.mk<Widget>("col", { style: `width: ${col.widthPct}%` }),
+    );
     const tableAttrs: Record<string, string> = {};
     if (layout.minWidthPx > 0) {
       tableAttrs.style = `--pages-table-min-width: ${layout.minWidthPx}px`;
@@ -68,16 +118,18 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
       "data-table-cols": String(layout.columns.length),
     };
     if (layout.prefersWide) blockAttrs["data-table-prefers-wide"] = "true";
+    if (wide) blockAttrs["data-wide"] = "true";
 
     const tableChildren = cols.length
-      ? [Elt.mk("colgroup", cols), Elt.mk("tbody", [0])]
-      : [Elt.mk("tbody", [0])];
+      ? [Elt.mk<Widget>("colgroup", cols), Elt.mk<Widget>("tbody", [0])]
+      : [Elt.mk<Widget>("tbody", [0])];
 
     entries.push([
       Decoration.Point.shape(
-        Elt.mk("div", blockAttrs, [
-          Elt.mk("div", { class: "pages-table-scroll" }, [
-            Elt.mk("table", tableAttrs, tableChildren),
+        Elt.mk<Widget>("div", blockAttrs, [
+          tableActionsWidget.of({ blockKey, defaultWide: layout.prefersWide }),
+          Elt.mk<Widget>("div", { class: "pages-table-scroll" }, [
+            Elt.mk<Widget>("table", tableAttrs, tableChildren),
           ]),
         ]),
       ),

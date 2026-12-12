@@ -20,6 +20,7 @@ import { PagesView } from "../model/wordgard-doc.ts";
 import { readViewNode } from "../shared/views.ts";
 import { matchesCurrentFocus } from "./expanded-history.ts";
 import { viewHeight } from "./view-heights.ts";
+import { applyWideAttribute, widePreference } from "./wide-blocks.ts";
 import { dataframeLifecycle } from "./wordgard-dataframes.ts";
 import { reportRendererUnavailable } from "./wordgard-widgets.ts";
 
@@ -106,6 +107,10 @@ export const viewEventReachesEditor = (event: Event): boolean =>
  * line for the time before it draws. `heights` (view-heights.ts) supplies
  * the height to reserve when this browser has drawn the chart before.
  */
+function viewHeightKey(viewId: string, wide: boolean): string {
+  return wide ? `${viewId}@wide` : viewId;
+}
+
 export function viewFrame({
   viewId,
   heights = null,
@@ -116,7 +121,8 @@ export function viewFrame({
   const dom = document.createElement("section");
   dom.className = "wordgard-widget wordgard-view-embed";
   dom.dataset.viewId = viewId;
-  const reserve = heights?.read(viewId) ?? null;
+  const wide = widePreference(null, `view:${viewId}`, false);
+  const reserve = heights?.read(viewHeightKey(viewId, wide)) ?? null;
   if (reserve !== null) dom.style.setProperty(VIEW_RESERVE_PROPERTY, `${reserve}px`);
   dom.setAttribute("aria-roledescription", "chart");
   const canvas = dom.appendChild(document.createElement("div"));
@@ -295,14 +301,22 @@ export function heightRecorder({
   Observer?: typeof ResizeObserver;
 }): { connect(): void; disconnect(): void } {
   let observer: ResizeObserver | null = null;
-  let recorded = heights?.read(viewId) ?? null;
+  const isWide = () => dom.closest(".wordgard-view-node")?.getAttribute("data-wide") === "true";
+  const currentKey = () => viewHeightKey(viewId, isWide());
+  let lastKey = currentKey();
+  let recorded = heights?.read(lastKey) ?? null;
 
   const record = (entries: ResizeObserverEntry[]) => {
     if (!heights || !chartDrawn(dom) || maximized(dom)) return;
+    const key = currentKey();
+    if (key !== lastKey) {
+      lastKey = key;
+      recorded = heights.read(key) ?? null;
+    }
     const box = entries.at(-1)?.borderBoxSize?.[0];
     const px = viewHeight(box ? box.blockSize : dom.getBoundingClientRect().height);
     if (px === null || px === recorded) return;
-    recorded = heights.write(viewId, px) ?? recorded;
+    recorded = heights.write(key, px) ?? recorded;
   };
   return {
     connect() {
@@ -363,7 +377,13 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     });
     return frame.dom;
   },
-  connect(_value, dom) {
+  connect(value, dom) {
+    if ("closest" in dom && typeof dom.closest === "function") {
+      applyWideAttribute(
+        dom.closest(".wordgard-view-node"),
+        widePreference(null, `view:${value.viewId}`, false),
+      );
+    }
     const embed = mounted.get(dom);
     embed?.lifecycle.connect();
     embed?.recorder.connect();

@@ -6,6 +6,7 @@ import { mermaidTitle } from "./mermaid-title.ts";
 import { diagramButton, diagramIcon, maximizeButton } from "./diagram-icons.ts";
 import { isDiagramLanguage } from "../shared/code-languages.ts";
 import { openDiagramViewer } from "./diagram-viewer.ts";
+import { createWideToggle } from "./wide-blocks.ts";
 
 export type WGNode = import("wordgard/doc").Node;
 export type Plot = import("wordgard/doc").Plot;
@@ -17,6 +18,7 @@ export type DiagramMountState = {
   canvas: HTMLDivElement;
   status: HTMLParagraphElement;
   maximize: HTMLButtonElement;
+  syncWide: () => void;
   instance: { destroy(): void } | null;
   timer: ReturnType<typeof setTimeout> | null;
   viewer: { close(options?: { unmounting?: boolean }): void } | null;
@@ -164,13 +166,15 @@ function diagramActions(
   dom: HTMLElement,
   toggle?: HTMLElement,
   extra?: HTMLElement,
+  wide?: HTMLElement,
 ): HTMLDivElement {
   const actions = document.createElement("div");
   actions.className = "wordgard-diagram-actions";
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Diagram actions");
-  // `extra` (Maximize) leads, so Edit/Preview and Copy keep the same corner
-  // positions in the rendered and source views.
+  // `wide` and `extra` (Maximize) lead, so Edit/Preview and Copy keep the same
+  // corner positions in the rendered and source views.
+  if (wide) actions.append(wide);
   if (extra) actions.append(extra);
   if (toggle) actions.append(toggle);
   const copy = actions.appendChild(diagramButton("Copy diagram code", "copy"));
@@ -253,7 +257,13 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
       edit.onclick = () => openDiagram(editor, dom);
     }
     const maximize = maximizeButton();
-    header.append(diagramActions(editor, dom, edit, maximize));
+    const wideToggle = createWideToggle({
+      target: () => dom.closest(".wordgard-diagram-block"),
+      blockKey: `diagram:${source.trim().slice(0, 48)}`,
+      defaultWide: false,
+      noun: "diagram",
+    });
+    header.append(diagramActions(editor, dom, edit, maximize, wideToggle.button));
     const status = dom.appendChild(document.createElement("p"));
     status.textContent = "Rendering diagram…";
     status.setAttribute("role", "status");
@@ -266,6 +276,7 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
       canvas,
       status,
       maximize,
+      syncWide: wideToggle.sync,
       instance: null,
       timer: null,
       viewer: null,
@@ -285,6 +296,7 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
   connect(_source, dom) {
     const state = mounted.get(dom);
     if (!state) return;
+    state.syncWide();
     state.alive = true;
     state.timer = setTimeout(
       () =>
