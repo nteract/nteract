@@ -2095,6 +2095,10 @@ light/dark brand marks via Wrangler vars without forking components:
   redirected via same-origin `/brand-mark.svg` and `/brand-mark-dark.svg`
   (`302`, `Referrer-Policy: no-referrer`, `?default` serves the built-in SVG).
   When only `PAGES_BRAND_MARK_URL` is set, dark mode uses the same mark.
+- MCP clients receive the same light and dark marks in `serverInfo.icons`,
+  defaulting to the Pages P. A single custom mark serves both themes.
+  `PAGES_BRAND_NAME` sets the display title while the server name stays `Pages`.
+  Clients choose whether to display icons and follow asset redirects.
 - When none of these variables are set, responses pass through untouched with
   no extra requests. OAuth pages with `img-src data:` keep the built-in `data:`
   favicon while still adopting `PAGES_BRAND_NAME`.

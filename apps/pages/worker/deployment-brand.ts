@@ -91,7 +91,8 @@ export function resolveDeploymentBrand(
   return Object.freeze({ name, markUrl, markDarkUrl });
 }
 
-function brandAssetHref(basePath: string, targetUrl: string): string {
+export function brandAssetHref(basePath: string, targetUrl: string | null): string {
+  if (!targetUrl) return basePath;
   return `${basePath}?v=${shortHash(targetUrl)}`;
 }
 

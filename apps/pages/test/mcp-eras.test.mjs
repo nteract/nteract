@@ -14,7 +14,24 @@ const pageUri = `https://pages.example/p/${pageId}`;
 // A tool result's url carries the title's slug; a resource uri is the bare link.
 const pageUrl = `${pageUri}/Notes`;
 const clientInfo = { name: "era-test", version: "3.1" };
-const serverInfo = { name: PRODUCT_NAME, version: PAGES_BUILD };
+const serverInfo = {
+  name: PRODUCT_NAME,
+  version: PAGES_BUILD,
+  icons: [
+    {
+      src: "https://pages.example/brand-mark.svg",
+      mimeType: "image/svg+xml",
+      sizes: ["any"],
+      theme: "light",
+    },
+    {
+      src: "https://pages.example/brand-mark-dark.svg",
+      mimeType: "image/svg+xml",
+      sizes: ["any"],
+      theme: "dark",
+    },
+  ],
+};
 
 const envelope = (version = MODERN, extra = {}) => ({
   "io.modelcontextprotocol/protocolVersion": version,
@@ -76,6 +93,43 @@ async function legacyInstructions() {
   );
   return body.result.instructions;
 }
+
+test("MCP uses deployment branding on the public origin across protocol versions", async () => {
+  const branded = {
+    ...env,
+    PAGES_BRAND_NAME: " Quill ",
+    PAGES_BRAND_MARK_URL: "https://cdn.example/quill.png",
+  };
+  const discover = async (config) => {
+    const response = await handleMcp(modern("server/discover"), noInvoke, config);
+    return (await response.json()).result._meta["io.modelcontextprotocol/serverInfo"];
+  };
+  const info = await discover(branded);
+  assert.equal(info.name, PRODUCT_NAME);
+  assert.equal(info.title, "Quill");
+  assert.equal(info.icons.length, 1);
+  assert.match(info.icons[0].src, /^https:\/\/pages\.example\/brand-mark\.svg\?v=[a-f0-9]{8}$/);
+  assert.deepEqual(Object.keys(info.icons[0]), ["src"]);
+  const init = legacy("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo,
+  });
+  const response = await handleMcp(init, noInvoke, branded);
+  assert.deepEqual((await response.json()).result.serverInfo, info);
+
+  const themed = await discover({
+    ...branded,
+    PAGES_BRAND_MARK_DARK_URL: "https://cdn.example/dark.png",
+  });
+  assert.deepEqual(themed.icons[0], { ...info.icons[0], theme: "light" });
+  assert.equal(themed.icons[1].theme, "dark");
+  assert.match(themed.icons[1].src, /^https:\/\/pages\.example\/brand-mark-dark\.svg\?v=/);
+  assert.deepEqual(
+    await discover({ ...env, PAGES_BRAND_MARK_URL: "http://cdn.example/bad" }),
+    serverInfo,
+  );
+});
 
 test("server/discover advertises versions, capabilities, identity and instructions", async () => {
   const { response, status, body } = await exchange(modern("server/discover"));
@@ -485,7 +539,7 @@ test("a legacy client's responses are pinned", async () => {
 
 test("a 2026-07-28 change budget counts the fields the protocol adds to a result", async () => {
   const outcomes = new Set();
-  for (let length = 1600; length <= 2000; length += 4) {
+  for (let length = 1200; length <= 2000; length += 4) {
     const changes = {
       page_id: pageId,
       revision: "r3",
