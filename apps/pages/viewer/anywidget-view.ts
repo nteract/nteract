@@ -21,6 +21,7 @@ import {
   toArray,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.ts";
+import { createWideToggle } from "./wide-blocks.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import {
   MODULE_MEDIA_TYPE,
@@ -325,6 +326,17 @@ export function mount(
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "View actions");
   if (comments && !card) embedDiscussion(actions, "view", comments);
+  const viewId = container.closest?.(".wordgard-view-embed")?.getAttribute("data-view-id");
+  const wideToggle =
+    !card && viewId
+      ? createWideToggle({
+          target: () => header.closest(".wordgard-view-node"),
+          blockKey: `view:${viewId}`,
+          defaultWide: false,
+          noun: "view",
+        })
+      : null;
+  if (wideToggle) actions.append(wideToggle.button);
   const message = root.appendChild(doc.createElement("p"));
   // A pointer selection in the status line belongs to the browser, including Copy.
   message.tabIndex = -1;

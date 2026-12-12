@@ -47,7 +47,10 @@ test("the preview renders blocks with the schema's own tags and attributes", (t)
   assert.equal(tasks[1]["data-task-list"], "true");
   assert.equal(tasks[2][1]["data-task-checked"], "true");
   assert.deepEqual(table[0], "table");
-  assert.deepEqual(table[2][2][2][1], { "data-align": "left" });
+  assert.deepEqual(table[2][0], "colgroup");
+  assert.equal(table[2].length, 4); // tag, attrs, 2 <col> elements
+  assert.deepEqual(table[3][0], "tbody");
+  assert.deepEqual(table[3][2][2][1], { "data-align": "left", "data-table-header": "true" });
   assert.deepEqual(figure, ["p", {}, ["img", { src: asset, alt: "Figure" }]]);
 });
 

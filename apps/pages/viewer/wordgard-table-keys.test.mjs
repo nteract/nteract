@@ -41,7 +41,7 @@ const { Cell, HeaderCell } = await import("wordgard/types");
 const { textPath } = await import("../model/richtext.ts");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
 const { decode, schema } = await import("./wordgard-model.ts");
-const { selectedTable, tableKeys } = await import("./wordgard-tables.ts");
+const { selectedTable, tableKeys, tablePresentation } = await import("./wordgard-tables.ts");
 
 function editor(markdown) {
   const native = A.change(A.from({ blocks: { one: { markdown } } }), (d) =>
@@ -49,7 +49,12 @@ function editor(markdown) {
   );
   const state = GardState.create({
     doc: decode(A.spans(native, textPath("one"))).doc,
-    config: [...schema.elements.map((e) => GardState.schemaElement.of(e)), tables(), tableKeys],
+    config: [
+      ...schema.elements.map((e) => GardState.schemaElement.of(e)),
+      tables(),
+      tablePresentation,
+      tableKeys,
+    ],
   });
   return new Wordgard({ state, parent: document.body });
 }
@@ -89,5 +94,37 @@ test("Tab inside a table moves to the next cell and keeps the key", () => {
   const event = press(wg, "Tab");
   assert.equal(event.defaultPrevented, true);
   assert.notEqual(wg.state.selection.head, inside);
+  wg.dom.remove();
+});
+
+test("tablePresentation mounts scroll wrapper, proportional colgroup, and header markers", () => {
+  const wg = editor(
+    [
+      "| P | Details |",
+      "| --- | --- |",
+      "| P0 | Shipped across three pull requests with full verification and release pins |",
+    ].join("\n"),
+  );
+  const block = wg.contentDOM.querySelector(".pages-table-block");
+  assert.ok(block, "table sits in .pages-table-block");
+  const scroller = block.querySelector(":scope > .pages-table-scroll");
+  assert.ok(scroller, "table sits in .pages-table-scroll");
+  const cols = [...scroller.querySelectorAll("table > colgroup > col")];
+  assert.equal(cols.length, 2);
+  const widths = cols.map((col) => parseInt(col.style.width, 10));
+  assert.equal(widths[0] + widths[1], 100);
+  assert.ok(
+    widths[1] > widths[0],
+    `Details column (${widths[1]}%) should outsize P (${widths[0]}%)`,
+  );
+  const headers = [...scroller.querySelectorAll('[data-table-header="true"]')];
+  assert.equal(headers.length, 2);
+  const toggle = block.querySelector(":scope > .pages-table-actions > .pages-wide-toggle");
+  assert.ok(toggle, "table mounts Wide/Fit toggle inside .pages-table-actions");
+  assert.equal(block.getAttribute("data-wide"), null);
+  toggle.click();
+  assert.equal(block.getAttribute("data-wide"), "true");
+  toggle.click();
+  assert.equal(block.getAttribute("data-wide"), null);
   wg.dom.remove();
 });

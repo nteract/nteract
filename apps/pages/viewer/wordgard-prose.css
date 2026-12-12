@@ -207,26 +207,58 @@
   }
 }
 
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-block {
+  position: relative;
+  margin: 16px 0 24px;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
 .wordgard-document :is(wg-content, :where(.preview-content)) table {
   width: 100%;
+  min-width: var(--pages-table-min-width, 0px);
   table-layout: fixed;
-  border-collapse: collapse;
-  margin: 12px 0 20px;
-  font-size: 0.94em;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 16px 0 24px;
+  font-size: 15px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-scroll > table {
+  margin: 0;
+  overflow: visible;
 }
 .wordgard-document :is(wg-content, :where(.preview-content)) td,
 .wordgard-document :is(wg-content, :where(.preview-content)) th {
-  border: 1px solid var(--border);
-  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  padding: 11px 12px;
   vertical-align: top;
   font-weight: 400;
   text-align: left;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) tbody > tr:last-child > :is(td, th) {
+  border-bottom: 0;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) [data-table-header="true"] {
+  background: color-mix(in oklab, var(--muted) 72%, var(--background));
+  color: var(--muted-foreground);
+  font-weight: 600;
+  font-size: 0.86em;
+  letter-spacing: 0.015em;
+  border-bottom: 1px solid var(--border);
 }
 @media (max-width: 600px) {
   .wordgard-document :is(wg-content, :where(.preview-content)) td,
   .wordgard-document :is(wg-content, :where(.preview-content)) th {
-    padding: 8px;
+    padding: 9px 10px;
   }
 }

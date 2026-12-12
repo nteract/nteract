@@ -189,7 +189,9 @@ test("a huge code block or table is clipped to its leading lines and whole rows"
   const table = page(`| a | b |\n|---|---|\n${rows}`);
   t.after(() => A.free(table));
   const card = cardContent(table);
-  const tbody = card.blocks[0].content[0][2];
+  const tableEl = card.blocks[0].content[0];
+  assert.equal(tableEl[2][0], "colgroup");
+  const tbody = tableEl[3];
   assert.equal(tbody[0], "tbody");
   for (const row of tbody.slice(2)) assert.equal(row.length, 4, "every row keeps both cells");
 });

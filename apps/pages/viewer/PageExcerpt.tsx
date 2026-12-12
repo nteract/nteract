@@ -48,6 +48,11 @@ export function PageExcerpt({ thread }: { thread: ExcerptThread }) {
           const box = target.getBoundingClientRect();
           const at = lit.getBoundingClientRect();
           target.scrollTop += at.top - box.top - box.height / 3;
+          const scroller = lit.closest<HTMLElement>(".pages-table-scroll");
+          if (scroller && scroller.scrollWidth > scroller.clientWidth + 1) {
+            const scrollBox = scroller.getBoundingClientRect();
+            scroller.scrollLeft += at.left - scrollBox.left - scrollBox.width / 3;
+          }
         } else target.scrollTop = 0;
       });
     };
@@ -104,6 +109,8 @@ export function readOnlyCopy(block: Element, threadId: string): Element {
   }
   for (const draft of copy.querySelectorAll(".comment-draft-passage"))
     draft.classList.remove("comment-draft-passage");
+  for (const selected of copy.querySelectorAll(".wg-selected-cell"))
+    selected.classList.remove("wg-selected-cell");
   // Editing chrome (carets, selection, block handles) isn't part of the Page.
   for (const chrome of copy.querySelectorAll(
     ".peer-caret, .remote-caret, .block-handle, .block-actions, [data-editor-chrome], .wordgard-diagram-actions",

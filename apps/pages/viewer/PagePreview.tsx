@@ -55,6 +55,8 @@ const TAGS = new Set([
   "hr",
   "br",
   "table",
+  "colgroup",
+  "col",
   "tbody",
   "tr",
   "th",
@@ -62,13 +64,15 @@ const TAGS = new Set([
   "span",
   "input",
 ]);
-const VOID = new Set(["img", "hr", "br", "input"]);
+const VOID = new Set(["img", "hr", "br", "input", "col"]);
 const DATA = new Set([
   "data-image-align",
   "data-task-list",
   "data-task-checked",
   "data-align",
   "data-highlight",
+  "data-table-header",
+  "data-table-prefers-wide",
   // Cards (model/page-card.ts): image and dataframe stand-ins, and a code
   // block's language.
   "data-card-placeholder",
@@ -132,6 +136,15 @@ function props(
       if (src) out[name] = src;
     } else if (tag === "img" && (name === "alt" || name === "title")) out[name] = value;
     else if (tag === "input" && name === "checked") out.defaultChecked = true;
+    else if (tag === "col" && name === "data-col-width") {
+      const pct = Number(value);
+      if (Number.isInteger(pct) && pct >= 1 && pct <= 100) out.style = { width: `${pct}%` };
+    } else if (tag === "table" && name === "data-table-min-width") {
+      const px = Number(value);
+      if (Number.isInteger(px) && px >= 1 && px <= 4000) {
+        out.style = { "--pages-table-min-width": `${px}px` };
+      }
+    }
   }
   if (tag === "img") out.loading = "lazy";
   // Task checkboxes are display only, like the rest of the preview.
@@ -250,6 +263,27 @@ function drawNodes(
     if (tag === "img" && typeof elementProps.dark_src === "string") {
       const imageProps = elementProps as PreviewImageProps;
       return createElement(PreviewImage, imageProps);
+    }
+    if (tag === "table") {
+      const prefersWide = elementProps["data-table-prefers-wide"] === "true";
+      delete elementProps["data-table-prefers-wide"];
+      const { key: tableKey, ...tableProps } = elementProps;
+      const tableEl = createElement("table", tableProps, ...inner);
+      if (inert)
+        return createElement(
+          "div",
+          { key: tableKey as string, className: "pages-table-block" },
+          createElement("div", { className: "pages-table-scroll" }, tableEl),
+        );
+      return createElement(
+        "div",
+        {
+          key: tableKey as string,
+          className: "pages-table-block",
+          ...(prefersWide && { "data-table-prefers-wide": "true", "data-wide": "true" }),
+        },
+        createElement("div", { className: "pages-table-scroll" }, tableEl),
+      );
     }
     return VOID.has(tag)
       ? createElement(tag, elementProps)

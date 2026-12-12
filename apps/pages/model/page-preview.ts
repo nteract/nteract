@@ -1,4 +1,5 @@
 import { validAlignment } from "./node-registry.ts";
+import { computeTableLayout } from "./table-layout.ts";
 // A read-only rendering of a Page the viewer can show before its WASM
 // runtimes load and its first sync finishes. The host projects Wordgard's
 // native read tree into the preview's stable tags and attributes. Each element is
@@ -162,8 +163,43 @@ export function renderNode(
           ]
         : [["li", {}, ...children()]];
     }
-    case "table":
-      return [["table", {}, ["tbody", {}, ...children()]]];
+    case "table": {
+      const layout = computeTableLayout(node);
+      const tableAttrs: Record<string, string> = {};
+      if (layout.minWidthPx > 0) tableAttrs["data-table-min-width"] = String(layout.minWidthPx);
+      if (layout.prefersWide) tableAttrs["data-table-prefers-wide"] = "true";
+      const rows = children();
+      // Mark row 0 cells as table headers so the preview matches Wordgard's
+      // first-row header styling without changing stored markers.
+      const firstRow = rows[0];
+      if (Array.isArray(firstRow) && firstRow[0] === "tr") {
+        for (let i = 2; i < firstRow.length; i++) {
+          const cell = firstRow[i];
+          if (Array.isArray(cell) && (cell[0] === "td" || cell[0] === "th")) {
+            const cellAttrs =
+              cell[1] && typeof cell[1] === "object" && !Array.isArray(cell[1])
+                ? (cell[1] as Record<string, unknown>)
+                : {};
+            firstRow[i] = [
+              cell[0],
+              { ...cellAttrs, "data-table-header": "true" },
+              ...cell.slice(2),
+            ];
+          }
+        }
+      }
+      const cols: PreviewElement[] = layout.columns.map((col) => [
+        "col",
+        { "data-col-width": String(col.widthPct) },
+      ]);
+      const tableChildren: PreviewNode[] = cols.length
+        ? [
+            ["colgroup", {}, ...cols],
+            ["tbody", {}, ...rows],
+          ]
+        : [["tbody", {}, ...rows]];
+      return [["table", tableAttrs, ...tableChildren]];
+    }
     case "table-cell":
     case "table-header":
       return [

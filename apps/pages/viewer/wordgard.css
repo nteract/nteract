@@ -397,6 +397,11 @@
   max-width: 100%;
   height: auto;
 }
+.wordgard-diagram-block[data-wide="true"] .wordgard-diagram-canvas > svg {
+  width: 100%;
+  height: auto;
+  max-height: 75vh;
+}
 /* A dataframe node (viewer/wordgard-dataframes.ts). Sift sizes its grid
    from the container, so the canvas reserves a placeholder height before the
    table loads and then fits its row count via --dataframe-height, clamped to
@@ -857,8 +862,57 @@
   color: var(--foreground);
 }
 .wordgard-diagram-action:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.pages-table-actions {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 4;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+.pages-table-actions .wordgard-diagram-action {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+.pages-table-block:is(:hover, :focus-within) > .pages-table-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.wordgard-document wg-content .pages-table-block[data-wide="true"] > .pages-table-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.wordgard-dataframe-header .wordgard-diagram-actions {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+/* Hide the Wide/Fit toggle whenever no margin room exists to widen into. */
+@media (max-width: 1120px) {
+  .pages-wide-toggle,
+  .pages-table-actions {
+    display: none;
+  }
+}
+.document.with-comments .pages-wide-toggle,
+.document.with-comments .pages-table-actions,
+.document:has(> .comment-margin) .pages-wide-toggle,
+.document:has(> .comment-margin) .pages-table-actions,
+:is(.comments, .comment-popover) .pages-wide-toggle,
+:is(.comments, .comment-popover) .pages-table-actions,
+.render-page .pages-wide-toggle,
+.render-page .pages-table-actions {
+  display: none;
 }
 .wordgard-diagram-copy-error {
   position: absolute;
@@ -1044,11 +1098,72 @@
     max-width: calc(100% - 116px);
   }
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) [data-table-header="true"] {
-  background: var(--muted);
-  font-weight: 600;
+.wordgard-document wg-content .pages-table-block[data-scrollable="true"] > .pages-table-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell {
+.wordgard-document wg-content .pages-table-block::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 28px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  z-index: 3;
+  background: linear-gradient(to left, var(--card), transparent);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"][data-scroll-right="true"]::after {
+  opacity: 1;
+}
+.wordgard-document wg-content tbody > tr:not(:first-child):hover > :is(td, th) {
+  background: color-mix(in oklab, var(--accent) 42%, transparent);
+}
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"]
+  tr
+  > :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--card);
+}
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"]
+  tbody
+  > tr:not(:first-child):hover
+  > :is(td, th):first-child {
+  background: color-mix(in oklab, var(--accent) 55%, var(--card));
+}
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"][data-scroll-left="true"]
+  tr
+  > :is(td, th):first-child {
+  box-shadow: 1px 0 0 var(--border);
+}
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"]
+  tr
+  > [data-table-header="true"]:first-child {
+  background: color-mix(in oklab, var(--muted) 75%, var(--card));
+  z-index: 3;
+}
+.wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell,
+.wordgard-document
+  wg-content
+  .pages-table-block[data-scrollable="true"]
+  tr
+  > .wg-selected-cell:first-child {
   background: var(--accent);
   box-shadow: inset 0 0 0 1px var(--primary);
 }

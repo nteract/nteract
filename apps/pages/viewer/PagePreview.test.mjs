@@ -110,6 +110,43 @@ test("the preview keeps only text from anything outside its allowlist", () => {
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;<\/h1>/);
 });
 
+test("the preview renders auto-fitted tables in the editor's scroll wrapper and rejects invalid widths", () => {
+  const html = render([
+    {
+      id: "b1",
+      content: [
+        [
+          "table",
+          { "data-table-min-width": "720", "data-table-prefers-wide": "true" },
+          [
+            "colgroup",
+            {},
+            ["col", { "data-col-width": "20" }],
+            ["col", { "data-col-width": "80" }],
+            ["col", { "data-col-width": "999;color:red" }],
+          ],
+          [
+            "tbody",
+            {},
+            [
+              "tr",
+              {},
+              ["th", { "data-table-header": "true", "data-align": "left" }, "Key"],
+              ["th", { "data-table-header": "true" }, "Details"],
+            ],
+          ],
+        ],
+      ],
+    },
+  ]);
+  assert.match(
+    html,
+    /<div class="pages-table-block" data-table-prefers-wide="true" data-wide="true"><div class="pages-table-scroll"><table style="--pages-table-min-width:720px"><colgroup><col style="width:20%"\/><col style="width:80%"\/><col\/><\/colgroup>/,
+  );
+  assert.match(html, /<th data-table-header="true" data-align="left">Key<\/th>/);
+  assert.equal(html.includes("color:red"), false);
+});
+
 test("preview link and image rules", () => {
   assert.equal(previewHref("/p/x"), "/p/x");
   assert.equal(previewHref("#h"), "#h");
