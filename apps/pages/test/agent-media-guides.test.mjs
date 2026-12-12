@@ -608,3 +608,15 @@ test("views and components guides steer toward charting libraries and shipped co
     }
   }
 });
+
+test("vega-lite guide uses container width and documents layout and axis-type guidance", () => {
+  const vega = mediaGuide("/llms/vega-lite.txt", origin);
+  assert.ok(vega.includes('"width": "container"'));
+  assert.match(vega, /width` is `"container"` or omitted/);
+  assert.match(vega, /avoid hardcoded narrow pixel widths/);
+  assert.match(vega, /vconcat[\s\S]*hconcat/);
+  assert.match(
+    vega,
+    /quantitative` or `temporal` x-axes \(not `ordinal`\) when intervals are uneven/,
+  );
+});
