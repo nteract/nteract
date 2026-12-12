@@ -894,6 +894,7 @@
   background: var(--card);
 }
 .wordgard-dataframe-header .wordgard-diagram-actions {
+  position: static;
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -901,12 +902,6 @@
 @media (max-width: 1120px) {
   .pages-wide-toggle,
   .pages-table-actions {
-    display: none;
-  }
-}
-@media screen and (width > 1440px) and (max-width: 1500px) {
-  .page-outline ~ .document .pages-wide-toggle,
-  .page-outline ~ .document .pages-table-actions {
     display: none;
   }
 }

@@ -815,17 +815,6 @@ details.document-actions > div button {
   margin: 1rem auto 0;
   padding: 0 var(--document-outer-inset) var(--document-bottom-padding);
 }
-@media screen and (width > 1440px) {
-  /* Keep centered wide blocks clear of the fixed left outline (left: 16px,
-     width: 212px -> 228px right edge) with a 32px gutter on both sides. */
-  .page-outline ~ .document {
-    --stage-max-width: clamp(
-      var(--document-max-width),
-      calc(100% - (228px + 32px - var(--document-outer-inset) - var(--article-inset)) * 2),
-      1360px
-    );
-  }
-}
 @media screen and (width > 1056px) {
   .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"]) {
     max-width: var(--stage-max-width);
@@ -845,6 +834,23 @@ details.document-actions > div button {
     > :not([data-wide="true"]) {
     max-width: var(--prose-max-width);
     margin-inline: auto;
+  }
+}
+@media screen and (width > 1440px) {
+  /* Center wide-stage pages in the open canvas to the right of the fixed left
+     outline (left: 16px, width: 212px -> 228px right edge) so wide blocks sit
+     equidistant from the outline and the right viewport edge. */
+  .page-outline
+    ~ .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"]) {
+    --outline-rail: 228px;
+    --stage-width: min(var(--stage-max-width), 100% - var(--outline-rail));
+    width: var(--stage-width);
+    max-width: var(--stage-width);
+    margin-left: max(
+      var(--outline-rail),
+      calc(var(--outline-rail) + (100% - var(--outline-rail) - var(--stage-max-width)) / 2)
+    );
+    margin-right: 0;
   }
 }
 .document article {

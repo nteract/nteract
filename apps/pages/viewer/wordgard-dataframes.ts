@@ -75,6 +75,22 @@ export const DATAFRAME_RENDERERS: Readonly<
   [CSV_MEDIA_TYPE]: () => import("./sift-table.tsx"),
 });
 
+const boundSourceId = (binding: DataframeBinding | null | undefined): string | null =>
+  binding && "source_id" in binding && typeof binding.source_id === "string" && binding.source_id
+    ? binding.source_id
+    : null;
+
+const boundSourceName = (
+  binding: DataframeBinding | null | undefined,
+  sources: PageSourceStore | null | undefined,
+): string | null => {
+  const sourceId = boundSourceId(binding);
+  if (!sourceId || !sources) return null;
+  const snapshot = sources.snapshot();
+  if (!Object.hasOwn(snapshot, sourceId)) return null;
+  return snapshot[sourceId]?.name?.trim() || null;
+};
+
 /**
  * The table's frame: a title row above the canvas. The title row and the
  * frame's edges belong to the node: a click there selects the table the way
@@ -86,23 +102,32 @@ export function dataframeFrame({
   media_type,
   pageId,
   wideKey,
+  binding,
+  sources,
 }: {
   title?: string | null;
   media_type: string;
   pageId?: string;
   wideKey?: string;
+  binding?: DataframeBinding | null;
+  sources?: PageSourceStore | null;
 }) {
   const dom = document.createElement("section");
   dom.className = "wordgard-widget wordgard-dataframe-table";
   dom.dataset.mediaType = media_type;
-  dom.setAttribute("aria-label", title ?? "Table");
   dom.setAttribute("aria-roledescription", "table");
   const header = dom.appendChild(document.createElement("div"));
   header.className = "wordgard-dataframe-header";
   const caption = header.appendChild(document.createElement("div"));
   caption.className = "wordgard-dataframe-title";
-  caption.textContent = title ?? "Table";
-  caption.classList.toggle("is-untitled", !title);
+  const setTitle = (label: string | null | undefined) => {
+    const resolved = label?.trim() || null;
+    dom.setAttribute("aria-label", resolved ?? "Table");
+    caption.textContent = resolved ?? "Table";
+    caption.classList.toggle("is-untitled", !resolved);
+  };
+  const explicitTitle = title?.trim() || null;
+  setTitle(explicitTitle ?? boundSourceName(binding, sources));
   if (wideKey) {
     const actions = header.appendChild(document.createElement("div"));
     actions.className = "wordgard-diagram-actions";
@@ -132,7 +157,41 @@ export function dataframeFrame({
   const load = DATAFRAME_RENDERERS[media_type];
   status.textContent = load ? DATAFRAME_STATUS.waiting : `This build can't show ${media_type}.`;
   canvas.hidden = !load;
-  return { dom, header, status, announce, canvas, load };
+  return { dom, header, caption, setTitle, status, announce, canvas, load };
+}
+
+/**
+ * Follows a bound source's display name for an untitled dataframe so the
+ * header updates when source metadata arrives or the source is renamed.
+ * Explicit node titles always win and never subscribe.
+ */
+export function dataframeTitleFollower({
+  title,
+  binding,
+  sources,
+  setTitle,
+}: {
+  title?: string | null;
+  binding?: DataframeBinding | null;
+  sources?: PageSourceStore | null;
+  setTitle: (label: string | null) => void;
+}): { connect(): void; disconnect(): void } {
+  const explicitTitle = title?.trim() || null;
+  const sourceId = explicitTitle ? null : boundSourceId(binding);
+  let subscription: Subscription | null = null;
+  return {
+    connect() {
+      if (!sourceId || !sources || subscription) return;
+      subscription = sources.versions([sourceId]).subscribe((versions) => {
+        const source = Object.hasOwn(versions, sourceId) ? versions[sourceId] : null;
+        setTitle(source?.name?.trim() || null);
+      });
+    },
+    disconnect() {
+      subscription?.unsubscribe();
+      subscription = null;
+    },
+  };
 }
 
 /**
@@ -337,7 +396,12 @@ export function dataframeLifecycle<Attrs>({
   };
 }
 
-const mounted: WeakMap<Node, DataframeLifecycleHandle> = new WeakMap();
+type DataframeMountState = {
+  lifecycle: DataframeLifecycleHandle;
+  titleFollower: { connect(): void; disconnect(): void };
+};
+
+const mounted: WeakMap<Node, DataframeMountState> = new WeakMap();
 
 /**
  * A watcher that reports every table near the viewport at once, for a
@@ -364,9 +428,8 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
     leaveGridOnEscape(editor, frame.dom);
     keepArrowsInGrid(frame.dom);
     selectOnTap(editor, frame.dom);
-    mounted.set(
-      frame.dom,
-      dataframeLifecycle({
+    mounted.set(frame.dom, {
+      lifecycle: dataframeLifecycle({
         ...frame,
         attrs: {
           src: attrs.src,
@@ -379,14 +442,24 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
         onUnavailable: reportRendererUnavailable,
         ...(attrs.eager && { observe: alwaysNear }),
       }),
-    );
+      titleFollower: dataframeTitleFollower({
+        title: attrs.title,
+        binding: attrs.binding,
+        sources: attrs.sources,
+        setTitle: frame.setTitle,
+      }),
+    });
     return frame.dom;
   },
   connect(_value, dom) {
-    mounted.get(dom)?.connect();
+    const state = mounted.get(dom);
+    state?.titleFollower.connect();
+    state?.lifecycle.connect();
   },
   disconnect(_value, dom) {
-    mounted.get(dom)?.disconnect();
+    const state = mounted.get(dom);
+    state?.titleFollower.disconnect();
+    state?.lifecycle.disconnect();
   },
   propagateEvent: dataframeEventReachesEditor,
 });
