@@ -1425,7 +1425,7 @@ const gateway = {
         !url.search &&
         isBrowserNavigation(request);
       try {
-        await sessionStoreReady(request, env, signInHome);
+        await sessionStoreReady(request, env, signInHome, ctx);
       } catch (error) {
         if (!ADMISSION_ROUTES.includes(url.pathname)) throw error;
         if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
@@ -1461,7 +1461,7 @@ const gateway = {
           credential: { kind: identity.credentialKind, can_write: identity.canWrite },
         });
       }
-      const providerSignIn = await handleProviderSignIn(request, env);
+      const providerSignIn = await handleProviderSignIn(request, env, ctx);
       if (providerSignIn) return providerSignIn;
       if (url.pathname === "/api/auth/login" && request.method === "GET")
         return beginServerOidcLogin(request, env);
