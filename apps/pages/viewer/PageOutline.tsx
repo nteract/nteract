@@ -1,7 +1,7 @@
-// Floating Google Docs-style Table of Contents projection with collapsible
-// Tick Rail, native #anchor links, RxJS scroll spy, and presence pips.
+// Floating Table of Contents projection for a Page: live headings in document
+// order as native #anchor links, caret-aware + scroll-spy active tracking
+// (RxJS), and clickable participant presence pips.
 import { useEffect, useMemo, useState } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
 import "./page-outline.css";
 import { orderedBlockIds } from "../model/order.ts";
@@ -11,7 +11,7 @@ import {
   type PageOutlineDoc,
   type PageOutlineItem,
 } from "../model/page-outline.ts";
-import { anchorFragment } from "../shared/routes.ts";
+import { anchorFragment, writeRoute } from "../shared/routes.ts";
 import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { headingElement } from "./heading-links.ts";
 import {
@@ -19,8 +19,6 @@ import {
   type ActivitySession,
   type PresenceParticipant,
 } from "./PageActivity.tsx";
-
-const PINNED_STORAGE_KEY = "pages.outline.pinned";
 
 export type PageOutlineSession = ActivitySession & {
   pageId?: string | null;
@@ -34,25 +32,6 @@ export type PageOutlineProps = {
   onToggleFollow?: (participant: PresenceParticipant) => void;
   onUserNavigate?: () => void;
 };
-
-function readBoolPref(key: string, fallback: boolean): boolean {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-  } catch {
-    // Storage unavailable (private mode or sandboxed frame).
-  }
-  return fallback;
-}
-
-function writeBoolPref(key: string, value: boolean): void {
-  try {
-    window.localStorage.setItem(key, value ? "true" : "false");
-  } catch {
-    // Ignore storage quota or security errors.
-  }
-}
 
 /**
  * Find the rendered DOM heading element for an outline item inside the article.
@@ -128,7 +107,6 @@ export function PageOutline({
   onUserNavigate,
 }: PageOutlineProps) {
   const [docTick, setDocTick] = useState(0);
-  const [pinned, setPinned] = useState(() => readBoolPref(PINNED_STORAGE_KEY, true));
   const [activeId, setActiveId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -165,8 +143,9 @@ export function PageOutline({
     return map;
   }, [participants, items, blockOrder]);
 
-  // Scroll spy (RxJS): resolve heading elements once per doc tick and track
-  // the last heading above the reading threshold.
+  // Scroll spy + local caret tracking (RxJS): resolve heading elements once per
+  // doc tick, track the active heading from the local editor caret when editing
+  // inside the article, and fall back to scroll position while reading.
   useEffect(() => {
     if (items.length === 0) return;
     let targets: Array<{ id: string; el: HTMLElement }> = [];
@@ -182,11 +161,35 @@ export function PageOutline({
         if (el) targets.push({ id: item.id, el });
       }
     };
-    const measure = () => {
+    const ensureTargets = () => {
       if (targets.length === 0 || targets.some((entry) => !entry.el.isConnected)) {
         resolveTargets();
       }
-      if (targets.length === 0) return;
+      return targets.length > 0;
+    };
+    const headingForCaret = (): string | null => {
+      const root = article.current;
+      const sel = window.getSelection();
+      const anchor = sel?.anchorNode;
+      if (!root || !anchor || !root.contains(anchor)) return null;
+      if (!ensureTargets()) return null;
+      let current: string | null = null;
+      for (const entry of targets) {
+        if (entry.el === anchor || entry.el.contains(anchor)) {
+          current = entry.id;
+          break;
+        }
+        const rel = entry.el.compareDocumentPosition(anchor);
+        if (rel & Node.DOCUMENT_POSITION_FOLLOWING) {
+          current = entry.id;
+        } else {
+          break;
+        }
+      }
+      return current;
+    };
+    const measureScroll = () => {
+      if (!ensureTargets()) return;
       const threshold = 136;
       let current: string | null = targets[0]?.id ?? null;
       for (const entry of targets) {
@@ -208,73 +211,59 @@ export function PageOutline({
         return prev === current ? prev : current;
       });
     };
+    const measureCaret = () => {
+      const caretId = headingForCaret();
+      if (caretId) {
+        setActiveId((prev) => (prev === caretId ? prev : caretId));
+      }
+    };
     resolveTargets();
-    measure();
-    const sub = merge(
+    const initialCaret = headingForCaret();
+    if (initialCaret) {
+      setActiveId(initialCaret);
+    } else {
+      measureScroll();
+    }
+    const scrollSub = merge(
       fromEvent(window, "scroll", { passive: true }),
       fromEvent(window, "resize", { passive: true }),
     )
       .pipe(auditTime(0, animationFrameScheduler))
-      .subscribe(measure);
-    return () => sub.unsubscribe();
+      .subscribe(measureScroll);
+    const caretSub = fromEvent(document, "selectionchange")
+      .pipe(auditTime(0, animationFrameScheduler))
+      .subscribe(measureCaret);
+    return () => {
+      scrollSub.unsubscribe();
+      caretSub.unsubscribe();
+    };
   }, [article, items]);
 
   if (items.length === 0) return null;
 
-  const togglePinned = () => {
-    setPinned((prev) => {
-      const next = !prev;
-      writeBoolPref(PINNED_STORAGE_KEY, next);
-      return next;
-    });
+  const scrollToTop = () => {
+    onUserNavigate?.();
+    if (window.location.hash) {
+      writeRoute(`${window.location.pathname}${window.location.search}`, {
+        state: history.state,
+      });
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setActiveId(items[0]?.id ?? null);
   };
 
   return (
-    <aside
-      className={pinned ? "page-outline" : "page-outline is-collapsed"}
-      aria-label="Document outline"
-      data-testid="page-outline"
-    >
-      <div className="page-outline-tick-rail" aria-hidden="true">
-        {items.map((item) => {
-          const here = presenceByItem.get(item.id) ?? [];
-          const isActive = activeId === item.id;
-          return (
-            <div key={item.id} className="page-outline-tick-row">
-              <span
-                className={`page-outline-tick-bar level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}
-              />
-              {here.map((p) => (
-                <span
-                  key={p.key}
-                  className="page-outline-tick-dot"
-                  style={{ "--peer-color": p.color.background } as import("react").CSSProperties}
-                />
-              ))}
-            </div>
-          );
-        })}
-      </div>
-
+    <aside className="page-outline" aria-label="Document outline" data-testid="page-outline">
       <nav className="page-outline-panel" aria-label="Table of contents">
         <div className="page-outline-header">
-          <span className="page-outline-title">Outline</span>
-          <div className="page-outline-actions">
-            <button
-              type="button"
-              className="page-outline-icon-btn"
-              aria-label={pinned ? "Collapse to tick rail" : "Pin outline open"}
-              aria-pressed={pinned}
-              title={pinned ? "Collapse to tick rail" : "Pin outline open"}
-              onClick={togglePinned}
-            >
-              {pinned ? (
-                <PanelLeftClose size={14} strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <PanelLeftOpen size={14} strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="page-outline-title"
+            title="Scroll to top"
+            onClick={scrollToTop}
+          >
+            Outline
+          </button>
         </div>
 
         <ul className="page-outline-list">
