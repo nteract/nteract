@@ -836,6 +836,7 @@ function vegaGuide(origin: string, { renderLinks }: MediaGuideSettings) {
     title: "Daily usage",
     view_type: "vega-lite",
     spec: {
+      width: "container",
       data: { name: "usage" },
       mark: "bar",
       encoding: {
@@ -857,6 +858,8 @@ The spec's data.name is a chart-local name; the outer data map binds it to a Pag
 ## Supported behavior
 
 Data references may be named datasets ({"name":"usage"}, bound to a Page source in data) or small inline data.values (spec <= 64 KiB, data omitted or {}). Inline datasets maps and URL data loading are not supported. Charts support interactive params (point and interval selections, bind: "scales" pan/zoom, and bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms, and multi-view compositions.
+
+Single-panel specs fill the Page column automatically when \`width\` is \`"container"\` or omitted; avoid hardcoded narrow pixel widths (such as \`520\`) that leave dead whitespace. Prefer vertical stacking (\`vconcat\` with a shared x-axis, or separate full-width views) over cramped side-by-side \`hconcat\` panels. Use \`quantitative\` or \`temporal\` x-axes (not \`ordinal\`) when intervals are uneven (for example, years \`0, 10, 20, 35, 50\`).
 
 A spec is limited to ${VIEW_SPEC_MAX_BYTES / 1024} KiB and each dataset to ${CHART_MAX_ROWS.toLocaleString("en-US")} input rows. Data-dependent or Vega-Lite compile errors appear when drawing, so verify in a browser after reading back the saved view${renderLinks ? `, as ${link(origin, "/llms/views.txt", "See what a view draws")} describes` : ""}.
 

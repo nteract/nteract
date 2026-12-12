@@ -112,6 +112,7 @@ test("/llms/rich-content.txt has the rich content section with the language menu
   assert.ok(guide.includes(richContentGuide()));
   for (const language of CODE_LANGUAGES) assert.ok(guide.includes(language), language);
   for (const op of editOps) assert.ok(guide.includes(op), op);
+  assert.match(guide, /Use <Icon \/> sparingly for semantic status markers and key callouts/);
   assert.match(editing, /"op": "set_node".*"checked": true/);
 });
 

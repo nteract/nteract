@@ -88,6 +88,12 @@ test("GET llms.txt is a compact index and every sub-guide is readable without au
   assert.ok(index.includes("## Guides"));
   assert.ok(index.includes("## Quick start"));
   assert.ok(index.includes("## Documents and permissions"));
+  assert.ok(
+    index.includes(
+      "Pages documents, named sources, and views sync live to open browsers via Automerge.",
+    ),
+  );
+  assert.ok(index.includes('"width":"container"'));
   // Every core and connect sub-guide is linked from /llms.txt and served with
   // matching headers and valid JSON examples.
   const served = { "/llms.txt": index };
