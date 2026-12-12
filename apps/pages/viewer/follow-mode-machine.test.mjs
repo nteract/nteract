@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as A from "@automerge/automerge";
+import { outlineItemForBlock, pageOutline } from "../model/page-outline.ts";
+import { richFromSource } from "../model/richtext-test-support.mjs";
 import { FOLLOW_MODE_IDLE, presenceParticipants, stepFollowMode } from "./follow-mode-machine.ts";
 
 test("stepFollowMode covers idle state across every event", () => {
@@ -174,4 +177,56 @@ test("presenceParticipants projects caretOffset for peers and agents", () => {
   assert.equal(list[0].caretOffset, 420);
   assert.equal(list[1].caretOffset, 88);
   assert.equal(list[1].name, "Kilo · Voice Scribe");
+});
+
+test("presenceParticipants resolves live Automerge cursor text targets without a progress report", () => {
+  let doc = A.init();
+  doc = A.change(doc, (draft) => {
+    draft.blocks = {
+      b1: {
+        position: "a0",
+        markdown: "## First Section\n\nAlpha prose.\n\n## Second Section\n\nBeta prose.",
+      },
+    };
+    richFromSource(draft, "b1");
+  });
+  const outline = pageOutline(doc);
+  const second = outline[1];
+  assert.equal(second.text, "Second Section");
+
+  const heads = A.getHeads(doc);
+  const cursor = A.getCursor(doc, ["blocks", "b1", "richText"], second.offset + 5, "after");
+
+  const list = presenceParticipants({
+    peers: [],
+    doc,
+    agents: [
+      {
+        key: "claude-live",
+        principal: "user:kilo:kyle",
+        displayName: "Kyle",
+        driver: "Claude Code",
+        presence: {
+          state: "active",
+          targets: [
+            {
+              kind: "text",
+              block_id: "b1",
+              start: cursor,
+              end: cursor,
+              heads,
+            },
+          ],
+        },
+        progress: [],
+      },
+    ],
+  });
+
+  assert.equal(list.length, 1);
+  assert.equal(list[0].caretOffset, second.offset + 5);
+  assert.equal(
+    outlineItemForBlock(outline, ["b1"], list[0].blockId, { caretOffset: list[0].caretOffset }),
+    second.id,
+  );
 });

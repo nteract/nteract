@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import "./page-outline.css";
 import { AgentMark, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { CommentAuthorPictures, ProfilePicture } from "./ProfilePicture.tsx";
@@ -114,7 +115,7 @@ export function usePageActivity(
   );
 
   const passages: ActivityPassage[] = resolveSelections ? progressPassages(session) : [];
-  const participants = presenceParticipants({ agents, peers, passages });
+  const participants = presenceParticipants({ agents, peers, passages, doc: session.doc ?? null });
   return {
     agents,
     peers,
@@ -370,7 +371,7 @@ export function PageActivity({
             }
             title="Show activity details"
           >
-            {overflowCount > 0 ? `+${overflowCount}` : "▾"}
+            {overflowCount > 0 ? `+${overflowCount}` : <ChevronDown size={13} aria-hidden="true" />}
           </summary>
           <div className="activity-popover">
             <ActivityList

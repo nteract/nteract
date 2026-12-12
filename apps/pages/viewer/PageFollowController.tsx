@@ -87,14 +87,11 @@ export function PageFollowController({
   }, [followed, session.doc]);
 
   // Drive presenceUpdated transitions whenever the followed participant moves
-  // or departs. Connected peer profiles keep a temporarily blurred peer
-  // (e.g. opening a toolbar) in `presentKeys` so Follow Mode does not drop.
+  // or departs. Keeps Follow Mode aligned with visible participants so the
+  // floating FollowBanner never disappears while Follow Mode is still active.
   useEffect(() => {
     if (followState.name !== "following") return;
     const presentKeys = new Set(participants.map((p) => p.key));
-    for (const peerId of Object.keys(session.profiles ?? {})) {
-      presentKeys.add(`peer:${peerId}`);
-    }
     const blockId = followed?.blockId ?? null;
     const next = stepFollowMode(followState, {
       type: "presenceUpdated",
@@ -117,15 +114,17 @@ export function PageFollowController({
         doc: session.doc,
       });
     }
-  }, [article, followState, participants, followed, outlineItemId, session.doc, session.profiles]);
+  }, [article, followState, participants, followed, outlineItemId, session.doc]);
 
-  // Cancel Follow Mode on intentional user scroll (wheel, touchmove, scroll
-  // keys) or Escape.
+  // Cancel Follow Mode on intentional document scroll (ignoring wheel inside
+  // the outline rail itself) or Escape.
   useEffect(() => {
     if (followState.name !== "following") return;
+    const outsideOutline = (event: Event) =>
+      !(event.target instanceof Element && event.target.closest(".page-outline"));
     const sub = merge(
-      fromEvent(window, "wheel", { passive: true }),
-      fromEvent(window, "touchmove", { passive: true }),
+      fromEvent(window, "wheel", { passive: true }).pipe(filter(outsideOutline)),
+      fromEvent(window, "touchmove", { passive: true }).pipe(filter(outsideOutline)),
       fromEvent<KeyboardEvent>(window, "keydown").pipe(
         filter((event) => event.key === "Escape" || SCROLL_KEYS.has(event.key)),
       ),

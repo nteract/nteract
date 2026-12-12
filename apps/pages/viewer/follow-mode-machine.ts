@@ -1,7 +1,12 @@
 // Explicit state machine for Follow Mode and unified participant presence
 // projection. Shared by the header avatar stack, the floating Follow Mode pill,
 // and the left-rail TOC presence pips.
-import { activityIdentity, type ResolvedPeerSelection } from "./activity.ts";
+import {
+  resolvePeerSelection,
+  type PresencePageDoc,
+  type ResolvedPeerSelection,
+} from "../model/presence.ts";
+import { activityIdentity } from "./activity.ts";
 import { presenceColor } from "./presence-color.ts";
 
 export type FollowModeState =
@@ -183,6 +188,7 @@ type ResolvedPassageLike = {
 function agentPrimaryTarget(
   agent: AgentLike,
   passagesByProgress: ReadonlyMap<string, { blockId: string; caretOffset: number | null }>,
+  doc?: PresencePageDoc | null,
 ): { blockId: string | null; caretOffset: number | null } {
   for (const item of agent.progress ?? []) {
     const resolved = passagesByProgress.get(item.progress_id);
@@ -190,10 +196,26 @@ function agentPrimaryTarget(
   }
   for (const target of agent.presence?.targets ?? []) {
     if (typeof target.block_id === "string" && target.block_id.length > 0) {
-      return {
-        blockId: target.block_id,
-        caretOffset: typeof target.start_utf16 === "number" ? target.start_utf16 : null,
-      };
+      if (typeof target.start_utf16 === "number") {
+        return { blockId: target.block_id, caretOffset: target.start_utf16 };
+      }
+      if (doc && target.kind === "text") {
+        const resolved = resolvePeerSelection(doc, target) as {
+          status?: string;
+          caret_utf16?: number;
+          start_utf16?: number;
+        } | null;
+        if (resolved?.status === "attached") {
+          const offset =
+            typeof resolved.caret_utf16 === "number"
+              ? resolved.caret_utf16
+              : typeof resolved.start_utf16 === "number"
+                ? resolved.start_utf16
+                : null;
+          return { blockId: target.block_id, caretOffset: offset };
+        }
+      }
+      return { blockId: target.block_id, caretOffset: null };
     }
   }
   for (const item of agent.progress ?? []) {
@@ -224,10 +246,12 @@ export function presenceParticipants({
   agents,
   peers,
   passages = [],
+  doc = null,
 }: {
   agents: readonly AgentLike[];
   peers: readonly PeerLike[];
   passages?: readonly ResolvedPassageLike[];
+  doc?: PresencePageDoc | null;
 }): PresenceParticipant[] {
   const result: PresenceParticipant[] = [];
   const passagesByProgress = new Map<string, { blockId: string; caretOffset: number | null }>();
@@ -305,7 +329,7 @@ export function presenceParticipants({
     );
     const rawState = agent.presence?.state ?? (agent.progress.length > 0 ? "active" : "idle");
     const status = AGENT_STATE_LABEL[rawState] ?? "Active";
-    const { blockId, caretOffset } = agentPrimaryTarget(agent, passagesByProgress);
+    const { blockId, caretOffset } = agentPrimaryTarget(agent, passagesByProgress, doc);
 
     result.push(
       Object.freeze({

@@ -220,8 +220,7 @@
 .follow-banner {
   position: fixed;
   top: calc(var(--page-header-height, 56px) + var(--status-stack-height, 0px) + 10px);
-  left: 50%;
-  transform: translateX(-50%);
+  right: 16px;
   z-index: 45;
   display: inline-flex;
   align-items: center;
@@ -234,7 +233,7 @@
   box-shadow: var(--shadow-popover);
   font-size: 0.78125rem;
   line-height: 1.2;
-  max-width: min(360px, calc(100vw - 24px));
+  max-width: min(420px, calc(100vw - 32px));
 }
 
 .follow-banner-dot {
@@ -307,7 +306,7 @@
 .page-outline-tick-bar {
   height: 2.5px;
   border-radius: 2px;
-  background: var(--border);
+  background: color-mix(in oklab, var(--muted-foreground) 42%, transparent);
   transition: background 120ms ease;
 }
 
@@ -629,14 +628,14 @@
 }
 
 .page-outline-pip {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border-radius: 999px;
   background: var(--peer-color, var(--primary));
   color: var(--peer-fg, var(--primary-foreground));
   font: inherit;
-  font-size: 0.5625rem;
+  font-size: 0.5rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   display: inline-grid;
