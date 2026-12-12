@@ -819,9 +819,16 @@ details.document-actions > div button {
   .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"]) {
     max-width: var(--stage-max-width);
   }
+  /* Editable Pages turn <article> into a column flex container; give article
+     chrome width: 100% so margin-inline: auto centers the 960px track instead
+     of shrink-wrapping and centering breadcrumbs, project eyebrow and sources. */
   .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"])
     article
-    > :not(.page-block),
+    > :not(.page-block, .sr-only, .heading-anchor) {
+    width: 100%;
+    max-width: var(--prose-max-width);
+    margin-inline: auto;
+  }
   .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"])
     :is(wg-content, :where(.preview-content))
     > :not([data-wide="true"]) {
@@ -1938,7 +1945,7 @@ details.account-actions > div a:hover {
 }
 /* Quiet non-clickable Project eyebrow above a Project's title. */
 .project-eyebrow {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.35rem;
   font-weight: 500;
