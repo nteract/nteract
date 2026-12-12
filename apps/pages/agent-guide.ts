@@ -424,8 +424,10 @@ your client said about itself. They show under the authenticated account, are
 not verified identity, and grant nothing. Send them in one of two ways:
 
 - \`_meta.agent\` with \`name\` (at most 80 characters), \`model\` (at most 120),
-  \`icon\` (a curated Lucide icon name, such as \`mic\`, \`graduation-cap\`, or
-  \`feather\`) and optionally \`id\` (not stored). On an MCP request put it in the
+  \`icon\` (for custom agents and personas: a curated Lucide icon name such as
+  \`mic\`, \`graduation-cap\`, or \`feather\`; omit for built-in harnesses like
+  Claude Code, Kilo, Codex, ChatGPT, or OpenCode, which already get their own
+  brand mark) and optionally \`id\` (not stored). On an MCP request put it in the
   tool call params: \`"params": {"name": "manage_page_comment", "arguments": {...},
   "_meta": {"agent": {"name": "release agent", "model": "gpt-5", "icon": "mic"}}}\`.
   On \`POST /api/tools\` put it beside \`operation\` and \`arguments\`:
@@ -453,10 +455,13 @@ Three optional headers identify the agent in a Page:
 - X-Pages-Agent: a short session label, such as "release agent", at most 80
   characters. A blank value means no label. A longer label, or one with a
   control character, refuses every call with invalid_agent_label (400).
-- X-Pages-Agent-Icon: a curated Lucide icon name for the agent's avatar in
-  presence, the outline and comments, such as "mic", "audio-lines",
-  "graduation-cap" or "feather". Unknown names silently fall back to the
-  driver mark or initials. See /llms/rich-content.txt for the full icon list.
+- X-Pages-Agent-Icon: a curated Lucide icon name for custom agents and
+  personas (such as "mic", "audio-lines", "graduation-cap" or "feather").
+  Built-in harnesses (Claude Code, Kilo, Codex, ChatGPT, OpenCode, Cursor,
+  Copilot, etc.) already get their own brand mark—leave this unset unless
+  you are building a custom agent or persona. Unknown names silently fall
+  back to the driver mark or initials. See /llms/rich-content.txt for the
+  full icon list.
 
 A caret then reads "Kyle's Kilo · release agent". These labels are
 self-declared. Pages always shows them under the account the credential
@@ -1510,8 +1515,10 @@ account and client, each MCP session already gets its own caret: Pages hands out
 an Mcp-Session-Id on initialize, and your client echoes it. Revision 2026-07-28
 has no sessions, so its requests share one caret per client name and version
 from the clientInfo in params._meta. An X-Pages-Agent label names the session ("Kyle's Kilo · release agent"), and
-X-Pages-Agent-Icon (or \`_meta.agent.icon\`) picks a curated Lucide avatar glyph
-(such as \`mic\` or \`graduation-cap\`; see ${link(origin, "/llms/rich-content.txt", "Rich content")}
+for custom agents or personas X-Pages-Agent-Icon (or \`_meta.agent.icon\`) picks
+a curated Lucide avatar glyph (such as \`mic\` or \`graduation-cap\`; built-in
+harnesses like Claude Code, Kilo, Codex, ChatGPT, and OpenCode already have
+brand marks and don't need it—see ${link(origin, "/llms/rich-content.txt", "Rich content")}
 for the icon list and ${link(origin, "/llms/connect.txt", "Connect your agent")}
 for headers). Use these tools for document work; /api/sync is a binary native client protocol,
 not a JSON editing endpoint.

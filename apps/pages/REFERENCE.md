@@ -1477,10 +1477,12 @@ authenticated account, never verified identity or a permission grant):
 
 - **Headers:** API-key recipes send `X-Pages-Driver` (the harness, e.g., Kilo),
   an optional `X-Pages-Agent` session label (max 80 characters; blank means
-  none), and an optional `X-Pages-Agent-Icon` curated Lucide icon name (e.g.,
-  `mic`, `audio-lines`, `graduation-cap`, `feather`; unknown names silently
-  fall back). Kilo's recipe sets `"X-Pages-Agent": "{env:PAGES_AGENT}"`, with
-  each worktree setting `PAGES_AGENT` in `.envrc`.
+  none), and—for custom agents and personas—an optional `X-Pages-Agent-Icon`
+  curated Lucide icon name (e.g., `mic`, `audio-lines`, `graduation-cap`,
+  `feather`; built-in harnesses like Claude Code, Kilo, Codex, ChatGPT, and
+  OpenCode already render their own brand mark, and unknown names silently fall
+  back). Kilo's recipe sets `"X-Pages-Agent": "{env:PAGES_AGENT}"`, with each
+  worktree setting `PAGES_AGENT` in `.envrc`.
 - **Structured assertions (`_meta.agent`):** tool clients can assert `{name,
   model, id, icon}` (max 80, 120, and 128 characters for `name`/`model`/`id`;
   canonical catalog name for `icon`; no control or bidi characters) in MCP
