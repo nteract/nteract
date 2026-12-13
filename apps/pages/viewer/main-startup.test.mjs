@@ -2164,6 +2164,11 @@ test("the account menu shows memberships and keeps a personal email in the name'
   history.replaceState(null, "", "/pages");
   let accountMenu = {
     organizations: ["Anaconda", "Example Labs"],
+    links: [
+      { label: "Account settings", href: "https://account.example/settings" },
+      { label: "Unsafe", href: "javascript:alert(1)" },
+      { label: "Profile", href: "https://account.example/profile" },
+    ],
     picture: "https://auth.example/p.jpg",
   };
   let identity = { principal: "work", displayName: "Example Person" };
@@ -2180,6 +2185,14 @@ test("the account menu shows memberships and keeps a personal email in the name'
   assert.equal(name().hasAttribute("title"), false);
 
   const summary = document.querySelector(".account-actions summary");
+  const links = () => [...document.querySelectorAll('.account-actions a:not([href="/connect"])')];
+  assert.deepEqual(
+    links().map((link) => link.href),
+    ["https://account.example/settings", "https://account.example/profile"],
+  );
+  assert.match(links()[0].textContent, /Account settings/);
+  assert.equal(links()[0].target, "_blank");
+  assert.equal(links()[0].rel, "noopener noreferrer");
   const img = summary.querySelector("img");
   assert.equal(img.src, accountMenu.picture);
   assert.equal(img.className, "account-avatar");
@@ -2191,6 +2204,7 @@ test("the account menu shows memberships and keeps a personal email in the name'
   await sessionCheck();
   assert.equal(name().textContent, "Example Person");
   assert.equal(name().title, accountMenu.email);
+  assert.equal(links().length, 0);
   assert.equal(document.querySelector(".account-actions summary").title, "Account");
 
   identity.displayName = accountMenu.email;

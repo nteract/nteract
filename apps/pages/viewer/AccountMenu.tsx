@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { LogOut, Plug, Unplug, UserRound } from "lucide-react";
+import { ArrowUpRight, LogOut, Plug, Unplug, UserRound } from "lucide-react";
+import { accountLinks, type AccountLink } from "../shared/account-links.ts";
 import { AppearanceControls } from "./AppearanceControls.tsx";
 import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
 import { ProfilePicture } from "./ProfilePicture.tsx";
@@ -13,7 +14,11 @@ export type Owner = {
   [key: string]: unknown;
 };
 
-export type MenuAccount = Owner & { organizations?: string[]; picture?: string };
+export type MenuAccount = Owner & {
+  organizations?: string[];
+  picture?: string;
+  links?: AccountLink[];
+};
 
 const LazyConnectedAgents = lazyDialog((module) => module.ConnectedAgents);
 
@@ -43,6 +48,9 @@ export function AccountMenu({
   onSignedOut,
 }: AccountMenuProps) {
   const accountDisclosure = useDismissibleDisclosure();
+  function closeMenu() {
+    if (accountDisclosure.current) accountDisclosure.current.open = false;
+  }
   // The Connected agents dialog, opened from the account menu.
   const [agentsOpen, setAgentsOpen] = useState(false);
   // The host advertised account controls but its list route answered 404,
@@ -73,22 +81,27 @@ export function AccountMenu({
                 </span>
               )}
             </p>
+            {accountLinks(account.links).map(({ label, href }) => (
+              <a
+                key={href}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={closeMenu}
+              >
+                <ArrowUpRight size={16} aria-hidden="true" /> {label}
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            ))}
             <AppearanceControls />
-            <a
-              href="/connect"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => {
-                if (accountDisclosure.current) accountDisclosure.current.open = false;
-              }}
-            >
+            <a href="/connect" target="_blank" rel="noopener noreferrer" onClick={closeMenu}>
               <Plug size={16} aria-hidden="true" /> Connect an agent
               <span className="sr-only"> (opens in a new tab)</span>
             </a>
             {controls && !agentsMissing && (
               <button
                 onClick={() => {
-                  if (accountDisclosure.current) accountDisclosure.current.open = false;
+                  closeMenu();
                   setAgentsOpen(true);
                 }}
               >
