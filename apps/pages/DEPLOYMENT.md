@@ -2076,6 +2076,31 @@ unset or empty, no extra `<link>` is injected and no extra request is made.
 Unknown property names and unsafe values (`url(...)`, `expression(...)`, `;`,
 braces, control characters) are silently ignored.
 
+## Account menu links
+
+Set `PAGES_ACCOUNT_LINKS` in the Pages Worker's `vars` to link signed-in
+people to the deployment's own account controls. A provider with one
+destination can supply just one entry. Omit the variable to show no extra links.
+
+```json
+{
+  "PAGES_ACCOUNT_LINKS": [
+    { "label": "Account settings", "href": "https://app.example.org/account" },
+    { "label": "Profile and API keys", "href": "https://app.example.org/profile" }
+  ]
+}
+```
+
+Use static HTTPS URLs without credentials or secrets. The first two distinct
+valid destinations appear in order and open in new tabs without a referrer.
+Labels are plain text up to 40 characters. Invalid entries are ignored. For
+local development, pass the array as JSON text to `pnpm dev`.
+
+Only the browser session's private `accountMenu` receives these links. The
+destination handles its own login. No identity, token or return URL is appended.
+The OpenID Connect `profile` claim can point to a public profile, so Pages
+doesn't use it to choose a settings destination.
+
 ## White-label brand wordmark and mark
 
 Deployments can override the product wordmark, tab title, favicon, and

@@ -882,12 +882,23 @@ test("the private browser menu shows organization names or the signed-in person'
   assert.deepEqual(personal.accountMenu, { email: another.verifiedEmail });
   assert.deepEqual(Object.keys(personal.identity).sort(), ["displayName", "driver", "principal"]);
   assert.equal((await status(await browserSignIn(env, kilo, person([])))).accountMenu, undefined);
-  assert.equal((await status(cookie)).accountMenu.organizations.length, 2);
+  const links = [{ label: "Profile", href: "https://app.example/profile" }];
+  env.PAGES_ACCOUNT_LINKS = links;
+  const configured = await status(cookie);
+  assert.deepEqual(configured.accountMenu, { organizations: [sentinel.name, second.name], links });
+  assert.equal(configured.identity.links, undefined);
+  assert.deepEqual((await status(personalCookie)).accountMenu, {
+    email: another.verifiedEmail,
+    links,
+  });
+  env.PAGES_ACCOUNT_LINKS = "{";
+  assert.deepEqual((await status(cookie)).accountMenu, member.accountMenu);
   assert.ok(!lines.join("\n").includes(another.verifiedEmail));
 });
 
 test("only the browser session reads the account menu: a bearer credential gets neither field", async (t) => {
   const { env, kilo } = await fixture(t);
+  env.PAGES_ACCOUNT_LINKS = [{ label: "Profile", href: "https://app.example/profile" }];
   const session = (headers) => worker.fetch(request("/api/auth/session", headers), env);
   const member = { ...person([sentinel]), verifiedEmail: "member@example.test" };
   const personal = { ...person([]), verifiedEmail: "personal@example.test" };

@@ -623,6 +623,11 @@ test("a stored session from before client binding requires a fresh sign-in", asy
 
 test("a renewal keeps the name and profile picture authsu gave at sign-in", async (t) => {
   const f = await fixture(t);
+  const links = [
+    { label: "Account", href: "https://example.org/account" },
+    { label: "Profile and keys", href: "https://example.org/profile" },
+  ];
+  f.env.PAGES_ACCOUNT_LINKS = JSON.stringify(links);
   const picture = `${f.authsu.origin}/api/pictures/one`;
   f.authsu.claims((claims) => ({ ...claims, picture }));
   const started = await begin(f);
@@ -637,6 +642,7 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   const body = await status.json();
   assert.equal(body.identity.displayName, "Ada");
   assert.equal(body.accountMenu.picture, picture);
+  assert.deepEqual(body.accountMenu.links, links);
   assert.equal(body.identity.picture, undefined);
   assert.equal((await authsuProfilePictures(f.env, [principal])).get(principal), picture);
   assert.equal(f.authsu.exchanges().filter((e) => e.grant_type === "refresh_token").length, 1);

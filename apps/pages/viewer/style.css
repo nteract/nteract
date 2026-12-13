@@ -556,6 +556,11 @@ details.document-actions > div {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
 }
+details.account-actions > div {
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+  max-width: calc(100vw - 2rem);
+}
 .appearance-controls {
   min-width: min(260px, calc(100vw - 64px));
   margin: 0.4rem 0 0.6rem;
@@ -1781,7 +1786,7 @@ details.account-actions > div a {
   padding: 0.55rem 0.75rem;
   border-radius: 0.5rem;
   text-decoration: none;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 details.account-actions > div a:hover {
   background: var(--accent);

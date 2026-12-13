@@ -1,4 +1,5 @@
 import { readServerAccountEmail } from "@nteract/session";
+import { type AccountLink, accountLinks } from "../shared/account-links.ts";
 import { identityProvider } from "../identity-provider.ts";
 import { authsuIssuer } from "./authsu-config.ts";
 import { recordOidcEvent } from "./auth-events.ts";
@@ -14,6 +15,7 @@ export type BrowserAccountIdentity = Omit<PagesIdentity, "organizations"> & {
 };
 export type BrowserAccountMenuResult = {
   accountMenu?: {
+    links?: AccountLink[];
     organizations?: string[];
     email?: string;
     picture?: string;
@@ -49,6 +51,15 @@ export function localPictureOrigin(env: PagesEnv): string | null {
     : null;
 }
 
+// Wrangler supplies a JSON binding, local .dev.vars supplies text.
+function configuredLinks(value: unknown): AccountLink[] {
+  try {
+    return accountLinks(typeof value === "string" ? JSON.parse(value) : value);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Private shell metadata for /api/auth/session, separate from the identity peers see.
  */
@@ -65,12 +76,16 @@ export async function browserAccountMenu(
         typeof org.name === "string" && org.name !== org.id && !org.name.includes("@"),
     )
     .map(({ name }) => name);
-  const picture = identity.avatarUrl ? { picture: identity.avatarUrl } : {};
-  if (names.length) return { accountMenu: { organizations: names, ...picture } };
-  const session = await rememberedServerAppSession(env, request);
-  if (!session || session.principal !== identity.principal) return {};
-  const email = await readServerAccountEmail(env as unknown as AppSessionEnvironment, session);
-  return email || identity.avatarUrl
-    ? { accountMenu: { ...(email && { email }), ...picture } }
-    : {};
+  const menu: NonNullable<BrowserAccountMenuResult["accountMenu"]> = {};
+  const links = configuredLinks(env.PAGES_ACCOUNT_LINKS);
+  if (links.length) menu.links = links;
+  if (identity.avatarUrl) menu.picture = identity.avatarUrl;
+  if (names.length) menu.organizations = names;
+  else {
+    const session = await rememberedServerAppSession(env, request);
+    if (!session || session.principal !== identity.principal) return {};
+    const email = await readServerAccountEmail(env as unknown as AppSessionEnvironment, session);
+    if (email) menu.email = email;
+  }
+  return Object.keys(menu).length ? { accountMenu: menu } : {};
 }

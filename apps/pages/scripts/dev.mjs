@@ -50,6 +50,11 @@ await writeFile(
     ...(process.env.PAGES_SEARCH_INDEX
       ? [`PAGES_SEARCH_INDEX=${process.env.PAGES_SEARCH_INDEX}`]
       : []),
+    // celld strips outer quotes but preserves the backslashes in nested JSON.
+    // Keep this binding on one line without double-encoding the array.
+    ...(process.env.PAGES_ACCOUNT_LINKS
+      ? [`PAGES_ACCOUNT_LINKS=${JSON.stringify(JSON.parse(process.env.PAGES_ACCOUNT_LINKS))}`]
+      : []),
     "NOTEBOOK_CLOUD_OIDC_FLOW=server",
     `NOTEBOOK_CLOUD_PUBLIC_ORIGIN=${origin}`,
     `NOTEBOOK_CLOUD_OIDC_ISSUER=${origin}/dev/oidc`,
@@ -62,6 +67,7 @@ await writeFile(
       "PAGES_AUTHSU_RESOURCE",
       "PAGES_AUTHSU_PRINCIPAL_NAMESPACE",
       "PAGES_SIGNED_OUT_HOME",
+      "PAGES_BRAND_NAME",
     ]
       .filter((key) => process.env[key])
       .map((key) => `${key}=${JSON.stringify(process.env[key])}`),
