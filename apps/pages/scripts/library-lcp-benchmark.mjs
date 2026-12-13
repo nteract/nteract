@@ -48,7 +48,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { startEdgeProxy } from "./edge-proxy.mjs";
+import { proxyBrowserArgs, startEdgeProxy } from "./edge-proxy.mjs";
 
 const origin = process.env.PAGES_ORIGIN;
 assert.ok(origin, "PAGES_ORIGIN is required");
@@ -90,12 +90,7 @@ let current = null;
 const proxy = await startEdgeProxy(origin, { http2: HTTP2, viewer: () => current?.dir ?? null });
 const browser = await chromium.launch({
   headless: true,
-  args: [
-    "--no-proxy-server",
-    // The HTTP/2 proxy's certificate is self-signed.
-    "--ignore-certificate-errors",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
+  args: proxyBrowserArgs(proxy.spki),
 });
 
 async function tool(page, operation, args = {}) {
@@ -303,7 +298,6 @@ try {
     const context = await browser.newContext({
       storageState,
       viewport: VIEWPORT,
-      ignoreHTTPSErrors: true,
     });
     await context.addInitScript(INSTRUMENT);
     await context.addInitScript(CLICK, BODY_TEXT);

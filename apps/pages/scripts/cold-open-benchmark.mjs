@@ -29,6 +29,7 @@
 // Static assets pass through a loopback proxy that compresses like the
 // Cloudflare edge (brotli for text and WASM), since celld dev serves them
 // uncompressed and Fast 3G would otherwise measure bytes no user downloads.
+import { proxyBrowserArgs } from "./edge-proxy.mjs";
 import { cpuSample, figureTimings, probeFigure } from "./cold-open-probe.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -66,10 +67,7 @@ assert.equal(new URL(proxyOrigin).hostname, "localhost");
 // ---- Fixture Page -----------------------------------------------------------
 const browser = await chromium.launch({
   headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
+  args: proxyBrowserArgs(process.env.PAGES_PROXY_SPKI),
 });
 const { source_sha, source_dirty, build_id } = JSON.parse(
   await readFile(new URL("../dist/build-receipt.json", import.meta.url), "utf8"),
@@ -446,8 +444,6 @@ const INSTRUMENT = `(() => {
 async function measure(scenario, run, edit = false) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
-    // The loopback HTTP/2 proxy generates a certificate for this run.
-    ignoreHTTPSErrors: new URL(proxyOrigin).protocol === "https:",
     isMobile: false,
     storageState: scenario === "reopen" ? checkpoint : undefined,
   });
