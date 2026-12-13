@@ -72,9 +72,9 @@ function OutlinePresencePips({
         const mark = avatar || icon ? null : fallbackMark;
         const isAgent = p.kind === "agent" || fallbackMark !== null;
         const pipFallback = fallbackIcon ? (
-          <AgentIcon icon={fallbackIcon} size={11} strokeWidth={2.3} />
+          <AgentIcon icon={fallbackIcon} size={10} strokeWidth={2.2} />
         ) : fallbackMark ? (
-          <AgentMark mark={fallbackMark} size={markHasTile(fallbackMark) ? 14 : 11} />
+          <AgentMark mark={fallbackMark} size={markHasTile(fallbackMark) ? 14 : 10} />
         ) : (
           p.initials.slice(0, 2)
         );
@@ -118,9 +118,9 @@ function OutlinePresencePips({
                 }
               />
             ) : icon ? (
-              <AgentIcon icon={icon} size={11} strokeWidth={2.3} />
+              <AgentIcon icon={icon} size={10} strokeWidth={2.2} />
             ) : mark ? (
-              <AgentMark mark={mark} size={markHasTile(mark) ? 14 : 11} />
+              <AgentMark mark={mark} size={markHasTile(mark) ? 14 : 10} />
             ) : (
               p.initials.slice(0, 2)
             )}

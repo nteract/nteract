@@ -267,7 +267,7 @@ function PresenceAvatarButton({
     : `Follow ${participant.name} (${participant.status})`;
 
   const avatarFallback = fallbackIcon ? (
-    <AgentIcon icon={fallbackIcon} size={13} />
+    <AgentIcon icon={fallbackIcon} size={14} />
   ) : fallbackMark ? (
     <AgentMark mark={fallbackMark} size={markHasTile(fallbackMark) ? 20 : 14} />
   ) : (
@@ -299,7 +299,7 @@ function PresenceAvatarButton({
           onError={() => setFailedAvatar(avatar)}
         />
       ) : icon ? (
-        <AgentIcon icon={icon} size={13} />
+        <AgentIcon icon={icon} size={14} />
       ) : mark ? (
         <AgentMark mark={mark} size={markHasTile(mark) ? 20 : 14} />
       ) : (

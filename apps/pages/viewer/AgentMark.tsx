@@ -329,11 +329,16 @@ export function AgentMark({
 
   const ref = (fill: string | undefined) =>
     fill?.startsWith("url(#") ? `url(#${prefix}-${fill.slice(5, -1)})` : fill;
+  // Inline width/height style keeps the requested size inside `<button>`/`<summary>`
+  // elements where `@layer base { button svg { width: 18px; height: 18px; } }`
+  // otherwise overrides SVG presentation attributes.
+  const box = { width: size, height: size };
   return (
     <svg
       className={classes}
       width={size}
       height={size}
+      style={box}
       viewBox="0 0 24 24"
       fill="currentColor"
       aria-hidden="true"
@@ -397,11 +402,13 @@ export function AgentIcon({
   const nodes = icon ? ICON_NODES[icon] : undefined;
   if (!nodes) return null;
   const classes = "agent-icon agent-icon-" + icon + (className ? " " + className : "");
+  const box = { width: size, height: size };
   return (
     <svg
       className={classes}
       width={size}
       height={size}
+      style={box}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -409,6 +416,7 @@ export function AgentIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      focusable="false"
     >
       {nodes.map(([tag, attrs], index) => createElement(tag, { key: index, ...attrs }))}
     </svg>
