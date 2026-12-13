@@ -21,7 +21,7 @@ import { isAgentAuthor } from "../model/comment-actor.ts";
 import { agentPictureKey, agentProfileLabel, agentProfileSlug } from "../shared/agent-avatars.ts";
 import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
-import { readSource } from "../model/sources-doc.ts";
+import { listSources, readSource } from "../model/sources-doc.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
 import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/document-types.ts";
 import { readTargets, writeTargets } from "../model/agent-presence.ts";
@@ -635,6 +635,28 @@ export async function run(
       });
     }
     const state = pageState(host.metadata);
+    // Breadcrumb enrichment is a passive read. Do not claim invitations,
+    // record an open or load source text on behalf of a Page reader.
+    if (url.pathname === "/internal/project-modules") {
+      const { owner, page_id } = await pageArguments(request);
+      if (state !== "active" || host.metadata?.owner !== owner || host.metadata?.pageId !== page_id)
+        throw spaceNotFound();
+      loadedPageValue(host.policy, "access policy").account(identity);
+      const unopened = host.formatRefusal();
+      if (unopened) throw unopened;
+      const modules = listSources(host.sourcesView()).filter(
+        (s) => s.media_type === "text/javascript",
+      );
+      const limit = 6;
+      return json({
+        modules: modules.slice(0, limit).map(({ source_id, name, source_revision }) => ({
+          source_id,
+          name,
+          source_revision,
+        })),
+        more: modules.length > limit,
+      });
+    }
     // claimInvitation ignores trashed records, so the ACL stays unchanged.
     // A render route writes nothing but its consumed id, and its identity
     // stands for a minter, never a person accepting an invitation. An

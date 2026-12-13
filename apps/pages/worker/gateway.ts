@@ -9,6 +9,7 @@ import {
 } from "./deployment-theme.ts";
 import { deploymentBrandAssetResponse, injectDeploymentBrand } from "./deployment-brand.ts";
 import { mixedImageRead } from "./mixed-image-read.ts";
+import { DEFAULT_READ_BYTES } from "./tool-reads.ts";
 import type { ImageManifest } from "../model/read-content.ts";
 import { isMap } from "../model/view-record.ts";
 import {
@@ -719,7 +720,7 @@ async function invoke(
         body.project_id = projectId;
         // Project content is excluded from render links.
         delete body.preview;
-      } else await locationView(request, env, body, signal);
+      } else await locationView(request, env, body, signal, args);
       if (
         operation === "read_page" &&
         args.include_images === true &&
@@ -1088,6 +1089,29 @@ async function renderRoute(
   ]);
 }
 
+const moduleHintFields = new Set([
+  "page_id",
+  "include_content",
+  "comments",
+  "sources",
+  "views",
+  "include_images",
+  "max_images",
+  "max_image_bytes",
+  "outline_offset",
+  "outline_limit",
+  "max_bytes",
+]);
+
+// The Page host already validated these arguments. Clients that spell out
+// defaults or choose a shorter first outline still get module hints. Avoid
+// the extra hop on targeted reads, later pages and reduced byte budgets.
+function canSuggestModules(args: Args): boolean {
+  if (args.include_images === true || args.outline_offset) return false;
+  if (typeof args.max_bytes === "number" && args.max_bytes < DEFAULT_READ_BYTES) return false;
+  return Object.keys(args).every((key) => moduleHintFields.has(key));
+}
+
 /**
  * Add what the caller may see of a read_page result's location. The Page
  * admitted the caller's read and names its owner. The owner's Catalog, the
@@ -1099,22 +1123,30 @@ async function renderRoute(
  * reveals its Project. This runs in the stateless gateway: a Page never calls
  * its owner's Catalog.
  */
-async function locationView(request: Request, env: GatewayEnv, body: Args, signal: AbortSignal) {
+async function locationView(
+  request: Request,
+  env: GatewayEnv,
+  body: Args,
+  signal: AbortSignal,
+  args: Args,
+) {
   const owner = body._owner;
   delete body._owner;
   body.kind = "page";
   body.breadcrumbs = [];
   // Each read, body included, is bounded by its own timeout and by the
   // request's deadline. Only the request deadline ends the whole view.
-  const readable = async (namespace: GatewayEnv["PAGES"], name: string, outbound: Request) => {
+  const readable = async (
+    namespace: GatewayEnv["PAGES"],
+    name: string,
+    outbound: Request,
+    timeout = catalogIndexTimeouts.verify,
+  ) => {
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
     if (signal.aborted) abort();
     else signal.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(
-      () => controller.abort(new Error("Location read timed out")),
-      catalogIndexTimeouts.verify,
-    );
+    const timer = setTimeout(() => controller.abort(new Error("Location read timed out")), timeout);
     try {
       const response = await untilAborted(
         namespace.getByName(name).fetch(outbound, { signal: controller.signal }),
@@ -1182,10 +1214,38 @@ async function locationView(request: Request, env: GatewayEnv, body: Args, signa
     // A Project's content document reads as the Project itself, only for a
     // caller who can read the Project.
     if (location.content) body.kind = "project";
+    else if (
+      location.state === "active" &&
+      space.owner === owner &&
+      space.space_id === location.space_id &&
+      validPageId(space.document_id) &&
+      canSuggestModules(args)
+    ) {
+      const hints = await readable(
+        env.PAGES,
+        space.document_id,
+        forwarded(request, "/internal/project-modules", { owner, page_id: space.document_id }),
+        // A cold Project must not hold a Page read for the full location timeout.
+        Math.min(500, catalogIndexTimeouts.verify),
+      );
+      if (Array.isArray(hints?.modules) && hints.modules.length) {
+        body.project_sources = hints.modules;
+        if (hints.more) body.project_sources_more = true;
+      }
+    }
     // The whole chain is visible to whoever can read the Project in this build.
     if (reachedRoot) chain.unshift({ kind: "space", space_id: space.space_id, title: space.title });
   }
   body.breadcrumbs = chain;
+  // Never displace requested content to fit optional hints. Count the
+  // complete location and both hint fields, including UTF-8 module names.
+  if (body.project_sources) {
+    const budget = typeof args.max_bytes === "number" ? args.max_bytes : DEFAULT_READ_BYTES;
+    if (new TextEncoder().encode(JSON.stringify(body)).byteLength > budget) {
+      delete body.project_sources;
+      delete body.project_sources_more;
+    }
+  }
 }
 
 /** Operation names a usage event may record: internal operations, the

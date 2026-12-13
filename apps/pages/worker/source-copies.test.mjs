@@ -2,9 +2,11 @@
 // over real Catalog, Project and Page hosts (projects-fixture.mjs).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Bucket } from "./source-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
 import { imageAssetKey, persistPageAsset } from "./image-assets.ts";
 import { MAX_SOURCE_COPIES } from "./source-copies.ts";
+import { DEFAULT_READ_BYTES } from "./tool-reads.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const origin = "https://pages.invalid";
@@ -29,48 +31,8 @@ const MODULE_V2 = 'export function render({ el }) { el.textContent = "pareto v2"
 const MODULE_TAILORED = 'export function render({ el }) { el.textContent = "inkling custom"; }\n';
 const STYLE_V1 = ".pareto { color: inherit; }\n";
 
-class Bucket {
-  objects = new Map();
-  calls = [];
-  async head(key) {
-    this.calls.push(["head", key]);
-    return this.objects.get(key) ?? null;
-  }
-  async put(key, bytes, options) {
-    this.calls.push(["put", key]);
-    if (this.objects.has(key)) return null;
-    const object = {
-      key,
-      bytes: bytes.slice(),
-      size: bytes.length,
-      httpEtag: '"etag"',
-      ...options,
-    };
-    this.objects.set(key, object);
-    return object;
-  }
-  async get(key, options) {
-    this.calls.push(["get", key]);
-    const object = this.objects.get(key);
-    if (!object) return null;
-    const range = options?.range;
-    const slice =
-      range && typeof range.offset === "number" && typeof range.length === "number"
-        ? object.bytes.slice(range.offset, range.offset + range.length)
-        : object.bytes;
-    return {
-      ...object,
-      body: new Blob([slice]).stream(),
-      arrayBuffer: async () => slice.slice().buffer,
-    };
-  }
-  async delete(keys) {
-    for (const key of [keys].flat()) this.objects.delete(key);
-  }
-}
-
-async function setup(t) {
-  const w = await world(t);
+async function setup(t, options) {
+  const w = await world(t, options);
   w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = origin;
   const bucket = (w.env.PAGES_ASSETS = new Bucket());
   return { w, bucket };
@@ -85,6 +47,97 @@ async function readRev(w, actor, selector) {
   assert.equal(res.status, 200, JSON.stringify(res.body));
   return res.body.revision;
 }
+
+test("Project module hints are bounded, optional, and separate from the Page's own sources", async (t) => {
+  const { w } = await setup(t, { kilo: {} });
+  const { project_id, document_id } = await w.createProject();
+  const { page_id } = (await w.createPage({ project_id })).body;
+  const read = (args = {}) => w.call("owner", "read_page", { page_id, ...args });
+  assert.equal((await read()).body.project_sources, undefined);
+  const seeded = await w.call("owner", "edit_page", {
+    project_id,
+    revision: await readRev(w, "owner", { project_id }),
+    nonce: w.key(),
+    operations: Array.from({ length: 7 }, (_, i) => ({
+      op: "set_source",
+      source_id: "chart-" + (7 - i),
+      name: "Chart " + (7 - i),
+      media_type: "text/javascript",
+      text: MODULE_V1,
+    })),
+  });
+  assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
+  const first = await w.mcp("owner", "read_page", { page_id });
+  assert.equal(first.isError, false, JSON.stringify(first.body));
+  assert.equal(first.body.project_sources?.length, 6);
+  assert.equal(first.body.project_sources_more, true);
+  const outline = await read({ include_content: false, comments: "none", sources: true });
+  assert.deepEqual(outline.body.sources, []);
+  assert.deepEqual(
+    outline.body.project_sources.map((s) => s.source_id),
+    ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6"],
+  );
+  assert.equal(outline.body.project_sources_more, true);
+  const full = await w.call("owner", "read_page", { project_id, sources: true });
+  assert.equal(full.body.sources.length, 7);
+  assert.equal(full.body.project_sources, undefined);
+
+  // A budgeted read doesn't hit the Project host. Losing the next optional
+  // lookup still returns the Page and its location, then the next read recovers.
+  w.faults.set(document_id, "before");
+  for (const args of [
+    { include_images: true },
+    { outline_offset: 1, revision: first.body.revision },
+  ]) {
+    const focused = await read(args);
+    assert.equal(focused.status, 200, JSON.stringify(focused.body));
+    assert.equal(focused.body.project_sources, undefined);
+    assert.equal(w.faults.has(document_id), true);
+  }
+  const budgeted = await read({ max_bytes: 8192 });
+  assert.equal(budgeted.status, 200);
+  assert.equal(budgeted.body.project_sources, undefined);
+  assert.equal(w.faults.has(document_id), true);
+  const unavailable = await read();
+  assert.equal(w.faults.has(document_id), false);
+  assert.equal(unavailable.status, 200);
+  assert.equal(unavailable.body.project_id, project_id);
+  assert.equal(unavailable.body.project_sources, undefined);
+  assert.equal((await read()).body.project_sources.length, 6);
+});
+
+test("optional hints yield to Page content near the default byte budget", async (t) => {
+  const { w } = await setup(t);
+  const { project_id } = await w.createProject();
+  const seeded = await w.call("owner", "edit_page", {
+    project_id,
+    revision: await readRev(w, "owner", { project_id }),
+    nonce: w.key(),
+    operations: Array.from({ length: 7 }, (_, i) => ({
+      op: "set_source",
+      source_id: "chart-" + i,
+      name: "図".repeat(195) + i,
+      media_type: "text/javascript",
+      text: MODULE_V1,
+    })),
+  });
+  assert.equal(seeded.status, 200);
+  const markdown = "表".repeat(42_500);
+  const { page_id } = (await w.createPage({ project_id, markdown })).body;
+  const read = (args) => w.call("owner", "read_page", { page_id, ...args });
+  const roomy = await read({ max_bytes: DEFAULT_READ_BYTES * 2 });
+  assert.equal(roomy.status, 200);
+  assert.equal(roomy.body.project_sources_more, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(roomy.body)) > DEFAULT_READ_BYTES);
+  for (const args of [{}, { max_bytes: DEFAULT_READ_BYTES }]) {
+    const { status, body } = await read(args);
+    assert.equal(status, 200);
+    assert.equal(body.blocks[0].markdown, markdown);
+    assert.equal(body.project_sources, undefined);
+    assert.equal(body.project_sources_more, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= DEFAULT_READ_BYTES);
+  }
+});
 
 test("Project component installs onto a Page, tracks local tailoring, and upgrades cleanly", async (t) => {
   const { w, bucket } = await setup(t);
@@ -136,8 +189,33 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   assert.equal(page.status, 200, JSON.stringify(page.body));
   const pageId = page.body.page_id;
 
-  // Member installs both sources from the Project in one atomic batch.
-  const pageRev = await readRev(w, "member", { page_id: pageId });
+  // The member's first read exposes a reusable module, without the CSS,
+  // source text or asset IDs. The hint is enough to install the observed version.
+  const discovered = await w.mcp("member", "read_page", { page_id: pageId });
+  assert.equal(discovered.isError, false);
+  assert.deepEqual(discovered.body.project_sources, [
+    { source_id: "pareto-quadrant", name: "Pareto Quadrant", source_revision: "1" },
+  ]);
+  assert.equal(discovered.body.project_sources_more, undefined);
+  const [module] = discovered.body.project_sources;
+  const pageRev = discovered.body.revision;
+  // The Project changes between discovery and copy. The hint must still
+  // install the revision the member inspected, not the new latest version.
+  const updatedUpstream = await w.call("owner", "edit_page", {
+    project_id: projectId,
+    revision: projRev,
+    nonce: w.key(),
+    operations: [
+      {
+        op: "set_source",
+        source_id: "pareto-quadrant",
+        text: MODULE_V2,
+        media_type: "text/javascript",
+        source_revision: "1",
+      },
+    ],
+  });
+  assert.equal(updatedUpstream.status, 200, JSON.stringify(updatedUpstream.body));
   const installed = await w.call("member", "edit_page", {
     page_id: pageId,
     revision: pageRev,
@@ -146,7 +224,11 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
       {
         op: "set_source",
         source_id: "pareto-quadrant",
-        source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+        source_from: {
+          project_id: discovered.body.project_id,
+          source_id: module.source_id,
+          revision: module.source_revision,
+        },
       },
       {
         op: "set_source",
@@ -173,6 +255,7 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
     comments: "none",
   });
   assert.equal(readMod.status, 200, JSON.stringify(readMod.body));
+  assert.equal(readMod.body.project_sources, undefined);
   assert.equal(readMod.body.source.name, "Pareto Quadrant");
   assert.equal(readMod.body.source.text, MODULE_V1);
   assert.equal(readMod.body.source.upstream.modified, false);
@@ -205,6 +288,11 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
     nonce: w.key(),
   });
   assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  const pageOnly = await w.mcp("stranger", "read_page", { page_id: pageId });
+  assert.equal(pageOnly.isError, false);
+  assert.equal(pageOnly.body.project_id, undefined);
+  assert.equal(pageOnly.body.project_sources, undefined);
+  assert.equal(pageOnly.body.project_sources_more, undefined);
   const externalRead = await w.call("stranger", "read_page", {
     page_id: pageId,
     source_id: "pareto-quadrant",
@@ -244,22 +332,10 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   assert.equal(afterTailor.body.source.upstream.revision, "1");
   assert.equal(afterTailor.body.source.upstream.modified, true);
 
-  // Upstream publishes v2 on the Project; the Page's tailored copy is untouched.
-  const updatedUpstream = await w.call("owner", "edit_page", {
-    project_id: projectId,
-    revision: projRev,
-    nonce: w.key(),
-    operations: [
-      {
-        op: "set_source",
-        source_id: "pareto-quadrant",
-        text: MODULE_V2,
-        media_type: "text/javascript",
-        source_revision: "1",
-      },
-    ],
-  });
-  assert.equal(updatedUpstream.status, 200, JSON.stringify(updatedUpstream.body));
+  // The Page still tracks its original upstream after local tailoring.
+  const refreshed = await w.call("member", "read_page", { page_id: pageId, sources: true });
+  assert.equal(refreshed.body.project_sources[0].source_revision, "2");
+  assert.equal(refreshed.body.sources[0].upstream.revision, "1");
 
   // Upgrading a tailored source without replace_modified: true is refused with 409 modified_source
   // on Pass 1, before any R2 write.

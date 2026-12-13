@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { secretHash } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import worker from "./index.ts";
+import { Bucket } from "./source-bucket-fixture.mjs";
 import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.ts";
 import { world } from "./projects-fixture.mjs";
 
@@ -117,6 +118,7 @@ test("a Kilo agent token previews and confirms delete_project", async (t) => {
 /** A Project member adds a Page to the owner's Project: the member's Catalog
  * forwards the creation to the owner's. */
 async function memberCreates(env, { ownerToken, memberToken, member }) {
+  env.PAGES_ASSETS = new Bucket();
   const created = await mcp(env, ownerToken, "manage_project", {
     action: "create",
     title: "Shared",
@@ -139,9 +141,45 @@ async function memberCreates(env, { ownerToken, memberToken, member }) {
     nonce: crypto.randomUUID(),
   });
   assert.equal(page.isError, false, JSON.stringify(page.body));
+
+  // A successful Page read alone doesn't prove the optional Project hop ran.
+  const project = await mcp(env, ownerToken, "read_page", { project_id: projectId });
+  assert.equal(project.isError, false, JSON.stringify(project.body));
+  const seeded = await mcp(env, ownerToken, "edit_page", {
+    project_id: projectId,
+    revision: project.body.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      {
+        op: "set_source",
+        source_id: "chart",
+        name: "Chart",
+        media_type: "text/javascript",
+        text: "export default function Chart() { return null; }",
+      },
+    ],
+  });
+  assert.equal(seeded.isError, false, JSON.stringify(seeded.body));
+  const read = await mcp(env, memberToken, "read_page", { page_id: page.body.page_id });
+  assert.equal(read.isError, false, JSON.stringify(read.body));
+  assert.deepEqual(read.body.project_sources, [
+    { source_id: "chart", name: "Chart", source_revision: "1" },
+  ]);
+  // Clients often serialize optional fields even on the first read.
+  const withDefaults = await mcp(env, memberToken, "read_page", {
+    page_id: page.body.page_id,
+    include_images: false,
+    max_images: 4,
+    max_image_bytes: 5242880,
+    outline_offset: 0,
+    outline_limit: 50,
+    max_bytes: 131072,
+  });
+  assert.equal(withDefaults.isError, false, JSON.stringify(withDefaults.body));
+  assert.deepEqual(withDefaults.body.project_sources, read.body.project_sources);
 }
 
-test("a Project member adds a Page with a Pages OAuth token", async (t) => {
+test("a Project member adds a Page and discovers modules with a Pages OAuth token", async (t) => {
   const w = await world(t);
   t.mock.method(console, "info", () => {});
   w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = origin;
@@ -174,7 +212,7 @@ test("a Project member adds a Page with a Pages OAuth token", async (t) => {
   await w.settle();
 });
 
-test("a Project member adds a Page with a Kilo agent token", async (t) => {
+test("a Project member adds a Page and discovers modules with a Kilo agent token", async (t) => {
   const w = await world(t);
   t.mock.method(console, "info", () => {});
   const kilo = await startLocalKiloHandoff({ deployments: { [audience]: origin }, secret });
@@ -213,6 +251,7 @@ test("the public gateway answers 404 for every internal path", async (t) => {
     "/internal/tool",
     "/internal/create",
     "/internal/project-create",
+    "/internal/project-modules",
     "/internal/trash",
     "/internal/restore",
     "/internal/purge",

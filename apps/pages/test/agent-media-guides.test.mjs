@@ -111,7 +111,10 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     assert.equal(response.status, 200, await response.clone().text());
     const catalog = (await response.json()).result.tools;
     const editTool = catalog.find((tool) => tool.name === "edit_page");
-    assert.match(editTool.description, /set_source: [^\n]*source_from:\{project_id,source_id\}/);
+    assert.match(
+      editTool.description,
+      /set_source: [^\n]*source_from:\{project_id,source_id,revision:source_revision\}/,
+    );
     assert.match(editTool.description, /set_view: [^\n]*imports\?/);
     const ops = editTool.inputSchema.properties.operations.items.properties.op.enum;
     assert.ok(!ops.includes("set_widget_imports"));
@@ -657,6 +660,7 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
 
 test("the first views guide read shows how to copy, bind and place a Project renderer", () => {
   const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10_000);
+  assert.match(firstRead, /project_sources/);
   const recipe = firstRead.match(/```jsonl\n([\s\S]*?)\n```/);
   assert.ok(recipe);
   const comparison = firstRead.indexOf("export function Compare");
@@ -675,6 +679,7 @@ test("the first views guide read shows how to copy, bind and place a Project ren
   validateViewOperation(bind);
   validateNodeInsertion(place);
   assert.equal(copy.source_from.source_id, "team-figures");
+  assert.equal(copy.source_from.revision, "1");
   assert.equal(bind.module.source_id, copy.source_id);
   assert.equal(bind.data.results.source_id, "scores");
   assert.equal(place.attrs.view_id, bind.view_id);

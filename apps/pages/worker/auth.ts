@@ -239,6 +239,8 @@ const AGENT_ROUTES = Object.freeze([
   // A Project member's create_page, forwarded to the owner's Catalog, which
   // refuses the owner and checks the member's role.
   "/internal/project-create",
+  // read_page: the Project host checks membership before returning module hints.
+  "/internal/project-modules",
   "/internal/trash",
   "/internal/restore",
   "/internal/purge",
