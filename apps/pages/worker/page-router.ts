@@ -926,6 +926,7 @@ export async function run(
     if (url.pathname === "/api/connect" && request.method === "GET") {
       if (state === "active") await host.observeMemberName(identity);
       host.cacheTitle(identity);
+      const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
       const commentsId = host.commentsHandle
         ? commentsDocumentId(loadedPageValue(host.commentsUuid, "comments UUID"))
         : undefined;
@@ -959,13 +960,7 @@ export async function run(
           ...(host.recoveryBlocked && { canWrite: false, canComment: false }),
         },
         ...(host.recoveryBlocked && { recovery: host.recoveryBlocked }),
-        ...(incompleteHistory(
-          pageDocument(loadedPageValue(host.handle, "document handle").doc()),
-        ) && {
-          historyIncomplete: incompleteHistory(
-            pageDocument(loadedPageValue(host.handle, "document handle").doc()),
-          ),
-        }),
+        ...(incompleteHistory(doc) && { historyIncomplete: incompleteHistory(doc) }),
         ...(state === "trashed" && { trash: publicTrash(trashedMetadata(host.metadata)) }),
         peerProfiles: host.profiles(),
         ...host.actorSnapshot(),
@@ -977,9 +972,9 @@ export async function run(
         ...(url.searchParams.get("preview") === "1" &&
           state !== "trashed" &&
           loadedPageValue(host.policy, "access policy").account(identity).canRead && {
-            preview: pagePreview(
-              pageDocument(loadedPageValue(host.handle, "document handle").doc()),
-            ),
+            // Bind the preview to the same snapshot, outside its byte budget.
+            preview: pagePreview(doc),
+            previewHeads: A.getHeads(doc),
           }),
       });
     }

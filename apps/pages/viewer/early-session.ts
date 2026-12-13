@@ -246,6 +246,8 @@ export function previewAnswer(body: unknown, status: number = 200): EarlyPreview
           access?: { canRead?: unknown };
           trash?: unknown;
           preview?: unknown;
+          previewHeads?: unknown;
+          documentId?: unknown;
         })
       : null;
   const principal = record?.identity?.principal;
@@ -263,7 +265,9 @@ export function previewAnswer(body: unknown, status: number = 200): EarlyPreview
   return {
     ok: true,
     principal,
-    preview: record.preview as Record<string, unknown>,
+    preview: record.previewHeads
+      ? { ...record.preview, heads: record.previewHeads, documentId: record.documentId }
+      : (record.preview as Record<string, unknown>),
   };
 }
 

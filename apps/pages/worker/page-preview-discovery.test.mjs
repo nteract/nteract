@@ -26,6 +26,7 @@ test("discovery carries the Page's read-only preview only when asked", async (t)
   const plain = await discover(f, "owner", "");
   assert.equal(plain.status, 200, JSON.stringify(plain.body));
   assert.equal("preview" in plain.body, false);
+  assert.equal("previewHeads" in plain.body, false);
 
   const asked = await discover(f, "owner");
   assert.equal(asked.status, 200, JSON.stringify(asked.body));
@@ -33,7 +34,8 @@ test("discovery carries the Page's read-only preview only when asked", async (t)
   // The viewer keys the preview by the principal the host authenticated.
   assert.equal(asked.body.identity.principal, f.owner);
   // The preview adds to discovery; the rest of the answer is unchanged.
-  const { preview: _preview, activity: _a, ...rest } = asked.body;
+  const { preview: _preview, previewHeads, activity: _a, ...rest } = asked.body;
+  assert.deepEqual(previewHeads, f.heads());
   const { activity: _b, ...before } = plain.body;
   assert.deepEqual(rest, before);
 });
@@ -77,6 +79,7 @@ test("a Page in Trash gets no preview, even for the owner who can read it", asyn
   assert.equal(owner.status, 200, JSON.stringify(owner.body));
   assert.ok(owner.body.trash, "the owner's discovery says the Page is in Trash");
   assert.equal("preview" in owner.body, false);
+  assert.equal("previewHeads" in owner.body, false);
   const member = await discover(f, "member");
   assert.equal(member.status, 403);
   assert.equal(member.body.code, "page_trashed");

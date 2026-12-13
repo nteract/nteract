@@ -1,3 +1,4 @@
+import type { BootPreview } from "./boot-preview.ts";
 import { browserSessionResponse, publicIdentity } from "./response-values.ts";
 import { exceptionMessage } from "./error-message.ts";
 import * as A from "@automerge/automerge";
@@ -8,6 +9,7 @@ import {
   distinctUntilChanged,
   filter,
   firstValueFrom,
+  fromEvent,
   fromEventPattern,
   map,
   merge,
@@ -205,7 +207,9 @@ type Authentication = Pick<
   import("./browser-session.ts").BrowserSessionValue,
   "identity" | "canWrite"
 >;
+type OpeningPreview = { boot: BootPreview; signal: AbortSignal };
 type SessionOptions = {
+  preview?: OpeningPreview;
   discovery?: import("./early-session.ts").EarlySlots;
   projectId?: string | null;
   authentication?: Authentication | null;
@@ -523,7 +527,12 @@ async function exclusiveIdentity(scope: string, { fresh = false } = {}) {
 const ACTOR_ID = /^[0-9a-f]{1,128}$/;
 const MAX_ACTOR_PROFILES = 1024;
 const CHANGE_HASH = /^[0-9a-f]{64}$/;
+const validHeads = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((head: unknown) => typeof head === "string" && CHANGE_HASH.test(head));
 const MAX_ATTESTED_CHANGES = 4096;
+const PREVIEW_HANDOFF_LIMIT_MS = 1500;
 const plainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 /** A host actor profile, null for a removal, or undefined when malformed. */
@@ -752,6 +761,10 @@ export class PageSession {
     const session = new PageSession(pageId, options);
     try {
       await session.start();
+      if (options?.preview) {
+        const waiting = session.waitForPreview(options.preview);
+        if (waiting) await waiting;
+      }
       return session;
     } catch (cause) {
       // close() invalidates the session immediately, but draining replica I/O
@@ -765,6 +778,51 @@ export class PageSession {
       void cleanupPromise.catch(() => {});
       throw error;
     }
+  }
+  /** Keep a newer read-only preview on screen while a clean checkpoint
+   * catches up. Never wait for a preview to arrive or cover a local draft.
+   * The existing preview, session and sync machines own eligibility. */
+  waitForPreview({ boot, signal }: OpeningPreview) {
+    const visible = () => boot.visible(this.projectId ?? this.pageId, this.identity?.principal);
+    const preview = visible();
+    const heads = preview?.heads;
+    if (
+      !preview ||
+      !validHeads(heads) ||
+      !this.handle ||
+      preview.documentId !== this.handle.documentId
+    )
+      return;
+    const ready = () => {
+      const sync = this.sync$.snapshot();
+      return (
+        signal.aborted ||
+        visible() !== preview ||
+        this.phase$.snapshot().name !== "open" ||
+        sync.pending ||
+        sync.link === "offline" ||
+        sync.link === "reconnecting" ||
+        !this.doc ||
+        A.hasHeads(this.doc, heads)
+      );
+    };
+    if (ready()) return;
+
+    // A stalled socket must still let someone use their local copy. This
+    // deadline releases the editor without acknowledging any changes.
+    const changes = merge(
+      boot.store.state$,
+      this.phase$.state$,
+      this.sync$.state$,
+      fromEvent(signal, "abort"),
+      fromEventPattern(
+        (handler) => this.subscribe(handler),
+        (_, unsubscribe) => unsubscribe(),
+      ),
+    );
+    return firstValueFrom(
+      race(changes.pipe(filter(ready)), timer(PREVIEW_HANDOFF_LIMIT_MS, this.scheduler)),
+    );
   }
   static async create({ title = "Untitled" } = {}, options: SessionOptions = {}) {
     const session = new PageSession(crypto.randomUUID(), options);
@@ -3773,14 +3831,10 @@ export class PageSession {
    * `attempt`, to catch-up. A malformed answer is ignored. */
   answerCatchUp(attempt: number, result: unknown) {
     if (!plainObject(result)) return;
-    const valid = (value: unknown): value is string[] =>
-      Array.isArray(value) &&
-      value.length > 0 &&
-      value.every((head: unknown) => typeof head === "string" && /^[0-9a-f]{64}$/.test(head));
-    if (!valid(result?.durableHeads)) return;
+    if (!validHeads(result?.durableHeads)) return;
     this.catchUp.answered(attempt, {
       page: [...result.durableHeads],
-      comments: valid(result.durableCommentHeads) ? [...result.durableCommentHeads] : null,
+      comments: validHeads(result.durableCommentHeads) ? [...result.durableCommentHeads] : null,
     });
   }
   /** Whether this replica holds a `{ page, comments }` frontier: it has
