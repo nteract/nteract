@@ -297,9 +297,9 @@ export const stylesCovered = (chunkCss, appCss) =>
     .filter((part) => part.trim())
     .every((part) => appCss.includes(part + "}"));
 
-/** The executable renderer and the frame runtime load together. Start the
- * renderer's remaining static imports at the same time, once a view needs
- * them. Exclude the editor and shell graphs and all dynamic descendants.
+/** The executable renderer, the frame runtime and their static imports.
+ * Exclude the editor and shell graphs and all dynamic descendants. These
+ * links stay inert until a visible saved picture or a live view needs them.
  * @param {import("esbuild").Metafile} metafile
  */
 export function executableViewPreloads(metafile) {
@@ -311,12 +311,11 @@ export function executableViewPreloads(metafile) {
   const renderer = entry(/(?:^|\/)viewer\/anywidget-view\.ts$/);
   const editor = entry(EDITOR_ENTRY_INPUT);
   if (!renderer || !editor) return [];
-  const loaded = new Set([
-    renderer,
-    ...staticOutputs(metafile),
-    ...staticOutputs(metafile, editor),
-  ]);
-  return staticOutputs(metafile, renderer).filter((file) => !loaded.has(file));
+  const runtime = entry(/(?:^|\/)\.output-dist\/frame-runtime\.mjs$/);
+  const loaded = new Set([...staticOutputs(metafile), ...staticOutputs(metafile, editor)]);
+  const required = new Set(staticOutputs(metafile, renderer));
+  if (runtime) for (const file of staticOutputs(metafile, runtime)) required.add(file);
+  return [...required].filter((file) => !loaded.has(file));
 }
 
 const STYLESHEET = '    <link rel="stylesheet" href="/app.css" />\n';

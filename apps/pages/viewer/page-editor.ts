@@ -5,6 +5,7 @@
 // scripts/build.mjs fails the build if app.js can reach the runtime.
 import * as A from "@automerge/automerge";
 
+export { prepareExecutableImage } from "./view-preloads.ts";
 export { watchDashboard } from "./dashboard-preview.ts";
 export { openPageWithRetry } from "./page-open.ts";
 export { PageSession } from "./session.ts";

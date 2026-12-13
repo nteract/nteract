@@ -2312,6 +2312,7 @@ function App() {
             shownPreview ? (
               <PagePreview
                 preview={shownPreview}
+                executableImageRef={editorModule?.prepareExecutableImage}
                 pageId={routedDocument()}
                 projectId={currentProjectId}
               />

@@ -14,7 +14,9 @@ export type ViewSnapshot = {
   fingerprint: string;
   view_revision: string;
 };
-export type ViewSnapshots = Record<string, Partial<Record<SnapshotTheme, ViewSnapshot>>>;
+export type SnapshotPictures = Partial<Record<SnapshotTheme, ViewSnapshot>>;
+// The renderer hint belongs to discovery, never to the stored image.
+export type ViewSnapshots = Record<string, SnapshotPictures & { executable?: true }>;
 export const MAX_SNAPSHOT_BYTES = 512 * 1024;
 
 // A source can advance without changing the view revision. Include the

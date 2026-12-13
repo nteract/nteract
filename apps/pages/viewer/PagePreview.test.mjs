@@ -1,3 +1,5 @@
+import { JSDOM } from "jsdom";
+import { prepareExecutableImage } from "./view-preloads.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
@@ -273,4 +275,91 @@ test("opening figures use only a theme-matched image in this Page", () => {
   assert.match(html, /width="720" height="408"/);
   assert.match(html, /height:204px/);
   assert.doesNotMatch(html, /skeleton|\.\.\/other/);
+});
+
+function previewImage() {
+  const dom = new JSDOM(
+    '<head><template id="executable-view-preloads"><link rel="modulepreload" href="/chunks/renderer.js"></template></head><body><img></body>',
+    { pretendToBeVisual: true },
+  );
+  const doc = dom.window.document;
+  const image = doc.querySelector("img");
+  const observers = new Set();
+  dom.window.IntersectionObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(target) {
+      assert.equal(target, image);
+      observers.add(this);
+    }
+    disconnect() {
+      observers.delete(this);
+    }
+  };
+  const visible = (shown) => {
+    for (const observer of observers)
+      observer.callback([{ isIntersecting: shown, intersectionRatio: shown ? 1 : 0 }]);
+  };
+  return { dom, doc, image, observers, visible };
+}
+
+test("only a visible loaded executable picture starts the build's renderer hints, once", () => {
+  const { dom, doc, image, observers, visible } = previewImage();
+  const handler = (executable, ready = true) =>
+    previewNodes([["figure", { "data-view": "plot" }]], "block", {
+      currentPageId: asset.split("/")[3],
+      executableImageRef: ready ? prepareExecutableImage : undefined,
+      pictures: {
+        plot: { executable, light: { asset_id: "a".repeat(64), width: 720, height: 408 } },
+      },
+    })[0].props.children.props.ref;
+  assert.equal(
+    handler(undefined),
+    undefined,
+    "ordinary charts and older hosts use the normal lazy path",
+  );
+  assert.equal(handler(true, false), undefined, "the editor must be loaded first");
+  const attach = handler(true);
+  assert.equal(attach, prepareExecutableImage);
+  Object.defineProperty(image, "naturalWidth", { value: 720 });
+  Object.defineProperty(image, "complete", { value: true });
+  const hints = () => doc.head.querySelectorAll("link[rel=modulepreload]").length;
+  assert.equal(hints(), 0);
+  const connection = { saveData: true };
+  Object.defineProperty(dom.window.navigator, "connection", { value: connection });
+  attach(image);
+  assert.equal(observers.size, 0);
+  connection.saveData = false;
+  attach(image);
+  visible(false);
+  assert.equal(hints(), 0, "a below-fold image can load ahead of scrolling");
+  visible(true);
+  attach(image);
+  assert.equal(observers.size, 0);
+  assert.equal(hints(), 1);
+  assert.equal(doc.head.querySelector("template"), null);
+  dom.window.close();
+});
+
+test("a warm dashboard waits for the image, and skips a preview that unmounted", () => {
+  const { dom, doc, image, observers, visible } = previewImage();
+  Object.defineProperty(image, "complete", { value: false });
+  const cancel = prepareExecutableImage(image);
+  cancel();
+  Object.defineProperty(image, "naturalWidth", { value: 720 });
+  image.dispatchEvent(new dom.window.Event("load"));
+  assert.equal(observers.size, 0);
+  const detach = prepareExecutableImage(image);
+  assert.equal(observers.size, 0);
+  image.dispatchEvent(new dom.window.Event("load"));
+  assert.equal(observers.size, 1);
+  detach();
+  visible(true);
+  assert.equal(doc.head.querySelector("link"), null);
+  prepareExecutableImage(image);
+  image.dispatchEvent(new dom.window.Event("load"));
+  visible(true);
+  assert.equal(doc.head.querySelector("link").getAttribute("href"), "/chunks/renderer.js");
+  dom.window.close();
 });
