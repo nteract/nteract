@@ -695,14 +695,19 @@ try {
       "",
     );
     await page.evaluate(() => window.fixture.endLibraryView());
-    // Exercise the guide's actual React entry, including catalog styles, in
-    // the sandbox. A successful set_view alone cannot verify these imports.
-    await page.evaluate(
+    // Exercise the guide's actual React entry and styles with a mouse. In
+    // Firefox's touch context, Playwright hover sends mousemove without the
+    // pointermove Plot needs. Keep the touch context for the slider checks.
+    const mousePage = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    await mousePage.emulateMedia({ colorScheme: "dark" });
+    mousePage.on("pageerror", (error) => errors.push(error.message));
+    await mousePage.goto(pageOrigin);
+    await mousePage.evaluate(
       (pin) =>
         window.fixture.libraryView(pin, "figure-example", { results: { source_id: "runs" } }),
       chartCatalog.revision,
     );
-    const comparisonFrame = page.frameLocator("#library-view iframe");
+    const comparisonFrame = mousePage.frameLocator("#library-view iframe");
     const figure = comparisonFrame.locator('[data-slot="figure"]');
     await expect(figure).toHaveCSS("display", "flex");
     await expect(figure).toHaveCSS("border-top-width", "0px");
@@ -737,10 +742,10 @@ try {
     await bars.last().hover();
     await expect(plot.locator('g[aria-label="tip"]')).toContainText("Latest 25");
     await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Latest 25");
-    await page.evaluate(() => window.fixture.updateRuns());
+    await mousePage.evaluate(() => window.fixture.updateRuns());
     await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Next 22");
     await expect(bars.last()).toHaveAttribute("fill", "var(--figure-accent)");
-    await page.evaluate(() => window.fixture.endLibraryView());
+    await mousePage.close();
     await page.evaluate(
       (pin) => window.fixture.libraryView(pin, "plotly-example"),
       chartCatalog.revision,
@@ -1261,7 +1266,7 @@ try {
   );
   console.log("Output smoke passed");
 } catch (error) {
-  const failed = browser.contexts()[0]?.pages()[0];
+  const failed = browser.contexts().at(-1)?.pages()[0];
   if (failed) {
     console.error(await failed.locator("body").innerText());
     await failed.screenshot({ path: new URL("failure.png", out).pathname });
