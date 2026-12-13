@@ -330,7 +330,7 @@ function forgetRefusedAccountData() {
 type LocalListing = {
   revision: number;
   pages: Awaited<ReturnType<typeof listLocalPages>>;
-  closing?: (principal: string, pageId: string) => boolean;
+  wasClosing?: (principal: string, pageId: string) => boolean;
 };
 const NO_LOCAL_PAGES: LocalListing["pages"] = [];
 const NO_PROJECTS: readonly Project[] = Object.freeze([]);
@@ -515,7 +515,7 @@ function App() {
     const identity = authentication.current?.identity;
     if (!identity) return;
     const revision = ++catalogRevision.current;
-    const { pending: closing, includes } = host.closingPages();
+    const { pending: closing, includes: wasClosing } = host.closingPages();
     const refreshProjectsAfterClose = retitledProjectOnLeave.current && closing.length > 0;
     retitledProjectOnLeave.current = false;
     // A failure leaves the Project filter empty and everything else usable.
@@ -528,7 +528,7 @@ function App() {
       identity.principal === authentication.current?.identity?.principal &&
       revision === catalogRevision.current;
     if (!stillCurrent()) return;
-    setLocalListing(local && { revision, pages: local, closing: includes });
+    setLocalListing(local && { revision, pages: local, wasClosing });
     // A Page left by this navigation drains and writes its final local
     // checkpoint (title included) in the background. Read again once it lands.
     if (closing.length)
@@ -841,7 +841,7 @@ function App() {
       id &&
       principal &&
       localListing?.revision === catalogRevision.current &&
-      !localListing.closing?.(principal, id) &&
+      !localListing.wasClosing?.(principal, id) &&
       !localPages.some((row) => row.page_id === id)
         ? startPageDiscovery(id)
         : null;
