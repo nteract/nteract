@@ -18,6 +18,8 @@ import {
 import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
 import { insertOperation } from "../model/node-registry.ts";
 import { isAgentAuthor } from "../model/comment-actor.ts";
+import { agentPictureKey, agentProfileLabel, agentProfileSlug } from "../shared/agent-avatars.ts";
+import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { readSource } from "../model/sources-doc.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
@@ -675,34 +677,64 @@ export async function run(
     const unopened = host.formatRefusal();
     if (unopened && !RECORD_ROUTES.includes(url.pathname)) throw unopened;
     if (url.pathname === "/internal/comment-authors") {
-      const { principals } = await pageArguments(request);
+      const { principals = [], agents = [] } = await pageArguments(request);
       if (
         !Array.isArray(principals) ||
-        !principals.every((value: unknown) => typeof value === "string")
+        !principals.every((value: unknown) => typeof value === "string") ||
+        !Array.isArray(agents) ||
+        !agents.every(
+          (value: unknown) =>
+            isMap(value) && typeof value.principal === "string" && typeof value.agent === "string",
+        )
       )
         throw new HttpError(400, "Invalid principals");
-      const wanted = new Set(principals);
-      const authors = [];
-      if (wanted.size && (host.env.PAGES_AUTHSU_URL || host.env.PAGES_KILO_APP_URL)) {
+      const wantedPrincipals = new Set(principals);
+      const wantedAgents = new Map<string, { principal: string; agent: string }>();
+      for (const pair of agents as Array<{ principal: string; agent: string }>) {
+        const slug = agentProfileSlug(pair.agent);
+        const key = slug ? agentPictureKey(pair.principal, slug) : null;
+        if (slug && key && !wantedAgents.has(key))
+          wantedAgents.set(key, { principal: pair.principal, agent: slug });
+      }
+      const authors: string[] = [];
+      const agentAuthors: Array<{ principal: string; agent: string }> = [];
+      const needHumans =
+        wantedPrincipals.size > 0 &&
+        Boolean(host.env.PAGES_AUTHSU_URL || host.env.PAGES_KILO_APP_URL);
+      const needAgents = wantedAgents.size > 0;
+      if (needHumans || needAgents) {
         await host.loadComments();
-        // The caller can name any account. Only visible human messages in
+        // The caller can name any account or agent. Only visible messages in
         // this Page's persisted discussion admit a picture lookup.
         threads: for (const thread of Object.values(commentThreads(host.commentsView()))) {
           for (const message of Object.values(thread.messages)) {
+            if (message.deletedAt) continue;
             const author = message.author;
-            if (
-              !message.deletedAt &&
-              !isAgentAuthor(author) &&
-              typeof author.principal === "string" &&
-              wanted.delete(author.principal)
-            ) {
-              authors.push(author.principal);
-              if (!wanted.size) break threads;
+            if (typeof author.principal !== "string") continue;
+            if (!isAgentAuthor(author)) {
+              if (needHumans && wantedPrincipals.delete(author.principal))
+                authors.push(author.principal);
+            } else if (needAgents && !author.actor?.id) {
+              const label = agentProfileLabel({
+                agentName: author.agent?.name,
+                driver: author.driver,
+              });
+              const slug = agentProfileSlug(label);
+              const key = slug ? agentPictureKey(author.principal, slug) : null;
+              if (key && wantedAgents.has(key)) {
+                agentAuthors.push(wantedAgents.get(key)!);
+                wantedAgents.delete(key);
+              }
             }
+            if ((!needHumans || !wantedPrincipals.size) && (!needAgents || !wantedAgents.size))
+              break threads;
           }
         }
       }
-      return json({ principals: authors });
+      return json({
+        principals: authors,
+        ...(agentAuthors.length && { agents: agentAuthors }),
+      });
     }
     if (url.pathname === DOWNLOAD_AUTHORIZE_PATH) {
       if (pageState(host.metadata) !== "active")
@@ -1076,8 +1108,9 @@ export async function run(
           // Browser edits can land while the revision is named. Capture the
           // targets on the revision the agent read; cursors carry them forward.
           const heads = result.heads;
+          const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
           host.publishAgentPresence(
-            identity,
+            presenceIdentity,
             "read",
             (doc: A.Doc<import("../types/pages.d.ts").PageDoc>) =>
               readTargets(A.view(doc, heads), body.arguments ?? {}, result.body),
@@ -1097,12 +1130,13 @@ export async function run(
       if (body.operation === "report_comment_activity") {
         loadedPageValue(host.policy, "access policy").account(identity, "comment");
         const commentsDoc = host.commentsView();
+        const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
         return json(
           host
             .activityState()
             .reportCommentActivity(
               commentsDoc ? commentsDocument(commentsDoc) : null,
-              identity,
+              presenceIdentity,
               body.arguments,
             ),
         );
@@ -1133,12 +1167,13 @@ export async function run(
         // The targets' revision resolves before the snapshot it is checked in.
         const heads =
           revision === undefined ? undefined : await headsFor(host.ctx.storage, PAGE_DOC, revision);
+        const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
         return json(
           host
             .activityState()
             .report(
               pageDocument(loadedPageValue(host.handle, "document handle").doc()),
-              identity,
+              presenceIdentity,
               body.arguments,
               heads,
             ),
@@ -1370,9 +1405,10 @@ export async function run(
         heads: presence.heads,
       });
       const caret = presence.caret;
-      if (caret)
+      if (caret) {
+        const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
         host.publishAgentPresence(
-          identity,
+          presenceIdentity,
           "write",
           () =>
             caret.map((target) =>
@@ -1380,6 +1416,7 @@ export async function run(
             ),
           undefined,
         );
+      }
       let receipt = pageReceipt;
       const editResult = pageReceipt?.result;
       if (isMap(editResult) && editResult.reanchor) {

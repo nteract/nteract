@@ -56,6 +56,7 @@ export type AuthenticatedPagesIdentity = PagesIdentity & {
   verifiedEmailUntil?: number;
   emailProof?: EmailProofMetadata;
   agentIcon?: string;
+  agentAvatar?: string;
   clientProvenance?: NonNullable<ReturnType<typeof clientProvenance>>;
 };
 export type ErrorLike = {
@@ -269,6 +270,8 @@ const KILO_ROUTES = Object.freeze([
   "/api/tools",
   "/api/pages",
   /^\/api\/pages\/[^/]+\/tags\/[^/]+$/,
+  "/api/agents",
+  /^\/api\/agents\/[^/]+(?:\/avatar)?$/,
 ]);
 
 /** Whether `request` carries a bearer shaped like an authsu access token on a
@@ -937,6 +940,14 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "tool_renamed",
   "argument_renamed",
   "placement_mismatch",
+  "agent_not_found",
+  "agent_profile_limit",
+  "invalid_agent_slug",
+  "invalid_agent_icon",
+  "invalid_avatar",
+  "avatar_too_large",
+  "avatar_not_found",
+  "avatar_conflict",
   "parent_unavailable",
   "nesting_depth_exceeded",
   "project_content_protected",

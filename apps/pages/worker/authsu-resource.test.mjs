@@ -465,7 +465,16 @@ test("an authsu token reaches the agent routes and nothing else", async (t) => {
     });
   }
   assert.equal(f.authsu.introspections().length, 0, "refused before authsu is asked");
-  for (const path of ["/mcp", "/internal/catalog", "/internal/tool", "/api/tools", "/api/pages"])
+  for (const path of [
+    "/mcp",
+    "/internal/catalog",
+    "/internal/tool",
+    "/api/tools",
+    "/api/pages",
+    "/api/agents",
+    "/api/agents/x",
+    "/api/agents/x/avatar",
+  ])
     assert.equal((await authenticate(call(token, { path }), f.env)).credentialKind, "oauth", path);
 });
 

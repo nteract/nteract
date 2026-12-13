@@ -257,15 +257,33 @@ test("presenceParticipants uses brand primary colors for single-session agents a
   assert.notEqual(dupes[0].color.background, dupes[1].color.background);
 });
 
-test("presenceParticipants carries custom agent icon and suppresses it for peers and verified actors", () => {
+test("presenceParticipants carries custom agent icon and avatar and suppresses them for peers and verified actors", () => {
+  const validAvatar = `/api/agent-avatars/av_${"A".repeat(22)}`;
   const participants = presenceParticipants({
     peers: [{ id: "p1", displayName: "Kyle" }],
     agents: [
-      { key: "a1", driver: "Voice Scribe", agent: "Voice Scribe", icon: "mic", progress: [] },
-      { key: "a2", driver: "Agent", actor: "agent-7", icon: "mic", progress: [] },
+      {
+        key: "a1",
+        driver: "Voice Scribe",
+        agent: "Voice Scribe",
+        icon: "mic",
+        avatar: validAvatar,
+        progress: [],
+      },
+      {
+        key: "a2",
+        driver: "Agent",
+        actor: "agent-7",
+        icon: "mic",
+        avatar: validAvatar,
+        progress: [],
+      },
     ],
   });
   assert.equal(participants.find((p) => p.key === "peer:p1").icon, null);
+  assert.equal(participants.find((p) => p.key === "peer:p1").avatar, null);
   assert.equal(participants.find((p) => p.key === "agent:a1").icon, "mic");
+  assert.equal(participants.find((p) => p.key === "agent:a1").avatar, validAvatar);
   assert.equal(participants.find((p) => p.key === "agent:a2").icon, null);
+  assert.equal(participants.find((p) => p.key === "agent:a2").avatar, null);
 });

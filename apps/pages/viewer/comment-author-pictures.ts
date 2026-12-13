@@ -1,22 +1,50 @@
 import { isResponseObject as isMap } from "./response-values.ts";
 import { useEffect, useMemo, useState } from "react";
 import { isAgentAuthor } from "../model/comment-actor.ts";
+import {
+  agentPictureKey,
+  agentProfileLabel,
+  agentProfileSlug,
+  normalizeAgentAvatarPath,
+} from "../shared/agent-avatars.ts";
 import { isUnansweredFailure, request } from "./request.ts";
 
-function otherAuthors(
-  threads: Array<{
-    messages?: Array<{ deletedAt?: unknown; author?: { principal?: string; driver?: string } }>;
-  }>,
-  reader: string | undefined,
-) {
-  const principals = new Set();
+type CommentAuthorLike = {
+  principal?: string;
+  driver?: string;
+  actor?: { id?: unknown } | null;
+  agent?: { name?: unknown } | null;
+};
+
+type CommentThreadLike = {
+  messages?: Array<{ deletedAt?: unknown; author?: CommentAuthorLike | null }>;
+};
+
+function visibleTargets(threads: CommentThreadLike[], reader: string | undefined) {
+  const principals = new Set<string>();
+  const agents = new Map<string, { principal: string; agent: string }>();
   for (const thread of threads) {
     for (const { author, deletedAt } of thread.messages ?? []) {
-      if (!deletedAt && author?.principal && author.principal !== reader && !isAgentAuthor(author))
-        principals.add(author.principal);
+      if (deletedAt || !author?.principal) continue;
+      if (!isAgentAuthor(author)) {
+        if (author.principal !== reader) principals.add(author.principal);
+      } else if (!author.actor?.id) {
+        const label = agentProfileLabel({
+          agentName: author.agent?.name,
+          driver: author.driver,
+        });
+        const slug = agentProfileSlug(label);
+        const key = slug ? agentPictureKey(author.principal, slug) : null;
+        if (slug && key && !agents.has(key))
+          agents.set(key, { principal: author.principal, agent: slug });
+      }
     }
   }
-  return JSON.stringify([...principals].sort());
+  const sortedPrincipals = [...principals].sort();
+  const sortedAgents = [...agents.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, pair]) => pair);
+  return JSON.stringify({ principals: sortedPrincipals, agents: sortedAgents });
 }
 
 /**
@@ -25,10 +53,10 @@ function otherAuthors(
 export function useCommentAuthorPictures(
   pageId: string | undefined,
   reader: string | undefined,
-  threads: Parameters<typeof otherAuthors>[0],
+  threads: CommentThreadLike[],
 ) {
-  const authors = useMemo(
-    () => (pageId && reader ? otherAuthors(threads, reader) : "[]"),
+  const targets = useMemo(
+    () => (pageId && reader ? visibleTargets(threads, reader) : '{"principals":[],"agents":[]}'),
     [pageId, reader, threads],
   );
   const [result, setResult] = useState(
@@ -36,30 +64,45 @@ export function useCommentAuthorPictures(
   );
   useEffect(() => {
     setResult(null);
-    if (!pageId || !reader || authors === "[]") return;
+    if (!pageId || !reader || targets === '{"principals":[],"agents":[]}') return;
     const endpoint = `/api/pages/${encodeURIComponent(pageId)}/comment-author-pictures`;
     const scope = { pageId, reader };
     const controller = new AbortController();
-    const principals = JSON.parse(authors);
-    const pictures = new Map();
+    const { principals, agents } = JSON.parse(targets) as {
+      principals: string[];
+      agents: Array<{ principal: string; agent: string }>;
+    };
+    const pictures = new Map<string, string>();
     let offset = 0;
+    const total = Math.max(principals.length, agents.length);
     async function load() {
       window.removeEventListener("online", resume);
       window.removeEventListener("focus", resume);
-      while (offset < principals.length && !controller.signal.aborted) {
-        const batch = principals.slice(offset, offset + 50);
+      while (offset < total && !controller.signal.aborted) {
+        const pBatch = principals.slice(offset, offset + 50);
+        const aBatch = agents.slice(offset, offset + 50);
         const response = await request(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ principals: batch }),
+          body: JSON.stringify({
+            principals: pBatch,
+            ...(aBatch.length && { agents: aBatch }),
+          }),
           signal: controller.signal,
         });
-        for (const principal of batch) {
+        for (const principal of pBatch) {
           const url =
             isMap(response) && isMap(response.pictures) ? response.pictures[principal] : undefined;
           if (typeof url === "string") pictures.set(principal, url);
         }
-        offset += batch.length;
+        if (isMap(response) && isMap(response.agentPictures)) {
+          for (const pair of aBatch) {
+            const key = agentPictureKey(pair.principal, pair.agent);
+            const url = key ? normalizeAgentAvatarPath(response.agentPictures[key]) : null;
+            if (key && url) pictures.set(key, url);
+          }
+        }
+        offset += 50;
         if (!controller.signal.aborted) setResult({ ...scope, pictures: new Map(pictures) });
       }
     }
@@ -81,7 +124,7 @@ export function useCommentAuthorPictures(
       window.removeEventListener("online", resume);
       window.removeEventListener("focus", resume);
     };
-  }, [pageId, reader, authors]);
+  }, [pageId, reader, targets]);
   return pageId && reader && result?.pageId === pageId && result.reader === reader
     ? result.pictures
     : null;

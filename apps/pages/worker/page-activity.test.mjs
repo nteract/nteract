@@ -744,3 +744,96 @@ test("agent presence, progress, and comment activity publish canonical icons and
     "audio-lines",
   );
 });
+
+test("agent presence, progress, and comment activity publish registered same-origin avatars and suppress them for browser and verified actors", (t) => {
+  const f2 = fixture(t);
+  const commentsDoc = {
+    threads: {
+      "thread-1": {
+        target: { kind: "block", blockId: "b1" },
+        author: { principal: "user:owner", displayName: "Alice", driver: "Browser" },
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: { value: "open", at: "2026-01-01T00:00:00.000Z" },
+        messages: {},
+      },
+    },
+  };
+  const updatedScribe = identity({
+    driver: "Voice Scribe",
+    agent: "Voice Scribe",
+    agentIcon: "audio-lines",
+    credentialKind: "api-key",
+  });
+  const verified = identity({
+    driver: "Agent",
+    actor: { id: "agent-7" },
+    credentialKind: "oauth",
+  });
+  const browser = identity({
+    driver: "Browser",
+    credentialKind: "oidc",
+  });
+  const avatarA = `/api/agent-avatars/av_${"A".repeat(22)}`;
+  const avatarB = `/api/agent-avatars/av_${"B".repeat(22)}`;
+  assert.equal(
+    f2.activity.agentEvent({ ...updatedScribe, agentAvatar: avatarA }, "read", [
+      { kind: "block", block_id: "b1" },
+    ]),
+    true,
+  );
+  assert.equal(
+    f2.activity.snapshot().agents.find((a) => a.agent === "Voice Scribe").avatar,
+    avatarA,
+  );
+  assert.equal(
+    f2.activity.report(
+      f2.doc,
+      { ...updatedScribe, agentAvatar: avatarA },
+      { page_id: pageId, message: "Hi" },
+    ).avatar,
+    avatarA,
+  );
+  assert.equal(
+    f2.activity.reportCommentActivity(
+      commentsDoc,
+      { ...updatedScribe, agentAvatar: avatarA },
+      { page_id: pageId, thread_id: "thread-1", state: "thinking" },
+    ).avatar,
+    avatarA,
+  );
+  assert.equal(
+    f2.activity.agentEvent({ ...updatedScribe, agentAvatar: avatarB }, "read", []),
+    true,
+  );
+  assert.equal(
+    f2.activity.snapshot().agents.find((a) => a.agent === "Voice Scribe").avatar,
+    avatarB,
+  );
+  assert.equal(
+    "avatar" in
+      f2.activity.report(
+        f2.doc,
+        { ...updatedScribe, agentAvatar: "https://evil.example/a.png" },
+        { page_id: pageId, message: "Bad" },
+      ),
+    false,
+  );
+  assert.equal(
+    "avatar" in
+      f2.activity.report(
+        f2.doc,
+        { ...verified, agentAvatar: avatarA },
+        { page_id: pageId, message: "Actor" },
+      ),
+    false,
+  );
+  assert.equal(
+    "avatar" in
+      f2.activity.report(
+        f2.doc,
+        { ...browser, agentAvatar: avatarA },
+        { page_id: pageId, message: "Browser" },
+      ),
+    false,
+  );
+});

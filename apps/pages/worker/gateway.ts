@@ -137,6 +137,11 @@ import {
 import { setResponseHeaders } from "./response-headers.ts";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { ORGANIZATION_MEMBERS_PATH, organizationMembersRoute } from "./organization-members.ts";
+import {
+  handleAgentAvatarRead,
+  handleAgentProfileRoutes,
+  lookupAgentAvatars,
+} from "./agent-profiles.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
 import {
   PREVIEW_MANAGE,
@@ -1414,6 +1419,8 @@ const gateway = {
         const art = await emptyStateArt(request, url, env);
         if (art) return art;
       }
+      const agentAvatarRoute = url.pathname.match(/^\/api\/agent-avatars\/([^/]+)$/);
+      if (agentAvatarRoute) return await handleAgentAvatarRead(request, env, agentAvatarRoute[1]!);
       if (url.pathname === SOCIAL_CARD_PATH) return await socialCardResponse(request, env);
       if (url.pathname === "/api/slack/events") return await handleSlackPreview(request, env);
       if (url.pathname === "/llms.txt" || url.pathname.startsWith("/llms/"))
@@ -1835,21 +1842,57 @@ const gateway = {
         const pageId = picturesRoute[1];
         if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
         const body = await readJson(request);
+        const rawPrincipals = isMap(body) ? body.principals : undefined;
+        const rawAgents = isMap(body) ? body.agents : undefined;
+        const hasPrincipals = rawPrincipals !== undefined;
+        const hasAgents = rawAgents !== undefined;
         if (
           !isMap(body) ||
-          !Array.isArray(body.principals) ||
-          body.principals.length > 50 ||
-          body.principals.some((p) => typeof p !== "string" || !p.length || p.length > 512)
+          (!hasPrincipals && !hasAgents) ||
+          (hasPrincipals &&
+            (!Array.isArray(rawPrincipals) ||
+              rawPrincipals.length > 50 ||
+              rawPrincipals.some((p) => typeof p !== "string" || !p.length || p.length > 512))) ||
+          (hasAgents &&
+            (!Array.isArray(rawAgents) ||
+              rawAgents.length > 50 ||
+              rawAgents.some(
+                (entry) =>
+                  !isMap(entry) ||
+                  typeof entry.principal !== "string" ||
+                  !entry.principal.length ||
+                  entry.principal.length > 512 ||
+                  typeof entry.agent !== "string" ||
+                  !entry.agent.length ||
+                  entry.agent.length > 64,
+              )))
         )
-          throw new HttpError(400, "Provide up to 50 author principals", "invalid_arguments");
+          throw new HttpError(
+            400,
+            "Provide up to 50 author principals or agent entries",
+            "invalid_arguments",
+          );
         const admitted = await env.PAGES.getByName(pageId).fetch(
-          forwarded(request, "/internal/comment-authors", { principals: body.principals }),
+          forwarded(request, "/internal/comment-authors", {
+            principals: hasPrincipals ? rawPrincipals : [],
+            ...(hasAgents && { agents: rawAgents }),
+          }),
         );
         if (!admitted.ok) return admitted;
-        const { principals } = responseRecord(await admitted.json());
+        const admittedBody = responseRecord(await admitted.json());
+        const principals = admittedBody.principals;
+        const admittedAgents = admittedBody.agents;
         if (
           !Array.isArray(principals) ||
-          !principals.every((id): id is string => typeof id === "string")
+          !principals.every((id): id is string => typeof id === "string") ||
+          (admittedAgents !== undefined &&
+            (!Array.isArray(admittedAgents) ||
+              !admittedAgents.every(
+                (entry): entry is { principal: string; agent: string } =>
+                  isMap(entry) &&
+                  typeof entry.principal === "string" &&
+                  typeof entry.agent === "string",
+              )))
         )
           throw new HttpError(502, "Invalid author list from the Page host");
         const pictures = env.PAGES_AUTHSU_URL
@@ -1857,7 +1900,13 @@ const gateway = {
           : env.PAGES_KILO_APP_URL
             ? await lookupProfilePictures(env.DB, principals)
             : new Map<string, string>();
-        return json({ pictures: Object.fromEntries(pictures) });
+        const agentPictures = admittedAgents?.length
+          ? await lookupAgentAvatars(env.DB, admittedAgents)
+          : new Map<string, string>();
+        return json({
+          pictures: Object.fromEntries(pictures),
+          ...(agentPictures.size && { agentPictures: Object.fromEntries(agentPictures) }),
+        });
       }
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
@@ -1889,6 +1938,10 @@ const gateway = {
         });
         endTotal();
         return authenticated ? withServerTiming(answer, timing) : answer;
+      }
+      if (url.pathname === "/api/agents" || url.pathname.startsWith("/api/agents/")) {
+        const response = await handleAgentProfileRoutes(request, env, url.pathname);
+        if (response) return response;
       }
       if (url.pathname === "/api/link-preview") {
         await authenticate(request, env);
