@@ -935,6 +935,11 @@ staying readable). Every tool that takes page_id takes project_id in its place t
 Project's content; give one, never both (invalid_arguments). Such a read
 answers with kind "project", project_id and the content's page_id, whose
 revision it names.
+On a Page inside a readable Project, project_sources can suggest up to six
+JavaScript modules by source_id, name and source_revision. Use source_from
+to reuse a matching one. For the complete list, including when the hint is
+absent or project_sources_more is true, call read_page with project_id and
+sources:true. The Page's own sources stay separate.
 Browser link: use the result's \`url\` (${origin}/p/<page_id>/<title-slug> when
 titled); in chat, refer to a Page by [Title](url) or the bare url,
 never by a raw or truncated page_id.

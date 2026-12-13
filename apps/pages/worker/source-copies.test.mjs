@@ -86,6 +86,51 @@ async function readRev(w, actor, selector) {
   return res.body.revision;
 }
 
+test("Project module hints are bounded, optional, and separate from the Page's own sources", async (t) => {
+  const { w } = await setup(t);
+  const { project_id, document_id } = await w.createProject();
+  const { page_id } = (await w.createPage({ project_id })).body;
+  const read = (args = {}) => w.call("owner", "read_page", { page_id, ...args });
+  assert.equal((await read()).body.project_sources, undefined);
+  const seeded = await w.call("owner", "edit_page", {
+    project_id,
+    revision: await readRev(w, "owner", { project_id }),
+    nonce: w.key(),
+    operations: Array.from({ length: 7 }, (_, i) => ({
+      op: "set_source",
+      source_id: "chart-" + (7 - i),
+      name: "Chart " + (7 - i),
+      media_type: "text/javascript",
+      text: MODULE_V1,
+    })),
+  });
+  assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
+  const outline = await read({ include_content: false, comments: "none", sources: true });
+  assert.deepEqual(outline.body.sources, []);
+  assert.deepEqual(
+    outline.body.project_sources.map((s) => s.source_id),
+    ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6"],
+  );
+  assert.equal(outline.body.project_sources_more, true);
+  const full = await w.call("owner", "read_page", { project_id, sources: true });
+  assert.equal(full.body.sources.length, 7);
+  assert.equal(full.body.project_sources, undefined);
+
+  // A budgeted read doesn't hit the Project host. Losing the next optional
+  // lookup still returns the Page and its location, then the next read recovers.
+  w.faults.set(document_id, "before");
+  const budgeted = await read({ max_bytes: 8192 });
+  assert.equal(budgeted.status, 200);
+  assert.equal(budgeted.body.project_sources, undefined);
+  assert.equal(w.faults.has(document_id), true);
+  const unavailable = await read();
+  assert.equal(w.faults.has(document_id), false);
+  assert.equal(unavailable.status, 200);
+  assert.equal(unavailable.body.project_id, project_id);
+  assert.equal(unavailable.body.project_sources, undefined);
+  assert.equal((await read()).body.project_sources.length, 6);
+});
+
 test("Project component installs onto a Page, tracks local tailoring, and upgrades cleanly", async (t) => {
   const { w, bucket } = await setup(t);
   const project = await w.call("owner", "create_project", { title: "Components", nonce: w.key() });
@@ -136,8 +181,16 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   assert.equal(page.status, 200, JSON.stringify(page.body));
   const pageId = page.body.page_id;
 
-  // Member installs both sources from the Project in one atomic batch.
-  const pageRev = await readRev(w, "member", { page_id: pageId });
+  // The member's first read exposes a reusable module, without the CSS,
+  // source text or asset IDs. The hint is enough to install the observed version.
+  const discovered = await w.mcp("member", "read_page", { page_id: pageId });
+  assert.equal(discovered.isError, false);
+  assert.deepEqual(discovered.body.project_sources, [
+    { source_id: "pareto-quadrant", name: "Pareto Quadrant", source_revision: "1" },
+  ]);
+  assert.equal(discovered.body.project_sources_more, undefined);
+  const [module] = discovered.body.project_sources;
+  const pageRev = discovered.body.revision;
   const installed = await w.call("member", "edit_page", {
     page_id: pageId,
     revision: pageRev,
@@ -146,7 +199,11 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
       {
         op: "set_source",
         source_id: "pareto-quadrant",
-        source_from: { project_id: projectId, source_id: "pareto-quadrant" },
+        source_from: {
+          project_id: discovered.body.project_id,
+          source_id: module.source_id,
+          revision: module.source_revision,
+        },
       },
       {
         op: "set_source",
@@ -173,6 +230,7 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
     comments: "none",
   });
   assert.equal(readMod.status, 200, JSON.stringify(readMod.body));
+  assert.equal(readMod.body.project_sources, undefined);
   assert.equal(readMod.body.source.name, "Pareto Quadrant");
   assert.equal(readMod.body.source.text, MODULE_V1);
   assert.equal(readMod.body.source.upstream.modified, false);
@@ -205,6 +263,11 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
     nonce: w.key(),
   });
   assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  const pageOnly = await w.mcp("stranger", "read_page", { page_id: pageId });
+  assert.equal(pageOnly.isError, false);
+  assert.equal(pageOnly.body.project_id, undefined);
+  assert.equal(pageOnly.body.project_sources, undefined);
+  assert.equal(pageOnly.body.project_sources_more, undefined);
   const externalRead = await w.call("stranger", "read_page", {
     page_id: pageId,
     source_id: "pareto-quadrant",
@@ -260,6 +323,9 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
     ],
   });
   assert.equal(updatedUpstream.status, 200, JSON.stringify(updatedUpstream.body));
+  const refreshed = await w.call("member", "read_page", { page_id: pageId, sources: true });
+  assert.equal(refreshed.body.project_sources[0].source_revision, "2");
+  assert.equal(refreshed.body.sources[0].upstream.revision, "1");
 
   // Upgrading a tailored source without replace_modified: true is refused with 409 modified_source
   // on Pass 1, before any R2 write.

@@ -657,6 +657,7 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
 
 test("the first views guide read shows how to copy, bind and place a Project renderer", () => {
   const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10_000);
+  assert.match(firstRead, /project_sources/);
   const recipe = firstRead.match(/```jsonl\n([\s\S]*?)\n```/);
   assert.ok(recipe);
   const comparison = firstRead.indexOf("export function Compare");

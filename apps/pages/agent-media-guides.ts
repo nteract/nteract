@@ -614,7 +614,7 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
 
 ${VISUAL_CHOICE_ADVICE}
 
-Before writing a new view, check for a matching Project renderer with \`read_page({project_id, sources:true})\`. See Reuse a Project figure below. For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
+Before writing a view, check the Page read's project_sources for a matching renderer. For the full list use \`read_page({project_id, sources:true})\`. See Reuse a Project figure below. For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
 
 Inside Figure, use --figure-1 through --figure-4 for peers, --figure-accent for emphasis and --figure-muted for context. Keep series colors stable. Direct labels, different line styles or shapes should carry the comparison in grayscale.
 
