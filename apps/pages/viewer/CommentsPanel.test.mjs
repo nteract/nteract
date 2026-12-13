@@ -1266,3 +1266,15 @@ test("opening the non-modal panel from a clicked passage keeps focus in an edita
     "opening from a header button still focuses the dialog",
   );
 });
+
+test("the empty Comments illustration loads only when the panel opens", async (t) => {
+  const f = await fixture(t, { open: false, threads: [] });
+  const art = () => f.container.querySelector(".comments-empty img");
+  assert.equal(!!art(), false);
+  f.props.open = true;
+  await f.render();
+  assert.equal(art().getAttribute("src"), "/empty-comments.webp");
+  f.props.threads = [thread("first")];
+  await f.render();
+  assert.equal(!!art(), false);
+});

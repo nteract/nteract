@@ -831,7 +831,7 @@ export function CommentsPanel({
                 )}
                 {!visible.length && (
                   <p className="muted comments-empty">
-                    {threads.length === 0 && filter === "open" && (
+                    {open && threads.length === 0 && filter === "open" && (
                       <EmptyStateArt state="comments" />
                     )}
                     {emptyText(
