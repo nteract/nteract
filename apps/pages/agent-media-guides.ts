@@ -852,6 +852,8 @@ Read a view to get its current revision and bindings. Use that revision as view_
 
 ${call("read_page", { page_id: "<page_id>", view_id: "activity" })}
 
+If view.snapshot is present, call read_asset with the same page_id and view.snapshot.asset_id for an editor-supplied preview of the saved view and its bound inputs. This reuses a private Page image without running the view. It may be absent until an editor opens the figure. A saved image can illustrate a view but cannot verify a fresh render.
+
 ## Updates and recovery
 
 Advancing a followed source updates dependent views without editing their blocks. A data source or anywidget buffer moving to a new version reaches the mounted view as a change event and keeps its local state when the view listens for that change; a view that does not listen is mounted again. A code change remounts the frame and resets temporary model state: the module, an import, a stylesheet, anywidget state or models, or the spec itself. A title change relabels the view in place. Pin individual input revisions when appropriate, subject to retained source history.

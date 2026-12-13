@@ -246,6 +246,7 @@ export function previewAnswer(body: unknown, status: number = 200): EarlyPreview
           access?: { canRead?: unknown };
           trash?: unknown;
           preview?: unknown;
+          view_snapshots?: unknown;
           previewHeads?: unknown;
           documentId?: unknown;
         })
@@ -266,7 +267,12 @@ export function previewAnswer(body: unknown, status: number = 200): EarlyPreview
     ok: true,
     principal,
     preview: record.previewHeads
-      ? { ...record.preview, heads: record.previewHeads, documentId: record.documentId }
+      ? {
+          ...record.preview,
+          ...(record.view_snapshots ? { view_snapshots: record.view_snapshots } : {}),
+          heads: record.previewHeads,
+          documentId: record.documentId,
+        }
       : (record.preview as Record<string, unknown>),
   };
 }

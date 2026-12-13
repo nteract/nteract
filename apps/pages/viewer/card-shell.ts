@@ -478,11 +478,7 @@ export async function mountFirstScreen(
  * for Pages the account owns. Without it the view draws its title. The text
  * is its own chunk, fetched on the first snapshot.
  */
-let frameRasterizerText: Promise<string> | undefined;
-export const frameSnapshotRasterizer: SnapshotRasterizer = () =>
-  (frameRasterizerText ??= import("../.output-dist/frame-rasterizer.mjs").then(
-    (module) => module.FRAME_RASTERIZER,
-  ));
+export { frameSnapshotRasterizer } from "./frame-runtime.ts";
 
 /** A mounted shell drawn into one card-sized image. */
 export async function rasterizeFirstScreen(

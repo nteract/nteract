@@ -10,6 +10,8 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { MEMBER_FORMATS, readableFormats } from "../model/document-types.ts";
 import { documentFeatures } from "../model/schema-features.ts";
+import { readView } from "../model/view-record.ts";
+import { viewFingerprint } from "../shared/view-snapshot.ts";
 import { checkChartSpec } from "../shared/chart-spec.ts";
 import { createPageData, initializePage } from "../model/page.ts";
 import { commentsDocUuid, commentsDocumentId } from "./comments-store.ts";
@@ -102,11 +104,11 @@ async function viewsHost(t, { documentId, sources = true, registerOnly = false }
     hosts.push(host);
     return host;
   };
-  const call = async (host, path, body) => {
+  const call = async (host, path, body, credential = token) => {
     const response = await host.fetch(
       new Request(`https://pages.invalid${path}`, {
         method: body === undefined ? "GET" : "POST",
-        headers: { authorization: `Bearer ${token}`, "x-pages-driver": "ChatGPT" },
+        headers: { authorization: `Bearer ${credential}`, "x-pages-driver": "ChatGPT" },
         ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
     );
@@ -169,6 +171,8 @@ async function viewsHost(t, { documentId, sources = true, registerOnly = false }
   });
   return {
     storage,
+    reader: () => auth.apiKey({ scopes: ["cloud:read"] }),
+    bucket: env.PAGES_ASSETS,
     host,
     page,
     call,
@@ -1149,4 +1153,96 @@ test("a pending view intent the Page's stamp now refuses stays pending, the Page
   assert.equal(retried.status, 409, JSON.stringify(retried.body));
   assert.equal(retried.body.code, "unsupported_schema_feature");
   assert.equal(await pending(), 1);
+});
+
+test("saved previews are writer-only Page images, current on connect and explicit agent reads", async (t) => {
+  const h = await viewsHost(t);
+  await h.setView(h.host);
+  await h.setView(h.host, {
+    view_id: "pinned",
+    data: { usage: { source_id: "usage", revision: "1" } },
+  });
+  const connect = async (host = h.host) =>
+    (await h.call(host, `/api/connect?page=${pageId}&preview=1`)).body;
+  const { identity, view_snapshots } = await connect();
+  assert.deepEqual(view_snapshots, {});
+  const picture = "c".repeat(64);
+  const args = async (id) => ({
+    view_id: id,
+    principal: identity.principal,
+    asset_id: picture,
+    theme: "light",
+    fingerprint: await viewFingerprint(readView(h.host.viewDoc(id), id), ({ revision }) => ({
+      asset_id: revision ? first : second,
+      revision: revision ?? "2",
+      media_type: PARQUET,
+    })),
+  });
+  const daily = await args("daily");
+  const save = (props = {}) => h.call(h.host, "/internal/view-snapshot", { ...daily, ...props });
+  assert.equal((await h.call(h.host, "/internal/view-snapshot", daily, h.reader())).status, 403);
+  assert.equal((await save({ principal: "someone-else" })).status, 403);
+  assert.equal((await save({ theme: "unknown" })).status, 400);
+  assert.equal((await save({ fingerprint: first })).status, 409);
+  assert.equal((await save()).status, 415, "a dataset is not a preview");
+  h.bucket.head = async () => null;
+  assert.equal((await save()).status, 404);
+  let size = 600000;
+  h.bucket.head = async (key) =>
+    key.endsWith(picture)
+      ? {
+          size,
+          httpMetadata: { contentType: "image/png" },
+          customMetadata: { page_id: pageId, hash: picture, width: "720", height: "400" },
+        }
+      : parquetHead(key.slice(-64));
+  assert.equal((await save()).status, 413);
+  size = 30000;
+  const saved = await save();
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const pinned = await save(await args("pinned"));
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  assert.deepEqual(
+    (await save({ asset_id: first })).body,
+    saved.body,
+    "first accepted render wins",
+  );
+  assert.deepEqual((await connect()).view_snapshots.daily.light, saved.body);
+  const read = async (host = h.host) =>
+    (await h.tool(host, "read_page", { view_id: "daily" })).body.view;
+  assert.deepEqual((await read()).snapshot, saved.body);
+  assert.equal(
+    (await h.tool(h.host, "read_page", { views: true })).body.views[0].snapshot,
+    undefined,
+  );
+  // The bucket lookup releases the queue. A data change while it runs
+  // must win even if the view itself did not change.
+  const head = h.bucket.head;
+  const lookup = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  h.bucket.head = async (key) => {
+    if (key.endsWith(picture)) {
+      lookup.resolve();
+      await resume.promise;
+    }
+    return head(key);
+  };
+  const late = save({ theme: "dark" });
+  await lookup.promise;
+  const next = await h.edit(h.host, [
+    { op: "set_source", source_id: "usage", name: "Usage", asset_id: first, source_revision: "2" },
+  ]);
+  resume.resolve();
+  assert.equal((await late).status, 409);
+  assert.equal(next.status, 200);
+  assert.equal((await save()).status, 409);
+  assert.equal((await read()).snapshot, undefined);
+  const restored = h.page();
+  assert.deepEqual((await connect(restored)).view_snapshots, { pinned: { light: pinned.body } });
+  await h.setView(restored, {
+    view_id: "pinned",
+    view_revision: "1",
+    spec: { ...SPEC, mark: "bar" },
+  });
+  assert.deepEqual((await connect(restored)).view_snapshots, {});
 });

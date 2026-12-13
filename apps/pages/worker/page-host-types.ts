@@ -26,6 +26,7 @@ export const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
 export const CARD_DUE_KEY = "host/card-due";
 
 export type PreparedAccess = {
+  snapshotImage?: import("./image-assets.ts").StoredImageMetadata;
   args: Record<string, unknown>;
   identity: PageIdentity;
   picked?: Awaited<ReturnType<typeof resolveOrganizationMember>>;

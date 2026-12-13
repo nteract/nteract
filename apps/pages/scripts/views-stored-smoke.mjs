@@ -166,6 +166,19 @@ try {
   await expect(reader.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible({
     timeout: 30000,
   });
+  // An editor's first settled render supplies a private image an agent
+  // can read without starting a separate browser run.
+  const preview = async () =>
+    (await tool(owner, "read_page", { page_id: pageId, view_id: "sales" })).body.view?.snapshot;
+  await expect.poll(preview, { timeout: 30000 }).toMatchObject({ view_revision: "1" });
+  const image = await tool(owner, "read_asset", {
+    page_id: pageId,
+    asset_id: (await preview()).asset_id,
+  });
+  assert.equal(image.status, 200);
+  assert.equal(image.body.image_content[0].mimeType, "image/png");
+  assert.ok(image.body.image_content[0].data.length > 0);
+  complete("the agent reads the saved default chart as a Page image");
   // The replica writes received documents to IndexedDB after applying them.
   await reader.waitForTimeout(1500);
   complete("a first visit draws the chart and stores its documents");

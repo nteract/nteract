@@ -14,6 +14,9 @@
 // reserve is one inline custom property, `--pages-view-reserve`; the CSS
 // applies it and releases it once the embed shows a chart or a sentence that
 // stays.
+import { watchFigure } from "./capture-figure.ts";
+import { figurePreview } from "./figure-preview.ts";
+import type { WordgardReplica } from "./WordgardEditor.tsx";
 import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
 import { PagesView } from "../model/wordgard-doc.ts";
@@ -63,6 +66,7 @@ export type ViewEmbedValue = {
   snapshotRasterizer: SnapshotRasterizer | null;
   heights: ViewHeightsStore | null;
   comments: EmbedComments | null;
+  session?: WordgardReplica;
   theme: ViewTheme | null;
 };
 export type ViewEmbedMountState = {
@@ -159,6 +163,7 @@ export function viewLifecycle({
   comments = null,
   card = false,
   snapshotRasterizer = null,
+  session,
   theme = null,
   ...options
 }: {
@@ -172,6 +177,7 @@ export function viewLifecycle({
   comments?: EmbedComments | null;
   card?: boolean;
   snapshotRasterizer?: SnapshotRasterizer | null;
+  session?: WordgardReplica;
   theme?: ViewTheme | null;
   delay?: number;
   park?: number;
@@ -226,8 +232,11 @@ export function viewLifecycle({
             held.release();
             throw error;
           }
+          const controller = new AbortController();
+          if (session) watchFigure(session, frame.dom, held.view$, sources, controller.signal);
           return {
             destroy() {
+              controller.abort();
               // A chart that throws while tearing down still lets go of
               // its view, so its slot frees.
               try {
@@ -351,9 +360,28 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     a.comments === b.comments &&
     a.card === b.card &&
     a.snapshotRasterizer === b.snapshotRasterizer &&
+    a.session === b.session &&
     a.theme === b.theme,
   render(attrs) {
     const frame = viewFrame(attrs);
+    const session = attrs.session;
+    if (session) {
+      frame.dom.dataset.opening = "";
+      const picture = figurePreview(
+        session.pageId,
+        session.connection?.view_snapshots,
+        attrs.viewId,
+      );
+      if (picture) {
+        const preview = frame.dom.appendChild(document.createElement("div"));
+        preview.className = "preview-view";
+        const img = preview.appendChild(document.createElement("img"));
+        img.onerror = () => preview.remove();
+        const { style, ...attrs } = picture;
+        Object.assign(img, { loading: "lazy", ...attrs });
+        Object.assign(img.style, style);
+      }
+    }
     mounted.set(frame.dom, {
       lifecycle: viewLifecycle({
         viewId: attrs.viewId,
@@ -363,6 +391,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
         comments: attrs.comments,
         card: attrs.card,
         snapshotRasterizer: attrs.snapshotRasterizer,
+        session: attrs.session,
         theme: attrs.theme,
         frame,
         ...((attrs.eager ||
@@ -420,6 +449,7 @@ export function wordgardViews({
   snapshotRasterizer = null,
   heights = null,
   comments = null,
+  session,
   theme = null,
 }: {
   views?: ViewReplicasLike | null;
@@ -430,6 +460,7 @@ export function wordgardViews({
   snapshotRasterizer?: SnapshotRasterizer | null;
   heights?: ViewHeightsStore | null;
   comments?: EmbedComments | null;
+  session?: WordgardReplica;
   theme?: ViewTheme | null;
 } = {}) {
   return [
@@ -448,6 +479,7 @@ export function wordgardViews({
             eager,
             card,
             snapshotRasterizer,
+            session,
             heights,
             comments,
             theme,

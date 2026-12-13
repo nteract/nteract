@@ -714,6 +714,9 @@
   min-width: 0;
   cursor: default;
 }
+.wordgard-view-embed > .preview-view {
+  display: none;
+}
 .wordgard-view-embed:not(
   :has(
     .pages-view-chart:not([hidden]) .pages-chart:not([data-chart-status="drawing"]),
@@ -726,6 +729,29 @@
   [data-embed-state="failed"]
 ) {
   min-height: var(--pages-view-reserve, var(--pages-view-default-height));
+  &[data-opening] {
+    position: relative;
+    overflow: hidden;
+    & > .wordgard-view-canvas,
+    & > .wordgard-view-status {
+      position: absolute;
+      inset: 0 0 auto;
+      visibility: hidden;
+    }
+    &:has(> .preview-view) {
+      min-height: 0;
+    }
+    & > .preview-view {
+      display: block;
+    }
+    &:not(:has(> .preview-view))::before {
+      content: "Loading figure…";
+      font:
+        0.8125rem/44px system-ui,
+        sans-serif;
+      color: var(--muted-foreground);
+    }
+  }
 }
 .wordgard-view-embed:not(
     :has(

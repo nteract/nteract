@@ -1968,6 +1968,15 @@ const gateway = {
           ...(agentPictures.size && { agentPictures: Object.fromEntries(agentPictures) }),
         });
       }
+      const snapshotRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/view-snapshot$/);
+      if (snapshotRoute && request.method === "POST") {
+        const pageId = snapshotRoute[1];
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        requireWrite(await authenticate(request, env));
+        return await env.PAGES.getByName(pageId).fetch(
+          forwarded(request, "/internal/view-snapshot", await readJson(request)),
+        );
+      }
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
       );
