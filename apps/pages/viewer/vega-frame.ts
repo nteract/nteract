@@ -671,6 +671,54 @@ function createCapturingLogger(): {
   };
 }
 
+// Vega-Lite 6.5 groups rounded stacks by a generated bin end. Pre-binned
+// data supplies its own end field (x2/y2), so that group can have zero
+// width or height. Any nonzero radius triggers this path, including an
+// explicit mark radius. Limit the override to pre-binned bars at render time.
+const squareCorners = {
+  cornerRadiusEnd: 0,
+  cornerRadius: 0,
+  cornerRadiusTopLeft: 0,
+  cornerRadiusTopRight: 0,
+  cornerRadiusBottomLeft: 0,
+  cornerRadiusBottomRight: 0,
+};
+type BinChannels = Partial<Record<"x" | "y", { bin?: unknown }>>;
+
+function squarePrebinnedBars(
+  view: Record<string, unknown>,
+  inherited: BinChannels = {},
+): Record<string, unknown> {
+  const encoding = { ...inherited, ...(view.encoding as BinChannels) };
+  const mark =
+    typeof view.mark === "string"
+      ? { type: view.mark }
+      : (view.mark as { type?: unknown } | undefined);
+  if (mark?.type === "bar") {
+    for (const bin of [encoding.x?.bin, encoding.y?.bin]) {
+      if (
+        bin === "binned" ||
+        (bin && typeof bin === "object" && "binned" in bin && bin.binned === true)
+      ) {
+        return { ...view, mark: { ...mark, ...squareCorners } };
+      }
+    }
+  }
+  for (const key of ["layer", "concat", "hconcat", "vconcat"]) {
+    const children = view[key];
+    if (Array.isArray(children)) {
+      return {
+        ...view,
+        [key]: children.map((child) => squarePrebinnedBars(child, key === "layer" ? encoding : {})),
+      };
+    }
+  }
+  if (view.spec && typeof view.spec === "object") {
+    return { ...view, spec: squarePrebinnedBars(view.spec as Record<string, unknown>) };
+  }
+  return view;
+}
+
 /**
  * Compile `spec` for a frame `width` px wide. A single or layered chart
  * with a numeric width fits it with its axes and labels inside (`fit-x`); one
@@ -684,7 +732,7 @@ export function compileChart(
   width: number,
   config: vl.Config | ReturnType<typeof themeConfig>,
 ): vega.Spec {
-  const sized = sizedSpec(spec, width) as unknown as vl.TopLevelSpec;
+  const sized = sizedSpec(squarePrebinnedBars(spec), width) as unknown as vl.TopLevelSpec;
   // Vega-Lite accepts null for a transparent background at runtime.
   const compiled = vl.compile(sized, { config: config as vl.Config }).spec;
   if (isComposite(spec)) return sanitizeBindings(compiled);

@@ -59,6 +59,57 @@ async function draw(spec, width, data = rows) {
   return { width: Number(w), height: Number(h) };
 }
 
+for (const axis of ["x", "y"]) {
+  test(`pre-binned ${axis} bars span their supplied bounds in a layered chart`, async () => {
+    const bins = [
+      { start: 0, end: 10, requests: 3 },
+      { start: 10, end: 30, requests: 7 },
+    ];
+    const encoding = {
+      [axis]: {
+        field: "start",
+        type: "quantitative",
+        bin: axis === "x" ? "binned" : { binned: true },
+      },
+      [axis + "2"]: { field: "end" },
+      [axis === "x" ? "y" : "x"]: { field: "requests", type: "quantitative" },
+    };
+    const spec =
+      axis === "x"
+        ? { layer: [{ data: { name: "bins" }, mark: "bar", encoding }] }
+        : {
+            data: { name: "bins" },
+            encoding,
+            layer: [{ mark: { type: "bar", cornerRadiusEnd: 5, cornerRadius: 2 } }],
+          };
+    const compiled = compileChart(spec, 390, themeConfig(theme));
+    const view = new vega.View(vega.parse(compiled, null, { ast: true }), {
+      expr: expressionInterpreter,
+      renderer: "none",
+    });
+    try {
+      view.data("bins", bins);
+      await view.runAsync();
+      const bars = [];
+      function visit(item) {
+        if (item.mark?.marktype === "rect" && item.mark.role === "mark") bars.push(item);
+        item.items?.forEach(visit);
+      }
+      visit(view.scenegraph().root);
+      assert.equal(bars.length, bins.length);
+      const scale = view.scale(axis);
+      for (const bar of bars) {
+        const { start, end } = bar.datum;
+        const size = axis === "x" ? bar.bounds.width() : bar.bounds.height();
+        const span = Math.abs(scale(end) - scale(start));
+        assert.ok(Math.abs(span - size) <= 2, `expected ${span}px less bar spacing, got ${size}px`);
+      }
+    } finally {
+      view.finalize();
+    }
+  });
+}
+
 test("frameSize reads a container width or height as unset", () => {
   assert.deepEqual(frameSize({ mark: "bar", width: "container" }), { mark: "bar" });
   assert.deepEqual(frameSize({ mark: "bar", width: "container", height: 180 }), {
@@ -171,4 +222,24 @@ test("a narrower frame always redraws, and a wider one from two pixels", () => {
   assert.equal(redrawsAt(702, 700), true);
   // Below the least width a chart draws at, nothing redraws.
   assert.equal(redrawsAt(100, 700), false);
+});
+
+test("a pre-binned panel leaves its sibling's rounded bars and the saved spec alone", () => {
+  const data = { values: [{ start: 0, end: 10, requests: 3 }] };
+  const y = { field: "requests", type: "quantitative" };
+  const histogram = {
+    mark: "bar",
+    encoding: {
+      x: { field: "start", type: "quantitative", bin: "binned" },
+      x2: { field: "end" },
+      y,
+    },
+  };
+  const ordinary = { mark: "bar", encoding: { x: { field: "start", type: "ordinal" }, y } };
+  const spec = { data, hconcat: [histogram, ordinary] };
+  const original = structuredClone(spec);
+  const { marks } = compileChart(spec, 640, themeConfig(theme));
+  assert.deepEqual(spec, original);
+  const corners = marks[1].marks[0].encode.update.cornerRadiusTopLeft;
+  assert.ok(corners.some((rule) => rule.value === 4));
 });
