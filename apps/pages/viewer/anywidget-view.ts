@@ -781,7 +781,9 @@ export function mount(
                             ? {
                                 ...payloadCommon,
                                 kind: "module",
-                                libraryPreloads: modulePreloads(assets.entry.bytes, outcome),
+                                libraryPreloads: modulePreloads(assets.entry.bytes, outcome, {
+                                  imports,
+                                }),
                                 assets: assets as { entry: OutputAsset },
                               }
                             : {
