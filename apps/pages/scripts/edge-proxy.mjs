@@ -5,8 +5,8 @@
 // origin checks pass, and passes WebSocket upgrades through.
 //
 // With `http2: true` it serves HTTP/2 over TLS with a throwaway self-signed
-// certificate (made with the openssl CLI; the browser must ignore certificate
-// errors), as the edge does: one connection with request priorities, instead
+// certificate made with the openssl CLI. Like the edge it uses one
+// connection with request priorities, instead
 // of HTTP/1.1's six connections per host. WebSockets use the HTTP/1.1
 // upgrade handler on the same TLS listener.
 //
@@ -16,6 +16,7 @@
 // Meanwhile it advertises the Worker's build as "dev" (X-Pages-Build and
 // /health), which a viewer never counts as a different build, so no viewer
 // shows "App updated" over the page it is measured on.
+import { createHash, createPublicKey } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
@@ -71,8 +72,19 @@ function selfSignedCertificate() {
   }
 }
 
-/** Start the proxy for `origin`. Resolves `{ origin, close }`, where
- * `origin` is the proxy's own http(s)://localhost:<port>. */
+/** Chromium can skip HTTP cache reuse when it ignores certificate errors
+ * globally or through the Playwright context. Trust just this run's key.
+ * @param {string | undefined} spki
+ */
+export function proxyBrowserArgs(spki) {
+  return [
+    "--no-proxy-server",
+    ...(spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : []),
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+  ];
+}
+
+/** Start a loopback proxy. Only the TLS listener needs a public key pin. */
 export async function startEdgeProxy(origin, { http2: secure = false, viewer = () => null } = {}) {
   const upstream = new URL(origin);
   const brotliCache = new Map();
@@ -192,8 +204,14 @@ export async function startEdgeProxy(origin, { http2: secure = false, viewer = (
     forward.on("error", () => response.destroy());
     request.pipe(forward);
   };
-  const proxy = secure
-    ? http2.createSecureServer({ ...selfSignedCertificate(), allowHTTP1: true }, handle)
+  const certificate = secure ? selfSignedCertificate() : null;
+  const spki = certificate
+    ? createHash("sha256")
+        .update(createPublicKey(certificate.cert).export({ type: "spki", format: "der" }))
+        .digest("base64")
+    : undefined;
+  const proxy = certificate
+    ? http2.createSecureServer({ ...certificate, allowHTTP1: true }, handle)
     : http.createServer(handle);
   proxy.on("upgrade", (request, socket, head) => {
     const target = net.connect(Number(upstream.port), upstream.hostname, () => {
@@ -218,5 +236,5 @@ export async function startEdgeProxy(origin, { http2: secure = false, viewer = (
   });
   await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
   proxyOrigin = `${secure ? "https" : "http"}://localhost:${proxy.address().port}`;
-  return { origin: proxyOrigin, close: () => proxy.close() };
+  return { origin: proxyOrigin, spki, close: () => proxy.close() };
 }

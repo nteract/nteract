@@ -331,7 +331,7 @@ try {
       env: {
         ...process.env,
         PAGES_ORIGIN: origin,
-        ...(proxy && { PAGES_PROXY_ORIGIN: proxy.origin }),
+        ...(proxy && { PAGES_PROXY_ORIGIN: proxy.origin, PAGES_PROXY_SPKI: proxy.spki ?? "" }),
         PAGES_SCREENSHOTS: output,
         PAGES_E2E_KEY_FILE: keyFile,
         PAGES_CELLD_LOG: path.join(output, "celld.log"),
