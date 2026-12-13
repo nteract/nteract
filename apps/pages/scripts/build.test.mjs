@@ -639,13 +639,34 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/anywidget-view.ts",
   );
   assert.ok(renderer);
-  const deferred = executableViewPreloads(result.metafile);
-  const alreadyLoaded = new Set([renderer, ...preloads, ...editorLoads(editor)]);
+  const { prefetch: deferred, preload } = executableViewPreloads(result.metafile);
+  const alreadyLoaded = new Set([...preloads, ...editorLoads(editor)]);
   assert.deepEqual(
     deferred,
     [...editorLoads(renderer)].filter((file) => !alreadyLoaded.has(file)),
   );
   assert.ok(inputsOf(deferred).some((input) => input.endsWith("output-frame/src/host.ts")));
+  // The real build includes both generated chunks. Only the frame runtime
+  // is needed to show a live figure. Leave snapshot capture lazy.
+  const runtime = "public/chunks/RUNTIME2.js";
+  const generated = {
+    outputs: {
+      ...outputs,
+      [runtime]: { entryPoint: "../.output-dist/frame-runtime.mjs", imports: [] },
+      "public/chunks/RASTER22.js": {
+        entryPoint: "../.output-dist/frame-rasterizer.mjs",
+        imports: [],
+      },
+    },
+  };
+  assert.deepEqual(
+    preload,
+    deferred.filter((file) => file !== renderer),
+  );
+  assert.deepEqual(executableViewPreloads(generated), {
+    preload,
+    prefetch: [...deferred, runtime],
+  });
   const editorStyles = chunks.find(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/wordgard.css",
   );

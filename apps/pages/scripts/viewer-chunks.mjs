@@ -297,9 +297,9 @@ export const stylesCovered = (chunkCss, appCss) =>
     .filter((part) => part.trim())
     .every((part) => appCss.includes(part + "}"));
 
-/** The executable renderer and the frame runtime load together. Start the
- * renderer's remaining static imports at the same time, once a view needs
- * them. Exclude the editor and shell graphs and all dynamic descendants.
+/** The executable renderer, the frame runtime and their static imports.
+ * Exclude the editor and shell graphs and all dynamic descendants. These
+ * links stay inert until a visible saved picture or a live view needs them.
  * @param {import("esbuild").Metafile} metafile
  */
 export function executableViewPreloads(metafile) {
@@ -310,13 +310,16 @@ export function executableViewPreloads(metafile) {
     );
   const renderer = entry(/(?:^|\/)viewer\/anywidget-view\.ts$/);
   const editor = entry(EDITOR_ENTRY_INPUT);
-  if (!renderer || !editor) return [];
-  const loaded = new Set([
-    renderer,
-    ...staticOutputs(metafile),
-    ...staticOutputs(metafile, editor),
-  ]);
-  return staticOutputs(metafile, renderer).filter((file) => !loaded.has(file));
+  if (!renderer || !editor) return { preload: [], prefetch: [] };
+  const runtime = entry(/(?:^|\/)\.output-dist\/frame-runtime\.mjs$/);
+  const loaded = new Set([...staticOutputs(metafile), ...staticOutputs(metafile, editor)]);
+  const required = new Set(staticOutputs(metafile, renderer));
+  if (runtime) for (const file of staticOutputs(metafile, runtime)) required.add(file);
+  // Live imports already fetch the two entrypoints. Only their static
+  // dependencies need modulepreload. Speculation may warm all three.
+  const prefetch = [...required].filter((file) => !loaded.has(file));
+  const preload = prefetch.filter((file) => file !== renderer && file !== runtime);
+  return { preload, prefetch };
 }
 
 const STYLESHEET = '    <link rel="stylesheet" href="/app.css" />\n';
@@ -327,23 +330,30 @@ const STYLESHEET = '    <link rel="stylesheet" href="/app.css" />\n';
  * delayed the shell on fast links while gaining little on slow ones.
  * @param {string} html
  * @param {string[]} preloads
- * @param {string[]} [viewPreloads] Inert until the first executable renderer loads.
+ * @param {{preload: string[], prefetch: string[]}} [views] Inert renderer links.
  */
-export function withModulePreloads(html, preloads, viewPreloads = []) {
+export function withModulePreloads(html, preloads, views) {
   if (html.split(STYLESHEET).length !== 2)
     throw new Error("index.html must link /app.css exactly once");
   if (html.includes('rel="modulepreload"'))
     throw new Error("index.html source must not list chunk preloads");
-  /** @param {string} file */
-  const link = (file) => {
-    if (!VIEWER_CHUNK.test(file)) throw new Error(`Unexpected viewer preload ${file}`);
-    return `    <link rel="modulepreload" href="/${file.slice("public/".length)}" />\n`;
-  };
-  const links = preloads.map(link).join("");
-  const deferred = viewPreloads.length
-    ? `    <template id="executable-view-preloads">\n${viewPreloads.map(link).join("")}    </template>\n`
-    : "";
-  return html.replace(STYLESHEET, STYLESHEET + links + deferred);
+  /** @param {string[]} files @param {boolean} [speculative] */
+  const links = (files, speculative = false) =>
+    files
+      .map((file) => {
+        if (!VIEWER_CHUNK.test(file)) throw new Error(`Unexpected viewer preload ${file}`);
+        const attrs = speculative
+          ? 'rel="prefetch" as="script" crossorigin="anonymous"'
+          : 'rel="modulepreload"';
+        return `    <link ${attrs} href="/${file.slice("public/".length)}" />\n`;
+      })
+      .join("");
+  let hints = links(preloads);
+  if (views?.preload.length)
+    hints += `    <template id="executable-view-preloads">\n${links(views.preload)}    </template>\n`;
+  if (views?.prefetch.length)
+    hints += `    <template id="executable-view-prefetch">\n${links(views.prefetch, true)}    </template>\n`;
+  return html.replace(STYLESHEET, STYLESHEET + hints);
 }
 
 // The attributes in viewer/index.html that name a shell asset. The WASM isn't

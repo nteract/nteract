@@ -1309,7 +1309,7 @@ test("renderer dependencies stay inert until an executable view needs them, once
   const html = withModulePreloads(
     '<!doctype html><head>    <link rel="stylesheet" href="/app.css" />\n</head><body></body>',
     [],
-    ["public/chunks/SHARED23.js"],
+    { preload: ["public/chunks/SHARED23.js"], prefetch: ["public/chunks/SHARED23.js"] },
   );
   const { window } = new JSDOM(html);
   t.after(() => window.close());
@@ -1329,6 +1329,7 @@ test("renderer dependencies stay inert until an executable view needs them, once
   assert.equal(links().length, 0);
   view$.next({ status: "ready", view: viewRecord(null) });
   assert.equal(links()[0].getAttribute("href"), "/chunks/SHARED23.js");
+  assert.equal(head.querySelector("#executable-view-prefetch"), null);
   const second = start({});
   assert.equal(links().length, 1);
   first.destroy();

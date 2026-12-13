@@ -1,4 +1,5 @@
 import { Observable, distinctUntilChanged, scan, shareReplay, switchMap } from "rxjs";
+import { preloadExecutableView } from "./view-preloads.ts";
 import { loadFrameRuntime } from "./frame-runtime.ts";
 import { viewPlaceholder } from "./view-placeholder.ts";
 import { isExecutableView } from "../shared/anywidget-view.ts";
@@ -76,15 +77,8 @@ export function mount(container: HTMLElement, options: ViewOutputOptions): { des
             // Both renderers need the same runtime. Overlap its download with
             // the renderer import. The mount owns error reporting and retry.
             if (!options.frameRuntime) void loadFrameRuntime().catch(() => {});
-            // Move the build's inert links into the head once, alongside the
-            // import that would otherwise discover them one round trip later.
-            if (kind === "anywidget") {
-              const head = container.ownerDocument.head;
-              const hints = head.querySelector<HTMLTemplateElement>(
-                "template#executable-view-preloads",
-              );
-              if (hints) hints.replaceWith(hints.content);
-            }
+            // The opening preview may already have started these downloads.
+            if (kind === "anywidget") preloadExecutableView(container.ownerDocument);
             const loader =
               kind === "anywidget" ? import("./anywidget-view.ts") : import("./view-chart.ts");
             void loader

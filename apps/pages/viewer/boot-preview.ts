@@ -48,6 +48,12 @@ export function visiblePreview(
 }
 
 export class BootPreview {
+  readonly origin: "boot" | "library";
+
+  constructor(origin: "boot" | "library" = "boot") {
+    this.origin = origin;
+  }
+
   store: Store<BootPreviewState> = new Store(bootPreviewMachine.initial);
 
   // A speculative answer may paint while pending. It never supplies the

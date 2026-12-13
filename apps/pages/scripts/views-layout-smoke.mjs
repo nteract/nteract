@@ -9,7 +9,8 @@
 // remembered at the height it drew. Then Maximize must record no height, and
 // a reload at phone width is reported.
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { expect } from "@playwright/test";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
@@ -154,9 +155,59 @@ async function openAndMeasure(page, url = null, { stored = null } = {}) {
   return { ...shift, heights: await heights() };
 }
 
+// A failed modulepreload can poison a later import for the life of the
+// document. Exercise the built hints in a fresh module map, including the
+// renderer and the shared frame runtime.
+async function checkPreviewRecovery(context) {
+  const template = await owner
+    .locator("#executable-view-prefetch")
+    .evaluate((node) => node.outerHTML);
+  // Chromium prefetches bypass Playwright page.route. Fail the first
+  // request for each hint at the server and serve the real build on retry.
+  const failed = new Set();
+  const server = createServer(async (req, res) => {
+    if (req.url === "/") {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(`<!doctype html><head>${template}</head><body></body>`);
+    }
+    if (!/^\/chunks\/[A-Z2-7]{8}\.js$/.test(req.url)) return res.writeHead(404).end();
+    if (template.includes(`href="${req.url}"`) && !failed.has(req.url)) {
+      failed.add(req.url);
+      return res.writeHead(503, { "cache-control": "no-store" }).end();
+    }
+    const script = await readFile(new URL("../dist/public" + req.url, import.meta.url)).catch(
+      () => null,
+    );
+    res.writeHead(script ? 200 : 404, { "content-type": "text/javascript" }).end(script);
+  });
+  const page = await context.newPage();
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const urls = await page.evaluate(() => {
+      const hints = document.getElementById("executable-view-prefetch");
+      const links = [...hints.content.querySelectorAll("link")];
+      hints.replaceWith(hints.content);
+      return links.map((link) => link.href);
+    });
+    await expect.poll(() => failed.size).toBe(urls.length);
+    const exports = await page.evaluate(async (urls) => {
+      const modules = await Promise.all(urls.map((url) => import(url)));
+      return modules.flatMap((module) => Object.keys(module));
+    }, urls);
+    assert.ok(exports.includes("mount"));
+    assert.ok(exports.includes("FRAME_RUNTIME"));
+    complete("failed preview downloads do not prevent live renderer or frame runtime imports");
+  } finally {
+    await page.close();
+    server.close();
+  }
+}
+
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   owner = await signIn(context, "dev@localhost");
+  await checkPreviewRecovery(context);
   const catalog = (await tool(owner, "list_pages")).body;
   const made = await tool(owner, "create_page", {
     title: "Views layout",

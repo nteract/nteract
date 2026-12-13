@@ -17,6 +17,7 @@ import { targetAttributes } from "./link-destination.ts";
 export type PreviewAttrs = Record<string, unknown>;
 export type PreviewOptions = {
   inert?: boolean;
+  executableImageRef?: React.RefCallback<HTMLImageElement>;
   pictures?: ViewSnapshots;
   snapshotPageId?: string | null;
   currentPageId?: string | null;
@@ -258,17 +259,15 @@ function drawNodes(
     // A view figure contains its internal id until the view document
     // arrives. Give each view its own space while the editor takes over.
     if (!inert && tag === "figure" && typeof attrs?.["data-view"] === "string") {
-      const image = figurePreview(
-        currentPageId ?? snapshotPageId ?? null,
-        pictures,
-        attrs["data-view"],
-      );
+      const viewId = attrs["data-view"];
+      const image = figurePreview(currentPageId ?? snapshotPageId ?? null, pictures, viewId);
       return (
         <div key={key} className="preview-view">
           {image && (
             <img
               {...image}
               loading="lazy"
+              ref={pictures?.[viewId]?.executable === true ? options.executableImageRef : undefined}
               onError={(event) => {
                 event.currentTarget.hidden = true;
               }}
@@ -346,8 +345,10 @@ export function PagePreview({
   preview,
   pageId = null,
   projectId = null,
+  executableImageRef,
 }: {
   preview: PagePreviewData;
+  executableImageRef?: PreviewOptions["executableImageRef"];
   pageId?: string | null;
   projectId?: string | null;
 }) {
@@ -366,6 +367,7 @@ export function PagePreview({
                   {previewNodes(block.content, block.id, {
                     currentPageId: pageId,
                     pictures: preview.view_snapshots,
+                    executableImageRef,
                     snapshotPageId: preview.snapshotPageId,
                     currentProjectId: projectId,
                   })}
