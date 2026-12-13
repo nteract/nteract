@@ -1,6 +1,7 @@
 /* The frame supplies defaults for raw HTML controls. Shared primitives supply
    their own sizes, borders and surfaces through the utilities layer. */
 @import "../viewer/tailwind.css";
+@import "../../../src/components/ui/figure.css";
 
 @layer components {
   /* Scope Semiotic's chart surfaces to editorial figures. Unwrapped charts
