@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from "react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
@@ -126,6 +126,44 @@ export function FigureKey({
       />
       {children}
     </span>
+  );
+}
+
+/** Mount a DOM chart at the available width. Keep draw stable while only a readout changes. */
+export function FigurePlot({
+  draw,
+  className,
+  ...props
+}: Omit<ComponentProps<"div">, "children" | "dangerouslySetInnerHTML" | "ref"> & {
+  draw: (width: number) => Element;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    let width = 0;
+    const update = () => {
+      const next = el.clientWidth;
+      if (!next || next === width) return;
+      width = next;
+      el.replaceChildren(draw(width));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      el.replaceChildren();
+    };
+  }, [draw]);
+
+  return (
+    <div
+      ref={host}
+      data-slot="figure-plot"
+      className={cn("min-w-0 w-full", className)}
+      {...props}
+    />
   );
 }
 

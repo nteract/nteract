@@ -174,7 +174,7 @@ try {
       ? examples.map((s, i) =>
           source(
             "example-" + (i + 1),
-            ["Compare · Semiotic", "Trace · Semiotic", "Distribution · Plot"][i],
+            ["Compare · Plot", "Trace · Semiotic", "Distribution · Plot"][i],
             s,
           ),
         )

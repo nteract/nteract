@@ -277,7 +277,7 @@ const chartCatalog = await buildLibraryCatalog(process.cwd(), {
     "plotly.js",
     "react",
     "react-dom/client",
-    "semiotic/ordinal",
+    "@observablehq/plot",
     "@/components/ui/figure",
     "@/components/ui/toggle-group",
     "@/components/ui/toggle",
@@ -698,10 +698,20 @@ try {
     const comparisonFrame = page.frameLocator("#library-view iframe");
     const figure = comparisonFrame.locator('[data-slot="figure"]');
     await expect(figure).toHaveCSS("display", "flex");
-    await expect(figure.locator("canvas,svg").first()).toBeVisible();
+    const plot = figure.locator('[data-slot="figure-plot"] svg');
+    await expect(plot).toBeVisible();
+    const bars = plot.locator('g[aria-label="bar"] rect');
+    await expect(bars).toHaveCount(2);
+    const colors = await bars.evaluateAll((marks) => marks.map((m) => getComputedStyle(m).fill));
+    assert.notEqual(colors[0], colors[1], "the accent and context bars use distinct colors");
+    await bars.first().hover();
+    await expect(plot.locator('g[aria-label="tip"]')).toContainText("Base 50");
     const minutes = figure.getByRole("radio", { name: "Minutes" });
     await minutes.click();
     await expect(minutes).toBeChecked();
+    await expect(plot).toHaveCount(1);
+    await bars.last().hover();
+    await expect(plot.locator('g[aria-label="tip"]')).toContainText("Tuned 25");
     await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Tuned 25");
     await page.evaluate(() => window.fixture.endLibraryView());
     await page.evaluate(

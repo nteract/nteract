@@ -1,4 +1,4 @@
-import { createElement as h, useState, useMemo, useLayoutEffect, useRef, Fragment } from "react";
+import { createElement as h, useState, useMemo, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Figure,
@@ -7,6 +7,7 @@ import {
   FigureKey,
   FigureLegend,
   FigureReadout,
+  FigurePlot,
 } from "@/components/ui/figure";
 import * as Plot from "@observablehq/plot";
 
@@ -15,6 +16,7 @@ const ink = "var(--foreground)",
   base = "var(--background)";
 const shade = (p) => "color-mix(in srgb, var(--foreground) " + p + "%, var(--background))";
 const tones = [ink, shade(70), shade(46)];
+const seriesColors = ["var(--figure-1)", "var(--figure-2)", "var(--figure-3)"];
 const fill = "repeating-linear-gradient(-45deg," + shade(32) + " 0 1px," + shade(6) + " 1px 4px)";
 const css = `
 .study {container-type:inline-size;max-width:744px;margin:auto}
@@ -54,28 +56,6 @@ const css = `
 `;
 function key(text, color = ink, mark = "square") {
   return h(FigureKey, { color, mark, key: text }, text);
-}
-function Chart({ draw }) {
-  const node = useRef(null);
-  useLayoutEffect(() => {
-    const el = node.current;
-    let width;
-    function update() {
-      if (!el.clientWidth || width === el.clientWidth) return;
-      width = el.clientWidth;
-      const svg = Plot.plot({
-        width,
-        style: { background: "transparent", color: ink, fontSize: "11px", fontFamily: "system-ui" },
-        ...draw(width),
-      });
-      el.replaceChildren(svg);
-    }
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    update();
-    return () => observer.disconnect();
-  }, [draw]);
-  return h("div", { ref: node });
 }
 function bar(color, width, label) {
   return h(
@@ -221,27 +201,29 @@ function Hist({ p, d }) {
     Fragment,
     null,
     h(FigureLegend, null, key("Mixed · " + p.mixed + "%"), key("All or none", grey)),
-    h(Chart, {
-      draw: (w) => ({
-        height: 183,
-        marginTop: 22,
-        marginLeft: 5,
-        marginRight: 5,
-        marginBottom: 24,
-        x: { domain: d.labels, label: null, tickSize: 0 },
-        y: { axis: null },
-        color: { type: "identity" },
-        marks: [
-          Plot.barY(data, { x: "x", y: "y", fill: (r) => (r.edge ? grey : ink) }),
-          Plot.text(data, {
-            x: "x",
-            y: "y",
-            dy: -10,
-            text: (r) => r.y + (w < 410 && data.length > 6 ? "" : "%"),
-            fontWeight: 600,
-          }),
-        ],
-      }),
+    h(FigurePlot, {
+      draw: (w) =>
+        Plot.plot({
+          width: w,
+          height: 183,
+          marginTop: 22,
+          marginLeft: 5,
+          marginRight: 5,
+          marginBottom: 24,
+          x: { domain: d.labels, label: null, tickSize: 0 },
+          y: { axis: null },
+          color: { type: "identity" },
+          marks: [
+            Plot.barY(data, { x: "x", y: "y", fill: (r) => (r.edge ? grey : ink) }),
+            Plot.text(data, {
+              x: "x",
+              y: "y",
+              dy: -10,
+              text: (r) => r.y + (w < 410 && data.length > 6 ? "" : "%"),
+              fontWeight: 600,
+            }),
+          ],
+        }),
     }),
     h(
       FigureReadout,
@@ -262,64 +244,66 @@ function Group({ g }) {
     "div",
     null,
     h("strong", null, g.title),
-    h(Chart, {
-      draw: (w) => ({
-        height: 195,
-        marginLeft: 0,
-        marginRight: 0,
-        marginTop: 20,
-        marginBottom: g.values.length > 1 ? 30 : 4,
-        x: { axis: null, padding: 0.22 },
-        y: { axis: null, domain: [0, g.max] },
-        color: { type: "identity" },
-        marks: [
-          Plot.ruleY([0], { stroke: grey }),
-          Plot.barY(data, {
-            x: "k",
-            y: "v",
-            fill: (r) => (g.values.length === 1 ? tones[r.j] : r.j ? ink : shade(40)),
-          }),
-          ...(g.ci
-            ? [
-                Plot.ruleX(data, {
-                  x: "k",
-                  y1: (r) => r.ci[0],
-                  y2: (r) => r.ci[1],
-                  stroke: base,
-                  strokeWidth: 4,
-                }),
-                Plot.ruleX(data, {
-                  x: "k",
-                  y1: (r) => r.ci[0],
-                  y2: (r) => r.ci[1],
-                  stroke: ink,
-                  strokeWidth: 1.5,
-                }),
-              ]
-            : []),
-          Plot.text(data, {
-            x: "k",
-            y: (r) => r.ci?.[1] ?? r.v,
-            dy: -10,
-            text: (r) => r.v.toFixed(1) + g.unit,
-            fontWeight: 600,
-          }),
-          ...(g.values.length > 1
-            ? [
-                Plot.text(
-                  data.filter((r) => r.j === 0),
-                  {
+    h(FigurePlot, {
+      draw: (w) =>
+        Plot.plot({
+          width: w,
+          height: 195,
+          marginLeft: 0,
+          marginRight: 0,
+          marginTop: 20,
+          marginBottom: g.values.length > 1 ? 30 : 4,
+          x: { axis: null, padding: 0.22 },
+          y: { axis: null, domain: [0, g.max] },
+          color: { type: "identity" },
+          marks: [
+            Plot.ruleY([0], { stroke: grey }),
+            Plot.barY(data, {
+              x: "k",
+              y: "v",
+              fill: (r) => (g.values.length === 1 ? tones[r.j] : r.j ? ink : shade(40)),
+            }),
+            ...(g.ci
+              ? [
+                  Plot.ruleX(data, {
                     x: "k",
-                    y: 0,
-                    dx: w / 8,
-                    dy: 16,
-                    text: (r) => (r.k.startsWith("0") ? "cwe-bench" : "Patch-Eval"),
-                  },
-                ),
-              ]
-            : []),
-        ],
-      }),
+                    y1: (r) => r.ci[0],
+                    y2: (r) => r.ci[1],
+                    stroke: base,
+                    strokeWidth: 4,
+                  }),
+                  Plot.ruleX(data, {
+                    x: "k",
+                    y1: (r) => r.ci[0],
+                    y2: (r) => r.ci[1],
+                    stroke: ink,
+                    strokeWidth: 1.5,
+                  }),
+                ]
+              : []),
+            Plot.text(data, {
+              x: "k",
+              y: (r) => r.ci?.[1] ?? r.v,
+              dy: -10,
+              text: (r) => r.v.toFixed(1) + g.unit,
+              fontWeight: 600,
+            }),
+            ...(g.values.length > 1
+              ? [
+                  Plot.text(
+                    data.filter((r) => r.j === 0),
+                    {
+                      x: "k",
+                      y: 0,
+                      dx: w / 8,
+                      dy: 16,
+                      text: (r) => (r.k.startsWith("0") ? "cwe-bench" : "Patch-Eval"),
+                    },
+                  ),
+                ]
+              : []),
+          ],
+        }),
     }),
   );
 }
@@ -330,45 +314,47 @@ function Lift({ g }) {
     "div",
     null,
     h("strong", null, g.title),
-    h(Chart, {
-      draw: (w) => ({
-        height: 180,
-        marginLeft: 85,
-        marginRight: 48,
-        marginBottom: 26,
-        x: { domain: [-3, 16], ticks: w < 300 ? 3 : 5, label: null, grid: true },
-        y: { domain: rows.map((r) => r.name), label: null, tickSize: 0 },
-        marks: [
-          Plot.ruleX([0], { strokeDasharray: "3 3" }),
-          Plot.ruleY(rows, { y: "name", x1: "lo", x2: "hi", strokeWidth: 2 }),
-          Plot.dot(rows, {
-            ariaLabel: (r) => describe(r) + " · lift " + r.v + " pp",
-            y: "name",
-            x: "v",
-            fill: (r) => (r.lo < 0 ? base : ink),
-            stroke: ink,
-            r: 4,
-          }),
-          Plot.tip(
-            rows,
-            Plot.pointerY({
-              x: "v",
+    h(FigurePlot, {
+      draw: (w) =>
+        Plot.plot({
+          width: w,
+          height: 180,
+          marginLeft: 85,
+          marginRight: 48,
+          marginBottom: 26,
+          x: { domain: [-3, 16], ticks: w < 300 ? 3 : 5, label: null, grid: true },
+          y: { domain: rows.map((r) => r.name), label: null, tickSize: 0 },
+          marks: [
+            Plot.ruleX([0], { strokeDasharray: "3 3" }),
+            Plot.ruleY(rows, { y: "name", x1: "lo", x2: "hi", strokeWidth: 2 }),
+            Plot.dot(rows, {
+              ariaLabel: (r) => describe(r) + " · lift " + r.v + " pp",
               y: "name",
-              fill: base,
+              x: "v",
+              fill: (r) => (r.lo < 0 ? base : ink),
               stroke: ink,
-              title: describe,
+              r: 4,
             }),
-          ),
-          Plot.text(rows, {
-            y: "name",
-            x: 16,
-            text: (r) => "+" + r.v,
-            dx: 9,
-            textAnchor: "start",
-            fontWeight: 600,
-          }),
-        ],
-      }),
+            Plot.tip(
+              rows,
+              Plot.pointerY({
+                x: "v",
+                y: "name",
+                fill: base,
+                stroke: ink,
+                title: describe,
+              }),
+            ),
+            Plot.text(rows, {
+              y: "name",
+              x: 16,
+              text: (r) => "+" + r.v,
+              dx: 9,
+              textAnchor: "start",
+              fontWeight: 600,
+            }),
+          ],
+        }),
     }),
   );
 }
@@ -391,32 +377,34 @@ function Trace({ g, d }) {
         ? (y / 1000).toFixed(1) + "k"
         : Number(y.toFixed(g.max < 1 ? 3 : 1)) + g.unit;
   const group = d.number === 6 || d.number === 10 ? 3 : 1;
-  const color = (i) => tones[i % 3];
+  const color = (i) => (group === 3 ? seriesColors : tones)[i % 3];
   const dash = (i) => (group === 3 ? Math.floor(i / group) : i === 0 ? 0 : i % 2 ? 1 : 2);
   const draw = useMemo(
-    () => (w) => ({
-      height: g.title ? 198 : 244,
-      marginLeft: left,
-      marginRight: right,
-      marginTop: 10,
-      marginBottom: 30,
-      x: {
-        label: null,
-        ticks: w < 400 ? 4 : 7,
-        domain: [0, g.xmax],
-        tickFormat: (x) => x + (budget ? "k" : ""),
-      },
-      y: { label: null, grid: true, ticks: 4, domain: [g.min, g.max], tickFormat: fmt },
-      marks: g.series.map((s, i) =>
-        Plot.line(s.pts, {
-          x: (a) => a[0],
-          y: (a) => a[1],
-          stroke: color(i),
-          strokeWidth: 1.8,
-          strokeDasharray: [null, "7 4", "2 3"][dash(i)],
-        }),
-      ),
-    }),
+    () => (w) =>
+      Plot.plot({
+        width: w,
+        height: g.title ? 198 : 244,
+        marginLeft: left,
+        marginRight: right,
+        marginTop: 10,
+        marginBottom: 30,
+        x: {
+          label: null,
+          ticks: w < 400 ? 4 : 7,
+          domain: [0, g.xmax],
+          tickFormat: (x) => x + (budget ? "k" : ""),
+        },
+        y: { label: null, grid: true, ticks: 4, domain: [g.min, g.max], tickFormat: fmt },
+        marks: g.series.map((s, i) =>
+          Plot.line(s.pts, {
+            x: (a) => a[0],
+            y: (a) => a[1],
+            stroke: color(i),
+            strokeWidth: 1.8,
+            strokeDasharray: [null, "7 4", "2 3"][dash(i)],
+          }),
+        ),
+      }),
     [g],
   );
   const select = (x) =>
@@ -469,7 +457,7 @@ function Trace({ g, d }) {
           }
         },
       },
-      h(Chart, { draw }),
+      h(FigurePlot, { draw }),
       h(
         "div",
         {

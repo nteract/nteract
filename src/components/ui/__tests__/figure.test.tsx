@@ -1,12 +1,13 @@
 import { fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   Figure,
   FigureControls,
   FigureHeader,
   FigureKey,
   FigureLegend,
+  FigurePlot,
   FigureReadout,
 } from "../figure";
 
@@ -50,4 +51,45 @@ describe("Figure", () => {
     expect(tokens).toBeChecked();
     expect(getByRole("status")).toHaveTextContent("Tokens");
   });
+});
+
+it("draws at usable widths, ignores height-only changes and releases old plots", () => {
+  let resize = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
+  try {
+    const draw = vi.fn((width: number) =>
+      Object.assign(document.createElement("span"), { textContent: String(width) }),
+    );
+    const { container, rerender, unmount } = render(<FigurePlot draw={draw} />);
+    const host = container.firstElementChild as HTMLElement;
+    expect(draw).not.toHaveBeenCalled();
+    let width = 320;
+    Object.defineProperty(host, "clientWidth", { get: () => width });
+    resize();
+    resize();
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(host).toHaveTextContent("320");
+    width = 540;
+    resize();
+    expect(host).toHaveTextContent("540");
+    expect(host.children).toHaveLength(1);
+    rerender(<FigurePlot draw={() => document.createElement("canvas")} />);
+    expect(host.firstElementChild?.tagName).toBe("CANVAS");
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(disconnect).toHaveBeenCalledTimes(2);
+    expect(host).toBeEmptyDOMElement();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

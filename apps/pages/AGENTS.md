@@ -136,6 +136,21 @@ request:
 3. Update the path filters in the Pages workflows, and the `pages` filter in
    `.github/workflows/build.yml`.
 
+### Authoring and testing figures
+
+The chrome rules above govern the application and shared controls. An authored
+figure can use color to identify a series, emphasize a comparison or encode a
+quantity. Keep meanings consistent across panels, pair color with a label or
+shape and inspect both themes. Avoid giving every chart the same treatment.
+
+Check the target host's `/llms/figures.txt` and `/llms/libraries.txt` before
+assuming which imports exist. Look for a Project renderer that already answers
+the question. For a new composition, choose the simplest useful form, including
+a sentence or table. Plot, Semiotic, Vega-Lite and custom SVG all have a place.
+Exercise the actual saved view at phone and desktop widths. Check that readers
+can reach key values without hovering and that changing data keeps the right
+units, labels and selection.
+
 ## Develop and verify
 
 Install workspace dependencies from the repository root (`pnpm install`), then

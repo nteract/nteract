@@ -8,6 +8,7 @@ export const viewComponents = {
     "FigureLegend",
     "FigureKey",
     "FigureReadout",
+    "FigurePlot",
   ],
   "@/components/ui/tooltip": ["Tooltip", "TooltipContent", "TooltipProvider", "TooltipTrigger"],
   "@/components/ui/command": [

@@ -111,6 +111,7 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     assert.equal(response.status, 200, await response.clone().text());
     const catalog = (await response.json()).result.tools;
     const editTool = catalog.find((tool) => tool.name === "edit_page");
+    assert.match(editTool.description, /set_view: [^\n]*imports\?/);
     const ops = editTool.inputSchema.properties.operations.items.properties.op.enum;
     assert.ok(!ops.includes("set_widget_imports"));
     assert.deepEqual(
@@ -284,7 +285,7 @@ test("the views guide describes the frame, request rules and placement between p
   for (const sentence of [
     "render receives { model, el, signal, host }",
     `The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}.`,
-    "There are no chart, success, warning or info colors",
+    "Figure supplies additional CSS colors inside its own subtree",
     "host.onContextChange(listener) calls the listener after each switch",
     "Each view is its own document, and one edit_page request writes one document",
     "give insert_node the node_id of the paragraph, heading, list or other top-level node it follows",
@@ -557,7 +558,7 @@ test("views and components guides steer toward charting libraries and shipped co
   const views = mediaGuide("/llms/views.txt", origin);
   const components = mediaGuide("/llms/components.txt", origin);
   assert.match(views, /## Choose a charting library/);
-  assert.match(views, /instead of hand-coding raw `<svg>` charts/);
+  assert.match(views, /Custom SVG is useful for explanatory diagrams/);
   assert.doesNotMatch(views, /\bNetworkFrame\b/);
   assert.ok(views.includes("SankeyDiagram") && views.includes("ForceDirectedGraph"));
   // Keep both Choose a charting library and Interactive controls inside the
@@ -634,9 +635,20 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   }
   const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
   assert.equal(examples.length, 3);
+  assert.match(examples[0][1], /Plot.pointerY/);
+  assert.match(examples[0][1], /FigurePlot/);
+  assert.match(examples[0][1], /var\(--figure-accent\)/);
+  assert.match(guide, /source_from/);
+  assert.match(guide, /import { Compare } from "team-figures"/);
+  const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
+  assert.ok(
+    firstRead.includes(
+      examples[0][1].replace(/const rows = .*;/, 'const rows = await model.get("results").json();'),
+    ),
+  );
   for (const [, code] of examples) {
     assert.ok(code.includes('from "@/components/ui/figure"'));
-    assert.ok(code.includes("export function render"));
+    assert.match(code, /export (?:async )?function render/);
     for (const [, spec] of code.matchAll(/from "([^"]+)"/g))
       assert.ok(standardImports.includes(spec), spec);
   }
