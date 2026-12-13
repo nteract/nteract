@@ -138,10 +138,11 @@ request:
 
 ### Authoring and testing figures
 
-The chrome rules above govern the application and shared controls. An authored
-figure can use color to identify a series, emphasize a comparison or encode a
-quantity. Keep meanings consistent across panels, pair color with a label or
-shape and inspect both themes. Avoid giving every chart the same treatment.
+The chrome rules above govern the application and shared controls. Give
+authored figures space, light rules and direct labels. Use distinct colors
+for peer series, an accent for the focus or a scale for a quantity. Keep
+meanings stable across panels. Check that labels, positions, patterns or
+line styles still tell the story in grayscale. Inspect both color themes.
 
 Check the target host's `/llms/figures.txt` and `/llms/libraries.txt` before
 assuming which imports exist. Look for a Project renderer that already answers

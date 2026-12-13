@@ -134,9 +134,34 @@ try {
   const examples = Array.from(guideText.matchAll(/```js\n([\s\S]*?)\n```/g), (m) => m[1]);
   if (examples.length !== 3) throw new Error("Expected three examples in the figures guide.");
 
+  const source = (source_id, name, text, media_type = "text/javascript") => ({
+    op: "set_source",
+    source_id,
+    source_revision: null,
+    name,
+    text,
+    media_type,
+  });
+
+  const { project_id, url } = await call("create_project", {
+    title: "Editorial figures",
+    description:
+      "Use the figures module in Project Sources for both articles. Copy it with source_from, then bind a Page JSON source as results for each view. For an outcome chart, start with data-4 in part one. Keep failed tasks hatched, mixed results solid and all passes muted.",
+    nonce: crypto.randomUUID(),
+  });
+  const project = await call("read_page", { project_id, include_content: false });
+  const published = await call("edit_page", {
+    project_id,
+    revision: project.revision,
+    nonce: crypto.randomUUID(),
+    operations: [source("figures", "Editorial figures · React + Plot", showcase)],
+  });
+  const rendererRevision = published.result.edits[0].source_revision;
+  console.log("Project", url);
+
   const pages = [];
   for (const title of titles) {
-    const page = await call("create_page", { title, nonce: crypto.randomUUID() });
+    const page = await call("create_page", { project_id, title, nonce: crypto.randomUUID() });
     pages.push(page);
     console.log(title, origin + "/p/" + page.page_id);
   }
@@ -162,14 +187,6 @@ try {
       });
     const guide = index === 2;
     const figures = index === 0 ? results.slice(0, 9) : results.slice(9);
-    const source = (source_id, name, text, media_type = "text/javascript") => ({
-      op: "set_source",
-      source_id,
-      source_revision: null,
-      name,
-      text,
-      media_type,
-    });
     const docs = guide
       ? examples.map((s, i) =>
           source(
@@ -179,7 +196,11 @@ try {
           ),
         )
       : [
-          source("figures", "Editorial figures · React + Plot", showcase),
+          {
+            op: "set_source",
+            source_id: "figures",
+            source_from: { project_id, source_id: "figures", revision: rendererRevision },
+          },
           ...figures.map((d) =>
             source(
               "data-" + d.number,
@@ -189,7 +210,12 @@ try {
             ),
           ),
         ];
-    await edit(docs);
+    const installed = await edit(docs);
+    if (!guide) {
+      const upstream = installed.result.edits[0].upstream;
+      if (upstream?.from !== project_id || upstream.revision !== rendererRevision)
+        throw new Error("Article did not use the Project renderer");
+    }
     const ops = [];
     const md = (markdown) => ops.push({ op: "insert_markdown", markdown });
     const nav = links.filter((_, i) => index !== i).join("  ·  ");

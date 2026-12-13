@@ -15,8 +15,21 @@ const ink = "var(--foreground)",
   grey = "var(--muted-foreground)",
   base = "var(--background)";
 const shade = (p) => "color-mix(in srgb, var(--foreground) " + p + "%, var(--background))";
-const tones = [ink, shade(70), shade(46)];
 const seriesColors = ["var(--figure-1)", "var(--figure-2)", "var(--figure-3)"];
+const accent = "var(--figure-accent)";
+// A checkpoint keeps its color when a panel omits a comparison or changes order.
+const comparisonColor = (name) => {
+  switch (name) {
+    case "Base":
+      return "var(--figure-muted)";
+    case "Original · 24":
+      return seriesColors[1];
+    case "Hard · 24":
+      return "var(--figure-4)";
+    default:
+      return accent;
+  }
+};
 const fill = "repeating-linear-gradient(-45deg," + shade(32) + " 0 1px," + shade(6) + " 1px 4px)";
 const css = `
 .study {container-type:inline-size;max-width:744px;margin:auto}
@@ -40,7 +53,7 @@ const css = `
 .study .flow small {color:var(--muted-foreground);font-size:12px}
 .study .trace {touch-action:pan-y;cursor:crosshair;position:relative}
 .study .trace svg {display:block}
-.study .read {display:grid;gap:2px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));font-size:12px}
+.study .read {display:grid;gap:2px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));font-size:12px}
 .study .read b,.study .row b {white-space:nowrap}
 .study .read > span {display:flex;justify-content:space-between;gap:4px}
 .study .flags .row {grid-template-columns:minmax(225px,42%) 1fr 40px}
@@ -72,12 +85,14 @@ function Bars({ p }) {
     return h(
       Fragment,
       null,
-      h(FigureLegend, null, ...p.series.map((s, i) => key(s, tones[i]))),
       h(
         "div",
         { className: "grid" },
         ...p.groups.map((name, i) =>
-          h(Group, { key: name, g: { title: name, values: [p.values[i]], unit: "%", max: 100 } }),
+          h(Group, {
+            key: name,
+            g: { title: name, values: [p.values[i]], labels: p.series, unit: "%", max: 100 },
+          }),
         ),
       ),
     );
@@ -88,12 +103,12 @@ function Bars({ p }) {
     h(
       "div",
       { className: "comparison" },
-      ...p.rows.map(([name, v], i) =>
+      ...p.rows.map(([name, v]) =>
         h(
           "div",
           { className: "row", key: name },
           h("span", null, name),
-          h("div", { className: "track" }, bar(i === 0 ? grey : ink, (100 * v) / p.max)),
+          h("div", { className: "track" }, bar(comparisonColor(name), (100 * v) / p.max)),
           h("b", null, v.toFixed(1) + p.unit),
         ),
       ),
@@ -200,7 +215,7 @@ function Hist({ p, d }) {
   return h(
     Fragment,
     null,
-    h(FigureLegend, null, key("Mixed · " + p.mixed + "%"), key("All or none", grey)),
+    h(FigureLegend, null, key("Mixed · " + p.mixed + "%", accent), key("All or none", grey)),
     h(FigurePlot, {
       draw: (w) =>
         Plot.plot({
@@ -214,7 +229,7 @@ function Hist({ p, d }) {
           y: { axis: null },
           color: { type: "identity" },
           marks: [
-            Plot.barY(data, { x: "x", y: "y", fill: (r) => (r.edge ? grey : ink) }),
+            Plot.barY(data, { x: "x", y: "y", fill: (r) => (r.edge ? grey : accent) }),
             Plot.text(data, {
               x: "x",
               y: "y",
@@ -252,7 +267,7 @@ function Group({ g }) {
           marginLeft: 0,
           marginRight: 0,
           marginTop: 20,
-          marginBottom: g.values.length > 1 ? 30 : 4,
+          marginBottom: 30,
           x: { axis: null, padding: 0.22 },
           y: { axis: null, domain: [0, g.max] },
           color: { type: "identity" },
@@ -261,7 +276,7 @@ function Group({ g }) {
             Plot.barY(data, {
               x: "k",
               y: "v",
-              fill: (r) => (g.values.length === 1 ? tones[r.j] : r.j ? ink : shade(40)),
+              fill: (r) => (g.labels ? comparisonColor(g.labels[r.j]) : r.j ? accent : grey),
             }),
             ...(g.ci
               ? [
@@ -288,20 +303,15 @@ function Group({ g }) {
               text: (r) => r.v.toFixed(1) + g.unit,
               fontWeight: 600,
             }),
-            ...(g.values.length > 1
-              ? [
-                  Plot.text(
-                    data.filter((r) => r.j === 0),
-                    {
-                      x: "k",
-                      y: 0,
-                      dx: w / 8,
-                      dy: 16,
-                      text: (r) => (r.k.startsWith("0") ? "cwe-bench" : "Patch-Eval"),
-                    },
-                  ),
-                ]
-              : []),
+            Plot.text(g.labels ? data : data.filter((r) => r.j === 0), {
+              x: "k",
+              y: 0,
+              dx: g.labels ? 0 : w / 8,
+              dy: 16,
+              fontSize: w < 260 ? 10 : 12,
+              text: (r) =>
+                g.labels ? g.labels[r.j] : r.k.startsWith("0") ? "cwe-bench" : "Patch-Eval",
+            }),
           ],
         }),
     }),
@@ -322,6 +332,7 @@ function Lift({ g }) {
           marginLeft: 85,
           marginRight: 48,
           marginBottom: 26,
+          color: { type: "identity" },
           x: { domain: [-3, 16], ticks: w < 300 ? 3 : 5, label: null, grid: true },
           y: { domain: rows.map((r) => r.name), label: null, tickSize: 0 },
           marks: [
@@ -331,8 +342,8 @@ function Lift({ g }) {
               ariaLabel: (r) => describe(r) + " · lift " + r.v + " pp",
               y: "name",
               x: "v",
-              fill: (r) => (r.lo < 0 ? base : ink),
-              stroke: ink,
+              fill: (r) => (r.lo < 0 ? base : "var(--figure-positive)"),
+              stroke: "var(--figure-positive)",
               r: 4,
             }),
             Plot.tip(
@@ -361,7 +372,7 @@ function Lift({ g }) {
 function Trace({ g, d }) {
   const budget = d.budget,
     left = g.max > 999 ? 45 : 38,
-    right = 12;
+    right = budget ? 22 : 14;
   const steps = useMemo(
     () =>
       Array.from(new Set(g.series.flatMap((s) => s.pts.map((pt) => pt[0])))).sort((a, b) => a - b),
@@ -376,9 +387,10 @@ function Trace({ g, d }) {
       : y >= 1000
         ? (y / 1000).toFixed(1) + "k"
         : Number(y.toFixed(g.max < 1 ? 3 : 1)) + g.unit;
-  const group = d.number === 6 || d.number === 10 ? 3 : 1;
-  const color = (i) => (group === 3 ? seriesColors : tones)[i % 3];
-  const dash = (i) => (group === 3 ? Math.floor(i / group) : i === 0 ? 0 : i % 2 ? 1 : 2);
+  // Pair each hue with a shape. Dashes distinguish the second set of traces.
+  const color = (i) => seriesColors[i % 3];
+  const symbol = (i) => ["●", "■", "▲"][i % 3];
+  const dashed = (i) => (g.series.length === 2 ? i === 1 : i >= 3);
   const draw = useMemo(
     () => (w) =>
       Plot.plot({
@@ -395,15 +407,31 @@ function Trace({ g, d }) {
           tickFormat: (x) => x + (budget ? "k" : ""),
         },
         y: { label: null, grid: true, ticks: 4, domain: [g.min, g.max], tickFormat: fmt },
-        marks: g.series.map((s, i) =>
-          Plot.line(s.pts, {
-            x: (a) => a[0],
-            y: (a) => a[1],
+        marks: g.series.flatMap((s, i) => {
+          const xy = { x: (a) => a[0], y: (a) => a[1] };
+          const line = Plot.line(s.pts, {
+            ...xy,
             stroke: color(i),
-            strokeWidth: 1.8,
-            strokeDasharray: [null, "7 4", "2 3"][dash(i)],
-          }),
-        ),
+            strokeWidth: 1.6,
+            strokeDasharray: dashed(i) ? "7 4" : null,
+          });
+          if (g.series.length <= 2) return [line];
+          // Stagger two markers per trace, including on the five-point series.
+          const points = [0.18, 0.64].map(
+            (fraction) => s.pts[Math.floor(s.pts.length * (fraction + (i % 3) * 0.1))],
+          );
+          return [
+            line,
+            Plot.text(points, {
+              ...xy,
+              text: () => symbol(i),
+              fill: color(i),
+              stroke: base,
+              strokeWidth: 2,
+              fontSize: 10,
+            }),
+          ];
+        }),
       }),
     [g],
   );
@@ -489,7 +517,11 @@ function Trace({ g, d }) {
           h(
             "span",
             { key: name },
-            key(name, color(i), dash(i) ? "dashed" : "line"),
+            key(
+              g.series.length > 2 ? symbol(i) + " " + name : name,
+              color(i),
+              dashed(i) ? "dashed" : "line",
+            ),
             h("b", null, value),
           ),
         ),
@@ -529,8 +561,8 @@ function Panel({ d, p }) {
         h(
           FigureLegend,
           null,
-          key("Base", shade(40)),
-          key("LoRA Avg v2"),
+          key("Base", grey),
+          key("LoRA Avg v2", accent),
           "Score bars include 95% intervals",
         ),
         h("div", { className: "grid" }, ...p.map((g) => h(Group, { key: g.title, g }))),
@@ -542,7 +574,7 @@ function Panel({ d, p }) {
         h(
           FigureLegend,
           null,
-          key("Excludes zero", ink, "dot"),
+          key("Excludes zero", "var(--figure-positive)", "dot"),
           "Open circles cross zero · Percentage points",
         ),
         h(

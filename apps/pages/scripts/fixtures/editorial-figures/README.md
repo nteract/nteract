@@ -16,17 +16,17 @@ In another terminal run
 PAGES_PORT=9964 node apps/pages/scripts/fixtures/editorial-figures/demo.mjs
 ```
 
-Open the three links it prints. Each run creates new Pages under the local dev account and leaves earlier copies alone. Use the same port in both terminals. The default is 9894 if you omit both overrides.
+Open the Project and three Page links it prints. Each run creates a new Project with three Pages under the local dev account and leaves earlier copies alone. Use the same port in both terminals. The default is 9894 if you omit both overrides.
 
 ## Try the pieces
 
 - Switch metrics in figure 2. The units, denominator and scoring rule change along with the bars.
-- Select a row in figure 4 or 14, then use the up and down arrows to inspect each split.
+- Select a row in figure 4 or 14, then use the up and down arrows to inspect each split. Both articles use the same hatching, fills and labels for outcomes. Open Sources and compare `data-4` with `data-14` to see what changes between articles.
 - Switch to raw steps in figure 6. Move over the plot, tap, or focus the plot and use arrow keys to change the readout. Missing scores have a dash.
 - Compare the two benchmarks at 32k tokens in figures 11 and 12. The token limit is adjustable in each chart.
 - Hover a row in figure 17 for the sample size and approximate confidence interval.
 - On the examples Page, open Sources for the standalone Semiotic and Plot snippets.
 
-The surrounding prose and numbered captions are editable Page content. Each article has one copy of `showcase.mjs` and separate JSON inputs for the figures. Each module view binds its JSON under `results`. The renderers use the hosted figure components, React, Plot and CSS. Semiotic is exercised separately on the examples Page. Changes to sources on one Page do not update the other.
+The surrounding prose and numbered captions are editable Page content. The demo saves `showcase.mjs` as the Project source `figures`. Both articles copy the same revision with `source_from`. Each article supplies its own JSON inputs. Each module view binds its JSON under `results`. The renderers use the hosted figure components, React, Plot and CSS. Semiotic is exercised separately on the examples Page. Changing the Project renderer leaves published copies alone until an author explicitly upgrades them.
 
 The examples reproduce the comparisons, with original layouts and interactions. Values come from the published labels, bar widths and embedded series. Figure 15's curves and the confidence intervals in figures 16–17 are approximate readings of the published SVG coordinates. The figures are intended for presentation experiments.

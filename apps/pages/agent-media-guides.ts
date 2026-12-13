@@ -388,7 +388,13 @@ For a custom layout, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to 
 
 ## Use color consistently
 
-Inside Figure, use CSS \`var(--figure-ink)\` for main marks, \`var(--figure-muted)\` for context and \`var(--figure-accent)\` for emphasis. For signed changes use --figure-positive and --figure-negative with visible signs. For peer series pair --figure-1 through --figure-4 with labels or line styles. Keep mappings stable across filters and panels. A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors. For a hollow baseline bar, use \`fill:"none", stroke:"var(--figure-muted)", inset:1\` on its mark.
+Use space, fine rules and direct labels so the comparison holds up in grayscale. A hatched segment can distinguish an outcome even on a narrow stacked bar.
+
+- For peers, pair \`var(--figure-1)\` through \`var(--figure-4)\` with names, shapes or line styles. Keep the mapping stable across panels and filters.
+- For emphasis, use \`var(--figure-accent)\` for the focus, \`var(--figure-muted)\` for context and \`var(--figure-ink)\` for text or rules. A hollow reference bar can use \`fill:"none", stroke:"var(--figure-muted)", inset:1\`.
+- For signed changes, pair --figure-positive and --figure-negative with visible +/− signs.
+
+A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors.
 
 ## Trace a series with Semiotic
 
@@ -405,7 +411,7 @@ function Trace() {
   const [i, select] = useState(data.length-1);
   return h(Figure, null,
     h(FigureHeader, {title:"Validation score", meta:"Percent"}),
-    h(LineChart, { data, xAccessor:"step", yAccessor:"score", stroke:"var(--foreground)", responsiveWidth:true, height:180 }),
+    h(LineChart, { data, xAccessor:"step", yAccessor:"score", stroke:"var(--figure-accent)", responsiveWidth:true, height:180 }),
     h("input", {type:"range", "aria-label":"Step", min:0, max:data.length-1, value:i,
       "aria-valuetext":"Step " + i + " · " + data[i].score + "%",
       onChange:e => select(e.target.valueAsNumber)}),
@@ -429,17 +435,18 @@ import * as Plot from "@observablehq/plot";
 import { Figure, FigureHeader, FigureLegend, FigureKey, FigurePlot } from "@/components/ui/figure";
 
 function Distribution() {
-  const muted = "var(--figure-muted)", ink = "var(--figure-ink)";
+  const mixed = "var(--figure-1)", extreme = "var(--figure-2)";
   const data = [18,14,13,19,36].map((count, i) => ({count, wins:String(i)}));
   return h(Figure, null,
     h(FigureHeader, {title:"Wins per task", meta:"Four attempts"}),
-    h(FigureLegend, null, h(FigureKey, {color:ink}, "Mixed"), h(FigureKey, {color:muted}, "All or none")),
+    h(FigureLegend, null, h(FigureKey, {color:mixed}, "Mixed (1–3)"), h(FigureKey, {color:extreme}, "None or all (0, 4)")),
     h(FigurePlot, {draw:width => Plot.plot({
-      width, height:165, color:{type:"identity"},
+      width, height:180, marginBottom:40, color:{type:"identity"},
       x:{label:"Wins", type:"band"}, y:{label:"Tasks", grid:true},
       marks:[Plot.barY(data, {x:"wins", y:"count", tip:true,
         ariaLabel:d => d.wins + " wins · " + d.count + " tasks",
-        fill:d => ["0","4"].includes(d.wins) ? muted : ink})]
+        fill:d => ["0","4"].includes(d.wins) ? extreme : mixed}),
+        Plot.text(data, {x:"wins", y:"count", text:"count", dy:-9})]
     })}));
 }
 export function render({ el }) {
@@ -608,6 +615,8 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
 ${VISUAL_CHOICE_ADVICE}
 
 Before writing a new view, check for a matching Project renderer with \`read_page({project_id, sources:true})\`. See Reuse a Project figure below. For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
+
+Inside Figure, use --figure-1 through --figure-4 for peers, --figure-accent for emphasis and --figure-muted for context. Keep series colors stable. Direct labels, different line styles or shapes should carry the comparison in grayscale.
 
 ## Choose a charting library
 
