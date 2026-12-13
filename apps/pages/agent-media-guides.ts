@@ -325,22 +325,22 @@ See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placin
 }
 
 // Keep the standalone example and the data-bound entry on the same recipe.
-function comparisonEntry(rows: string) {
+function comparisonEntry(loadRows: string) {
   return `import { createElement as h, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Plot from "@observablehq/plot";
 import { Figure, FigureHeader, FigureControls, FigurePlot, FigureReadout } from "@/components/ui/figure";
 
-export function Compare({rows}) {
+export function Compare({rows, highlight = rows.at(-1)?.run}) {
   const [metric, select] = useState("Tasks");
   const label = d => d.run + " " + d[metric];
   return h(Figure, null,
     h(FigureHeader, {title:"Run comparison", meta:metric}),
     h(FigureControls, {label:"Metric", options:["Tasks","Minutes"], value:metric, onValueChange:select}),
     h(FigurePlot, {draw:width => Plot.plot({
-      width, height:132, marginLeft:52, x:{grid:true, label:null, ticks:4}, y:{label:null},
+      width, height:132, marginLeft:80, x:{grid:true, label:null, ticks:4}, y:{domain:rows.map(d => d.run), label:null},
       color:{type:"identity"}, marks:[
-        Plot.barX(rows, {y:"run", x:metric, fill:d => d.run === "Tuned" ? "var(--figure-accent)" : "var(--figure-muted)"}),
+        Plot.barX(rows, {y:"run", x:metric, fill:d => d.run === highlight ? "var(--figure-accent)" : "var(--figure-muted)"}),
         Plot.tip(rows, Plot.pointerY({y:"run", x:metric, title:d => metric + " · " + label(d)}))
       ]})}),
     h(FigureReadout, {"aria-live":"polite"}, metric + " · " + rows.map(label).join(" · ")));
@@ -348,7 +348,7 @@ export function Compare({rows}) {
 export async function render({ model, el }) {
   const root = createRoot(el);
   const draw = async () => {
-    const rows = ${rows};
+    ${loadRows}
     root.render(h(Compare, {rows}));
   };
   model.on("change:results", draw);
@@ -365,18 +365,18 @@ function figuresGuide(origin: string) {
 FigureControls keeps one option selected. Give it nonempty strings or {value, label} pairs. FigurePlot calls draw(width) on mount and when the width or draw function changes. Return a DOM node. The tip follows the whole row. The readout keeps the values available without a pointer.
 
 \`\`\`js
-${comparisonEntry('[{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}]')}
+${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}];')}
 \`\`\`
 
 ## Reuse a Project figure
 
-Replace the sample rows with \`await model.get("results").json()\` and bind data.results to your JSON source. Save the module once on the Project. On a Page with a scores JSON source, copy it with \`{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"runs"}}\`. Then set_view with \`"view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}\`. The change:results listener preserves the selected metric when results change. Bind another source for the next figure. Updating the Project leaves existing copies alone.
+Save the data-bound version in \`/llms/views.txt\` once on the Project. It reads a CSV or JSON array with run, Tasks and Minutes and highlights the last run. On a Page with a scores source, copy it with \`{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"runs"}}\`. Then set_view with \`"view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}\`. The change:results listener preserves the selected metric when results change. Bind another source for the next figure. Updating the Project leaves existing copies alone.
 
-For a custom layout, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to your own entry’s set_view and write \`import { Compare } from "team-figures"\` in that entry. Use \`h(Compare, {rows})\`. The alias is local to the view. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
+For a custom layout, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to your own entry’s set_view and write \`import { Compare } from "team-figures"\` in that entry. Use \`h(Compare, {rows, highlight:"Tuned"})\` to choose a run by name. The alias is local to the view. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
 
 ## Use color consistently
 
-Inside Figure, use CSS \`var(--figure-ink)\` for main marks, \`var(--figure-muted)\` for context and \`var(--figure-accent)\` for emphasis. For signed changes use --figure-positive and --figure-negative with visible signs. For peer series pair --figure-1 through --figure-4 with labels or line styles. Keep mappings stable across filters and panels. A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors.
+Inside Figure, use CSS \`var(--figure-ink)\` for main marks, \`var(--figure-muted)\` for context and \`var(--figure-accent)\` for emphasis. For signed changes use --figure-positive and --figure-negative with visible signs. For peer series pair --figure-1 through --figure-4 with labels or line styles. Keep mappings stable across filters and panels. A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors. For a hollow baseline bar, use \`fill:"none", stroke:"var(--figure-muted)", inset:1\` on its mark.
 
 ## Trace a series with Semiotic
 
@@ -619,10 +619,11 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 - Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
 - Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
 
-For a metric switch, bind a JSON array under data.results with run, Tasks and Minutes fields. Keep the same React root on data changes to preserve the selection. The FigurePlot wrapper handles resizing. A second module can import Compare by binding this source in its own imports.
+For a metric switch, bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing. A second module can import Compare by binding this source in its own imports.
 
 \`\`\`js
-${comparisonEntry('await model.get("results").json()')}
+${comparisonEntry(`const file = model.get("results");
+    const rows = file.mimeType.startsWith("text/csv") ? await file.csv() : await file.json();`)}
 \`\`\`
 
 See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.

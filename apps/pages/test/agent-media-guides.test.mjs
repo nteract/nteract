@@ -641,11 +641,8 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   assert.match(guide, /source_from/);
   assert.match(guide, /import { Compare } from "team-figures"/);
   const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
-  assert.ok(
-    firstRead.includes(
-      examples[0][1].replace(/const rows = .*;/, 'const rows = await model.get("results").json();'),
-    ),
-  );
+  const [component] = examples[0][1].split("export async function render");
+  assert.ok(firstRead.includes(component));
   for (const [, code] of examples) {
     assert.ok(code.includes('from "@/components/ui/figure"'));
     assert.match(code, /export (?:async )?function render/);

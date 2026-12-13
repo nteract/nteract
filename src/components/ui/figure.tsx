@@ -8,7 +8,7 @@ export function Figure({ className, ...props }: ComponentProps<"figure">) {
     <figure
       data-slot="figure"
       className={cn(
-        "m-0 box-border flex min-w-0 flex-col gap-3 border border-solid border-foreground/25 bg-background p-[clamp(12px,2.4%,22px)] text-sm text-foreground tabular-nums [overflow-wrap:anywhere] [&>*]:min-w-0",
+        "m-0 box-border flex min-w-0 flex-col gap-3 p-[clamp(12px,2.4%,22px)] text-sm text-foreground tabular-nums [overflow-wrap:anywhere] [&>*]:min-w-0",
         className,
       )}
       {...props}

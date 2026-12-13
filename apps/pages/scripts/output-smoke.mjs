@@ -99,12 +99,17 @@ const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").mat
   /```js\n(import Plotly [\s\S]*?)\n```/,
 );
 assert.ok(plotlyExample, "The views guide must contain its runnable Plotly example.");
-const comparison = mediaGuide("/llms/figures.txt", "https://pages.example").match(
-  /```js\n([\s\S]*?)\n```/,
-);
-assert.ok(comparison, "The figures guide must contain its runnable comparison.");
+const comparison = [
+  ...mediaGuide("/llms/views.txt", "https://pages.example").matchAll(/```js\n([\s\S]*?)\n```/g),
+].find(([, code]) => code.includes("export function Compare"));
+assert.ok(comparison, "The views guide must contain its data-bound comparison.");
 const entries = {
   "figure-example": [Buffer.from(comparison[1]), "text/javascript"],
+  runs: [Buffer.from("run,Tasks,Minutes\nBase,50,60\nLatest,63,25\n"), "text/csv"],
+  updatedRuns: [
+    Buffer.from('[{"run":"Base","Tasks":50,"Minutes":60},{"run":"Next","Tasks":65,"Minutes":22}]'),
+    "application/json",
+  ],
   counter: [
     await readFile(new URL("../test/fixtures/anywidget-counter/index.mjs", import.meta.url)),
     "text/javascript",
@@ -484,10 +489,11 @@ window.fixture={editor(){
   const csvView$=new BehaviorSubject({status:'ready',view:{view_id:'csv',title:'Plot from a CSV',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'csvview'},imports:{plot:{source_id:'plotlib'}},files:{cities:{source_id:'cities'}}},revision:'1'}});
   const csvHandle=mount(el,{view$:csvView$,sources,sourcesAnswer$:null});
   window.fixture.endCsvView=()=>{csvHandle.destroy();el.remove()};
-},libraryView(pin, sourceId="libview"){
+},libraryView(pin, sourceId="libview", files={}){
   const el=document.createElement('div');el.id='library-view';el.className='wordgard-view-embed';document.body.append(el);
-  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId}},catalog_revision:pin,revision:'1'}});
+  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId},files},catalog_revision:pin,revision:'1'}});
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
+  window.fixture.updateRuns=()=>{versions.runs=versions.updatedRuns;changes.next(8)};
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
 },example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']},{source:{source_id:'dmel'},path:['dmel']}],state:{description:${JSON.stringify(description)}}}}})},module(integrity){
   const view=${JSON.stringify(moduleView)};
@@ -692,12 +698,14 @@ try {
     // Exercise the guide's actual React entry, including catalog styles, in
     // the sandbox. A successful set_view alone cannot verify these imports.
     await page.evaluate(
-      (pin) => window.fixture.libraryView(pin, "figure-example"),
+      (pin) =>
+        window.fixture.libraryView(pin, "figure-example", { results: { source_id: "runs" } }),
       chartCatalog.revision,
     );
     const comparisonFrame = page.frameLocator("#library-view iframe");
     const figure = comparisonFrame.locator('[data-slot="figure"]');
     await expect(figure).toHaveCSS("display", "flex");
+    await expect(figure).toHaveCSS("border-top-width", "0px");
     const plot = figure.locator('[data-slot="figure-plot"] svg');
     await expect(plot).toBeVisible();
     const bars = plot.locator('g[aria-label="bar"] rect');
@@ -711,8 +719,11 @@ try {
     await expect(minutes).toBeChecked();
     await expect(plot).toHaveCount(1);
     await bars.last().hover();
-    await expect(plot.locator('g[aria-label="tip"]')).toContainText("Tuned 25");
-    await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Tuned 25");
+    await expect(plot.locator('g[aria-label="tip"]')).toContainText("Latest 25");
+    await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Latest 25");
+    await page.evaluate(() => window.fixture.updateRuns());
+    await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Next 22");
+    await expect(bars.last()).toHaveAttribute("fill", "var(--figure-accent)");
     await page.evaluate(() => window.fixture.endLibraryView());
     await page.evaluate(
       (pin) => window.fixture.libraryView(pin, "plotly-example"),
