@@ -8,7 +8,8 @@
 // same Page takes the connect slot. Taking deletes the property, so each is
 // used once; every later request fetches. A slot holds the raw Response
 // promise, so request() still observes its headers, parses it and applies its
-// errors and deadline.
+// errors and deadline. A dashboard click follows the same hand-off with
+// its own slot, passed directly to the opening session.
 //
 // The answer must still describe the current cookie when the viewer takes it.
 // A slot is dropped, and the viewer fetches, when the tab becomes visible
@@ -25,6 +26,7 @@ export type EarlySlot = {
   response: Promise<Response>;
   controller: AbortController;
   startedAt: number;
+  drop: () => void;
   dropped: Set<() => void>;
   release: () => void;
   answer?: Promise<EarlyPreviewAnswer>;
@@ -81,7 +83,7 @@ export const projectConnectUrl = (projectId: string): string =>
 const monotonic = () => globalThis.performance.now();
 
 type EarlySlotName = typeof EARLY_SESSION | typeof EARLY_CONNECT;
-type EarlySlots = Partial<Record<EarlySlotName, EarlySlot>>;
+export type EarlySlots = Partial<Record<EarlySlotName, EarlySlot>>;
 
 /**
  * Put one request in `win[slotName]` with the invalidation listeners.
@@ -94,8 +96,8 @@ function startEarly(
   url: string,
   init: RequestInit,
   now: () => number,
+  slots: EarlySlots = win as EarlySlots,
 ): EarlySlot {
-  const slots = win as EarlySlots;
   const controller = new AbortController();
   const response = win.fetch(url, { ...init, signal: controller.signal });
   // The consumer handles failures; a request nobody takes must not report an
@@ -116,6 +118,7 @@ function startEarly(
     controller,
     startedAt: now(),
     // Called when the tab drops this request, not when the viewer takes it.
+    drop,
     dropped: new Set(),
     release() {
       page?.removeEventListener?.("visibilitychange", onVisibility);
@@ -187,9 +190,31 @@ export function startEarlyConnect(win: EarlyWindowLike, now: () => number = mono
         ? { key: route.projectId, url: `${projectConnectUrl(route.projectId)}&preview=1` }
         : null;
   if (!target) return;
+  startDiscovery(win, target, now);
+}
+
+// A dashboard click has its own slot. A competing navigation (even to the
+// same Page), a card reader or an old reconnect must never take its answer.
+export function startPageDiscovery(pageId: string, win: EarlyWindowLike = globalThis) {
+  const slots: EarlySlots = {};
+  const request = startDiscovery(
+    win,
+    { key: pageId, url: `${connectUrl(pageId)}&preview=1` },
+    monotonic,
+    slots,
+  );
+  return { slots, preview: earlyConnectAnswer(pageId, slots), drop: request.drop };
+}
+
+function startDiscovery(
+  win: EarlyWindowLike,
+  target: { key: string; url: string },
+  now: () => number,
+  slots?: EarlySlots,
+) {
   // Otherwise identical to openConnection's request: a GET with default
   // credentials, no headers, and only a signal added.
-  const slot = startEarly(win, EARLY_CONNECT, target.key, target.url, {}, now);
+  const slot = startEarly(win, EARLY_CONNECT, target.key, target.url, {}, now, slots);
   // Tee the body before the session reads it. This reader is registered
   // first, so it clones before openConnection's request() consumes the
   // original.
@@ -203,6 +228,7 @@ export function startEarlyConnect(win: EarlyWindowLike, now: () => number = mono
         : ({ ok: false, status: response.status } as EarlyPreviewAnswer),
     )
     .catch(() => ({ ok: false, status: 0 }) as EarlyPreviewAnswer);
+  return slot;
 }
 
 /**

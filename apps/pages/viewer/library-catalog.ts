@@ -9,7 +9,7 @@
 // host's current one: the catalog its own build carries
 // (shared/library-catalog.ts). A host that serves neither has no libraries:
 // the view mounts without a map.
-import { Observable, of, switchMap } from "rxjs";
+import { Observable, defer, of, share, switchMap } from "rxjs";
 import {
   LIBRARY_CATALOG_REVISION,
   LIBRARY_REVISION,
@@ -175,48 +175,57 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Ready maps by origin and revision. A revision names its bytes, so a map
-// once read never changes. Only a ready map is kept: a missing or failed
-// manifest is asked for again on the next load, such as Retry.
-
-const ready: Map<string, Extract<LibraryManifestOutcome, { kind: "ready" }>> = new Map();
+// Share in-flight loads by origin and revision. Keep only verified maps
+// after completion so a missing or failed manifest can be retried.
+const manifests = new Map<string, Observable<LibraryManifestOutcome>>();
 
 /**
  * One manifest outcome (libraryManifestOutcome) for `revision` on `origin`.
- * Unsubscribing aborts the request.
+ * Concurrent views share the request until the last subscriber leaves.
  */
 export function libraryManifest$(
   revision: string,
   { origin, fetch = globalThis.fetch }: { origin: string; fetch?: typeof globalThis.fetch },
 ): Observable<LibraryManifestOutcome> {
   const key = `${origin} ${revision}`;
-  const cached = ready.get(key);
-  if (cached) return of(cached);
-  return new Observable((subscriber) => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(origin + libraryPath(revision, "manifest.json"), {
-          signal: controller.signal,
-          credentials: "omit",
-        });
-        if (response.status !== 200) {
-          void response.body?.cancel?.().catch(() => {});
-          return { status: response.status };
+  return defer(() => {
+    const cached = manifests.get(key);
+    if (cached) return cached;
+    const shared = new Observable<LibraryManifestOutcome>((subscriber) => {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await fetch(origin + libraryPath(revision, "manifest.json"), {
+            signal: controller.signal,
+            credentials: "omit",
+          });
+          if (response.status !== 200) {
+            void response.body?.cancel?.().catch(() => {});
+            return { status: response.status };
+          }
+          const text = await response.text();
+          return { status: 200, text, digest: await sha256Hex(text) };
+        } catch {
+          return { status: 0 };
         }
-        const text = await response.text();
-        return { status: 200, text, digest: await sha256Hex(text) };
-      } catch {
-        return { status: 0 };
-      }
-    })().then((answer) => {
-      if (controller.signal.aborted) return;
-      const outcome = libraryManifestOutcome({ revision, origin, ...answer });
-      if (outcome.kind === "ready") ready.set(key, outcome);
-      subscriber.next(outcome);
-      subscriber.complete();
-    });
-    return () => controller.abort();
+      })().then((answer) => {
+        if (controller.signal.aborted) return;
+        const outcome = libraryManifestOutcome({ revision, origin, ...answer });
+        // Evict before notifying subscribers so a synchronous Retry is fresh.
+        if (manifests.get(key) === shared) {
+          if (outcome.kind === "ready") manifests.set(key, of(outcome));
+          else manifests.delete(key);
+        }
+        subscriber.next(outcome);
+        subscriber.complete();
+      });
+      return () => {
+        controller.abort();
+        if (manifests.get(key) === shared) manifests.delete(key);
+      };
+    }).pipe(share());
+    manifests.set(key, shared);
+    return shared;
   });
 }
 
@@ -250,5 +259,5 @@ export function libraryMap$(
 
 /** Forget every ready map; for tests. */
 export function forgetLibraryMaps() {
-  ready.clear();
+  manifests.clear();
 }

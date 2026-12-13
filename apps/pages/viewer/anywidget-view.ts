@@ -7,6 +7,7 @@ import {
   filter,
   from,
   fromEvent,
+  forkJoin,
   groupBy,
   lastValueFrom,
   map,
@@ -19,6 +20,7 @@ import {
   Subject,
   switchMap,
   toArray,
+  takeUntil,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.ts";
 import { createWideToggle } from "./wide-blocks.ts";
@@ -33,6 +35,7 @@ import { viewDependencies } from "../shared/view-dependencies.ts";
 import { fetchOutputAsset } from "./output-assets.ts";
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
 import { createOutputTooltip } from "./output-tooltip.ts";
+import { loadFrameRuntime } from "./frame-runtime.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 import { embedDiscussion } from "./embed-discussion.ts";
 import { liveViewMaximize } from "./live-view-maximize.ts";
@@ -150,21 +153,6 @@ const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined> =>
 // The table decoder, in a chunk of its own: only a module view that calls
 // parquet() or csv() loads it.
 const loadColumnDecoder = () => import("./module-parquet.ts").then((m) => m.parquetColumns);
-
-// The frame runtime from this build (scripts/build-output.mjs writes it), in a
-// chunk of its own that loads with the first view's frame. The output host
-// serves only a bootstrap, so the runtime always matches this viewer. A failed
-// load is not kept: Retry asks again.
-
-let frameRuntimeText: Promise<string> | undefined;
-const loadFrameRuntime = () =>
-  (frameRuntimeText ??= import("../.output-dist/frame-runtime.mjs").then(
-    (m) => m.FRAME_RUNTIME,
-    (error) => {
-      frameRuntimeText = undefined;
-      throw error;
-    },
-  ));
 
 // A plan splits a view into its code identity, `key`, and its data inputs,
 // `data`: name → asset. The frame's lifetime follows `key` alone.
@@ -481,456 +469,428 @@ export function mount(
             // starts from the newest plan, so nothing is left to redeliver.
 
             const remount$: Subject<void> = new Subject();
-            // Each mount first settles the view's library map from this
-            // origin's manifests. No frame mounts until it is known: a
-            // manifest that fails to load leaves the view unavailable, with
-            // Retry, which asks again. A host with no libraries mounts the
-            // view without a map.
-
-            const unavailable = (text: string) =>
-              new Observable(() => {
-                if (card) {
-                  cardCaption();
-                  return;
-                }
-                root.dataset.outputState = "failed";
-                message.textContent = text;
-                button.disabled = false;
-                button.hidden = false;
-              });
+            // Load the pinned library map and the inputs together. Neither
+            // may start the frame alone, and Retry asks for both again.
             const activation = merge(fromEvent(button, "click"), remount$)
               .pipe(
                 startWith(null),
-                switchMap(() => {
-                  button.disabled = true;
-                  button.hidden = true;
-                  maximize.hidden = true;
-                  root.dataset.outputState = "loading";
-                  message.textContent = "Loading view libraries…";
-                  delete root.dataset.inputError;
-                  return libraryMap(latest$.value.view.catalog_revision ?? null).pipe(
-                    switchMap((outcome) =>
-                      outcome.kind === "failed"
-                        ? unavailable(outcome.message)
-                        : new Observable(() => {
-                            const readyLibraries =
-                              outcome.kind === "ready" ? outcome.libraries : undefined;
-                            const readyIntegrity =
-                              outcome.kind === "ready" ? outcome.integrity : undefined;
-                            const filteredLibraries = readyLibraries
-                              ? Object.entries(readyLibraries).filter(
-                                  ([name]) => name !== VEGA_CHART_LIBRARY,
-                                )
-                              : [];
-                            const libraries = filteredLibraries.length
-                              ? Object.fromEntries(filteredLibraries)
-                              : undefined;
-                            const controller = new AbortController();
-                            // A card's rasterizer text starts loading with the
-                            // mount, so it is here when the view is ready. It
-                            // never rejects. A snapshot without it is still
-                            // answered by a view's own handler.
-                            const rasterizer =
-                              card && snapshotRasterizer
-                                ? Promise.resolve()
-                                    .then(snapshotRasterizer)
-                                    .catch(() => undefined)
-                                : undefined;
-                            // A card's frame mounts outside the card, in the
-                            // caller's own document (see mountOutput below).
-                            let snapshotHost: HTMLDivElement | undefined;
-                            // Set once the frame has done its part: a card's
-                            // snapshot is requested, or the frame is let go.
-                            // The frame's later states are not this mount's.
-                            let done = false;
+                switchMap(
+                  () =>
+                    new Observable(() => {
+                      maximize.hidden = true;
+                      const controller = new AbortController();
+                      // A card's rasterizer text starts loading with the
+                      // mount, so it is here when the view is ready. It
+                      // never rejects. A snapshot without it is still
+                      // answered by a view's own handler.
+                      const rasterizer =
+                        card && snapshotRasterizer
+                          ? Promise.resolve()
+                              .then(snapshotRasterizer)
+                              .catch(() => undefined)
+                          : undefined;
+                      // A card's frame mounts outside the card, in the
+                      // caller's own document (see mountOutput below).
+                      let snapshotHost: HTMLDivElement | undefined;
+                      // Set once the frame has done its part: a card's
+                      // snapshot is requested, or the frame is let go.
+                      // The frame's later states are not this mount's.
+                      let done = false;
 
-                            const hostTooltip = card
-                              ? null
-                              : createOutputTooltip(doc, () => outputHandle?.frame ?? null);
-                            const release = () => {
-                              done = true;
-                              hostTooltip?.destroy();
-                              outputHandle?.destroy();
-                              outputHandle = undefined;
-                              snapshotHost?.remove();
-                              snapshotHost = undefined;
-                            };
-                            // A card's one snapshot, then the frame goes. Reading
-                            // `outputHandle` waits a microtask, so a "ready"
-                            // reported while mountOutput() runs sees the handle.
-                            const picture = () => {
-                              done = true;
-                              void Promise.resolve()
-                                .then(async () => {
-                                  const handle = outputHandle;
-                                  if (!handle) return null;
-                                  // A rasterizer that never comes must not
-                                  // hold the card: the snapshot's own time
-                                  // limit starts only once it is requested.
-                                  const text =
-                                    rasterizer &&
-                                    (await within(rasterizer, CARD_RASTERIZER_WAIT_MS));
-                                  return handle.snapshot({
-                                    scale: 2,
-                                    timeoutMs: CARD_SNAPSHOT_TIMEOUT_MS,
-                                    ...(text !== undefined && { rasterizer: text }),
-                                  });
-                                })
-                                .then(
-                                  (snapshot) => {
-                                    if (controller.signal.aborted) return;
-                                    release();
-                                    if (snapshot) cardSnapshot(snapshot);
-                                    else cardCaption();
-                                  },
-                                  () => {
-                                    if (controller.signal.aborted) return;
-                                    release();
-                                    cardCaption();
-                                  },
-                                );
-                            };
+                      const hostTooltip = card
+                        ? null
+                        : createOutputTooltip(doc, () => outputHandle?.frame ?? null);
+                      const release = () => {
+                        done = true;
+                        hostTooltip?.destroy();
+                        outputHandle?.destroy();
+                        outputHandle = undefined;
+                        snapshotHost?.remove();
+                        snapshotHost = undefined;
+                      };
+                      // A card's one snapshot, then the frame goes. Reading
+                      // `outputHandle` waits a microtask, so a "ready"
+                      // reported while mountOutput() runs sees the handle.
+                      const picture = () => {
+                        done = true;
+                        void Promise.resolve()
+                          .then(async () => {
+                            const handle = outputHandle;
+                            if (!handle) return null;
+                            // A rasterizer that never comes must not
+                            // hold the card: the snapshot's own time
+                            // limit starts only once it is requested.
+                            const text =
+                              rasterizer && (await within(rasterizer, CARD_RASTERIZER_WAIT_MS));
+                            return handle.snapshot({
+                              scale: 2,
+                              timeoutMs: CARD_SNAPSHOT_TIMEOUT_MS,
+                              ...(text !== undefined && { rasterizer: text }),
+                            });
+                          })
+                          .then(
+                            (snapshot) => {
+                              if (controller.signal.aborted) return;
+                              release();
+                              if (snapshot) cardSnapshot(snapshot);
+                              else cardCaption();
+                            },
+                            () => {
+                              if (controller.signal.aborted) return;
+                              release();
+                              cardCaption();
+                            },
+                          );
+                      };
 
-                            let changes: import("rxjs").Subscription | undefined;
-                            // Presentation changes do not change code/input identity.
-                            const appearance = theme.subscribe(() =>
-                              outputHandle?.setHostContext(readHostContext(root, resolvedTheme())),
-                            );
-                            button.disabled = true;
-                            button.hidden = true;
-                            message.textContent = "Loading view inputs…";
-                            root.dataset.outputState = "loading";
-                            delete root.dataset.inputError;
-                            const plan = latest$.value;
-                            const module = plan.view.media_type === MODULE_MEDIA_TYPE;
-                            // Bytes the frame holds from mount, by name: the entry,
-                            // imports and anywidget assets and buffers. Each buffer
-                            // change replaces its name's share of the view's total.
-                            // A size is recorded only once the frame holds it. A
-                            // module view's files count nothing here; the frame
-                            // host keeps their whole-file total itself.
+                      let changes: import("rxjs").Subscription | undefined;
+                      // Presentation changes do not change code/input identity.
+                      const appearance = theme.subscribe(() =>
+                        outputHandle?.setHostContext(readHostContext(root, resolvedTheme())),
+                      );
+                      button.disabled = true;
+                      button.hidden = true;
+                      message.textContent = "Loading view inputs…";
+                      root.dataset.outputState = "loading";
+                      delete root.dataset.inputError;
+                      const plan = latest$.value;
+                      const module = plan.view.media_type === MODULE_MEDIA_TYPE;
+                      // Bytes the frame holds from mount, by name: the entry,
+                      // imports and anywidget assets and buffers. Each buffer
+                      // change replaces its name's share of the view's total.
+                      // A size is recorded only once the frame holds it. A
+                      // module view's files count nothing here; the frame
+                      // host keeps their whole-file total itself.
 
-                            const sizes: Map<string, number> = new Map();
+                      const sizes: Map<string, number> = new Map();
 
-                            const checkTotal = (name: string, size: number) => {
-                              let total = size;
-                              for (const [other, held] of sizes) if (other !== name) total += held;
-                              if (total > maxTotalBytes)
-                                throw Error(
-                                  `This view's inputs exceed ${maxTotalBytes / (1024 * 1024)} MiB.`,
-                                );
-                            };
+                      const checkTotal = (name: string, size: number) => {
+                        let total = size;
+                        for (const [other, held] of sizes) if (other !== name) total += held;
+                        if (total > maxTotalBytes)
+                          throw Error(
+                            `This view's inputs exceed ${maxTotalBytes / (1024 * 1024)} MiB.`,
+                          );
+                      };
 
-                            const loadBytes = async (
-                              version: SourceVersion,
-                              signal: AbortSignal,
-                            ): Promise<OutputAsset> => {
-                              const loaded = await fetchOutputAsset(sources.pageId, version, {
-                                signal,
-                                request: sources.request,
-                              });
-                              signal.throwIfAborted();
-                              return loaded;
-                            };
-                            // A module view's file is opened for its size at
-                            // mount and read only when the view asks: ranges from
-                            // the asset, the whole file through fetchOutputAsset
-                            // (5 MiB), and a ColumnSet from Parquet or CSV through
-                            // the Page's shared cache, so views of one asset decode
-                            // it once per format. Those reads run under the mount and the
-                            // frame's request, not this load. An anywidget buffer
-                            // arrives whole.
+                      const loadBytes = async (
+                        version: SourceVersion,
+                        signal: AbortSignal,
+                      ): Promise<OutputAsset> => {
+                        const loaded = await fetchOutputAsset(sources.pageId, version, {
+                          signal,
+                          request: sources.request,
+                        });
+                        signal.throwIfAborted();
+                        return loaded;
+                      };
+                      // A module view's file is opened for its size at
+                      // mount and read only when the view asks: ranges from
+                      // the asset, the whole file through fetchOutputAsset
+                      // (5 MiB), and a ColumnSet from Parquet or CSV through
+                      // the Page's shared cache, so views of one asset decode
+                      // it once per format. Those reads run under the mount and the
+                      // frame's request, not this load. An anywidget buffer
+                      // arrives whole.
 
-                            const loadData = async (
-                              _name: string,
-                              version: SourceVersion,
-                              signal: AbortSignal,
-                            ): Promise<LoadedDataEntry> => {
-                              if (!module) {
-                                const { bytes } = await loadBytes(version, signal);
-                                return { value: bytes, size: bytes.byteLength };
+                      const loadData = async (
+                        _name: string,
+                        version: SourceVersion,
+                        signal: AbortSignal,
+                      ): Promise<LoadedDataEntry> => {
+                        if (!module) {
+                          const { bytes } = await loadBytes(version, signal);
+                          return { value: bytes, size: bytes.byteLength };
+                        }
+                        const file = await openAssetByteSource(sources.pageId, version, {
+                          signal,
+                          request: sources.request,
+                        });
+                        signal.throwIfAborted();
+
+                        const within = (request: AbortSignal) =>
+                          AbortSignal.any([controller.signal, request]);
+
+                        const input: FileInput = {
+                          mimeType: version.media_type,
+                          byteLength: file.byteLength,
+                          read: file.read,
+                          bytes: async (request) =>
+                            (await loadBytes(version, within(request))).bytes,
+                        };
+                        // parquet() reads a Parquet source; csv() reads any
+                        // file, converted once in the source store.
+                        input.columns = async (format, request) => {
+                          if (format === "parquet" && version.media_type !== PARQUET_MEDIA_TYPE)
+                            throw Error("This file is not Parquet.");
+                          const decode = await columnDecoder();
+                          const loaded = await sources
+                            .sharedResolver(decode, { format })
+                            .load(version, { signal: within(request) });
+                          return loaded.table;
+                        };
+                        return { value: input, size: 0 };
+                      };
+                      // Data changes that failed to load, by name. The frame
+                      // keeps the data it has for those names.
+
+                      const failures: Map<string, string> = new Map();
+                      // Shown only on a ready frame: a frame still starting
+                      // has no earlier data, and a failed one owns the
+                      // message and Retry.
+                      const showFailures = () => {
+                        if (root.dataset.outputState !== "ready") return;
+                        if (!failures.size) {
+                          if (root.dataset.inputError === undefined) return;
+                          delete root.dataset.inputError;
+                          message.textContent = "";
+                          button.hidden = true;
+                          button.disabled = true;
+                          return;
+                        }
+                        root.dataset.inputError = [...failures.keys()].join(" ");
+                        message.textContent = `This view still shows its earlier data. ${[...failures.values()][0]}`;
+                        button.hidden = false;
+                        button.disabled = false;
+                      };
+                      // A load ends when a newer change for its name arrives
+                      // or the mount ends. Once handed to the frame, a file
+                      // reads under the mount's signal, not the load's.
+
+                      const update = (name: string, version: SourceVersion) =>
+                        new Observable((subscriber) => {
+                          const loading = new AbortController();
+                          let delivered = false;
+                          void (async () => {
+                            try {
+                              const input = await loadData(
+                                name,
+                                version,
+                                AbortSignal.any([controller.signal, loading.signal]),
+                              );
+                              if (loading.signal.aborted) return;
+                              checkTotal(name, input.size);
+                              const handle = outputHandle as OutputHandle;
+                              handle.setData(name, input.value);
+                              sizes.set(name, input.size);
+                              delivered = true;
+                              failures.delete(name);
+                            } catch (error) {
+                              if (loading.signal.aborted) return;
+                              failures.set(name, errorMessage(error));
+                            }
+                            showFailures();
+                            subscriber.complete();
+                          })();
+                          return () => {
+                            if (!delivered) loading.abort();
+                          };
+                        });
+                      void (async () => {
+                        // Ends the loads still running when this mount
+                        // fails.
+                        const loads = new AbortController();
+                        try {
+                          // The inputs load MOUNT_LOADS at a time, and the
+                          // frame starts only once every one is here.
+                          // Nothing depends on the order they arrive in:
+                          // the maps the frame gets keep the plan's order.
+                          // Each input counts toward the total as it
+                          // arrives, so the bytes held stay within the
+                          // total plus MOUNT_LOADS loads in flight.
+                          const signal = AbortSignal.any([controller.signal, loads.signal]);
+                          const entries = Object.entries(plan.versions);
+
+                          const { outcome, loadedEntries } = await lastValueFrom(
+                            forkJoin({
+                              outcome: libraryMap(plan.view.catalog_revision ?? null).pipe(
+                                map((answer) => {
+                                  if (answer.kind === "failed") throw Error(answer.message);
+                                  return answer;
+                                }),
+                              ),
+                              loadedEntries: from(entries).pipe(
+                                mergeMap(async ([name, version]) => {
+                                  if (name.startsWith("data/")) {
+                                    const entry = await loadData(name, version, signal);
+                                    return [name, entry] as readonly [
+                                      string,
+                                      LoadedDataEntry | OutputAsset,
+                                    ];
+                                  }
+                                  const input = await loadBytes(version, signal);
+                                  checkTotal(name, input.bytes.byteLength);
+                                  sizes.set(name, input.bytes.byteLength);
+                                  return [name, input] as readonly [
+                                    string,
+                                    LoadedDataEntry | OutputAsset,
+                                  ];
+                                }, MOUNT_LOADS),
+                                toArray(),
+                              ),
+                            }).pipe(takeUntil(fromEvent(signal, "abort"))),
+                          );
+                          const readyLibraries =
+                            outcome.kind === "ready" ? outcome.libraries : undefined;
+                          const readyIntegrity =
+                            outcome.kind === "ready" ? outcome.integrity : undefined;
+                          const filteredLibraries = readyLibraries
+                            ? Object.entries(readyLibraries).filter(
+                                ([name]) => name !== VEGA_CHART_LIBRARY,
+                              )
+                            : [];
+                          const libraries = filteredLibraries.length
+                            ? Object.fromEntries(filteredLibraries)
+                            : undefined;
+                          const loaded: Map<string, LoadedDataEntry | OutputAsset> = new Map(
+                            loadedEntries,
+                          );
+
+                          const assets: Record<string, OutputAsset> = {};
+
+                          const imports: Record<string, OutputAsset> = {};
+
+                          const files: Record<string, FileInput> = {};
+                          for (const [name] of entries) {
+                            const input = loaded.get(name);
+                            if (!input) continue;
+                            if (name.startsWith("data/")) {
+                              const dataEntry = input as LoadedDataEntry;
+                              files[name] = dataEntry.value as FileInput;
+                            } else if (name.startsWith("import/")) {
+                              imports[name.slice(7)] = input as OutputAsset;
+                            } else {
+                              assets[name] = input as OutputAsset;
+                            }
+                          }
+                          controller.signal.throwIfAborted();
+                          const payloadCommon = {
+                            // The newest title: it may have changed while
+                            // inputs loaded.
+                            title: latest$.value.view.title,
+                            ...(Object.keys(imports).length && { imports }),
+                            ...(libraries && { libraries }),
+                            ...(libraries &&
+                              readyIntegrity && {
+                                libraryIntegrity: readyIntegrity,
+                              }),
+                          };
+
+                          const payload: ModuleOutput | AnywidgetOutput = module
+                            ? {
+                                ...payloadCommon,
+                                kind: "module",
+                                assets: assets as { entry: OutputAsset },
                               }
-                              const file = await openAssetByteSource(sources.pageId, version, {
-                                signal,
-                                request: sources.request,
-                              });
-                              signal.throwIfAborted();
-
-                              const within = (request: AbortSignal) =>
-                                AbortSignal.any([controller.signal, request]);
-
-                              const input: FileInput = {
-                                mimeType: version.media_type,
-                                byteLength: file.byteLength,
-                                read: file.read,
-                                bytes: async (request) =>
-                                  (await loadBytes(version, within(request))).bytes,
+                            : {
+                                ...payloadCommon,
+                                spec: plan.spec as AnywidgetSpec,
+                                assets,
                               };
-                              // parquet() reads a Parquet source; csv() reads any
-                              // file, converted once in the source store.
-                              input.columns = async (format, request) => {
-                                if (
-                                  format === "parquet" &&
-                                  version.media_type !== PARQUET_MEDIA_TYPE
-                                )
-                                  throw Error("This file is not Parquet.");
-                                const decode = await columnDecoder();
-                                const loaded = await sources
-                                  .sharedResolver(decode, { format })
-                                  .load(version, { signal: within(request) });
-                                return loaded.table;
-                              };
-                              return { value: input, size: 0 };
-                            };
-                            // Data changes that failed to load, by name. The frame
-                            // keeps the data it has for those names.
-
-                            const failures: Map<string, string> = new Map();
-                            // Shown only on a ready frame: a frame still starting
-                            // has no earlier data, and a failed one owns the
-                            // message and Retry.
-                            const showFailures = () => {
-                              if (root.dataset.outputState !== "ready") return;
-                              if (!failures.size) {
-                                if (root.dataset.inputError === undefined) return;
-                                delete root.dataset.inputError;
-                                message.textContent = "";
-                                button.hidden = true;
-                                button.disabled = true;
+                          // A card's frame mounts in the caller's own
+                          // document, not the card's: the card shell is a
+                          // same-origin child iframe, and the bootstrap
+                          // answers only its parent window. It sits inside
+                          // the viewport, transparent and under everything,
+                          // rather than offscreen, so the browser keeps
+                          // rendering the cross-origin frame while the view
+                          // draws. It is as wide as the card's output.
+                          if (card) {
+                            const host = globalThis.document ?? doc;
+                            const width = Math.max(
+                              200,
+                              Math.round(output.getBoundingClientRect().width || 580),
+                            );
+                            snapshotHost = host.createElement("div");
+                            snapshotHost.inert = true;
+                            snapshotHost.setAttribute("aria-hidden", "true");
+                            snapshotHost.style.cssText = `position:fixed;left:0;top:0;width:${width}px;opacity:0;pointer-events:none;z-index:-2147483647`;
+                            host.body.append(snapshotHost);
+                          }
+                          outputHandle = mountOutput(snapshotHost ?? output, payload, {
+                            files,
+                            frameUrl,
+                            libraryOrigin,
+                            runtime: frameRuntime,
+                            hostContext: readHostContext(root, resolvedTheme()),
+                            ...(hostTooltip && {
+                              onTooltip(tooltip) {
+                                if (controller.signal.aborted || done) return;
+                                hostTooltip.update(tooltip);
+                              },
+                            }),
+                            onState(state, error) {
+                              if (controller.signal.aborted || done) return;
+                              if (card && state === "failed") {
+                                release();
+                                cardCaption();
                                 return;
                               }
-                              root.dataset.inputError = [...failures.keys()].join(" ");
-                              message.textContent = `This view still shows its earlier data. ${[...failures.values()][0]}`;
-                              button.hidden = false;
-                              button.disabled = false;
-                            };
-                            // A load ends when a newer change for its name arrives
-                            // or the mount ends. Once handed to the frame, a file
-                            // reads under the mount's signal, not the load's.
+                              maximize.hidden = card || state !== "ready";
+                              if (!maximize.hidden) expanded.maybeAutoOpen();
+                              root.dataset.outputState = state;
+                              message.textContent =
+                                error ?? (state === "ready" ? "" : "Starting interactive view…");
+                              button.hidden = state !== "failed";
+                              button.disabled = state !== "failed";
+                              if (state === "ready") showFailures();
+                              else delete root.dataset.inputError;
+                              if (card && state === "ready") picture();
+                            },
+                            onUnhandledData() {
+                              if (!controller.signal.aborted) remount$.next();
+                            },
+                          });
+                          // A card takes one picture and follows no data
+                          // change.
+                          if (card) return;
+                          // Each data name follows its newest asset. A newer
+                          // change cancels that name's load in progress.
 
-                            const update = (name: string, version: SourceVersion) =>
-                              new Observable((subscriber) => {
-                                const loading = new AbortController();
-                                let delivered = false;
-                                void (async () => {
-                                  try {
-                                    const input = await loadData(
-                                      name,
-                                      version,
-                                      AbortSignal.any([controller.signal, loading.signal]),
-                                    );
-                                    if (loading.signal.aborted) return;
-                                    checkTotal(name, input.size);
-                                    const handle = outputHandle as OutputHandle;
-                                    handle.setData(name, input.value);
-                                    sizes.set(name, input.size);
-                                    delivered = true;
-                                    failures.delete(name);
-                                  } catch (error) {
-                                    if (loading.signal.aborted) return;
-                                    failures.set(name, errorMessage(error));
-                                  }
-                                  showFailures();
-                                  subscriber.complete();
-                                })();
-                                return () => {
-                                  if (!delivered) loading.abort();
-                                };
-                              });
-                            void (async () => {
-                              // Ends the loads still running when this mount
-                              // fails.
-                              const loads = new AbortController();
-                              try {
-                                // The inputs load MOUNT_LOADS at a time, and the
-                                // frame starts only once every one is here.
-                                // Nothing depends on the order they arrive in:
-                                // the maps the frame gets keep the plan's order.
-                                // Each input counts toward the total as it
-                                // arrives, so the bytes held stay within the
-                                // total plus MOUNT_LOADS loads in flight.
-                                const signal = AbortSignal.any([controller.signal, loads.signal]);
-                                const entries = Object.entries(plan.versions);
-
-                                const loadedEntries: readonly (readonly [
-                                  string,
-                                  LoadedDataEntry | OutputAsset,
-                                ])[] = await lastValueFrom(
-                                  from(entries).pipe(
-                                    mergeMap(async ([name, version]) => {
-                                      if (name.startsWith("data/")) {
-                                        const entry = await loadData(name, version, signal);
-                                        return [name, entry] as readonly [
-                                          string,
-                                          LoadedDataEntry | OutputAsset,
-                                        ];
-                                      }
-                                      const input = await loadBytes(version, signal);
-                                      checkTotal(name, input.bytes.byteLength);
-                                      sizes.set(name, input.bytes.byteLength);
-                                      return [name, input] as readonly [
-                                        string,
-                                        LoadedDataEntry | OutputAsset,
-                                      ];
-                                    }, MOUNT_LOADS),
-                                    toArray(),
-                                  ),
-                                );
-
-                                const loaded: Map<string, LoadedDataEntry | OutputAsset> = new Map(
-                                  loadedEntries,
-                                );
-
-                                const assets: Record<string, OutputAsset> = {};
-
-                                const imports: Record<string, OutputAsset> = {};
-
-                                const files: Record<string, FileInput> = {};
-                                for (const [name] of entries) {
-                                  const input = loaded.get(name);
-                                  if (!input) continue;
-                                  if (name.startsWith("data/")) {
-                                    const dataEntry = input as LoadedDataEntry;
-                                    files[name] = dataEntry.value as FileInput;
-                                  } else if (name.startsWith("import/")) {
-                                    imports[name.slice(7)] = input as OutputAsset;
-                                  } else {
-                                    assets[name] = input as OutputAsset;
-                                  }
-                                }
-                                controller.signal.throwIfAborted();
-                                const payloadCommon = {
-                                  // The newest title: it may have changed while
-                                  // inputs loaded.
-                                  title: latest$.value.view.title,
-                                  ...(Object.keys(imports).length && { imports }),
-                                  ...(libraries && { libraries }),
-                                  ...(libraries &&
-                                    readyIntegrity && {
-                                      libraryIntegrity: readyIntegrity,
-                                    }),
-                                };
-
-                                const payload: ModuleOutput | AnywidgetOutput = module
-                                  ? {
-                                      ...payloadCommon,
-                                      kind: "module",
-                                      assets: assets as { entry: OutputAsset },
-                                    }
-                                  : {
-                                      ...payloadCommon,
-                                      spec: plan.spec as AnywidgetSpec,
-                                      assets,
-                                    };
-                                // A card's frame mounts in the caller's own
-                                // document, not the card's: the card shell is a
-                                // same-origin child iframe, and the bootstrap
-                                // answers only its parent window. It sits inside
-                                // the viewport, transparent and under everything,
-                                // rather than offscreen, so the browser keeps
-                                // rendering the cross-origin frame while the view
-                                // draws. It is as wide as the card's output.
-                                if (card) {
-                                  const host = globalThis.document ?? doc;
-                                  const width = Math.max(
-                                    200,
-                                    Math.round(output.getBoundingClientRect().width || 580),
-                                  );
-                                  snapshotHost = host.createElement("div");
-                                  snapshotHost.inert = true;
-                                  snapshotHost.setAttribute("aria-hidden", "true");
-                                  snapshotHost.style.cssText = `position:fixed;left:0;top:0;width:${width}px;opacity:0;pointer-events:none;z-index:-2147483647`;
-                                  host.body.append(snapshotHost);
-                                }
-                                outputHandle = mountOutput(snapshotHost ?? output, payload, {
-                                  files,
-                                  frameUrl,
-                                  libraryOrigin,
-                                  runtime: frameRuntime,
-                                  hostContext: readHostContext(root, resolvedTheme()),
-                                  ...(hostTooltip && {
-                                    onTooltip(tooltip) {
-                                      if (controller.signal.aborted || done) return;
-                                      hostTooltip.update(tooltip);
-                                    },
-                                  }),
-                                  onState(state, error) {
-                                    if (controller.signal.aborted || done) return;
-                                    if (card && state === "failed") {
-                                      release();
-                                      cardCaption();
-                                      return;
-                                    }
-                                    maximize.hidden = card || state !== "ready";
-                                    if (!maximize.hidden) expanded.maybeAutoOpen();
-                                    root.dataset.outputState = state;
-                                    message.textContent =
-                                      error ??
-                                      (state === "ready" ? "" : "Starting interactive view…");
-                                    button.hidden = state !== "failed";
-                                    button.disabled = state !== "failed";
-                                    if (state === "ready") showFailures();
-                                    else delete root.dataset.inputError;
-                                    if (card && state === "ready") picture();
-                                  },
-                                  onUnhandledData() {
-                                    if (!controller.signal.aborted) remount$.next();
-                                  },
-                                });
-                                // A card takes one picture and follows no data
-                                // change.
-                                if (card) return;
-                                // Each data name follows its newest asset. A newer
-                                // change cancels that name's load in progress.
-
-                                const initialChanges: {
-                                  plan: AnywidgetPlan;
-                                  names: readonly string[];
-                                } = { plan, names: [] };
-                                changes = latest$
-                                  .pipe(
-                                    scan(
-                                      (previous, next) => ({
-                                        plan: next,
-                                        names: planChange(previous.plan, next).data,
-                                      }),
-                                      initialChanges,
-                                    ),
-                                    mergeMap(({ plan: next, names }) =>
-                                      names.map((name) => [name, next.versions[name]] as const),
-                                    ),
-                                    groupBy(([name]) => name),
-                                    mergeMap((name$) =>
-                                      name$.pipe(
-                                        switchMap(([name, version]) => update(name, version)),
-                                      ),
-                                    ),
-                                  )
-                                  .subscribe();
-                              } catch (error) {
-                                loads.abort();
-                                if (controller.signal.aborted) return;
-                                if (card) {
-                                  release();
-                                  cardCaption();
-                                  return;
-                                }
-                                root.dataset.outputState = "failed";
-                                message.textContent = errorMessage(error);
-                                button.disabled = false;
-                                button.hidden = false;
-                              }
-                            })();
-                            return () => {
-                              controller.abort();
-                              changes?.unsubscribe();
-                              appearance();
-                              release();
-                            };
-                          }),
-                    ),
-                  );
-                }),
+                          const initialChanges: {
+                            plan: AnywidgetPlan;
+                            names: readonly string[];
+                          } = { plan, names: [] };
+                          changes = latest$
+                            .pipe(
+                              scan(
+                                (previous, next) => ({
+                                  plan: next,
+                                  names: planChange(previous.plan, next).data,
+                                }),
+                                initialChanges,
+                              ),
+                              mergeMap(({ plan: next, names }) =>
+                                names.map((name) => [name, next.versions[name]] as const),
+                              ),
+                              groupBy(([name]) => name),
+                              mergeMap((name$) =>
+                                name$.pipe(switchMap(([name, version]) => update(name, version))),
+                              ),
+                            )
+                            .subscribe();
+                        } catch (error) {
+                          loads.abort();
+                          if (controller.signal.aborted) return;
+                          if (card) {
+                            release();
+                            cardCaption();
+                            return;
+                          }
+                          root.dataset.outputState = "failed";
+                          message.textContent = errorMessage(error);
+                          button.disabled = false;
+                          button.hidden = false;
+                        }
+                      })();
+                      return () => {
+                        controller.abort();
+                        changes?.unsubscribe();
+                        appearance();
+                        release();
+                      };
+                    }),
+                ),
               )
               .subscribe();
             return () => {

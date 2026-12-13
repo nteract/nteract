@@ -888,7 +888,7 @@ const notFound = () => new Response("No such library file\n", { status: 404 });
 
 /** Mount `view` on a document whose host names `current` as its catalog,
  * answering manifest requests from `answers` in order. */
-function mountWithLibraries(t, view, { current, answers }) {
+function mountWithLibraries(t, view, { current, answers, onAsset }) {
   t.after(forgetLibraryMaps);
   const { window } = new JSDOM(`<!doctype html><head></head><body></body>`, {
     url: ORIGIN + "/",
@@ -897,6 +897,7 @@ function mountWithLibraries(t, view, { current, answers }) {
     pageId: PAGE,
     doc$: new BehaviorSubject(sourcesDoc),
     request: async (url) => {
+      onAsset?.();
       const asset = assets.get(url.split("/").at(-1));
       return new Response(asset.bytes, { headers: { "content-type": asset.media_type } });
     },
@@ -1285,4 +1286,20 @@ test("a card destroyed while its snapshot is pending writes nothing and lets its
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(section.querySelector("img"), null);
   assert.equal(section.querySelector("[data-widget-caption]"), null);
+});
+
+test("entry loads alongside the manifest but no frame mounts before verification", async (t) => {
+  const pending = Promise.withResolvers();
+  let assets = 0;
+  const { asked, mounts } = mountWithLibraries(t, viewRecord(pinnedRevision), {
+    current: currentRevision,
+    answers: [pending.promise],
+    onAsset: () => assets++,
+  });
+  await until(() => assets > 0, "entry waited for catalog");
+  assert.deepEqual(asked, [manifestUrl(pinnedRevision)]);
+  assert.equal(mounts.length, 0);
+  pending.resolve(new Response(pinnedManifest));
+  await until(() => mounts.length === 1, "verified view never mounted");
+  assert.deepEqual(mounts[0].payload.libraries, d3At(pinnedRevision, "d3.js"));
 });

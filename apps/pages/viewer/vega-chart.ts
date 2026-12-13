@@ -12,6 +12,7 @@ import { liveViewMaximize } from "./live-view-maximize.ts";
 import { createOutputTooltip } from "./output-tooltip.ts";
 import { pngDataUrl, registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
+import { loadFrameRuntime } from "./frame-runtime.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 
@@ -38,16 +39,6 @@ export type VegaChartMountOptions = {
 };
 
 const utf8 = new TextEncoder();
-
-let frameRuntimeText: Promise<string> | undefined;
-const loadFrameRuntime = () =>
-  (frameRuntimeText ??= import("../.output-dist/frame-runtime.mjs").then(
-    (m) => m.FRAME_RUNTIME,
-    (error) => {
-      frameRuntimeText = undefined;
-      throw error;
-    },
-  ));
 
 function readMeta(doc: Document, name: string): string | null {
   const selector = `meta[name="${name}"]`;

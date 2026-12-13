@@ -7,14 +7,17 @@
 //   PAGES_COLD_RUNS        runs per scenario (default 3)
 //   PAGES_COLD_PARAGRAPHS  paragraphs in the Page (default 300)
 //   PAGES_COLD_IMAGES      images in the Page (default 6)
-//   PAGES_COLD_THROTTLE    "fast3g" (default) or "none"
-//   PAGES_COLD_SCENARIOS   "cold,first" (default), or one of them
+//   PAGES_COLD_THROTTLE    "fast3g" (default), "latency" (100 ms), or "none"
+//   PAGES_COLD_SCENARIOS   "cold,first" (default), or "dashboard"
+//   PAGES_COLD_VIEWS       1 adds two independent module views with a shared file
 //
 // Each run opens the Page in a new browser context: an empty HTTP cache, no
-// IndexedDB and no local replica, signed in by cookie only. Two scenarios:
+// IndexedDB and no local replica, signed in by cookie only. Scenarios:
 //   cold  - nothing cached: HTML, scripts, WASM and the Page all download.
 //   first - the app was opened before (home page loaded and cached), but this
 //           Page never was. This is "a Page I've never opened on my phone".
+//   dashboard - click through from the loaded home screen, with no reload.
+//               Times and bytes start at the click.
 // Throttling uses the Chrome DevTools "Fast 3G" preset (562.5 ms RTT,
 // 180 kB/s down, 84.4 kB/s up) and a 4x CPU slowdown, through CDP.
 //
@@ -35,6 +38,8 @@ await mkdir(output, { recursive: true });
 const RUNS = Number(process.env.PAGES_COLD_RUNS || 3);
 const PARAGRAPHS = Number(process.env.PAGES_COLD_PARAGRAPHS || 300);
 const IMAGES = Number(process.env.PAGES_COLD_IMAGES || 6);
+const VIEW_IDS = ["one", "two"];
+const VIEWS = process.env.PAGES_COLD_VIEWS === "1";
 const THROTTLE = process.env.PAGES_COLD_THROTTLE || "fast3g";
 const SCENARIOS = (process.env.PAGES_COLD_SCENARIOS || "cold,first").split(",");
 const FAST_3G = {
@@ -173,6 +178,54 @@ for (const [n, base64] of pictures.entries()) {
     ],
   });
 }
+if (VIEWS) {
+  // Two nearby, independent views. The shared JSON file is read inside each
+  // frame so ready includes the round trip for actual data.
+  const edit = async (operation) => {
+    const { revision } = await call(ownerPage, "read_page", { page_id: pageId });
+    await call(ownerPage, "edit_page", {
+      page_id: pageId,
+      revision,
+      nonce: crypto.randomUUID(),
+      operations: [operation],
+    });
+  };
+  await edit({
+    op: "set_source",
+    source_id: "sample",
+    name: "Sample",
+    source_revision: null,
+    media_type: "application/json",
+    text: "[1, 2, 3]",
+  });
+  for (const id of VIEW_IDS) {
+    const { outline } = await call(ownerPage, "read_page", { page_id: pageId });
+    await edit({
+      op: "set_source",
+      source_id: id,
+      name: id,
+      source_revision: null,
+      media_type: "text/javascript",
+      text: `export async function render({ model, el }) {
+        el.textContent = "${id} " + (await model.get("sample").json()).join(", ");
+      }`,
+    });
+    await edit({
+      op: "set_view",
+      view_id: id,
+      title: id,
+      view_revision: null,
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: id }, files: { sample: { source_id: "sample" } } },
+    });
+    await edit({
+      op: "insert_node",
+      type: "view",
+      attrs: { view_id: id },
+      after_node_id: outline.entries[id === "one" ? 0 : 1].node_id,
+    });
+  }
+}
 await ownerPage.goto(`${origin}/p/${pageId}`);
 await sentinelShown(ownerPage, 60000);
 await content(ownerPage).getByText("Paragraph 3.", { exact: false }).first().click();
@@ -205,9 +258,19 @@ await ownerPage.close();
 // Installed before any page script. Records the moments resource timing
 // can't see: WASM compile, IndexedDB opens, the sync socket, first content.
 const INSTRUMENT = `(() => {
-  const t = () => performance.now();
-  const log = (window.__cold = { idb: [], wasm: [], sockets: [], marks: {} });
+  if (window !== window.top) return;
+  const t = () => performance.now() - log.start;
+  const log = (window.__cold = { start: 0, idb: [], wasm: [], sockets: [], marks: {} });
   const mark = (name) => { if (!(name in log.marks)) log.marks[name] = t(); };
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest('a[href^="/p/${pageId}"]')) return;
+    log.start = performance.now();
+    log.idb = [];
+    log.wasm = [];
+    log.sockets = [];
+    log.marks = {};
+    performance.clearResourceTimings();
+  }, { capture: true });
   const open = IDBFactory.prototype.open;
   IDBFactory.prototype.open = function (name, ...rest) {
     const entry = { name, start: t() };
@@ -268,9 +331,15 @@ const INSTRUMENT = `(() => {
       const last = editors[editors.length - 1];
       if (last && last.textContent.includes(sentinel)) mark("fullContent");
     }
+    if (${VIEWS}) {
+      const ready = document.querySelectorAll('wg-content [data-output-state="ready"]').length;
+      if (ready) mark("firstView");
+      if (ready === ${VIEW_IDS.length}) mark("bothViews");
+      if (ready < ${VIEW_IDS.length}) return;
+    }
     if ("fullContent" in log.marks) observer.disconnect();
   });
-  observer.observe(document, { childList: true, subtree: true, characterData: true });
+  observer.observe(document, { childList: true, subtree: true, characterData: true, attributeFilter: ["data-output-state"] });
 })();`;
 
 async function measure(scenario, run) {
@@ -303,7 +372,16 @@ async function measure(scenario, run) {
     await cdp.send("Network.emulateNetworkConditions", FAST_3G);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   }
-  if (scenario === "first") {
+  if (THROTTLE === "latency") {
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 100,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+  }
+  const dashboard = scenario === "dashboard";
+  if (dashboard || scenario === "first") {
     // The app was used on this device before: its shell and runtimes are in
     // the HTTP cache. This Page never was opened here.
     await page.goto(proxyOrigin + "/", { waitUntil: "load", timeout: 180000 });
@@ -311,30 +389,45 @@ async function measure(scenario, run) {
     await page.waitForTimeout(500);
   }
   const started = Date.now();
-  await page.goto(`${proxyOrigin}/p/${pageId}`, { waitUntil: "commit", timeout: 180000 });
-  if (run === 1)
+  if (dashboard) {
+    await page.locator(`a[href^="/p/${pageId}"]`).first().click();
+    assert.ok(await page.evaluate(() => window.__cold.start), "same-document dashboard click");
+  } else await page.goto(`${proxyOrigin}/p/${pageId}`, { waitUntil: "commit", timeout: 180000 });
+  if (run === 1 && !dashboard)
     await page
       .locator(".page-preview")
       .waitFor({ timeout: 30000 })
       .then(() => page.screenshot({ path: path.join(output, `${scenario}-preview.png`) }))
       .catch(() => {});
   await sentinelShown(page, 180000);
+  if (VIEWS)
+    await expect(page.locator('wg-content [data-output-state="ready"]')).toHaveCount(
+      VIEW_IDS.length,
+      {
+        timeout: 30000,
+      },
+    );
   const wall = Date.now() - started;
+  if (dashboard) await expect(content(page)).toHaveJSProperty("isContentEditable", true);
   if (run === 1) await page.screenshot({ path: path.join(output, `${scenario}-editor.png`) });
   await page.waitForTimeout(250);
   const timings = await page.evaluate(() => {
+    const start = window.__cold.start;
     const nav = performance.getEntriesByType("navigation").at(-1);
-    const resources = performance.getEntriesByType("resource").map((entry) => ({
-      name: new URL(entry.name).pathname,
-      start: entry.startTime,
-      requestStart: entry.requestStart,
-      responseStart: entry.responseStart,
-      end: entry.responseEnd,
-      transfer: entry.transferSize,
-      encoded: entry.encodedBodySize,
-    }));
+    const resources = performance
+      .getEntriesByType("resource")
+      .filter((e) => e.startTime >= start)
+      .map((entry) => ({
+        name: new URL(entry.name).pathname,
+        start: entry.startTime - start,
+        requestStart: entry.requestStart - start,
+        responseStart: entry.responseStart - start,
+        end: entry.responseEnd - start,
+        transfer: entry.transferSize,
+        encoded: entry.encodedBodySize,
+      }));
     return {
-      navStart: 0,
+      navStart: start,
       htmlEnd: nav.responseEnd,
       domContentLoaded: nav.domContentLoadedEventEnd,
       load: nav.loadEventEnd,
@@ -378,13 +471,14 @@ function phases({ timings }) {
   const socket = cold.sockets.find((entry) => entry.url.endsWith("/api/sync"));
   const idb = cold.idb.filter((entry) => entry.end);
   return {
-    html: timings.htmlEnd,
+    html: timings.navStart ? undefined : timings.htmlEnd,
     scripts: scripts && scripts.end,
     scriptsStart: scripts && scripts.start,
     wasmDownloaded: wasmDownload && wasmDownload.end,
     wasmReady: wasmCompile && wasmCompile.end,
     sessionStart: session && session.start,
     sessionEnd: session && session.end,
+    connectRequests: find(/^\/api\/connect$/).length,
     connectStart: connect && connect.start,
     connectEnd: connect && connect.end,
     socketStart: socket?.start,
@@ -402,6 +496,12 @@ function phases({ timings }) {
     idbTotalMs: idb.reduce((sum, e) => sum + (e.end - e.start), 0),
     // The read-only preview (viewer/PagePreview.tsx), when this build has one.
     previewContent: cold.marks.previewContent,
+    readable: cold.marks.previewContent ?? cold.marks.firstContent,
+    ...(VIEWS && {
+      firstView: cold.marks.firstView,
+      bothViews: cold.marks.bothViews,
+      manifests: find(/manifest\.json$/).length,
+    }),
     firstContent: cold.marks.firstContent,
     fullContent: cold.marks.fullContent,
     imagesEnd: images && images.end,

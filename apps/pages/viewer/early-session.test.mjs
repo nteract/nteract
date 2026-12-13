@@ -13,6 +13,7 @@ import {
   requestConnect,
   requestSession,
   startEarlyConnect,
+  startPageDiscovery,
   startEarlySession,
   takeEarlySession,
 } from "./early-session.ts";
@@ -613,4 +614,27 @@ test("requestConnect without matching earlyKey drops a Project early discovery a
     fetched.map(([url]) => url),
     [connectUrl(PAGE)],
   );
+});
+
+test("dashboard discovery belongs only to its navigation and survives adoption", async (t) => {
+  const preview = { title: "Roadmap", blocks: [] };
+  const body = { ...connection, identity, access: { canRead: true }, preview };
+  const { win, calls, listening } = browser("/", () => Promise.resolve(sessionResponse(body)));
+  const first = startPageDiscovery(PAGE, win);
+  const second = startPageDiscovery(PAGE, win);
+  assert.equal(win[EARLY_CONNECT], undefined);
+  assert.equal(calls[0][0], connectUrl(PAGE) + "&preview=1");
+  first.drop();
+  assert.ok(calls[0][1].signal.aborted);
+  assert.equal(earlyConnectAnswer(PAGE, first.slots), null);
+  const fetched = stubFetch(t, () => sessionResponse(connection));
+  const adopted = requestConnect(PAGE, request, { win: second.slots });
+  second.drop();
+  assert.equal(listening(), 0);
+  assert.equal(calls[1][1].signal.aborted, false);
+  assert.deepEqual(await second.preview.answer, { ok: true, principal: "one", preview });
+  assert.deepEqual(await adopted, body);
+  assert.equal(fetched.length, 0);
+  assert.deepEqual(await requestConnect(PAGE, request, { win: second.slots }), connection);
+  assert.equal(fetched.length, 1);
 });

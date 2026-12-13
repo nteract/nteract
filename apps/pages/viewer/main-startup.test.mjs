@@ -255,7 +255,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
     const path = new URL(url, "http://localhost/").pathname;
     requests.push(path);
     if (path === "/api/auth/session") return session();
-    if (path === "/api/connect" && connect) return connect();
+    if (path === "/api/connect" && connect) return connect(init);
     if (paths[path]) return paths[path]();
     if (path === "/api/tools") {
       const { operation, arguments: args } = JSON.parse(init.body);
@@ -3419,4 +3419,56 @@ test("Back from a regular Page requests list_projects immediately without waitin
   );
   finishClose?.();
   await settle();
+});
+
+const previewCatalog = {
+  ...catalog,
+  list_pages: {
+    ...catalog.list_pages,
+    pages: [{ page_id: PREVIEW_PAGE, title: "Private plan" }],
+  },
+};
+
+test("a dashboard click shows fresh preview content only for the current account", async (t) => {
+  t.after(() => delete globalThis.__openPage);
+  history.replaceState(null, "", "/");
+  const who = { current: "one" };
+  globalThis.__openPage = () => new Promise(() => {});
+  const answer = deferredAnswer();
+  const app = await boot(accountSession(who), previewCatalog, { connect: () => answer.promise });
+  await settle();
+  assert.equal(toolCalls(app, "/api/connect"), 0, "no speculative Page reads");
+  await openRow("Private plan");
+  assert.equal(toolCalls(app, "/api/connect"), 1);
+  assert.equal(showing(), false);
+  answer.resolve(previewAnswer("one"));
+  await settle();
+  assert.ok(document.body.textContent.includes(SECRET));
+  who.current = "two";
+  await sessionCheck();
+  assert.equal(showing(), false);
+});
+
+test("leaving a dashboard Page before adoption cancels discovery and ignores a late preview", async (t) => {
+  t.after(() => delete globalThis.__openPage);
+  history.replaceState(null, "", "/");
+  globalThis.__openPage = () => new Promise(() => {});
+  const answer = deferredAnswer();
+  let signal;
+  await boot(accountSession({ current: "one" }), previewCatalog, {
+    connect: (init) => {
+      signal = init.signal;
+      return answer.promise;
+    },
+  });
+  await settle();
+  await openRow("Private plan");
+  assert.equal(signal.aborted, false);
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  assert.equal(signal.aborted, true);
+  answer.resolve(previewAnswer("one"));
+  await settle();
+  assert.equal(showing(), false);
 });
