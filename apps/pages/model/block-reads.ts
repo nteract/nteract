@@ -62,6 +62,11 @@ export type CachedBlockReads = {
   addresses?: ReturnType<typeof blockAddresses>;
   runs?: TextRun[];
 };
+export type BlockReadsObserver = {
+  onForget?: (key: string) => void;
+  onMarked?: (key: string) => void;
+  onSpliced?: (key: string, at: number, remove: number, insert: string) => void;
+};
 export type BlockReads = {
   spans(key: string): A.Span[];
   marks(key: string): A.Mark[];
@@ -75,6 +80,7 @@ export type BlockReads = {
   marked(key: string): void;
   spliced(key: string, at: number, remove: number, insert: string): void;
   settle(touched: Iterable<string>): void;
+  observe(observer: BlockReadsObserver): void;
 };
 
 const width = (span: A.Span | TextRun) => (span.type === "text" ? span.value.length : 1);
@@ -142,6 +148,11 @@ export function blockReads(
   // The blocks the current operation reported its writes to.
 
   const reported: Set<string> = new Set();
+  const observers: BlockReadsObserver[] = [];
+
+  const notifyForget = (key: string) => {
+    for (const observer of observers) observer.onForget?.(key);
+  };
 
   const entry = (key: string) => {
     let found = blocks.get(key);
@@ -198,12 +209,14 @@ export function blockReads(
      * the batch's marker repair. */
     forget(key) {
       blocks.delete(key);
+      notifyForget(key);
     },
     /** The operation wrote block `key` in a way this cache can't follow:
      * its next read is fresh. */
     wrote(key) {
       reported.add(key);
       blocks.delete(key);
+      notifyForget(key);
     },
     /** The operation added or removed marks on block `key`, and wrote nothing
      * else to it. */
@@ -211,6 +224,7 @@ export function blockReads(
       reported.add(key);
       const { runs } = entry(key);
       blocks.set(key, runs ? { runs } : {});
+      for (const observer of observers) observer.onMarked?.(key);
     },
     /** The operation spliced text into block `key` (A.splice at `at`,
      * removing `remove` units and inserting `insert`). */
@@ -219,12 +233,26 @@ export function blockReads(
       const { runs } = entry(key);
       const next = runs && spliceRuns(runs, at, remove, insert);
       blocks.set(key, next ? { runs: next } : {});
+      if (next) {
+        for (const observer of observers) observer.onSpliced?.(key, at, remove, insert);
+      } else {
+        notifyForget(key);
+      }
     },
     /** After an operation: drop the reads of each block in `touched` that it
      * didn't report its writes to. */
     settle(touched) {
-      for (const key of touched) if (!reported.has(key)) blocks.delete(key);
+      for (const key of touched)
+        if (!reported.has(key)) {
+          blocks.delete(key);
+          notifyForget(key);
+        }
       reported.clear();
+    },
+    /** Observe block cache updates (used by addressIndex to stay in sync
+     * across mark and visible-text splices without re-reading A.spans). */
+    observe(observer) {
+      observers.push(observer);
     },
   };
   return reads;

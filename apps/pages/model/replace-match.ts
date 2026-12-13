@@ -773,16 +773,27 @@ function marksDroppedWarning(partial: readonly A.Mark[], start: number, end: num
  * whose words changed still covers every character it did; neither is
  * reported.
  */
-export function replaceMatch(
+/**
+ * Validate and plan a replace_match without writing text or marks (unless
+ * `pad` is true and a short table row needs empty cells padded first).
+ */
+export function planReplaceMatch(
   doc: A.Doc<PageDoc>,
   id: string,
   input: PassageInput,
-  trace?: import("./agent-presence.ts").EditTraceEntry[],
   {
     anchor,
     budget,
     reads,
-  }: { anchor?: OccurrenceAnchor; budget?: MarkBudget; reads?: BlockReads } = {},
+    located,
+    pad = true,
+  }: {
+    anchor?: OccurrenceAnchor;
+    budget?: MarkBudget;
+    reads?: BlockReads;
+    located?: VisibleRange;
+    pad?: boolean;
+  } = {},
 ) {
   const { text: replacement, runs } = replacementOf(input);
 
@@ -791,8 +802,10 @@ export function replaceMatch(
   let start: number;
 
   let end: number;
-  if (input.column !== undefined && input.match_text === undefined) {
-    const scope = resolveColumnScope(doc, id, input, reads, { pad: true });
+  if (located) {
+    ({ path, start, end } = located);
+  } else if (input.column !== undefined && input.match_text === undefined) {
+    const scope = resolveColumnScope(doc, id, input, reads, { pad });
     if (!scope || !scope.resolved.cell)
       throw refused("field_invalid", "column requires a table row's node_id", "column");
     path = textPath(id);
@@ -814,11 +827,37 @@ export function replaceMatch(
       "replacement_markdown can't format text inside a code block; code text is unformatted. Use replacement.",
       "replacement_markdown",
     );
+  const { splices, changed } = textSplices(doc.blocks[id].richText.slice(start, end), replacement);
+  if (runs && runs.reduce((length, run) => length + run.text.length, 0) > 0) {
+    spendMarkWrites(
+      budget,
+      runs.reduce((count, run) => count + Object.keys(run.marks).length, 0),
+    );
+  }
+  return { path, start, end, replacement, runs, splices, changed };
+}
+
+export function replaceMatch(
+  doc: A.Doc<PageDoc>,
+  id: string,
+  input: PassageInput,
+  trace?: import("./agent-presence.ts").EditTraceEntry[],
+  {
+    anchor,
+    budget,
+    reads,
+  }: { anchor?: OccurrenceAnchor; budget?: MarkBudget; reads?: BlockReads } = {},
+) {
+  const { path, start, end, runs, splices, changed } = planReplaceMatch(doc, id, input, {
+    anchor,
+    budget,
+    reads,
+    pad: true,
+  });
   const overlapping = A.marks(doc, path).filter((mark) => mark.start < end && mark.end > start);
 
   const covers = (mark: A.Mark) => mark.start <= start && mark.end >= end;
   const commonMarks = overlapping.filter(covers);
-  const { splices, changed } = textSplices(doc.blocks[id].richText.slice(start, end), replacement);
 
   const same = (mark: A.Mark) => (other: A.Mark) =>
     other.name === mark.name && other.value === mark.value;
@@ -889,7 +928,8 @@ export function replaceMatch(
     stampMarks(stampable(doc), [
       ...new Set(inserted.flatMap(({ keep }) => keep.map((mark) => mark.name))),
     ]);
-  if (runs) applyRuns(doc, path, start, runs, commonMarks, budget);
+  // planReplaceMatch already accounted for runs' mark writes against `budget`.
+  if (runs) applyRuns(doc, path, start, runs, commonMarks, undefined);
   // The splices above stay inside the match's text, and the rest are marks.
   reads?.marked(id);
   // The caret covers the words that changed; a replacement that changed
@@ -1021,25 +1061,33 @@ export function formatChanges(input: PassageInput): {
  * refused; with `all`, matches in code are left alone and counted in
  * `skipped_in_code`.
  */
-export function formatMatch(
+/**
+ * Validate and plan a format_match without mutating `doc`.
+ */
+export function planFormatMatch(
   doc: A.Doc<PageDoc>,
   id: string,
   input: PassageInput,
-  trace?: import("./agent-presence.ts").EditTraceEntry[],
   {
     anchor,
     budget,
     reads,
-  }: { anchor?: OccurrenceAnchor; budget?: MarkBudget; reads?: BlockReads } = {},
+    located,
+  }: {
+    anchor?: OccurrenceAnchor;
+    budget?: MarkBudget;
+    reads?: BlockReads;
+    located?: VisibleRange;
+  } = {},
 ) {
   const { add, remove } = formatChanges(input);
-  const located = { ...input, op: "format_match" };
+  const locatedInput = { ...input, op: "format_match" };
   const path = textPath(id);
 
   let ranges: VisibleRange[];
   let skipped = 0;
   if (input.all === undefined) {
-    const range = locateRange(doc, id, located, anchor, reads);
+    const range = located ?? locateRange(doc, id, locatedInput, anchor, reads);
     if (range.start === range.end)
       throw refused("match_zero", "format_match found an empty cell", "column");
     if (inCodeBlock(doc, path, range.start, reads?.runs(id)))
@@ -1050,7 +1098,7 @@ export function formatMatch(
       );
     ranges = [range];
   } else {
-    const found = findAllVisibleRanges(doc, id, located, reads);
+    const found = findAllVisibleRanges(doc, id, locatedInput, reads);
     if (found.length > MAX_ALL_RANGES)
       throw refused(
         "match_many",
@@ -1068,6 +1116,25 @@ export function formatMatch(
   const spans = runsOf(doc, id, reads);
   for (const range of ranges) refuseUnreadableText(spans, range.start, "format_match");
   spendMarkWrites(budget, ranges.length * (Object.keys(add).length + remove.length));
+  return { path, ranges, add, remove, skipped };
+}
+
+export function formatMatch(
+  doc: A.Doc<PageDoc>,
+  id: string,
+  input: PassageInput,
+  trace?: import("./agent-presence.ts").EditTraceEntry[],
+  {
+    anchor,
+    budget,
+    reads,
+  }: { anchor?: OccurrenceAnchor; budget?: MarkBudget; reads?: BlockReads } = {},
+) {
+  const { path, ranges, add, remove, skipped } = planFormatMatch(doc, id, input, {
+    anchor,
+    budget,
+    reads,
+  });
   for (const { start, end } of ranges) {
     for (const name of remove) A.unmark(doc, path, { start, end, expand: "both" }, name);
     for (const [name, value] of Object.entries(add))

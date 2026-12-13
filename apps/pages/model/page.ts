@@ -1066,8 +1066,9 @@ function applyOperation(
         operationIndex: i,
       }),
     );
+    // reads.settle forgets any block whose write wasn't reported as a
+    // mark/splice, notifying `index` automatically.
     reads.settle(touched);
-    for (const key of touched) index.forget(key);
     if (edit) edits.push(edit);
   }
   return { page_id: doc.page_id, ...(edits.length ? { edits } : {}) };
