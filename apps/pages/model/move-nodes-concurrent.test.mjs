@@ -31,8 +31,12 @@ const ACTOR_MOVE = "1a".repeat(16);
 const ACTOR_BROWSER = "2b".repeat(16);
 const ACTOR_AGENT = "3c".repeat(16);
 
-const SEED = process.env.PAGES_FUZZ_SEED ? Number(process.env.PAGES_FUZZ_SEED) : 20261213;
-const RUNS = process.env.PAGES_FUZZ_RUNS ? Number(process.env.PAGES_FUZZ_RUNS) : 80;
+const DEFAULT_SEED = 20261213;
+const parameters = {
+  seed: process.env.PAGES_FUZZ_SEED ? Number(process.env.PAGES_FUZZ_SEED) : DEFAULT_SEED,
+  numRuns: process.env.PAGES_FUZZ_RUNS ? Number(process.env.PAGES_FUZZ_RUNS) : 80,
+  ...(process.env.PAGES_FUZZ_PATH ? { path: process.env.PAGES_FUZZ_PATH } : {}),
+};
 
 function makePage(blockMarkdowns) {
   let doc = A.from(createPageData({ pageId: PAGE, title: "Concurrent move eval" }));
@@ -324,13 +328,22 @@ test("property: randomized concurrent move_nodes with typing, marks, comments, a
     .filter(({ blockSizes }) => blockSizes.reduce((a, b) => a + b, 0) >= 3);
 
   let exercised = 0;
+  let agentEdits = 0;
   fc.assert(
     fc.property(scenarioArb, (sc) => {
       let idx = 0;
+      const nodeKinds = [];
       const blockTexts = sc.blockSizes.map((size) => {
         const parts = [];
+        let prevKind = -1;
         for (let k = 0; k < size; k++) {
-          parts.push(nodePool[sc.kinds[idx % sc.kinds.length]](idx));
+          let kind = sc.kinds[idx % sc.kinds.length];
+          // Two adjacent lists of the same kind merge into one Markdown list;
+          // pick a paragraph so node index `i` stays 1:1 with `token_${i}`.
+          if (kind === prevKind && (kind === 3 || kind === 4)) kind = 0;
+          prevKind = kind;
+          nodeKinds.push(kind);
+          parts.push(nodePool[kind](idx));
           idx++;
         }
         return parts.join("\n\n");
@@ -440,54 +453,54 @@ test("property: randomized concurrent move_nodes with typing, marks, comments, a
       }
 
       // Writer C: optional concurrent agent passage edit on an untouched node.
+      // Exclude code blocks (kind 5) and tables (kind 6: row-addressed for
+      // cell text, or tested separately) only when inapplicable; every selected
+      // operation must succeed without swallowing errors.
       let agentDoc = null;
       let agentReplacement = null;
-      const untouchedIdx = sc.agentNodePick % total;
-      const untouchedToken = `token_${untouchedIdx}`;
-      if (
-        sc.agentOp !== "none" &&
-        (untouchedIdx < start || untouchedIdx > end) &&
-        untouchedIdx !== peerIdx &&
-        untouchedIdx !== untouchedComment?.nodeIndex &&
-        base.blocks[nodes[untouchedIdx].key].richText.includes(untouchedToken)
-      ) {
-        try {
-          agentDoc = A.change(A.clone(base, { actor: ACTOR_AGENT }), (draft) => {
-            if (sc.agentOp === "replace") {
-              agentReplacement = `AGENT_${exercised}`;
-              applyPageOperation(draft, {
-                operation: "edit_page",
-                arguments: {
-                  operations: [
-                    {
-                      op: "replace_match",
-                      node_id: nodes[untouchedIdx].id,
-                      match_text: untouchedToken,
-                      replacement: agentReplacement,
-                    },
-                  ],
-                },
-              });
-            } else {
-              applyPageOperation(draft, {
-                operation: "edit_page",
-                arguments: {
-                  operations: [
-                    {
-                      op: "format_match",
-                      node_id: nodes[untouchedIdx].id,
-                      match_text: untouchedToken,
-                      add: { em: true },
-                    },
-                  ],
-                },
-              });
-            }
-          });
-        } catch {
-          agentDoc = null;
-          agentReplacement = null;
-        }
+      const agentCandidates = [];
+      for (let i = 0; i < total; i++) {
+        if (i >= start && i <= end) continue;
+        if (i === peerIdx || i === untouchedComment?.nodeIndex) continue;
+        if (nodeKinds[i] === 5) continue;
+        if (base.blocks[nodes[i].key].richText.includes(`token_${i}`)) agentCandidates.push(i);
+      }
+      if (sc.agentOp !== "none" && agentCandidates.length > 0) {
+        const untouchedIdx = agentCandidates[sc.agentNodePick % agentCandidates.length];
+        const untouchedToken = `token_${untouchedIdx}`;
+        agentDoc = A.change(A.clone(base, { actor: ACTOR_AGENT }), (draft) => {
+          if (sc.agentOp === "replace") {
+            agentReplacement = `AGENT_${exercised}`;
+            applyPageOperation(draft, {
+              operation: "edit_page",
+              arguments: {
+                operations: [
+                  {
+                    op: "replace_match",
+                    node_id: nodes[untouchedIdx].id,
+                    match_text: untouchedToken,
+                    replacement: agentReplacement,
+                  },
+                ],
+              },
+            });
+          } else {
+            applyPageOperation(draft, {
+              operation: "edit_page",
+              arguments: {
+                operations: [
+                  {
+                    op: "format_match",
+                    node_id: nodes[untouchedIdx].id,
+                    match_text: untouchedToken,
+                    add: { em: true },
+                  },
+                ],
+              },
+            });
+          }
+        });
+        agentEdits++;
       }
 
       let mergedDoc = A.merge(moved.doc, browserDoc);
@@ -544,7 +557,16 @@ test("property: randomized concurrent move_nodes with typing, marks, comments, a
         }
       }
     }),
-    { seed: SEED, numRuns: RUNS },
+    parameters,
   );
-  assert.ok(exercised >= 40, `expected at least 40 valid concurrent move trials, got ${exercised}`);
+  if (process.env.PAGES_FUZZ_SEED === undefined && process.env.PAGES_FUZZ_RUNS === undefined) {
+    assert.ok(
+      exercised >= 40,
+      `expected at least 40 valid concurrent move trials, got ${exercised}`,
+    );
+    assert.ok(
+      agentEdits >= 15,
+      `expected at least 15 concurrent agent passage edits, got ${agentEdits}`,
+    );
+  }
 });
