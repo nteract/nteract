@@ -8,24 +8,29 @@
 //   PAGES_COLD_PARAGRAPHS  paragraphs in the Page (default 300)
 //   PAGES_COLD_IMAGES      images in the Page (default 6)
 //   PAGES_COLD_THROTTLE    "fast3g" (default), "latency" (100 ms), or "none"
-//   PAGES_COLD_SCENARIOS   "cold,first" (default), or "dashboard"
-//   PAGES_COLD_VIEWS       1 adds two independent module views with a shared file, or plot for two Plot charts
+//   PAGES_COLD_SCENARIOS   "cold,first" (default), "dashboard" or "reopen"
+//   PAGES_COLD_EDIT        1 adds a final, separate first-edit trial on the last scenario
+//   PAGES_COLD_VIEWS       1 for two plain modules, plot for two Plot charts,
+//                          project-inline or project-shared for the same two
+//                          charts in a Project with inline or imported code
 //
 // Each run opens the Page in a new browser context: an empty HTTP cache, no
-// IndexedDB and no local replica, signed in by cookie only. Scenarios:
+// IndexedDB except for reopen, signed in by cookie only. Scenarios:
 //   cold  - nothing cached: HTML, scripts, WASM and the Page all download.
 //   first - the app was opened before (home page loaded and cached), but this
 //           Page never was. This is "a Page I've never opened on my phone".
 //   dashboard - click through from the loaded home screen, with no reload.
 //               Times and bytes start at the click.
+//   reopen - dashboard click on a checkpoint from before the typed edit.
 // Throttling uses the Chrome DevTools "Fast 3G" preset (562.5 ms RTT,
 // 180 kB/s down, 84.4 kB/s up) and a 4x CPU slowdown, through CDP.
 //
 // Static assets pass through a loopback proxy that compresses like the
 // Cloudflare edge (brotli for text and WASM), since celld dev serves them
 // uncompressed and Fast 3G would otherwise measure bytes no user downloads.
+import { cpuSample, figureTimings, probeFigure } from "./cold-open-probe.mjs";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { chromium, expect } from "@playwright/test";
@@ -38,7 +43,10 @@ const RUNS = Number(process.env.PAGES_COLD_RUNS || 3);
 const PARAGRAPHS = Number(process.env.PAGES_COLD_PARAGRAPHS || 300);
 const IMAGES = Number(process.env.PAGES_COLD_IMAGES || 6);
 const VIEW_IDS = ["one", "two"];
-const PLOT = process.env.PAGES_COLD_VIEWS === "plot";
+const mode = process.env.PAGES_COLD_VIEWS;
+const shared = mode === "project-shared";
+const inProject = shared || mode === "project-inline";
+const PLOT = inProject || mode === "plot";
 const VIEWS = PLOT || process.env.PAGES_COLD_VIEWS === "1";
 const THROTTLE = process.env.PAGES_COLD_THROTTLE || "fast3g";
 const SCENARIOS = (process.env.PAGES_COLD_SCENARIOS || "cold,first").split(",");
@@ -62,6 +70,10 @@ const browser = await chromium.launch({
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
   ],
 });
+const { source_sha, source_dirty, build_id } = JSON.parse(
+  await readFile(new URL("../dist/build-receipt.json", import.meta.url), "utf8"),
+);
+report.viewer = { source_sha, source_dirty, build_id, browser: `Chromium ${browser.version()}` };
 const complete = (name) => {
   report.completed.push(name);
   console.log(`[Cold open] ${name}`);
@@ -84,6 +96,8 @@ const retry = (_value) => ({
 });
 const sentence = (i) =>
   `Paragraph ${i + 1}. Shared documents keep their history so people and agents can pick up where the last edit left off; this one adds a little more prose for the sync to carry.`;
+const CURRENT = " Typed by hand to give the history some keystroke-sized changes.".repeat(5);
+const EDIT_KEY = "~";
 const SENTINEL = `Final paragraph ${PARAGRAPHS} closes the fixture.`;
 
 const owner = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -99,7 +113,11 @@ ownerPage.on("pageerror", (error) => report.errors.push(`owner: ${error.message}
     timeout: 60000,
   });
 }
+const project = inProject
+  ? await call(ownerPage, "create_project", { title: "Figures", nonce: crypto.randomUUID() })
+  : null;
 const created = await call(ownerPage, "create_page", {
+  ...(project && { project_id: project.project_id }),
   title: "Cold open fixture",
   markdown: Array.from({ length: 20 }, (_, i) => sentence(i)).join("\n\n"),
   ...retry(await call(ownerPage, "list_pages")),
@@ -198,6 +216,27 @@ if (VIEWS) {
     media_type: "application/json",
     text: "[1, 2, 3]",
   });
+  const chart = `import * as Plot from "@observablehq/plot";
+    export function draw(el, values) {
+      el.append(Plot.plot({height: 120, marks: [Plot.dot(values)]}));
+    }`;
+  if (shared) {
+    const project_id = project.project_id;
+    const { revision } = await call(ownerPage, "read_page", { project_id });
+    await call(ownerPage, "edit_page", {
+      project_id,
+      revision,
+      nonce: crypto.randomUUID(),
+      operations: [
+        { op: "set_source", source_id: "chart", media_type: "text/javascript", text: chart },
+      ],
+    });
+    await edit({
+      op: "set_source",
+      source_id: "chart",
+      source_from: { project_id, source_id: "chart", revision: "1" },
+    });
+  }
   for (const id of VIEW_IDS) {
     const { outline } = await call(ownerPage, "read_page", { page_id: pageId });
     await edit({
@@ -207,13 +246,14 @@ if (VIEWS) {
       source_revision: null,
       media_type: "text/javascript",
       text: PLOT
-        ? `import * as Plot from "@observablehq/plot";
+        ? `${shared ? 'import {draw} from "chart";' : chart}
           export async function render({ model, el }) {
-            const values = await model.get("sample").json();
-            el.append(Plot.plot({height: 120, marks: [Plot.dot(values)]}));
+            draw(el, await model.get("sample").json());
+            (${probeFigure})(el, "${id}");
           }`
         : `export async function render({ model, el }) {
         el.textContent = "${id} " + (await model.get("sample").json()).join(", ");
+        (${probeFigure})(el, "${id}");
       }`,
     });
     await edit({
@@ -222,7 +262,11 @@ if (VIEWS) {
       title: id,
       view_revision: null,
       media_type: "application/vnd.nteract.module-view.v1+json",
-      spec: { module: { source_id: id }, files: { sample: { source_id: "sample" } } },
+      spec: {
+        module: { source_id: id },
+        ...(shared && { imports: { chart: { source_id: "chart" } } }),
+        files: { sample: { source_id: "sample" } },
+      },
     });
     await edit({
       op: "insert_node",
@@ -234,21 +278,40 @@ if (VIEWS) {
 }
 await ownerPage.goto(`${origin}/p/${pageId}`);
 await sentinelShown(ownerPage, 60000);
+// Keep this copy in memory only. Each reopening reader starts at the
+// same old checkpoint, before the owner types the current text.
+let checkpoint;
+if (SCENARIOS.includes("reopen")) {
+  await ownerPage.goto(origin + "/");
+  await ownerPage.waitForLoadState("networkidle");
+  const state = await owner.storageState({ indexedDB: true });
+  const local = state.origins.find((entry) => entry.origin === origin);
+  const catalog = local.indexedDB.find((db) => db.name === "pages-local-catalog-v1");
+  assert.ok(
+    catalog?.stores.some((store) =>
+      store.records.some((record) => record.key?.endsWith("/" + pageId)),
+    ),
+    "captured the old checkpoint",
+  );
+  checkpoint = { cookies: [], origins: [{ ...local, origin: proxyOrigin }] };
+  await ownerPage.goto(`${origin}/p/${pageId}`);
+  await sentinelShown(ownerPage, 60000);
+}
 await content(ownerPage).getByText("Paragraph 3.", { exact: false }).first().click();
 await ownerPage.keyboard.press("End");
-await ownerPage.keyboard.type(
-  " Typed by hand to give the history some keystroke-sized changes.".repeat(5),
-  {
-    delay: 5,
-  },
-);
+await ownerPage.keyboard.type(CURRENT, {
+  delay: 5,
+});
 await expect(ownerPage.getByRole("status", { name: "All changes saved", exact: true })).toBeVisible(
   {
     timeout: 60000,
   },
 );
 const fixture = await call(ownerPage, "read_page", { page_id: pageId });
+assert.ok(fixture.blocks.some((block) => block.markdown.includes(CURRENT)));
 report.fixture = {
+  views: mode ?? "none",
+  throttle: THROTTLE,
   page_id: pageId,
   paragraphs: PARAGRAPHS,
   blocks: fixture.blocks.length,
@@ -264,8 +327,19 @@ await ownerPage.close();
 // Installed before any page script. Records the moments resource timing
 // can't see: WASM compile, IndexedDB opens, the sync socket, first content.
 const INSTRUMENT = `(() => {
-  if (window !== window.top) return;
+  if (window !== window.top) {
+    const frame = window.__frameTiming = {};
+    window.addEventListener("message", (event) => {
+      if (event.source !== parent || typeof event.data?.runtime !== "string" || !event.ports[0]) return;
+      frame.boot = performance.now();
+      event.ports[0].addEventListener("message", ({data}) => {
+        if (data?.type === "mount") frame.mount = performance.now();
+      }, {once: true});
+    });
+    return;
+  }
   const t = () => performance.now() - log.start;
+  const readyFrames = window.__readyFrames = new WeakMap();
   const log = (window.__cold = { start: 0, idb: [], wasm: [], sockets: [], marks: {} });
   const mark = (name) => { if (!(name in log.marks)) log.marks[name] = t(); };
   document.addEventListener("click", (event) => {
@@ -323,14 +397,28 @@ const INSTRUMENT = `(() => {
     },
   });
   const sentinel = ${JSON.stringify(SENTINEL)};
+  const current = ${JSON.stringify(CURRENT)};
   const observer = new MutationObserver(() => {
+    if (!("currentContent" in log.marks)) {
+      for (const node of document.querySelectorAll(".page-preview .preview-content, wg-content")) {
+        if (node.textContent.includes(current)) {
+          mark("currentContent");
+          break;
+        }
+      }
+    }
+    if (log.edit && document.querySelector("wg-content")?.textContent.includes(log.edit))
+      mark("firstEdit");
     if (!("previewContent" in log.marks)) {
       const preview = document.querySelector(".page-preview .preview-content");
       if (preview && preview.textContent.includes("Paragraph 1.")) mark("previewContent");
     }
     if (!("firstContent" in log.marks)) {
       const first = document.querySelector("wg-content");
-      if (first && first.textContent.includes("Paragraph 1.")) mark("firstContent");
+      if (first && first.textContent.includes("Paragraph 1.")) {
+        mark("firstContent");
+        log.staleEditor = !("currentContent" in log.marks);
+      }
     }
     if (!("fullContent" in log.marks)) {
       const editors = document.querySelectorAll("wg-content");
@@ -338,29 +426,49 @@ const INSTRUMENT = `(() => {
       if (last && last.textContent.includes(sentinel)) mark("fullContent");
     }
     if (${VIEWS}) {
-      const ready = document.querySelectorAll('wg-content [data-output-state="ready"]').length;
+      const outputs = document.querySelectorAll('wg-content [data-output-state="ready"]');
+      const ready = outputs.length;
       if (ready) mark("firstView");
+      for (const output of outputs) {
+        const frame = output.querySelector("iframe");
+        if (frame && !readyFrames.has(frame)) readyFrames.set(frame, t());
+      }
       if (ready === ${VIEW_IDS.length}) mark("bothViews");
       if (ready < ${VIEW_IDS.length}) return;
     }
-    if ("fullContent" in log.marks) observer.disconnect();
+    if ("fullContent" in log.marks && "currentContent" in log.marks && (!log.edit || "firstEdit" in log.marks))
+      observer.disconnect();
   });
   observer.observe(document, { childList: true, subtree: true, characterData: true, attributeFilter: ["data-output-state"] });
 })();`;
 
-async function measure(scenario, run) {
+async function measure(scenario, run, edit = false) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     isMobile: false,
+    storageState: scenario === "reopen" ? checkpoint : undefined,
   });
   await context.addCookies(cookies.map((cookie) => ({ ...cookie, domain: "localhost" })));
-  await context.addInitScript(INSTRUMENT);
+  await context.addInitScript(
+    INSTRUMENT +
+      (edit ? `if(window === top) window.__cold.edit = ${JSON.stringify(EDIT_KEY)};` : ""),
+  );
+
   const page = await context.newPage();
   const catalog = [];
+  const frameIds = new Map([[page.mainFrame(), 0]]);
+  const frameId = (frame) => {
+    if (!frameIds.has(frame)) frameIds.set(frame, frameIds.size);
+    return frameIds.get(frame);
+  };
   page.on("request", (request) => {
     const pathname = new URL(request.url()).pathname;
     if (pathname.startsWith("/catalog/") && pathname.endsWith(".js"))
-      catalog.push({ file: path.basename(pathname), start: performance.now() });
+      catalog.push({
+        frame: frameId(request.frame()),
+        file: path.basename(pathname),
+        start: performance.now(),
+      });
   });
   const errors = [];
   const consoleLines = [];
@@ -392,19 +500,53 @@ async function measure(scenario, run) {
       uploadThroughput: -1,
     });
   }
-  const dashboard = scenario === "dashboard";
+  const dashboard = scenario === "dashboard" || scenario === "reopen";
   if (dashboard || scenario === "first") {
     // The app was used on this device before: its shell and runtimes are in
-    // the HTTP cache. This Page never was opened here.
+    // the HTTP cache. Only reopen has a local copy of this Page.
     await page.goto(proxyOrigin + "/", { waitUntil: "load", timeout: 180000 });
     await page.waitForLoadState("networkidle", { timeout: 180000 }).catch(() => {});
     await page.waitForTimeout(500);
   }
+  catalog.length = 0;
   const started = Date.now();
   if (dashboard) {
     await page.locator(`a[href^="/p/${pageId}"]`).first().click();
     assert.ok(await page.evaluate(() => window.__cold.start), "same-document dashboard click");
   } else await page.goto(`${proxyOrigin}/p/${pageId}`, { waitUntil: "commit", timeout: 180000 });
+  if (edit) {
+    // A separate run so focus, input, sync and any resulting relayout cannot
+    // change the read-only timings or the fixture used by subsequent runs.
+    const paragraph = await page.waitForFunction(
+      () => {
+        const first = document.querySelector("wg-content p");
+        return first?.isContentEditable && first.textContent.includes("Paragraph 1.") && first;
+      },
+      null,
+      { timeout: 180000 },
+    );
+    await paragraph.asElement().click();
+    await page.keyboard.press("End");
+    await page.evaluate(() => {
+      window.__cold.marks.keySent = performance.now() - window.__cold.start;
+    });
+    await page.keyboard.type(EDIT_KEY);
+    await page.waitForFunction(() => "firstEdit" in window.__cold.marks);
+    await expect
+      .poll(
+        async () => {
+          const read = await call(page, "read_page", { page_id: pageId });
+          return read.blocks.some((block) => block.markdown.includes(EDIT_KEY));
+        },
+        { timeout: 30000 },
+      )
+      .toBe(true);
+    const { previewContent, firstContent, keySent, firstEdit } = await page.evaluate(
+      () => window.__cold.marks,
+    );
+    await context.close();
+    return { scenario, previewContent, firstContent, keySent, firstEdit, hostVerified: true };
+  }
   if (run === 1 && !dashboard)
     await page
       .locator(".page-preview")
@@ -420,8 +562,10 @@ async function measure(scenario, run) {
       },
     );
   const wall = Date.now() - started;
-  if (PLOT) assert.ok(catalog.some(({ file }) => file === "observablehq-plot.js"));
-  else if (VIEWS) assert.deepEqual(catalog, [], "plain modules need no catalog scripts");
+  await page.waitForFunction(() => "currentContent" in window.__cold.marks, null, {
+    timeout: 30000,
+  });
+  if (VIEWS && !PLOT) assert.deepEqual(catalog, [], "plain modules need no catalog scripts");
   if (dashboard) await expect(content(page)).toHaveJSProperty("isContentEditable", true);
   if (run === 1) await page.screenshot({ path: path.join(output, `${scenario}-editor.png`) });
   await page.waitForTimeout(250);
@@ -441,6 +585,7 @@ async function measure(scenario, run) {
         encoded: entry.encodedBodySize,
       }));
     return {
+      start: performance.timeOrigin + start,
       navStart: start,
       htmlEnd: nav.responseEnd,
       domContentLoaded: nav.domContentLoadedEventEnd,
@@ -449,6 +594,42 @@ async function measure(scenario, run) {
       cold: window.__cold,
     };
   });
+  assert.ok(Number.isFinite(timings.cold.marks.currentContent), "current fixture text appeared");
+  const figures = [];
+  const targets = [page.mainFrame()];
+  if (VIEWS) {
+    const handles = await page
+      .locator('wg-content [data-output-state="ready"] iframe')
+      .elementHandles();
+    assert.equal(handles.length, VIEW_IDS.length);
+    for (const handle of handles) {
+      const frame = await handle.contentFrame();
+      targets.push(frame);
+      await frame.waitForFunction(() => window.__figure, null, { timeout: 10000 });
+      const timing = await frame.evaluate(() => ({
+        ...window.__figure,
+        ...window.__frameTiming,
+        navigation: performance.timeOrigin,
+        load: performance.getEntriesByType("navigation")[0].loadEventEnd,
+      }));
+      assert.ok(
+        timing.mount >= timing.boot && timing.load > 0,
+        "frame loaded and received the mount",
+      );
+      const ready = await handle.evaluate((node) => window.__readyFrames.get(node));
+      assert.ok(Number.isFinite(ready), "host revealed this frame");
+      figures.push({ ...timing, ready, frame: frameId(frame) });
+    }
+    assert.deepEqual(figures.map((f) => f.id).sort(), VIEW_IDS);
+  }
+  const cpu = [];
+  if (THROTTLE === "fast3g") {
+    for (const frame of targets)
+      cpu.push({ frame: frameId(frame), throttled: (await frame.evaluate(cpuSample)).ms });
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    for (const [i, frame] of targets.entries())
+      cpu[i].normal = (await frame.evaluate(cpuSample)).ms;
+  }
   await context.close();
   const wire = Buffer.concat(frames);
   const framing = {
@@ -457,11 +638,30 @@ async function measure(scenario, run) {
     deflated: frames.reduce((sum, frame) => sum + deflateRawSync(frame).length, 0),
     largest: frames.reduce((max, frame) => Math.max(max, frame.length), 0),
   };
-  return { scenario, run, wall, catalog, errors, console: consoleLines, timings, framing };
+  const { perView, ...milestones } = VIEWS ? figureTimings(figures, catalog, timings.start) : {};
+  if (PLOT)
+    for (const view of perView)
+      assert.ok(
+        catalog.some(({ frame, file }) => frame === view.frame && file === "observablehq-plot.js"),
+        `missing Plot in ${view.id}`,
+      );
+  return {
+    scenario,
+    run,
+    wall,
+    catalog,
+    perView,
+    milestones,
+    cpu,
+    errors,
+    console: consoleLines,
+    timings,
+    framing,
+  };
 }
 
 /** Collapse one run's records into the phases the report tabulates. */
-function phases({ timings, catalog }) {
+function phases({ timings, catalog, milestones }) {
   const { resources, cold } = timings;
   const find = (pattern) => resources.filter((entry) => pattern.test(entry.name));
   const span = (entries) =>
@@ -510,12 +710,14 @@ function phases({ timings, catalog }) {
     idbTotalMs: idb.reduce((sum, e) => sum + (e.end - e.start), 0),
     // The read-only preview (viewer/PagePreview.tsx), when this build has one.
     previewContent: cold.marks.previewContent,
-    readable: cold.marks.previewContent ?? cold.marks.firstContent,
+    readable: Math.min(cold.marks.previewContent ?? Infinity, cold.marks.firstContent),
+    currentContent: cold.marks.currentContent,
     ...(VIEWS && {
       ...(PLOT && {
         catalogRequestSpread: catalog.at(-1).start - catalog[0].start,
         catalogRequests: catalog.length,
       }),
+      ...milestones,
       firstView: cold.marks.firstView,
       bothViews: cold.marks.bothViews,
       manifests: find(/manifest\.json$/).length,
@@ -559,6 +761,10 @@ try {
     );
   }
   console.log("[Cold open] medians", JSON.stringify(report.medians, null, 2));
+  if (process.env.PAGES_COLD_EDIT === "1") {
+    report.edit = await measure(SCENARIOS.at(-1), 0, true);
+    complete("First edit " + JSON.stringify(report.edit));
+  }
   report.cleaned = true;
 } catch (error) {
   report.failure = String(error?.stack ?? error);
