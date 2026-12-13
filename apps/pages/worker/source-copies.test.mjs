@@ -6,6 +6,7 @@ import { Bucket } from "./source-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
 import { imageAssetKey, persistPageAsset } from "./image-assets.ts";
 import { MAX_SOURCE_COPIES } from "./source-copies.ts";
+import { DEFAULT_READ_BYTES } from "./tool-reads.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const origin = "https://pages.invalid";
@@ -84,6 +85,15 @@ test("Project module hints are bounded, optional, and separate from the Page's o
   // A budgeted read doesn't hit the Project host. Losing the next optional
   // lookup still returns the Page and its location, then the next read recovers.
   w.faults.set(document_id, "before");
+  for (const args of [
+    { include_images: true },
+    { outline_offset: 1, revision: first.body.revision },
+  ]) {
+    const focused = await read(args);
+    assert.equal(focused.status, 200, JSON.stringify(focused.body));
+    assert.equal(focused.body.project_sources, undefined);
+    assert.equal(w.faults.has(document_id), true);
+  }
   const budgeted = await read({ max_bytes: 8192 });
   assert.equal(budgeted.status, 200);
   assert.equal(budgeted.body.project_sources, undefined);
@@ -94,6 +104,39 @@ test("Project module hints are bounded, optional, and separate from the Page's o
   assert.equal(unavailable.body.project_id, project_id);
   assert.equal(unavailable.body.project_sources, undefined);
   assert.equal((await read()).body.project_sources.length, 6);
+});
+
+test("optional hints yield to Page content near the default byte budget", async (t) => {
+  const { w } = await setup(t);
+  const { project_id } = await w.createProject();
+  const seeded = await w.call("owner", "edit_page", {
+    project_id,
+    revision: await readRev(w, "owner", { project_id }),
+    nonce: w.key(),
+    operations: Array.from({ length: 7 }, (_, i) => ({
+      op: "set_source",
+      source_id: "chart-" + i,
+      name: "図".repeat(195) + i,
+      media_type: "text/javascript",
+      text: MODULE_V1,
+    })),
+  });
+  assert.equal(seeded.status, 200);
+  const markdown = "表".repeat(42_500);
+  const { page_id } = (await w.createPage({ project_id, markdown })).body;
+  const read = (args) => w.call("owner", "read_page", { page_id, ...args });
+  const roomy = await read({ max_bytes: DEFAULT_READ_BYTES * 2 });
+  assert.equal(roomy.status, 200);
+  assert.equal(roomy.body.project_sources_more, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(roomy.body)) > DEFAULT_READ_BYTES);
+  for (const args of [{}, { max_bytes: DEFAULT_READ_BYTES }]) {
+    const { status, body } = await read(args);
+    assert.equal(status, 200);
+    assert.equal(body.blocks[0].markdown, markdown);
+    assert.equal(body.project_sources, undefined);
+    assert.equal(body.project_sources_more, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= DEFAULT_READ_BYTES);
+  }
 });
 
 test("Project component installs onto a Page, tracks local tailoring, and upgrades cleanly", async (t) => {
@@ -156,6 +199,23 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   assert.equal(discovered.body.project_sources_more, undefined);
   const [module] = discovered.body.project_sources;
   const pageRev = discovered.body.revision;
+  // The Project changes between discovery and copy. The hint must still
+  // install the revision the member inspected, not the new latest version.
+  const updatedUpstream = await w.call("owner", "edit_page", {
+    project_id: projectId,
+    revision: projRev,
+    nonce: w.key(),
+    operations: [
+      {
+        op: "set_source",
+        source_id: "pareto-quadrant",
+        text: MODULE_V2,
+        media_type: "text/javascript",
+        source_revision: "1",
+      },
+    ],
+  });
+  assert.equal(updatedUpstream.status, 200, JSON.stringify(updatedUpstream.body));
   const installed = await w.call("member", "edit_page", {
     page_id: pageId,
     revision: pageRev,
@@ -272,22 +332,7 @@ test("Project component installs onto a Page, tracks local tailoring, and upgrad
   assert.equal(afterTailor.body.source.upstream.revision, "1");
   assert.equal(afterTailor.body.source.upstream.modified, true);
 
-  // Upstream publishes v2 on the Project; the Page's tailored copy is untouched.
-  const updatedUpstream = await w.call("owner", "edit_page", {
-    project_id: projectId,
-    revision: projRev,
-    nonce: w.key(),
-    operations: [
-      {
-        op: "set_source",
-        source_id: "pareto-quadrant",
-        text: MODULE_V2,
-        media_type: "text/javascript",
-        source_revision: "1",
-      },
-    ],
-  });
-  assert.equal(updatedUpstream.status, 200, JSON.stringify(updatedUpstream.body));
+  // The Page still tracks its original upstream after local tailoring.
   const refreshed = await w.call("member", "read_page", { page_id: pageId, sources: true });
   assert.equal(refreshed.body.project_sources[0].source_revision, "2");
   assert.equal(refreshed.body.sources[0].upstream.revision, "1");

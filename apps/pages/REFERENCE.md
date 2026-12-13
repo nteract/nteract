@@ -2963,7 +2963,13 @@ gateway can include `project_sources`, the first six live JavaScript sources
 ordered by ID. Each hint contains only `source_id`, `name` and `source_revision`.
 `project_sources_more: true` indicates more modules. The Project content host
 checks the caller's access. Direct Page access alone never supplies hints.
-The extra host read is best effort and skips targeted and byte-budgeted reads.
+The extra host read is best effort. Explicit defaults such as `include_images: false`
+and a first-page `outline_limit` still allow hints. Targeted reads, later outline
+pages, native image requests and reduced byte budgets skip the lookup. Hints
+are omitted if they would exceed the response budget.
+To reuse the version you inspected, pass its `source_revision` as
+`source_from.revision`. A retained revision remains available even if the
+Project publishes a newer version before the copy. Omit the pin for latest.
 For all source types, use `read_page({project_id, sources:true})`.
 The Page's own `sources` and its revision are independent of these hints.
 

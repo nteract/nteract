@@ -188,8 +188,8 @@ If your upload receipt has only an asset_id and the Page still needs a new sourc
 ## Sharing sources and components across Pages
 
 To copy any named source (JavaScript module, CSS, JSON, CSV, Parquet, WAV, or binary) from a readable Project or Page onto your Page with provenance tracking, pass source_from on set_source:
-${edit("install-component-001", [{ op: "set_source", source_id: "pareto-quadrant", source_from: { project_id: "<project_id>", source_id: "pareto-quadrant" } }])}
-Pass page_id instead of project_id to copy from another Page, and optional revision to pin a retained upstream revision instead of latest. On create, name defaults to the upstream source's name. Pages copies the underlying asset to your Page, stores upstream: { from, source_id, revision, asset_id }, and derives modified on read (true when local bytes diverge from the copied asset_id). Editing the local copy preserves upstream and flips modified to true. Running set_source with source_from on a pristine copy fast-forwards it cleanly; on a locally modified copy (modified: true), Pages refuses with 409 modified_source so local tailoring is not silently overwritten—inspect the diff and merge, or pass replace_modified: true to replace it and reset modified to false. To promote a local improvement back up to the canonical Project component, write to the Project with text or asset_id rather than source_from.
+${edit("install-component-001", [{ op: "set_source", source_id: "pareto-quadrant", source_from: { project_id: "<project_id>", source_id: "pareto-quadrant", revision: "1" } }])}
+Use the inspected source_revision as source_from.revision ("1" here). Omit it to copy the latest version. Use page_id instead of project_id to copy from a Page. On create, name defaults to the upstream source's name. Pages copies the underlying asset to your Page, stores upstream: { from, source_id, revision, asset_id }, and derives modified on read (true when local bytes diverge from the copied asset_id). Editing the local copy preserves upstream and flips modified to true. Running set_source with source_from on a pristine copy fast-forwards it cleanly; on a locally modified copy (modified: true), Pages refuses with 409 modified_source so local tailoring is not silently overwritten—inspect the diff and merge, or pass replace_modified: true to replace it and reset modified to false. To promote a local improvement back up to the canonical Project component, write to the Project with text or asset_id rather than source_from.
 
 ## Datasets from another Page or Project
 
@@ -357,10 +357,10 @@ export async function render({ model, el }) {
 }`;
 }
 
-const reuseComparison = `If the Project already has this renderer, reuse it without writing JavaScript. Here the Project module is \`team-figures\` and the new Page already has \`scores\`. Substitute your source IDs. Send each line as the sole operation in a separate edit_page on the new Page, with the current revision and a fresh nonce.
+const reuseComparison = `If the Project already has this renderer, reuse it without writing JavaScript. Here the Project module is \`team-figures\` and the Page has \`scores\`. Substitute your IDs and pin \`source_from.revision\` to the module’s \`source_revision\` ("1" here). Send each line as the sole operation in a separate edit_page on the new Page, with the current revision and a fresh nonce.
 
 \`\`\`jsonl
-{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"team-figures"}}
+{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"team-figures","revision":"1"}}
 {"op":"set_view","view_id":"comparison","view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}}
 {"op":"insert_node","type":"view","attrs":{"view_id":"comparison"}}
 \`\`\`

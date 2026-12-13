@@ -165,6 +165,18 @@ async function memberCreates(env, { ownerToken, memberToken, member }) {
   assert.deepEqual(read.body.project_sources, [
     { source_id: "chart", name: "Chart", source_revision: "1" },
   ]);
+  // Clients often serialize optional fields even on the first read.
+  const withDefaults = await mcp(env, memberToken, "read_page", {
+    page_id: page.body.page_id,
+    include_images: false,
+    max_images: 4,
+    max_image_bytes: 5242880,
+    outline_offset: 0,
+    outline_limit: 50,
+    max_bytes: 131072,
+  });
+  assert.equal(withDefaults.isError, false, JSON.stringify(withDefaults.body));
+  assert.deepEqual(withDefaults.body.project_sources, read.body.project_sources);
 }
 
 test("a Project member adds a Page and discovers modules with a Pages OAuth token", async (t) => {

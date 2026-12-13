@@ -9,6 +9,7 @@ import {
 } from "./deployment-theme.ts";
 import { deploymentBrandAssetResponse, injectDeploymentBrand } from "./deployment-brand.ts";
 import { mixedImageRead } from "./mixed-image-read.ts";
+import { DEFAULT_READ_BYTES } from "./tool-reads.ts";
 import type { ImageManifest } from "../model/read-content.ts";
 import { isMap } from "../model/view-record.ts";
 import {
@@ -1088,6 +1089,29 @@ async function renderRoute(
   ]);
 }
 
+const moduleHintFields = new Set([
+  "page_id",
+  "include_content",
+  "comments",
+  "sources",
+  "views",
+  "include_images",
+  "max_images",
+  "max_image_bytes",
+  "outline_offset",
+  "outline_limit",
+  "max_bytes",
+]);
+
+// The Page host already validated these arguments. Clients that spell out
+// defaults or choose a shorter first outline still get module hints. Avoid
+// the extra hop on targeted reads, later pages and reduced byte budgets.
+function canSuggestModules(args: Args): boolean {
+  if (args.include_images === true || args.outline_offset) return false;
+  if (typeof args.max_bytes === "number" && args.max_bytes < DEFAULT_READ_BYTES) return false;
+  return Object.keys(args).every((key) => moduleHintFields.has(key));
+}
+
 /**
  * Add what the caller may see of a read_page result's location. The Page
  * admitted the caller's read and names its owner. The owner's Catalog, the
@@ -1190,16 +1214,12 @@ async function locationView(
     // A Project's content document reads as the Project itself, only for a
     // caller who can read the Project.
     if (location.content) body.kind = "project";
-    // Ordinary Page reads can discover reusable renderers without another
-    // tool call. Keep targeted reads and explicit response budgets untouched.
     else if (
       location.state === "active" &&
       space.owner === owner &&
       space.space_id === location.space_id &&
       validPageId(space.document_id) &&
-      Object.keys(args).every((key) =>
-        ["page_id", "include_content", "comments", "sources", "views"].includes(key),
-      )
+      canSuggestModules(args)
     ) {
       const hints = await readable(
         env.PAGES,
@@ -1217,6 +1237,15 @@ async function locationView(
     if (reachedRoot) chain.unshift({ kind: "space", space_id: space.space_id, title: space.title });
   }
   body.breadcrumbs = chain;
+  // Never displace requested content to fit optional hints. Count the
+  // complete location and both hint fields, including UTF-8 module names.
+  if (body.project_sources) {
+    const budget = typeof args.max_bytes === "number" ? args.max_bytes : DEFAULT_READ_BYTES;
+    if (new TextEncoder().encode(JSON.stringify(body)).byteLength > budget) {
+      delete body.project_sources;
+      delete body.project_sources_more;
+    }
+  }
 }
 
 /** Operation names a usage event may record: internal operations, the

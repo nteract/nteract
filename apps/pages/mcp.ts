@@ -224,7 +224,7 @@ const editOperation = {
         project_id: string,
         page_id: string,
         source_id: string,
-        revision: { ...string, description: "Optional upstream source_revision; omit for latest." },
+        revision: { ...string, description: "Pin the inspected source_revision. Omit for latest." },
       },
       required: ["source_id"],
     },
@@ -520,7 +520,7 @@ export const tools: McpToolDescriptor[] = [
     "Atomic Page/Project edits. Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown — use replace_match/replace_nodes).\n" +
       "set_footnote: {op, note_id, markdown} (new notes: [^label] + [^label]: line).\n" +
-      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id}} to reuse a Project source (see read_page project_sources; no type/attrs/view_type; keep Page revision r…)\n" +
+      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} from read_page project_sources (keep Page revision r…; no type/attrs/view_type)\n" +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, imports?, view_revision?} (solo; vega-lite allows data.values)\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
