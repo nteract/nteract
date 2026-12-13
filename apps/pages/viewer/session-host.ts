@@ -32,7 +32,7 @@ export type SessionHostState<T extends HostedSession> = {
   generation: number;
 };
 
-const keyOf = (session: HostedSession) => `${session.identity?.principal}:${session.pageId}`;
+const keyOf = (principal?: string, pageId?: string) => `${principal}:${pageId}`;
 
 /**
  * Settles once a session's whole close has, whatever its outcome.
@@ -141,7 +141,7 @@ export class SessionHost<T extends { reloadForAccess: () => Promise<T> } & Hoste
   ): Promise<void> {
     session.publishPresence?.(null);
     this.#own(session, false);
-    const key = keyOf(session);
+    const key = keyOf(session.identity?.principal, session.pageId);
 
     let left: Promise<unknown>;
     try {
@@ -181,10 +181,16 @@ export class SessionHost<T extends { reloadForAccess: () => Promise<T> } & Hoste
    *  it before opening the same Page again.
    */
   closingFor(principal: string | undefined, pageId: string) {
-    return this.#closing.get(`${principal}:${pageId}`);
+    return this.#closing.get(keyOf(principal, pageId));
   }
+  /** A catalog read started now can miss these Pages even if their
+   * checkpoints land before the reader uses its result. */
   closingPages() {
-    return [...this.#closing.values()];
+    const keys = new Set(this.#closing.keys());
+    return {
+      pending: [...this.#closing.values()],
+      includes: (principal: string, pageId: string) => keys.has(keyOf(principal, pageId)),
+    };
   }
 
   /**
