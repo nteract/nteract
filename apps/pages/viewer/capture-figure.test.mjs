@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Subject, VirtualTimeScheduler, switchMap } from "rxjs";
-import { capturePlan, settledFigure } from "./capture-figure.ts";
+import { JSDOM } from "jsdom";
+import { capturePlan, captureResult, settledFigure } from "./capture-figure.ts";
 import { viewFingerprint } from "../shared/view-snapshot.ts";
 import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 
@@ -65,4 +66,44 @@ test("the module, imported renderer, files and catalog pin all affect the saved 
   for (const id of ["entry", "shared", "counts"]) assert.notEqual(await fingerprint(id), first);
   assert.equal(await fingerprint("other"), first);
   assert.notEqual(await fingerprint(null, { catalog_revision: "b".repeat(64) }), first);
+});
+
+test("a declined or failed snapshot finishes promptly without blocking the next render", async (t) => {
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const host = window.document.body;
+  const controller = new AbortController();
+  for (const state of [
+    'data-view-renderer="caption"',
+    'data-chart-status="error"',
+    'data-view-load="failed"',
+    'data-view-state="blocked"',
+    'data-view-state="failed"',
+    'data-view-state="unreachable"',
+    "data-widget-caption",
+  ]) {
+    host.innerHTML = '<div data-view-state="waiting"></div>';
+    const result = captureResult(host, controller.signal);
+    host.innerHTML = `<div ${state}></div>`;
+    // A MutationObserver settles before the next event-loop turn.
+    assert.equal(
+      await Promise.race([
+        result,
+        new Promise((resolve) => setImmediate(() => resolve("waiting"))),
+      ]),
+      null,
+      state,
+    );
+  }
+  for (const html of [
+    '<div data-view-renderer="snapshot"><img></div>',
+    '<img class="pages-chart-snapshot">',
+  ]) {
+    host.innerHTML = html;
+    assert.equal(await captureResult(host, controller.signal), host.querySelector("img"));
+  }
+  host.replaceChildren();
+  const waiting = captureResult(host, controller.signal);
+  controller.abort();
+  assert.equal(await waiting, null);
 });

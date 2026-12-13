@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
+import { projectObject } from "./authz.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { MEMBER_FORMATS, readableFormats } from "../model/document-types.ts";
 import { documentFeatures } from "../model/schema-features.ts";
@@ -171,6 +172,7 @@ async function viewsHost(t, { documentId, sources = true, registerOnly = false }
   });
   return {
     storage,
+    member: (userId) => auth.apiKey({ userId }),
     reader: () => auth.apiKey({ scopes: ["cloud:read"] }),
     bucket: env.PAGES_ASSETS,
     host,
@@ -1245,4 +1247,48 @@ test("saved previews are writer-only Page images, current on connect and explici
     spec: { ...SPEC, mark: "bar" },
   });
   assert.deepEqual((await connect(restored)).view_snapshots, {});
+});
+
+test("snapshot reentry rejects a Project editor demoted during image lookup", async (t) => {
+  const h = await viewsHost(t);
+  await h.setView(h.host);
+  const principal = "user:anaconda-fixture:member";
+  const grant = (role, revision) => {
+    const members = { [principal]: { role, generation: 1 } };
+    return {
+      ...projectObject({
+        owner: h.host.metadata.owner,
+        space_id: "prj_00000000-0000-4000-8000-000000000001",
+        acl: { revision, members },
+      }),
+      members,
+      location: "here",
+      valid_until: Date.now() + 60000,
+    };
+  };
+  let snapshot = grant("editor", 1);
+  t.mock.method(h.host, "resolveProjectAccessFor", async () => ({ snapshot, unavailable: false }));
+  const asset_id = "c".repeat(64);
+  h.bucket.head = async () => {
+    snapshot = grant("viewer", 2);
+    return {
+      size: 30000,
+      httpMetadata: { contentType: "image/png" },
+      customMetadata: { page_id: pageId, hash: asset_id, width: "720", height: "400" },
+    };
+  };
+  const fingerprint = await viewFingerprint(readView(h.host.viewDoc("daily"), "daily"), () => ({
+    asset_id: second,
+    revision: "2",
+    media_type: PARQUET,
+  }));
+  const result = await h.call(
+    h.host,
+    "/internal/view-snapshot",
+    { principal, asset_id, view_id: "daily", fingerprint, theme: "light" },
+    h.member("member"),
+  );
+  assert.equal(snapshot.revision, 2, JSON.stringify(result.body));
+  assert.equal(result.status, 403, JSON.stringify(result.body));
+  assert.deepEqual(await h.keys("host/view-snapshot/"), []);
 });

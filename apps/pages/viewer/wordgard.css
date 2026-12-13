@@ -720,6 +720,7 @@
 .wordgard-view-embed:not(
   :has(
     .pages-view-chart:not([hidden]) .pages-chart:not([data-chart-status="drawing"]),
+    [data-view-load="failed"],
     [data-view-state="blocked"],
     [data-view-state="failed"],
     [data-output-state="ready"],
@@ -729,7 +730,8 @@
   [data-embed-state="failed"]
 ) {
   min-height: var(--pages-view-reserve, var(--pages-view-default-height));
-  &[data-opening] {
+  /* Keep the offline reserve, but show why the chart is waiting. */
+  &[data-opening]:not(:has([data-view-state="unreachable"])) {
     position: relative;
     overflow: hidden;
     & > .wordgard-view-canvas,
@@ -752,22 +754,10 @@
       color: var(--muted-foreground);
     }
   }
-}
-.wordgard-view-embed:not(
-    :has(
-      .pages-view-chart:not([hidden]) .pages-chart:not([data-chart-status="drawing"]),
-      [data-view-state="blocked"],
-      [data-view-state="failed"],
-      [data-output-state="ready"],
-      [data-output-state="failed"],
-      [data-output-state="unavailable"]
-    ),
-    [data-embed-state="failed"]
-  )
-  .pages-view-placeholder
-  .pages-chart-header[hidden] {
-  display: flex;
-  visibility: hidden;
+  & .pages-view-placeholder .pages-chart-header[hidden] {
+    display: flex;
+    visibility: hidden;
+  }
 }
 .wordgard-view-canvas,
 .wordgard-view-canvas > .pages-view {

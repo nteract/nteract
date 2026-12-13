@@ -35,11 +35,37 @@ function element(root: HTMLElement, selector: string) {
       const node = root.querySelector(selector);
       if (node) subscriber.next(node);
     };
-    const observer = new MutationObserver(read);
+    const Observer = root.ownerDocument.defaultView?.MutationObserver ?? MutationObserver;
+    const observer = new Observer(read);
     observer.observe(root, { subtree: true, childList: true, attributes: true });
     read();
     return () => observer.disconnect();
   }).pipe(take(1));
+}
+
+// A declined capture is final. Release the renderer and Web Lock on its
+// first terminal state, reserving the timeout for a frame that never answers.
+const CAPTURE_RESULT = [
+  '[data-view-renderer="snapshot"] img',
+  "img.pages-chart-snapshot",
+  '[data-view-renderer="caption"]',
+  "[data-widget-caption]",
+  '[data-chart-status="error"]',
+  '[data-view-load="failed"]',
+  '[data-view-state="blocked"]',
+  '[data-view-state="failed"]',
+  '[data-view-state="unreachable"]',
+].join(",");
+
+export function captureResult(host: HTMLElement, signal: AbortSignal) {
+  if (signal.aborted) return Promise.resolve(null);
+  return firstValueFrom(
+    element(host, CAPTURE_RESULT).pipe(
+      map((node) => (node.tagName === "IMG" ? (node as HTMLImageElement) : null)),
+      takeUntil(fromEvent(signal, "abort")),
+    ),
+    { defaultValue: null },
+  );
 }
 
 async function defaultImage(
@@ -61,12 +87,8 @@ async function defaultImage(
       card: true,
       snapshotRasterizer: frameSnapshotRasterizer,
     });
-    const image = (await firstValueFrom(
-      element(host, '[data-view-renderer="snapshot"] img,img.pages-chart-snapshot').pipe(
-        takeUntil<Element>(fromEvent(signal, "abort")),
-      ),
-    )) as HTMLImageElement;
-    if (!image.src.startsWith("data:image/png;base64,")) return null;
+    const image = await captureResult(host, signal);
+    if (!image?.src.startsWith("data:image/png;base64,")) return null;
     const data = image.src.split(",")[1];
     if (data.length > Math.ceil(MAX_SNAPSHOT_BYTES / 3) * 4) return null;
     const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));

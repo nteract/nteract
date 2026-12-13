@@ -64,7 +64,6 @@ export async function currentSnapshots(host: Host, ids: string[]): Promise<ViewS
 export async function saveViewSnapshot(
   host: PageRouterHost,
   request: Request,
-  identity: PreparedAccess["identity"],
   args: Record<string, unknown>,
   image?: PreparedAccess["snapshotImage"],
 ) {
@@ -94,7 +93,7 @@ export async function saveViewSnapshot(
           pageId,
           assetId: asset_id,
         });
-        return host.enqueue(request, { identity, args, snapshotImage });
+        return host.enqueue(request, { args, snapshotImage });
       } catch (error) {
         return errorResponse(error, "page");
       }

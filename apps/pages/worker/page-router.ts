@@ -829,7 +829,7 @@ export async function run(
       loadedPageValue(host.policy, "access policy").account(identity, true);
       if (state !== "active" || host.recoveryBlocked || args.principal !== identity.principal)
         throw new HttpError(403, "Cannot save figure preview");
-      return await saveViewSnapshot(host, request, identity, args, prepared?.snapshotImage);
+      return await saveViewSnapshot(host, request, args, prepared?.snapshotImage);
     }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy

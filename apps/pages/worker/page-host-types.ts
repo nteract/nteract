@@ -25,13 +25,22 @@ export const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
 /** When the Page's JSON card is next due from its alarm (cardDuePass). */
 export const CARD_DUE_KEY = "host/card-due";
 
-export type PreparedAccess = {
-  snapshotImage?: import("./image-assets.ts").StoredImageMetadata;
-  args: Record<string, unknown>;
-  identity: PageIdentity;
-  picked?: Awaited<ReturnType<typeof resolveOrganizationMember>>;
-  pickError?: unknown;
-};
+export type PreparedAccess =
+  | {
+      snapshotImage?: never;
+      args: Record<string, unknown>;
+      identity: PageIdentity;
+      picked?: Awaited<ReturnType<typeof resolveOrganizationMember>>;
+      pickError?: unknown;
+    }
+  | {
+      // After bucket I/O, repeat identification and the caller's Project lookup.
+      identity?: never;
+      picked?: never;
+      pickError?: never;
+      args: Record<string, unknown>;
+      snapshotImage: import("./image-assets.ts").StoredImageMetadata;
+    };
 
 export type AuthenticatedConnection = PlainConnection & {
   senderId: string;

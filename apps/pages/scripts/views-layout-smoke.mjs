@@ -268,6 +268,38 @@ try {
   report.measurements.phoneReload = await openAndMeasure(reader);
   await reader.screenshot({ path: `${output}/views-layout-phone.png`, fullPage: true });
   complete(`phone width reload: layout shift ${report.measurements.phoneReload.total}`);
+  // Exercise the built stylesheet on the two opening surfaces. A lazy
+  // renderer failure has no nested chart or output to release the reserve.
+  for (const saved of [false, true]) {
+    await reader.evaluate((saved) => {
+      const section = document.createElement("section");
+      section.className = "wordgard-view-embed";
+      section.dataset.opening = "";
+      section.id = "opening-test";
+      const canvas = section.appendChild(document.createElement("div"));
+      canvas.className = "wordgard-view-canvas";
+      if (saved) section.appendChild(document.createElement("div")).className = "preview-view";
+      document.body.append(section);
+    }, saved);
+    const opening = reader.locator("#opening-test");
+    const canvas = opening.locator(".wordgard-view-canvas");
+    await expect(canvas).toBeHidden();
+    await canvas.evaluate((el) => {
+      el.textContent = "This view couldn't be loaded.";
+      el.dataset.viewLoad = "failed";
+    });
+    await expect(canvas).toBeVisible();
+    await expect(opening.locator(".preview-view")).toBeHidden();
+    await canvas.evaluate((el) => {
+      delete el.dataset.viewLoad;
+      el.dataset.viewState = "unreachable";
+      el.textContent = "This chart's data isn't on this device yet.";
+    });
+    await expect(canvas).toBeVisible();
+    await expect(opening.locator(".preview-view")).toBeHidden();
+    await opening.evaluate((el) => el.remove());
+  }
+  complete("opening figures reveal load failures and offline diagnostics");
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack ?? String(error);
