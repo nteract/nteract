@@ -20,7 +20,6 @@
 // PAGES_SCREENSHOTS. Each check waits on what the reader sees.
 import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { pageAddress } from "./page-address.mjs";
 

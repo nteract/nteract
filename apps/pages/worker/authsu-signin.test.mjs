@@ -615,7 +615,7 @@ test("a session the provider didn't issue is not renewed", async (t) => {
 
 test("a stored session from before client binding requires a fresh sign-in", async (t) => {
   const f = await fixture(t);
-  const { client, ...oldBundle } = refreshBundle(f);
+  const { client: _client, ...oldBundle } = refreshBundle(f);
   const provider = authsuSessionProvider(f.env, f.request("/"));
   await assert.rejects(provider.refresh(oldBundle), ServerSessionGrantRejected);
   assert.equal(f.authsu.exchanges().length, 0);

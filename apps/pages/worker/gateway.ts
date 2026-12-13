@@ -161,12 +161,7 @@ import {
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
 import { validPageId } from "./registration.ts";
-import {
-  readPageImage,
-  authenticateAssets,
-  handleImageAssets,
-  privateImageResponse,
-} from "./image-assets.ts";
+import { authenticateAssets, handleImageAssets, privateImageResponse } from "./image-assets.ts";
 import {
   COPY_REQUIRED_HEADER,
   copyHintedDatasets,

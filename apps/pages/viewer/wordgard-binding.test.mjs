@@ -1329,7 +1329,7 @@ function unmarkedFixture() {
 
 test("formatting unmarked text, or a selection reaching into it, gives it its marker", () => {
   for (const [name, range] of [
-    ["inside it", (doc) => ({ from: 2, to: 6 })],
+    ["inside it", () => ({ from: 2, to: 6 })],
     ["from it into a marked paragraph", (doc) => ({ from: 2, to: doc.length - 3 })],
   ]) {
     const replica = unmarkedFixture(),

@@ -4,13 +4,7 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Catalog } from "./index.ts";
 import { COMMENTS_DOC, documentMutation, operationKey } from "./mutations.ts";
-import {
-  HORIZON,
-  INTERNAL_PREFIX,
-  readRevision,
-  receiptKey,
-  reserveOperation,
-} from "./operation-journal.ts";
+import { HORIZON, readRevision, receiptKey, reserveOperation } from "./operation-journal.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 class Storage {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, projectPage } from "../model/page.ts";
 import { orderedBlockIds } from "../model/order.ts";
-import { blockMarkdown, setRichMarkdown, textPath } from "../model/richtext.ts";
+import { blockMarkdown, textPath } from "../model/richtext.ts";
 import { nodeAddresses } from "../model/addresses.ts";
 import { decode } from "./wordgard-model.ts";
 import { isEmptyPage, writingContinuation } from "./writing-continuation.ts";

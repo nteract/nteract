@@ -554,7 +554,7 @@ test("searchAccount stops when the index runs out, and still reports an unanswer
   assert.equal(asked.length, 5);
 });
 
-test("searchAccount confirms in rank order and stops at the limit", async (t) => {
+test("searchAccount confirms in rank order and stops at the limit", async () => {
   const asked = [];
   const hits = Array.from({ length: 6 }, (_, index) => id(index + 1));
   const storage = {

@@ -378,7 +378,7 @@ test("a removal for a Page never held fences it", (t) => {
 });
 
 test("a purge is the last state a Page has", (t) => {
-  const { storage, apply, ids, list } = inbox(t);
+  const { storage, apply, ids } = inbox(t);
   const marks = () =>
     storage.sql.exec("SELECT message_id FROM comment_inbox_reads WHERE page_id = ?", PAGE).toArray()
       .length;

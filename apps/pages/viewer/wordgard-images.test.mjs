@@ -121,7 +121,7 @@ test("Expand shows once the image loads and opens a copy in the viewer", () => {
 });
 
 test("editing, a click selects the image and a double-click expands it", () => {
-  const { editor, frame, img } = mount({ expand: true });
+  const { editor, img } = mount({ expand: true });
   try {
     load(img());
     click(img());

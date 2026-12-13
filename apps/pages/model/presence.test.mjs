@@ -134,7 +134,7 @@ test("targets require known heads and bounded distinct passages", () => {
   for (const input of [
     null,
     {},
-    new Array(4).fill({ node_id: one, match_text: "Before" }),
+    Array.from({ length: 4 }, () => ({ node_id: one, match_text: "Before" })),
     [{ node_id: one, match_text: "" }],
     [{ node_id: one, match_text: "x".repeat(1025) }],
     [{ node_id: one, match_text: "Before", context_before: "x".repeat(257) }],

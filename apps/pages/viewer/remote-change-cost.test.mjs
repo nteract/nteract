@@ -9,7 +9,7 @@ import {
   stringifyAutomergeUrl,
 } from "../shared/automerge-url.ts";
 import { PageSession } from "./session.ts";
-import { appendBlock, applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { appendBlock, createPageData, initializePage } from "../model/page.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import { pageHeadingAnchors } from "../model/heading-anchors.ts";
 import { commentThreads } from "../model/comments-doc.ts";

@@ -1679,7 +1679,7 @@ try {
   await glider.close();
   complete("A paused glide steps from the old position to the new one for screenshots");
 
-  const authority = await ok("owner", "list_pages");
+  await ok("owner", "list_pages");
   const trashPage = (pageId) =>
     ok("owner", "read_page", { page_id: pageId, include_content: false }).then((read) =>
       mcp("owner", "delete_page", {

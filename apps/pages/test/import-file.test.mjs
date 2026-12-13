@@ -429,8 +429,14 @@ test("a Parquet file imports as a dataset whose insert is a dataframe", async (t
   // little-endian length, PAR1.
   const parquet = new Uint8Array([
     ...Buffer.from("PAR1"),
-    ...[1, 2, 3, 4],
-    ...[4, 0, 0, 0],
+    1,
+    2,
+    3,
+    4,
+    4,
+    0,
+    0,
+    0,
     ...Buffer.from("PAR1"),
   ]);
   const f = setup(t, {

@@ -5,7 +5,8 @@ export function validEquation(tex: unknown, inline: boolean): tex is string {
   return (
     typeof tex === "string" &&
     !!tex.trim() &&
-    !/[\u0000\r]/.test(tex) &&
+    !tex.includes("\0") &&
+    !tex.includes("\r") &&
     (!inline || !tex.includes("\n"))
   );
 }

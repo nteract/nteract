@@ -22,7 +22,7 @@ function emitting(page) {
       await inner.update(fn);
       const after = inner.doc();
       const patches = A.diff(after, before, A.getHeads(after));
-      if (patches.length) for (const listener of [...listeners]) listener({ patches });
+      if (patches.length) for (const listener of Array.from(listeners)) listener({ patches });
     },
     on(type, listener) {
       if (type === "change") listeners.add(listener);

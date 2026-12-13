@@ -73,7 +73,7 @@ test("staging copies the library catalog under its revision", (t) => {
 for (const [name, change, message] of [
   [
     "a receipt with no library catalog",
-    (t, b) => b(t, undefined, ({ library_catalog, ...receipt }) => receipt),
+    (t, b) => b(t, undefined, ({ library_catalog: _library_catalog, ...receipt }) => receipt),
     /must list the library catalog's files/,
   ],
   [

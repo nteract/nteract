@@ -28,7 +28,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     report.completed.push(step);
     console.log(`[OAuth E2E] ${step}`);
   };
-  const retry = (read) => {
+  const retry = (_read) => {
     return {
       nonce: crypto.randomUUID(),
     };

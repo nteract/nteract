@@ -60,11 +60,7 @@ async function tool(page, operation, args = {}) {
 }
 async function mutate(operation, args) {
   const catalog = ["create_page", "delete_page", "purge_page"].includes(operation);
-  const authority = await tool(
-    a,
-    catalog ? "list_pages" : "read_page",
-    catalog ? {} : { page_id: pageId },
-  );
+  await tool(a, catalog ? "list_pages" : "read_page", catalog ? {} : { page_id: pageId });
   return tool(a, operation, {
     ...args,
     nonce: crypto.randomUUID(),
@@ -463,7 +459,7 @@ try {
         (name, args) => tool(a, name, args),
         pageId,
         async () => {
-          const authority = await tool(a, "list_pages");
+          await tool(a, "list_pages");
           return {
             nonce: crypto.randomUUID(),
           };

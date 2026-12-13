@@ -139,7 +139,7 @@ export function installMathRules(md: MarkdownIt) {
           token.info.trim().toLowerCase() === "math"
         ) {
           const tex = token.content.replace(/\n$/, "");
-          if (tex === "" || !/[\u0000\r]/.test(tex)) {
+          if (tex === "" || (!tex.includes("\0") && !tex.includes("\r"))) {
             token.type = "pages_display_math";
             token.content = tex;
           }

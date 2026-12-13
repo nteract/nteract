@@ -156,7 +156,7 @@ try {
   assert.equal(exchanged.body.page_id, pageId);
   assert.equal(exchanged.visible, false, "page script can't read the render cookie");
   const jar = await context.cookies();
-  assert.equal(jar.length, 1, JSON.stringify(jar.map(({ value, ...rest }) => rest)));
+  assert.equal(jar.length, 1, JSON.stringify(jar.map(({ value: _value, ...rest }) => rest)));
   const [cookie] = jar;
   assert.equal(cookie.name, COOKIE);
   assert.equal(cookie.path, `/render/${pageId}/`);

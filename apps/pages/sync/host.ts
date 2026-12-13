@@ -711,7 +711,7 @@ export class SyncHost {
     code: number = 4409,
     reason: string = "access_changed",
   ) {
-    for (const conn of [...this.#conns])
+    for (const conn of Array.from(this.#conns))
       if (!conn.trusted && predicate(conn)) conn.transport.close(code, reason);
   }
 

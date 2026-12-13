@@ -459,6 +459,7 @@ function parsedRootState(raw) {
 
 /** Characters a parser changes in an attribute value: character references,
  * a carriage return and NUL. The reader compares raw. */
+// oxlint-disable-next-line no-control-regex
 const DECODED = /[&\r\0]/;
 
 test("rootRenderState of raw HTML, when it reads a value, reads the parser's", () => {

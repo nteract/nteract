@@ -74,7 +74,7 @@ async function call(page, operation, args = {}) {
   assert.equal(response.status(), 200, JSON.stringify(body));
   return body;
 }
-const retry = (value) => ({
+const retry = (_value) => ({
   nonce: crypto.randomUUID(),
 });
 const sentence = (i) =>

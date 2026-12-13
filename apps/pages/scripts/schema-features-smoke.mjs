@@ -293,7 +293,7 @@ try {
       isEmbed: false,
     }),
   );
-  const prepared = await tool("list_pages", {});
+  await tool("list_pages", {});
   const session = await page.evaluate(() =>
     fetch("/api/auth/session").then((response) => response.json()),
   );

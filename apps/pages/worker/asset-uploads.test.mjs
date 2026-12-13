@@ -2043,7 +2043,7 @@ test("download capabilities never reach the external bearer verifier or queue wh
       kind === "expired" &&
       t.mock.method(Date, "now", () => Date.parse(granted.body.expires_at) + 1);
     const response = await worker.fetch(new Request(target), w.env);
-    clock && clock.mock.restore();
+    if (clock) clock.mock.restore();
     assert.equal(response.status, 401, kind);
     assert.equal((await response.json()).code, "download_capability_invalid", kind);
     assert.equal(run.mock.callCount(), 0, kind);
