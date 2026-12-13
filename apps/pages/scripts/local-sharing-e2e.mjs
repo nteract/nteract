@@ -12,6 +12,7 @@ import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
+import { startEdgeProxy } from "./edge-proxy.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { selectSuite } from "./local-sharing-suites.mjs";
 import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
@@ -101,12 +102,15 @@ async function portFree(port) {
 }
 await mkdir(output, { recursive: true });
 const scratch = await mkdtemp(path.join(tmpdir(), "pages-sharing-e2e-"));
-let host, log, outputFrame;
+let host, log, outputFrame, proxy;
 try {
   if (!process.argv.includes("--skip-build")) await run(process.execPath, ["scripts/build.mjs"]);
   const port = await freePort(),
     origin = `http://localhost:${port}`;
-  outputFrame = await startLocalOutputFrame(origin);
+  // The measured browser loads the catalog from the proxy. The local
+  // frame must allow that exact loopback origin in its script policy.
+  if (suite.flag === "--cold-open") proxy = await startEdgeProxy(origin);
+  outputFrame = await startLocalOutputFrame(proxy?.origin ?? origin);
   // The MCP image smoke serves synthetic downloads from this loopback port. The
   // fixture Worker forwards them there with this run's fixture identity.
   const imageSource = suite.imageSource
@@ -323,6 +327,7 @@ try {
       env: {
         ...process.env,
         PAGES_ORIGIN: origin,
+        ...(proxy && { PAGES_PROXY_ORIGIN: proxy.origin }),
         PAGES_SCREENSHOTS: output,
         PAGES_E2E_KEY_FILE: keyFile,
         PAGES_CELLD_LOG: path.join(output, "celld.log"),
@@ -343,6 +348,7 @@ try {
   console.log(`${suite.label} qualification passed. Artifacts: ${output}`);
 } finally {
   await Promise.all([...children].map(stop));
+  proxy?.close();
   await outputFrame?.close();
   if (log) await new Promise((resolve) => log.end(resolve));
   await rm(scratch, { recursive: true, force: true });

@@ -9,7 +9,7 @@
 //   PAGES_COLD_IMAGES      images in the Page (default 6)
 //   PAGES_COLD_THROTTLE    "fast3g" (default), "latency" (100 ms), or "none"
 //   PAGES_COLD_SCENARIOS   "cold,first" (default), or "dashboard"
-//   PAGES_COLD_VIEWS       1 adds two independent module views with a shared file
+//   PAGES_COLD_VIEWS       1 adds two independent module views with a shared file, or plot for two Plot charts
 //
 // Each run opens the Page in a new browser context: an empty HTTP cache, no
 // IndexedDB and no local replica, signed in by cookie only. Scenarios:
@@ -29,7 +29,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { chromium, expect } from "@playwright/test";
-import { startEdgeProxy } from "./edge-proxy.mjs";
 
 const origin = process.env.PAGES_ORIGIN;
 assert.equal(new URL(origin).hostname, "localhost");
@@ -39,7 +38,8 @@ const RUNS = Number(process.env.PAGES_COLD_RUNS || 3);
 const PARAGRAPHS = Number(process.env.PAGES_COLD_PARAGRAPHS || 300);
 const IMAGES = Number(process.env.PAGES_COLD_IMAGES || 6);
 const VIEW_IDS = ["one", "two"];
-const VIEWS = process.env.PAGES_COLD_VIEWS === "1";
+const PLOT = process.env.PAGES_COLD_VIEWS === "plot";
+const VIEWS = PLOT || process.env.PAGES_COLD_VIEWS === "1";
 const THROTTLE = process.env.PAGES_COLD_THROTTLE || "fast3g";
 const SCENARIOS = (process.env.PAGES_COLD_SCENARIOS || "cold,first").split(",");
 const FAST_3G = {
@@ -51,8 +51,8 @@ const FAST_3G = {
 const report = { completed: [], errors: [], runs: [], cleaned: false };
 
 // ---- Edge-like compressing proxy (edge-proxy.mjs) --------------------------
-const proxy = await startEdgeProxy(origin);
-const proxyOrigin = proxy.origin;
+const proxyOrigin = process.env.PAGES_PROXY_ORIGIN;
+assert.equal(new URL(proxyOrigin).hostname, "localhost");
 
 // ---- Fixture Page -----------------------------------------------------------
 const browser = await chromium.launch({
@@ -206,7 +206,13 @@ if (VIEWS) {
       name: id,
       source_revision: null,
       media_type: "text/javascript",
-      text: `export async function render({ model, el }) {
+      text: PLOT
+        ? `import * as Plot from "@observablehq/plot";
+          export async function render({ model, el }) {
+            const values = await model.get("sample").json();
+            el.append(Plot.plot({height: 120, marks: [Plot.dot(values)]}));
+          }`
+        : `export async function render({ model, el }) {
         el.textContent = "${id} " + (await model.get("sample").json()).join(", ");
       }`,
     });
@@ -350,6 +356,12 @@ async function measure(scenario, run) {
   await context.addCookies(cookies.map((cookie) => ({ ...cookie, domain: "localhost" })));
   await context.addInitScript(INSTRUMENT);
   const page = await context.newPage();
+  const catalog = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith("/catalog/") && pathname.endsWith(".js"))
+      catalog.push({ file: path.basename(pathname), start: performance.now() });
+  });
   const errors = [];
   const consoleLines = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -408,6 +420,8 @@ async function measure(scenario, run) {
       },
     );
   const wall = Date.now() - started;
+  if (PLOT) assert.ok(catalog.some(({ file }) => file === "observablehq-plot.js"));
+  else if (VIEWS) assert.deepEqual(catalog, [], "plain modules need no catalog scripts");
   if (dashboard) await expect(content(page)).toHaveJSProperty("isContentEditable", true);
   if (run === 1) await page.screenshot({ path: path.join(output, `${scenario}-editor.png`) });
   await page.waitForTimeout(250);
@@ -443,11 +457,11 @@ async function measure(scenario, run) {
     deflated: frames.reduce((sum, frame) => sum + deflateRawSync(frame).length, 0),
     largest: frames.reduce((max, frame) => Math.max(max, frame.length), 0),
   };
-  return { scenario, run, wall, errors, console: consoleLines, timings, framing };
+  return { scenario, run, wall, catalog, errors, console: consoleLines, timings, framing };
 }
 
 /** Collapse one run's records into the phases the report tabulates. */
-function phases({ timings }) {
+function phases({ timings, catalog }) {
   const { resources, cold } = timings;
   const find = (pattern) => resources.filter((entry) => pattern.test(entry.name));
   const span = (entries) =>
@@ -498,6 +512,10 @@ function phases({ timings }) {
     previewContent: cold.marks.previewContent,
     readable: cold.marks.previewContent ?? cold.marks.firstContent,
     ...(VIEWS && {
+      ...(PLOT && {
+        catalogRequestSpread: catalog.at(-1).start - catalog[0].start,
+        catalogRequests: catalog.length,
+      }),
       firstView: cold.marks.firstView,
       bothViews: cold.marks.bothViews,
       manifests: find(/manifest\.json$/).length,
@@ -548,5 +566,4 @@ try {
 } finally {
   await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2));
   await browser.close();
-  proxy.close();
 }

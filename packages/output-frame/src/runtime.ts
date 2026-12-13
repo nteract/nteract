@@ -229,6 +229,18 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
           frameImportMap(libraries, bound, data.payload.libraryIntegrity),
         );
         document.head.append(script);
+        // Preload inside this frame's module map. Integrity applies to the
+        // hint itself as well as to the later import of the same module.
+        if (data.payload.kind === "module" && data.payload.libraryIntegrity) {
+          for (const url of data.payload.libraryPreloads ?? []) {
+            const link = document.createElement("link");
+            link.rel = "modulepreload";
+            link.crossOrigin = "anonymous";
+            link.integrity = data.payload.libraryIntegrity[url];
+            link.href = url;
+            document.head.append(link);
+          }
+        }
         for (const [url, source] of bindings)
           ((await import(url)) as { bind: (value: FileObject) => void }).bind(source);
       }

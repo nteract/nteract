@@ -72,7 +72,7 @@ test("a map-only catalog decodes polygons and draws their shared border without 
 });
 
 test("each Semiotic family has browser code that stays unloaded by the other families and Plot", async () => {
-  const { files, manifest } = await buildLibraryCatalog(app);
+  const { files, manifest, staticChunks } = await buildLibraryCatalog(app);
   const { imports } = JSON.parse(manifest);
   // Adding optional libraries must leave every existing artifact byte-identical,
   // including split chunks and assets reached by dynamic imports.
@@ -160,6 +160,28 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
       assert.ok(!staticFiles(id).has(imports[audio]), id);
     }
   }
+  // A preload must never pull in a lazy branch or a different family.
+  const hintsFor = (id) => {
+    const hash = createHash("sha256").update(files.get(imports[id])).digest("base64");
+    return staticChunks["sha256-" + hash] ?? [];
+  };
+  // React peer entries are external to the split groups, not shared chunks.
+  const entries = new Set(Object.values(imports));
+  for (const id of Object.keys(imports)) {
+    const source = new TextDecoder().decode(files.get(imports[id]));
+    const direct = lexModuleImports(source).imports.filter(
+      (item) =>
+        item.kind === "static" &&
+        item.specifier.startsWith("./") &&
+        !entries.has(item.specifier.slice(2)),
+    );
+    assert.deepEqual(
+      new Set(hintsFor(id)),
+      new Set(direct.map((item) => item.specifier.slice(2))),
+      id,
+    );
+  }
+  assert.ok(hintsFor("@observablehq/plot").length > 0);
   const plot = staticFiles("@observablehq/plot");
   const families = ["semiotic/network", "semiotic/xy", "semiotic/ordinal"].map(staticFiles);
   for (const family of families) {

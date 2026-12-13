@@ -40,8 +40,9 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const nameOf = (id) => id.replace(/^@\/?/, "").replaceAll(/[./]/g, "-");
 
 /**
- * Bundle the catalog for the app at `app`. Returns {revision, manifest, files}:
- * the manifest's text and every file by name, manifest.json included. The
+ * Bundle the catalog for the app at `app`. Returns {revision, manifest, files, staticChunks}:
+ * the manifest's text, every file by name including manifest.json, and the
+ * direct static chunks keyed by the importing library's integrity value. The
  * same sources give the same bytes, so the same revision.
  * @param {string} app
  */
@@ -110,12 +111,17 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
         ),
       })
     : "";
+  // The viewer can start the shared chunks alongside an entry module. Keep
+  // this build hint out of the manifest so saved catalog pins stay valid.
+  /** @type {Record<string, string[]>} */
+  const staticChunks = {};
   for (const [group, groupEntries] of groups) {
     const result = await build({
       absWorkingDir: app,
       entryPoints: groupEntries.map((id) => ({ in: `catalog:${id}`, out: nameOf(id) })),
       bundle: true,
       splitting: true,
+      metafile: true,
       // Lazy chunks from dependencies can have dots in their source basename.
       chunkNames: group === "core" ? undefined : "chunk-[hash]",
       format: "esm",
@@ -262,6 +268,19 @@ export { default } from "plotly.js-dist-min";`;
         },
       ],
     });
+    for (const [filename, output] of Object.entries(result.metafile.outputs)) {
+      if (!output.entryPoint?.startsWith("catalog:")) continue;
+      const chunks = output.imports
+        .filter((item) => item.kind === "import-statement" && !item.external)
+        .map((item) => path.basename(item.path));
+      if (!chunks.length) continue;
+      // Catalog revisions can differ while a library is byte-identical.
+      // The entry's digest covers the exact relative chunk names it imports.
+      const entry = result.outputFiles.find((file) => file.path === path.resolve(app, filename));
+      if (!entry) throw Error("Missing catalog entry: " + filename);
+      const integrity = "sha256-" + createHash("sha256").update(entry.contents).digest("base64");
+      staticChunks[integrity] = chunks;
+    }
     for (const file of result.outputFiles) {
       const name = path.basename(file.path);
       if (files.has(name) && !Buffer.from(files.get(name)).equals(file.contents))
@@ -287,7 +306,7 @@ export { default } from "plotly.js-dist-min";`;
       2,
     ) + "\n";
   files.set(LIBRARY_MANIFEST, new TextEncoder().encode(manifest));
-  return { revision: sha256(manifest), manifest, files };
+  return { revision: sha256(manifest), manifest, files, staticChunks };
 }
 
 /** Write `catalog` into `directory`/<revision>/. Returns each file's path

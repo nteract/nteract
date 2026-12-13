@@ -92,6 +92,7 @@ export const SUITES = Object.freeze(
     { flag: "--revocation", script: "scripts/revocation-smoke.mjs" },
     {
       flag: "--cold-open",
+      needsReceipt: true,
       script: "scripts/cold-open-benchmark.mjs",
       label: "Cold-open benchmark",
       largeBody: true,

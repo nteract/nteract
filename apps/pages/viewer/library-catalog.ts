@@ -233,7 +233,7 @@ export function libraryManifest$(
  * The library step of a mount: one libraryDecision that is not "fetch", for a
  * view pinned to `pin` (or null) on a host whose current revision is
  * `current` (or null). It asks for each manifest the decision names, in turn.
- * Unsubscribing aborts the request in flight.
+ * The last subscriber to leave aborts the shared request in flight.
  */
 export function libraryMap$(
   pin: string | null | undefined,
@@ -257,7 +257,7 @@ export function libraryMap$(
   return step({});
 }
 
-/** Forget every ready map; for tests. */
+/** Forget all shared and ready maps; for tests. */
 export function forgetLibraryMaps() {
   manifests.clear();
 }
