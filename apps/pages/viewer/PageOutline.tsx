@@ -12,7 +12,9 @@ import {
   type PageOutlineItem,
 } from "../model/page-outline.ts";
 import { anchorFragment, writeRoute } from "../shared/routes.ts";
+import { normalizeAgentAvatarPath } from "../shared/agent-avatars.ts";
 import { AgentIcon, AgentMark, agentIconFor, agentMarkFor, markHasTile } from "./AgentMark.tsx";
+import { ProfilePicture } from "./ProfilePicture.tsx";
 import { anchorFromHash, headingElement } from "./heading-links.ts";
 import {
   usePageActivity,
@@ -53,17 +55,29 @@ function OutlinePresencePips({
   followingKey?: string | null;
   onToggleFollow?: (participant: PresenceParticipant) => void;
 }) {
+  const [failedAvatars, setFailedAvatars] = useState<ReadonlySet<string>>(() => new Set());
   if (peers.length === 0) return null;
   return (
     <span className="page-outline-pips">
       {peers.map((p) => {
         const isFollowing = followingKey === p.key;
-        const icon = p.kind === "agent" ? agentIconFor(p.icon) : null;
-        const mark =
-          !icon && (p.kind === "agent" || p.driver)
+        const rawAvatar = p.kind === "agent" ? normalizeAgentAvatarPath(p.avatar) : null;
+        const avatar = rawAvatar && !failedAvatars.has(rawAvatar) ? rawAvatar : null;
+        const fallbackIcon = p.kind === "agent" ? agentIconFor(p.icon) : null;
+        const fallbackMark =
+          p.kind === "agent" || p.driver
             ? (agentMarkFor(p.driver) ?? agentMarkFor(p.agentName))
             : null;
-        const isAgent = p.kind === "agent" || mark !== null;
+        const icon = avatar ? null : fallbackIcon;
+        const mark = avatar || icon ? null : fallbackMark;
+        const isAgent = p.kind === "agent" || fallbackMark !== null;
+        const pipFallback = fallbackIcon ? (
+          <AgentIcon icon={fallbackIcon} size={11} strokeWidth={2.3} />
+        ) : fallbackMark ? (
+          <AgentMark mark={fallbackMark} size={markHasTile(fallbackMark) ? 14 : 11} />
+        ) : (
+          p.initials.slice(0, 2)
+        );
         return (
           <button
             key={p.key}
@@ -71,6 +85,7 @@ function OutlinePresencePips({
             className={[
               "page-outline-pip",
               isAgent ? "is-agent" : "",
+              avatar ? "is-agent-avatar" : "",
               mark ? "has-mark" : "",
               mark && markHasTile(mark) ? "has-own-tile" : "",
               isFollowing ? "is-following" : "",
@@ -88,7 +103,21 @@ function OutlinePresencePips({
             aria-pressed={isFollowing}
             onClick={() => onToggleFollow?.(p)}
           >
-            {icon ? (
+            {avatar ? (
+              <ProfilePicture
+                imageUrl={avatar}
+                className="page-outline-pip-img"
+                fallback={pipFallback}
+                onError={() =>
+                  setFailedAvatars((current) => {
+                    if (current.has(avatar)) return current;
+                    const next = new Set(current);
+                    next.add(avatar);
+                    return next;
+                  })
+                }
+              />
+            ) : icon ? (
               <AgentIcon icon={icon} size={11} strokeWidth={2.3} />
             ) : mark ? (
               <AgentMark mark={mark} size={markHasTile(mark) ? 14 : 11} />

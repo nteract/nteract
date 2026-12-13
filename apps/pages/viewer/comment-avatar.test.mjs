@@ -179,3 +179,47 @@ test("a custom agent persona icon renders inside the colored agent avatar with d
   });
   assert.doesNotMatch(verifiedActor, /agent-icon-/);
 });
+
+test("a registered agent avatar takes precedence over persona icons and driver marks on comments", () => {
+  const avatarPath = `/api/agent-avatars/av_${"A".repeat(22)}`;
+  const pictures = new Map([
+    [`${kyle.principal}\0voice-scribe`, avatarPath],
+    [`${kyle.principal}\0evil-bot`, "https://evil.example/a.png"],
+  ]);
+  const renderWithPictures = (author) =>
+    renderToStaticMarkup(
+      createElement(
+        CommentAuthorPictures.Provider,
+        { value: pictures },
+        createElement(Avatar, { author }),
+      ),
+    );
+
+  const html = renderWithPictures({
+    ...kyle,
+    driver: "Kilo",
+    agent: { name: "Voice Scribe", icon: "mic" },
+  });
+  assert.match(html, /class="comment-avatar-picture"/);
+  assert.match(html, new RegExp(`src="${avatarPath}"`));
+  assert.doesNotMatch(html, /agent-icon-mic/);
+  assert.match(badge(html), /agent-mark-kilo/);
+
+  // External URLs in the map are rejected and fall back to icon/initials.
+  const external = renderWithPictures({
+    ...kyle,
+    driver: "pages-harness",
+    agent: { name: "Evil Bot", icon: "bot" },
+  });
+  assert.doesNotMatch(external, /evil\.example/);
+  assert.match(external, /agent-icon-bot/);
+
+  // Verified actors ignore registered agent avatars.
+  const actor = renderWithPictures({
+    ...kyle,
+    driver: "Agent",
+    actor: { id: "agent-7" },
+    agent: { name: "Voice Scribe" },
+  });
+  assert.doesNotMatch(actor, /agent-avatars/);
+});

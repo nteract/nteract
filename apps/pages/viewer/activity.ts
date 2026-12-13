@@ -12,6 +12,7 @@ import {
 } from "../model/comment-activity.ts";
 import { AGENT_PRESENCE, STATES } from "../model/agent-presence.ts";
 import { normalizeIconName } from "../model/icon-catalog.ts";
+import { normalizeAgentAvatarPath } from "../shared/agent-avatars.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { actorIdOf, agentDisplayName } from "./agent-identity.ts";
 
@@ -36,6 +37,7 @@ export type ActivityProgressItem = {
   actor: string | null;
   agent: string | null;
   icon: string | null;
+  avatar: string | null;
   session: string | null;
   message: string;
   targets: ProgressAnchor[];
@@ -50,6 +52,7 @@ export type ActivityAgentItem = {
   actor: string | null;
   agent: string | null;
   icon: string | null;
+  avatar: string | null;
   session: string | null;
   state: AgentPresenceState;
   seq: number;
@@ -66,6 +69,7 @@ export type ActivityThreadItem = {
   actor: string | null;
   agent: string | null;
   icon: string | null;
+  avatar: string | null;
   session: string | null;
   state: CommentActivityState;
   message: string | null;
@@ -95,6 +99,7 @@ export type AgentParticipant = {
   actor: string | null;
   agent: string | null;
   icon: string | null;
+  avatar: string | null;
   session: string | null;
   presence: ActivityAgentItem | null;
   progress: ActivityProgressItem[];
@@ -130,6 +135,10 @@ const sessionTagOf = (value: unknown): string | null =>
 /** A canonical Lucide catalog icon name on an unverified agent item, or null. */
 const agentIconOf = (value: unknown, actor: string | null): string | null =>
   !actor && typeof value === "string" && normalizeIconName(value) === value ? value : null;
+
+/** A validated same-origin registered agent avatar path on an unverified agent item, or null. */
+const agentAvatarOf = (value: unknown, actor: string | null): string | null =>
+  !actor ? normalizeAgentAvatarPath(value) : null;
 
 const endpoint = (value: unknown, blockId: string): value is CommentEndpoint => {
   if (!value || typeof value !== "object") return false;
@@ -232,6 +241,7 @@ export function activitySnapshot(
         actor,
         agent: bounded(item.agent, 128) ? item.agent : null,
         icon: agentIconOf(item.icon, actor),
+        avatar: agentAvatarOf(item.avatar, actor),
         session: sessionTagOf(item.session),
         message: item.message,
         targets,
@@ -299,6 +309,7 @@ function threadActivitySnapshot(
             ? item.agent
             : null,
       icon: agentIconOf(item.icon, actor),
+      avatar: agentAvatarOf(item.avatar, actor),
       session: sessionTagOf(item.session),
       state: item.state,
       message,
@@ -384,6 +395,7 @@ function agentSnapshot(
             ? item.agent
             : null,
       icon: agentIconOf(item.icon, actor),
+      avatar: agentAvatarOf(item.avatar, actor),
       session: sessionTagOf(item.session),
       state: item.state,
       seq: item.seq,
@@ -521,7 +533,7 @@ export function agentParticipants(
   const entry = (
     item: Pick<
       AgentParticipant,
-      "principal" | "displayName" | "driver" | "actor" | "agent" | "icon" | "session"
+      "principal" | "displayName" | "driver" | "actor" | "agent" | "icon" | "avatar" | "session"
     >,
   ): AgentParticipant => {
     const key = agentKey(item);
@@ -535,6 +547,7 @@ export function agentParticipants(
         actor: item.actor ?? null,
         agent: item.agent ?? null,
         icon: item.icon ?? null,
+        avatar: item.avatar ?? null,
         session: item.session ?? null,
         presence: null,
         progress: [],
@@ -552,6 +565,9 @@ export function agentParticipants(
     participant.icon = participant.presence
       ? participant.presence.icon
       : (participant.progress[0]?.icon ?? null);
+    participant.avatar = participant.presence
+      ? participant.presence.avatar
+      : (participant.progress[0]?.avatar ?? null);
   }
   return [...participants.values()];
 }

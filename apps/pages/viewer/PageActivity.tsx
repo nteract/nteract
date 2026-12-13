@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import "./page-outline.css";
+import { normalizeAgentAvatarPath } from "../shared/agent-avatars.ts";
 import { AgentIcon, AgentMark, agentIconFor, agentMarkFor, markHasTile } from "./AgentMark.tsx";
 import { CommentAuthorPictures, ProfilePicture } from "./ProfilePicture.tsx";
 import { activityIdentity, pageActivity, progressPassages } from "./activity.ts";
@@ -26,6 +27,7 @@ export type ActivityAgent = {
   actor?: string | null;
   agent?: string | null;
   icon?: string | null;
+  avatar?: string | null;
   session?: string | null;
   presence?: {
     state: string;
@@ -243,12 +245,18 @@ function PresenceAvatarButton({
   picture?: string | null;
   onToggleFollow?: (participant: PresenceParticipant) => void;
 }) {
-  const icon = participant.kind === "agent" ? agentIconFor(participant.icon) : null;
-  const mark =
-    !icon && (participant.kind === "agent" || participant.driver)
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
+  const rawAvatar =
+    participant.kind === "agent" ? normalizeAgentAvatarPath(participant.avatar) : null;
+  const avatar = rawAvatar && rawAvatar !== failedAvatar ? rawAvatar : null;
+  const fallbackIcon = participant.kind === "agent" ? agentIconFor(participant.icon) : null;
+  const fallbackMark =
+    participant.kind === "agent" || participant.driver
       ? (agentMarkFor(participant.driver) ?? agentMarkFor(participant.agentName))
       : null;
-  const isAgent = participant.kind === "agent" || mark !== null;
+  const icon = avatar ? null : fallbackIcon;
+  const mark = avatar || icon ? null : fallbackMark;
+  const isAgent = participant.kind === "agent" || fallbackMark !== null;
   const style = {
     "--peer-color": participant.color.background,
     "--peer-fg": participant.color.foreground,
@@ -258,12 +266,20 @@ function PresenceAvatarButton({
     ? `Stop following ${participant.name}`
     : `Follow ${participant.name} (${participant.status})`;
 
+  const avatarFallback = fallbackIcon ? (
+    <AgentIcon icon={fallbackIcon} size={13} />
+  ) : fallbackMark ? (
+    <AgentMark mark={fallbackMark} size={markHasTile(fallbackMark) ? 20 : 14} />
+  ) : (
+    <span className="presence-avatar-initials">{participant.initials}</span>
+  );
+
   return (
     <button
       type="button"
       className={[
         "presence-avatar",
-        icon ? "is-agent-icon" : isAgent ? "is-agent" : "",
+        avatar ? "is-agent-avatar" : icon ? "is-agent-icon" : isAgent ? "is-agent" : "",
         mark && markHasTile(mark) ? "has-own-tile" : "",
         following ? "is-following" : "",
       ]
@@ -275,7 +291,14 @@ function PresenceAvatarButton({
       data-presence-key={participant.key}
       onClick={() => onToggleFollow?.(participant)}
     >
-      {icon ? (
+      {avatar ? (
+        <ProfilePicture
+          imageUrl={avatar}
+          className="presence-avatar-img"
+          fallback={avatarFallback}
+          onError={() => setFailedAvatar(avatar)}
+        />
+      ) : icon ? (
         <AgentIcon icon={icon} size={13} />
       ) : mark ? (
         <AgentMark mark={mark} size={markHasTile(mark) ? 20 : 14} />

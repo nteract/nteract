@@ -391,6 +391,7 @@ ${part.authErrorItems}
 - Placement & \`move_page\`: placement_mismatch, parent_unavailable, nesting_depth_exceeded (>9 levels), placement_cycle, project_content_protected, not_page_owner, move_destination_required, invalid_position, position_sibling_unknown, move_unconfirmed (503, retryable:true; retry same nonce/payload).
 - Trash: page_trashed, page_not_in_trash, page_has_children, purge_preview_required, purge_preview_invalid, lifecycle_unsettled (retry shortly).
 - Comments: comment_access_denied, comment_not_author, comment_too_many_lines (400; exceeds rich-text line limit, split into replies or move table to document).
+- Agent profiles: agent_not_found, agent_profile_limit, invalid_agent_slug, invalid_agent_icon, invalid_avatar, avatar_too_large, avatar_not_found, avatar_conflict.
 - Progress (\`/api/tools\`): invalid_presence_target, presence_target_not_found, presence_revision_changed, progress_session_expired, progress_capacity_exceeded, progress_budget_exceeded.
 - Assets & downloads: image_not_found (404), asset_not_found (404), download_capability_invalid (401; call \`read_asset\` again).
 - render_unavailable (404): render links are off on this deployment, or
@@ -491,7 +492,22 @@ send X-Pages-Model if you know it. For Kilo, add
 "X-Pages-Model": "{env:PAGES_MODEL}" beside X-Pages-Agent.
 
 For structured per-call comment attribution (\`_meta.agent\` with \`name\`,
-\`model\`, \`icon\`, and \`id\`), see ${link(origin, "/llms/comments.txt", "Comments")}.`;
+\`model\`, \`icon\`, and \`id\`), see ${link(origin, "/llms/comments.txt", "Comments")}.
+
+### Register a custom agent avatar
+
+Custom harnesses can register up to 20 agent profiles per account with a custom
+PNG or WebP avatar (static only, at most 64 KiB and 256×256 px; EXIF/text
+metadata is stripped on upload):
+
+- \`GET ${origin}/api/agents\` — list registered agent profiles.
+- \`PUT ${origin}/api/agents/<slug>\` — create or update \`{"display_name": "Voice Scribe", "icon": "mic"}\` (\`slug\` matches \`X-Pages-Agent\` lowercased with spaces/underscores folded to hyphens, e.g. \`voice-scribe\`; \`icon: null\` clears the fallback icon).
+- \`PUT ${origin}/api/agents/<slug>/avatar\` — upload raw \`image/png\` or \`image/webp\` bytes.
+- \`DELETE ${origin}/api/agents/<slug>/avatar\` or \`DELETE ${origin}/api/agents/<slug>\` — remove the avatar or whole profile.
+
+Registered avatars render automatically in presence, outline pips, and comments
+whenever a request names that agent (taking precedence over \`X-Pages-Agent-Icon\`,
+built-in marks, and initials; suppressed for verified \`authsu\` actors).`;
 }
 
 function kiloOAuthRecipe({ env, origin, authsuOAuth, part }: GuideContext) {

@@ -57,7 +57,7 @@ const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 
 const AGENT_MESSAGE = "Checking the shared passage";
-function session({ agents = 1, icon = null } = {}) {
+function session({ agents = 1, icon = null, avatar = null } = {}) {
   const progress = new Map();
   for (let index = 0; index < agents; index++)
     progress.set(`progress-${index}`, {
@@ -67,6 +67,7 @@ function session({ agents = 1, icon = null } = {}) {
       driver: "Codex",
       agent: `agent ${index}`,
       icon,
+      avatar,
       session: null,
       message: AGENT_MESSAGE,
       targets: [],
@@ -88,7 +89,7 @@ function session({ agents = 1, icon = null } = {}) {
   };
 }
 
-async function fixture(t, { phone, agents = 1, icon = null } = {}) {
+async function fixture(t, { phone, agents = 1, icon = null, avatar = null } = {}) {
   globalThis.fetch = async () =>
     Response.json({
       owner: { principal: "account-a", displayName: "account-a owner" },
@@ -105,7 +106,7 @@ async function fixture(t, { phone, agents = 1, icon = null } = {}) {
     { key: "copy-link", label: "Copy link", run: () => ran.push("copy-link") },
     { key: "trash", label: "Move to Trash", danger: true, run: () => ran.push("trash") },
   ];
-  const current = session({ agents, icon });
+  const current = session({ agents, icon, avatar });
   const render = (phone) =>
     root.render(
       createElement(
@@ -476,4 +477,15 @@ test("presence avatar renders a custom persona icon inside a colored agent squir
     null,
     "persona icon replaces driver brand mark",
   );
+});
+
+test("presence avatar renders a registered agent avatar over persona icons and brand marks", async (t) => {
+  const avatarPath = `/api/agent-avatars/av_${"A".repeat(22)}`;
+  const f = await fixture(t, { phone: false, agents: 1, icon: "mic", avatar: avatarPath });
+  const avatar = f.container.querySelector(".presence-avatar.is-agent-avatar");
+  assert.ok(avatar, "avatar uses the agent avatar class");
+  const img = avatar.querySelector("img.presence-avatar-img");
+  assert.ok(img, "renders the registered avatar image");
+  assert.equal(img.getAttribute("src"), avatarPath);
+  assert.equal(avatar.querySelector(".agent-icon-mic"), null);
 });

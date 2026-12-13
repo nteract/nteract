@@ -111,7 +111,7 @@ export function markdownSyntax() {
     `- **Blocks:** ${join(blockList())}.`,
     `- **Diagrams:** ${diagram}.`,
     `- **Links:** ${headingLinks()} ${pageLinks()}`,
-    "- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Raw HTML (other than <Icon />) is refused with unsupported_markdown; escape a literal $ or < with a backslash.",
+    "- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Raw HTML (other than <mark> and <Icon />) is refused with unsupported_markdown; escape a literal $ or < with a backslash.",
   ].join("\n");
 }
 

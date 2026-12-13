@@ -630,4 +630,81 @@ test("activity snapshots keep canonical agent icons, drop invalid ones, and supp
     10_000,
   );
   assert.equal(cleared[0].icon, null);
+
+  // Valid same-origin agent avatars propagate; external URLs and verified actors are suppressed.
+  const validAvatar = `/api/agent-avatars/av_${"A".repeat(22)}`;
+  const avatarSnap = activitySnapshot(
+    {
+      kind: "page-activity",
+      epoch: "e1",
+      revision: 3,
+      observed_at: observed,
+      progress: [
+        {
+          progress_id: "p3",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Chalkie",
+          agent: "Chalkie",
+          avatar: validAvatar,
+          message: "Teaching",
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+      ],
+      agents: [
+        {
+          agent_id: "a5",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Voice Scribe",
+          agent: "Voice Scribe",
+          avatar: validAvatar,
+          state: "reading",
+          seq: 1,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+        {
+          agent_id: "a6",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Custom",
+          agent: "External",
+          avatar: "https://evil.example/a.png",
+          state: "reading",
+          seq: 1,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+        {
+          agent_id: "a7",
+          principal: "user:a",
+          displayName: "Alice",
+          driver: "Agent",
+          actor: { id: "agent-7" },
+          avatar: validAvatar,
+          state: "reading",
+          seq: 1,
+          targets: [],
+          updated_at: observed,
+          expires_at: expires,
+        },
+      ],
+    },
+    10_000,
+  );
+  assert.equal(avatarSnap.agents.get("a5").avatar, validAvatar);
+  assert.equal(avatarSnap.agents.get("a6").avatar, null);
+  assert.equal(avatarSnap.agents.get("a7").avatar, null);
+  const avatarMerged = agentParticipants(
+    { agentPresence: avatarSnap.agents, agentProgress: avatarSnap.progress },
+    10_000,
+  );
+  assert.equal(avatarMerged.find((item) => item.agent === "Voice Scribe").avatar, validAvatar);
+  assert.equal(avatarMerged.find((item) => item.agent === "Chalkie").avatar, validAvatar);
+  assert.equal(avatarMerged.find((item) => item.actor === "agent-7").avatar, null);
 });

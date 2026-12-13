@@ -368,6 +368,9 @@ button.anchor-chip:hover {
   object-fit: cover;
   border-radius: inherit;
 }
+.comment-avatar-agent-image {
+  background: var(--card);
+}
 .comment-avatar-agent {
   border-radius: 30%;
 }
