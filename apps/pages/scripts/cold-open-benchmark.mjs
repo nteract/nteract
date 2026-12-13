@@ -4,6 +4,7 @@
 // Run through the isolated fixture:
 //   node scripts/local-sharing-e2e.mjs --cold-open
 // Options (environment):
+//   PAGES_COLD_HTTP        "2" (default, TLS) or "1.1" (legacy, plaintext)
 //   PAGES_COLD_RUNS        runs per scenario (default 3)
 //   PAGES_COLD_PARAGRAPHS  paragraphs in the Page (default 300)
 //   PAGES_COLD_IMAGES      images in the Page (default 6)
@@ -445,6 +446,8 @@ const INSTRUMENT = `(() => {
 async function measure(scenario, run, edit = false) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
+    // The loopback HTTP/2 proxy generates a certificate for this run.
+    ignoreHTTPSErrors: new URL(proxyOrigin).protocol === "https:",
     isMobile: false,
     storageState: scenario === "reopen" ? checkpoint : undefined,
   });
@@ -577,6 +580,7 @@ async function measure(scenario, run, edit = false) {
       .filter((e) => e.startTime >= start)
       .map((entry) => ({
         name: new URL(entry.name).pathname,
+        protocol: entry.nextHopProtocol,
         start: entry.startTime - start,
         requestStart: entry.requestStart - start,
         responseStart: entry.responseStart - start,
@@ -588,6 +592,7 @@ async function measure(scenario, run, edit = false) {
       start: performance.timeOrigin + start,
       navStart: start,
       htmlEnd: nav.responseEnd,
+      protocol: nav.nextHopProtocol,
       domContentLoaded: nav.domContentLoadedEventEnd,
       load: nav.loadEventEnd,
       resources,
@@ -680,7 +685,8 @@ function phases({ timings, catalog, milestones }) {
       }
     : null;
   const session = span(find(/^\/api\/auth\/session$/));
-  const connect = span(find(/^\/api\/connect$/));
+  const connections = find(/^\/api\/connect$/);
+  const connect = span(connections);
   const images = span(find(/\/assets\/[0-9a-f]{64}$/));
   const socket = cold.sockets.find((entry) => entry.url.endsWith("/api/sync"));
   const idb = cold.idb.filter((entry) => entry.end);
@@ -692,7 +698,11 @@ function phases({ timings, catalog, milestones }) {
     wasmReady: wasmCompile && wasmCompile.end,
     sessionStart: session && session.start,
     sessionEnd: session && session.end,
-    connectRequests: find(/^\/api\/connect$/).length,
+    connectRequests: connections.length,
+    // Includes any socket setup and scheduling before the first request.
+    connectBeforeRequest: connections.length
+      ? connections[0].requestStart - connections[0].start
+      : null,
     connectStart: connect && connect.start,
     connectEnd: connect && connect.end,
     socketStart: socket?.start,
