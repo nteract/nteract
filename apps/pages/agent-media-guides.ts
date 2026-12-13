@@ -449,7 +449,7 @@ function Trend() {
     h(FigureReadout,{style:{display:"flex",gap:18}},
       h("span",{style:{width:"4ch"}},months[i]), ...series.map(s=>h("span",{key:s.name,style:{color:s.color}},
         s.name+" ",h("strong",{style:{color:"var(--figure-ink)"}},s.values[i]+"%")))),
-    h("label",{style:{display:"flex",gap:12,alignItems:"center"}},"Month",
+    h("label",{style:{display:"grid",gridTemplateColumns:"max-content minmax(0,1fr)",gap:12,alignItems:"center",maxWidth:360}},"Month",
       h("input",{type:"range",min:0,max:last,value:i,"aria-valuetext":label,
         onChange:e=>choose(e.target.valueAsNumber)})));
 }
