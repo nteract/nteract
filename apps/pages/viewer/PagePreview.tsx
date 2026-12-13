@@ -8,7 +8,8 @@
 // the text. It never renders wg-content, so nothing that finds the editor by
 // that element finds the preview.
 import React, { createElement, useEffect, useRef } from "react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { figurePreview } from "./figure-preview.ts";
+import type { ViewSnapshots } from "../shared/view-snapshot.ts";
 import { linkedTarget } from "../shared/page-links.ts";
 import { imageLifecycle } from "./image-lifecycle.ts";
 import { targetAttributes } from "./link-destination.ts";
@@ -16,6 +17,8 @@ import { targetAttributes } from "./link-destination.ts";
 export type PreviewAttrs = Record<string, unknown>;
 export type PreviewOptions = {
   inert?: boolean;
+  pictures?: ViewSnapshots;
+  snapshotPageId?: string | null;
   currentPageId?: string | null;
   currentProjectId?: string | null;
 };
@@ -28,6 +31,8 @@ export type PreviewImageProps = {
   "data-image-align"?: string;
 };
 export type PagePreviewData = {
+  view_snapshots?: ViewSnapshots;
+  snapshotPageId?: string;
   title?: string;
   blocks: Array<{ id: string; content: unknown[] }>;
 };
@@ -236,8 +241,15 @@ export function previewNodes(
 function drawNodes(
   content: unknown[],
   prefix: string,
-  { inert = false, currentPageId = null, currentProjectId = null }: PreviewOptions = {},
+  options: PreviewOptions = {},
 ): import("react").ReactNode[] {
+  const {
+    inert = false,
+    currentPageId = null,
+    currentProjectId = null,
+    pictures,
+    snapshotPageId,
+  } = options;
   return content.map((node, index) => {
     const key = `${prefix}.${index}`;
     if (typeof node === "string") return node;
@@ -245,9 +257,27 @@ function drawNodes(
     const [tag, attrs, ...children] = node;
     // A view figure contains its internal id until the view document
     // arrives. Give each view its own space while the editor takes over.
-    if (!inert && tag === "figure" && typeof attrs?.["data-view"] === "string")
-      return <Skeleton key={key} className="preview-view" />;
-    const inner = drawNodes(children, key, { inert, currentPageId, currentProjectId });
+    if (!inert && tag === "figure" && typeof attrs?.["data-view"] === "string") {
+      const image = figurePreview(
+        currentPageId ?? snapshotPageId ?? null,
+        pictures,
+        attrs["data-view"],
+      );
+      return (
+        <div key={key} className="preview-view">
+          {image && (
+            <img
+              {...image}
+              loading="lazy"
+              onError={(event) => {
+                event.currentTarget.hidden = true;
+              }}
+            />
+          )}
+        </div>
+      );
+    }
+    const inner = drawNodes(children, key, options);
     if (!TAGS.has(tag)) return createElement(React.Fragment, { key }, inner);
     if (inert && tag === "a")
       return createElement("span", { key, className: "preview-link" }, ...inner);
@@ -335,6 +365,8 @@ export function PagePreview({
                 <div className="preview-content">
                   {previewNodes(block.content, block.id, {
                     currentPageId: pageId,
+                    pictures: preview.view_snapshots,
+                    snapshotPageId: preview.snapshotPageId,
                     currentProjectId: projectId,
                   })}
                 </div>

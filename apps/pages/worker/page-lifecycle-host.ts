@@ -11,6 +11,7 @@ import {
 } from "./comments-store.ts";
 import { MEMBER_FORMATS, recordFormatsWritten } from "../model/document-types.ts";
 import { assertIntentSize } from "../model/limits.ts";
+import { VIEW_SNAPSHOT_PREFIX } from "./view-snapshots.ts";
 import { RENDER_LINK_PREFIX } from "./render-links.ts";
 import { HttpError, errorResponse, json, requireWrite } from "./auth.ts";
 import { journalTime, raiseHorizon, revisionClock } from "./operation-journal.ts";
@@ -581,7 +582,11 @@ async function lifecycleEffect(
       );
       // After the documents: a restart that still finds the list repeats
       // the deletes above.
-      await clearPrefixes(host.ctx.storage, [VIEW_KEY_PREFIX, RENDER_LINK_PREFIX]);
+      await clearPrefixes(host.ctx.storage, [
+        VIEW_KEY_PREFIX,
+        VIEW_SNAPSHOT_PREFIX,
+        RENDER_LINK_PREFIX,
+      ]);
       if (loadedPageValue(host.metadata, "metadata").recordStorageMigratedFrom)
         await host.purgeConvertedRecords();
       return;

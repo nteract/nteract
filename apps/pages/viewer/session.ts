@@ -221,6 +221,7 @@ type SessionOptions = {
   viewDocumentId?: typeof deriveViewDocumentId;
 };
 type Connection = {
+  view_snapshots?: import("../shared/view-snapshot.ts").ViewSnapshots;
   access: LocalAccessRecord;
   documentId: string | undefined;
   commentsDocumentId: string | undefined;

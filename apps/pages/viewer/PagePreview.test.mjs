@@ -243,6 +243,34 @@ test("neighboring views reserve separate placeholders without exposing their ids
       ],
     },
   ]);
-  assert.equal(html.match(/data-slot="skeleton"/g)?.length, 2);
+  assert.equal(html.match(/class="preview-view"/g)?.length, 2);
   assert.doesNotMatch(html, /-internal|iframe/);
+});
+
+test("opening figures use only a theme-matched image in this Page", () => {
+  const pageId = asset.split("/")[3];
+  const image = { asset_id: "a".repeat(64), width: 720, height: 408 };
+  const html = renderToStaticMarkup(
+    createElement(PagePreview, {
+      pageId,
+      preview: {
+        blocks: [
+          {
+            id: "b",
+            content: ["one", "two", "three"].map((id) => ["figure", { "data-view": id }, id]),
+          },
+        ],
+        view_snapshots: {
+          one: { light: image },
+          two: { dark: image },
+          three: { light: { ...image, asset_id: "../other" } },
+        },
+      },
+    }),
+  );
+  assert.ok(html.includes(asset), html);
+  assert.equal(html.match(/<img /g)?.length, 1);
+  assert.match(html, /width="720" height="408"/);
+  assert.match(html, /height:204px/);
+  assert.doesNotMatch(html, /skeleton|\.\.\/other/);
 });

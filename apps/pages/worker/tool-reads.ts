@@ -41,6 +41,7 @@ export type OutlinePage = {
   next_offset: number | null;
 };
 export type ReadToolOptions = {
+  viewSnapshot?: import("../shared/view-snapshot.ts").ViewSnapshot;
   activeNodes?: import("./active-nodes.ts").ActiveNodeSummary;
   revisions: RevisionTable;
   contentProjection?: RoomReadProjection;
@@ -301,13 +302,14 @@ export function requireView(views: ViewReads | null | undefined, view_id: unknow
 function viewsRead(
   views: ViewReads | null | undefined,
   { views: list, view_id }: { views?: unknown; view_id?: unknown },
+  snapshot?: ReadToolOptions["viewSnapshot"],
 ) {
   const view = () => authorView(requireView(views, view_id));
   return {
     ...(list === true && {
       views: (views?.ids() ?? []).map((id) => authorView(viewSummary(views?.doc(id), id))),
     }),
-    ...(view_id !== undefined && { view: view() }),
+    ...(view_id !== undefined && { view: { ...view(), ...(snapshot && { snapshot }) } }),
   };
 }
 
@@ -349,6 +351,7 @@ export async function readTool(
     commentsDoc,
     sourcesDoc,
     views,
+    viewSnapshot,
     datasetSummary,
     sourceText,
   }: ReadToolOptions = {} as ReadToolOptions,
@@ -381,7 +384,7 @@ export async function readTool(
         sourceText,
         settings.maxBytes,
       ))),
-    ...(readsViews && viewsRead(views, viewSelector)),
+    ...(readsViews && viewsRead(views, viewSelector, viewSnapshot)),
   });
   const summaries = {
     viewSummary: (id: string) =>

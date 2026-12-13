@@ -16,8 +16,39 @@
   line-height: 1.7;
 }
 .preview-content .preview-view {
-  height: var(--pages-view-default-height);
   margin-block: 1em;
+}
+.preview-view {
+  min-height: var(--pages-view-reserve, var(--pages-view-default-height));
+}
+.preview-view::before {
+  content: "Loading figure…";
+  display: block;
+  font:
+    0.8125rem/44px system-ui,
+    sans-serif;
+  color: var(--muted-foreground);
+}
+.preview-view:has(img:not([hidden])) {
+  min-height: 0;
+}
+.preview-view:has(img:not([hidden]))::before {
+  content: "Preview";
+  text-align: right;
+  /* Match the action row plus the gap above a live module. */
+  height: 48px;
+  line-height: 32px;
+}
+@media (max-width: 600px) {
+  .preview-view:has(img:not([hidden]))::before {
+    height: 60px;
+    line-height: 44px;
+  }
+}
+.preview-view img:not([hidden]) {
+  display: block;
+  width: 100%;
+  object-fit: contain;
 }
 /* Prose rules below also style the read-only preview (PagePreview.tsx), whose
    content sits in .preview-content instead of the editor's wg-content. :where

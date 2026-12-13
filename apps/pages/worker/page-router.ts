@@ -47,6 +47,7 @@ import { listStartWarning } from "../model/list-start-warning.ts";
 import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
 import { pageCard } from "../model/page-card.ts";
+import { currentSnapshots, saveViewSnapshot } from "./view-snapshots.ts";
 import { authenticate, requireWrite, HttpError, errorResponse, logFailure, json } from "./auth.ts";
 import { incompleteHistory } from "./history-admission.ts";
 import { revisionClock } from "./operation-journal.ts";
@@ -822,6 +823,14 @@ export async function run(
         ...(capability && "upload" in identity && { upload: identity.upload }),
       });
     }
+    if (url.pathname === "/internal/view-snapshot" && request.method === "POST") {
+      const args = prepared?.args ?? (await pageArguments(request));
+      requireWrite(identity);
+      loadedPageValue(host.policy, "access policy").account(identity, true);
+      if (state !== "active" || host.recoveryBlocked || args.principal !== identity.principal)
+        throw new HttpError(403, "Cannot save figure preview");
+      return await saveViewSnapshot(host, request, args, prepared?.snapshotImage);
+    }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy
       // and its loaded document decide, never D1.
@@ -934,6 +943,13 @@ export async function run(
       if (state === "active") await host.observeMemberName(identity);
       host.cacheTitle(identity);
       const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
+      const viewIds = host.viewDocumentIds();
+      const pictures =
+        state === "active" &&
+        !host.recoveryBlocked &&
+        loadedPageValue(host.policy, "access policy").account(identity).canRead
+          ? await currentSnapshots(host, Object.keys(viewIds)).catch(() => undefined)
+          : undefined;
       const commentsId = host.commentsHandle
         ? commentsDocumentId(loadedPageValue(host.commentsUuid, "comments UUID"))
         : undefined;
@@ -954,8 +970,9 @@ export async function run(
           host.sourcesView()
             ? derivedDocumentId(loadedPageValue(host.sourcesUuid, "sources UUID"))
             : undefined,
-          host.viewDocumentIds(),
+          viewIds,
         ),
+        view_snapshots: pictures,
         recordStorage: "automerge",
         serverSenderId: host.serverSenderId,
         identity: publicIdentity(identity),
@@ -1104,6 +1121,17 @@ export async function run(
               changes,
             ),
         };
+        if (
+          body.operation === "read_page" &&
+          isMap(body.arguments) &&
+          typeof body.arguments.view_id === "string" &&
+          state === "active" &&
+          !host.recoveryBlocked
+        ) {
+          const id = body.arguments.view_id;
+          const pictures = await currentSnapshots(host, [id]).catch(() => undefined);
+          options.viewSnapshot = pictures?.[id]?.light ?? pictures?.[id]?.dark;
+        }
         const result =
           body.operation === "read_page_changes"
             ? await readChangesTool(

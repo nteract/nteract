@@ -247,6 +247,7 @@ export type RemoteCaretDisplay = {
   labelWidth?: number;
 };
 export type WordgardReplica = {
+  connection?: { view_snapshots?: import("../shared/view-snapshot.ts").ViewSnapshots };
   doc: import("../types/pages.d.ts").PageDoc;
   canWrite?: boolean;
   sources?: {
@@ -728,6 +729,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         // reserves the height this browser last drew its chart at, for this
         // account and Page.
         wordgardViews({
+          session: replica,
           comments: embedComments(PagesView),
           views: replica.views ?? null,
           sources: replica.pageSources ?? null,
