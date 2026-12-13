@@ -29,6 +29,7 @@ import {
 } from "./wordgard-leave-block.ts";
 import { registerEditor } from "./editor-focus.ts";
 import { writingContinuation } from "./writing-continuation.ts";
+import { MAX_FLOW_BLOCK_LENGTH } from "../model/richtext-format.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Leave block" }));
@@ -297,6 +298,33 @@ test("Continue writing dispatches in the last block's editor and leaves its care
   assert.equal(f.changes(), 1);
   f.editor.type("After");
   assert.equal(f.markdown(), "Intro\n\n```js\nlet x = 1\n```\n\nAfter");
+});
+
+test("Continue writing in a mounted editor reuses a trailing empty paragraph at MAX_FLOW_BLOCK_LENGTH and splits when adding past it", () => {
+  const boundary = fixture("a".repeat(MAX_FLOW_BLOCK_LENGTH - 2));
+  boundary.editor.select(1);
+  assert.equal(
+    writingContinuation(boundary.session, { editorOf: () => boundary.editor }),
+    boundary.id,
+  );
+  assert.equal(boundary.session.doc.blocks[boundary.id].richText.length, MAX_FLOW_BLOCK_LENGTH);
+  assert.ok(atContinuation(boundary.editor.state));
+  const headsAfterFirst = A.getHeads(boundary.session.doc);
+  boundary.editor.select(1);
+  assert.equal(
+    writingContinuation(boundary.session, { editorOf: () => boundary.editor }),
+    boundary.id,
+  );
+  assert.ok(atContinuation(boundary.editor.state));
+  assert.deepEqual(orderedBlockIds(boundary.session.doc), [boundary.id]);
+  assert.deepEqual(A.getHeads(boundary.session.doc), headsAfterFirst);
+  assert.equal(boundary.changes(), 1);
+
+  const over = fixture("x".repeat(MAX_FLOW_BLOCK_LENGTH));
+  over.editor.select(1);
+  const next = writingContinuation(over.session, { editorOf: () => over.editor });
+  assert.ok(next && next !== over.id);
+  assert.deepEqual(orderedBlockIds(over.session.doc), [over.id, next]);
 });
 
 test("stepAcrossBlock crosses internal block edges on arrow keys and stays inside when motion remains", () => {

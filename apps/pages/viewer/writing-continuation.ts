@@ -48,7 +48,12 @@ function newBlock(session: ContinuationSessionLike): string | null {
  * from a newer build, or a tree that differs from what is stored), and for
  * one this build can't decode at all, which the Page draws as a notice.
  */
-function continueInBlock(session: ContinuationSessionLike, id: string, blank: boolean): boolean {
+function continueInBlock(
+  session: ContinuationSessionLike,
+  id: string,
+  blank: boolean,
+  overLimit: boolean,
+): boolean {
   let binding;
   try {
     binding = createWordgardBinding(session, id);
@@ -63,8 +68,10 @@ function continueInBlock(session: ContinuationSessionLike, id: string, blank: bo
       config: [GardState.schemaElement.of(elements)],
     });
     const spec = continueAtEnd(state, { blank });
-    if (spec && "changes" in spec && spec.changes)
+    if (spec && "changes" in spec && spec.changes) {
+      if (overLimit) return false;
       binding.applyEditorTransaction(state.update(spec));
+    }
     return true;
   } finally {
     binding.destroy();
@@ -114,16 +121,17 @@ export function writingContinuation(
   if (!id || failed?.(id)) return newBlock(session);
   const block = session.doc.blocks[id];
   const blank = isBlankBlock(block);
-  if (!blank && (block?.richText?.length ?? 0) >= MAX_FLOW_BLOCK_LENGTH) return newBlock(session);
+  const overLimit = !blank && (block?.richText?.length ?? 0) >= MAX_FLOW_BLOCK_LENGTH;
   const view = editorOf?.(id);
   if (view && !view.state.readOnly) {
     const spec = continueAtEnd(view.state, { blank });
+    if (spec && "changes" in spec && spec.changes && overLimit) return newBlock(session);
     if (spec) view.dispatch(spec);
     // The editor rolls back a write the Page refuses and reports it itself.
     // Nothing else is tried, so its report stays true: pressing again does.
     return atContinuation(view.state) ? id : null;
   }
-  if (!view && continueInBlock(session, id, blank)) return id;
+  if (!view && continueInBlock(session, id, blank, overLimit)) return id;
   return newBlock(session);
 }
 
