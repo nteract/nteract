@@ -93,10 +93,12 @@ Merge invariants every reader follows:
    - **Per-Page passage limits:** Passage operations cap block size at 262,144
      UTF-16 units ([model/replace-match.ts](model/replace-match.ts)).
      `guardPassageEdits` ([model/passage-edits.ts](model/passage-edits.ts))
-     skips `revisionSnapshot` and `A.diff` at the same revision, while
-     stale-revision checks still snapshot via `A.clone(A.view(...))` and dry
-     runs still clone the document. In-place inserts, `replace_nodes` and
-     `move_nodes` share a 3,000,000-unit per-batch read budget
+     skips `revisionSnapshot` and `A.diff` at the same revision and dry-runs
+     standard passage batches in memory, falling back to `A.clone(current)`
+     only for marker repair, short-row padding, or same-block `set_node`/column
+     interaction; stale-revision checks still snapshot via
+     `A.clone(A.view(...))`. In-place inserts, `replace_nodes` and `move_nodes`
+     share a 3,000,000-unit per-batch read budget
      ([model/insert-in-place.ts](model/insert-in-place.ts)).
 3. **Cross-block seams.** Blocks are hidden from the agent contract, so multi-block
    Pages need no migration and the host never joins blocks on its own. Because
