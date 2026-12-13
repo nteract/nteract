@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentMutation, recoverDocumentMutations } from "./mutations.ts";
+import { COMMENTS_DOC, PAGE_DOC, documentMutation, recoverDocumentMutations } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 import { refreshCatalogTitle } from "./catalog.ts";
 import { catalogSource } from "./catalog-index.ts";
@@ -166,6 +166,58 @@ test("recovery keeps an intent pending when its dependencies are missing", async
     /dependencies are unavailable/,
   );
   assert.equal((await f.storage.get("host/operation/missing-parent")).pending, true);
+});
+
+test("recovery holds companion changes until primary changes apply and keeps the entry pending in between", async () => {
+  const f = await mutationFixture();
+  let commentsDoc = A.from({ threads: {} });
+  const commentsHandle = {
+    doc: () => commentsDoc,
+    async update(fn) {
+      commentsDoc = fn(commentsDoc);
+    },
+  };
+  const nextPage = A.change(A.clone(f.handle.doc()), (doc) => {
+    doc.note = "moved";
+  });
+  const nextComments = A.change(A.clone(commentsDoc), (doc) => {
+    doc.threads.t1 = "reanchored";
+  });
+  const key = "host/operation/companion-order";
+  await f.storage.put(key, {
+    pending: true,
+    fingerprint: "companion-order",
+    changes: A.getChanges(f.handle.doc(), nextPage),
+    heads: A.getHeads(nextPage),
+    companion: {
+      doc: COMMENTS_DOC,
+      changes: A.getChanges(commentsDoc, nextComments),
+      heads: A.getHeads(nextComments),
+    },
+    receipt: {},
+  });
+
+  // Companion recovery before primary finishes is a no-op.
+  await recoverDocumentMutations(f.storage, commentsHandle, f.context.flush, COMMENTS_DOC);
+  assert.equal(commentsHandle.doc().threads.t1, undefined);
+  assert.equal((await f.storage.get(key)).pending, true);
+
+  // Primary recovery applies Page changes and keeps the entry pending until the
+  // companion finishes, so journal eviction/expiry cannot drop it.
+  await recoverDocumentMutations(f.storage, f.handle, f.context.flush, PAGE_DOC);
+  assert.equal(f.handle.doc().note, "moved");
+  const mid = await f.storage.get(key);
+  assert.equal(mid.pending, true);
+  assert.equal(mid.changes, undefined);
+  assert.ok(Array.isArray(mid.companion.changes));
+
+  // Companion recovery now finishes the entry and clears pending.
+  await recoverDocumentMutations(f.storage, commentsHandle, f.context.flush, COMMENTS_DOC);
+  assert.equal(commentsHandle.doc().threads.t1, "reanchored");
+  const done = await f.storage.get(key);
+  assert.equal(done.pending, false);
+  assert.equal(done.changes, undefined);
+  assert.equal(done.companion.changes, undefined);
 });
 
 test("catalog lists stored projections and late title updates cannot revive deleted pages", async () => {
