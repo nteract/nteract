@@ -29,6 +29,7 @@ import {
   VIEWER_CHUNK,
   criticalPath,
   digestHash,
+  executableViewPreloads,
   hashedAssetPath,
   headersFile,
   HEADER_RULE_LIMIT,
@@ -634,6 +635,17 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     return seen;
   };
   assert.ok(inputsOf([...editorLoads(editor)]).includes("wasm-ready:pages-wasm-ready"));
+  const renderer = chunks.find(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/anywidget-view.ts",
+  );
+  assert.ok(renderer);
+  const deferred = executableViewPreloads(result.metafile);
+  const alreadyLoaded = new Set([renderer, ...preloads, ...editorLoads(editor)]);
+  assert.deepEqual(
+    deferred,
+    [...editorLoads(renderer)].filter((file) => !alreadyLoaded.has(file)),
+  );
+  assert.ok(inputsOf(deferred).some((input) => input.endsWith("output-frame/src/host.ts")));
   const editorStyles = chunks.find(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/wordgard.css",
   );

@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
+import { withModulePreloads } from "../scripts/viewer-chunks.mjs";
 import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { readView, setView, viewGenesis } from "../model/view-doc.ts";
@@ -1302,4 +1303,34 @@ test("entry loads alongside the manifest but no frame mounts before verification
   pending.resolve(new Response(pinnedManifest));
   await until(() => mounts.length === 1, "verified view never mounted");
   assert.deepEqual(mounts[0].payload.libraries, d3At(pinnedRevision, "d3.js"));
+});
+
+test("renderer dependencies stay inert until an executable view needs them, once per document", (t) => {
+  const html = withModulePreloads(
+    '<!doctype html><head>    <link rel="stylesheet" href="/app.css" />\n</head><body></body>',
+    [],
+    ["public/chunks/SHARED23.js"],
+  );
+  const { window } = new JSDOM(html);
+  t.after(() => window.close());
+  const { head, body } = window.document;
+  const links = () => head.querySelectorAll('link[rel="modulepreload"]');
+  const view$ = new BehaviorSubject({ status: "waiting" });
+  function start(options) {
+    const section = body.appendChild(window.document.createElement("section"));
+    return mountViewOutput(section, { view$, frameRuntime: "fixture", ...options });
+  }
+  const caption = start({ card: true });
+  view$.next({ status: "ready", view: viewRecord(null) });
+  assert.equal(links().length, 0);
+  caption.destroy();
+  view$.next({ status: "waiting" });
+  const first = start({});
+  assert.equal(links().length, 0);
+  view$.next({ status: "ready", view: viewRecord(null) });
+  assert.equal(links()[0].getAttribute("href"), "/chunks/SHARED23.js");
+  const second = start({});
+  assert.equal(links().length, 1);
+  first.destroy();
+  second.destroy();
 });
