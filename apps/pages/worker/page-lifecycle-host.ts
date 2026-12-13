@@ -110,6 +110,7 @@ export interface PageLifecycleHost {
   restrictIndex(metadata: PageHostRecord, revision: number | undefined): Promise<unknown>;
   observeActivity(): void;
   deliverTitleProjection(): Promise<unknown>;
+  withdrawListing?(): Promise<void>;
   retireIndex(): Promise<unknown>;
   retireCatalogIndex(metadata: PageHostRecord): Promise<unknown>;
   unwatchContent(): void;
@@ -263,6 +264,17 @@ export async function lifecycle(
         ? "unknown"
         : headsCheck(doc, callerHeads);
   let state = lifecycleState(host);
+  // Withdraw any delegated member listing before checking heads or committing
+  // a lifecycle transition, after owner authentication and request validation.
+  if (
+    event.type !== "purgePreview" &&
+    event.key === "fresh" &&
+    !event.replayOnly &&
+    !("revision" in state && isSuperseded(state, event))
+  ) {
+    await host.withdrawListing?.();
+    state = lifecycleState(host);
+  }
   if (
     event.type === "purgeConfirm" &&
     event.key === "fresh" &&
@@ -720,6 +732,7 @@ export async function lifecycleReply(
  */
 export async function acceptTombstone(host: PageLifecycleHost) {
   const result = pageLifecycle.step(lifecycleState(host), { type: "tombstone" });
+  if (result.effects.length) await host.withdrawListing?.();
   const context: LifecycleContext = {};
   if (result.effects.length)
     context.next = {

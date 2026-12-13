@@ -9,6 +9,11 @@
  *   A Catalog listing a shared parent asks the owner's Catalog from inside
  *   its own queue; two Catalogs doing that to each other must not wait on
  *   each other.
+ * - `delegation`: `/internal/member-listing`, host-only in-memory offer and
+ *   withdrawal for Project member listings (member-listing.ts). A Page host
+ *   withdraws before mutating while this Catalog's own queue may be waiting
+ *   on that Page (for example during trash, restore, purge or tombstone), so
+ *   this lane never waits for the serial queue or awaits another host.
  * - `discovery`: `/internal/project-discovery` (writes only its own hints and
  *   never awaits another host; project-opened.ts) and
  *   `/internal/space/access-changed` (read-only scan via `scans.read` that
@@ -68,15 +73,23 @@ const SEARCH_PATHS = new Set(["/internal/search-push", "/internal/search-remove"
 /** Host-only routes of the `inbox` lane. */
 const INBOX_PATHS = new Set(["/internal/comment-inbox-push", "/internal/comment-inbox-remove"]);
 
-export type CatalogLane = "queued" | "location" | "discovery" | "cards" | "search" | "inbox";
+export type CatalogLane =
+  | "queued"
+  | "location"
+  | "delegation"
+  | "discovery"
+  | "cards"
+  | "search"
+  | "inbox";
 
 /**
- * `queued`, `location`, `discovery`, `cards`, `search` or `inbox` for one
- * Catalog request.
+ * `queued`, `location`, `delegation`, `discovery`, `cards`, `search` or `inbox`
+ * for one Catalog request.
  */
 export function catalogLane(request: Request): CatalogLane {
   const { pathname } = new URL(request.url);
   if (pathname === "/internal/location") return "location";
+  if (pathname === "/internal/member-listing") return "delegation";
   if (pathname === "/internal/project-discovery" || pathname === "/internal/space/access-changed")
     return "discovery";
   if (SEARCH_PATHS.has(pathname)) return "search";

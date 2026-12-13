@@ -162,6 +162,8 @@ export type PageHostRecord = AccessMetadata &
     pageId: string;
     owner: string;
     recordStorage: string;
+    /** Normative promise to withdraw listing authority before mutation, even after restart. */
+    memberListing?: 1;
     trash?: TrashRecord & { receipt: LifecycleReceipt };
     deletion?: boolean | null | { key?: string; fingerprint?: string; receipt: LifecycleReceipt };
     recordStorageMigratedFrom?: string;
