@@ -714,9 +714,25 @@ try {
     assert.notEqual(colors[0], colors[1], "the accent and context bars use distinct colors");
     await bars.first().hover();
     await expect(plot.locator('g[aria-label="tip"]')).toContainText("Base 50");
+    const tasks = figure.getByRole("radio", { name: "Tasks" });
     const minutes = figure.getByRole("radio", { name: "Minutes" });
-    await minutes.click();
+    const hasUnderline = (button) =>
+      button.evaluate((el) => {
+        const line = getComputedStyle(el, "::after");
+        return (
+          line.content !== "none" &&
+          line.height === "2px" &&
+          line.backgroundColor === getComputedStyle(el).color
+        );
+      });
+    await expect.poll(() => hasUnderline(tasks)).toBe(true);
+    await tasks.press("ArrowRight");
+    await expect(minutes).toBeFocused();
+    await minutes.press("Space");
     await expect(minutes).toBeChecked();
+    await expect.poll(() => hasUnderline(minutes)).toBe(true);
+    await expect.poll(() => hasUnderline(tasks)).toBe(false);
+    await expect(minutes).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(plot).toHaveCount(1);
     await bars.last().hover();
     await expect(plot.locator('g[aria-label="tip"]')).toContainText("Latest 25");

@@ -46,25 +46,34 @@ export function FigureControls({
   options,
   value,
   onValueChange,
+  variant = "underline",
   className,
 }: {
   label: string;
   options: readonly (string | { value: string; label: string })[];
   value: string;
   onValueChange: (value: string) => void;
+  variant?: "underline" | "filled";
   className?: string;
 }) {
+  const filled = variant === "filled";
   return (
     <ToggleGroup
+      data-slot="figure-controls"
+      data-variant={variant}
       type="single"
       size="sm"
-      variant="outline"
+      variant={filled ? "outline" : "default"}
       aria-label={label}
       value={value}
       onValueChange={(next) => {
         if (next) onValueChange(next);
       }}
-      className={cn("flex-wrap justify-start gap-1.5", className)}
+      className={cn(
+        "flex-wrap justify-start gap-y-1.5",
+        filled ? "gap-x-1.5" : "gap-x-[18px]",
+        className,
+      )}
     >
       {options.map((option) => {
         const item = typeof option === "string" ? { value: option, label: option } : option;
@@ -72,7 +81,12 @@ export function FigureControls({
           <ToggleGroupItem
             key={item.value}
             value={item.value}
-            className="h-auto min-h-[32px] max-w-full border-foreground/25 px-2.5 py-1 text-[0.8125rem] leading-tight whitespace-normal shadow-none data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground pointer-coarse:min-h-[44px]"
+            className={cn(
+              "h-auto min-h-[32px] max-w-full leading-tight whitespace-normal shadow-none pointer-coarse:min-h-[44px]",
+              filled
+                ? "border-foreground/25 px-2.5 py-1 text-[0.8125rem] data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                : "relative px-px py-1 text-[13px] text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] hover:after:bg-border data-[state=on]:after:bg-current",
+            )}
           >
             {item.label}
           </ToggleGroupItem>

@@ -372,7 +372,7 @@ function figuresGuide(origin: string) {
 
 ## Compare two metrics with Plot
 
-FigureControls keeps one option selected. Give it nonempty strings or {value, label} pairs. FigurePlot calls draw(width) on mount and when the width or draw function changes. Return a DOM node. The tip follows the whole row. The readout keeps the values available without a pointer.
+FigureControls keeps one option selected and marks it with an underline. Give it nonempty strings or {value, label} pairs. Use \`variant:"filled"\` for a solid selected button. FigurePlot calls draw(width) on mount and when the width or draw function changes. Return a DOM node. The tip follows the whole row. The readout keeps the values available without a pointer.
 
 \`\`\`js
 ${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}];')}
@@ -640,7 +640,7 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 - Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
 - Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
 
-For a metric switch, bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
+FigureControls underlines the active metric by default. For a solid selected button, pass \`variant:"filled"\`. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
 
 \`\`\`js
 ${comparisonEntry(`const file = model.get("results");

@@ -11,12 +11,13 @@ import {
   FigureReadout,
 } from "../figure";
 
-function Comparison() {
+function Comparison({ variant }: { variant?: "underline" | "filled" }) {
   const [metric, setMetric] = useState("rate");
   return (
     <Figure className="my-4">
       <FigureHeader title="Three trials" meta="89 tasks" />
       <FigureControls
+        variant={variant}
         label="Metric"
         options={[{ value: "rate", label: "Pass rate" }, "Tokens"]}
         value={metric}
@@ -40,17 +41,23 @@ describe("Figure", () => {
     expect(getByText("Baseline").firstElementChild).toHaveAttribute("aria-hidden", "true");
     expect(getByRole("status")).toHaveAttribute("aria-live", "off");
   });
-  it("selects a metric without clearing it on a second click", () => {
-    const { getByRole } = render(<Comparison />);
-    expect(getByRole("group", { name: "Metric" })).toBeVisible();
-    expect(getByRole("radio", { name: "Pass rate" })).toBeChecked();
-    const tokens = getByRole("radio", { name: "Tokens" });
-    fireEvent.click(tokens);
-    expect(getByRole("status")).toHaveTextContent("Tokens");
-    fireEvent.click(tokens);
-    expect(tokens).toBeChecked();
-    expect(getByRole("status")).toHaveTextContent("Tokens");
-  });
+  it.each([undefined, "filled"] as const)(
+    "keeps one option selected with variant %s",
+    (variant) => {
+      const { getByRole } = render(<Comparison variant={variant} />);
+      expect(getByRole("group", { name: "Metric" })).toHaveAttribute(
+        "data-variant",
+        variant ?? "underline",
+      );
+      expect(getByRole("radio", { name: "Pass rate" })).toBeChecked();
+      const tokens = getByRole("radio", { name: "Tokens" });
+      fireEvent.click(tokens);
+      expect(getByRole("status")).toHaveTextContent("Tokens");
+      fireEvent.click(tokens);
+      expect(tokens).toBeChecked();
+      expect(getByRole("status")).toHaveTextContent("Tokens");
+    },
+  );
 });
 
 it("draws at usable widths, ignores height-only changes and releases old plots", () => {
