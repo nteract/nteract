@@ -87,7 +87,7 @@ export const MEDIA_GUIDES = Object.freeze([
   {
     path: "/llms/figures.txt",
     title: "Editorial figures",
-    description: "Compare, trace or show a distribution with React, Semiotic and Plot.",
+    description: "Compare and trace series with React, Plot, D3 and Semiotic.",
     body: figuresGuide,
   },
   {
@@ -368,11 +368,11 @@ const reuseComparison = `If the Project already has this renderer, reuse it with
 The Page keeps its own copy when the Project changes. Update scores to refresh the figure.`;
 
 function figuresGuide(origin: string) {
-  return `Start with the question. A few exact values may need only a sentence or table. For a figure, put the claim in Page prose, the title and controls inside Figure, and a numbered caption with the source and caveats in an editable paragraph below it. Each example is a separate browser-ready module. ${link(origin, "/llms/views.txt", "Save and place a view")}.
+  return `For a few values, try a sentence or table. Put the claim in prose, title and controls in Figure, and a numbered source caption below. Each example is a standalone module. ${link(origin, "/llms/views.txt", "Save and place a view")}.
 
 ## Compare two metrics with Plot
 
-FigureControls keeps one option selected and marks it with an underline. Give it nonempty strings or {value, label} pairs. Use \`variant:"filled"\` for a solid selected button. FigurePlot calls draw(width) on mount and when the width or draw function changes. Return a DOM node. The tip follows the whole row. The readout keeps the values available without a pointer.
+FigureControls underlines the selection. Pass nonempty strings or {value, label} pairs. Use \`variant:"filled"\` for a solid selected button. FigurePlot mounts the DOM node from draw(width) and redraws when width or draw changes. The readout works without hover.
 
 \`\`\`js
 ${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}];')}
@@ -396,9 +396,73 @@ Use space, fine rules and direct labels so the comparison holds up in grayscale.
 
 A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors.
 
+## Compare two lines with Plot and D3
+
+Plot draws and labels the lines. D3 uses Plot’s scale for a shared cursor. Keep draw stable on hover. Reserve space for the month, color the series names and put values in bold ink. The slider supports touch and keyboard use.
+
+\`\`\`js
+import { createElement as h, useCallback, useLayoutEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import * as Plot from "@observablehq/plot";
+import { pointer, select } from "d3";
+import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
+
+const months = ["Jan","Feb","Mar","Apr","May","Jun"];
+const series = [
+  {name:"East", color:"var(--figure-1)", values:[54,62,61,74,82,86]},
+  {name:"West", color:"var(--figure-2)", values:[66,68,65,70,72,73], dash:"4,3"}
+];
+function Trend() {
+  const last = months.length-1;
+  const [i, choose] = useState(last);
+  const [cursor, setCursor] = useState(null);
+  useLayoutEffect(() => {
+    if (!cursor) return;
+    const x = cursor.scale.apply(i);
+    cursor.line.attr("x1",x).attr("x2",x);
+  }, [cursor,i]);
+  const draw = useCallback(width => {
+    const svg = Plot.plot({
+      width, height:182, marginRight:48, style:{fontFamily:"inherit"},
+      x:{label:null,ticks:months.map((_,j)=>j),tickFormat:j=>months[j]},
+      y:{label:null,grid:true,ticks:4,tickFormat:n=>n+"%"},
+      marks:series.flatMap(s=>[
+        Plot.lineY(s.values,{stroke:s.color,strokeDasharray:s.dash}),
+        Plot.text([s.name],{x:last,y:s.values[last],text:d=>d,dx:8,textAnchor:"start",fill:s.color})
+      ])
+    });
+    const x = svg.scale("x");
+    const [a,b] = svg.scale("y").range;
+    const line = select(svg).append("line").attr("y1",a).attr("y2",b)
+      .attr("stroke","var(--figure-muted)").attr("pointer-events","none");
+    setCursor({line,scale:x});
+    select(svg).on("pointermove", e => {
+      const j = Math.round(x.invert(pointer(e,svg)[0]));
+      choose(Math.max(0,Math.min(last,j)));
+    });
+    return svg;
+  }, [last]);
+  const label = months[i] + ", " + series.map(s=>s.name+" "+s.values[i]+"%").join(", ");
+  return h(Figure,null,
+    h(FigureHeader,{title:"On-time deliveries",meta:"Monthly share"}),
+    h(FigurePlot,{draw}),
+    h(FigureReadout,{style:{display:"flex",gap:18}},
+      h("span",{style:{width:"4ch"}},months[i]), ...series.map(s=>h("span",{key:s.name,style:{color:s.color}},
+        s.name+" ",h("strong",{style:{color:"var(--figure-ink)"}},s.values[i]+"%")))),
+    h("label",{style:{display:"flex",gap:12,alignItems:"center"}},"Month",
+      h("input",{type:"range",min:0,max:last,value:i,"aria-valuetext":label,
+        onChange:e=>choose(e.target.valueAsNumber)})));
+}
+export function render({el}) {
+  const root = createRoot(el);
+  root.render(h(Trend));
+  return () => root.unmount();
+}
+\`\`\`
+
 ## Trace a series with Semiotic
 
-Keep a readout below the marks. Pointer and keyboard users should be able to inspect the same numbers. FigureReadout defaults to aria-live="off" for frequent pointer updates.
+Prefer native axes. For custom ticks, reserve label width and use whiteSpace:"nowrap" so 90% stays on one line. Keep the same values available by pointer and keyboard. FigureReadout defaults to aria-live="off" for frequent pointer updates.
 
 \`\`\`js
 import { createElement as h, useState } from "react";
@@ -426,7 +490,7 @@ export function render({ el }) {
 
 ## Show a distribution
 
-Match each FigureKey to a mark. Choose square (default), hatched, dot, line or dashed. Pass color as a CSS color. The same figure can host a Plot chart.
+FigureKey takes a CSS color and a mark (square, hatched, dot, line or dashed).
 
 \`\`\`js
 import { createElement as h } from "react";
@@ -625,11 +689,12 @@ Start with the reader’s task. Use a library for common chart scales and axes. 
 | Visual | Use |
 | --- | --- |
 | Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative \`vega-lite\` view with \`view_type: "vega-lite"\` when no custom controls are needed) |
+| Slopegraphs, labeled maps and custom overlays | SVG with \`d3\` for precise placement. Mix D3 with \`@observablehq/plot\` for a shared cursor (see the two-line example in \`/llms/figures.txt\`). Use Figure colors for fill and stroke. |
 | Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
 | Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
 | Street maps / geographic boundaries | \`maplibre-gl\` or \`@observablehq/plot\` + \`topojson-client\` |
 | Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
-| Bespoke non-chart diagrams or custom overlays | SVG with \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
+| Custom diagram layouts | SVG with \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
 
 ## Interactive controls
 
