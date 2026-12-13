@@ -304,6 +304,7 @@ export type CatalogSourceOptions = {
   keep?: ((pageIds: string[]) => Promise<Set<string>> | Set<string>) | null;
 };
 export type VerifiedSharedPage = {
+  listing?: import("./project-access.ts").ListingProject;
   documents_unopened?: boolean;
   owner?: string;
   title?: unknown;

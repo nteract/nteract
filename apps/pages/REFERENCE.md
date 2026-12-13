@@ -5159,7 +5159,16 @@ Project/parent listings, `list_projects` caching, and breadcrumbs:
   Children of a shared parent come from the parent owner's Catalog and verify
   against each Page host with the caller's credentials (max 100 checked per
   request; beyond 100, a sealed cursor continues even on a short page, revealing
-  only that more than 100 children exist).
+  only that more than 100 children exist). Within one listing, Page hosts can
+  share one Project policy read. The owner's Catalog stamps the placement scan
+  with its instance and write generation. The same scan must cover the
+  candidates and both sides of the policy read. A parent listing uses the
+  parent's fresh resolution. A Project listing reads policy after discovery.
+  Each Page still authenticates the caller, applies its own grants and
+  lifecycle, and supplies its title. The caller-specific Project evidence
+  never becomes a Page lease. Uncertain checks use individual resolution.
+  Before returning visible rows the listing confirms the scan again, retrying
+  once without batching if a write or restart invalidated it.
 - **`list_projects` & 30 s read memo (`worker/project-read-memo.ts`):**
   draws candidates from `pages_catalog_spaces`, confirms each against the
   owner's `space/<id>` entry (cursors seal filters), and stays in the Catalog's

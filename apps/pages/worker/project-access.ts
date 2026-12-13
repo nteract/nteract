@@ -1,6 +1,6 @@
 import { isMap } from "../model/view-record.ts";
 import { HttpError } from "./auth.ts";
-import { projectObject } from "./authz.ts";
+import { memberRow, projectObject, type OrganizationAccessRecord } from "./authz.ts";
 import { forwarded } from "./gateway-forward.ts";
 import { projectPolicyUnavailable } from "./policy.ts";
 import {
@@ -23,6 +23,8 @@ export type ProjectAccessEnv = PagesEnv & {
 export type ProjectAccessSnapshot = ReturnType<typeof projectObject> & {
   location: string;
   content?: boolean;
+  scan?: string;
+  organizationAccess?: OrganizationAccessRecord | null;
   members: Record<string, unknown> | undefined;
   invites?: Record<string, StoredInvite> | undefined;
   valid_until: number;
@@ -111,14 +113,38 @@ export async function resolveProjectAccess(
 ): Promise<ProjectAccessSnapshot | null> {
   if (!metadata?.owner || !env.CATALOGS || !env.PROJECTS) return null;
   const projects = env.PROJECTS;
-  const location = await placement(env, metadata);
+  const { location, stamp } = await placement(env, metadata);
   if (!location.complete || !location.space_id) return null;
   const spaceId = location.space_id;
+  const policy = await readProjectPolicy(projects, metadata.owner, spaceId, now);
+  if (!policy) return null;
+  // A move out of a Project can precede a new membership. Never
+  // combine that old placement with the newly granted ACL.
+  const { location: current, stamp: after } = await placement(env, metadata);
+  if (!current.complete || current.space_id !== spaceId) throw projectPolicyUnavailable();
+  return {
+    ...policy,
+    location: JSON.stringify(current),
+    ...(stamp &&
+      stamp === after &&
+      current.state === "active" &&
+      current.page_id === metadata.pageId && { scan: stamp }),
+    ...(current.content === true && { content: true }),
+  };
+}
+
+/** The caller must check the owner's placement before and after this read. */
+export async function readProjectPolicy(
+  projects: NamedDurableObjectNamespace,
+  owner: string,
+  spaceId: string,
+  now = Date.now(),
+) {
   const policy = await read(() =>
     projects.getByName(spaceId).fetch(
       new Request("https://pages.internal/internal/space/policy", {
         method: "POST",
-        body: JSON.stringify({ space_id: spaceId, owner: metadata.owner }),
+        body: JSON.stringify({ space_id: spaceId, owner }),
       }),
     ),
   );
@@ -126,18 +152,102 @@ export async function resolveProjectAccess(
   if (policy.status === 404) return null;
   if (!policy.ok) throw projectPolicyUnavailable();
   const record = (await policy.json()) as ProjectRecord;
-  if (record.owner !== metadata.owner) return null;
-  // A move out of a Project can precede a new membership. Never
-  // combine that old placement with the newly granted ACL.
-  const current = await placement(env, metadata);
-  if (!current.complete || current.space_id !== spaceId) throw projectPolicyUnavailable();
+  if (record.owner !== owner || record.space_id !== spaceId) return null;
   return {
     ...projectObject(record),
-    location: JSON.stringify(current),
-    ...(current.content === true && { content: true }),
+    organizationAccess: record.acl?.organizationAccess,
     members: record.acl?.members,
     invites: record.acl?.invites as Record<string, StoredInvite> | undefined,
     valid_until: now + PROJECT_ACCESS_LEASE_MS,
+  };
+}
+
+export const LOCATION_SCAN_HEADER = "x-pages-location-scan";
+export const CHILD_PROJECT_HEADER = "x-pages-children-project";
+export const LISTING_HEADER = "x-pages-catalog-listing";
+
+/** Only the caller's member row and the organization rule travel to a
+ * candidate. Each Page evaluates them against its own authenticated identity.
+ * Never forward the parent's direct grants, other members or invitations. */
+export type ListingProject = {
+  scan: string;
+  owner: string;
+  principal: string;
+  space_id: string | null;
+  revision: number;
+  member: ReturnType<typeof memberRow>;
+  organizationAccess?: OrganizationAccessRecord | null;
+  valid_until: number;
+};
+
+export function listingProject(
+  snapshot: Omit<ProjectAccessSnapshot, "location"> | null,
+  principal: string,
+): ListingProject | undefined {
+  const owner = snapshot?.relations?.owner?.[0]?.id;
+  if (
+    !owner ||
+    !snapshot?.id ||
+    !snapshot.scan ||
+    snapshot.content ||
+    (snapshot.invites && Object.keys(snapshot.invites).length)
+  )
+    return;
+  return {
+    scan: snapshot.scan,
+    owner,
+    principal,
+    space_id: snapshot.id,
+    revision: snapshot.revision ?? 0,
+    member: memberRow(snapshot.members, principal),
+    organizationAccess: snapshot.organizationAccess,
+    valid_until: snapshot.valid_until,
+  };
+}
+
+/** Only a Catalog creates this body, on the host-only catalog check.
+ * A stale or mismatched check goes through ordinary resolution. */
+export function listingSnapshot(
+  body: unknown,
+  metadata: PageMetadataRecord,
+  principal: string,
+  fence: ProjectAccessFence | null | undefined,
+): ProjectAccessSnapshot | null | undefined {
+  if (!isMap(body) || body.page_id !== metadata.pageId || !isMap(body.project)) return;
+  const project = body.project;
+  if (
+    !metadata.owner ||
+    project.owner !== metadata.owner ||
+    project.principal !== principal ||
+    typeof project.scan !== "string" ||
+    !project.scan ||
+    typeof project.valid_until !== "number" ||
+    project.valid_until <= Date.now() ||
+    typeof project.revision !== "number" ||
+    !Number.isSafeInteger(project.revision) ||
+    project.revision < 0 ||
+    (fence &&
+      (fence.owner !== metadata.owner ||
+        fence.id !== project.space_id ||
+        fence.revision > project.revision))
+  )
+    return;
+  if (project.space_id === null) return null;
+  if (typeof project.space_id !== "string" || !project.space_id) return;
+  const members = project.member ? { [principal]: project.member } : {};
+  return {
+    ...projectObject({
+      owner: metadata.owner,
+      space_id: project.space_id,
+      acl: {
+        revision: project.revision,
+        members,
+        organizationAccess: isMap(project.organizationAccess) ? project.organizationAccess : null,
+      },
+    }),
+    members,
+    location: project.scan,
+    valid_until: project.valid_until,
   };
 }
 
@@ -222,7 +332,7 @@ export async function claimProjectInvitation(
 async function placement(
   env: ProjectAccessEnv,
   metadata: PageMetadataRecord,
-): Promise<CatalogLocation> {
+): Promise<{ location: CatalogLocation; stamp?: string | null }> {
   const catalogs = env.CATALOGS;
   const owner = metadata.owner;
   if (!catalogs || !owner) throw projectPolicyUnavailable();
@@ -234,7 +344,7 @@ async function placement(
       }),
     ),
   );
-  if (response.status === 404) return { complete: true, space_id: null };
+  if (response.status === 404) return { location: { complete: true, space_id: null } };
   if (!response.ok) throw projectPolicyUnavailable();
 
   let payload: unknown;
@@ -243,7 +353,10 @@ async function placement(
   } catch {
     throw projectPolicyUnavailable();
   }
-  return payload as CatalogLocation;
+  return {
+    location: payload as CatalogLocation,
+    stamp: response.headers.get(LOCATION_SCAN_HEADER),
+  };
 }
 
 /**

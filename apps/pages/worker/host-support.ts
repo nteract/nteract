@@ -431,11 +431,13 @@ export function catalogAnswer(
   identity: Parameters<typeof pageAccess>[1],
   {
     title,
+    listing,
     observed,
     contentUpdatedAt,
     formats = false,
   }: {
     title: unknown;
+    listing?: import("./project-access.ts").ListingProject;
     observed?: { at?: string; keep?: boolean };
     contentUpdatedAt?: string | null;
     formats?: boolean;
@@ -445,6 +447,7 @@ export function catalogAnswer(
   const audience = openedAudienceKey(metadata, identity, access);
   return {
     page_id: metadata.pageId,
+    ...(listing && { listing }),
     title: catalogTitle(title),
     shared: true,
     owner: metadata.owner,

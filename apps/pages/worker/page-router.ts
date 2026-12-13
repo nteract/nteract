@@ -84,6 +84,8 @@ import { SourceCopyRequired, sourceCopyRequiredResponse } from "./source-copies.
 import {
   claimProjectInvitation,
   type ProjectAccessEnv,
+  LISTING_HEADER,
+  type ListingProject,
   type ProjectAccessSnapshot,
 } from "./project-access.ts";
 import { spaceNotFound } from "./spaces.ts";
@@ -206,7 +208,8 @@ export interface PageRouterHost {
   scheduleNextAlarm(options?: { throwOnError?: boolean }): Promise<void>;
   reportBlockStats(): Promise<void>;
   removeFromSearchIndexes(): Promise<void>;
-  catalogFromRecord(request: Request): Promise<Response | null>;
+  parentListing(request: Request, identity: PageIdentity): ListingProject | undefined;
+  catalogFromRecord(request: Request, listing?: unknown): Promise<Response | null>;
   deliverTitleProjection(): Promise<void>;
   settleLifecycle(): Promise<void>;
   lifecycleState(): PageLifecycleState;
@@ -216,7 +219,7 @@ export interface PageRouterHost {
   ): Promise<Response>;
   lifecycleCurrent(): Record<string, unknown>;
   acceptTombstone(): Promise<Response>;
-  identify(request: Request): Promise<PageIdentity>;
+  identify(request: Request, listing?: unknown): Promise<PageIdentity>;
   installAccess(metadata: PageHostRecord): Promise<void>;
   register(request: Request, identity: PageIdentity): Promise<Response>;
   requireDelegatedCreation(
@@ -387,8 +390,11 @@ export async function run(
     }
     // A shared-Page check of a host that hasn't booted answers from its
     // record when it can (page-startup.ts).
+    let listing: unknown;
     if (url.pathname === "/internal/catalog") {
-      const answer = await host.catalogFromRecord(request);
+      if (request.headers.get(LISTING_HEADER) === "candidate")
+        listing = await request.json().catch(() => undefined);
+      const answer = await host.catalogFromRecord(request, listing);
       if (answer) return answer;
     }
     await host.documentReady();
@@ -447,7 +453,7 @@ export async function run(
       await host.ctx.storage.sync();
       return json({ page_id: host.metadata.pageId });
     }
-    const identity = prepared?.identity ?? (await host.identify(request));
+    const identity = prepared?.identity ?? (await host.identify(request, listing));
     admissionIdentity = identity;
     // An ambiguous storage failure retains the exact proposed ACL/receipt.
     // Normal HTTP work retries that barrier before reading or changing it.
@@ -859,6 +865,7 @@ export async function run(
           },
           identity,
           {
+            listing: host.parentListing(request, identity),
             title: host.pageTitle(),
             observed: {
               at: observation?.observed_at,

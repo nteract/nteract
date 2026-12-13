@@ -117,6 +117,9 @@ import { validPageId } from "./registration.ts";
 import { deleteUploadedAssets } from "./image-assets.ts";
 import {
   hasClaimableProjectInvitation,
+  LISTING_HEADER,
+  listingProject,
+  listingSnapshot,
   PROJECT_ACCESS_EMPTY,
   projectAccessStep,
   resolveProjectAccess,
@@ -518,7 +521,7 @@ export class Page {
    * boots this check instead, and each reader's reconcile pass rewrites its
    * own row from this answer.
    */
-  async catalogFromRecord(request: Request) {
+  async catalogFromRecord(request: Request, listing?: unknown) {
     for (;;) {
       const serve = this.startupDecision("catalog");
       if (serve === "document") return null;
@@ -541,7 +544,7 @@ export class Page {
       recordFallback({ record: metadata, creation, projection, reportPending, projectionPending })
     )
       return null;
-    const identity = await this.identify(request);
+    const identity = await this.identify(request, listing);
     const projectAccess =
       identity.principal === metadata?.owner
         ? null
@@ -562,6 +565,7 @@ export class Page {
     if (!stored) return null;
     return json(
       catalogAnswer(effective, identity, {
+        listing: this.parentListing(request, identity),
         title: stored.title,
         observed: { at: stored.observed_at, keep: stored.keep !== false },
         contentUpdatedAt: acceptedTime(activity?.content_updated_at),
@@ -587,7 +591,7 @@ export class Page {
    * and nothing else. This Page verifies each with its own key
    * (asset-uploads.ts, asset-downloads.ts, render-links.ts); the identity it
    * stands for then meets the same checks as any other. */
-  async identify(request: Request) {
+  async identify(request: Request, listing?: unknown) {
     const capability = hostUploadCapability(request);
     const path = new URL(request.url).pathname;
     const download = path === DOWNLOAD_AUTHORIZE_PATH;
@@ -644,7 +648,27 @@ export class Page {
               this.env,
             ));
     if (identity.principal !== this.metadata?.owner && this.metadata) {
-      await this.refreshProjectAccessFor(identity, this.metadata);
+      const metadata = this.metadata;
+      const snapshot =
+        !!listing &&
+        path === "/internal/catalog" &&
+        pageState(metadata) === "active" &&
+        !this.pendingAccess &&
+        !this.pendingLifecycle &&
+        !this.hasOpenSyncSockets()
+          ? listingSnapshot(listing, metadata, identity.principal, this.projectAccessState?.fence)
+          : undefined;
+      if (snapshot !== undefined) {
+        // The listing knows only this caller's Project grant. Never install
+        // it as the Page's lease or let it affect another request or socket.
+        (this.projectAccessResolutions ??= new WeakMap()).set(identity, {
+          owner: metadata.owner,
+          pageId: metadata.pageId,
+          listing: true,
+          snapshot,
+          unavailable: false,
+        });
+      } else await this.refreshProjectAccessFor(identity, metadata);
     }
     if (
       this.supportsHibernation() &&
@@ -655,6 +679,16 @@ export class Page {
       if (check) this.oidcSessionChecks.set(identity, check);
     }
     return identity;
+  }
+
+  /** Only this request's own successful resolution can answer for children.
+   * In particular a failed refresh must never export a previous lease. */
+  parentListing(request: Request, identity: PageIdentity) {
+    if (request.headers.get(LISTING_HEADER) !== "parent") return;
+    const resolved = this.projectAccessResolutions?.get(identity);
+    if (resolved?.snapshot && resolved.snapshot === this.projectAccessForCaller(identity))
+      return listingProject(resolved.snapshot, identity.principal);
+    return undefined;
   }
 
   ensureProjectLease() {

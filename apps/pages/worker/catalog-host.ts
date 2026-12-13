@@ -123,6 +123,12 @@ import {
   projectSpaceTitle,
   updateSpace,
 } from "./catalog-spaces.ts";
+import {
+  CHILD_PROJECT_HEADER,
+  LOCATION_SCAN_HEADER,
+  LISTING_HEADER,
+  type ListingProject,
+} from "./project-access.ts";
 import { listPages, scanCandidates } from "./catalog-listing.ts";
 import {
   completeCreation,
@@ -260,6 +266,12 @@ export class Catalog {
           throw new HttpError(403, "Account access denied");
       }
       const query = catalogFields(await readJson(request));
+      if (query?.confirm_scan !== undefined) {
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        const stamp = this.scans.stamp();
+        return new Response(null, { status: stamp && stamp === query.confirm_scan ? 204 : 409 });
+      }
       if (query?.creation_of !== undefined) {
         // A Page host checking a forwarded creation (Page
         // requireDelegatedCreation): the creator this Catalog reserved the
@@ -276,7 +288,16 @@ export class Catalog {
           owner_name: typeof entry.owner_name === "string" ? entry.owner_name : null,
         });
       }
-      const { entries, contents } = (await this.scans.read(this.storage)).scan;
+      const {
+        scan: { entries, contents },
+        token,
+      } = await this.scans.read(this.storage);
+      const located = (body: unknown) => {
+        const response = json(body);
+        const stamp = this.scans.stamp(token);
+        if (stamp) response.headers.set(LOCATION_SCAN_HEADER, stamp);
+        return response;
+      };
       if (query?.project_content !== undefined) {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw spaceNotFound();
@@ -298,24 +319,32 @@ export class Catalog {
       }
       if (query?.project_pages !== undefined) {
         requireSpaceIdArgument(query.project_pages);
-        return json({
-          pages: [...entries.values()]
-            .filter(
-              (entry) =>
-                entry.state === "active" &&
-                projectOf(entries, entry.page_id) === query.project_pages,
-            )
-            .map((entry) => ({ ...entry, space_id: query.project_pages })),
-        });
+        const pages = [...entries.values()]
+          .filter(
+            (entry) =>
+              entry.state === "active" && projectOf(entries, entry.page_id) === query.project_pages,
+          )
+          .map((entry) => ({ ...entry, space_id: query.project_pages }));
+        // A restore hint on a broken chain is never proof of placement.
+        return pages.every((entry) => deriveLocation(entries, entry.page_id).ok)
+          ? located({ pages })
+          : json({ pages });
       }
       if (query?.children_of !== undefined) {
         if (!validPageId(query.children_of)) throw new HttpError(400, "Invalid children_of");
-        return json({ children: childrenOf(entries, query.children_of) });
+        const children = childrenOf(entries, query.children_of);
+        // A child can exceed the depth bound even if its parent resolves.
+        const parent = deriveLocation(entries, query.children_of);
+        if (!parent.ok || !children.every((id) => deriveLocation(entries, id).ok))
+          return json({ children });
+        const response = located({ children });
+        response.headers.set(CHILD_PROJECT_HEADER, parent.space_id ?? "none");
+        return response;
       }
       if (!validPageId(query?.page_id)) throw new HttpError(400, "Invalid page_id");
       const answer = locationAnswer(entries, query.page_id, contents);
       if (!answer) throw new HttpError(404, "Page not found");
-      return json(answer);
+      return located(answer);
     } catch (error) {
       return errorResponse(error, "catalog-location");
     }
@@ -1074,10 +1103,11 @@ export class Catalog {
   async verifyShared(
     request: Request,
     pageId: string,
+    listing?: ListingProject | "parent",
   ): Promise<VerifySharedResult & { overloaded?: boolean }> {
     const end = timingFor(request).start("verify");
     try {
-      return await this.checkShared(request, pageId);
+      return await this.checkShared(request, pageId, listing);
     } finally {
       end();
     }
@@ -1085,10 +1115,18 @@ export class Catalog {
   async checkShared(
     request: Request,
     pageId: string,
+    listing?: ListingProject | "parent",
   ): Promise<VerifySharedResult & { overloaded?: boolean }> {
     try {
+      const check = forwarded(
+        request,
+        "/internal/catalog",
+        listing && listing !== "parent" ? { page_id: pageId, project: listing } : {},
+      );
+      // forwarded copies neither this header nor the client's request body.
+      if (listing) check.headers.set(LISTING_HEADER, listing === "parent" ? "parent" : "candidate");
       const response = await withTimeout(
-        this.env.PAGES.getByName(pageId).fetch(forwarded(request, "/internal/catalog", {})),
+        this.env.PAGES.getByName(pageId).fetch(check),
         catalogIndexTimeouts.verify,
         "Shared Page check timed out",
       );
