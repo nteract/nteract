@@ -15,7 +15,7 @@
 // applies it and releases it once the embed shows a chart or a sentence that
 // stays.
 import { watchFigure } from "./capture-figure.ts";
-import { figurePreview } from "./figure-preview.ts";
+import { showSavedFigure } from "./saved-figure.ts";
 import type { WordgardReplica } from "./WordgardEditor.tsx";
 import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
@@ -214,6 +214,7 @@ export function viewLifecycle({
           try {
             chart = chunk.mount(canvas, {
               view$: held.view$,
+              syncState$: session?.sync$?.state$,
               card,
               ...(snapshotRasterizer && { snapshotRasterizer }),
               ...(theme && { theme }),
@@ -367,20 +368,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     const session = attrs.session;
     if (session) {
       frame.dom.dataset.opening = "";
-      const picture = figurePreview(
-        session.pageId,
-        session.connection?.view_snapshots,
-        attrs.viewId,
-      );
-      if (picture) {
-        const preview = frame.dom.appendChild(document.createElement("div"));
-        preview.className = "preview-view";
-        const img = preview.appendChild(document.createElement("img"));
-        img.onerror = () => preview.remove();
-        const { style, ...attrs } = picture;
-        Object.assign(img, { loading: "lazy", ...attrs });
-        Object.assign(img.style, style);
-      }
+      showSavedFigure(session, frame.dom, attrs.viewId);
     }
     mounted.set(frame.dom, {
       lifecycle: viewLifecycle({

@@ -22,6 +22,9 @@ import {
   switchMap,
   toArray,
   takeUntil,
+  take,
+  EMPTY,
+  skipWhile,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.ts";
 import { createWideToggle } from "./wide-blocks.ts";
@@ -88,7 +91,38 @@ export type PlanChange = {
   title: boolean;
 };
 export type LoadedDataEntry = { value: DataInput; size: number };
+type SyncState = Observable<{ link?: string } | null | undefined>;
+
+// One new admission, one retry. A hidden embed waits its turn, and a
+// manual Retry, plan replacement or teardown cancels both waits.
+function retryWhenVisible(root: HTMLElement, sync: SyncState) {
+  return sync.pipe(
+    map((state) => state?.link === "connected"),
+    distinctUntilChanged(),
+    skipWhile((connected) => connected),
+    switchMap((connected) =>
+      connected
+        ? new Observable<void>((subscriber) => {
+            const Observer = root.ownerDocument.defaultView?.IntersectionObserver;
+            if (!Observer) {
+              if (root.isConnected) subscriber.next();
+              return;
+            }
+            const observer = new Observer((entries) => {
+              if (entries.some((entry) => entry.isIntersecting) && root.isConnected)
+                subscriber.next();
+            });
+            observer.observe(root);
+            return () => observer.disconnect();
+          })
+        : EMPTY,
+    ),
+    take(1),
+  );
+}
+
 export type AnywidgetMountOptions = {
+  syncState$?: SyncState;
   view$: Observable<ViewProjection>;
   sources: PageSourceStore;
   sourcesAnswer$?: Observable<SourcesAnswerState>;
@@ -279,6 +313,7 @@ export function mount(
         origin: libraryOrigin,
         current: hostLibraryRevision(),
       }),
+    syncState$,
     comments = null,
     card = false,
     // Resolves with the frame rasterizer's text (scripts/build-output.mjs
@@ -544,6 +579,7 @@ export function mount(
                           );
                       };
 
+                      let recovery: import("rxjs").Subscription | undefined;
                       let changes: import("rxjs").Subscription | undefined;
                       // Presentation changes do not change code/input identity.
                       const appearance = theme.subscribe(() =>
@@ -553,6 +589,8 @@ export function mount(
                       button.hidden = true;
                       message.textContent = "Loading view inputs…";
                       root.dataset.outputState = "loading";
+                      delete root.dataset.networkFailure;
+                      button.removeAttribute("title");
                       delete root.dataset.inputError;
                       const plan = latest$.value;
                       const module = plan.view.media_type === MODULE_MEDIA_TYPE;
@@ -885,10 +923,22 @@ export function mount(
                           message.textContent = errorMessage(error);
                           button.disabled = false;
                           button.hidden = false;
+                          if (
+                            syncState$ &&
+                            error instanceof TypeError &&
+                            /failed to fetch|networkerror|load failed/i.test(error.message)
+                          ) {
+                            root.dataset.networkFailure = "";
+                            button.title = error.message;
+                            recovery = retryWhenVisible(root, syncState$).subscribe(() =>
+                              remount$.next(),
+                            );
+                          }
                         }
                       })();
                       return () => {
                         controller.abort();
+                        recovery?.unsubscribe();
                         changes?.unsubscribe();
                         appearance();
                         release();
