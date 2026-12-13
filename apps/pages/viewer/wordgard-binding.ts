@@ -565,11 +565,12 @@ export function applyTextPatches(
 // The binding carries the decoded block forward through the projection
 // lifecycle in wordgard-projection-state.ts. A whole-block read (A.spans +
 // decode) happens when the projection can't be carried: on creation, when the
-// heads moved without this binding seeing the change, for structural or
-// formatting writes (once, as their check), and for remote patches
-// applyTextPatches can't map. Plain local typing and remote plain-text patches
-// update the tree and position maps in place; a local write then checks the
-// native length and the inserted text.
+// heads moved without this binding seeing the change, for structural writes
+// (once, as their check; twice on pure whole-node delete), and for remote
+// patches applyTextPatches can't map. Plain local typing, inline formatting,
+// single hard line breaks, and remote plain-text patches update the tree and
+// position maps in place; a local write then checks the native length and the
+// inserted text.
 //
 // `verify` makes every local write read the block: mark and format positions
 // come from that read instead of offset arithmetic, and the result must equal

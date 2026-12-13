@@ -17,7 +17,7 @@ stays in this directory of the nteract monorepo.
 | Offline work | Each client's local replica | Edits made offline merge when the client reconnects |
 | Stored content | Automerge documents | The only source of truth for document content. No stored Markdown. Page tags are not content: they live only in D1 ([Where state lives](DEPLOYMENT.md#where-state-lives)) |
 | Sync | Plain Automerge sync messages over a WebSocket | No Repo layer, no Subduction |
-| Host | One host per document family: a Page's host holds the Page, its comments and its sources documents | Identity, access, admission, persistence, receipts |
+| Host | One host per document family: a Page's host holds the Page, its comments, its sources and its views documents | Identity, access, admission, persistence, receipts |
 | Document type | A type module: `type` plus integer `format` | Genesis, admission checks, projections for readers |
 | Rich text | Wordgard tree, memory only | Decoded from Automerge spans. No ProseMirror |
 | Change flow | Automerge bytes, then patches, then a projection stream, then views | The same shape as nteract notebooks. Derived state lives in RxJS streams outside React |
@@ -42,10 +42,11 @@ To people and agents, a Page is one flow of nodes: paragraphs, headings,
 lists, images, views and dataframes in order. Blocks are an internal storage
 detail that keeps per-block work bounded: resolving 1,000 paragraphs costs 3 ms
 in blocks of 100 versus 33 ms in one block (3 ms versus 350 ms at 10,000), and
-in the editor a line break costs 17 ms at 16 KB versus 199 ms at 115 KB. Blocks
-are hidden from the agent contract (no block IDs are addressed or returned). A
-Page made in the browser or built by agent appends stays in one block until it
-grows large, when a new block starts on append only; existing text is never
+structural block rewrites scale with block size. Blocks are hidden from the
+agent contract (no block IDs are addressed or returned). Unanchored agent
+appends and prepends already start a new block once the edge block passes
+`MAX_FLOW_BLOCK_LENGTH` (16,384 UTF-16 units,
+[model/flow-placement.ts](model/flow-placement.ts)); existing text is never
 split automatically, and multi-block Pages need no migration.
 
 Merge invariants every reader follows:
@@ -74,38 +75,49 @@ Merge invariants every reader follows:
    nodes. Because requests already name the revision handle, this changes no
    request shape.
 2. **Editor tree-carry and bounded block storage.** The host reads each block
-   once per batch ([model/block-reads.ts](model/block-reads.ts)), but the
-   editor still re-reads the whole block for every structural or formatting
-   write ([viewer/wordgard-binding.ts](viewer/wordgard-binding.ts)): one
-   block of ~115 KB costs ~199 ms per line break (17 ms at 16 KB), with
-   `A.spans` alone costing ~80 ms on 100,000 units and called twice per
-   structural write. Carry the editor's tree through structural and formatting
-   writes as it already does for typing, then re-measure. Keep blocks as the
-   bounded storage unit and start a new block on append only when a block gets
-   large; never split existing text automatically (splitting detaches comments
-   on the moved tail and drops in-flight edits).
+   once per batch ([model/block-reads.ts](model/block-reads.ts)). In the editor
+   ([viewer/wordgard-binding.ts](viewer/wordgard-binding.ts)), plain typing,
+   inline formatting (`plain` branch), and hard line breaks (`singleLineBreak`)
+   already carry the in-memory tree with zero `A.spans` reads, and hierarchical
+   projection diffs ([viewer/wordgard-projection.ts](viewer/wordgard-projection.ts))
+   reuse untouched subtrees. General structural writes (Enter/splits, headings,
+   lists, tables, cross-node deletes) still read `A.spans` once via
+   `updateSpansExactly` (twice on pure whole-node deletes) because
+   `A.updateSpans` can misstore markers when writing an in-memory decoded tree.
+   Carry the editor's tree through structural writes once marker storage no
+   longer needs that re-read, and keep blocks as the bounded storage unit:
+   unanchored agent appends/prepends already start a new block past 16,384
+   UTF-16 units ([model/flow-placement.ts](model/flow-placement.ts)); never
+   split existing text automatically (splitting detaches comments on the moved
+   tail and drops in-flight edits).
    - **Per-Page passage limits:** Passage operations cap block size at 262,144
-     UTF-16 units ([model/replace-match.ts](model/replace-match.ts)). Raising
-     that waits on a target-scope guard
-     ([model/passage-edits.ts](model/passage-edits.ts)) that does not clone
-     the whole document. In-place inserts, `replace_nodes` and `move_nodes`
-     share a 3,000,000-unit per-batch read budget
+     UTF-16 units ([model/replace-match.ts](model/replace-match.ts)).
+     `guardPassageEdits` ([model/passage-edits.ts](model/passage-edits.ts))
+     skips `revisionSnapshot` and `A.diff` at the same revision, while
+     stale-revision checks still snapshot via `A.clone(A.view(...))` and dry
+     runs still clone the document. In-place inserts, `replace_nodes` and
+     `move_nodes` share a 3,000,000-unit per-batch read budget
      ([model/insert-in-place.ts](model/insert-in-place.ts)).
 3. **Cross-block seams.** Blocks are hidden from the agent contract, so multi-block
-   Pages need no migration and the host never joins blocks on its own. Fix the
-   seams that still stop at an internal block edge:
-   - Allow browser selections and comment selections to cross an internal block
+   Pages need no migration and the host never joins blocks on its own. Because
+   agent appends now split at 16,384 UTF-16 units, long agent-authored Pages
+   hit multiple `<WordgardEditor>` instances in the browser. Fix the seams that
+   still stop at an internal block edge:
+   - Allow browser selections, comment selections (`model/comments.ts`
+     `selectionContext` currently detaches when `a.blockId !== b.blockId`),
+     arrow navigation, Backspace/Delete, and `Mod-A` to cross an internal block
      edge.
-   - Start a new block on append only when a block grows large, keeping existing
-     nodes and comment anchors untouched.
+   - Start a new block on browser append (`writingContinuation`) when the last
+     block grows past `MAX_FLOW_BLOCK_LENGTH`, keeping existing nodes and
+     comment anchors untouched.
 4. **Harden `move_nodes`.** Block-ID agent addressing is retired from the agent
    contract so the block key stays internal to storage, sync, presence wire,
-   and the comments document.
-   - **Open details on `move_nodes`:** (a) Journal Page and comment-anchor
-     rewrites in one entry to close the restart window between the two writes;
-     (b) run a concurrent-writer eval alongside typing into moved nodes;
-     (c) decide whether a move crossing a comment thread's edge should refuse
-     instead of detaching and reporting it.
+   and the comments document. Page edits and companion comment-anchor rewrites
+   now commit in a single journal entry ([worker/mutations.ts](worker/mutations.ts)).
+   - **Open details on `move_nodes`:** (a) Run a concurrent-writer eval
+     alongside browser typing, comments, and agent passage edits into moved
+     nodes; (b) decide whether a move crossing a comment thread's edge should
+     refuse instead of detaching and reporting it.
 5. **Older-format read-only serving and in-place upgrade.** Host records stamp
    `documentFormats`, and the viewer keeps cached copies readable and copyable
    when a format is refused ([viewer/format-gate.ts](viewer/format-gate.ts)).
@@ -114,10 +126,11 @@ Merge invariants every reader follows:
    one under the same Page.
 6. **Second document type.** Plain sync already runs on the document-type
    boundary ([worker/document-modules.ts](worker/document-modules.ts)), with
-   `pages.page`, `pages.comments`, and `pages.sources`
-   ([model/sources-doc.ts](model/sources-doc.ts)) as its first modules.
+   `pages.page`, `pages.comments`, `pages.sources`
+   ([model/sources-doc.ts](model/sources-doc.ts)), and `pages.view`
+   ([model/view-doc.ts](model/view-doc.ts)) as its first modules.
    Notebook documents (`NotebookDoc`, `RuntimeStateDoc`, `CommsDoc`,
-   `CommentsDoc`) are the next types to host on this boundary.
+   `CommentsDoc`) are the next cross-product types to host on this boundary.
 
 ### Delete
 
@@ -150,8 +163,8 @@ records the node addresses agents use.
 - **A Project moves by copy, through the agent edge.**
   `scripts/project-transfer.mjs` reads a Project from one target's `/mcp` and
   writes it to another's, copying content, titles, images, dataframes and the
-  Page tree (not comments, sharing, Trash or history). Copying is optional and
-  not a gate.
+  Page tree (not comments, sources, views, sharing, Trash or history). Copying
+  is optional and not a gate.
 - **A deployment from the release package belongs to its operator.** It takes
   builds of `main` and can hold documents people use.
   Do not reset it or delete from it. Any change on `main` that stops a stored
@@ -166,8 +179,9 @@ records the node addresses agents use.
 - **A retry of a write that landed returns its receipt.** An agent never learns
   from a refusal that its own write landed.
 - **A revision handle belongs to a document, not to a Page.** Each document's
-  host issues its own handles (`r<n>`, `c<n>`, `s<n>`). Handles are for the
-  agent edge; browsers sync with Automerge heads.
+  host issues its own handles (`r<n>`, `c<n>`, `s<n>`, and `view_revision` on
+  view receipts). Handles are for the agent edge; browsers sync with Automerge
+  heads.
 - **Tool schemas stay in a portable JSON Schema subset.** No `oneOf`, `anyOf`,
   `allOf`, `const` or `$ref`; enforced by test.
 - **No parity work.** No byte-for-byte comparison with an earlier encoder, no
