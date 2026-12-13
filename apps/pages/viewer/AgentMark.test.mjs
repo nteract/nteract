@@ -80,6 +80,7 @@ test("marks render as decorative SVG with gradients scoped per instance", () => 
     ),
   );
   assert.match(html, /<svg[^>]*aria-hidden="true"/);
+  assert.match(html, /style="width:16px;height:16px"/);
   const ids = [...html.matchAll(/linearGradient[^>]*id="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(ids.length, 2);
   assert.notEqual(ids[0], ids[1], "two marks on one screen don't share gradient ids");
@@ -102,9 +103,10 @@ test("agentIconFor accepts canonical catalog icons and AgentIcon renders a decor
   for (const rejected of ["microphone", "Mic", "not-in-catalog", "", null, undefined, 42])
     assert.equal(agentIconFor(rejected), null, String(rejected));
 
-  const html = renderToStaticMarkup(createElement(AgentIcon, { icon: "mic", size: 13 }));
+  const html = renderToStaticMarkup(createElement(AgentIcon, { icon: "mic", size: 10 }));
   assert.match(html, /<svg[^>]*class="agent-icon agent-icon-mic"/);
-  assert.match(html, /width="13" height="13"/);
+  assert.match(html, /width="10" height="10"/);
+  assert.match(html, /style="width:10px;height:10px"/);
   assert.match(html, /stroke="currentColor"/);
   assert.match(html, /aria-hidden="true"/);
   assert.equal(renderToStaticMarkup(createElement(AgentIcon, { icon: "unknown" })), "");
