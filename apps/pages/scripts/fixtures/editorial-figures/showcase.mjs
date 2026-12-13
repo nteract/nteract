@@ -27,7 +27,7 @@ const css = `
 .study .track small {font-size:11px;color:inherit}
 @container (width < 35px) { .study .track small {display:none} }
 .study .pools .row {cursor:crosshair;padding-block:3px}
-.study .row[aria-current=true] {background:var(--muted)}
+.study .row[aria-selected=true] {background:var(--muted)}
 .study .pools .row:focus-visible,.study .trace:focus-visible{outline:1px solid var(--ring)}
 .study .row code {font:12px ui-monospace,monospace}
 .study .grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:15px}
@@ -40,7 +40,7 @@ const css = `
 .study .trace svg {display:block}
 .study .read {display:grid;gap:2px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));font-size:12px}
 .study .read b,.study .row b {white-space:nowrap}
-.study .read div {display:flex;justify-content:space-between;gap:4px}
+.study .read > span {display:flex;justify-content:space-between;gap:4px}
 .study .flags .row {grid-template-columns:minmax(225px,42%) 1fr 40px}
 .study .long .row {grid-template-columns:minmax(189px,35%) 1fr 56px}
 .study .stats {display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
@@ -138,6 +138,17 @@ function Pools({ p, d }) {
     row = p[index],
     max = Math.max(...p.map((r) => r[1] || 0));
   const pct = (v) => v.toFixed(1) + "%";
+  const describe = (r) =>
+    flags
+      ? r[0] + " · " + r[2] + " blocked · " + (r[1] - r[2]) + " suspicious"
+      : r.name +
+        " · " +
+        pct(r.fail) +
+        " failed · " +
+        pct(r.mixed) +
+        " mixed · " +
+        pct(r.pass) +
+        " passed";
   return h(
     Fragment,
     null,
@@ -150,7 +161,11 @@ function Pools({ p, d }) {
     ),
     h(
       "div",
-      { className: "comparison pools " + (flags ? "flags" : d.number === 14 ? "long" : "") },
+      {
+        role: "listbox",
+        "aria-label": d.title,
+        className: "comparison pools " + (flags ? "flags" : d.number === 14 ? "long" : ""),
+      },
       ...p.map((r, i) =>
         h(
           "div",
@@ -158,17 +173,23 @@ function Pools({ p, d }) {
             className: "row",
             key: r.name || r[0],
             tabIndex: i === index ? 0 : -1,
-            "aria-current": i === index,
+            role: "option",
+            "aria-label":
+              describe(r) + (flags ? " · " + r[1] + " total" : " · mean pass rate " + r.mean),
+            "aria-selected": i === index,
             onPointerEnter: () => set(i),
-            onClick: () => set(i),
+            onClick: (e) => e.currentTarget.focus(),
             onFocus: () => set(i),
             onKeyDown: (e) => {
-              const n = ["ArrowUp", "ArrowDown"].indexOf(e.key);
-              if (n < 0) return;
+              const next = {
+                ArrowUp: (i + p.length - 1) % p.length,
+                ArrowDown: (i + 1) % p.length,
+                Home: 0,
+                End: p.length - 1,
+              }[e.key];
+              if (next == null) return;
               e.preventDefault();
-              e.currentTarget.parentElement.children[
-                (i + (n ? 1 : -1) + p.length) % p.length
-              ].focus();
+              e.currentTarget.parentElement.children[next].focus();
             },
           },
           h("code", null, r.name || r[0]),
@@ -187,20 +208,7 @@ function Pools({ p, d }) {
         ),
       ),
     ),
-    h(
-      FigureReadout,
-      { "aria-live": "polite" },
-      flags
-        ? row[0] + " · " + row[2] + " blocked · " + (row[1] - row[2]) + " suspicious"
-        : row.name +
-            " · " +
-            pct(row.fail) +
-            " failed · " +
-            pct(row.mixed) +
-            " mixed · " +
-            pct(row.pass) +
-            " passed",
-    ),
+    h(FigureReadout, null, describe(row)),
   );
 }
 function Hist({ p, d }) {
@@ -212,13 +220,7 @@ function Hist({ p, d }) {
   return h(
     Fragment,
     null,
-    h(
-      FigureLegend,
-      null,
-      key("Mixed · " + p.mixed + "%"),
-      key("All or none", grey),
-      p.trained ? "Training set · " + p.trained + "%" : null,
-    ),
+    h(FigureLegend, null, key("Mixed · " + p.mixed + "%"), key("All or none", grey)),
     h(Chart, {
       draw: (w) => ({
         height: 183,
@@ -244,7 +246,11 @@ function Hist({ p, d }) {
     h(
       FigureReadout,
       null,
-      "Mean pass rate " + p.mean + "% · Bar heights show the share of tasks (%)",
+      "Mean pass rate " +
+        p.mean +
+        "%" +
+        (p.trained == null ? "" : " · Training set " + p.trained + "%") +
+        " · Bar heights show the share of tasks (%)",
     ),
   );
 }
@@ -319,6 +325,7 @@ function Group({ g }) {
 }
 function Lift({ g }) {
   const rows = g.rows.map(([name, v, lo, hi, n]) => ({ name, v, lo, hi, n }));
+  const describe = (r) => r.name + " · n = " + r.n + "\n95% CI ≈ " + r.lo + " to " + r.hi + " pp";
   return h(
     "div",
     null,
@@ -335,6 +342,7 @@ function Lift({ g }) {
           Plot.ruleX([0], { strokeDasharray: "3 3" }),
           Plot.ruleY(rows, { y: "name", x1: "lo", x2: "hi", strokeWidth: 2 }),
           Plot.dot(rows, {
+            ariaLabel: (r) => describe(r) + " · lift " + r.v + " pp",
             y: "name",
             x: "v",
             fill: (r) => (r.lo < 0 ? base : ink),
@@ -348,7 +356,7 @@ function Lift({ g }) {
               y: "name",
               fill: base,
               stroke: ink,
-              title: (r) => r.name + " · n = " + r.n + "\n95% CI ≈ " + r.lo + " to " + r.hi + " pp",
+              title: describe,
             }),
           ),
           Plot.text(rows, {
@@ -450,6 +458,8 @@ function Trace({ g, d }) {
             ArrowRight: next,
             ArrowUp: next,
             ArrowDown: prev,
+            PageUp: steps[Math.min(i + 10, steps.length - 1)],
+            PageDown: steps[Math.max(i - 10, 0)],
             Home: steps[0],
             End: steps.at(-1),
           }[e.key];
@@ -485,11 +495,11 @@ function Trace({ g, d }) {
       null,
       h("strong", null, label),
       h(
-        "div",
+        "span",
         { className: "read" },
         ...readings.map(([name, value], i) =>
           h(
-            "div",
+            "span",
             { key: name },
             key(name, color(i), dash(i) ? "dashed" : "line"),
             h("b", null, value),

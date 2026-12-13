@@ -370,6 +370,7 @@ function Trace() {
     h(FigureHeader, {title:"Validation score", meta:"Percent"}),
     h(LineChart, { data, xAccessor:"step", yAccessor:"score", stroke:"var(--foreground)", responsiveWidth:true, height:180 }),
     h("input", {type:"range", "aria-label":"Step", min:0, max:data.length-1, value:i,
+      "aria-valuetext":"Step " + i + " · " + data[i].score + "%",
       onChange:e => select(e.target.valueAsNumber)}),
     h(FigureReadout, null, "Step " + i + " · " + data[i].score + "%"));
 }
@@ -400,7 +401,9 @@ function Distribution() {
     const draw = () => node.replaceChildren(Plot.plot({
       width:node.clientWidth, height:165, color:{type:"identity"},
       x:{label:"Wins", type:"band"}, y:{label:"Tasks", grid:true},
-      marks:[Plot.barY(data, {x:"wins", y:"count", fill:d => ["0","4"].includes(d.wins) ? muted : ink})]
+      marks:[Plot.barY(data, {x:"wins", y:"count", tip:true,
+        ariaLabel:d => d.wins + " wins · " + d.count + " tasks",
+        fill:d => ["0","4"].includes(d.wins) ? muted : ink})]
     }));
     const observer = new ResizeObserver(draw);
     observer.observe(node);

@@ -108,8 +108,15 @@ async function call(operation, args) {
   const response = await client.post("/api/tools", {
     headers: { Origin: origin },
     data: { operation, arguments: args },
-    failOnStatusCode: true,
   });
+  if (!response.ok())
+    throw new Error(
+      operation +
+        " failed with HTTP " +
+        response.status() +
+        " " +
+        (await response.text()).slice(0, 300),
+    );
   const result = await response.json();
   if (result.error) throw new Error(operation + " failed " + JSON.stringify(result.error));
   return result;
@@ -121,10 +128,9 @@ try {
   if (redirect.origin !== origin || redirect.pathname !== "/dev/oidc/authorize") {
     throw new Error("Start the local Pages dev server with its built-in issuer.");
   }
-  await client.get(redirect.href, { failOnStatusCode: true });
-  const guideText = await (
-    await client.get("/llms/figures.txt", { failOnStatusCode: true })
-  ).text();
+  const session = await client.get(redirect.href);
+  if (!session.ok()) throw new Error("Local dev sign-in failed");
+  const guideText = await (await client.get("/llms/figures.txt")).text();
   const examples = Array.from(guideText.matchAll(/```js\n([\s\S]*?)\n```/g), (m) => m[1]);
   if (examples.length !== 3) throw new Error("Expected three examples in the figures guide.");
 
@@ -146,6 +152,7 @@ try {
   );
 
   for (const [index, { page_id, revision }] of pages.entries()) {
+    // Sources and views have their own revisions. Only the final insert batch edits the Page body.
     const edit = (operations) =>
       call("edit_page", {
         page_id,
