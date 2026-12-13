@@ -10,9 +10,8 @@ import {
   Observable,
   catchError,
   distinctUntilChanged,
-  filter,
   fromEvent,
-  map,
+  scan,
   merge,
   of,
   switchMap,
@@ -32,28 +31,32 @@ type Candidate = { id: string; preview: Observable<BootPreviewData> };
 
 // null cancels a candidate. Ignore events within a link and synthetic
 // pointer exits on touch release (which precede the click).
-function target(event: Event): Target | null | undefined {
+function target(current: Target | null, event: Event): Target | null {
   if (document.visibilityState !== "visible" || !(event.target instanceof Element)) return null;
   const link = event.target.closest<HTMLElement>("[data-warm-page]");
   const id = link?.dataset.warmPage;
   const pointer = event as PointerEvent;
   switch (event.type) {
     case "pointerover":
-      if (pointer.pointerType !== "mouse") return undefined;
+      if (pointer.pointerType !== "mouse") return current;
       return id ? { id, delay: 80 } : null;
     case "pointerout":
       if (
         pointer.pointerType !== "mouse" ||
         (pointer.relatedTarget instanceof Node && link?.contains(pointer.relatedTarget))
       )
-        return undefined;
+        return current;
       return null;
     case "pointerdown":
-      if (pointer.pointerType !== "touch") return undefined;
+      if (pointer.pointerType !== "touch") return current;
       return id && pointer.isPrimary ? { id, delay: 0 } : null;
     case "focusin":
-      if (!event.target.matches(":focus-visible")) return undefined;
+      if (!event.target.matches(":focus-visible")) return current;
       return id ? { id, delay: 80 } : null;
+    case "focusout":
+      // On click the old input or link loses focus after pointerdown.
+      // Only leaving the candidate itself (e.g. Tab) retires its read.
+      return id === current?.id ? null : current;
     default:
       return null;
   }
@@ -117,9 +120,11 @@ export function preparedPreviews(
       return dwell.pipe(
         switchMap(() => {
           const preview = read(next.id).pipe(
-            takeUntil(timer(LIFE, scheduler)),
             catchError(() => EMPTY),
             shareReplay({ bufferSize: 1, refCount: true }),
+            // Bound each subscription. A click just before expiry gets
+            // its own window for discovery to replace the image.
+            takeUntil(timer(LIFE, scheduler)),
           );
           return preview.pipe(ignoreElements(), startWith({ id: next.id, preview }), endWith(null));
         }),
@@ -143,10 +148,7 @@ export function watchDashboard(principal: string, eligible: (id: string) => bool
       "visibilitychange",
     ].map((name) => fromEvent(document, name)),
     fromEvent(window, "pagehide"),
-  ).pipe(
-    map(target),
-    filter((next) => next !== undefined),
-  );
+  ).pipe(scan(target, null));
   const subscription = preparedPreviews(targets, (id) =>
     eligible(id) ? prepare(id, principal) : EMPTY,
   ).subscribe((value) => {

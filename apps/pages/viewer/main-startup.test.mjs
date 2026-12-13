@@ -3586,6 +3586,52 @@ for (const when of ["closing", "rereading", "refreshed", "unrelated"]) {
   });
 }
 
+for (const [from, gesture] of [
+  ["search", "pointerdown"],
+  ["another link", "pointerover"],
+  ["candidate", "tab"],
+]) {
+  test(`dashboard focus transfer from ${from} during ${gesture}`, async (t) => {
+    cleanUp(t);
+    history.replaceState(null, "", "/");
+    t.mock.method(localCatalog, "list", async () => []);
+    globalThis.__openPage = () => new Promise(() => {});
+    const path = `/api/pages/${PREVIEW_PAGE}/open-preview`;
+    const app = await boot(signedIn, previewCatalog, {
+      connect: () => new Promise(() => {}),
+      paths: { [path]: () => previewAnswer("one") },
+    });
+    await settle();
+    const row = document.querySelector("a.index-row-link");
+    const other = document.createElement(from === "another link" ? "a" : "input");
+    if (from === "another link") {
+      other.href = "#";
+      other.dataset.warmPage = "other";
+    }
+    document.body.append(other);
+    t.after(() => other.remove());
+    await act(() => {
+      if (gesture === "tab") row.focus();
+      else {
+        other.focus();
+        row.dispatchEvent(
+          Object.assign(new window.Event(gesture, { bubbles: true }), {
+            pointerType: gesture === "pointerdown" ? "touch" : "mouse",
+            isPrimary: true,
+          }),
+        );
+      }
+    });
+    await settle();
+    assert.equal(toolCalls(app, path), 1);
+    await act(() => {
+      (gesture === "tab" ? other : row).focus();
+    });
+    await openRow("Private plan");
+    assert.equal(document.body.textContent.includes(SECRET), gesture !== "tab");
+  });
+}
+
 test("scrolling cancels a dashboard touch read and a later click cannot reuse it", async (t) => {
   cleanUp(t);
   history.replaceState(null, "", "/");

@@ -70,3 +70,63 @@ for (const when of ["before", "after"]) {
     assert.equal(boot.visible("p", "owner"), fresh);
   });
 }
+
+test("a click just before expiry keeps the painted preview until fresh discovery", () => {
+  const clock = new VirtualTimeScheduler();
+  const targets = new Subject();
+  const replies = new Subject();
+  const boot = new BootPreview();
+  const route = { pageId: "p", principal: "owner" };
+  const old = { title: "Warmed", blocks: [] },
+    fresh = { title: "Fresh", blocks: [] };
+  const shown = () => visiblePreview(boot.store.snapshot(), route, boot.prepared.snapshot());
+  let candidate;
+  const watch = preparedPreviews(targets, () => replies, clock).subscribe((value) => {
+    candidate = value;
+  });
+  targets.next({ id: "p", delay: 80 });
+  clock.schedule(() => replies.next(old), 220);
+  clock.schedule(() => {
+    boot.start(
+      "p",
+      { answer: new Promise(() => {}), onInvalidate: () => () => {} },
+      candidate.preview,
+    );
+    boot.dispatch({ type: "session", principal: "owner" });
+    watch.unsubscribe();
+    assert.equal(shown(), old);
+  }, 2030);
+  clock.schedule(() => assert.equal(shown(), old), 2081);
+  clock.schedule(() => {
+    boot.dispatch({ type: "resolved", ...route, preview: fresh });
+    assert.equal(shown(), fresh);
+    assert.equal(replies.observed, false);
+  }, 2170);
+  clock.flush();
+});
+
+test("stalled discovery cannot hold a passive reply indefinitely", () => {
+  const clock = new VirtualTimeScheduler();
+  const targets = new Subject();
+  const replies = new Subject();
+  const boot = new BootPreview();
+  let candidate;
+  const watch = preparedPreviews(targets, () => replies, clock).subscribe((value) => {
+    candidate = value;
+  });
+  targets.next({ id: "p", delay: 0 });
+  replies.next({ title: "Warmed", blocks: [] });
+  clock.schedule(() => {
+    boot.start(
+      "p",
+      { answer: new Promise(() => {}), onInvalidate: () => () => {} },
+      candidate.preview,
+    );
+    watch.unsubscribe();
+    assert.ok(boot.prepared.snapshot());
+  }, 1000);
+  clock.flush();
+  assert.equal(clock.frame, 3000);
+  assert.equal(replies.observed, false);
+  assert.equal(boot.prepared.snapshot(), undefined);
+});

@@ -676,7 +676,9 @@ export async function run(
         page_id: metadata.pageId,
         identity: { principal: identity.principal },
         preview,
-        view_snapshots: view ? await currentSnapshots(host, [view]) : undefined,
+        view_snapshots: view
+          ? await currentSnapshots(host, [view]).catch(() => undefined)
+          : undefined,
       });
     }
     // Breadcrumb enrichment is a passive read. Do not claim invitations,

@@ -1224,6 +1224,16 @@ test("saved previews are writer-only Page images, current on connect and explici
   );
   const passive = await h.call(h.host, "/internal/open-preview", {});
   assert.deepEqual(passive.body.view_snapshots, { daily: { light: saved.body } });
+  const get = h.storage.get.bind(h.storage);
+  const unavailable = t.mock.method(h.storage, "get", async (key) => {
+    if (key === "host/view-snapshot/daily") throw new Error("Snapshot store unavailable");
+    return get(key);
+  });
+  const textOnly = await h.call(h.host, "/internal/open-preview", {});
+  unavailable.mock.restore();
+  assert.equal(textOnly.status, 200);
+  assert.deepEqual(textOnly.body.preview, passive.body.preview);
+  assert.equal(textOnly.body.view_snapshots, undefined);
   const read = async (host = h.host) =>
     (await h.tool(host, "read_page", { view_id: "daily" })).body.view;
   assert.deepEqual((await read()).snapshot, saved.body);
