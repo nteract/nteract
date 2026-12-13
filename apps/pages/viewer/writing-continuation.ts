@@ -1,7 +1,7 @@
 import { GardState } from "wordgard/state";
 import { appendBlock } from "../model/page.ts";
 import { orderedBlockIds } from "../model/order.ts";
-import { isBlankBlock } from "../model/richtext-format.ts";
+import { isBlankBlock, MAX_FLOW_BLOCK_LENGTH } from "../model/richtext-format.ts";
 import { elements } from "./wordgard-model.ts";
 import { createWordgardBinding } from "./wordgard-binding.ts";
 import { atContinuation, continueAtEnd } from "./wordgard-leave-block.ts";
@@ -80,6 +80,9 @@ function continueInBlock(session: ContinuationSessionLike, id: string, blank: bo
  * - A Page with no block gets its first block.
  * - A last block that is blank, or ends in an empty paragraph, is left as it
  *   is: the caret goes in that paragraph. Repeated activation writes nothing.
+ * - A non-blank last block at or past MAX_FLOW_BLOCK_LENGTH starts a new empty
+ *   block after it, keeping existing nodes and comment anchors untouched and
+ *   per-block editor/host work bounded.
  * - Otherwise one empty paragraph is added after the block's last node.
  *   Existing nodes keep their markers, so node ids and comment anchors stay.
  *
@@ -109,7 +112,9 @@ export function writingContinuation(
   if (!session?.alive || !session.canWrite) return null;
   const id = orderedBlockIds(session.doc).at(-1);
   if (!id || failed?.(id)) return newBlock(session);
-  const blank = isBlankBlock(session.doc.blocks[id]);
+  const block = session.doc.blocks[id];
+  const blank = isBlankBlock(block);
+  if (!blank && (block?.richText?.length ?? 0) >= MAX_FLOW_BLOCK_LENGTH) return newBlock(session);
   const view = editorOf?.(id);
   if (view && !view.state.readOnly) {
     const spec = continueAtEnd(view.state, { blank });

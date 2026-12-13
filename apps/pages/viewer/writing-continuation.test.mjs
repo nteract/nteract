@@ -7,6 +7,7 @@ import { blockMarkdown, textPath } from "../model/richtext.ts";
 import { nodeAddresses } from "../model/addresses.ts";
 import { decode } from "./wordgard-model.ts";
 import { isEmptyPage, writingContinuation } from "./writing-continuation.ts";
+import { MAX_FLOW_BLOCK_LENGTH } from "../model/richtext-format.ts";
 
 function session(markdown = "") {
   let doc = A.from(createPageData({ pageId: "continuation_fixture", title: "Test" }));
@@ -203,6 +204,27 @@ test("a last block the Page shows as a notice gets a new block after it instead"
     writingContinuation(current, { editorOf: () => null, failed: (block) => block === id }),
     next,
     "the new block is reused",
+  );
+  assert.equal(current.changes, 1);
+});
+
+test("a last block at or past MAX_FLOW_BLOCK_LENGTH starts a new block on append", () => {
+  const big = "x".repeat(MAX_FLOW_BLOCK_LENGTH);
+  const current = session(big),
+    id = orderedBlockIds(current.doc)[0];
+  const before = current.doc.blocks[id].richText;
+  const next = writingContinuation(current);
+  assert.ok(next && next !== id);
+  assert.deepEqual(orderedBlockIds(current.doc), [id, next]);
+  assert.equal(
+    current.doc.blocks[id].richText,
+    before,
+    "existing nodes and anchors in the large block are untouched",
+  );
+  assert.equal(
+    writingContinuation(current),
+    next,
+    "repeating Continue writing reuses the new empty block",
   );
   assert.equal(current.changes, 1);
 });

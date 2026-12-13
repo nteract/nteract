@@ -1,6 +1,7 @@
 import { Plot } from "wordgard/doc";
 import { GardSelection } from "wordgard/state";
 import { DisplayMath } from "../model/math-nodes.ts";
+import { editorFor } from "./editor-focus.ts";
 import {
   CodeBlock,
   PagesDataframe,
@@ -19,6 +20,15 @@ export type FinalBlock = { node: WGNode; from: number; to: number };
 export type LeaveBlockTarget = {
   state: GardState;
   moveVertically?: Wordgard["moveVertically"];
+};
+export type CrossBlockDirection = "up" | "down" | "left" | "right";
+export type CrossBlockEditorLike = {
+  state: GardState;
+  composing?: boolean;
+  contentDOM?: HTMLElement | null;
+  moveVertically?: Wordgard["moveVertically"];
+  dispatch: Wordgard["dispatch"];
+  focus: Wordgard["focus"];
 };
 export type ClickBelowTarget = {
   state: GardState;
@@ -179,5 +189,83 @@ export function clickBelowFinalBlock(target: ClickBelowTarget, event: MouseEvent
   event.preventDefault();
   target.dispatch(addLine(final.to));
   target.focus();
+  return true;
+}
+
+/**
+ * The next (`step = 1`) or previous (`step = -1`) mounted, focusable block
+ * editor in the same Page article, skipping non-editor notice blocks.
+ */
+export function adjacentBlockEditor(
+  contentDOM: Element | null | undefined,
+  step: -1 | 1,
+): Wordgard | null {
+  let section = contentDOM?.closest?.(".page-block[data-block-id]") ?? null;
+  while (section) {
+    section = step > 0 ? section.nextElementSibling : section.previousElementSibling;
+    if (!section?.matches?.(".page-block[data-block-id]")) continue;
+    const candidate = editorFor(section.querySelector("wg-content"));
+    if (!candidate) continue;
+    if (candidate.state.readOnly && (candidate.contentDOM?.tabIndex ?? -1) < 0) continue;
+    return candidate;
+  }
+  return null;
+}
+
+/**
+ * Step focus and selection across an internal Page block boundary on arrow
+ * keys when the caret (or selected edge leaf node) has nowhere further to move
+ * inside the current block. Returns false when motion stays inside this block
+ * or no adjacent focusable block exists, so Wordgard's own motion or
+ * `leaveFinalBlock` handles it.
+ */
+export function stepAcrossBlock(
+  target: CrossBlockEditorLike,
+  direction: CrossBlockDirection,
+  adjacent: (step: -1 | 1) => CrossBlockEditorLike | null | undefined,
+): boolean {
+  if (target.composing) return false;
+  const { state } = target;
+  const { selection } = state;
+  const isText = selection instanceof GardSelection.Text;
+  const isNode = selection instanceof GardSelection.Node;
+  if (isText) {
+    if (!selection.empty) return false;
+  } else if (!isNode) {
+    return false;
+  }
+  const forward = direction === "down" || direction === "right";
+  const vertical = direction === "up" || direction === "down";
+  if (vertical) {
+    const start = isText
+      ? selection
+      : GardSelection.cursor(forward ? selection.to : selection.from);
+    const moved = target.moveVertically?.(start, forward, undefined, true);
+    if (moved) {
+      const movedInside =
+        moved instanceof GardSelection.Node
+          ? forward
+            ? moved.to > selection.to
+            : moved.from < selection.from
+          : forward
+            ? moved.head > start.head
+            : moved.head < start.head;
+      if (movedInside) return false;
+    }
+  } else {
+    const edge = GardSelection.near(state, forward ? state.doc.length : 0, forward ? -1 : 1);
+    const atEdge = forward ? selection.to >= edge.to : selection.from <= edge.from;
+    if (!atEdge) return false;
+  }
+  const next = adjacent(forward ? 1 : -1);
+  if (!next) return false;
+  if (next.state.readOnly && (next.contentDOM?.tabIndex ?? -1) < 0) return false;
+  const landing = GardSelection.near(
+    next.state,
+    forward ? 0 : next.state.doc.length,
+    forward ? 1 : -1,
+  );
+  next.dispatch({ selection: landing, scrollIntoView: true, userEvent: "select" });
+  next.focus();
   return true;
 }

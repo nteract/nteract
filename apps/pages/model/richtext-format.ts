@@ -7,6 +7,12 @@ export { safeUrl } from "./marks.ts";
 
 export const textPath = (id: string): ["blocks", string, "richText"] => ["blocks", id, "richText"];
 
+/** Soft ceiling (UTF-16 units) for appending into an existing edge block.
+ * Past this size, unanchored appends (agent and browser) start a new storage
+ * block so per-block Automerge span reads, editor writes, and passage guards
+ * stay bounded without touching existing nodes or comment anchors. */
+export const MAX_FLOW_BLOCK_LENGTH = 16_384;
+
 /** What a stored type or parent that isn't a name reads as where a reader
  * needs a name: one this build doesn't know, which no registry name or
  * quotable notice matches. */

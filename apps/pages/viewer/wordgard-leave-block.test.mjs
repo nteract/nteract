@@ -19,12 +19,15 @@ import {
 } from "./wordgard-model.ts";
 import { createWordgardBinding, wordgardCodeNewlines } from "./wordgard-binding.ts";
 import {
+  adjacentBlockEditor,
   atContinuation,
   continueAtEnd,
   exitBlock,
   finalBlock,
   leaveFinalBlock,
+  stepAcrossBlock,
 } from "./wordgard-leave-block.ts";
+import { registerEditor } from "./editor-focus.ts";
 import { writingContinuation } from "./writing-continuation.ts";
 
 function fixture(markdown) {
@@ -294,4 +297,118 @@ test("Continue writing dispatches in the last block's editor and leaves its care
   assert.equal(f.changes(), 1);
   f.editor.type("After");
   assert.equal(f.markdown(), "Intro\n\n```js\nlet x = 1\n```\n\nAfter");
+});
+
+test("stepAcrossBlock crosses internal block edges on arrow keys and stays inside when motion remains", () => {
+  const first = fixture("First paragraph");
+  const second = fixture("Second paragraph");
+  let focused = null;
+  first.editor.focus = () => {
+    focused = "first";
+  };
+  second.editor.focus = () => {
+    focused = "second";
+  };
+  const fromFirst = (step) => (step > 0 ? second.editor : null);
+  const fromSecond = (step) => (step < 0 ? first.editor : null);
+
+  // Mid-paragraph horizontal arrows stay inside the current block.
+  first.editor.select(3);
+  assert.equal(stepAcrossBlock(first.editor, "right", fromFirst), false);
+  assert.equal(focused, null);
+
+  // Non-empty selection never crosses.
+  first.editor.select(1, first.editor.state.doc.length - 1);
+  assert.equal(stepAcrossBlock(first.editor, "right", fromFirst), false);
+  assert.equal(stepAcrossBlock(first.editor, "down", fromFirst), false);
+
+  // At end of first block, ArrowRight crosses to start of second block.
+  first.editor.select(first.editor.state.doc.length - 1);
+  assert.equal(stepAcrossBlock(first.editor, "right", fromFirst), true);
+  assert.equal(focused, "second");
+  assert.equal(second.editor.state.selection.head, 1);
+
+  // At start of second block, ArrowLeft crosses back to end of first block.
+  focused = null;
+  assert.equal(stepAcrossBlock(second.editor, "left", fromSecond), true);
+  assert.equal(focused, "first");
+  assert.equal(first.editor.state.selection.head, first.editor.state.doc.length - 1);
+
+  // Vertical motion with another line inside the block stays inside.
+  focused = null;
+  first.editor.nextLine = 5;
+  first.editor.select(2);
+  assert.equal(stepAcrossBlock(first.editor, "down", fromFirst), false);
+  assert.equal(focused, null);
+
+  // Vertical motion at the bottom line crosses to the next block, and at the
+  // top line of the next block crosses back to the end of the previous block.
+  first.editor.nextLine = null;
+  assert.equal(stepAcrossBlock(first.editor, "down", fromFirst), true);
+  assert.equal(focused, "second");
+  assert.equal(second.editor.state.selection.head, 1);
+
+  focused = null;
+  second.editor.nextLine = null;
+  assert.equal(stepAcrossBlock(second.editor, "up", fromSecond), true);
+  assert.equal(focused, "first");
+  assert.equal(first.editor.state.selection.head, first.editor.state.doc.length - 1);
+
+  // Composing never crosses.
+  focused = null;
+  first.editor.composing = true;
+  assert.equal(stepAcrossBlock(first.editor, "right", fromFirst), false);
+  assert.equal(focused, null);
+  first.editor.composing = false;
+
+  // ArrowDown on a final code block crosses to the next block when one exists,
+  // and falls back to leaveFinalBlock when there is no next block.
+  const code = fixture("```js\nlet x = 1\n```");
+  code.editor.nextLine = null;
+  code.editor.select(code.editor.state.doc.length - 1);
+  focused = null;
+  assert.equal(stepAcrossBlock(code.editor, "down", fromFirst), true);
+  assert.equal(focused, "second");
+  assert.equal(code.changes(), 0, "crossing to the next block writes nothing");
+  assert.equal(
+    stepAcrossBlock(code.editor, "down", () => null),
+    false,
+  );
+  assert.ok(leaveFinalBlock(code.editor), "true final block still appends a line");
+});
+
+test("adjacentBlockEditor skips notice blocks and non-focusable read-only blocks", () => {
+  const makeSection = (id, { withContent = true } = {}) => {
+    const content = withContent ? { tagName: "WG-CONTENT", tabIndex: -1 } : null;
+    const section = {
+      id,
+      nextElementSibling: null,
+      previousElementSibling: null,
+      matches: (sel) => sel === ".page-block[data-block-id]",
+      querySelector: (sel) => (sel === "wg-content" ? content : null),
+    };
+    if (content) content.closest = (sel) => (sel === ".page-block[data-block-id]" ? section : null);
+    return { section, content };
+  };
+  const s1 = makeSection("b1");
+  const notice = makeSection("b-err", { withContent: false });
+  const ro = makeSection("b-ro");
+  const s2 = makeSection("b2");
+  const list = [s1.section, notice.section, ro.section, s2.section];
+  for (let i = 0; i < list.length; i++) {
+    list[i].previousElementSibling = list[i - 1] ?? null;
+    list[i].nextElementSibling = list[i + 1] ?? null;
+  }
+  const e1 = { contentDOM: s1.content, state: { readOnly: false } };
+  const eRo = { contentDOM: ro.content, state: { readOnly: true } };
+  const e2 = { contentDOM: s2.content, state: { readOnly: false } };
+  const cleanups = [registerEditor(e1), registerEditor(eRo), registerEditor(e2)];
+  try {
+    assert.equal(adjacentBlockEditor(s1.content, 1), e2);
+    assert.equal(adjacentBlockEditor(s2.content, -1), e1);
+    assert.equal(adjacentBlockEditor(s1.content, -1), null);
+    assert.equal(adjacentBlockEditor(s2.content, 1), null);
+  } finally {
+    for (const cleanup of cleanups) cleanup();
+  }
 });
