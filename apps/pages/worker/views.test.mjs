@@ -113,7 +113,10 @@ async function viewsHost(t, { documentId, sources = true, registerOnly = false }
         ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
     );
-    return { status: response.status, body: await response.json() };
+    return {
+      status: response.status,
+      body: response.status === 204 ? null : await response.json(),
+    };
   };
   const tool = (host, operation, args = {}) =>
     call(host, "/internal/tool", { operation, arguments: { page_id: pageId, ...args } });
@@ -1210,6 +1213,27 @@ test("saved previews are writer-only Page images, current on connect and explici
     "first accepted render wins",
   );
   assert.deepEqual((await connect()).view_snapshots.daily.light, saved.body);
+  assert.equal(
+    (
+      await h.edit(h.host, [
+        { op: "insert_node", type: "view", attrs: { view_id: "daily" } },
+        { op: "insert_node", type: "view", attrs: { view_id: "pinned" } },
+      ])
+    ).status,
+    200,
+  );
+  const passive = await h.call(h.host, "/internal/open-preview", {});
+  assert.deepEqual(passive.body.view_snapshots, { daily: { light: saved.body } });
+  const get = h.storage.get.bind(h.storage);
+  const unavailable = t.mock.method(h.storage, "get", async (key) => {
+    if (key === "host/view-snapshot/daily") throw new Error("Snapshot store unavailable");
+    return get(key);
+  });
+  const textOnly = await h.call(h.host, "/internal/open-preview", {});
+  unavailable.mock.restore();
+  assert.equal(textOnly.status, 200);
+  assert.deepEqual(textOnly.body.preview, passive.body.preview);
+  assert.equal(textOnly.body.view_snapshots, undefined);
   const read = async (host = h.host) =>
     (await h.tool(host, "read_page", { view_id: "daily" })).body.view;
   assert.deepEqual((await read()).snapshot, saved.body);
@@ -1291,4 +1315,21 @@ test("snapshot reentry rejects a Project editor demoted during image lookup", as
   assert.equal(snapshot.revision, 2, JSON.stringify(result.body));
   assert.equal(result.status, 403, JSON.stringify(result.body));
   assert.deepEqual(await h.keys("host/view-snapshot/"), []);
+});
+
+test("dashboard preparation is an owner-only read without a visit or connection metadata", async (t) => {
+  const h = await viewsHost(t);
+  const visit = t.mock.method(h.host, "observeMemberName");
+  const cache = t.mock.method(h.host, "cacheTitle");
+  const result = await h.call(h.host, "/internal/open-preview", {});
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.page_id, pageId);
+  assert.ok(result.body.identity.principal);
+  assert.ok(result.body.preview.blocks.length);
+  assert.equal(result.body.documentId, undefined);
+  const other = await h.call(h.host, "/internal/open-preview", {}, h.member("stranger"));
+  assert.equal(other.status, 204);
+  assert.equal(other.body, null);
+  assert.equal(visit.mock.callCount(), 0);
+  assert.equal(cache.mock.callCount(), 0);
 });

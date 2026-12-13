@@ -40,15 +40,20 @@ export function visiblePreview(
     pageId,
     principal,
   }: { pageId: string | null | undefined; principal: string | null | undefined },
+  prepared?: BootPreviewData,
 ): BootPreviewData | null {
-  return state.name === "shown" && state.pageId === pageId && state.principal === principal
-    ? state.preview
-    : null;
+  if (state.name !== "shown" && state.name !== "pending") return null;
+  if (state.pageId !== pageId || !principal || state.principal !== principal) return null;
+  return state.name === "shown" ? state.preview : (prepared ?? null);
 }
 
 export class BootPreview {
   store: Store<BootPreviewState> = new Store(bootPreviewMachine.initial);
 
+  // A speculative answer may paint while pending. It never supplies the
+  // heads used by the editor to decide when to reveal the live replica.
+  readonly prepared = new Store<BootPreviewData | undefined>(undefined);
+  #preparation?: import("rxjs").Subscription;
   #releases: (() => void)[] = [];
 
   visible(pageId: string, principal: string | undefined) {
@@ -60,13 +65,21 @@ export class BootPreview {
    *  `early` is earlyConnectAnswer's `{ answer, onInvalidate }`, or null when
    *  there is none.
    */
-  start(pageId: string, early: EarlyConnectPreview | null | undefined) {
+  start(
+    pageId: string,
+    early: EarlyConnectPreview | null | undefined,
+    prepared?: import("rxjs").Observable<BootPreviewData>,
+  ) {
     if (!this.dispatch({ type: "start", pageId })) return;
     if (!early) {
       this.dispatch({ type: "refused" });
       return;
     }
     this.#releases.push(early.onInvalidate(() => this.dispatch({ type: "invalidated" })));
+    this.#preparation = prepared?.subscribe({
+      next: (value) => this.prepared.update(() => value),
+      complete: () => this.prepared.update(() => undefined),
+    });
     early.answer.then(
       (answer) =>
         this.dispatch(
@@ -84,7 +97,12 @@ export class BootPreview {
   dispatch(event: BootPreviewEvent): boolean {
     const result = bootPreviewMachine.step(this.store.snapshot(), event);
     if (result.rejected) return false;
+    if (result.state.name !== "pending") {
+      this.#preparation?.unsubscribe();
+      this.#preparation = undefined;
+    }
     this.store.update(() => result.state);
+    if (result.state.name !== "pending") this.prepared.update(() => undefined);
     for (const effect of result.effects) {
       if (effect.type !== "release") throw new Error(`unknown effect ${effect.type}`);
       for (const release of this.#releases.splice(0)) release();

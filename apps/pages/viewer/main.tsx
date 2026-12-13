@@ -61,7 +61,6 @@ import { ScreenBoundary } from "./BlockBoundary.tsx";
 import { BootPreview, visiblePreview } from "./boot-preview.ts";
 import { HeadingScroll } from "./heading-scroll.ts";
 import { followTitleInAddress, sessionTitle } from "./address-slug.ts";
-import { openPageWithRetry } from "./page-open.ts";
 import { editorFor } from "./editor-focus.ts";
 // The cold Page preview and the live editor share these prose rules.
 import "./wordgard-prose.css";
@@ -349,7 +348,7 @@ function projectDetailsTransition(state: ProjectState, event: ProjectEvent): Pro
     return { name: "failed", projectId: state.projectId, value: null, error: event.error };
   return state;
 }
-const editorFailed = (state: ReturnType<typeof editor.store.snapshot>) => state.name === "failed";
+
 // The build banner already asks for a reload when the editor can't load.
 const bannerShows = (error: unknown) =>
   !!error && typeof error === "object" && "code" in error && error.code === "EDITOR_UNAVAILABLE";
@@ -422,7 +421,9 @@ function App() {
   const statusStack = useRef<HTMLDivElement>(null);
   const preview = useStore(previews);
   const bootPreviewState = useStore(preview.store);
-  const editorUnavailable = useStore(editor.store, editorFailed);
+  const prepared = useStore(preview.prepared);
+  const editorState = useStore(editor.store);
+  const editorUnavailable = editorState.name === "failed";
   // The Inbox count, for the Comments panel's Next waiting thread control:
   // loaded while threads wait or the count is unknown.
   const inbox = useStore(inboxCount.store);
@@ -765,6 +766,15 @@ function App() {
       if (host.current === current) showError(error);
     }
   }
+  const dashboard =
+    useRef<ReturnType<NonNullable<typeof editor.module>["watchDashboard"]>>(undefined);
+  function eligible(id: string, principal: string) {
+    return (
+      localListing?.revision === catalogRevision.current &&
+      !localListing.wasClosing?.(principal, id) &&
+      !localPages.some((row) => row.page_id === id)
+    );
+  }
   /** Open a Page. `nameIt` is for a Page just created: focus its title
    * rather than its empty body. `slug` is the Page's title slug when the
    * link that opened it knew the title, so the address shows it at once.
@@ -837,17 +847,10 @@ function App() {
     // A read racing a checkpoint is inconclusive for that Page until the
     // post-close read lands. Always start the editor in parallel.
     const discovery =
-      fromLibrary &&
-      id &&
-      principal &&
-      localListing?.revision === catalogRevision.current &&
-      !localListing.wasClosing?.(principal, id) &&
-      !localPages.some((row) => row.page_id === id)
-        ? startPageDiscovery(id)
-        : null;
+      fromLibrary && id && principal && eligible(id, principal) ? startPageDiscovery(id) : null;
     if (discovery && id && principal) {
       const nextPreview = new BootPreview();
-      nextPreview.start(id, discovery.preview);
+      nextPreview.start(id, discovery.preview, dashboard.current?.take(id, principal));
       nextPreview.dispatch({ type: "session", principal });
       previews.update(() => nextPreview);
       controller.signal.addEventListener("abort", discovery.drop, { once: true });
@@ -876,7 +879,7 @@ function App() {
       if (!host.isCurrent(revision)) return;
       const loaded = await editor.readyWhile(() => navigationCurrent(revision, principal));
       if (!loaded) return;
-      const { PageSession } = loaded;
+      const { PageSession, openPageWithRetry } = loaded;
       const next = await openPageWithRetry(
         () =>
           PageSession.open(pageId, {
@@ -1345,6 +1348,12 @@ function App() {
   const isLibraryScreen =
     dashboardScreen && !trashOpen && index?.kind !== "inbox" && index?.kind !== "projects";
   useEffect(() => {
+    const principal = account?.principal;
+    if (!isLibraryScreen || !principal || !localListing) return;
+    dashboard.current = editorModule?.watchDashboard(principal, (id) => eligible(id, principal));
+    return dashboard.current?.stop;
+  }, [isLibraryScreen, account?.principal, localListing, editorModule]);
+  useEffect(() => {
     if (!isLibraryScreen) setDashboardQuery("");
   }, [isLibraryScreen, account?.principal]);
   useEffect(() => {
@@ -1422,10 +1431,14 @@ function App() {
   const currentProjectId = projectOpen ?? null;
   const shownPreview = page
     ? null
-    : visiblePreview(bootPreviewState, {
-        pageId: routedPreviewId(),
-        principal: account?.principal,
-      });
+    : visiblePreview(
+        bootPreviewState,
+        {
+          pageId: routedPreviewId(),
+          principal: account?.principal,
+        },
+        prepared,
+      );
   // The screen's one banner region (screenBanners). The sign-in prompt,
   // access notice beside the Page, and the initial session gate show their own
   // messages with their actions.
