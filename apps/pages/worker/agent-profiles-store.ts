@@ -8,6 +8,7 @@
 import {
   agentAvatarPath,
   agentPictureKey,
+  agentProfileLabel,
   agentProfileSlug,
   isAgentAvatarId,
 } from "../shared/agent-avatars.ts";
@@ -18,6 +19,7 @@ import { isolateSetup } from "./isolate-setup.ts";
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
 
 const MAX_LOOKUP_BATCH = 49;
+const AGENT_PROFILE_CREDENTIALS = new Set(["oauth", "api-key", "kilo-token"]);
 
 export type StoredAgentProfile = {
   principal: string;
@@ -62,7 +64,8 @@ export const readyAgentProfiles = isolateSetup((db: PagesD1Database) =>
 
 /**
  * Resolve one registered agent profile for `(principal, agentLabel)`.
- * Best-effort: D1 failures return null so tool calls never fail on avatar lookup.
+ * Pure read-only SELECT (never runs schema migrations): if no account has
+ * registered a profile yet or D1 is unavailable, returns null cleanly.
  */
 export async function lookupAgentProfile(
   db: PagesD1Database | undefined,
@@ -73,7 +76,6 @@ export async function lookupAgentProfile(
   const slug = agentProfileSlug(agentLabel);
   if (!slug) return null;
   try {
-    await readyAgentProfiles(db);
     const row = await db
       .prepare(
         `SELECT slug, display_name, icon, avatar_id
@@ -101,8 +103,46 @@ export async function lookupAgentProfile(
 }
 
 /**
+ * Enrich an admitted agent identity with its registered `agentAvatar` and
+ * fallback `agentIcon` for live presence/progress/comment-activity broadcasts.
+ * Skips browser sessions and host-verified `authsu` actors.
+ */
+export async function withRegisteredAgentProfile<
+  T extends {
+    principal: string;
+    driver?: string;
+    credentialKind?: string;
+    actor?: { id: string };
+    agent?: string;
+    agentIcon?: string;
+    agentAvatar?: string;
+    clientProvenance?: { assertions: { agent?: { name?: string } } };
+  },
+>(identity: T, db: PagesD1Database | undefined): Promise<T> {
+  if (
+    !db ||
+    identity.actor?.id ||
+    !identity.credentialKind ||
+    !AGENT_PROFILE_CREDENTIALS.has(identity.credentialKind)
+  )
+    return identity;
+  const label = agentProfileLabel({
+    agentName: identity.clientProvenance?.assertions.agent?.name ?? identity.agent,
+    driver: identity.driver,
+  });
+  const profile = await lookupAgentProfile(db, identity.principal, label);
+  if (!profile || (!profile.avatarUrl && (!profile.icon || identity.agentIcon))) return identity;
+  return {
+    ...identity,
+    ...(profile.avatarUrl && { agentAvatar: profile.avatarUrl }),
+    ...(!identity.agentIcon && profile.icon && { agentIcon: profile.icon }),
+  };
+}
+
+/**
  * Batch-resolve registered avatar paths for visible `(principal, agent)` pairs
  * on a readable Page. Returned map is keyed by `agentPictureKey(principal, agent)`.
+ * Pure read-only SELECT (never runs schema migrations).
  */
 export async function lookupAgentAvatars(
   db: PagesD1Database | undefined,
@@ -119,7 +159,6 @@ export async function lookupAgentAvatars(
   const list = [...unique.values()];
   if (!list.length) return result;
   try {
-    await readyAgentProfiles(db);
     for (let offset = 0; offset < list.length; offset += MAX_LOOKUP_BATCH) {
       const batch = list.slice(offset, offset + MAX_LOOKUP_BATCH);
       const clauses = batch.map(() => "(principal = ? AND slug = ?)").join(" OR ");

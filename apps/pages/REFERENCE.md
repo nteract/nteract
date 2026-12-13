@@ -1516,10 +1516,12 @@ authenticated account, never verified identity or a permission grant):
   `DELETE /api/agents/:slug`. Avatars serve unauthenticated at
   `GET /api/agent-avatars/:id` with `Cross-Origin-Resource-Policy: same-origin`,
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
-  and `Cache-Control: public, max-age=86400`. Runtime lookups happen once on
-  internal Page DO hops (matching `X-Pages-Agent` / `_meta.agent.name` folded to
-  a canonical slug); persisted comments store no avatar URL in Automerge and
-  resolve visible agent avatars through `POST /api/pages/:id/comment-author-pictures`.
+  and `Cache-Control: public, max-age=86400`. Runtime lookups run via read-only
+  SELECT only when admitted Page presence/progress/comment-activity events
+  publish (matching `X-Pages-Agent` / `_meta.agent.name` folded to a canonical
+  slug; never during auth or tag writes); persisted comments store no avatar URL
+  in Automerge and resolve visible agent avatars through
+  `POST /api/pages/:id/comment-author-pictures`.
 
 `Browser` is the one driver a bearer credential can't claim: viewers show a
 browser session by the person's name alone, so on a request with an API key or

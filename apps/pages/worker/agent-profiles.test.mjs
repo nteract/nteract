@@ -13,6 +13,7 @@ import {
   normalizeAgentSlug,
 } from "../shared/agent-avatars.ts";
 import { lookupAgentAvatars, lookupAgentProfile, stripAvatarMetadata } from "./agent-profiles.ts";
+import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { APP_CLIENT_SECRET, startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
 
 // Minimal valid 1x1 PNG (67 bytes, valid CRC32 chunks).
@@ -513,31 +514,22 @@ test("authenticate resolves registered agentAvatar and fallback icon, and commen
     body: ONE_BY_ONE_PNG,
   });
 
-  // Page DO /internal/tool hop with matching X-Pages-Agent picks up registered avatar and fallback icon.
-  const resolved = await authenticate(
+  // authenticate() never performs agent-profile D1 lookups; admitted presence
+  // paths enrich the identity with withRegisteredAgentProfile().
+  const rawIdentity = await authenticate(
     new Request(`${publicOrigin}/internal/tool`, {
       method: "POST",
       headers: { ...f.bearer, "x-pages-agent": "Voice Scribe" },
     }),
     f.env,
   );
+  assert.equal(rawIdentity.agentAvatar, undefined);
+  const resolved = await withRegisteredAgentProfile(rawIdentity, f.env.DB);
   assert.equal(resolved.agentAvatar, avatarUrl);
   assert.equal(resolved.agentIcon, "mic");
 
-  // Non-tool routes (/api/tools, /internal/catalog) skip the extra D1 profile lookup.
-  for (const skippedPath of ["/api/tools", "/internal/catalog"]) {
-    const skipped = await authenticate(
-      new Request(`${publicOrigin}${skippedPath}`, {
-        method: "POST",
-        headers: { ...f.bearer, "x-pages-agent": "Voice Scribe" },
-      }),
-      f.env,
-    );
-    assert.equal(skipped.agentAvatar, undefined, skippedPath);
-  }
-
   // Explicit X-Pages-Agent-Icon wins for agentIcon while keeping registered agentAvatar.
-  const overridden = await authenticate(
+  const rawOverridden = await authenticate(
     new Request(`${publicOrigin}/internal/tool`, {
       method: "POST",
       headers: {
@@ -548,8 +540,39 @@ test("authenticate resolves registered agentAvatar and fallback icon, and commen
     }),
     f.env,
   );
+  const overridden = await withRegisteredAgentProfile(rawOverridden, f.env.DB);
   assert.equal(overridden.agentAvatar, avatarUrl);
   assert.equal(overridden.agentIcon, "audio-lines");
+
+  // Browser cookie sessions and verified actors never resolve agentAvatar.
+  const browser = await withRegisteredAgentProfile(
+    await authenticate(
+      new Request(`${publicOrigin}/api/pages`, {
+        headers: { ...f.cookie, "x-pages-agent": "Voice Scribe" },
+      }),
+      f.env,
+    ),
+    f.env.DB,
+  );
+  assert.equal(browser.agentAvatar, undefined);
+
+  // Read-only lookup on a fresh DB never runs DDL/batch migrations.
+  const freshSqlite = new DatabaseSync(":memory:");
+  t.after(() => freshSqlite.close());
+  let batchCalls = 0;
+  const freshDb = {
+    prepare: (sql) => ({
+      bind: (...values) => ({
+        first: async () => freshSqlite.prepare(sql).get(...values) ?? null,
+      }),
+    }),
+    batch: async () => {
+      batchCalls++;
+      return [];
+    },
+  };
+  assert.equal(await lookupAgentProfile(freshDb, f.principal, "Voice Scribe"), null);
+  assert.equal(batchCalls, 0);
 
   // PNG tEXt / EXIF ancillary chunks are stripped before R2 storage.
   const textPayload = Buffer.from("Author\0secret-gps-note");
@@ -572,15 +595,6 @@ test("authenticate resolves registered agentAvatar and fallback icon, and commen
   const stripped = stripAvatarMetadata(pngWithText, "image/png");
   assert.equal(Buffer.from(stripped).includes("secret-gps-note"), false);
   assert.deepEqual(Buffer.from(stripped), ONE_BY_ONE_PNG);
-
-  // Browser cookie sessions never resolve agentAvatar.
-  const browser = await authenticate(
-    new Request(`${publicOrigin}/api/pages`, {
-      headers: { ...f.cookie, "x-pages-agent": "Voice Scribe" },
-    }),
-    f.env,
-  );
-  assert.equal(browser.agentAvatar, undefined);
 
   // Attach a persisted comment from Voice Scribe on the fixture Page, then resolve via comment-author-pictures.
   f.page.formatRefusal = () => null;

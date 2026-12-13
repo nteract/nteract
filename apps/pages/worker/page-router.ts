@@ -19,6 +19,7 @@ import { atOperation, refusingOperation, withRefusal } from "../model/edit-refus
 import { insertOperation } from "../model/node-registry.ts";
 import { isAgentAuthor } from "../model/comment-actor.ts";
 import { agentPictureKey, agentProfileLabel, agentProfileSlug } from "../shared/agent-avatars.ts";
+import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { readSource } from "../model/sources-doc.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
@@ -1107,8 +1108,9 @@ export async function run(
           // Browser edits can land while the revision is named. Capture the
           // targets on the revision the agent read; cursors carry them forward.
           const heads = result.heads;
+          const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
           host.publishAgentPresence(
-            identity,
+            presenceIdentity,
             "read",
             (doc: A.Doc<import("../types/pages.d.ts").PageDoc>) =>
               readTargets(A.view(doc, heads), body.arguments ?? {}, result.body),
@@ -1128,12 +1130,13 @@ export async function run(
       if (body.operation === "report_comment_activity") {
         loadedPageValue(host.policy, "access policy").account(identity, "comment");
         const commentsDoc = host.commentsView();
+        const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
         return json(
           host
             .activityState()
             .reportCommentActivity(
               commentsDoc ? commentsDocument(commentsDoc) : null,
-              identity,
+              presenceIdentity,
               body.arguments,
             ),
         );
@@ -1164,12 +1167,13 @@ export async function run(
         // The targets' revision resolves before the snapshot it is checked in.
         const heads =
           revision === undefined ? undefined : await headsFor(host.ctx.storage, PAGE_DOC, revision);
+        const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
         return json(
           host
             .activityState()
             .report(
               pageDocument(loadedPageValue(host.handle, "document handle").doc()),
-              identity,
+              presenceIdentity,
               body.arguments,
               heads,
             ),
@@ -1401,9 +1405,10 @@ export async function run(
         heads: presence.heads,
       });
       const caret = presence.caret;
-      if (caret)
+      if (caret) {
+        const presenceIdentity = await withRegisteredAgentProfile(identity, host.env.DB);
         host.publishAgentPresence(
-          identity,
+          presenceIdentity,
           "write",
           () =>
             caret.map((target) =>
@@ -1411,6 +1416,7 @@ export async function run(
             ),
           undefined,
         );
+      }
       let receipt = pageReceipt;
       const editResult = pageReceipt?.result;
       if (isMap(editResult) && editResult.reanchor) {

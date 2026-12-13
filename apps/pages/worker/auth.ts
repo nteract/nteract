@@ -7,8 +7,6 @@ import { withAdmissionReason } from "./admission-reasons.ts";
 import { verifyApiKey } from "./api-key-verifier.ts";
 import { identityProvider } from "../identity-provider.ts";
 import { firstApiKeyUse, logAuthEvent } from "./auth-events.ts";
-import { agentProfileLabel } from "../shared/agent-avatars.ts";
-import { lookupAgentProfile, type PagesD1Database } from "./agent-profiles-store.ts";
 import { clientProvenance } from "./client-provenance.ts";
 import { REVISION_PATTERN } from "./revisions.ts";
 import { kiloIdentity } from "./kilo-config.ts";
@@ -524,52 +522,15 @@ export async function authenticate(
   return timingFor(request).measure("auth", () => authenticateRequest(request, env, options));
 }
 
-const AGENT_PROFILE_CREDENTIALS = new Set(["oauth", "api-key", "kilo-token"]);
-
-async function withRegisteredAgentProfile(
-  request: Request,
-  identity: AuthenticatedPagesIdentity,
-  env: PagesEnv,
-): Promise<AuthenticatedPagesIdentity> {
-  // Resolve registered profiles only on Page tool hops where PageActivity
-  // consumes `agentAvatar` / fallback `agentIcon`, avoiding D1 reads on
-  // gateway, catalog, asset, and session routes.
-  if (
-    new URL(request.url).pathname !== "/internal/tool" ||
-    identity.actor?.id ||
-    !identity.credentialKind ||
-    !AGENT_PROFILE_CREDENTIALS.has(identity.credentialKind)
-  )
-    return identity;
-  const label = agentProfileLabel({
-    agentName: identity.clientProvenance?.assertions.agent?.name ?? identity.agent,
-    driver: identity.driver,
-  });
-  const profile = await lookupAgentProfile(
-    env.DB as PagesD1Database | undefined,
-    identity.principal,
-    label,
-  );
-  if (!profile || (!profile.avatarUrl && (!profile.icon || identity.agentIcon))) return identity;
-  return {
-    ...identity,
-    ...(profile.avatarUrl && { agentAvatar: profile.avatarUrl }),
-    ...(!identity.agentIcon && profile.icon && { agentIcon: profile.icon }),
-  };
-}
-
 /**
- * withDomainAccess (plus optional registered agent profile lookup on internal
- * Page DO hops) for `authenticate`, timed as `auth_account`.
+ * withDomainAccess for `authenticate`, timed as `auth_account`.
  */
 const accountAccess = (
   request: Request,
   identity: AuthenticatedPagesIdentity,
   env: PagesEnv,
 ): Promise<AuthenticatedPagesIdentity> =>
-  timingFor(request).measure("auth_account", async () =>
-    withDomainAccess(await withRegisteredAgentProfile(request, identity, env), env),
-  );
+  timingFor(request).measure("auth_account", () => withDomainAccess(identity, env));
 
 async function authenticateRequest(
   request: Request,
