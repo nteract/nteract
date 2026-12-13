@@ -369,6 +369,7 @@ test("a token reaches the tool routes and nothing else, and is refused before Ki
     [`/api/pages/${pageId}/tags`, "PUT"],
     [`/api/pages/${pageId}/tags/a/b`, "PUT"],
     ["/api/pages/list", "GET"],
+    ["/api/agents/a/b", "PUT"],
     ["/whoami", "POST"],
   ])
     await assert.rejects(
