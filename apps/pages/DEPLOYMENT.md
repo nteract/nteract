@@ -989,10 +989,10 @@ Configure the issuer and its passkey UI as well:
    the client's OAuth request in the browser and call `list_pages`. For clients
    with a public metadata document, configure [outbound HTTPS](#outbound-requests).
 
-The optional Pages variable `PAGES_SIGNED_OUT_HOME=sign-in` sends a browser
-navigation to the bare home URL straight to sign-in, then to `/pages`.
-An existing session goes directly to `/pages`. Leave it unset for the default
-home screen. A direct Page or Project link keeps its own sign-in destination.
+The optional Pages variable `PAGES_SIGNED_OUT_HOME=sign-in` sends guests who
+open `/` in a browser straight to sign-in, then to `/pages`. With an existing
+session the library opens at `/` without a redirect. Leave the variable unset
+for the default home screen. A direct Page or Project link keeps its own sign-in destination.
 Closing the device's passkey prompt leaves the sign-in attempt with the
 issuer's frontend. If the issuer returns an OAuth error to the Pages callback,
 Pages shows **Try again**. A cancelled sign-in creates no Pages session.
