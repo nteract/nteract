@@ -520,13 +520,18 @@ test("the session and connect slots are independent", async (t) => {
 
 test("the early discovery's answer is readable without taking the request", async (t) => {
   const preview = { title: "Roadmap", blocks: [], truncated: false };
-  const body = { ...connection, identity, access: { canRead: true }, preview };
+  const previewHeads = ["a".repeat(64)];
+  const body = { ...connection, identity, access: { canRead: true }, preview, previewHeads };
   const { win } = browser(`/p/${PAGE}`, () => Promise.resolve(sessionResponse(body)));
   startEarlyConnect(win);
   assert.equal(earlyConnectAnswer(OTHER, win), null);
   const early = earlyConnectAnswer(PAGE, win);
   // The preview keeps the principal the host authenticated for it.
-  assert.deepEqual(await early.answer, { ok: true, principal: "one", preview });
+  assert.deepEqual(await early.answer, {
+    ok: true,
+    principal: "one",
+    preview: { ...preview, heads: previewHeads, documentId: connection.documentId },
+  });
   assert.ok(win[EARLY_CONNECT], "reading the answer leaves the request for the session");
   const fetched = stubFetch(t, () => sessionResponse(connection));
   assert.deepEqual(await requestConnect(PAGE, request, { win }), body);

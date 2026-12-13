@@ -866,6 +866,7 @@ function App() {
         () =>
           PageSession.open(pageId, {
             discovery: discovery?.slots,
+            preview: { boot: previews.snapshot(), signal: controller.signal },
             projectId,
             authentication: authentication.current,
             refreshSession: () => auth.current!.refresh(),

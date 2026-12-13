@@ -51,6 +51,10 @@ export class BootPreview {
 
   #releases: (() => void)[] = [];
 
+  visible(pageId: string, principal: string | undefined) {
+    return visiblePreview(this.store.snapshot(), { pageId, principal });
+  }
+
   /**
    * Start the preview of `pageId` from the early discovery request:
    *  `early` is earlyConnectAnswer's `{ answer, onInvalidate }`, or null when
