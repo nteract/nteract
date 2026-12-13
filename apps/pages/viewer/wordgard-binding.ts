@@ -846,10 +846,11 @@ export function createWordgardBinding(
         });
       // Single hard line break inside a marked textblock: write one block
       // marker (or "\n" in code/display-math) directly and shift the map 1:1
-      // without reading or re-encoding the whole block.
+      // without re-encoding the whole block. Verification must make the same
+      // write, then decode it independently. Re-encoding can materialize an
+      // unrelated implicit paragraph and change the Automerge history.
       const singleLineBreak = (() => {
         if (
-          verify ||
           !structural ||
           base.adjusted ||
           encodeSpans !== encode ||
@@ -998,7 +999,7 @@ export function createWordgardBinding(
           let pending: BlockProjection;
 
           let inserted: InsertedCheck[] | undefined;
-          if (singleLineBreak) {
+          if (singleLineBreak && !verify) {
             const { range, code } = singleLineBreak;
             const map = spliceProjectionMap(base.map, range.from, range.to, 1);
             pending = { doc: tr.newDoc, map, lossy: false };

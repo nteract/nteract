@@ -530,9 +530,28 @@ test("the binding's projection equals a fresh decode after every local and remot
     ),
     parameters,
   );
-  // The search must reach both carried paths, not only reads.
+  // A single replay can exercise just one path. Check aggregate coverage
+  // only when running the search.
+  if (parameters.path) return;
   assert.ok(totals.local > 0, `local carries: ${JSON.stringify(totals)}`);
   assert.ok(totals.remote > 0, `remote carries: ${JSON.stringify(totals)}`);
+});
+
+test("a code newline preserves the implicit paragraph created by a peer", () => {
+  runParity(
+    {
+      kind: "doc",
+      children: [
+        { kind: "code", language: null, children: [{ kind: "text", value: "a", marks: {} }] },
+      ],
+    },
+    [
+      { kind: "remote-type", a: 0, n: REMOTE_TEXT.indexOf("R") },
+      { kind: "receive" },
+      // The first two caret positions surround R. The third starts the code.
+      { kind: "type", a: 2, span: 0, n: LOCAL_TEXT.indexOf("\n") },
+    ],
+  );
 });
 
 test("deleting from a table header into a heading stores the surviving text exactly", () => {
