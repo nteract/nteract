@@ -1,3 +1,4 @@
+import { LISTING_FENCE, memberListingEnabled } from "./member-listing.ts";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import * as A from "@automerge/automerge";
 import type { HostEnv } from "./host-env.ts";
@@ -209,6 +210,11 @@ export interface PageRouterHost {
   scheduleNextAlarm(options?: { throwOnError?: boolean }): Promise<void>;
   reportBlockStats(): Promise<void>;
   removeFromSearchIndexes(): Promise<void>;
+  hasTitleDrift(): boolean;
+  offerListing(): Promise<boolean | undefined>;
+  withdrawListing(): Promise<void>;
+  withdrawListingOnQueue(socket?: boolean): Promise<void>;
+  prepareListingSocket(): Promise<void>;
   parentListing(request: Request, identity: PageIdentity): ListingProject | undefined;
   catalogFromRecord(request: Request, listing?: unknown): Promise<Response | null>;
   deliverTitleProjection(): Promise<void>;
@@ -429,8 +435,10 @@ export async function run(
       !host.pendingLifecycle &&
       pageState(host.metadata) === "active" &&
       host.titleProjection?.name === "pending"
-    )
+    ) {
+      if (host.metadata?.memberListing === 1 && host.hasTitleDrift()) await host.withdrawListing();
       await host.deliverTitleProjection();
+    }
     // Host-only routes for the owner's Catalog. The gateway never forwards
     // /internal/* paths, so only the host namespace reaches them.
     if (url.pathname === "/internal/lifecycle-state") {
@@ -540,6 +548,7 @@ export async function run(
           const documentId = interpretAsDocumentId(generateAutomergeUrl());
           const metadata: PageHostRecord = {
             recordStorage: "automerge",
+            ...(memberListingEnabled(host.env) && { memberListing: 1 }),
             pageId: args.page_id,
             owner: delegated ? owner : identity.principal,
             ...(delegated
@@ -740,6 +749,8 @@ export async function run(
     // closes with this refusal (connect); every other route is refused.
     const unopened = host.formatRefusal();
     if (unopened && !RECORD_ROUTES.includes(url.pathname)) throw unopened;
+    if (!unqueued && host.metadata?.memberListing === 1 && host.hasTitleDrift())
+      await host.withdrawListing();
     if (url.pathname === "/internal/comment-authors") {
       const { principals = [], agents = [] } = await pageArguments(request);
       if (
@@ -901,11 +912,13 @@ export async function run(
       // A loaded host's first check reports this Page's current row and
       // fixes the time its title was observed.
       host.cacheTitle();
+      const fence = request.headers.get(LISTING_FENCE);
+      const offered = fence && (await host.offerListing());
       const observation =
         host.titleProjection && "record" in host.titleProjection
           ? host.titleProjection.record
           : undefined;
-      return json(
+      const response = json(
         catalogAnswer(
           {
             ...loadedPageValue(host.metadata, "metadata"),
@@ -924,6 +937,8 @@ export async function run(
           },
         ),
       );
+      if (offered && fence) response.headers.set(LISTING_FENCE, fence);
+      return response;
     }
     if (url.pathname === "/internal/access") {
       const args = prepared?.args ?? (await pageArguments(request));
@@ -1041,8 +1056,10 @@ export async function run(
           }),
       });
     }
-    if (url.pathname === "/api/sync" && request.method === "GET")
+    if (url.pathname === "/api/sync" && request.method === "GET") {
+      if (host.metadata?.memberListing === 1) await host.prepareListingSocket();
       return host.connect(request, identity);
+    }
     if (url.pathname === "/api/saved" && request.method === "POST") {
       const { heads, comment_heads, schema_features } = await pageArguments(request);
       await host.waitForHeads(heads, schema_features);
@@ -1055,6 +1072,8 @@ export async function run(
       );
       const durableCommentHeads = host.commentsHandle && A.getHeads(host.commentsHandle.doc());
       await host.flush();
+      if (host.metadata?.memberListing === 1 && host.hasTitleDrift())
+        await host.withdrawListingOnQueue();
       host.cacheTitle();
       return json({ durableHeads, ...(durableCommentHeads && { durableCommentHeads }) });
     }
@@ -1335,6 +1354,7 @@ export async function run(
       const moves = ops.some((op) => op?.op === "move_nodes")
         ? moveComments({ threads: commentThreads(host.commentsView()) })
         : null;
+      await host.withdrawListing();
       const pageReceipt = await documentMutation({
         storage: host.ctx.storage,
         hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,

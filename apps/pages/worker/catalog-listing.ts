@@ -55,6 +55,7 @@ import {
   sharedPagesUnavailable,
   tagsUnavailable,
 } from "./host-support.ts";
+import { deliverOffers, listingQuery, readMemberRows, type MemberRows } from "./member-listing.ts";
 import { identityAudienceKeys } from "./organization-access.ts";
 import {
   pageTagsDatabase as openPageTags,
@@ -82,6 +83,7 @@ export interface CatalogListingHost {
     request: Request,
     pageId: string,
     listing?: ListingProject | "parent",
+    memberRows?: MemberRows,
   ): Promise<VerifySharedResult & { overloaded?: boolean }>;
 }
 
@@ -91,6 +93,7 @@ export type ListingScope = {
   sharedChildren: Set<string> | null | undefined;
   exhaustive: boolean;
   listing?: ListingProject;
+  memberRows?: MemberRows;
   keepVerified: ((ids: string[]) => Promise<Set<string>>) | null;
 };
 
@@ -101,22 +104,30 @@ export async function childIdsFromOwner(
   owner: unknown,
   parentId: string,
   timing = NO_TIMING,
+  member?: AuthenticatedPagesIdentity,
 ) {
   try {
     if (typeof owner !== "string") throw Error("Shared Page check named no owner");
     const response = await timing.measure("location", () =>
       withTimeout(
-        host.env.CATALOGS.getByName(owner).fetch(locationRequest({ children_of: parentId })),
+        host.env.CATALOGS.getByName(owner).fetch(
+          locationRequest({
+            children_of: parentId,
+            ...(member && listingQuery(host.env, member)),
+          }),
+        ),
         catalogIndexTimeouts.verify,
         "Owner location read timed out",
       ),
     );
     if (!response.ok) throw Error(`Owner location read failed: ${response.status}`);
-    const { children } = await response.json();
+    const payload = await response.json();
+    const children = catalogObject(payload) ? payload.children : undefined;
     return {
       children: Array.isArray(children) ? (children.filter(validPageId) as string[]) : [],
       stamp: response.headers.get(LOCATION_SCAN_HEADER),
       project: response.headers.get(CHILD_PROJECT_HEADER),
+      memberRows: member ? readMemberRows(host.env, payload, owner, member.principal) : undefined,
     };
   } catch (error) {
     logFailure(error, "catalog-location");
@@ -196,6 +207,7 @@ export async function listPages(
   // Child IDs of a shared parent, from its owner's Catalog.
   let sharedChildren: string[] | null | undefined;
   let listing: ListingProject | undefined;
+  let memberRows: MemberRows | undefined;
   if (typeof options.parentId === "string") {
     if (locations.get(options.parentId)?.state === "active") {
       if (options.spaceId && projectOf(locations, options.parentId) !== options.spaceId)
@@ -215,17 +227,32 @@ export async function listPages(
       // parent is the caller's own: an owned-only listing of one is empty.
       if (options.access === "owned") sharedChildren = [];
       else {
-        const { children, stamp, project } = await childIdsFromOwner(
+        const directMember = Boolean(
+          shared.page.listing?.space_id &&
+          shared.page.listing.member &&
+          shared.page.listing.member.role !== "none",
+        );
+        const {
+          children,
+          stamp,
+          project,
+          memberRows: delegated,
+        } = await childIdsFromOwner(
           host,
           shared.page.owner,
           options.parentId,
           timing,
+          directMember ? identity : undefined,
         );
         sharedChildren = children;
+        memberRows = delegated;
+        const uncached = sharedChildren.some((id) => !memberRows?.rows.has(id));
         // The same immutable owner scan placed the parent on both sides
         // of the policy read and names these direct children. A move (even
         // out and back) or an eviction forces ordinary per-Page checks.
-        if (batch && stamp && shared.page.owner) {
+        // Skip batching confirmation when every child is already delegated
+        // from that same held scan.
+        if (batch && stamp && shared.page.owner && uncached) {
           if (project === "none")
             listing = {
               owner: shared.page.owner,
@@ -267,6 +294,7 @@ export async function listPages(
     sharedChildren: sharedChildren && new Set(sharedChildren),
     exhaustive: !!sharedChildren,
     listing,
+    memberRows,
     // The owner's Catalog names these children whether or not the caller
     // can read them, so the tag filter runs only on the ones that passed
     // the access check (scanCandidates).
@@ -398,9 +426,15 @@ export async function listPages(
     source: "catalog" as const,
   };
   // A move while the Page hosts were returning titles invalidates the
-  // batch. Rediscover candidates and use individual checks once.
+  // batch. Rediscover candidates and use individual checks once, without
+  // delivering offers from the aborted scan.
   if (listing && result.pages.length && !(await currentScan(host, listing)))
     return listPages(host, request, identity, args, limit, false);
+  if (
+    memberRows?.offers.length &&
+    (!listing || result.pages.length || (await currentScan(host, listing)))
+  )
+    await deliverOffers(host.env, memberRows);
   if (options.tags || options.includeTags)
     await timing.measure("tags", () => attachTags(host, result.pages, tagDb, !!options.tags));
   const response = json({
@@ -502,13 +536,17 @@ export async function listSharedProjectPages(
   const project = await response.json();
   const locations = await timing.measure("location", () =>
     host.env.CATALOGS.getByName(project.owner).fetch(
-      locationRequest({ project_pages: options.spaceId }),
+      locationRequest({
+        project_pages: options.spaceId,
+        ...(!options.inTrash && options.access !== "owned" && listingQuery(host.env, identity)),
+      }),
     ),
   );
   if (!locations.ok) throw new HttpError(503, "Project Pages are temporarily unavailable");
   const payload: unknown = await locations.json();
   if (!catalogObject(payload) || !Array.isArray(payload.pages))
     throw new Error("Invalid Project locations");
+  const memberRows = readMemberRows(host.env, payload, project.owner, identity.principal, spaceId);
   const entries = payload.pages.map((entry: unknown) => {
     if (
       !catalogObject(entry) ||
@@ -539,8 +577,9 @@ export async function listSharedProjectPages(
   // predates the placements, so read policy between the owner's scan
   // and confirmation that every candidate still belongs to that scan.
   const stamp = locations.headers.get(LOCATION_SCAN_HEADER);
+  const uncached = candidates.some((id) => !memberRows?.rows.has(id));
   let listing: ListingProject | undefined;
-  if (batch && stamp && candidates.length) {
+  if (batch && stamp && uncached) {
     // On an unfinished read the normal Page path handles direct grants
     // and retryable failures. A known revocation closes the Project itself:
     // a direct grant cannot disclose a Page's parent in a private Project.
@@ -572,6 +611,7 @@ export async function listSharedProjectPages(
       sharedChildren: new Set(ids.map((entry) => entry.page_id)),
       exhaustive: true,
       listing,
+      memberRows,
       // Filtered after each Page's access check, never before it.
       keepVerified: keep,
     },
@@ -580,6 +620,11 @@ export async function listSharedProjectPages(
   );
   if (listing && result.pages.length && !(await currentScan(host, listing)))
     return listSharedProjectPages(host, request, identity, options, false);
+  if (
+    memberRows?.offers.length &&
+    (!listing || result.pages.length || (await currentScan(host, listing)))
+  )
+    await deliverOffers(host.env, memberRows);
   const pages = result.pages.map((page) => ({
     ...page,
     space_id: options.spaceId,
@@ -659,7 +704,11 @@ export async function scanCandidates(
     // when that parent's owner lists it as a child.
     if (options.inTrash || options.spaceId) return null;
     if (options.parentId !== undefined && !scope.sharedChildren?.has(row.page_id)) return null;
-    const result = await host.verifyShared(request, row.page_id, scope.listing);
+    const delegated = scope.memberRows?.rows.get(row.page_id);
+    const result: VerifySharedResult & { overloaded?: boolean } =
+      delegated && (identity.expiresAt ?? 0) > Date.now()
+        ? { status: "ok", page: delegated }
+        : await host.verifyShared(request, row.page_id, scope.listing, scope.memberRows);
     if (result.status === "unavailable") throw sharedPagesUnavailable(result);
     if (result.status === "denied" || (result.page.state && result.page.state !== "active")) {
       // A batched denial can predate a move into a readable Project.

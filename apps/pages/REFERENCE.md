@@ -5169,6 +5169,29 @@ Project/parent listings, `list_projects` caching, and breadcrumbs:
   never becomes a Page lease. Uncertain checks use individual resolution.
   Before returning visible rows the listing confirms the scan again, retrying
   once without batching if a write or restart invalidated it.
+- **Experimental member-listing delegation (`worker/member-listing.ts`,
+  `PAGES_E2E_ONLY=true` + `PAGES_MEMBER_LISTINGS=v1`):** off by default. Pages
+  created under the gate carry normative `memberListing: 1` in `host/document`.
+  When a Page has no direct ACL, no open or hibernated sync sockets, no pending
+  creation or operation journal entries, and settled title/content activity, a
+  cold `/internal/catalog` check (loaded or lazy `catalogFromRecord`) echoes
+  the owner Catalog's listing fence so the caller's Catalog can offer
+  `{ page_id, title, title_observed_at, content_updated_at }` to the owner
+  Catalog's bounded in-memory `delegations` map (max 2,000 rows, oldest evicted
+  first; never durable). Offers are delivered only after any batched placement
+  scan is confirmed. The owner Catalog never caches authorization: each
+  `/internal/location` request with `member_listing` reads live Project policy
+  and returns delegated rows only for direct Project members (no org leases or
+  pending invites) whose candidates remain active in that Project under the same
+  held scan and unchanged fence. When every candidate is covered by delegated
+  rows, the listing skips batched policy/scan confirmation and Page host checks
+  altogether. Before any authorized mutation that can change a delegated fact
+  (`edit_page` Page document writes, `installAccess`, lifecycle transitions,
+  tombstones, sync socket admission, or booted title-projection drift), the Page
+  host withdraws via the unqueued `/internal/member-listing` lane (which rotates
+  the owner Catalog's fence and drops overtaken offers); withdrawal failure
+  refuses the mutation with 503 and preserves the obligation, even after the
+  flag is turned off. Unauthorized callers and pure reads never withdraw.
 - **`list_projects` & 30 s read memo (`worker/project-read-memo.ts`):**
   draws candidates from `pages_catalog_spaces`, confirms each against the
   owner's `space/<id>` entry (cursors seal filters), and stays in the Catalog's

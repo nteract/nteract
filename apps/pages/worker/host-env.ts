@@ -11,6 +11,7 @@ export type HostEnv = ProjectContentEnv & {
     PAGES_ASSETS?: AssetR2Bucket & CardR2Bucket;
     PAGES_AUTHSU_URL?: string;
     PAGES_E2E_ONLY?: string;
+    PAGES_MEMBER_LISTINGS?: string;
     PAGES_SEARCH_INDEX?: string;
     PAGES_RENDER_LINKS?: string;
     PAGES_ACTIVE_NODES?: string;

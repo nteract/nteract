@@ -1,3 +1,11 @@
+import {
+  LISTING_FENCE,
+  memberListingEnabled,
+  pageListingStep,
+  type PageListingStateName,
+  sendDelegation,
+} from "./member-listing.ts";
+import { listOperationEntries } from "./operation-journal.ts";
 import type { HostEnv } from "./host-env.ts";
 import { ActiveNodes, activeNodesEnabled } from "./active-nodes.ts";
 import { prepareQueuedPagesSecrets } from "./sts-secrets.ts";
@@ -247,6 +255,7 @@ export class Page {
   declare alarmRetryAt: number | undefined;
   declare storedActivity: { epoch: string; revision: number } | null;
   declare tail: Promise<unknown>;
+  declare listingState?: PageListingStateName;
   declare startupState: import("./page-startup.ts").PageStartupState;
   declare ready: Promise<void>;
   declare metadata: PageHostRecord | undefined;
@@ -315,6 +324,14 @@ export class Page {
       this.alarmRetryAt = retry?.at;
       this.alarmFailures = retry?.failures;
       this.metadata = metadata;
+      if (metadata?.memberListing === 1) {
+        // A hibernated socket might be a read-only render socket. Keep the
+        // withdrawal obligation and refuse offers until the next reset.
+        if (this.ctx.getWebSockets?.().length) this.listingState = "owedSync";
+        // Pages with an ACL or non-active lifecycle withdrew before persisting
+        // that record and never offer, so cold restarts owe no withdrawal.
+        else if (metadata.acl || pageState(metadata) !== "active") this.listingState = "free";
+      }
       this.stepStartup({ type: "loaded", start: startupOf(metadata, creation) }, creation);
       if (this.booting) await this.booting;
       // A failed boot fails construction, so the runtime resets the object.
@@ -563,7 +580,9 @@ export class Page {
     }).account(identity);
     const stored = storedTitleProjection(projection);
     if (!stored) return null;
-    return json(
+    const fence = request.headers.get(LISTING_FENCE);
+    const offered = fence && (await this.offerListingFromRecord(metadata));
+    const response = json(
       catalogAnswer(effective, identity, {
         listing: this.parentListing(request, identity),
         title: stored.title,
@@ -572,6 +591,8 @@ export class Page {
         formats: formatsReported(this.env),
       }),
     );
+    if (offered && fence) response.headers.set(LISTING_FENCE, fence);
+    return response;
   }
 
   /** linkPreview's answer, or the one refusal for every reason it has. */
@@ -1772,7 +1793,10 @@ export class Page {
   /** Finish a recorded creation intent. An installed record wins over it, so
    * a replay never undoes a later Trash, restore or ACL change. */
   async finishCreation(intent: PageCreationIntent) {
+    const fresh = !this.metadata;
     await this.applyLifecycle(this.metadata ? CREATION_REPLAY : CREATION_COMMIT, { intent });
+    if (fresh && this.metadata?.memberListing === 1 && this.listingState === undefined)
+      this.listingState = "free";
   }
 
   profiles() {
@@ -2217,6 +2241,7 @@ export class Page {
   }
 
   async installAccess(metadata: PageHostRecord) {
+    await this.withdrawListing();
     // Restrict immediately, but make no new grant visible before the single
     // host record containing the ACL and receipt has crossed durability.
     this.pendingAccess = metadata;
@@ -2287,6 +2312,136 @@ export class Page {
   async flush() {
     await loadedPageValue(this.plain, "sync host").flush(this.documentIds());
     await this.ctx.storage.sync();
+  }
+
+  /** Whether the booted document's title disagrees with the stored title
+   * projection (possible after a crash between Automerge flush and the
+   * projection mark). Used to withdraw any stale record-served delegation. */
+  hasTitleDrift() {
+    return Boolean(
+      this.handle &&
+      this.titleProjection &&
+      "record" in this.titleProjection &&
+      this.titleProjection.record &&
+      this.titleProjection.record.title !== this.listedTitle(),
+    );
+  }
+
+  /** Whether this host cannot currently delegate a listing row. Called both
+   * before and after storage awaits so unqueued routes cannot slip past. */
+  listingBlocked(metadata: PageHostRecord | undefined = this.metadata) {
+    return (
+      !memberListingEnabled(this.env) ||
+      metadata?.memberListing !== 1 ||
+      Boolean(metadata.acl) ||
+      this.listingState === "sync" ||
+      this.listingState === "owedSync" ||
+      this.hasOpenSyncSockets() ||
+      Boolean(this.pendingLifecycle) ||
+      Boolean(this.pendingAccess) ||
+      this.recoveryBlocked ||
+      pageState(metadata) !== "active" ||
+      Boolean(this.formatRefusal(metadata))
+    );
+  }
+
+  /** Allow an unbooted lazy Page (`metadata` startup state) to delegate its
+   * settled stored listing row to the owner Catalog without booting Automerge. */
+  async offerListingFromRecord(metadata: PageHostRecord) {
+    if (this.startupState.name !== "metadata" || this.listingBlocked(metadata)) return false;
+    try {
+      if (
+        [...(await listOperationEntries(this.ctx.storage)).values()].some((entry) => entry.pending)
+      )
+        return false;
+      await this.ctx.storage.sync();
+      // Re-check after awaiting: unqueued routes (/api/saved, render sockets)
+      // can boot the Page or attach a socket while storage settles.
+      if (this.startupState.name !== "metadata" || this.listingBlocked()) return false;
+      this.listingState = pageListingStep(this.listingState ?? "owed", "offer");
+      return true;
+    } catch (error) {
+      logFailure(error, "listing-offer");
+      return false;
+    }
+  }
+
+  /** Only a loaded, settled Page with no independent grants or invitations
+   * can delegate. The queue holds admission through the check. A lost reply
+   * is indistinguishable from success for the next writer. */
+  async offerListing() {
+    if (!this.handle || this.listingBlocked()) return;
+    try {
+      // Storing the observation follows marking it pending. The first
+      // completion can append the second write to the tail.
+      while (
+        this.titleProjection?.storage?.name === "marking" ||
+        this.titleProjection?.storage?.name === "storing"
+      )
+        await this.titleStorageTail;
+      const title = this.titleProjection;
+      const activity = this.contentActivity?.state;
+      if (
+        !title?.record ||
+        title.storage?.name !== "stored" ||
+        title.record.title !== this.listedTitle() ||
+        activity?.name !== "idle" ||
+        activity.latest !== activity.durable ||
+        (await this.ctx.storage.get("host/creation")) ||
+        [...(await listOperationEntries(this.ctx.storage)).values()].some((entry) => entry.pending)
+      )
+        return;
+      await this.ctx.storage.sync();
+      if (
+        this.listingBlocked() ||
+        this.titleProjection?.record?.title !== this.listedTitle() ||
+        this.contentActivity?.state?.name !== "idle" ||
+        this.contentActivity.state.latest !== this.contentActivity.state.durable
+      )
+        return false;
+      this.listingState = pageListingStep(this.listingState ?? "owed", "offer");
+      return true;
+    } catch (error) {
+      logFailure(error, "listing-offer");
+      return false;
+    }
+  }
+
+  /** In the Page queue, before any authorized mutation that can change a
+   * delegated fact (including a sync socket). A failed barrier keeps the
+   * obligation and refuses the mutation with 503. Retrying withdrawal is safe. */
+  async withdrawListing(socket = false) {
+    const metadata = this.metadata;
+    if (metadata?.memberListing !== 1) return;
+    const state = this.listingState ?? "owed";
+    if (state === "owed" || state === "owedSync") {
+      try {
+        await sendDelegation(this.env, metadata.owner, {
+          type: "withdraw",
+          page_id: metadata.pageId,
+        });
+      } catch (error) {
+        logFailure(error, "listing-withdraw");
+        throw new HttpError(503, "Page listing is temporarily unavailable");
+      }
+      this.listingState = pageListingStep(state, "withdrawn");
+    }
+    if (socket) this.listingState = pageListingStep(this.listingState ?? "owed", "socket");
+  }
+
+  /** Serialize a withdrawal barrier onto the Page queue for unqueued routes
+   * (such as `/api/sync` or `/api/saved` title-drift recovery). */
+  async withdrawListingOnQueue(socket = false) {
+    if (this.metadata?.memberListing !== 1 || this.listingState === "sync") return;
+    const barrier = this.tail.then(() => this.withdrawListing(socket));
+    this.tail = barrier.catch(noop);
+    await barrier;
+  }
+
+  /** Only the pre-connect barrier joins admission order, after authentication.
+   * Sync frames and saves keep their own queue. */
+  async prepareListingSocket() {
+    await this.withdrawListingOnQueue(true);
   }
 
   async fetch(request: Request) {

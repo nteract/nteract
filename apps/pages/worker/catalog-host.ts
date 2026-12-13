@@ -146,6 +146,15 @@ import {
   settleReservations,
 } from "./catalog-lifecycle.ts";
 import type { MoveRun } from "./catalog-move.ts";
+import {
+  LISTING_FENCE,
+  collectOffer,
+  emptyDelegations,
+  memberRows,
+  receiveDelegation,
+  type Delegations,
+  type MemberRows,
+} from "./member-listing.ts";
 import { movePage, runMoveEffect } from "./catalog-move.ts";
 import type { CatalogObject, CatalogSpaceEntry, Creation } from "./catalog-spaces.ts";
 import type { ListingScope } from "./catalog-listing.ts";
@@ -179,6 +188,7 @@ export class Catalog {
   declare env: CatalogHostEnv;
   declare queue: ReturnType<typeof serialQueue>;
   declare scans: ReturnType<typeof locationScanMemo>;
+  declare delegations: Delegations;
   declare projectReads: ReturnType<typeof projectReads>;
   declare searchEpoch?: string;
   declare searchPrincipal?: string;
@@ -191,6 +201,7 @@ export class Catalog {
     /** The location scan, kept until a write changes a key it covers
      * (catalog-scan-memo.ts). Every write reaches it through `storage`. */
     this.scans = locationScanMemo();
+    this.delegations = emptyDelegations();
     /** Project host answers for list_projects, kept for 30 seconds
      * (project-read-memo.ts). */
     this.projectReads = projectReads();
@@ -219,6 +230,11 @@ export class Catalog {
   async fetch(request: Request) {
     // catalog-lanes.ts says which requests skip the serial queue and why.
     const lane = catalogLane(request);
+    if (lane === "delegation") {
+      const answer = this.delegation(request);
+      holdUntilSettled(this.ctx, answer);
+      return answer;
+    }
     if (lane === "location" || lane === "discovery") {
       const answer = lane === "location" ? this.location(request) : this.run(request);
       holdUntilSettled(this.ctx, answer);
@@ -249,6 +265,15 @@ export class Catalog {
       .then((response) => withPhaseTimings(response, timing));
     holdUntilSettled(this.ctx, answer);
     return answer;
+  }
+  async delegation(request: Request) {
+    try {
+      if (request.headers.has("authorization") || request.headers.has("cookie"))
+        throw new HttpError(403, "Host only");
+      return receiveDelegation(this, await readJson(request));
+    } catch (error) {
+      return errorResponse(error, "member-listing");
+    }
   }
   /**
    * Host-only location route: the gateway never forwards /internal/* paths.
@@ -298,6 +323,25 @@ export class Catalog {
         if (stamp) response.headers.set(LOCATION_SCAN_HEADER, stamp);
         return response;
       };
+      const listing = async (spaceId: string | null, ids: string[]) => {
+        if (
+          !query.member_listing ||
+          request.headers.has("authorization") ||
+          request.headers.has("cookie")
+        )
+          return {};
+        const snapshot = this.delegations;
+        return memberRows(
+          this.env,
+          this.ctx.id.name,
+          query.member_listing,
+          spaceId,
+          entries,
+          ids,
+          snapshot,
+          () => Boolean(this.scans.stamp(token)) && snapshot.fence === this.delegations.fence,
+        );
+      };
       if (query?.project_content !== undefined) {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw spaceNotFound();
@@ -318,26 +362,30 @@ export class Catalog {
         return json({ page_id: query.page_id });
       }
       if (query?.project_pages !== undefined) {
-        requireSpaceIdArgument(query.project_pages);
+        const spaceId = requireSpaceIdArgument(query.project_pages);
         const pages = [...entries.values()]
           .filter(
-            (entry) =>
-              entry.state === "active" && projectOf(entries, entry.page_id) === query.project_pages,
+            (entry) => entry.state === "active" && projectOf(entries, entry.page_id) === spaceId,
           )
-          .map((entry) => ({ ...entry, space_id: query.project_pages }));
+          .map((entry) => ({ ...entry, space_id: spaceId }));
+        const extra = await listing(
+          spaceId,
+          pages.map((entry) => entry.page_id),
+        );
         // A restore hint on a broken chain is never proof of placement.
         return pages.every((entry) => deriveLocation(entries, entry.page_id).ok)
-          ? located({ pages })
-          : json({ pages });
+          ? located({ pages, ...extra })
+          : json({ pages, ...extra });
       }
       if (query?.children_of !== undefined) {
         if (!validPageId(query.children_of)) throw new HttpError(400, "Invalid children_of");
         const children = childrenOf(entries, query.children_of);
         // A child can exceed the depth bound even if its parent resolves.
         const parent = deriveLocation(entries, query.children_of);
+        const extra = await listing(parent.ok ? parent.space_id : null, children);
         if (!parent.ok || !children.every((id) => deriveLocation(entries, id).ok))
-          return json({ children });
-        const response = located({ children });
+          return json({ children, ...extra });
+        const response = located({ children, ...extra });
         response.headers.set(CHILD_PROJECT_HEADER, parent.space_id ?? "none");
         return response;
       }
@@ -1104,10 +1152,11 @@ export class Catalog {
     request: Request,
     pageId: string,
     listing?: ListingProject | "parent",
+    memberRows?: MemberRows,
   ): Promise<VerifySharedResult & { overloaded?: boolean }> {
     const end = timingFor(request).start("verify");
     try {
-      return await this.checkShared(request, pageId, listing);
+      return await this.checkShared(request, pageId, listing, memberRows);
     } finally {
       end();
     }
@@ -1116,6 +1165,7 @@ export class Catalog {
     request: Request,
     pageId: string,
     listing?: ListingProject | "parent",
+    memberRows?: MemberRows,
   ): Promise<VerifySharedResult & { overloaded?: boolean }> {
     try {
       const check = forwarded(
@@ -1123,14 +1173,20 @@ export class Catalog {
         "/internal/catalog",
         listing && listing !== "parent" ? { page_id: pageId, project: listing } : {},
       );
-      // forwarded copies neither this header nor the client's request body.
+      // forwarded copies neither these headers nor the client's request body.
       if (listing) check.headers.set(LISTING_HEADER, listing === "parent" ? "parent" : "candidate");
+      if (memberRows) check.headers.set(LISTING_FENCE, memberRows.fence);
       const response = await withTimeout(
         this.env.PAGES.getByName(pageId).fetch(check),
         catalogIndexTimeouts.verify,
         "Shared Page check timed out",
       );
-      if (response.ok) return { status: "ok", page: await response.json() };
+      if (response.ok) {
+        const page = await response.json();
+        if (memberRows && response.headers.get(LISTING_FENCE) === memberRows.fence)
+          collectOffer(memberRows, pageId, page);
+        return { status: "ok", page };
+      }
       if ([403, 404].includes(response.status)) return { status: "denied" };
     } catch (error) {
       logFailure(error, "catalog-verify");
