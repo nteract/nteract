@@ -244,7 +244,14 @@ build-update check.
 | The `active_nodes` hint: `ActiveNodes.changed` per commit, `ActiveNodes.read` with a full window pending, one 10,000-patch commit, one block's live node lookup, the envelope fit, and held heap, at 100, 1,000 and 10,000 nodes, median/p95 (records timings, gates on nothing) | `TSX_TSCONFIG_PATH=tsconfig.runtime.json node --expose-gc --import tsx scripts/active-nodes-benchmark.mjs` | Node only, no server; takes several minutes; writes `test-results/active-nodes-benchmark.json` |
 | `list_pages` for 50 shared Pages with cold and warm Page hosts, p50/p95 (records timings, gates on nothing) | `node scripts/local-sharing-e2e.mjs --listing-bench` | Starts an isolated fixture and restarts it between cold samples; writes `listing-benchmark.json` |
 
-The cold-open `report.json` keeps raw runs and medians. `readable` marks the
+Cold opens use HTTP/2 over TLS by default (requires `openssl`). Set
+`PAGES_COLD_HTTP=1.1` for the previous plaintext proxy. Compare runs on the
+same protocol. The cold-open `report.json` includes the negotiated protocol
+on navigation and resources. `connectBeforeRequest` measures time from
+starting discovery until the browser sends the request, including scheduling
+and connection setup.
+
+The report keeps raw runs and medians. `readable` marks the
 opening text in the DOM. `currentContent` also requires the fixture’s typed
 passage. Use `PAGES_COLD_SCENARIOS=reopen` for a dashboard click with a saved
 copy that predates that passage. Set `PAGES_COLD_EDIT=1` for one extra trial

@@ -109,7 +109,11 @@ try {
     origin = `http://localhost:${port}`;
   // The measured browser loads the catalog from the proxy. The local
   // frame must allow that exact loopback origin in its script policy.
-  if (suite.flag === "--cold-open") proxy = await startEdgeProxy(origin);
+  if (suite.flag === "--cold-open") {
+    const protocol = process.env.PAGES_COLD_HTTP ?? "2";
+    if (!["1.1", "2"].includes(protocol)) throw new Error("PAGES_COLD_HTTP must be 1.1 or 2");
+    proxy = await startEdgeProxy(origin, { http2: protocol === "2" });
+  }
   outputFrame = await startLocalOutputFrame(proxy?.origin ?? origin);
   // The MCP image smoke serves synthetic downloads from this loopback port. The
   // fixture Worker forwards them there with this run's fixture identity.

@@ -7,8 +7,8 @@
 // With `http2: true` it serves HTTP/2 over TLS with a throwaway self-signed
 // certificate (made with the openssl CLI; the browser must ignore certificate
 // errors), as the edge does: one connection with request priorities, instead
-// of HTTP/1.1's six connections per host. It passes no WebSocket through, so
-// it suits pages that only make HTTP requests, such as the library.
+// of HTTP/1.1's six connections per host. WebSockets use the HTTP/1.1
+// upgrade handler on the same TLS listener.
 //
 // `viewer()` may name another build's `public` directory for the next
 // requests: the proxy then serves that build's shell and hashed files itself
