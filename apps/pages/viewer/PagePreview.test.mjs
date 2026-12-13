@@ -232,3 +232,17 @@ test("a link the host split into fragments draws once, with its formatting insid
     globalThis.location = globals.location;
   }
 });
+
+test("neighboring views reserve separate placeholders without exposing their ids", () => {
+  const html = render([
+    {
+      id: "b",
+      content: [
+        ["figure", { "data-view": "one-internal" }, "one-internal"],
+        ["figure", { "data-view": "two-internal" }, "two-internal"],
+      ],
+    },
+  ]);
+  assert.equal(html.match(/data-slot="skeleton"/g)?.length, 2);
+  assert.doesNotMatch(html, /-internal|iframe/);
+});

@@ -1,5 +1,5 @@
 // Interprets boot-preview-machine.ts: the read-only preview a Page route may
-// show while the editor loads, for this page load and the account the host
+// show while the editor loads, for this navigation and the account the host
 // authenticated for it.
 import { bootPreviewMachine } from "./boot-preview-machine.ts";
 import { Store } from "./store.ts";
@@ -52,7 +52,7 @@ export class BootPreview {
   #releases: (() => void)[] = [];
 
   /**
-   * Start the preview of `pageId` from the head script's request:
+   * Start the preview of `pageId` from the early discovery request:
    *  `early` is earlyConnectAnswer's `{ answer, onInvalidate }`, or null when
    *  there is none.
    */

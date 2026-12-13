@@ -1,6 +1,6 @@
 // The read-only Page the shell shows while the editor chunk, its WASM
 // runtimes and the first sync are still loading. The content comes from the
-// head script's /api/connect request (early-session.ts) as JSON built by
+// early /api/connect request (early-session.ts) as JSON built by
 // model/page-preview.ts. This component builds elements from an allowlist of
 // tags and attributes; anything else keeps only its text. Its markup mirrors
 // the editor's (.wordgard-document, with .preview-content for wg-content), so
@@ -8,6 +8,7 @@
 // the text. It never renders wg-content, so nothing that finds the editor by
 // that element finds the preview.
 import React, { createElement, useEffect, useRef } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { linkedTarget } from "../shared/page-links.ts";
 import { imageLifecycle } from "./image-lifecycle.ts";
 import { targetAttributes } from "./link-destination.ts";
@@ -242,6 +243,10 @@ function drawNodes(
     if (typeof node === "string") return node;
     if (!Array.isArray(node) || typeof node[0] !== "string") return null;
     const [tag, attrs, ...children] = node;
+    // A view figure contains its internal id until the view document
+    // arrives. Give each view its own space while the editor takes over.
+    if (!inert && tag === "figure" && typeof attrs?.["data-view"] === "string")
+      return <Skeleton key={key} className="preview-view" />;
     const inner = drawNodes(children, key, { inert, currentPageId, currentProjectId });
     if (!TAGS.has(tag)) return createElement(React.Fragment, { key }, inner);
     if (inert && tag === "a")

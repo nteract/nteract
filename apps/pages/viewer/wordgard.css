@@ -725,7 +725,7 @@
   ),
   [data-embed-state="failed"]
 ) {
-  min-height: var(--pages-view-reserve, 365px);
+  min-height: var(--pages-view-reserve, var(--pages-view-default-height));
 }
 .wordgard-view-embed:not(
     :has(

@@ -249,3 +249,37 @@ test("unsubscribing aborts the manifest request and emits nothing", async (t) =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(seen, []);
 });
+
+test("concurrent views share one manifest until the last subscriber leaves", async (t) => {
+  t.after(forgetLibraryMaps);
+  const signals = [];
+  const fetch = async (_url, { signal }) => {
+    signals.push(signal);
+    return new Response(manifest);
+  };
+  const map = () => libraryMap$(revision, { origin, fetch });
+  const first = map().subscribe();
+  const second = map().subscribe();
+  assert.equal(signals.length, 1);
+  first.unsubscribe();
+  assert.equal(signals[0].aborted, false);
+  second.unsubscribe();
+  assert.equal(signals[0].aborted, true);
+  const [a, b] = await Promise.all([firstValueFrom(map()), firstValueFrom(map())]);
+  assert.equal(a.kind, "ready");
+  assert.deepEqual(a, b);
+  assert.equal(signals.length, 2);
+});
+
+test("a shared manifest failure releases both views for a fresh retry", async (t) => {
+  t.after(forgetLibraryMaps);
+  const { fetch, urls } = fetchFrom([new Response("", { status: 503 }), new Response(manifest)]);
+  const load = () => firstValueFrom(libraryMap$(revision, { origin, fetch }));
+  assert.deepEqual(
+    (await Promise.all([load(), load()])).map((x) => x.kind),
+    ["failed", "failed"],
+  );
+  assert.equal(urls.length, 1);
+  assert.equal((await load()).kind, "ready");
+  assert.equal(urls.length, 2);
+});

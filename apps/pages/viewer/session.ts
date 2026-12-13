@@ -206,6 +206,7 @@ type Authentication = Pick<
   "identity" | "canWrite"
 >;
 type SessionOptions = {
+  discovery?: import("./early-session.ts").EarlySlots;
   projectId?: string | null;
   authentication?: Authentication | null;
   refreshSession?: () => Promise<Authentication | undefined>;
@@ -544,6 +545,7 @@ function actorProfile(value: unknown) {
 export class PageSession {
   declare pageId: string;
   declare projectId: string | null;
+  declare discovery: SessionOptions["discovery"];
   declare buildFeatures: readonly string[];
   declare refreshSession: () => Promise<Authentication | undefined>;
   declare authentication?: Authentication | null | undefined;
@@ -778,6 +780,7 @@ export class PageSession {
     pageId: string,
     {
       projectId = null,
+      discovery,
       refreshSession = () => request("/api/auth/session").then(browserSessionResponse),
       authentication,
       scheduler = asyncScheduler,
@@ -789,6 +792,7 @@ export class PageSession {
   ) {
     this.pageId = pageId;
     this.projectId = projectId;
+    this.discovery = discovery;
     // The schema features this viewer can edit. Tests inject their own.
     this.buildFeatures = buildFeatures;
     this.refreshSession = refreshSession;
@@ -2779,9 +2783,9 @@ export class PageSession {
       return;
     try {
       // The first discovery for this Page (or Project content document) takes
-      // the head script's request (early-session.ts), which started beside the
-      // session check.
+      // the dashboard click's request, or the head script's on a direct load.
       const answer = await requestConnect(this.pageId, request, {
+        win: this.discovery,
         earlyKey: this.projectId ?? this.pageId,
       });
       if (!this.alive) return;

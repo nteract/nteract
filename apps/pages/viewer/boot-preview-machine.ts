@@ -1,9 +1,9 @@
 /**
  * The boot preview of a Page as a state machine.
  *
- * On a Page route the head script asks the host for that Page's discovery and
+ * The head script on a Page route or a dashboard click asks for discovery and
  * read-only preview (early-session.ts). The shell may show that preview
- * while the editor loads, for this page load only, and only to the account
+ * while the editor loads, for this navigation only, and only to the account
  * that the host authenticated for the answer.
  *
  * States:
@@ -15,10 +15,10 @@
  *   needed before anything shows.
  * - shown: the shell may show `preview` while the route is still `pageId`
  *   and the signed-in account is still `principal`.
- * - retired: terminal for this page load. `reason` says why. Every later
+ * - retired: terminal for this navigation. `reason` says why. Every later
  *   event is ignored, a late answer included.
  *
- * Events: `start` (boot on a Page route), `session` (the session check's
+ * Events: `start` (a Page route or dashboard click), `session` (the session check's
  * signed-in principal, or null when signed out), `resolved` (the host
  * answered with a preview), `refused` (the host refused, or answered without
  * a usable preview, or with the Page hidden in Trash, or opening it failed),

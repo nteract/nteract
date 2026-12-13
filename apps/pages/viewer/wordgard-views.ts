@@ -19,6 +19,7 @@ import { Elt } from "wordgard/doc";
 import { PagesView } from "../model/wordgard-doc.ts";
 import { readViewNode } from "../shared/views.ts";
 import { matchesCurrentFocus } from "./expanded-history.ts";
+import * as viewOutput from "./view-output.ts";
 import { viewHeight } from "./view-heights.ts";
 import { applyWideAttribute, widePreference } from "./wide-blocks.ts";
 import { dataframeLifecycle } from "./wordgard-dataframes.ts";
@@ -74,11 +75,9 @@ const closestElement = (target: EventTarget | null, selector: string): Element |
   return el?.closest?.(selector) ?? null;
 };
 
-/**
- * The chart chunk, with `mount(container, { view$, sources, sourcesAnswer$
- * })` returning `{ destroy }`.
- */
-export const VIEW_RENDERER = (): Promise<ViewRendererModule> => import("./view-output.ts");
+// Keep the small dispatcher with the editor so a visible embed can ask
+// for its document immediately. Only the selected renderer loads on demand.
+export const VIEW_RENDERER = async (): Promise<ViewRendererModule> => viewOutput;
 
 /** What an embed says before its chart chunk is drawing, and if the chunk
  * can't load. */

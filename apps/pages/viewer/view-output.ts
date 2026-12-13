@@ -1,4 +1,5 @@
 import { Observable, distinctUntilChanged, scan, shareReplay, switchMap } from "rxjs";
+import { loadFrameRuntime } from "./frame-runtime.ts";
 import { viewPlaceholder } from "./view-placeholder.ts";
 import { isExecutableView } from "../shared/anywidget-view.ts";
 
@@ -15,6 +16,7 @@ export type ViewOutputOptions = {
   comments?: import("./embed-discussion.ts").EmbedComments | null;
   card?: boolean;
   snapshotRasterizer?: SnapshotRasterizer;
+  frameRuntime?: string | (() => string | Promise<string>);
   [key: string]: unknown;
 };
 
@@ -71,6 +73,9 @@ export function mount(container: HTMLElement, options: ViewOutputOptions): { des
 
             let mounted: { destroy(): void } | undefined;
 
+            // Both renderers need the same runtime. Overlap its download with
+            // the renderer import. The mount owns error reporting and retry.
+            if (!options.frameRuntime) void loadFrameRuntime().catch(() => {});
             const loader =
               kind === "anywidget" ? import("./anywidget-view.ts") : import("./view-chart.ts");
             void loader

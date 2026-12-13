@@ -5,6 +5,7 @@
   min-width: 0;
 }
 .wordgard-editor .wordgard-document {
+  --pages-view-default-height: 365px;
   --wg-highlight-color: var(--primary);
   --wg-panel-color: var(--popover);
   --wg-border-color: var(--border);
@@ -13,6 +14,10 @@
   font: inherit;
   color: inherit;
   line-height: 1.7;
+}
+.preview-content .preview-view {
+  height: var(--pages-view-default-height);
+  margin-block: 1em;
 }
 /* Prose rules below also style the read-only preview (PagePreview.tsx), whose
    content sits in .preview-content instead of the editor's wg-content. :where

@@ -55,7 +55,7 @@ import {
 } from "../shared/routes.ts";
 import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
 import { maintainBrowserSession } from "./browser-session.ts";
-import { earlyConnectAnswer, requestSession } from "./early-session.ts";
+import { earlyConnectAnswer, requestSession, startPageDiscovery } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
 import { ScreenBoundary } from "./BlockBoundary.tsx";
 import { BootPreview, visiblePreview } from "./boot-preview.ts";
@@ -97,7 +97,7 @@ import { reloadGate } from "./build-freshness.ts";
 import { EditorLoader } from "./editor-loader.ts";
 import { editorBoot, preloadWasm } from "./wasm-preload.ts";
 import { SessionHost } from "./session-host.ts";
-import { useStore } from "./store.ts";
+import { Store, useStore } from "./store.ts";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
@@ -160,6 +160,7 @@ const LazyNoAccess = lazy(() =>
 );
 type HistoryMode = "push" | "replace" | "none";
 type OpenOptions = {
+  fromLibrary?: boolean;
   focus?: boolean;
   historyMode?: HistoryMode;
   nameIt?: boolean;
@@ -234,11 +235,11 @@ if (editorBoot(readPageRoute(location.href)).start) editor.start();
 // The routed Page's read-only preview from the head script's discovery
 // (boot-preview.ts). Read at boot, before a session can take that request.
 // The shell reports the session, navigation, failed opens and the live Page
-// to it; once retired it stays retired for this load.
-const bootPreview = new BootPreview();
+// to it. A library click gets a fresh instance, never a retired answer.
+const previews = new Store(new BootPreview());
 {
   const previewId = routedPreviewId();
-  if (previewId) bootPreview.start(previewId, earlyConnectAnswer(previewId));
+  if (previewId) previews.snapshot().start(previewId, earlyConnectAnswer(previewId));
 }
 // The scroll to the address's heading, and Back and Forward's scroll
 // positions (heading-scroll.ts). It starts at boot so that the reader
@@ -413,7 +414,8 @@ function App() {
   const page = session?.snapshot(),
     threads: CommentThread[] = page?.comments ?? [];
   const statusStack = useRef<HTMLDivElement>(null);
-  const bootPreviewState = useStore(bootPreview.store);
+  const preview = useStore(previews);
+  const bootPreviewState = useStore(preview.store);
   const editorUnavailable = useStore(editor.store, editorFailed);
   // The Inbox count, for the Comments panel's Next waiting thread control:
   // loaded while threads wait or the count is unknown.
@@ -617,7 +619,7 @@ function App() {
       await next.close();
       return false;
     }
-    bootPreview.dispatch({ type: "installed" });
+    previews.snapshot().dispatch({ type: "installed" });
     // A session takes the screen from a refusal's. Not every install comes
     // through open(): a new draft installs directly, and when its session
     // leaves, the refusal must not be what is left.
@@ -762,6 +764,7 @@ function App() {
   async function open(
     id: string | null,
     {
+      fromLibrary = false,
       focus = false,
       historyMode = "push",
       nameIt = false,
@@ -797,7 +800,7 @@ function App() {
         thread,
       });
     headingScroll.navigated(projectId ?? id);
-    bootPreview.dispatch({ type: "navigated", pageId: projectId ?? id });
+    previews.snapshot().dispatch({ type: "navigated", pageId: projectId ?? id });
     picker.close();
     setNotice("");
     setUnopened(null);
@@ -820,10 +823,23 @@ function App() {
     setError("");
     setOpening(true);
     releaseCurrent();
+    const principal = authentication.current?.identity?.principal;
+    // Ask at click time, alongside the editor and its stylesheet. A known
+    // local replica opens from disk and may contain unpublished changes.
+    const discovery =
+      fromLibrary && id && principal && !localPages.some((row) => row.page_id === id)
+        ? startPageDiscovery(id)
+        : null;
+    if (discovery && id && principal) {
+      const nextPreview = new BootPreview();
+      nextPreview.start(id, discovery.preview);
+      nextPreview.dispatch({ type: "session", principal });
+      previews.update(() => nextPreview);
+      controller.signal.addEventListener("abort", discovery.drop, { once: true });
+    }
     try {
       // A quick Back may revisit a replica whose final local checkpoint is
       // still flushing. Wait only for that same Page, never an unrelated one.
-      const principal = authentication.current?.identity?.principal;
       let project: Project | null =
         initialProject &&
         projectId &&
@@ -849,6 +865,7 @@ function App() {
       const next = await openPageWithRetry(
         () =>
           PageSession.open(pageId, {
+            discovery: discovery?.slots,
             projectId,
             authentication: authentication.current,
             refreshSession: () => auth.current!.refresh(),
@@ -859,7 +876,7 @@ function App() {
         if (await install(next, revision, { focusEmpty: false })) setTitleFocusRequest(next);
       } else await install(next, revision, { focus, project });
     } catch (error) {
-      if (host.isCurrent(revision)) bootPreview.dispatch({ type: "refused" });
+      if (host.isCurrent(revision)) previews.snapshot().dispatch({ type: "refused" });
       const principal = authentication.current?.identity?.principal;
       // A Page or Project this account can't read gets the No access screen.
       const refusal = noAccessRefusal(error, {
@@ -876,6 +893,7 @@ function App() {
       else if (refusal) dispatchNoAccess({ type: "refused", refusal });
       else if (host.isCurrent(revision) && !bannerShows(error)) showError(error);
     } finally {
+      discovery?.drop();
       host.finishRequest(controller);
       if (host.isCurrent(revision)) setOpening(false);
     }
@@ -891,7 +909,7 @@ function App() {
     }
     host.navigate();
     headingScroll.navigated(null);
-    bootPreview.dispatch({ type: "navigated", pageId: null });
+    previews.snapshot().dispatch({ type: "navigated", pageId: null });
     releaseCurrent();
     setAccount(authentication.current?.identity ?? null);
     setError("");
@@ -1153,7 +1171,9 @@ function App() {
         );
         // Before anything renders for the new answer: a different or no
         // account retires the boot preview.
-        bootPreview.dispatch({ type: "session", principal: result.identity?.principal ?? null });
+        previews
+          .snapshot()
+          .dispatch({ type: "session", principal: result.identity?.principal ?? null });
         const changed = authentication.current?.identity?.principal !== result.identity?.principal;
         if (changed) {
           host.navigate();
@@ -2421,7 +2441,7 @@ function App() {
                 // A match in the text opens its Page at the match's heading.
                 const anchor = link?.anchor ?? null;
                 if (anchor) headingScroll.request(id, anchor);
-                void open(id, { slug: link?.slug ?? null, anchor });
+                void open(id, { fromLibrary: true, slug: link?.slug ?? null, anchor });
               }}
               onOpenProject={(id) => openProject(id)}
               onCreate={create}
