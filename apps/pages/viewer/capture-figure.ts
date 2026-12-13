@@ -32,7 +32,8 @@ import { mount } from "./view-output.ts";
 function element(root: HTMLElement, selector: string) {
   return new Observable<Element>((subscriber) => {
     const read = () => {
-      const node = root.querySelector(selector);
+      // view-output reports import or mount failures on the host itself.
+      const node = root.matches(selector) ? root : root.querySelector(selector);
       if (node) subscriber.next(node);
     };
     const Observer = root.ownerDocument.defaultView?.MutationObserver ?? MutationObserver;

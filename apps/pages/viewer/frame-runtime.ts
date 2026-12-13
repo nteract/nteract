@@ -17,4 +17,8 @@ let frameRasterizerText: Promise<string> | undefined;
 export const frameSnapshotRasterizer: import("./view-output.ts").SnapshotRasterizer = () =>
   (frameRasterizerText ??= import("../.output-dist/frame-rasterizer.mjs").then(
     (module) => module.FRAME_RASTERIZER,
+    (error) => {
+      frameRasterizerText = undefined;
+      throw error;
+    },
   ));

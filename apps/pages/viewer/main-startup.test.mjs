@@ -1019,6 +1019,56 @@ test("the shell shows the boot preview to the account the host answered for", as
   assert.ok(document.body.textContent.includes(SECRET));
 });
 
+test("a Project boot preview reads figures from its authorized content Page without changing the route", async (t) => {
+  t.after(() => delete globalThis.__openPage);
+  const route = `/project/${PROJECT}`;
+  history.replaceState(null, "", route);
+  globalThis.__openPage = () => new Promise(() => {});
+  const answer = deferredAnswer();
+  const who = { current: "one" };
+  await boot(
+    accountSession(who),
+    {
+      ...catalog,
+      get_project: {
+        project_id: PROJECT,
+        document_id: PREVIEW_PAGE,
+        title: "Figures",
+        role: "owner",
+      },
+    },
+    {
+      connect: () => answer.promise,
+      head: () => startEarlyConnect(globalThis),
+    },
+  );
+  const asset_id = "a".repeat(64);
+  answer.resolve(
+    Response.json({
+      page_id: PREVIEW_PAGE,
+      identity: { principal: "one" },
+      access: { canRead: true },
+      previewHeads: ["b".repeat(64)],
+      documentId: "doc",
+      preview: {
+        title: "Figures",
+        blocks: [{ id: "b1", content: [["figure", { "data-view": "plot" }, "plot"]] }],
+      },
+      view_snapshots: { plot: { light: { asset_id, width: 720, height: 400 } } },
+    }),
+  );
+  await settle();
+  assert.ok(document.querySelector(".page-preview .preview-view"));
+  assert.equal(
+    document.querySelector(".page-preview .preview-view img")?.getAttribute("src"),
+    `/api/pages/${PREVIEW_PAGE}/assets/${asset_id}`,
+  );
+  assert.equal(location.pathname, route);
+  who.current = "bob";
+  await sessionCheck();
+  assert.equal(document.querySelector(".page-preview img"), null);
+});
+
 test("an account change after the preview showed hides it for the rest of the load", async (t) => {
   t.after(() => delete globalThis.__openPage);
   const who = { current: "alice" };

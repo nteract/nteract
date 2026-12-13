@@ -84,7 +84,8 @@ test("a declined or failed snapshot finishes promptly without blocking the next 
   ]) {
     host.innerHTML = '<div data-view-state="waiting"></div>';
     const result = captureResult(host, controller.signal);
-    host.innerHTML = `<div ${state}></div>`;
+    if (state === 'data-view-load="failed"') host.dataset.viewLoad = "failed";
+    else host.innerHTML = `<div ${state}></div>`;
     // A MutationObserver settles before the next event-loop turn.
     assert.equal(
       await Promise.race([
@@ -94,6 +95,7 @@ test("a declined or failed snapshot finishes promptly without blocking the next 
       null,
       state,
     );
+    delete host.dataset.viewLoad;
   }
   for (const html of [
     '<div data-view-renderer="snapshot"><img></div>',

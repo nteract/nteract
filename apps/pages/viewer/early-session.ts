@@ -246,6 +246,7 @@ export function previewAnswer(body: unknown, status: number = 200): EarlyPreview
           access?: { canRead?: unknown };
           trash?: unknown;
           preview?: unknown;
+          page_id?: unknown;
           view_snapshots?: unknown;
           previewHeads?: unknown;
           documentId?: unknown;
@@ -266,14 +267,18 @@ export function previewAnswer(body: unknown, status: number = 200): EarlyPreview
   return {
     ok: true,
     principal,
-    preview: record.previewHeads
-      ? {
-          ...record.preview,
-          ...(record.view_snapshots ? { view_snapshots: record.view_snapshots } : {}),
-          heads: record.previewHeads,
-          documentId: record.documentId,
-        }
-      : (record.preview as Record<string, unknown>),
+    preview: {
+      ...record.preview,
+      ...(record.previewHeads ? { heads: record.previewHeads, documentId: record.documentId } : {}),
+      // Project discovery is keyed by Project, but its private assets
+      // belong to the content Page the host authorized for this caller.
+      ...(record.view_snapshots
+        ? {
+            view_snapshots: record.view_snapshots,
+            snapshotPageId: typeof record.page_id === "string" ? record.page_id : undefined,
+          }
+        : {}),
+    },
   };
 }
 

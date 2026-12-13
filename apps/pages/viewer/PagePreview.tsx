@@ -18,6 +18,7 @@ export type PreviewAttrs = Record<string, unknown>;
 export type PreviewOptions = {
   inert?: boolean;
   pictures?: ViewSnapshots;
+  snapshotPageId?: string | null;
   currentPageId?: string | null;
   currentProjectId?: string | null;
 };
@@ -31,6 +32,7 @@ export type PreviewImageProps = {
 };
 export type PagePreviewData = {
   view_snapshots?: ViewSnapshots;
+  snapshotPageId?: string;
   title?: string;
   blocks: Array<{ id: string; content: unknown[] }>;
 };
@@ -239,8 +241,15 @@ export function previewNodes(
 function drawNodes(
   content: unknown[],
   prefix: string,
-  { inert = false, currentPageId = null, currentProjectId = null, pictures }: PreviewOptions = {},
+  options: PreviewOptions = {},
 ): import("react").ReactNode[] {
+  const {
+    inert = false,
+    currentPageId = null,
+    currentProjectId = null,
+    pictures,
+    snapshotPageId,
+  } = options;
   return content.map((node, index) => {
     const key = `${prefix}.${index}`;
     if (typeof node === "string") return node;
@@ -249,7 +258,11 @@ function drawNodes(
     // A view figure contains its internal id until the view document
     // arrives. Give each view its own space while the editor takes over.
     if (!inert && tag === "figure" && typeof attrs?.["data-view"] === "string") {
-      const image = figurePreview(currentPageId, pictures, attrs["data-view"]);
+      const image = figurePreview(
+        currentPageId ?? snapshotPageId ?? null,
+        pictures,
+        attrs["data-view"],
+      );
       return (
         <div key={key} className="preview-view">
           {image && (
@@ -264,7 +277,7 @@ function drawNodes(
         </div>
       );
     }
-    const inner = drawNodes(children, key, { inert, currentPageId, currentProjectId, pictures });
+    const inner = drawNodes(children, key, options);
     if (!TAGS.has(tag)) return createElement(React.Fragment, { key }, inner);
     if (inert && tag === "a")
       return createElement("span", { key, className: "preview-link" }, ...inner);
@@ -353,6 +366,7 @@ export function PagePreview({
                   {previewNodes(block.content, block.id, {
                     currentPageId: pageId,
                     pictures: preview.view_snapshots,
+                    snapshotPageId: preview.snapshotPageId,
                     currentProjectId: projectId,
                   })}
                 </div>
