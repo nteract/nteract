@@ -111,6 +111,8 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     assert.equal(response.status, 200, await response.clone().text());
     const catalog = (await response.json()).result.tools;
     const editTool = catalog.find((tool) => tool.name === "edit_page");
+    assert.match(editTool.description, /set_source: [^\n]*source_from:\{project_id,source_id\}/);
+    assert.match(editTool.description, /set_view: [^\n]*imports\?/);
     const ops = editTool.inputSchema.properties.operations.items.properties.op.enum;
     assert.ok(!ops.includes("set_widget_imports"));
     assert.deepEqual(
@@ -284,7 +286,7 @@ test("the views guide describes the frame, request rules and placement between p
   for (const sentence of [
     "render receives { model, el, signal, host }",
     `The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}.`,
-    "There are no chart, success, warning or info colors",
+    "Figure supplies additional CSS colors inside its own subtree",
     "host.onContextChange(listener) calls the listener after each switch",
     "Each view is its own document, and one edit_page request writes one document",
     "give insert_node the node_id of the paragraph, heading, list or other top-level node it follows",
@@ -375,7 +377,10 @@ test("edit_page and the guides state the inline text form, its types and its cap
     assets,
     /Use an upload, below, for Parquet, images, audio, binary data and text over the limit\./,
   );
-  assert.ok(views.indexOf('"text":"import * as Plot') < views.indexOf('"op":"set_view"'));
+  // Reuse can bind a copied module earlier. New code must still be written before binding it.
+  const create = views.split("## Create a JavaScript view")[1];
+  const write = create.indexOf('"text":"import * as Plot');
+  assert.ok(write >= 0 && write < create.indexOf('"op":"set_view"'));
   // The main guide's inline example is a valid operation whose text an upload
   // of the same bytes would store.
   const [line] = main.match(/\{"op": "set_source"[^\n]*"text"[^\n]*\}/) ?? [];
@@ -557,7 +562,7 @@ test("views and components guides steer toward charting libraries and shipped co
   const views = mediaGuide("/llms/views.txt", origin);
   const components = mediaGuide("/llms/components.txt", origin);
   assert.match(views, /## Choose a charting library/);
-  assert.match(views, /instead of hand-coding raw `<svg>` charts/);
+  assert.match(views, /Custom SVG is useful for explanatory diagrams/);
   assert.doesNotMatch(views, /\bNetworkFrame\b/);
   assert.ok(views.includes("SankeyDiagram") && views.includes("ForceDirectedGraph"));
   // Keep both Choose a charting library and Interactive controls inside the
@@ -625,4 +630,52 @@ test("vega-lite guide uses container width and documents layout and axis-type gu
     const footer = body.slice(body.lastIndexOf("## Related guides"));
     assert.equal(footer.includes(origin + entry.path), false, `${entry.path} self-linked`);
   }
+});
+
+test("editorial figure recipes are discoverable and import hosted libraries", () => {
+  const guide = mediaGuide("/llms/figures.txt", origin);
+  for (const path of ["/llms/views.txt", "/llms/components.txt"]) {
+    assert.ok(mediaGuide(path, origin).split("## Related guides")[0].includes("/llms/figures.txt"));
+  }
+  const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
+  assert.equal(examples.length, 3);
+  assert.match(examples[0][1], /Plot.pointerY/);
+  assert.match(examples[0][1], /FigurePlot/);
+  assert.match(examples[0][1], /var\(--figure-accent\)/);
+  assert.match(guide, /source_from/);
+  assert.match(guide, /import { Compare } from "team-figures"/);
+  const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
+  const [component] = examples[0][1].split("export async function render");
+  assert.ok(firstRead.includes(component));
+  for (const [, code] of examples) {
+    assert.ok(code.includes('from "@/components/ui/figure"'));
+    assert.match(code, /export (?:async )?function render/);
+    for (const [, spec] of code.matchAll(/from "([^"]+)"/g))
+      assert.ok(standardImports.includes(spec), spec);
+  }
+});
+
+test("the first views guide read shows how to copy, bind and place a Project renderer", () => {
+  const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10_000);
+  const recipe = firstRead.match(/```jsonl\n([\s\S]*?)\n```/);
+  assert.ok(recipe);
+  const comparison = firstRead.indexOf("export function Compare");
+  assert.ok(comparison >= 0 && comparison < recipe.index);
+  assert.ok(mediaGuide("/llms/figures.txt", origin).includes(recipe[0]));
+  const ops = recipe[1]
+    .replace("<project_id>", "prj_11111111-1111-4111-8111-111111111111")
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    ops.map((op) => op.op),
+    ["set_source", "set_view", "insert_node"],
+  );
+  const [copy, bind, place] = ops;
+  validateSourceOperation(copy);
+  validateViewOperation(bind);
+  validateNodeInsertion(place);
+  assert.equal(copy.source_from.source_id, "team-figures");
+  assert.equal(bind.module.source_id, copy.source_id);
+  assert.equal(bind.data.results.source_id, "scores");
+  assert.equal(place.attrs.view_id, bind.view_id);
 });

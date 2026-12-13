@@ -3857,7 +3857,7 @@ guides under `/llms/` so connected agents load only what their task needs:
 `/llms/comments.txt`, `/llms/projects.txt`, `/llms/sharing.txt`,
 `/llms/rich-content.txt`, `/llms/images-and-datasets.txt`, `/llms/errors.txt`,
 `/llms/mcp.txt`, `/llms/search.txt` (when search is enabled),
-`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/libraries.txt`,
+`/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/figures.txt`, `/llms/libraries.txt`,
 `/llms/components.txt`, `/llms/anywidget.txt`, and `/llms/vega-lite.txt`, plus
 the standalone zero-dependency Node dry-runner at `/llms/check-view.mjs`
 (`agent-check-view.ts`, served as `text/javascript`). These focused guides contain deployment-supported examples,

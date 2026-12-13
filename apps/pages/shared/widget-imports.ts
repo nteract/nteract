@@ -1,6 +1,15 @@
 // The host's view libraries: the bare names a view's modules import from the
 // library catalog every build carries (scripts/library-catalog.mjs).
 export const viewComponents = {
+  "@/components/ui/figure": [
+    "Figure",
+    "FigureHeader",
+    "FigureControls",
+    "FigureLegend",
+    "FigureKey",
+    "FigureReadout",
+    "FigurePlot",
+  ],
   "@/components/ui/tooltip": ["Tooltip", "TooltipContent", "TooltipProvider", "TooltipTrigger"],
   "@/components/ui/command": [
     "Command",

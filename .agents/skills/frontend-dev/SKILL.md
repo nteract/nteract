@@ -95,6 +95,9 @@ Pages uses plain `esbuild` + `scripts/browser-tailwind.mjs` (Tailwind v4
 utilities without preflight so Wordgard prose stays untouched) and shares
 `src/styles/notebook-tokens.css` and `@/components/ui/*`:
 
+- **Authored figures:** Apply the chrome rules to the controls around a chart.
+  Choose marks, colors and interactions for the reader's question. See
+  `apps/pages/AGENTS.md` for the distinction and the hosted guide to test.
 - **Cascade boundary:** element resets in `apps/pages/viewer/style.css` live in
   `@layer base` below Tailwind's `@layer utilities`, while legacy viewer classes
   remain unlayered (above `@layer utilities`). Never layer Tailwind utility

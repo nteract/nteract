@@ -85,6 +85,12 @@ export const MEDIA_GUIDES = Object.freeze([
     body: viewsGuide,
   },
   {
+    path: "/llms/figures.txt",
+    title: "Editorial figures",
+    description: "Compare, trace or show a distribution with React, Semiotic and Plot.",
+    body: figuresGuide,
+  },
+  {
     path: "/llms/libraries.txt",
     title: "Hosted view libraries",
     description: "Exact bare import specifiers served by this deployment's view catalog.",
@@ -318,6 +324,139 @@ ${list(ui)}
 See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placing and theming views, and ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} to dry-run a view locally.`;
 }
 
+// Keep the standalone example and the data-bound entry on the same recipe.
+function comparisonEntry(loadRows: string) {
+  return `import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureHeader, FigureControls, FigurePlot, FigureReadout } from "@/components/ui/figure";
+
+export function Compare({rows, highlight = rows.at(-1)?.run}) {
+  const [metric, select] = useState("Tasks");
+  const label = d => d.run + " " + d[metric];
+  return h(Figure, null,
+    h(FigureHeader, {title:"Run comparison", meta:metric}),
+    h(FigureControls, {label:"Metric", options:["Tasks","Minutes"], value:metric, onValueChange:select}),
+    h(FigurePlot, {draw:width => Plot.plot({
+      width, height:132, marginLeft:80, x:{grid:true, label:null, ticks:4}, y:{domain:rows.map(d => d.run), label:null},
+      color:{type:"identity"}, marks:[
+        Plot.barX(rows, {y:"run", x:metric, fill:d => d.run === highlight ? "var(--figure-accent)" : "var(--figure-muted)"}),
+        Plot.tip(rows, Plot.pointerY({y:"run", x:metric, title:d => metric + " · " + label(d)}))
+      ]})}),
+    h(FigureReadout, {"aria-live":"polite"}, metric + " · " + rows.map(label).join(" · ")));
+}
+export async function render({ model, el }) {
+  const root = createRoot(el);
+  const draw = async () => {
+    ${loadRows}
+    root.render(h(Compare, {rows}));
+  };
+  model.on("change:results", draw);
+  await draw();
+  return () => { model.off("change:results", draw); root.unmount(); };
+}`;
+}
+
+const reuseComparison = `If the Project already has this renderer, reuse it without writing JavaScript. Here the Project module is \`team-figures\` and the new Page already has \`scores\`. Substitute your source IDs. Send each line as the sole operation in a separate edit_page on the new Page, with the current revision and a fresh nonce.
+
+\`\`\`jsonl
+{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"team-figures"}}
+{"op":"set_view","view_id":"comparison","view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}}
+{"op":"insert_node","type":"view","attrs":{"view_id":"comparison"}}
+\`\`\`
+
+The Page keeps its own copy when the Project changes. Update scores to refresh the figure.`;
+
+function figuresGuide(origin: string) {
+  return `Start with the question. A few exact values may need only a sentence or table. For a figure, put the claim in Page prose, the title and controls inside Figure, and a numbered caption with the source and caveats in an editable paragraph below it. Each example is a separate browser-ready module. ${link(origin, "/llms/views.txt", "Save and place a view")}.
+
+## Compare two metrics with Plot
+
+FigureControls keeps one option selected and marks it with an underline. Give it nonempty strings or {value, label} pairs. Use \`variant:"filled"\` for a solid selected button. FigurePlot calls draw(width) on mount and when the width or draw function changes. Return a DOM node. The tip follows the whole row. The readout keeps the values available without a pointer.
+
+\`\`\`js
+${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}];')}
+\`\`\`
+
+## Reuse a Project figure
+
+Save the data-bound version in \`/llms/views.txt\` once on the Project. It reads a CSV or JSON array with run, Tasks and Minutes and highlights the last run.
+
+${reuseComparison}
+
+For a custom layout, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to your own entry’s set_view and write \`import { Compare } from "team-figures"\` in that entry. Use \`h(Compare, {rows, highlight:"Tuned"})\` to choose a run by name. The alias is local to the view. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
+
+## Use color consistently
+
+Use space, fine rules and direct labels so the comparison holds up in grayscale. A hatched segment can distinguish an outcome even on a narrow stacked bar.
+
+- For peers, pair \`var(--figure-1)\` through \`var(--figure-4)\` with names, shapes or line styles. Keep the mapping stable across panels and filters.
+- For emphasis, use \`var(--figure-accent)\` for the focus, \`var(--figure-muted)\` for context and \`var(--figure-ink)\` for text or rules. A hollow reference bar can use \`fill:"none", stroke:"var(--figure-muted)", inset:1\`.
+- For signed changes, pair --figure-positive and --figure-negative with visible +/− signs.
+
+A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors.
+
+## Trace a series with Semiotic
+
+Keep a readout below the marks. Pointer and keyboard users should be able to inspect the same numbers. FigureReadout defaults to aria-live="off" for frequent pointer updates.
+
+\`\`\`js
+import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { LineChart } from "semiotic/xy";
+import { Figure, FigureHeader, FigureReadout } from "@/components/ui/figure";
+
+function Trace() {
+  const data = [32,48,43,58,65].map((score, step) => ({score, step}));
+  const [i, select] = useState(data.length-1);
+  return h(Figure, null,
+    h(FigureHeader, {title:"Validation score", meta:"Percent"}),
+    h(LineChart, { data, xAccessor:"step", yAccessor:"score", stroke:"var(--figure-accent)", responsiveWidth:true, height:180 }),
+    h("input", {type:"range", "aria-label":"Step", min:0, max:data.length-1, value:i,
+      "aria-valuetext":"Step " + i + " · " + data[i].score + "%",
+      onChange:e => select(e.target.valueAsNumber)}),
+    h(FigureReadout, null, "Step " + i + " · " + data[i].score + "%"));
+}
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(Trace));
+  return () => root.unmount();
+}
+\`\`\`
+
+## Show a distribution
+
+Match each FigureKey to a mark. Choose square (default), hatched, dot, line or dashed. Pass color as a CSS color. The same figure can host a Plot chart.
+
+\`\`\`js
+import { createElement as h } from "react";
+import { createRoot } from "react-dom/client";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureHeader, FigureLegend, FigureKey, FigurePlot } from "@/components/ui/figure";
+
+function Distribution() {
+  const mixed = "var(--figure-1)", extreme = "var(--figure-2)";
+  const data = [18,14,13,19,36].map((count, i) => ({count, wins:String(i)}));
+  return h(Figure, null,
+    h(FigureHeader, {title:"Wins per task", meta:"Four attempts"}),
+    h(FigureLegend, null, h(FigureKey, {color:mixed}, "Mixed (1–3)"), h(FigureKey, {color:extreme}, "None or all (0, 4)")),
+    h(FigurePlot, {draw:width => Plot.plot({
+      width, height:180, marginBottom:40, color:{type:"identity"},
+      x:{label:"Wins", type:"band"}, y:{label:"Tasks", grid:true},
+      marks:[Plot.barY(data, {x:"wins", y:"count", tip:true,
+        ariaLabel:d => d.wins + " wins · " + d.count + " tasks",
+        fill:d => ["0","4"].includes(d.wins) ? extreme : mixed}),
+        Plot.text(data, {x:"wins", y:"count", text:"count", dy:-9})]
+    })}));
+}
+export function render({ el }) {
+  const root = createRoot(el);
+  root.render(h(Distribution));
+  return () => root.unmount();
+}
+\`\`\``;
+}
+
 function componentsGuide(origin: string) {
   const rows = Object.entries(viewComponents).map(
     ([path, names]) => `| \`${path}\` | ${names.map((name) => `\`${name}\``).join(", ")} |`,
@@ -343,6 +482,8 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 | Compact dropdown (5+ options) | \`Select\` from \`@/components/ui/select\` |
 
 Reserve \`Badge\` for non-interactive status labels and \`Button\` for one-shot actions (reset, export, bookmark).
+
+For grouped chart controls and a compact header, see ${link(origin, "/llms/figures.txt", "editorial figures")} (\`@/components/ui/figure\`).
 
 ## Segmented controls, tabs and switches
 
@@ -473,9 +614,13 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
 
 ${VISUAL_CHOICE_ADVICE}
 
+Before writing a new view, check for a matching Project renderer with \`read_page({project_id, sources:true})\`. See Reuse a Project figure below. For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
+
+Inside Figure, use --figure-1 through --figure-4 for peers, --figure-accent for emphasis and --figure-muted for context. Keep series colors stable. Direct labels, different line styles or shapes should carry the comparison in grayscale.
+
 ## Choose a charting library
 
-Inside a module view, use a hosted charting library instead of hand-coding raw \`<svg>\` charts (axes, ticks, bars, lines, sankey flows, or legends). Chart libraries handle responsive sizing, crisp scales, accessible tooltips, and theme tokens out of the box:
+Start with the reader’s task. Use a library for common chart scales and axes. Custom SVG is useful for explanatory diagrams, annotations and layouts that need precise placement. Check labels and values at narrow widths and in both themes.
 
 | Visual | Use |
 | --- | --- |
@@ -484,7 +629,7 @@ Inside a module view, use a hosted charting library instead of hand-coding raw \
 | Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
 | Street maps / geographic boundaries | \`maplibre-gl\` or \`@observablehq/plot\` + \`topojson-client\` |
 | Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
-| Bespoke non-chart diagrams or custom overlays | Raw SVG only when no charting library fits, using \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
+| Bespoke non-chart diagrams or custom overlays | SVG with \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
 
 ## Interactive controls
 
@@ -495,41 +640,16 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 - Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
 - Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
 
+FigureControls underlines the active metric by default. For a solid selected button, pass \`variant:"filled"\`. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
+
 \`\`\`js
-import { createElement as h, useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
-import * as Plot from "@observablehq/plot";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-
-function MetricChart({ rows }) {
-  const [metric, setMetric] = useState("people");
-  const [showTip, setShowTip] = useState(true);
-  const chartRef = useRef(null);
-  useEffect(() => {
-    const plot = Plot.barY(rows, { x: "day", y: metric, tip: showTip }).plot();
-    chartRef.current.replaceChildren(plot);
-    return () => plot.remove();
-  }, [rows, metric, showTip]);
-  return h("div", null,
-    h("div", { style: { display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" } },
-      h(ToggleGroup, { type: "single", variant: "outline", value: metric, onValueChange: (v) => v && setMetric(v) },
-        h(ToggleGroupItem, { value: "people" }, "People"),
-        h(ToggleGroupItem, { value: "sessions" }, "Sessions")),
-      h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
-        h(Switch, { id: "tips", checked: showTip, onCheckedChange: setShowTip }),
-        h(Label, { htmlFor: "tips" }, "Tooltips"))),
-    h("div", { ref: chartRef }));
-}
-
-export async function render({ model, el }) {
-  const rows = await model.get("activity").csv();
-  const root = createRoot(el);
-  root.render(h(MetricChart, { rows }));
-  return () => root.unmount();
-}
+${comparisonEntry(`const file = model.get("results");
+    const rows = file.mimeType.startsWith("text/csv") ? await file.csv() : await file.json();`)}
 \`\`\`
+
+## Reuse a Project figure
+
+${reuseComparison}
 
 See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.
 
@@ -574,7 +694,7 @@ ${edit("save-activity", [{ ...example, data: { activity: { source_id: "project-a
 Then place it in a third request:
 ${edit("place-activity", [place("activity")])}
 
-To share a component, write its JavaScript once as a source. Each view chooses an import name for that source. With the following definition the entry can write \`import { ChoiceGroup } from "activity-controls"\`. Omit revision to follow the source, or give a retained revision to pin it.
+To import Compare in a custom entry, bind the copy in imports (see ${link(origin, "/llms/figures.txt", "Project example")}). To share a component on a Page, write its JavaScript once as a source. Each view chooses an import name for that source. With the following definition the entry can write \`import { ChoiceGroup } from "activity-controls"\`. Omit revision to follow the source, or give a retained revision to pin it.
 
 ${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "activity-controls": { source_id: "controls" } }, data: { activity: { source_id: "project-activity" } } }])}
 
@@ -644,7 +764,7 @@ el.append(
 
 Use the Page's appearance control to try Light and Dark while the chart is open. Hover a point in each mode and read its values. Check axis labels, legend entries and the selected control too.
 
-Before the view first runs, and again on every switch, the frame sets data-theme, a dark or light class and color-scheme on <html>, and sets each token there as a CSS variable. CSS that uses the variables follows the theme with no code. The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}. --radius is a length and the three --output-*-font tokens are font stacks; the rest are colors, and arrive as oklch() strings. There are no chart, success, warning or info colors: a view that needs categorical colors brings its own for both themes.
+Before the view first runs, and again on every switch, the frame sets data-theme, a dark or light class and color-scheme on <html>, and sets each token there as a CSS variable. CSS that uses the variables follows the theme with no code. The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}. --radius is a length and the three --output-*-font tokens are font stacks; the rest are colors, and arrive as oklch() strings. Figure supplies additional CSS colors inside its own subtree, including var(--figure-accent) and --figure-1 through --figure-4. Outside Figure supply your own chart colors for both themes.
 
 host.getContext() returns { theme: "light" or "dark", styles: { variables } } with the current token values. host.onContextChange(listener) calls the listener after each switch, once the CSS has changed, and returns an unsubscribe function. A view that draws to canvas or WebGL redraws there. A library that can't parse oklch() needs each color converted first; a one-pixel canvas does it, and gives the comma form every color parser reads. Pass it a color token only: a value a canvas can't read as a color comes back black.
 
