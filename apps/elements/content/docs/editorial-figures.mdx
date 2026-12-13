@@ -1,0 +1,36 @@
+---
+title: Editorial figures
+description: Seventeen interactive examples built with the shared Figure components and Observable Plot.
+---
+
+import { EditorialFigures } from "@/components/editorial-figures";
+
+Switch metrics in [Figure 2](#figure-2), select a row in [Figure 4](#figure-4), or use the arrow keys to follow a training run in [Figure 6](#figure-6). Each caption links to the original figure from [Harness Adapters for All, Now!](https://huggingface.co/blog/harness-adapters-for-all) by Ben Burtenshaw and colleagues.
+
+These examples use fixed data reconstructed from the published figures. Some values are approximate, including the curves in Figure 15 and the intervals in Figures 16 and 17.
+
+## Training and task selection
+
+<EditorialFigures from={1} to={4} />
+
+## Checkpoints and training signals
+
+<EditorialFigures from={5} to={9} />
+
+## Cost and token budgets
+
+<EditorialFigures from={10} to={12} />
+
+## Task difficulty and generalization
+
+<EditorialFigures from={13} to={15} />
+
+## Uncertainty and paired comparisons
+
+<EditorialFigures from={16} to={17} />
+
+## Reusing a figure
+
+Figures 4 and 14 use the same renderer with different data. Each composition keeps its heading, metric switch, legend and readout in React. `FigurePlot` sizes the Plot charts to their available width.
+
+The [fixture and local Pages demo](https://github.com/nteract/nteract/tree/main/apps/elements/fixtures/editorial-figures) also show how to share that renderer across Pages in a Project.

@@ -41,6 +41,19 @@ describe("Figure", () => {
     expect(getByText("Baseline").firstElementChild).toHaveAttribute("aria-hidden", "true");
     expect(getByRole("status")).toHaveAttribute("aria-live", "off");
   });
+  it.each(["line", "dashed"] as const)(
+    "keeps the %s key in the series color despite host border defaults",
+    (mark) => {
+      const { getByText } = render(
+        <FigureKey mark={mark} color="teal">
+          Series
+        </FigureKey>,
+      );
+      const swatch = getByText("Series").firstElementChild as HTMLElement;
+      expect(swatch.style.borderTopColor.toLowerCase()).toBe("currentcolor");
+      expect(swatch.style.color).toBe("teal");
+    },
+  );
   it.each([undefined, "filled"] as const)(
     "keeps one option selected with variant %s",
     (variant) => {

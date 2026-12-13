@@ -3,29 +3,6 @@
 @import "../viewer/tailwind.css";
 
 @layer components {
-  /* Data marks get their own roles. Mix toward the current ink for contrast
-     on both surfaces. A Project can override the variables on its Figure. */
-  :where([data-slot="figure"]) {
-    --figure-ink: var(--foreground);
-    --figure-muted: var(--muted-foreground);
-    --figure-accent: color-mix(in oklab, var(--sev-info) 78%, var(--foreground));
-    --figure-positive: color-mix(in oklab, var(--sev-ok) 82%, var(--foreground));
-    --figure-negative: color-mix(in oklab, var(--sev-error) 90%, var(--foreground));
-    --figure-1: var(--figure-accent);
-    --figure-2: color-mix(in oklab, var(--sev-warn) 74%, var(--foreground));
-    --figure-3: var(--figure-positive);
-    --figure-4: color-mix(in oklch, var(--figure-accent), var(--figure-negative));
-  }
-
-  :where([data-slot="figure-plot"] > svg) {
-    display: block;
-    max-width: 100%;
-    height: auto;
-    color: var(--foreground);
-    font-family: var(--output-ui-font);
-    font-size: 12px;
-  }
-
   /* Scope Semiotic's chart surfaces to editorial figures. Unwrapped charts
      retain their own theme and categorical palette. */
   :where([data-slot="figure"]) {

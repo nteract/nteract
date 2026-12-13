@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpen,
   Boxes,
+  ChartNoAxesCombined,
   Cloud,
   FileCode2,
   Frame,
@@ -257,6 +258,12 @@ const catalogGroups = [
   {
     title: "Rendering",
     entries: [
+      {
+        title: "Editorial figures",
+        description: "Explore 17 interactive figures with shared controls, legends and readouts.",
+        href: "/docs/editorial-figures",
+        icon: ChartNoAxesCombined,
+      },
       {
         title: "Output renderers",
         description: "Runtime-free fixtures for output components.",

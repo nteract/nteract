@@ -129,7 +129,10 @@ export function FigureKey({
         style={{
           color,
           ...(line
-            ? { borderTopStyle: mark === "line" ? "solid" : "dashed" }
+            ? {
+                borderTopColor: "currentColor",
+                borderTopStyle: mark === "line" ? "solid" : "dashed",
+              }
             : {
                 background:
                   mark === "hatched"
