@@ -1241,11 +1241,19 @@ try {
     "a grouping on Back and Forward asks for nothing",
   );
   complete("Back and Forward over a grouping send no request and keep focus");
+  // The editor loads its sub-pages independently of the document text.
+  // Observe that request before measuring the library's Back navigation.
+  const subPagesRequest = alice.waitForRequest((request) => {
+    if (!isToolCall(request)) return false;
+    const body = request.postDataJSON();
+    return body.operation === "list_pages" && body.arguments?.parent_id === zeta.page_id;
+  });
   await rowLink("Zeta loose note").click();
   await expect(alice).toHaveURL(pageAddress(origin, zeta.page_id));
   await expect(alice.locator("wg-content").first()).toContainText("Outside any Project.", {
     timeout: 30000,
   });
+  await subPagesRequest;
   const backMark = toolCalls.length;
   await alice.goBack();
   await expect(alice).toHaveURL(at(""));
