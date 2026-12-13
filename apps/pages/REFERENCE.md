@@ -4834,12 +4834,11 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
   the same text at its new place, and a whole-block thread on a removed
   source block becomes a selection over the moved text. A thread that crosses
   the run's edge is not rewritten and reads as detached. The host computes
-  the rewrites in the Page change, journals them inside the Page receipt, and
-  writes them to the comments document as a second journaled write under the
-  request's nonce, in the `reanchor` lane so that nonce can't meet a comment
-  call's. The first attempt and every retry run that write, and it applies
-  once, so a retry after an interrupted comments write re-anchors the
-  threads. The Page's own events go out before it. The host rewrite is not a peer's
+  the rewrites in the Page change and journals both the Page changes and the
+  comments-document changes in one entry under `edit_page`'s nonce before
+  updating either handle. The first attempt, any retry, and boot recovery
+  replay the Page changes and then the companion comments changes, keeping the
+  entry pending until both are durable. The host rewrite is not a peer's
   anchor move: it keeps each anchor on the same text, so the author-only
   `move_anchor` rule doesn't apply. A peer anchor move made between the
   host's read of the threads and the rewrite is overwritten.
@@ -5683,9 +5682,9 @@ host/operation/n1_<first 32 hex of sha256(principal)>_<lane>_<nonce>
 ```
 
 Lanes keep one account's writes of different kinds apart on one object: `page`
-for edits, `comments` for comment writes, `reanchor` for the comment anchors
-a move rewrites, `catalog`, `project`, `project-access`, `page-access` and
-`lifecycle`. A Page stores its lifecycle
+for edits (including companion comment re-anchors from `move_nodes`),
+`comments` for comment writes, `catalog`, `project`, `project-access`,
+`page-access` and `lifecycle`. A Page stores its lifecycle
 receipts (trash, restore, purge) under `host/lifecycle/` and a Space its
 receipts under `host/receipt/`, each with the same name after the prefix.
 Another account's identical nonce is another request. The same nonce with a

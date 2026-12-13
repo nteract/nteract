@@ -1312,12 +1312,25 @@ export class Page {
     if (this.commentsHandle || !this.commentsUuid) return;
     this.commentsHandle = await this.importDerived(COMMENTS_MODULE, this.commentsUuid);
     this.assertNotAbandoned();
-    await recoverDocumentMutations(
-      this.ctx.storage,
-      this.commentsHandle,
-      () => this.flush(),
-      COMMENTS_DOC,
-    );
+    if (this.pageEditable()) {
+      try {
+        await recoverDocumentMutations(
+          this.ctx.storage,
+          this.commentsHandle,
+          () => this.flush(),
+          COMMENTS_DOC,
+        );
+      } catch (error) {
+        if (isHistoryCapacityError(error)) {
+          this.recoveryBlocked = {
+            code: "page_recovery_blocked",
+            pending: true,
+            message:
+              "A pending edit exceeds this Page's history capacity. Accepted content is available read-only.",
+          };
+        } else throw error;
+      }
+    }
     // Opened after watchContent (a boot opens it before): the inbox writer
     // restored without its threads, so it watches the handle from here and
     // asks for a pass over what it holds.

@@ -35,11 +35,28 @@ export type DocumentHandle = {
     options?: { internal?: boolean },
   ) => Promise<unknown>;
 };
+export type CompanionEntry = {
+  doc: string;
+  heads: string[];
+  changes?: Uint8Array[];
+};
+export type CompanionMutation = {
+  doc: string;
+  handle: DocumentHandle;
+  prepare: (result: unknown) => ((doc: Record<string, unknown>) => void) | null | undefined;
+  receipt?: (
+    result: unknown,
+    plan: RevisionPlan,
+    heads: string[] | undefined,
+  ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
+  onHeads?: (heads: string[] | undefined) => void;
+};
 export type MutationEntry = OperationEntry & {
   doc?: string;
   writer?: string;
   heads?: string[];
   changes?: Uint8Array[];
+  companion?: CompanionEntry;
   receipt?: Record<string, unknown>;
 };
 export type MutationArgs = {
@@ -58,10 +75,35 @@ export const SOURCES_DOC = "sources";
 // keyedDoc).
 
 const entryDoc = (entry: MutationEntry | undefined) => entry?.doc ?? PAGE_DOC;
-/** The receipt lane of the comment anchors an edit_page move rewrites. That
- * write goes to the comments document under edit_page's nonce, and a comment
- * call may carry the same nonce in the `comments` lane. */
-export const REANCHOR_LANE = "reanchor";
+
+function mintHostActor(hostActorPrefix: string | undefined): string | undefined {
+  return (
+    hostActorPrefix &&
+    hostActorPrefix +
+      Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("")
+  );
+}
+
+function cloneForHostMutation(
+  before: A.Doc<Record<string, unknown>>,
+  actor: string | undefined,
+  writer: { id: string } | undefined,
+): A.Doc<Record<string, unknown>> {
+  // A caller's change carries its writer id as its Automerge `author`,
+  // believed because the actor is the host's (worker/host-writers.ts).
+  // Automerge's setAuthor mints a fresh random actor, so the author is set
+  // first and the host actor is set by the clone after it, which keeps the
+  // author.
+  const authored =
+    actor && writer ? A.clone(before, { author: writer.id } as Record<string, unknown>) : null;
+  try {
+    return A.clone(authored ?? before, actor ? { actor } : undefined);
+  } finally {
+    if (authored) A.free(authored);
+  }
+}
 
 function syncStorage(storage: PagesDurableObjectStorage): Promise<void> {
   if (typeof storage.sync !== "function") throw new TypeError("Storage does not support sync()");
@@ -286,6 +328,11 @@ export async function documentMutation({
   // the Page's stamp gates (plain-sync.ts #gate). A pending intent replays
   // only while this build supports that stamp.
   schemaDoc,
+  // Optional companion document write journaled in the same entry (e.g.,
+  // comment anchor rewrites paired with a Page move_nodes edit). Both sets of
+  // changes are persisted atomically before either handle updates; boot
+  // recovery replays the primary document first, then the companion.
+  companion,
 }: {
   storage: PagesDurableObjectStorage;
   handle: DocumentHandle;
@@ -310,6 +357,7 @@ export async function documentMutation({
   agent?: PagesAgentAssertion | null;
   writerAgent?: PagesAgentAssertion | null;
   schemaDoc?: () => A.Doc<unknown>;
+  companion?: CompanionMutation;
 }): Promise<Record<string, unknown> | undefined> {
   requireNonce(args);
   const key = internal
@@ -319,6 +367,8 @@ export async function documentMutation({
   const inspected = await inspectOperation(storage, { key, digest });
   const module = documentModule(doc);
   if (!module) throw new TypeError(`Unknown journal document ${doc}`);
+  if (companion && !documentModule(companion.doc))
+    throw new TypeError(`Unknown companion journal document ${companion.doc}`);
 
   let entry: MutationEntry | undefined = inspected.entry as MutationEntry | undefined;
   if (entry && entryDoc(entry) !== doc)
@@ -398,32 +448,39 @@ export async function documentMutation({
     // Each host mutation has a fresh actor so concurrent producers can build
     // candidates from the same heads without reusing an (actor, seq). SyncHost
     // refuses host-prefixed actors from browsers, without a per-edit claim.
-    const actor =
-      hostActorPrefix &&
-      hostActorPrefix +
-        Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
-          byte.toString(16).padStart(2, "0"),
-        ).join("");
-    // A caller's change carries its writer id as its Automerge `author`,
-    // believed because the actor is the host's (worker/host-writers.ts).
-    // Automerge's setAuthor mints a fresh random actor, so the author is set
-    // first and the host actor is set by the clone after it, which keeps the
-    // author.
-    const authored =
-      actor && writer ? A.clone(before, { author: writer.id } as Record<string, unknown>) : null;
-
-    let candidate: A.Doc<Record<string, unknown>>;
-    try {
-      candidate = A.clone(authored ?? before, actor ? { actor } : undefined);
-    } finally {
-      if (authored) A.free(authored);
-    }
+    const actor = mintHostActor(hostActorPrefix);
+    const candidate = cloneForHostMutation(before, actor, writer);
     // No await between the head guard and immutable edit construction.
     try {
       after = A.change(candidate, (draft) => {
         result = apply(draft, effectiveArgs);
       });
       assertDocumentLimits(after);
+      let companionHeads: string[] | undefined;
+      let companionChanges: Uint8Array[] | undefined;
+      if (companion) {
+        const applyCompanion = companion.prepare(result);
+        if (applyCompanion) {
+          const companionBefore = companion.handle.doc();
+          requireSupportedSchema(companionBefore);
+          const companionCandidate = cloneForHostMutation(
+            companionBefore,
+            mintHostActor(hostActorPrefix),
+            writer,
+          );
+          let companionAfter: A.Doc<Record<string, unknown>> | undefined;
+          try {
+            companionAfter = A.change(companionCandidate, (draft) => {
+              applyCompanion(draft);
+            });
+            assertDocumentLimits(companionAfter);
+            companionHeads = A.getHeads(companionAfter);
+            companionChanges = A.getChanges(companionBefore, companionAfter);
+          } finally {
+            A.free(companionAfter ?? companionCandidate);
+          }
+        }
+      }
       // Warnings describe this exact result, including on retries after later edits.
       // Capture them before the journal budget/barrier, never from the live handle.
       // Per-edit warnings (a replace_match that dropped partial marks) also
@@ -439,7 +496,11 @@ export async function documentMutation({
       const heads = A.getHeads(after);
       const changes = A.getChanges(before, after);
       // An edit that changes nothing names no writer, so it stores none.
-      const named = changes.length ? writer : undefined;
+      const named = changes.length || companionChanges?.length ? writer : undefined;
+      const companionEntry: CompanionEntry | undefined =
+        companion && companionChanges?.length && companionHeads
+          ? { doc: companion.doc, heads: companionHeads, changes: companionChanges }
+          : undefined;
       entry = {
         fingerprint: digest,
         pending: true,
@@ -447,12 +508,16 @@ export async function documentMutation({
         ...(named && { writer: named.id }),
         heads,
         changes,
+        ...(companionEntry && { companion: companionEntry }),
         receipt: { page_id: pageId, result: result ?? null },
       };
-      assertIntentSize(key, changes, {
+      assertIntentSize(key, [...changes, ...(companionChanges ?? [])], {
         fingerprint: entry.fingerprint,
         pending: entry.pending,
         heads,
+        ...(companionEntry && {
+          companion: { doc: companionEntry.doc, heads: companionEntry.heads },
+        }),
         receipt: entry.receipt,
       });
       // Persist the captured dependency base before the journal can survive a
@@ -467,6 +532,9 @@ export async function documentMutation({
       const plan = revisionPlan(storage, recordedAt, await receiptHorizon(storage, recordedAt));
       const observed =
         guarded && (guarded.rebased ? await plan.handle(PAGE_DOC, guarded.current_heads) : base);
+      const companionReceipt = companion?.receipt
+        ? await companion.receipt(result, plan, companionHeads)
+        : undefined;
       entry.receipt = {
         page_id: pageId,
         // A document the agent edge names by its own revision (a view) gets
@@ -481,6 +549,7 @@ export async function documentMutation({
           },
         }),
         ...(warnings.length ? { warnings } : {}),
+        ...companionReceipt,
         ...(receiptFields && (await receiptFields(plan))),
       };
       await storage.put({ [key]: entry, ...plan.writes, ...named?.writes });
@@ -501,13 +570,32 @@ export async function documentMutation({
       await storage.put(key, entry);
       await syncStorage(storage);
     }
-    const entryChanges = entry.changes ?? [];
-    await handle.update((current) => A.applyChanges(current, entryChanges)[0], { internal });
-    if (!entry.heads || !A.hasHeads(handle.doc(), entry.heads))
-      throw new Error("Recorded edit dependencies are unavailable");
+    if (
+      entry.companion &&
+      Array.isArray(entry.companion.changes) &&
+      (!companion || companion.doc !== entry.companion.doc)
+    )
+      throw new Error("Companion handle is unavailable for pending mutation");
+    if (Array.isArray(entry.changes)) {
+      const entryChanges = entry.changes;
+      await handle.update((current) => A.applyChanges(current, entryChanges)[0], { internal });
+      if (!entry.heads || !A.hasHeads(handle.doc(), entry.heads))
+        throw new Error("Recorded edit dependencies are unavailable");
+    }
+    if (entry.companion && Array.isArray(entry.companion.changes) && companion) {
+      const companionChanges = entry.companion.changes;
+      await companion.handle.update((current) => A.applyChanges(current, companionChanges)[0], {
+        internal,
+      });
+      if (!A.hasHeads(companion.handle.doc(), entry.companion.heads))
+        throw new Error("Recorded companion edit dependencies are unavailable");
+    }
     await flush();
     entry = { ...entry, pending: false };
     delete entry.changes;
+    if (entry.companion) {
+      entry.companion = { doc: entry.companion.doc, heads: entry.companion.heads };
+    }
     await storage.put(key, entry);
     await syncStorage(storage);
   } else {
@@ -515,11 +603,15 @@ export async function documentMutation({
     await syncStorage(storage);
   }
   onHeads?.(entry.heads);
+  if (entry.companion) companion?.onHeads?.(entry.companion.heads);
   return entry.receipt;
 }
 
 /**
- * Replay every pending entry for document `doc` into `handle`.
+ * Replay every pending entry (primary or companion) for document `doc` into
+ * `handle`. A companion slice replays only after its entry's primary changes
+ * have already been applied and cleared, so a blocked primary recovery never
+ * advances its companion document ahead of it.
  */
 export async function recoverDocumentMutations(
   storage: PagesDurableObjectStorage,
@@ -527,26 +619,49 @@ export async function recoverDocumentMutations(
   flush: () => Promise<void>,
   doc: string = PAGE_DOC,
 ): Promise<void> {
-  const pending = [...(await listOperationEntries(storage))]
-    .map(([key, value]) => [key, value] as [string, MutationEntry])
-    .filter(
-      ([, entry]) => entry.pending && Array.isArray(entry.changes) && entryDoc(entry) === doc,
-    );
+  type PendingSlice = {
+    key: string;
+    entry: MutationEntry;
+    kind: "primary" | "companion";
+    heads: string[] | undefined;
+    changes: Uint8Array[];
+  };
+  const pending: PendingSlice[] = [];
+  for (const [key, value] of await listOperationEntries(storage)) {
+    const entry = value as MutationEntry;
+    if (!entry.pending) continue;
+    if (Array.isArray(entry.changes) && entryDoc(entry) === doc) {
+      pending.push({ key, entry, kind: "primary", heads: entry.heads, changes: entry.changes });
+    } else if (
+      !Array.isArray(entry.changes) &&
+      entry.companion &&
+      Array.isArray(entry.companion.changes) &&
+      entry.companion.doc === doc
+    ) {
+      pending.push({
+        key,
+        entry,
+        kind: "companion",
+        heads: entry.companion.heads,
+        changes: entry.companion.changes,
+      });
+    }
+  }
   if (!pending.length) return;
   // Journal order is not causal order. Validate the entire dependency closure
   // on a disposable clone before exposing any pending edit in the live handle.
-  const changes = pending.flatMap(([, entry]) => entry.changes ?? []);
+  const changes = pending.flatMap((slice) => slice.changes);
   const base = handle.doc();
   const candidate = A.applyChanges(A.clone(base), changes)[0];
   try {
-    if (pending.some(([, entry]) => !entry.heads || !A.hasHeads(candidate, entry.heads)))
+    if (pending.some((slice) => !slice.heads || !A.hasHeads(candidate, slice.heads)))
       throw new Error("Recorded edit dependencies are unavailable");
     // Apply the validated closure in causal order, preserving the capability
     // of each journal entry rather than exempting a mixed recovery batch.
     const internalHashes = new Set(
       pending
-        .filter(([key]) => key.startsWith(INTERNAL_PREFIX))
-        .flatMap(([, entry]) => (entry.changes ?? []).map((bytes) => A.decodeChange(bytes).hash)),
+        .filter((slice) => slice.key.startsWith(INTERNAL_PREFIX))
+        .flatMap((slice) => slice.changes.map((bytes) => A.decodeChange(bytes).hash)),
     );
     for (const bytes of A.getChanges(base, candidate))
       await handle.update((current) => A.applyChanges(current, [bytes])[0], {
@@ -556,10 +671,19 @@ export async function recoverDocumentMutations(
     A.free(candidate);
   }
   await flush();
-  for (const [key, entry] of pending) {
-    const completed = { ...entry, pending: false };
-    delete completed.changes;
-    await storage.put(key, completed);
+  for (const slice of pending) {
+    if (slice.kind === "primary") {
+      const hasPendingCompanion = Array.isArray(slice.entry.companion?.changes);
+      const completed: MutationEntry = { ...slice.entry, pending: hasPendingCompanion };
+      delete completed.changes;
+      await storage.put(slice.key, completed);
+    } else {
+      const completed: MutationEntry = { ...slice.entry, pending: false };
+      if (completed.companion) {
+        completed.companion = { doc: completed.companion.doc, heads: completed.companion.heads };
+      }
+      await storage.put(slice.key, completed);
+    }
   }
   await syncStorage(storage);
 }

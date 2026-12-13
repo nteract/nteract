@@ -55,13 +55,7 @@ import type { HOST_SENDER_ID, PlainSync } from "./plain-sync.ts";
 import type { DocumentPolicy } from "./policy.ts";
 import { ADMISSION_ROUTES, admissionErrorResponse } from "./admission-reasons.ts";
 import type { ProjectLease } from "./project-lease.ts";
-import {
-  COMMENTS_DOC,
-  PAGE_DOC,
-  REANCHOR_LANE,
-  documentMutation,
-  fingerprint,
-} from "./mutations.ts";
+import { COMMENTS_DOC, PAGE_DOC, documentMutation, fingerprint } from "./mutations.ts";
 import {
   claimInvitation,
   pickNeedsResolving,
@@ -135,7 +129,6 @@ import {
 } from "./page-host-types.ts";
 
 type CompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
-type SelectionAnchor = import("../model/comments.ts").SelectionAnchor;
 
 async function pageToolCall(request: Request): Promise<PageToolCall> {
   const input = await pageArguments(request);
@@ -150,32 +143,6 @@ const LIFECYCLE_ROUTES: Readonly<Record<string, keyof typeof LIFECYCLE_OPERATION
   "/internal/restore": "restore",
   "/internal/purge": "purge",
 };
-
-function isReanchorPlan(
-  value: unknown,
-): value is { rewrites: [string, SelectionAnchor][]; detached: string[] } {
-  const endpoint = (v: unknown) =>
-    isMap(v) &&
-    typeof v.blockId === "string" &&
-    typeof v.textObjectId === "string" &&
-    typeof v.relativePositionBase64 === "string";
-  const pair = (v: unknown) =>
-    Array.isArray(v) &&
-    v.length === 2 &&
-    typeof v[0] === "string" &&
-    isMap(v[1]) &&
-    v[1].kind === "selection" &&
-    endpoint(v[1].head) &&
-    endpoint(v[1].anchor) &&
-    (v[1].quote === undefined || typeof v[1].quote === "string");
-  return (
-    isMap(value) &&
-    Array.isArray(value.rewrites) &&
-    value.rewrites.every(pair) &&
-    Array.isArray(value.detached) &&
-    value.detached.every((id: unknown) => typeof id === "string")
-  );
-}
 
 export interface PageRouterHost {
   readonly ctx: DurableObjectState;
@@ -1233,19 +1200,18 @@ export async function run(
       );
       // Where this batch landed, captured inside the change so the cursors
       // name the characters it wrote. A replayed receipt has no caret.
-      const presence: { caret?: ReturnType<typeof writeTargets>; heads?: string[] } = {};
+      const presence: {
+        caret?: ReturnType<typeof writeTargets>;
+        heads?: string[];
+        commentHeads?: string[];
+      } = {};
 
-      // A move re-anchors the comment threads on the text it moves. The
-      // moves read and update this copy of the thread targets, and the
-      // planned rewrites are journaled inside the Page receipt
-      // (result.reanchor), so a replay knows them. The host then writes
-      // them to the comments document as a second journaled write under
-      // the same nonce, in a lane of its own so the nonce can't meet a
-      // comment call's: a first attempt and every retry, including one
-      // after a restart between the two writes, run it, and it applies
-      // once. The comments change names the caller as its writer. A peer
-      // that moves its own thread's anchor between this read and the
-      // rewrite is overwritten.
+      // A move re-anchors the comment threads on the text it moves. Both the
+      // Page change and the comments rewrite are journaled in one entry under
+      // edit_page's nonce, so a restart between the two handle updates finishes
+      // re-anchoring on boot without waiting for a caller retry. Both changes
+      // name the caller as their writer. A peer that moves its own thread's
+      // anchor between this read and the rewrite is overwritten.
       const moves = ops.some((op) => op?.op === "move_nodes")
         ? moveComments({ threads: commentThreads(host.commentsView()) })
         : null;
@@ -1353,13 +1319,6 @@ export async function run(
               comments: moves,
             };
             const result = applyPageOperation(pageDocument(doc), options);
-            if (moves && (moves.rewrites.size || moves.detached.length))
-              Object.assign(result, {
-                reanchor: {
-                  rewrites: [...moves.rewrites],
-                  detached: [...new Set(moves.detached)],
-                },
-              });
             if (body.operation === "edit_page") {
               try {
                 presence.caret = writeTargets(pageDocument(doc), trace);
@@ -1388,12 +1347,31 @@ export async function run(
             );
           }
         },
+        ...(moves && {
+          companion: {
+            doc: COMMENTS_DOC,
+            handle: loadedPageValue(host.commentsHandle, "comments handle"),
+            prepare: () =>
+              moves.rewrites.size
+                ? (draft) =>
+                    applyCommentRewrites({ threads: commentThreads(draft) }, moves.rewrites)
+                : null,
+            receipt: async (_result, plan, heads) => {
+              if (!moves.rewrites.size && !moves.detached.length) return undefined;
+              return {
+                ...(heads && { comment_revision: await plan.handle(COMMENTS_DOC, heads) }),
+                comments: {
+                  reanchored: [...moves.rewrites.keys()],
+                  detached: [...new Set(moves.detached)],
+                },
+              };
+            },
+            onHeads: (heads) => (presence.commentHeads = heads),
+          },
+        }),
         flush: () => host.flush(),
         onHeads: (heads) => (presence.heads = heads),
       });
-      // The Page's own events go out before the comments write, so its
-      // peers hear of the edit even when that write fails and waits for
-      // the retry.
       host.cacheTitle();
       loadedPageValue(host.handle, "document handle").broadcast({
         kind: "tool-edit",
@@ -1417,48 +1395,15 @@ export async function run(
           undefined,
         );
       }
-      let receipt = pageReceipt;
-      const editResult = pageReceipt?.result;
-      if (isMap(editResult) && editResult.reanchor) {
-        const { reanchor, ...result } = editResult;
-        if (!isReanchorPlan(reanchor)) throw Error("Invalid comment rewrite in edit receipt");
-        const rewrites = new Map(reanchor.rewrites);
-        let reanchored;
-        if (rewrites.size) {
-          let commentHeads: string[] | undefined;
-          reanchored = await documentMutation({
-            storage: host.ctx.storage,
-            hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
-            handle: loadedPageValue(host.commentsHandle, "comments handle"),
-            doc: COMMENTS_DOC,
-            lane: REANCHOR_LANE,
-            pageId: loadedPageValue(host.metadata, "metadata").pageId,
-            operation: "reanchor_comments",
-            args: { nonce: editArgs.nonce, threads: [...rewrites.keys()] },
-            identity,
-            baseRevision: () => undefined,
-            guard: (input) => input,
-            apply: (draft) => applyCommentRewrites({ threads: commentThreads(draft) }, rewrites),
-            flush: () => host.flush(),
-            onHeads: (heads) => (commentHeads = heads),
-          });
-          loadedPageValue(host.commentsHandle, "comments handle").broadcast({
-            kind: "tool-edit",
-            identity: publicIdentity(identity),
-            heads: commentHeads,
-            comments: true,
-          });
-        }
-        receipt = {
-          ...pageReceipt,
-          result,
-          ...(reanchored?.comment_revision
-            ? { comment_revision: reanchored.comment_revision }
-            : {}),
-          comments: { reanchored: [...rewrites.keys()], detached: reanchor.detached },
-        };
+      if (presence.commentHeads) {
+        loadedPageValue(host.commentsHandle, "comments handle").broadcast({
+          kind: "tool-edit",
+          identity: publicIdentity(identity),
+          heads: presence.commentHeads,
+          comments: true,
+        });
       }
-      return json(receipt);
+      return json(pageReceipt);
     }
     throw new HttpError(404, "Not found");
   } catch (error) {

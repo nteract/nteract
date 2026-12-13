@@ -259,3 +259,63 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
   const page = await call("read_page", {});
   assert.equal(page.blocks[0].markdown, "Alpha\n\nGamma\n\nBeta note");
 });
+
+test("a restart after the comments write failed recovers both the move and its comment anchors without a retry", async (t) => {
+  const { f, call } = await session(t);
+  const read = await call("read_page", { include_content: false });
+  const [entry] = read.outline.entries;
+  const written = await call("edit_page", {
+    revision: read.revision,
+    nonce: nonce(),
+    operations: [
+      {
+        op: "replace_nodes",
+        node_id: entry.node_id,
+        markdown: "Alpha\n\nBeta note\n\nGamma",
+      },
+    ],
+  });
+  const [, beta, gamma] = written.result.edits[0].nodes;
+  const commented = await call("manage_page_comment", {
+    nonce: nonce(),
+    action: "add",
+    node_id: beta,
+    selected_text: "note",
+    revision: written.revision,
+    body: "Keep across restart",
+  });
+  // Fail the comments write after the single journal entry is durable, then
+  // restart the Page without retrying the edit_page call.
+  const update = f.page.commentsHandle.update.bind(f.page.commentsHandle);
+  let failures = 1;
+  f.page.commentsHandle.update = (...args) => {
+    if (failures-- > 0) throw new Error("comments write interrupted");
+    return update(...args);
+  };
+  const request = {
+    revision: written.revision,
+    nonce: nonce(),
+    operations: [{ op: "move_nodes", node_id: beta, after_node_id: gamma }],
+  };
+  await call("edit_page", request, { ok: false });
+
+  await f.crashRestart();
+
+  const page = await call("read_page", {});
+  assert.equal(page.blocks[0].markdown, "Alpha\n\nGamma\n\nBeta note");
+  const listed = await call("list_page_comments", {});
+  const thread = listed.comments.find((row) => row.id === commented.result.thread_id);
+  assert.equal(thread.selectionContext.status, "attached");
+  assert.equal(thread.selectionContext.text, "note");
+
+  // The single journal entry is now complete with no retained change bytes,
+  // and a late caller retry still replays its receipt.
+  const key = await f.receiptKey(request.nonce, undefined, "page");
+  const stored = await f.storage.get(key);
+  assert.equal(stored.pending, false);
+  assert.equal(stored.changes, undefined);
+  assert.equal(stored.companion.changes, undefined);
+  const replayed = await call("edit_page", request);
+  assert.deepEqual(replayed.comments.reanchored, [commented.result.thread_id]);
+  assert.match(replayed.comment_revision, /^c\d+$/);
+});
