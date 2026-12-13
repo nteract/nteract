@@ -2,6 +2,7 @@
 // over real Catalog, Project and Page hosts (projects-fixture.mjs).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Bucket } from "./source-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
 import { imageAssetKey, persistPageAsset } from "./image-assets.ts";
 import { MAX_SOURCE_COPIES } from "./source-copies.ts";
@@ -29,48 +30,8 @@ const MODULE_V2 = 'export function render({ el }) { el.textContent = "pareto v2"
 const MODULE_TAILORED = 'export function render({ el }) { el.textContent = "inkling custom"; }\n';
 const STYLE_V1 = ".pareto { color: inherit; }\n";
 
-class Bucket {
-  objects = new Map();
-  calls = [];
-  async head(key) {
-    this.calls.push(["head", key]);
-    return this.objects.get(key) ?? null;
-  }
-  async put(key, bytes, options) {
-    this.calls.push(["put", key]);
-    if (this.objects.has(key)) return null;
-    const object = {
-      key,
-      bytes: bytes.slice(),
-      size: bytes.length,
-      httpEtag: '"etag"',
-      ...options,
-    };
-    this.objects.set(key, object);
-    return object;
-  }
-  async get(key, options) {
-    this.calls.push(["get", key]);
-    const object = this.objects.get(key);
-    if (!object) return null;
-    const range = options?.range;
-    const slice =
-      range && typeof range.offset === "number" && typeof range.length === "number"
-        ? object.bytes.slice(range.offset, range.offset + range.length)
-        : object.bytes;
-    return {
-      ...object,
-      body: new Blob([slice]).stream(),
-      arrayBuffer: async () => slice.slice().buffer,
-    };
-  }
-  async delete(keys) {
-    for (const key of [keys].flat()) this.objects.delete(key);
-  }
-}
-
-async function setup(t) {
-  const w = await world(t);
+async function setup(t, options) {
+  const w = await world(t, options);
   w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = origin;
   const bucket = (w.env.PAGES_ASSETS = new Bucket());
   return { w, bucket };
@@ -87,7 +48,7 @@ async function readRev(w, actor, selector) {
 }
 
 test("Project module hints are bounded, optional, and separate from the Page's own sources", async (t) => {
-  const { w } = await setup(t);
+  const { w } = await setup(t, { kilo: {} });
   const { project_id, document_id } = await w.createProject();
   const { page_id } = (await w.createPage({ project_id })).body;
   const read = (args = {}) => w.call("owner", "read_page", { page_id, ...args });
@@ -105,6 +66,10 @@ test("Project module hints are bounded, optional, and separate from the Page's o
     })),
   });
   assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
+  const first = await w.mcp("owner", "read_page", { page_id });
+  assert.equal(first.isError, false, JSON.stringify(first.body));
+  assert.equal(first.body.project_sources?.length, 6);
+  assert.equal(first.body.project_sources_more, true);
   const outline = await read({ include_content: false, comments: "none", sources: true });
   assert.deepEqual(outline.body.sources, []);
   assert.deepEqual(
