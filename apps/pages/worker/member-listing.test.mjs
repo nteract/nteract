@@ -6,8 +6,10 @@ import {
   emptyDelegations,
   LISTING_FENCE,
   LISTING_PATH,
+  MAX_DELEGATED_ROWS,
   pageListingMachine,
   pageListingStep,
+  receiveDelegation,
 } from "./member-listing.ts";
 import { Page } from "./page-host.ts";
 import { world } from "./projects-fixture.mjs";
@@ -798,4 +800,47 @@ test("empty Project and leaf parent skip /internal/space/policy in memberRows", 
     calls.filter(([k, , p]) => k === "project" && p === "/internal/space/policy").length,
     0,
   );
+});
+
+test("receiveDelegation rejects oversize offers and restarted ACL/trashed Pages skip withdrawal", async (t) => {
+  const { w, children } = await tree(t, 2);
+  const ownerCatalog = w.catalog(w.owner);
+  const oversize = Array.from({ length: MAX_DELEGATED_ROWS + 1 }, (_, i) => ({
+    page_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    title: `P ${i}`,
+    title_observed_at: "2026-01-01T00:00:00.000Z",
+    content_updated_at: null,
+  }));
+  assert.throws(
+    () =>
+      receiveDelegation(ownerCatalog, {
+        owner: w.owner,
+        type: "offer",
+        fence: ownerCatalog.delegations.fence,
+        rows: oversize,
+      }),
+    /Invalid listing offer/,
+  );
+
+  // Give children[0] a direct ACL and trash children[1], then restart both over durable storage.
+  await setRole(w, { page_id: children[0] }, STRANGER, "viewer");
+  assert.equal(
+    (await w.call("owner", "delete_page", { page_id: children[1], nonce: "del-restart" })).status,
+    200,
+  );
+  for (const id of children) {
+    const previous = w.pages.get(id);
+    const restarted = new Page(
+      {
+        id: { name: id },
+        storage: previous.ctx.storage,
+        blockConcurrencyWhile: (fn) => fn(),
+        waitUntil: (promise) => w.jobs.push(promise),
+        getWebSockets: () => [],
+      },
+      w.env,
+    );
+    await restarted.ready;
+    assert.equal(restarted.listingState, "free");
+  }
 });

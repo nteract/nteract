@@ -236,7 +236,9 @@ export async function memberRows(
         }
         return (await response.json()) as ProjectRecord;
       })(),
-      catalogIndexTimeouts.verify,
+      // Shorter than the caller Catalog's outer location timeout so a slow
+      // policy read falls back to per-Page checks instead of tripping 503.
+      Math.floor(catalogIndexTimeouts.verify / 2),
     );
     // No organization leases, invitation claims, or direct Page grants.
     if (

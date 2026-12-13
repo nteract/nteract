@@ -324,10 +324,14 @@ export class Page {
       this.alarmRetryAt = retry?.at;
       this.alarmFailures = retry?.failures;
       this.metadata = metadata;
-      // A hibernated socket might be a read-only render socket. Keep the
-      // withdrawal obligation and refuse offers until the next reset.
-      if (metadata?.memberListing === 1 && this.ctx.getWebSockets?.().length)
-        this.listingState = "owedSync";
+      if (metadata?.memberListing === 1) {
+        // A hibernated socket might be a read-only render socket. Keep the
+        // withdrawal obligation and refuse offers until the next reset.
+        if (this.ctx.getWebSockets?.().length) this.listingState = "owedSync";
+        // Pages with an ACL or non-active lifecycle withdrew before persisting
+        // that record and never offer, so cold restarts owe no withdrawal.
+        else if (metadata.acl || pageState(metadata) !== "active") this.listingState = "free";
+      }
       this.stepStartup({ type: "loaded", start: startupOf(metadata, creation) }, creation);
       if (this.booting) await this.booting;
       // A failed boot fails construction, so the runtime resets the object.
@@ -2428,6 +2432,7 @@ export class Page {
   /** Serialize a withdrawal barrier onto the Page queue for unqueued routes
    * (such as `/api/sync` or `/api/saved` title-drift recovery). */
   async withdrawListingOnQueue(socket = false) {
+    if (this.metadata?.memberListing !== 1 || this.listingState === "sync") return;
     const barrier = this.tail.then(() => this.withdrawListing(socket));
     this.tail = barrier.catch(noop);
     await barrier;
