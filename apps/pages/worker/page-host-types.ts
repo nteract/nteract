@@ -64,6 +64,7 @@ export type HibernatedEntry = {
 };
 
 export type ProjectAccessResolution = {
+  listing?: boolean;
   owner: string | undefined;
   pageId: string | null | undefined;
   snapshot: ProjectAccessSnapshot | null;

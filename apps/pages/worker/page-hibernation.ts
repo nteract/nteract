@@ -1146,9 +1146,9 @@ export function projectAccessForCaller(
   host: PageHibernationHost,
   identity?: object | null,
 ): ProjectAccessSnapshot | null {
-  return identity && resolvedProjectAccess(host).get(identity)?.unavailable === true
-    ? null
-    : host.projectAccess;
+  const resolved = identity && resolvedProjectAccess(host).get(identity);
+  if (resolved?.listing) return resolved.snapshot;
+  return resolved?.unavailable ? null : host.projectAccess;
 }
 
 /** The Project access for `identity` on `metadata`: what `identify`

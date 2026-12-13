@@ -111,6 +111,9 @@ export function locationScanMemo({
   scan = locationScan,
 }: { scan?: (storage: PagesDurableObjectStorage) => Promise<LocationScanResult> } = {}) {
   let state: ScanMemoState = emptyScanMemo;
+  // A generation can repeat after object eviction. Only scans this instance
+  // still holds can vouch for the same placement across an internal round trip.
+  const instance = crypto.randomUUID();
 
   const step = (event: ScanMemoEvent): ScanMemoResult => {
     const result = scanMemo(state, event);
@@ -147,6 +150,10 @@ export function locationScanMemo({
       const kept = frozen(await scan(storage));
       step({ type: "scanned", generation, scan: kept });
       return { scan: copy(kept), hit: false, verified: false, token: kept };
+    },
+
+    stamp(token = state.held?.scan): string | undefined {
+      return token && state.held?.scan === token ? `${instance}/${state.generation}` : undefined;
     },
 
     verified(token: LocationScanResult): void {

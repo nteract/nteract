@@ -3,6 +3,7 @@ import type { LocationEntry } from "../model/location.ts";
 import { opensIndex } from "./account-index-machine.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { HttpError, accountIdentity, json, logFailure } from "./auth.ts";
+import { decide, NO_ACTOR_CHAIN, principalOf } from "./authz.ts";
 import { boundedMap } from "./bounded-map.ts";
 import type { countedStorage } from "./catalog-counts.ts";
 import type {
@@ -60,6 +61,14 @@ import {
   readPageTags,
   tagMatchingIds,
 } from "./page-tags-store.ts";
+import {
+  LOCATION_SCAN_HEADER,
+  CHILD_PROJECT_HEADER,
+  PROJECT_ACCESS_LEASE_MS,
+  listingProject,
+  readProjectPolicy,
+  type ListingProject,
+} from "./project-access.ts";
 import { validPageId } from "./registration.ts";
 import { NO_TIMING, timingFor } from "./server-timing.ts";
 import { spaceNotFound } from "./spaces.ts";
@@ -72,6 +81,7 @@ export interface CatalogListingHost {
   verifyShared(
     request: Request,
     pageId: string,
+    listing?: ListingProject | "parent",
   ): Promise<VerifySharedResult & { overloaded?: boolean }>;
 }
 
@@ -80,6 +90,7 @@ export type ListingScope = {
   located: (id: string) => boolean;
   sharedChildren: Set<string> | null | undefined;
   exhaustive: boolean;
+  listing?: ListingProject;
   keepVerified: ((ids: string[]) => Promise<Set<string>>) | null;
 };
 
@@ -102,12 +113,32 @@ export async function childIdsFromOwner(
     );
     if (!response.ok) throw Error(`Owner location read failed: ${response.status}`);
     const { children } = await response.json();
-    return Array.isArray(children) ? children.filter(validPageId) : [];
+    return {
+      children: Array.isArray(children) ? (children.filter(validPageId) as string[]) : [],
+      stamp: response.headers.get(LOCATION_SCAN_HEADER),
+      project: response.headers.get(CHILD_PROJECT_HEADER),
+    };
   } catch (error) {
     logFailure(error, "catalog-location");
     throw sharedPagesUnavailable({
       overloaded: catalogObject(error) && error.overloaded === true,
     });
+  }
+}
+
+/** Confirm the whole batch without sending child IDs back. A reset,
+ * an overlapping write or a lost answer all require ordinary checks. */
+async function currentScan(host: CatalogListingHost, listing: ListingProject) {
+  try {
+    const response = await withTimeout(
+      host.env.CATALOGS.getByName(listing.owner).fetch(
+        locationRequest({ confirm_scan: listing.scan }),
+      ),
+      catalogIndexTimeouts.verify,
+    );
+    return response.status === 204 && listing.valid_until > Date.now();
+  } catch {
+    return false;
   }
 }
 
@@ -130,7 +161,8 @@ export async function listPages(
   identity: AuthenticatedPagesIdentity,
   args: CatalogObject,
   limit: number,
-) {
+  batch = true,
+): Promise<Response> {
   const timing = timingFor(request);
   const options = parseListArguments(args);
   const storage = host.storage;
@@ -163,6 +195,7 @@ export async function listPages(
   const quota = { limit, count: counts["page/"], trash_count: counts["trash/"] };
   // Child IDs of a shared parent, from its owner's Catalog.
   let sharedChildren: string[] | null | undefined;
+  let listing: ListingProject | undefined;
   if (typeof options.parentId === "string") {
     if (locations.get(options.parentId)?.state === "active") {
       if (options.spaceId && projectOf(locations, options.parentId) !== options.spaceId)
@@ -170,16 +203,47 @@ export async function listPages(
     } else {
       // Children of a Page shared with this account: the caller must be
       // able to read the parent before learning what sits under it.
-      const shared = await host.verifyShared(request, options.parentId);
+      const shared = await host.verifyShared(
+        request,
+        options.parentId,
+        batch && options.access !== "owned" ? "parent" : undefined,
+      );
       if (shared.status === "unavailable") throw sharedPagesUnavailable(shared);
       if (shared.status !== "ok" || (shared.page.state && shared.page.state !== "active"))
         throw new HttpError(404, "Parent Page not found", "parent_unavailable");
       // Only a Page's owner places Pages under it, so no child of a shared
       // parent is the caller's own: an owned-only listing of one is empty.
-      sharedChildren =
-        options.access === "owned"
-          ? []
-          : await childIdsFromOwner(host, shared.page.owner, options.parentId, timing);
+      if (options.access === "owned") sharedChildren = [];
+      else {
+        const { children, stamp, project } = await childIdsFromOwner(
+          host,
+          shared.page.owner,
+          options.parentId,
+          timing,
+        );
+        sharedChildren = children;
+        // The same immutable owner scan placed the parent on both sides
+        // of the policy read and names these direct children. A move (even
+        // out and back) or an eviction forces ordinary per-Page checks.
+        if (batch && stamp && shared.page.owner) {
+          if (project === "none")
+            listing = {
+              owner: shared.page.owner,
+              principal: identity.principal,
+              scan: stamp,
+              space_id: null,
+              revision: 0,
+              member: null,
+              valid_until: Date.now() + PROJECT_ACCESS_LEASE_MS,
+            };
+          else if (
+            shared.page.listing?.scan === stamp &&
+            shared.page.listing.space_id === project &&
+            shared.page.listing.owner === shared.page.owner
+          )
+            listing = shared.page.listing;
+        }
+      }
     }
   }
   // A Project's top level (`project_id` with `parent_id: null`) is its
@@ -202,6 +266,7 @@ export async function listPages(
     located,
     sharedChildren: sharedChildren && new Set(sharedChildren),
     exhaustive: !!sharedChildren,
+    listing,
     // The owner's Catalog names these children whether or not the caller
     // can read them, so the tag filter runs only on the ones that passed
     // the access check (scanCandidates).
@@ -332,6 +397,10 @@ export async function listPages(
     )),
     source: "catalog" as const,
   };
+  // A move while the Page hosts were returning titles invalidates the
+  // batch. Rediscover candidates and use individual checks once.
+  if (listing && result.pages.length && !(await currentScan(host, listing)))
+    return listPages(host, request, identity, args, limit, false);
   if (options.tags || options.includeTags)
     await timing.measure("tags", () => attachTags(host, result.pages, tagDb, !!options.tags));
   const response = json({
@@ -417,7 +486,8 @@ export async function listSharedProjectPages(
   request: Request,
   identity: AuthenticatedPagesIdentity,
   options: ListOptions,
-) {
+  batch = true,
+): Promise<Response> {
   const tagDb = options.tags ? await tagDatabase(host) : null;
   const keep = tagKeep(options, tagDb);
   const timing = timingFor(request);
@@ -465,6 +535,31 @@ export async function listSharedProjectPages(
     ? await openListingCursor(host.env, context, options.cursor, options.sort)
     : { position: null };
   const candidates = options.inTrash || options.access === "owned" ? [] : ids.map((e) => e.page_id);
+  // The authenticated Project read handles admission and claims. It
+  // predates the placements, so read policy between the owner's scan
+  // and confirmation that every candidate still belongs to that scan.
+  const stamp = locations.headers.get(LOCATION_SCAN_HEADER);
+  let listing: ListingProject | undefined;
+  if (batch && stamp && candidates.length) {
+    // On an unfinished read the normal Page path handles direct grants
+    // and retryable failures. A known revocation closes the Project itself:
+    // a direct grant cannot disclose a Page's parent in a private Project.
+    const policy = await withTimeout(
+      readProjectPolicy(host.env.PROJECTS, project.owner, spaceId),
+      catalogIndexTimeouts.verify,
+    ).catch(() => undefined);
+    if (
+      policy === null ||
+      (policy &&
+        !decide(principalOf(identity), NO_ACTOR_CHAIN, policy, Date.now()).capabilities.includes(
+          "read",
+        ))
+    )
+      throw spaceNotFound();
+    if (policy) listing = listingProject({ ...policy, scan: stamp }, identity.principal);
+  }
+  if (listing && !(await currentScan(host, listing)))
+    return listSharedProjectPages(host, request, identity, options, false);
   const result = await scanCandidates(
     host,
     request,
@@ -476,12 +571,15 @@ export async function listSharedProjectPages(
       located: () => false,
       sharedChildren: new Set(ids.map((entry) => entry.page_id)),
       exhaustive: true,
+      listing,
       // Filtered after each Page's access check, never before it.
       keepVerified: keep,
     },
     after,
     null,
   );
+  if (listing && result.pages.length && !(await currentScan(host, listing)))
+    return listSharedProjectPages(host, request, identity, options, false);
   const pages = result.pages.map((page) => ({
     ...page,
     space_id: options.spaceId,
@@ -561,7 +659,7 @@ export async function scanCandidates(
     // when that parent's owner lists it as a child.
     if (options.inTrash || options.spaceId) return null;
     if (options.parentId !== undefined && !scope.sharedChildren?.has(row.page_id)) return null;
-    const result = await host.verifyShared(request, row.page_id);
+    const result = await host.verifyShared(request, row.page_id, scope.listing);
     if (result.status === "unavailable") throw sharedPagesUnavailable(result);
     if (result.status === "denied" || (result.page.state && result.page.state !== "active")) {
       pruned.push({

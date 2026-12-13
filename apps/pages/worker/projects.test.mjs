@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker, { lifecycleBounds, sharedChildBounds } from "./index.ts";
+import worker, { Page, lifecycleBounds, sharedChildBounds } from "./index.ts";
 import { pageState, proposeAccessUpdate } from "./access.ts";
 import {
   CATALOG_MIGRATIONS,
@@ -1446,7 +1446,7 @@ async function grant(w, pageId, principal = w.member) {
 /** Count requests by object and path. */
 function spy(w) {
   const calls = [];
-  for (const binding of ["PAGES", "CATALOGS"]) {
+  for (const binding of ["PAGES", "CATALOGS", "PROJECTS"]) {
     const original = w.env[binding].getByName;
     w.env[binding].getByName = (name) => {
       const stub = original(name);
@@ -1470,6 +1470,353 @@ function spy(w) {
   }
   return calls;
 }
+
+async function setListingRole(w, project_id, role, expected_revision) {
+  const result = await w.call("owner", "manage_project_access", {
+    project_id,
+    action: "set_role",
+    principal: w.member,
+    role,
+    expected_revision,
+    nonce: w.key(),
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+}
+
+test("shared listings batch placement and policy reads but check every candidate Page", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const { page_id: parent_id } = (await w.createPage({ project_id })).body;
+  const children = [];
+  for (let i = 0; i < 50; i++)
+    children.push((await w.createPage({ parent_id, title: `Private child ${i}` })).body.page_id);
+  await grant(w, parent_id, "user:anaconda-fixture:stranger-user");
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const calls = spy(w);
+  const measure = async (who, args, expected) => {
+    await w.call(who, "list_pages", args);
+    await w.settle();
+    calls.length = 0;
+    const result = await w.call(who, "list_pages", args);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(ids(result), [...expected].sort());
+    assert.equal(result.body.next_cursor, null);
+    const count = (path) => calls.filter((call) => call.path === path).length;
+    const owner = who === "owner";
+    const project = !!args.project_id;
+    assert.equal(count("/internal/space/policy"), owner ? 0 : 1);
+    const locations = owner ? 0 : project || !expected.length ? 3 : 4;
+    assert.equal(count("/internal/location"), locations);
+    assert.equal(count("/internal/space/read"), project ? 1 : 0);
+    const checked = calls
+      .filter((c) => c.binding === "PAGES")
+      .map((c) => c.name)
+      .sort();
+    assert.deepEqual(
+      checked,
+      owner ? [] : project ? [...expected].sort() : [parent_id, ...children].sort(),
+    );
+    assert.equal(calls.length, owner ? 1 : 2 + locations + Number(project) + checked.length);
+    assert.doesNotMatch(
+      JSON.stringify(result.body),
+      /"listing"|"scan"|"valid_until"|"organizationAccess"/,
+    );
+    return result.body;
+  };
+  await measure("owner", { parent_id, limit: 50 }, children);
+  await measure("member", { parent_id, limit: 50 }, children);
+  await measure("member", { project_id, limit: 100 }, [parent_id, ...children]);
+  await measure("member", { project_id, parent_id, limit: 50 }, children);
+  for (const limit of [50, 2]) {
+    const denied = await measure("stranger", { parent_id, limit }, []);
+    const body = JSON.stringify(denied);
+    assert.ok(!body.includes("Private child") && !body.includes(project_id));
+    for (const id of children) assert.ok(!body.includes(id));
+    assert.equal(denied.quota.count, 0);
+  }
+});
+
+test("listing access is local to a request and Page grants survive Project removal", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const children = [];
+  for (let n = 0; n < 5; n++)
+    children.push((await w.createPage({ parent_id, title: `Restricted ${n}` })).body.page_id);
+  const [first, second, ...hidden] = children.sort();
+  for (const id of [parent_id, first, second]) await grant(w, id);
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const list = (args) => w.call("member", "list_pages", args);
+  const lease = w.page(first).projectAccessState;
+  assert.deepEqual(ids(await list({ parent_id })), children);
+  assert.equal(w.page(first).projectAccessState, lease, "a shared check cannot install a lease");
+  const project = await list({ project_id, limit: 1 });
+  assert.ok(project.body.next_cursor);
+  await setListingRole(w, project_id, null, 1);
+  assert.equal((await list({ project_id, cursor: project.body.next_cursor })).status, 404);
+  const one = await list({ parent_id, limit: 1 });
+  assert.deepEqual(ids(one), [second]);
+  assert.ok(one.body.next_cursor);
+  const two = await list({ parent_id, limit: 1, cursor: one.body.next_cursor });
+  assert.deepEqual(ids(two), [first]);
+  assert.equal(two.body.next_cursor, null);
+  for (const id of hidden) {
+    const responses = JSON.stringify([one.body, two.body]);
+    assert.ok(!responses.includes(id) && !responses.includes(w.page(id).pageTitle()));
+    assert.equal((await w.call("member", "read_page", { page_id: id })).status, 403);
+  }
+  assert.equal(
+    (await list({ parent_id, query: w.page(hidden[0]).pageTitle() })).body.next_cursor,
+    null,
+  );
+});
+
+test("Project revocation after admission cannot expose a directly shared child's parent", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id, title: "Hidden parent" })).body.page_id;
+  const child = (await w.createPage({ parent_id })).body.page_id;
+  await grant(w, child);
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const project = w.projects.get(project_id);
+  const fetch = project.fetch.bind(project);
+  let revoked = false;
+  t.mock.method(project, "fetch", async (request) => {
+    if (!revoked && new URL(request.url).pathname === "/internal/space/policy") {
+      revoked = true;
+      await setListingRole(w, project_id, null, 1);
+    }
+    return fetch(request);
+  });
+  const result = await w.call("member", "list_pages", { project_id });
+  assert.ok(revoked);
+  assert.equal(result.status, 404);
+  assert.ok(!JSON.stringify(result.body).includes(parent_id));
+  assert.equal((await w.call("member", "read_page", { page_id: child })).status, 200);
+});
+
+test("a move out before a new grant cannot combine the old Project listing with that grant", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const moved = (await w.createPage({ parent_id, title: "Private after move" })).body.page_id;
+  const stayed = (await w.createPage({ parent_id })).body.page_id;
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const project = w.projects.get(project_id);
+  const fetch = project.fetch.bind(project);
+  let raced = false;
+  t.mock.method(project, "fetch", async (request) => {
+    if (!raced && new URL(request.url).pathname === "/internal/space/policy") {
+      raced = true;
+      // The listing has passed Project admission and read the candidate IDs.
+      await setListingRole(w, project_id, null, 1);
+      const result = await w.call("owner", "move_page", {
+        page_id: moved,
+        project_id: null,
+        nonce: w.key(),
+      });
+      assert.equal(result.status, 200);
+      await setListingRole(w, project_id, "viewer", 2);
+    }
+    return fetch(request);
+  });
+  const result = await w.call("member", "list_pages", { project_id, parent_id });
+  assert.ok(raced);
+  assert.deepEqual(ids(result), [stayed]);
+  assert.equal(result.body.next_cursor, null);
+  assert.ok(!JSON.stringify(result.body).includes(moved));
+  assert.ok(!JSON.stringify(result.body).includes("Private after move"));
+});
+
+test("a child moved in after revocation cannot inherit the earlier parent check", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const child = (await w.createPage({ title: "New secret" })).body.page_id;
+  await grant(w, parent_id);
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const project = w.projects.get(project_id);
+  const fetch = project.fetch.bind(project);
+  let moved;
+  t.mock.method(project, "fetch", async (request) => {
+    const response = await fetch(request);
+    if (!moved && new URL(request.url).pathname === "/internal/space/policy") {
+      moved = true;
+      await setListingRole(w, project_id, null, 1);
+      moved = await w.call("owner", "move_page", { page_id: child, parent_id, nonce: w.key() });
+    }
+    return response;
+  });
+  const result = await w.call("member", "list_pages", { parent_id });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.deepEqual(ids(result), []);
+  assert.equal(result.body.next_cursor, null);
+  assert.ok(!JSON.stringify(result.body).includes(child));
+});
+
+test("a move while collecting titles discards the batch and rediscovers candidates", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const page_id = (await w.createPage({ parent_id, title: "No longer here" })).body.page_id;
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const child = w.page(page_id);
+  const fetch = child.fetch.bind(child);
+  let moved;
+  t.mock.method(child, "fetch", async (request) => {
+    if (new URL(request.url).pathname === "/internal/catalog" && !moved)
+      moved = await w.call("owner", "move_page", { page_id, project_id: null, nonce: w.key() });
+    return fetch(request);
+  });
+  const result = await w.call("member", "list_pages", { parent_id });
+  assert.equal(moved.status, 200);
+  assert.deepEqual(ids(result), []);
+  assert.equal(result.body.next_cursor, null);
+  assert.ok(!JSON.stringify(result.body).includes(page_id));
+});
+
+test("a cold Page checks listing credentials from its record without installing the listing grant", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const page_id = (await w.createPage({ parent_id })).body.page_id;
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  const storage = w.page(page_id).ctx.storage;
+  await storage.put("host/title-projection", {
+    title: "From the Page record",
+    observed_at: "2026-11-01T10:00:00.000Z",
+    keep: true,
+  });
+  const cold = new Page(
+    {
+      id: { name: page_id },
+      storage,
+      blockConcurrencyWhile: (fn) => fn(),
+      waitUntil: (promise) => w.jobs.push(promise),
+    },
+    w.env,
+  );
+  await cold.ready;
+  w.pages.set(page_id, cold);
+  const calls = spy(w);
+  const listed = await w.call("member", "list_pages", { parent_id });
+  assert.deepEqual(ids(listed), [page_id]);
+  assert.equal(listed.body.pages[0].title, "From the Page record");
+  assert.equal(cold.startup.name, "metadata");
+  assert.equal(cold.projectAccess, null);
+  assert.equal(calls.filter((c) => c.path === "/internal/space/policy").length, 1);
+  // Neither a public header nor a tool argument can supply the internal grant.
+  const candidate = calls.find((c) => c.name === page_id && c.path === "/internal/catalog");
+  await grant(w, parent_id, "user:anaconda-fixture:stranger-user");
+  const forged = await w.call("stranger", "list_pages", {
+    parent_id,
+    project: { ...candidate.body.project, principal: "user:anaconda-fixture:stranger-user" },
+  });
+  assert.equal(forged.status, 400);
+  assert.equal(forged.body.code, "invalid_arguments");
+  const response = await worker.fetch(
+    new Request("https://pages.invalid/api/tools", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${w.token("stranger")}`,
+        "x-pages-catalog-listing": "candidate",
+      },
+      body: JSON.stringify({
+        operation: "list_pages",
+        arguments: { parent_id },
+      }),
+    }),
+    w.env,
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).pages, []);
+});
+
+test("a shared parent outside Projects needs no per-child placement reads", async (t) => {
+  const w = await world(t);
+  const parent_id = (await w.createPage({})).body.page_id;
+  const page_id = (await w.createPage({ parent_id })).body.page_id;
+  for (let i = 0; i < 5; i++) await w.createPage({ parent_id });
+  await grant(w, parent_id);
+  await grant(w, page_id);
+  await w.settle();
+  const calls = spy(w);
+  assert.deepEqual(ids(await w.call("member", "list_pages", { parent_id, limit: 1 })), [page_id]);
+  assert.equal(calls.filter((c) => c.path === "/internal/location").length, 3);
+  assert.equal(calls.filter((c) => c.binding === "PROJECTS").length, 0);
+  assert.equal(calls.filter((c) => c.binding === "PAGES").length, 7);
+});
+
+test("a listing checks Page lifecycle and handles uncertain checks without exposing candidates", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const child = (await w.createPage({ parent_id, title: "Still visible" })).body.page_id;
+  const hidden = (await w.createPage({ parent_id, title: "Removed" })).body.page_id;
+  await setListingRole(w, project_id, "viewer", 0);
+  await w.settle();
+  // The Catalog still lists a Page whose host has already hidden it.
+  const page = w.page(hidden);
+  for (const trash of [{}, null]) {
+    page.metadata = { ...page.metadata, deleted: true, trash };
+    for (const args of [{ project_id, parent_id }, { parent_id }]) {
+      const result = await w.call("member", "list_pages", args);
+      assert.deepEqual(ids(result), [child]);
+      assert.equal(result.body.next_cursor, null);
+      assert.ok(!JSON.stringify(result.body).includes(hidden));
+      assert.ok(!JSON.stringify(result.body).includes("Removed"));
+    }
+  }
+  w.faults.set(child, "before");
+  const failed = await w.call("member", "list_pages", { parent_id });
+  assert.equal(failed.status, 503);
+  assert.ok(!JSON.stringify(failed.body).includes(child));
+  assert.ok(!JSON.stringify(failed.body).includes("Still visible"));
+  await grant(w, parent_id);
+  await grant(w, child);
+  await setListingRole(w, project_id, null, 1);
+  const project = w.projects.get(project_id);
+  t.mock.method(project, "fetch", async () => {
+    throw Error("policy unavailable");
+  });
+  const direct = await w.call("member", "list_pages", { parent_id });
+  assert.deepEqual(ids(direct), [child]);
+});
+
+test("a shared listing claims both a Project invitation and a direct child invitation", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject();
+  const parent_id = (await w.createPage({ project_id })).body.page_id;
+  const page_id = (await w.createPage({ parent_id })).body.page_id;
+  for (const [operation, target] of [
+    ["manage_project_access", { project_id }],
+    ["manage_page_access", { page_id }],
+  ]) {
+    const invite = await w.call("owner", operation, {
+      ...target,
+      action: "invite",
+      email: "fixture@example.invalid",
+      role: "viewer",
+      expected_revision: 0,
+      nonce: w.key(),
+    });
+    assert.equal(invite.status, 200, JSON.stringify(invite.body));
+  }
+  assert.deepEqual(ids(await w.call("member", "list_pages", { parent_id })), [page_id]);
+  const roster = await w.call("owner", "get_project_access", { project_id });
+  assert.equal(roster.body.members[w.member].role, "viewer");
+  assert.equal(w.page(page_id).metadata.acl.members[w.member].role, "viewer");
+  await setListingRole(w, project_id, null, roster.body.revision);
+  assert.equal((await w.call("member", "list_pages", { parent_id })).status, 404);
+  assert.equal((await w.call("member", "read_page", { page_id })).status, 200);
+});
 
 test("create under a parent records its location only in the owner's Catalog", async (t) => {
   const w = await world(t);

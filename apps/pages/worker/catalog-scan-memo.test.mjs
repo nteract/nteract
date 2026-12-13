@@ -88,6 +88,25 @@ async function memoWorld(t) {
   return { w, raw };
 }
 
+test("a placement stamp survives only an uninterrupted scan in the same Catalog instance", async () => {
+  const storage = new Storage();
+  const memo = locationScanMemo();
+  const { token } = await memo.read(storage);
+  const stamp = memo.stamp(token);
+  assert.ok(stamp);
+  assert.equal(memo.stamp((await memo.read(storage)).token), stamp);
+  const restarted = locationScanMemo();
+  assert.notEqual(restarted.stamp((await restarted.read(storage)).token), stamp);
+  const settle = memo.writing(["page/child"]);
+  assert.equal(memo.stamp(), undefined);
+  const during = await memo.read(storage);
+  settle();
+  assert.equal(memo.stamp(during.token), undefined);
+  const next = await memo.read(storage);
+  assert.notEqual(memo.stamp(next.token), stamp);
+  assert.equal(memo.stamp(token), undefined);
+});
+
 test("N location reads make one scan, and a listing reuses it", async (t) => {
   const { w, raw } = await memoWorld(t);
   const pageId = (await w.createPage({ title: "Plan" })).body.page_id;
