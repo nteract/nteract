@@ -32,6 +32,7 @@ import {
   viewerSplit,
   withHashedAssets,
   withInlineFavicon,
+  executableViewPreloads,
   withModulePreloads,
   withProductName,
 } from "./viewer-chunks.mjs";
@@ -246,7 +247,11 @@ await writeFile(
   withProductName(
     withInlineFavicon(
       withHashedAssets(
-        withModulePreloads(await readFile(path.join(app, "viewer/index.html"), "utf8"), preloads),
+        withModulePreloads(
+          await readFile(path.join(app, "viewer/index.html"), "utf8"),
+          preloads,
+          executableViewPreloads(viewer.metafile),
+        ),
         assets,
       ),
     ),

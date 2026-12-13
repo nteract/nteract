@@ -297,6 +297,28 @@ export const stylesCovered = (chunkCss, appCss) =>
     .filter((part) => part.trim())
     .every((part) => appCss.includes(part + "}"));
 
+/** The executable renderer and the frame runtime load together. Start the
+ * renderer's remaining static imports at the same time, once a view needs
+ * them. Exclude the editor and shell graphs and all dynamic descendants.
+ * @param {import("esbuild").Metafile} metafile
+ */
+export function executableViewPreloads(metafile) {
+  /** @param {RegExp} pattern */
+  const entry = (pattern) =>
+    Object.keys(metafile.outputs).find((file) =>
+      pattern.test(metafile.outputs[file].entryPoint ?? ""),
+    );
+  const renderer = entry(/(?:^|\/)viewer\/anywidget-view\.ts$/);
+  const editor = entry(EDITOR_ENTRY_INPUT);
+  if (!renderer || !editor) return [];
+  const loaded = new Set([
+    renderer,
+    ...staticOutputs(metafile),
+    ...staticOutputs(metafile, editor),
+  ]);
+  return staticOutputs(metafile, renderer).filter((file) => !loaded.has(file));
+}
+
 const STYLESHEET = '    <link rel="stylesheet" href="/app.css" />\n';
 
 /** index.html with a modulepreload for each chunk app.js imports statically,
@@ -305,8 +327,9 @@ const STYLESHEET = '    <link rel="stylesheet" href="/app.css" />\n';
  * delayed the shell on fast links while gaining little on slow ones.
  * @param {string} html
  * @param {string[]} preloads
+ * @param {string[]} [viewPreloads] Inert until the first executable renderer loads.
  */
-export function withModulePreloads(html, preloads) {
+export function withModulePreloads(html, preloads, viewPreloads = []) {
   if (html.split(STYLESHEET).length !== 2)
     throw new Error("index.html must link /app.css exactly once");
   if (html.includes('rel="modulepreload"'))
@@ -317,7 +340,10 @@ export function withModulePreloads(html, preloads) {
     return `    <link rel="modulepreload" href="/${file.slice("public/".length)}" />\n`;
   };
   const links = preloads.map(link).join("");
-  return html.replace(STYLESHEET, STYLESHEET + links);
+  const deferred = viewPreloads.length
+    ? `    <template id="executable-view-preloads">\n${viewPreloads.map(link).join("")}    </template>\n`
+    : "";
+  return html.replace(STYLESHEET, STYLESHEET + links + deferred);
 }
 
 // The attributes in viewer/index.html that name a shell asset. The WASM isn't

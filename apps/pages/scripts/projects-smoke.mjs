@@ -646,12 +646,6 @@ try {
     const { pathname } = new URL(request.url());
     if (/^\/chunks\/[A-Z2-7]{8}\.js$/.test(pathname)) chunks.push(pathname);
   });
-  const shellChunks = [
-    ...(await (await phoneContext.request.get(`${origin}/`)).text()).matchAll(
-      /rel="modulepreload" href="(\/chunks\/[A-Z2-7]{8}\.js)"/g,
-    ),
-  ].map((match) => match[1]);
-  const nonShellChunks = () => chunks.filter((chunk) => !shellChunks.includes(chunk));
   // An agent edits the Page the phone opened from an index route; its caret
   // must show, with the editor chunk loaded on demand rather than at boot.
   const agentEdits = async (tab, pageId, matchText, replacement) => {
@@ -694,6 +688,12 @@ try {
   };
 
   await phone.goto(`${origin}/pages`);
+  // Only live links count. A template in the head also carries inert
+  // preloads that belong to the first executable view.
+  const shellChunks = await phone
+    .locator('head link[rel="modulepreload"]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  const nonShellChunks = () => chunks.filter((chunk) => !shellChunks.includes(chunk));
   const allPages = phone.getByRole("list", { name: "Today", exact: true });
   await expect(phone.getByRole("heading", { name: "Pages", exact: true })).toBeVisible({
     timeout: 60000,
