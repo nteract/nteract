@@ -7,15 +7,17 @@ import {
   withinListItem,
   formatChanges,
   formatMatch,
+  planFormatMatch,
+  planReplaceMatch,
   replacementOf,
   replaceMatch,
   visibleRangeAddress,
 } from "./replace-match.ts";
-import { nodeChange, setNode } from "./set-node.ts";
+import { nodeChange, planSetNode, setNode } from "./set-node.ts";
 import { textPath } from "./richtext-format.ts";
 import { repairBlockMarkers } from "./richtext-page.ts";
 import { addressIndex, resolveAddressFor } from "./addresses.ts";
-import { blockReads } from "./block-reads.ts";
+import { blockReads, spliceRuns } from "./block-reads.ts";
 import { validateEditFields } from "./page.ts";
 import { atOperation, refused, withRefusal } from "./edit-refusals.ts";
 
@@ -496,7 +498,12 @@ export function guardPassageEdits(
           A.getCursor(current, range.path, scope.target.outerAt) !== itemAnchor
         )
           conflict(target, "target_structure_changed");
-        return { ...target, currentStart: scope.target.start, currentEnd: scope.target.end };
+        return {
+          ...target,
+          currentStart: scope.target.start,
+          currentEnd: scope.target.end,
+          currentScope: scope.scoped,
+        };
       }
       if (emptyCell) {
         let found: VisibleRange;
@@ -516,7 +523,12 @@ export function guardPassageEdits(
           if (found.resolved?.row?.cells.length !== baseCellCount)
             conflict(target, "target_structure_changed");
         }
-        return { ...target, currentStart: found.start, currentEnd: found.end };
+        return {
+          ...target,
+          currentStart: found.start,
+          currentEnd: found.end,
+          currentScope: scope.scoped,
+        };
       }
       const firstCursor = target.first as A.Cursor;
       const lastCursor = target.last as A.Cursor;
@@ -548,7 +560,7 @@ export function guardPassageEdits(
         conflict(target, "target_no_longer_unique");
       }
       if (found.start !== start || found.end !== end) conflict(target, "target_changed_identity");
-      return { ...target, currentStart: start, currentEnd: end };
+      return { ...target, currentStart: start, currentEnd: end, currentScope: scope.scoped };
     });
     // set_node changes no text, so it may share its passage with another
     // operation ("check this task and strike it"). The dry run below still
@@ -570,79 +582,87 @@ export function guardPassageEdits(
     // Earlier replacements can change disambiguating context for later ones.
     // Dry-run the complete batch, checking the captured character identities
     // before each operation, so an input can never silently retarget another hit.
-    const clone = A.clone(current);
+    // Most batches dry-run in memory against `current` and `currentReads`
+    // without cloning the Automerge document; only blocks that need marker
+    // repair, short-row padding, or same-block structural/column interaction
+    // fall back to a disposable `A.clone(current)`.
+    if (
+      !canDryRunWithoutClone(targets, currentReads) ||
+      !dryRunWithoutClone(current, currentReads, targets, conflict)
+    ) {
+      const clone = A.clone(current);
 
-    let checked: A.Doc<PageDoc> | undefined;
-    try {
-      checked = A.change(clone, (draft) => {
-        // As the write itself does (applyPageOperation in page.ts).
-        const reads = blockReads(draft);
-        for (const target of targets)
-          if (repairBlockMarkers(draft, target.key, reads)) reads.forget(target.key);
-        const index = addressIndex(draft, reads);
-        const budget = { writes: 0 };
-        for (const [i, target] of targets.entries()) {
-          // An occurrence names a match in the batch's starting snapshot, as
-          // in page scope: follow the captured characters, never recount.
+      let checked: A.Doc<PageDoc> | undefined;
+      try {
+        checked = A.change(clone, (draft) => {
+          // As the write itself does (applyPageOperation in page.ts).
+          const reads = blockReads(draft);
+          for (const target of targets)
+            if (repairBlockMarkers(draft, target.key, reads)) reads.forget(target.key);
+          const index = addressIndex(draft, reads);
+          const budget = { writes: 0 };
+          for (const [i, target] of targets.entries()) {
+            // An occurrence names a match in the batch's starting snapshot, as
+            // in page scope: follow the captured characters, never recount.
 
-          const anchor: OccurrenceAnchor | undefined =
-            target.input.occurrence === undefined || target.first === null || target.last === null
-              ? undefined
-              : { path: target.path, first: target.first, last: target.last };
+            const anchor: OccurrenceAnchor | undefined =
+              target.input.occurrence === undefined || target.first === null || target.last === null
+                ? undefined
+                : { path: target.path, first: target.first, last: target.last };
 
-          let range: VisibleRange | undefined;
+            let range: VisibleRange | undefined;
 
-          let input: PassageInput;
-          try {
-            const found = passageTarget(index, draft, target.input);
-            input = found.scoped;
-            if (!target.directListItem)
-              range = locateRange(draft, target.key, input, anchor, reads);
-            else if (
-              found.target.kind !== "list-item" ||
-              found.target.outerAt === null ||
-              A.getCursor(draft, target.path, found.target.outerAt) !== target.itemAnchor
-            )
+            let input: PassageInput;
+            try {
+              const found = passageTarget(index, draft, target.input);
+              input = found.scoped;
+              if (!target.directListItem)
+                range = locateRange(draft, target.key, input, anchor, reads);
+              else if (
+                found.target.kind !== "list-item" ||
+                found.target.outerAt === null ||
+                A.getCursor(draft, target.path, found.target.outerAt) !== target.itemAnchor
+              )
+                conflict(target, "batch_changes_target_resolution");
+            } catch (error) {
+              const err = (error && typeof error === "object" ? error : null) as {
+                code?: string;
+              } | null;
+              if (err?.code === "edit_conflict") throw error;
               conflict(target, "batch_changes_target_resolution");
-          } catch (error) {
-            const err = (error && typeof error === "object" ? error : null) as {
-              code?: string;
-            } | null;
-            if (err?.code === "edit_conflict") throw error;
-            conflict(target, "batch_changes_target_resolution");
-          }
-          if (!target.emptyCell && !target.directListItem) {
-            if (
-              !range ||
-              A.getCursor(draft, target.path, range.start) !== target.first ||
-              A.getCursor(draft, target.path, range.end - lastWidth(target.expectedText)) !==
-                target.last
-            )
+            }
+            if (!target.emptyCell && !target.directListItem) {
+              if (
+                !range ||
+                A.getCursor(draft, target.path, range.start) !== target.first ||
+                A.getCursor(draft, target.path, range.end - lastWidth(target.expectedText)) !==
+                  target.last
+              )
+                conflict(target, "batch_changes_target_resolution");
+            } else if (
+              target.emptyCell &&
+              target.cellAnchor !== null &&
+              (!range?.resolved?.cell ||
+                A.getCursor(draft, target.path, range.resolved.cell.start) !== target.cellAnchor ||
+                range.start !== range.end)
+            ) {
               conflict(target, "batch_changes_target_resolution");
-          } else if (
-            target.emptyCell &&
-            target.cellAnchor !== null &&
-            (!range?.resolved?.cell ||
-              A.getCursor(draft, target.path, range.resolved.cell.start) !== target.cellAnchor ||
-              range.start !== range.end)
-          ) {
-            conflict(target, "batch_changes_target_resolution");
+            }
+            try {
+              applyPassage(draft, target.key, input, { anchor, budget, reads });
+            } catch (error) {
+              // A rule the operation enforces on the text it found, such as
+              // format_match refusing code text: the caller's request, not a race.
+              const err = error as Error & { status?: number };
+              if (err.status) throw atOperation(err, i, target.input);
+              throw atOperation(selectorRefusal(err), i, target.input);
+            }
+            reads.settle([target.key]);
           }
-          try {
-            applyPassage(draft, target.key, input, { anchor, budget, reads });
-          } catch (error) {
-            // A rule the operation enforces on the text it found, such as
-            // format_match refusing code text: the caller's request, not a race.
-            const err = error as Error & { status?: number };
-            if (err.status) throw atOperation(err, i, target.input);
-            throw atOperation(selectorRefusal(err), i, target.input);
-          }
-          reads.settle([target.key]);
-          index.forget(target.key);
-        }
-      });
-    } finally {
-      A.free(checked ?? clone);
+        });
+      } finally {
+        A.free(checked ?? clone);
+      }
     }
     return {
       operations: targets.map((target) => target.input),
@@ -663,6 +683,230 @@ const BATCH_CONFLICTS = new Set([
   "overlapping_batch_targets",
   "batch_changes_target_resolution",
 ]);
+
+type ResolvedGuardTarget = GuardTarget & {
+  currentStart: number;
+  currentEnd: number;
+  currentScope: PassageInput;
+};
+
+function needsMarkerRepair(decoded: ReturnType<BlockReads["decoded"]>): boolean {
+  return (
+    !(decoded.lossy && decoded.newer) && (decoded.moved.length > 0 || decoded.unmarked.length > 0)
+  );
+}
+
+function canDryRunWithoutClone(
+  targets: readonly ResolvedGuardTarget[],
+  currentReads: BlockReads,
+): boolean {
+  const perBlock = new Map<
+    string,
+    { total: number; replaces: number; setNodes: number; columns: number }
+  >();
+  for (const target of targets) {
+    if (target.emptyCell && target.cellAnchor === null) return false;
+    let counts = perBlock.get(target.key);
+    if (!counts) {
+      if (needsMarkerRepair(currentReads.decoded(target.key))) return false;
+      perBlock.set(target.key, (counts = { total: 0, replaces: 0, setNodes: 0, columns: 0 }));
+    }
+    counts.total += 1;
+    if (target.input.op === "replace_match") counts.replaces += 1;
+    if (target.input.op === "set_node") counts.setNodes += 1;
+    if (target.input.column !== undefined) counts.columns += 1;
+  }
+  for (const counts of perBlock.values()) {
+    if (counts.total <= 1) continue;
+    if (counts.setNodes > 0 && (counts.replaces > 0 || counts.setNodes > 1)) return false;
+    if (counts.columns > 0 && counts.replaces > 0) return false;
+  }
+  return true;
+}
+
+function dryRunWithoutClone(
+  current: A.Doc<PageDoc>,
+  currentReads: BlockReads,
+  targets: readonly ResolvedGuardTarget[],
+  conflict: (target: { input: PassageInput }, reason: string) => never,
+): boolean {
+  const lastIndexByBlock = new Map<string, number>();
+  for (let i = 0; i < targets.length; i++) lastIndexByBlock.set(targets[i].key, i);
+
+  const tracked = targets.map((target) => {
+    const node = target.currentScope[withinNode];
+    const item = target.currentScope[withinListItem];
+    const lastW = target.expectedText ? lastWidth(target.expectedText) : 0;
+    return {
+      key: target.key,
+      firstAt: target.currentStart,
+      lastAt: target.currentEnd - lastW,
+      firstAlive: true,
+      lastAlive: true,
+      nodeRange: node ? { start: node.start, end: node.end } : null,
+      listItemRange: item
+        ? { ...item, start: item.start, end: item.end, outerAt: item.outerAt }
+        : null,
+    };
+  });
+
+  const sim = new Map<string, { text: string; runs: TextRun[] }>();
+  const budget: MarkBudget = { writes: 0 };
+
+  for (const [i, target] of targets.entries()) {
+    const state = sim.get(target.key);
+    let splicesToApply: { at: number; remove: number; insert: string }[] | null = null;
+    let spliceStart = 0;
+
+    if (!state) {
+      const anchor: OccurrenceAnchor | undefined =
+        target.input.occurrence === undefined || target.first === null || target.last === null
+          ? undefined
+          : { path: target.path, first: target.first, last: target.last };
+      try {
+        if (target.input.op === "format_match") {
+          planFormatMatch(current, target.key, target.currentScope, {
+            anchor,
+            budget,
+            reads: currentReads,
+          });
+        } else if (target.input.op === "set_node") {
+          planSetNode(current, target.key, target.currentScope, {
+            anchor,
+            reads: currentReads,
+          });
+        } else {
+          const plan = planReplaceMatch(current, target.key, target.currentScope, {
+            anchor,
+            budget,
+            reads: currentReads,
+            pad: false,
+          });
+          if (i < (lastIndexByBlock.get(target.key) ?? -1)) {
+            splicesToApply = plan.splices;
+            spliceStart = plan.start;
+          }
+        }
+      } catch (error) {
+        const err = error as Error & { status?: number };
+        if (err.status) throw atOperation(err, i, target.input);
+        throw atOperation(selectorRefusal(err), i, target.input);
+      }
+    } else {
+      const simDoc = {
+        blocks: { [target.key]: { richText: state.text } },
+      } as unknown as A.Doc<PageDoc>;
+      const simReads = {
+        runs: () => state.runs,
+      } as unknown as BlockReads;
+      const tr = tracked[i];
+      const shiftedInput: PassageInput = {
+        ...target.currentScope,
+        ...(tr.nodeRange && { [withinNode]: { ...tr.nodeRange } }),
+        ...(tr.listItemRange && { [withinListItem]: { ...tr.listItemRange } }),
+      };
+      const lastW = lastWidth(target.expectedText);
+      let range: VisibleRange;
+      if (target.input.occurrence !== undefined) {
+        if (
+          !tr.firstAlive ||
+          !tr.lastAlive ||
+          state.text.slice(tr.firstAt, tr.lastAt + lastW) !== target.expectedText
+        )
+          conflict(target, "batch_changes_target_resolution");
+        range = { path: target.path, start: tr.firstAt, end: tr.lastAt + lastW };
+      } else {
+        try {
+          range = findUniqueVisibleRange(simDoc, target.key, shiftedInput, simReads);
+        } catch {
+          conflict(target, "batch_changes_target_resolution");
+        }
+        if (
+          !tr.firstAlive ||
+          !tr.lastAlive ||
+          range.start !== tr.firstAt ||
+          range.end - lastW !== tr.lastAt
+        )
+          conflict(target, "batch_changes_target_resolution");
+      }
+      try {
+        if (target.input.op === "format_match") {
+          planFormatMatch(simDoc, target.key, shiftedInput, {
+            budget,
+            reads: simReads,
+            located: range,
+          });
+        } else {
+          const plan = planReplaceMatch(simDoc, target.key, shiftedInput, {
+            budget,
+            reads: simReads,
+            located: range,
+            pad: false,
+          });
+          if (i < (lastIndexByBlock.get(target.key) ?? -1)) {
+            splicesToApply = plan.splices;
+            spliceStart = plan.start;
+          }
+        }
+      } catch (error) {
+        const err = error as Error & { status?: number };
+        if (err.status) throw atOperation(err, i, target.input);
+        throw atOperation(selectorRefusal(err), i, target.input);
+      }
+    }
+
+    if (splicesToApply) {
+      let entry = sim.get(target.key);
+      if (!entry) {
+        entry = {
+          text: current.blocks[target.key].richText,
+          runs: currentReads.runs(target.key),
+        };
+        sim.set(target.key, entry);
+      }
+      let shift = 0;
+      for (const splice of splicesToApply) {
+        const pos = spliceStart + splice.at + shift;
+        const nextRuns = spliceRuns(entry.runs, pos, splice.remove, splice.insert);
+        if (!nextRuns) return false;
+        entry.runs = nextRuns;
+        entry.text =
+          entry.text.slice(0, pos) + splice.insert + entry.text.slice(pos + splice.remove);
+        const delta = splice.insert.length - splice.remove;
+        const spliceEnd = pos + splice.remove;
+        for (let k = i + 1; k < tracked.length; k++) {
+          const next = tracked[k];
+          if (next.key !== target.key) continue;
+          if (pos <= next.firstAt && next.firstAt < spliceEnd) next.firstAlive = false;
+          else if (next.firstAt >= spliceEnd) next.firstAt += delta;
+          if (pos <= next.lastAt && next.lastAt < spliceEnd) next.lastAlive = false;
+          else if (next.lastAt >= spliceEnd) next.lastAt += delta;
+          if (next.nodeRange) {
+            if (spliceEnd <= next.nodeRange.start) {
+              next.nodeRange.start += delta;
+              next.nodeRange.end += delta;
+            } else if (pos <= next.nodeRange.end) {
+              next.nodeRange.end += delta;
+            }
+          }
+          if (next.listItemRange) {
+            if (spliceEnd <= next.listItemRange.start) {
+              next.listItemRange.start += delta;
+              next.listItemRange.end += delta;
+            } else if (pos <= next.listItemRange.end) {
+              next.listItemRange.end += delta;
+            }
+            if (next.listItemRange.outerAt !== null && next.listItemRange.outerAt >= spliceEnd) {
+              next.listItemRange.outerAt += delta;
+            }
+          }
+        }
+        shift += delta;
+      }
+    }
+  }
+  return true;
+}
 
 /**
  * guardPassageEdits for a batch that names no conflict_scope and read a

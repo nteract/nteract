@@ -107,6 +107,7 @@ function sectionNodes(doc, i) {
     `section ${i}`,
   );
   return {
+    firstParagraph: ids[first + 1],
     paragraph: ids[first + 2],
     quote: ids[first + 7],
     code: ids[first + 8],
@@ -162,12 +163,12 @@ const cases = {
     }));
   },
 };
-// A passage operation names the block its match is in.
+// A passage operation names the node its match is in.
 function addressed(doc, operations) {
   return operations.map((op) => {
     if (op.op !== "format_match" && op.op !== "replace_match") return op;
     const i = Number(/s(\d{3})q/.exec(op.match_text)[1]);
-    return { ...op, node_id: A.getObjectId(doc.blocks[sectionAt(doc, i).key]) };
+    return { ...op, node_id: sectionNodes(doc, i).firstParagraph };
   });
 }
 

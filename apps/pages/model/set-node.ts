@@ -249,19 +249,26 @@ function markerIndexAt(spans: readonly A.Span[], offset: number): number {
 }
 
 /**
- * Change the type or attributes of the node that holds match_text, or of a
- * list item addressed directly by its item `node_id` (e.g. toggling a task).
+ * Validate and plan a set_node write without mutating `doc`. Returns the
+ * rewritten spans and metadata that `setNode` writes, or throws the exact
+ * refusal `setNode` throws.
  */
-export function setNode(
+export function planSetNode(
   doc: A.Doc<PageDoc>,
   id: string,
   input: SetNodeInput,
-  trace?: import("./agent-presence.ts").EditTraceEntry[],
   { anchor, reads }: { anchor?: OccurrenceAnchor; reads?: BlockReads } = {},
-): { op: "set_node"; matched: 1; cells?: number } {
+): {
+  path: ["blocks", string, "richText"];
+  spans: A.Span[];
+  written: number[];
+  start: number;
+  end: number;
+  result: { op: "set_node"; matched: 1; cells?: number };
+} {
   const change = nodeChange(input);
   const path = textPath(id);
-  const spans = A.spans(doc, path);
+  const spans = reads ? [...reads.spans(id)] : A.spans(doc, path);
 
   let start: number;
 
@@ -402,9 +409,31 @@ export function setNode(
     throw newerContent(
       `set_node can't write ${nodeLabel(target)} with attributes or parents this version of Pages can't read, which a newer version wrote. Remove the node with delete_node.`,
     );
-  updateSpansExactly(doc, path, spans, updateSpansConfig);
-  stampFeatures(doc, spanFeatures(written.map((i) => spans[i])));
-  trace?.push({ type: "text", block_id: id, start, end });
   const cells = written.length - 1;
-  return { ...result, ...(cells ? { cells } : {}) };
+  return {
+    path,
+    spans,
+    written,
+    start,
+    end,
+    result: { ...result, ...(cells ? { cells } : {}) },
+  };
+}
+
+/**
+ * Change the type or attributes of the node that holds match_text, or of a
+ * list item addressed directly by its item `node_id` (e.g. toggling a task).
+ */
+export function setNode(
+  doc: A.Doc<PageDoc>,
+  id: string,
+  input: SetNodeInput,
+  trace?: import("./agent-presence.ts").EditTraceEntry[],
+  { anchor, reads }: { anchor?: OccurrenceAnchor; reads?: BlockReads } = {},
+): { op: "set_node"; matched: 1; cells?: number } {
+  const plan = planSetNode(doc, id, input, { anchor, reads });
+  updateSpansExactly(doc, plan.path, plan.spans, updateSpansConfig);
+  stampFeatures(doc, spanFeatures(plan.written.map((i) => plan.spans[i])));
+  trace?.push({ type: "text", block_id: id, start: plan.start, end: plan.end });
+  return plan.result;
 }

@@ -701,3 +701,23 @@ test("comments accept outline.entries[].node_id and refuse block object ids", ()
   });
   assert.equal(guarded.block_id, keys[0]);
 });
+
+test("mixed passage edits keep node addresses accurate and refresh image span indexes for set_image", () => {
+  const { doc, keys } = page(["Intro ![chart](https://example.org/a.png) tail\n\nSecond line"]);
+  const [first, second] = nodesOf(doc, keys[0]);
+  const [image] = imageIds(doc, keys[0]);
+  // Formatting "tr" splits the text span before the inline image, and
+  // lengthening "Intro" shifts both the image and the second paragraph.
+  const after = edit(doc, [
+    { op: "format_match", node_id: first, match_text: "tr", add: { strong: true } },
+    { op: "replace_match", node_id: first, match_text: "In", replacement: "Extended In" },
+    { op: "replace_match", node_id: second, match_text: "Second", replacement: "Updated" },
+    { op: "set_image", node_id: image.id, alt: "Refreshed chart" },
+  ]);
+  const md = projectReadContent(after, {}).blocks[0].markdown;
+  assert.match(
+    md,
+    /Extended In\*\*tr\*\*o !\[Refreshed chart\]\(https:\/\/example\.org\/a\.png\) tail/,
+  );
+  assert.match(md, /\n\nUpdated line$/);
+});

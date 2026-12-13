@@ -156,7 +156,56 @@ function indexBlock(doc: A.Doc<PageDoc>, key: string, reads?: BlockReads) {
   }
   for (const { id, at, index } of spanImageIds(doc, path, spans))
     byId.set(id, { kind: "image", at, index });
-  return { nodes, byId };
+  return { nodes, byId, imagesDirty: false };
+}
+
+function shiftBlockIndex(
+  indexed: ReturnType<typeof indexBlock>,
+  at: number,
+  remove: number,
+  insert: string,
+): void {
+  indexed.imagesDirty = true;
+  const delta = insert.length - remove;
+  if (!delta) return;
+  const spliceEnd = at + remove;
+  let prevOriginalEnd = 0;
+  for (let i = 0; i < indexed.nodes.length; i++) {
+    const node = indexed.nodes[i];
+    const origStart = node.at ?? prevOriginalEnd;
+    const origEnd = node.end;
+    prevOriginalEnd = origEnd;
+    if (node.at !== null && node.at >= spliceEnd) node.at += delta;
+    if (spliceEnd <= origStart) node.end += delta;
+    else if (at <= origEnd) node.end += delta;
+  }
+  for (const entry of indexed.byId.values()) {
+    if (entry.kind === "table-row" || entry.kind === "list-item") {
+      if (entry.at !== null && entry.at >= spliceEnd) entry.at += delta;
+      if (entry.kind === "list-item" && entry.outerAt !== null && entry.outerAt >= spliceEnd)
+        entry.outerAt += delta;
+      if (spliceEnd <= entry.start) {
+        entry.start += delta;
+        entry.end += delta;
+      } else if (at <= entry.end) {
+        entry.end += delta;
+      }
+    }
+  }
+}
+
+function refreshBlockImages(
+  doc: A.Doc<PageDoc>,
+  key: string,
+  entry: ReturnType<typeof indexBlock>,
+  reads?: BlockReads,
+): void {
+  for (const [id, item] of entry.byId) if (item.kind === "image") entry.byId.delete(id);
+  const path = textPath(key);
+  const spans = reads ? reads.spans(key) : A.spans(doc, path);
+  for (const { id, at, index } of spanImageIds(doc, path, spans))
+    entry.byId.set(id, { kind: "image", at, index });
+  entry.imagesDirty = false;
 }
 
 /** A lookup from address to the thing it names, over one captured document
@@ -164,14 +213,29 @@ function indexBlock(doc: A.Doc<PageDoc>, key: string, reads?: BlockReads) {
  * image addresses in document order, once per block, only as far as the
  * address it is looking for.
  *
- * After a write to block `key` (or one that adds, deletes or moves it)
- * inside the same change, call `forget(key)` before the next lookup. Inside
- * an edit_page batch, `reads` are the batch's block reads
- * (model/block-reads.ts), so a block the batch already read isn't read
- * again. */
+ * Inside an edit_page batch, `reads` are the batch's block reads
+ * (model/block-reads.ts): mark-only writes and visible-text splices keep the
+ * block's node, row and list-item addresses in place without re-reading
+ * `A.spans`, refreshing image span indexes only if an image address is looked
+ * up. Any other write forgets the block automatically through `reads`. */
 export function addressIndex(doc: A.Doc<PageDoc>, reads?: BlockReads) {
   let order: string[] | null = null;
   const indexed = new Map<string, ReturnType<typeof indexBlock>>();
+  const forget = (key: string) => {
+    indexed.delete(key);
+    order = null;
+  };
+  reads?.observe({
+    onForget: forget,
+    onMarked(key) {
+      const block = indexed.get(key);
+      if (block) block.imagesDirty = true;
+    },
+    onSpliced(key, at, remove, insert) {
+      const block = indexed.get(key);
+      if (block) shiftBlockIndex(block, at, remove, insert);
+    },
+  });
   return {
     /** The node or image `address` names, as `{ key, entry, nodes }`, or
      * undefined. */
@@ -179,9 +243,16 @@ export function addressIndex(doc: A.Doc<PageDoc>, reads?: BlockReads) {
       order ??= orderedBlockIds(doc);
       for (const key of order) {
         if (!indexed.has(key)) indexed.set(key, indexBlock(doc, key, reads));
-        const { byId, nodes } = indexed.get(key)!;
-        const entry = byId.get(address);
-        if (entry) return { key, entry, nodes };
+        const block = indexed.get(key)!;
+        // Marks and text splices never create or delete images; they only
+        // shift an existing image's span index. Refresh only when an image
+        // address in this block is actually looked up.
+        let entry = block.byId.get(address);
+        if (block.imagesDirty && entry?.kind === "image") {
+          refreshBlockImages(doc, key, block, reads);
+          entry = block.byId.get(address);
+        }
+        if (entry) return { key, entry, nodes: block.nodes };
       }
       return undefined;
     },
@@ -190,10 +261,7 @@ export function addressIndex(doc: A.Doc<PageDoc>, reads?: BlockReads) {
       return indexed.has(key);
     },
     /** Drop what the index read from block `key`, and the block order. */
-    forget(key: string) {
-      indexed.delete(key);
-      order = null;
-    },
+    forget,
   };
 }
 

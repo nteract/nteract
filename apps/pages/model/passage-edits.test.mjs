@@ -261,6 +261,24 @@ test("disjoint batches work sequentially and overlapping or retargeting batches 
     ],
     "batch_changes_target_resolution",
   );
+  // Creating a duplicate match in the same node (and across nodes in the same
+  // block) is caught by the in-memory dry run without cloning the document.
+  const multi = fixture("Alpha one\n\nBeta two\n\nGamma three");
+  const planned = guardPassageEdits(multi.doc, multi.heads, [
+    op(multi.nodes[0], { match_text: "Alpha", replacement: "Longer Alpha" }),
+    fmt(multi.nodes[1], { match_text: "Beta" }),
+    op(multi.nodes[2], { match_text: "Gamma", replacement: "Delta" }),
+  ]);
+  assert.equal(planned.operations.length, 3);
+  rejects(
+    multi.doc,
+    multi.heads,
+    [
+      op(multi.nodes[0], { match_text: "Alpha", replacement: "one" }),
+      op(multi.nodes[0], { match_text: "one", replacement: "two" }),
+    ],
+    "batch_changes_target_resolution",
+  );
 });
 
 test("unknown revisions require resync and malformed selectors cannot invoke a broad fallback", () => {
