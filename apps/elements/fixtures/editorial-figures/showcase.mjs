@@ -588,7 +588,7 @@ function Panel({ d, p }) {
       );
   }
 }
-function Example({ d }) {
+export function Example({ d }) {
   const options = Object.keys(d.panels);
   const [value, select] = useState(options[0]);
   return h(
