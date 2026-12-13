@@ -1681,6 +1681,51 @@ test("a move while collecting titles discards the batch and rediscovers candidat
   assert.ok(!JSON.stringify(result.body).includes(page_id));
 });
 
+for (const visibleSibling of [false, true])
+  test(`a batched denial cannot prune discovery after a child moves into a readable Project (visible sibling: ${visibleSibling})`, async (t) => {
+    const w = await world(t, { index: "" });
+    const { project_id } = await w.createProject();
+    await setListingRole(w, project_id, "viewer", 0);
+    const parent_id = (await w.createPage({})).body.page_id;
+    await grant(w, parent_id);
+    const page_id = (await w.createPage({ parent_id, title: "Moving child" })).body.page_id;
+    const visible = [];
+    if (visibleSibling) {
+      const sibling = (await w.createPage({ parent_id })).body.page_id;
+      await grant(w, sibling);
+      visible.push(sibling);
+    }
+    await w.settle();
+    // A previous discovery is still in the reader's Catalog. The filtered
+    // listing gets its candidates from the owner's tree, not this row.
+    const storage = w.catalogStorage(w.member);
+    const discovery = {
+      page_id,
+      title: "Moving child",
+      shared: true,
+      updated_at: new Date().toISOString(),
+    };
+    await storage.put(`shared/${page_id}`, discovery);
+    const child = w.page(page_id);
+    const fetch = child.fetch.bind(child);
+    let moved;
+    t.mock.method(child, "fetch", async (request) => {
+      if (!moved && new URL(request.url).pathname === "/internal/catalog") {
+        assert.equal((await request.clone().json()).project.space_id, null);
+        moved = await w.call("owner", "move_page", { page_id, project_id, nonce: w.key() });
+      }
+      return fetch(request);
+    });
+    const result = await w.call("member", "list_pages", { parent_id });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.equal(moved.body.project_id, project_id);
+    assert.deepEqual(ids(result), visible);
+    assert.equal(result.body.next_cursor, null);
+    assert.ok(!JSON.stringify(result.body).includes(page_id));
+    assert.deepEqual(await storage.get(`shared/${page_id}`), discovery);
+    assert.ok(ids(await w.call("member", "list_pages")).includes(page_id));
+  });
+
 test("a cold Page checks listing credentials from its record without installing the listing grant", async (t) => {
   const w = await world(t);
   const { project_id } = await w.createProject();

@@ -151,7 +151,7 @@ async function currentScan(host: CatalogListingHost, listing: ListingProject) {
  * set next_cursor only when the scan stops at its bound, and then only over
  * stale rows whose snapshots the caller was previously authorized to see.
  * The cursor is sealed to the caller, query, in_trash and filters (location,
- * kind, access and sort), and rejected rows are pruned on encounter. Rows
+ * kind, access and sort). Ordinary scans prune rejected discovery rows. Rows
  * come back in the candidate source's order; a title sort orders by the
  * source's title snapshot, not the verified title shown.
  */
@@ -662,6 +662,10 @@ export async function scanCandidates(
     const result = await host.verifyShared(request, row.page_id, scope.listing);
     if (result.status === "unavailable") throw sharedPagesUnavailable(result);
     if (result.status === "denied" || (result.page.state && result.page.state !== "active")) {
+      // A batched denial can predate a move into a readable Project.
+      // Retrying the scan cannot undo a delete. Leave discovery cleanup
+      // to a listing that checks the Page's placement individually.
+      if (scope.listing) return null;
       pruned.push({
         page_id: row.page_id,
         principal: identity.principal,
