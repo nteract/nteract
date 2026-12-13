@@ -127,7 +127,13 @@ import { sourcesAnswer$ } from "./page-source-store.ts";
 import { DATASET_ACCEPT } from "../shared/dataset-assets.ts";
 import { markdownShortcuts } from "./wordgard-shortcuts.ts";
 import { displaySymbols } from "./wordgard-symbols.ts";
-import { clickBelowFinalBlock, exitBlock, leaveFinalBlock } from "./wordgard-leave-block.ts";
+import {
+  adjacentBlockEditor,
+  clickBelowFinalBlock,
+  exitBlock,
+  leaveFinalBlock,
+  stepAcrossBlock,
+} from "./wordgard-leave-block.ts";
 import { codeIndentation, selectedCodeBlock } from "./wordgard-code-indent.ts";
 import { codeBrackets } from "./wordgard-code-brackets.ts";
 import { codeComments } from "./wordgard-code-comments.ts";
@@ -810,7 +816,31 @@ export function WordgardEditor(props: WordgardEditorProps) {
         ),
         KeyBinding.of({ key: "Shift-Enter", run: insertPlainLineBreak }),
         KeyBinding.of({ key: "Mod-Enter", run: exitBlock, allowDefault: true }),
-        KeyBinding.of({ key: "ArrowDown", run: leaveFinalBlock, allowDefault: true }),
+        KeyBinding.of({
+          key: "ArrowUp",
+          run: (wg) =>
+            stepAcrossBlock(wg, "up", (step) => adjacentBlockEditor(wg.contentDOM, step)),
+          allowDefault: true,
+        }),
+        KeyBinding.of({
+          key: "ArrowLeft",
+          run: (wg) =>
+            stepAcrossBlock(wg, "left", (step) => adjacentBlockEditor(wg.contentDOM, step)),
+          allowDefault: true,
+        }),
+        KeyBinding.of({
+          key: "ArrowRight",
+          run: (wg) =>
+            stepAcrossBlock(wg, "right", (step) => adjacentBlockEditor(wg.contentDOM, step)),
+          allowDefault: true,
+        }),
+        KeyBinding.of({
+          key: "ArrowDown",
+          run: (wg) =>
+            stepAcrossBlock(wg, "down", (step) => adjacentBlockEditor(wg.contentDOM, step)) ||
+            leaveFinalBlock(wg),
+          allowDefault: true,
+        }),
         Wordgard.domEventHandler("mousedown", (event) => clickBelowFinalBlock(editor, event)),
         KeyBinding.of({
           key: "Mod-Shift-h",

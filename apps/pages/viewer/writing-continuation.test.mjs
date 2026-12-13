@@ -7,6 +7,7 @@ import { blockMarkdown, textPath } from "../model/richtext.ts";
 import { nodeAddresses } from "../model/addresses.ts";
 import { decode } from "./wordgard-model.ts";
 import { isEmptyPage, writingContinuation } from "./writing-continuation.ts";
+import { MAX_FLOW_BLOCK_LENGTH } from "../model/richtext-format.ts";
 
 function session(markdown = "") {
   let doc = A.from(createPageData({ pageId: "continuation_fixture", title: "Test" }));
@@ -204,6 +205,43 @@ test("a last block the Page shows as a notice gets a new block after it instead"
     next,
     "the new block is reused",
   );
+  assert.equal(current.changes, 1);
+});
+
+test("a last block at or past MAX_FLOW_BLOCK_LENGTH starts a new block on append", () => {
+  const big = "x".repeat(MAX_FLOW_BLOCK_LENGTH);
+  const current = session(big),
+    id = orderedBlockIds(current.doc)[0];
+  const before = current.doc.blocks[id].richText;
+  const next = writingContinuation(current);
+  assert.ok(next && next !== id);
+  assert.deepEqual(orderedBlockIds(current.doc), [id, next]);
+  assert.equal(
+    current.doc.blocks[id].richText,
+    before,
+    "existing nodes and anchors in the large block are untouched",
+  );
+  assert.equal(
+    writingContinuation(current),
+    next,
+    "repeating Continue writing reuses the new empty block",
+  );
+  assert.equal(current.changes, 1);
+});
+
+test("repeated Continue writing that reaches MAX_FLOW_BLOCK_LENGTH reuses the trailing empty paragraph without writing", () => {
+  // Block marker + 16,382 chars = 16,383; first continuation adds an empty
+  // paragraph marker, reaching MAX_FLOW_BLOCK_LENGTH (16,384). A second call
+  // must reuse that trailing empty paragraph instead of creating a new block.
+  const boundary = "a".repeat(MAX_FLOW_BLOCK_LENGTH - 2);
+  const current = session(boundary),
+    id = orderedBlockIds(current.doc)[0];
+  assert.equal(writingContinuation(current), id);
+  assert.equal(current.doc.blocks[id].richText.length, MAX_FLOW_BLOCK_LENGTH);
+  const headsAfterFirst = A.getHeads(current.doc);
+  assert.equal(writingContinuation(current), id);
+  assert.deepEqual(orderedBlockIds(current.doc), [id]);
+  assert.deepEqual(A.getHeads(current.doc), headsAfterFirst);
   assert.equal(current.changes, 1);
 });
 

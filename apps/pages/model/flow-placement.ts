@@ -19,7 +19,7 @@
 // content. So a blank block that a later operation names a node in is left
 // as it is, and the content goes to a new block: that operation reads the
 // node the caller named, never what the batch wrote over it.
-import { isBlankBlock } from "./richtext-format.ts";
+import { isBlankBlock, MAX_FLOW_BLOCK_LENGTH as FLOW_BLOCK_LIMIT } from "./richtext-format.ts";
 import { nativeReadSpans, readKind } from "./native-read.ts";
 import { nodeIds } from "./node-ids.ts";
 import { orderedBlockIds } from "./order.ts";
@@ -55,7 +55,7 @@ const LISTS = new Set(["bullet-list", "ordered-list", "task-list"]);
  * Past this size, an unanchored append starts a new storage block so per-block
  * Automerge span reads, editor writes, and passage guards stay bounded while
  * leaving existing nodes and comment anchors untouched (DIRECTION.md). */
-export const MAX_FLOW_BLOCK_LENGTH = Math.min(16_384, MAX_PASSAGE_BLOCK_LENGTH);
+export const MAX_FLOW_BLOCK_LENGTH = Math.min(FLOW_BLOCK_LIMIT, MAX_PASSAGE_BLOCK_LENGTH);
 
 const width = (span: import("@automerge/automerge/slim").Span) =>
   span.type === "text" ? span.value.length : 1;
