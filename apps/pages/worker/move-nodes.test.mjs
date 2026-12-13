@@ -2,6 +2,7 @@
 // comment threads on the moved text re-anchored in the comments document.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as A from "@automerge/automerge/slim";
 import worker from "./index.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
@@ -208,7 +209,7 @@ test("move_nodes needs the current revision and refuses target scope", async (t)
   assert.equal(noop.op, "move_nodes");
 });
 
-test("a retry after the comments write failed re-anchors the threads", async (t) => {
+async function interruptMove(t) {
   const { f, call } = await session(t);
   const read = await call("read_page", { include_content: false });
   const [entry] = read.outline.entries;
@@ -246,6 +247,11 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
     operations: [{ op: "move_nodes", node_id: beta, after_node_id: gamma }],
   };
   await call("edit_page", request, { ok: false });
+  return { f, call, request, commented };
+}
+
+test("a retry after the comments write failed re-anchors the threads", async (t) => {
+  const { call, request, commented } = await interruptMove(t);
   const detached = await call("list_page_comments", {});
   const before = detached.comments.find((entry) => entry.id === commented.result.thread_id);
   assert.equal(before.selectionContext.status, "detached");
@@ -261,44 +267,7 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
 });
 
 test("a restart after the comments write failed recovers both the move and its comment anchors without a retry", async (t) => {
-  const { f, call } = await session(t);
-  const read = await call("read_page", { include_content: false });
-  const [entry] = read.outline.entries;
-  const written = await call("edit_page", {
-    revision: read.revision,
-    nonce: nonce(),
-    operations: [
-      {
-        op: "replace_nodes",
-        node_id: entry.node_id,
-        markdown: "Alpha\n\nBeta note\n\nGamma",
-      },
-    ],
-  });
-  const [, beta, gamma] = written.result.edits[0].nodes;
-  const commented = await call("manage_page_comment", {
-    nonce: nonce(),
-    action: "add",
-    node_id: beta,
-    selected_text: "note",
-    revision: written.revision,
-    body: "Keep across restart",
-  });
-  // Fail the comments write after the single journal entry is durable, then
-  // restart the Page without retrying the edit_page call.
-  const update = f.page.commentsHandle.update.bind(f.page.commentsHandle);
-  let failures = 1;
-  f.page.commentsHandle.update = (...args) => {
-    if (failures-- > 0) throw new Error("comments write interrupted");
-    return update(...args);
-  };
-  const request = {
-    revision: written.revision,
-    nonce: nonce(),
-    operations: [{ op: "move_nodes", node_id: beta, after_node_id: gamma }],
-  };
-  await call("edit_page", request, { ok: false });
-
+  const { f, call, request, commented } = await interruptMove(t);
   await f.crashRestart();
 
   const page = await call("read_page", {});
@@ -318,4 +287,41 @@ test("a restart after the comments write failed recovers both the move and its c
   const replayed = await call("edit_page", request);
   assert.deepEqual(replayed.comments.reanchored, [commented.result.thread_id]);
   assert.match(replayed.comment_revision, /^c\d+$/);
+});
+
+test("a retry finishes a pre-upgrade move and keeps its internal rewrite plan private", async (t) => {
+  const { f, call, request, commented } = await interruptMove(t);
+  const key = await f.receiptKey(request.nonce, undefined, "page");
+  const entry = await f.storage.get(key);
+  const id = commented.result.thread_id;
+
+  // Reconstruct the old journal at the point where the Page has committed
+  // but the reanchor lane has not yet started. Take the real moved cursor
+  // from a disposable copy without updating the live comments document.
+  const [after] = A.applyChanges(A.clone(f.page.commentsHandle.doc()), entry.companion.changes);
+  try {
+    entry.receipt.result.reanchor = {
+      rewrites: [[id, JSON.parse(JSON.stringify(after.threads[id].target))]],
+      detached: [],
+    };
+  } finally {
+    A.free(after);
+  }
+  await f.page.flush();
+  delete entry.changes;
+  delete entry.companion;
+  delete entry.receipt.comments;
+  delete entry.receipt.comment_revision;
+  entry.pending = false;
+  await f.storage.put(key, entry);
+  await f.storage.sync();
+  await f.crashRestart();
+
+  const retried = await call("edit_page", request);
+  assert.equal(retried.result.reanchor, undefined);
+  assert.deepEqual(retried.comments, { reanchored: [id], detached: [] });
+  assert.match(retried.comment_revision, /^c\d+$/);
+  const listed = await call("list_page_comments", {});
+  assert.equal(listed.comments.find((c) => c.id === id).selectionContext.status, "attached");
+  assert.deepEqual(await call("edit_page", request), retried);
 });
