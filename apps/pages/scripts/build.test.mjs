@@ -639,7 +639,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/anywidget-view.ts",
   );
   assert.ok(renderer);
-  const deferred = executableViewPreloads(result.metafile);
+  const { prefetch: deferred, preload } = executableViewPreloads(result.metafile);
   const alreadyLoaded = new Set([...preloads, ...editorLoads(editor)]);
   assert.deepEqual(
     deferred,
@@ -659,7 +659,14 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       },
     },
   };
-  assert.deepEqual(executableViewPreloads(generated), [...deferred, runtime]);
+  assert.deepEqual(
+    preload,
+    deferred.filter((file) => file !== renderer),
+  );
+  assert.deepEqual(executableViewPreloads(generated), {
+    preload,
+    prefetch: [...deferred, runtime],
+  });
   const editorStyles = chunks.find(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/wordgard.css",
   );

@@ -1,9 +1,9 @@
 import { captureAllowed } from "./card-raster.ts";
 
-// Start only this build's modules. Neither the Page nor the saved image
-// supplies a URL. Import, input validation and frame creation stay with
-// the live renderer. Moving the template consumes it once per document.
+// Leave modulepreload to live imports. Unlike an HTTP prefetch, a failed
+// modulepreload can make a later import reject for the life of the tab.
 export function preloadExecutableView(doc: Document) {
+  doc.head.querySelector("template#executable-view-prefetch")?.remove();
   const hints = doc.head.querySelector<HTMLTemplateElement>("template#executable-view-preloads");
   if (hints) hints.replaceWith(hints.content);
 }
@@ -14,12 +14,8 @@ export function prepareExecutableImage(image: HTMLImageElement | null) {
   if (!image) return;
   const doc = image.ownerDocument;
   const win = doc.defaultView;
-  if (
-    !win?.IntersectionObserver ||
-    !captureAllowed(win.navigator) ||
-    !doc.getElementById("executable-view-preloads")
-  )
-    return;
+  const hints = doc.head.querySelector<HTMLTemplateElement>("template#executable-view-prefetch");
+  if (!hints || !win?.IntersectionObserver || !captureAllowed(win.navigator)) return;
   // Native lazy loading reaches beyond the viewport. Let the browser
   // report visibility without forcing layout while mounting the preview.
   const observer = new win.IntersectionObserver((entries) => {
@@ -30,7 +26,7 @@ export function prepareExecutableImage(image: HTMLImageElement | null) {
     )
       return;
     observer.disconnect();
-    preloadExecutableView(doc);
+    hints.replaceWith(hints.content);
   });
   const loaded = () => {
     if (image.naturalWidth) observer.observe(image);

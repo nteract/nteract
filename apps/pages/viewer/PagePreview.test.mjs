@@ -1,5 +1,6 @@
+import { withModulePreloads } from "../scripts/viewer-chunks.mjs";
 import { JSDOM } from "jsdom";
-import { prepareExecutableImage } from "./view-preloads.ts";
+import { prepareExecutableImage, preloadExecutableView } from "./view-preloads.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
@@ -279,7 +280,18 @@ test("opening figures use only a theme-matched image in this Page", () => {
 
 function previewImage() {
   const dom = new JSDOM(
-    '<head><template id="executable-view-preloads"><link rel="modulepreload" href="/chunks/renderer.js"></template></head><body><img></body>',
+    withModulePreloads(
+      '<head>    <link rel="stylesheet" href="/app.css" />\n</head><body><img></body>',
+      [],
+      {
+        preload: ["public/chunks/SHARED23.js"],
+        prefetch: [
+          "public/chunks/RENDER23.js",
+          "public/chunks/RUNTIME2.js",
+          "public/chunks/SHARED23.js",
+        ],
+      },
+    ),
     { pretendToBeVisual: true },
   );
   const doc = dom.window.document;
@@ -324,7 +336,7 @@ test("only a visible loaded executable picture starts the build's renderer hints
   assert.equal(attach, prepareExecutableImage);
   Object.defineProperty(image, "naturalWidth", { value: 720 });
   Object.defineProperty(image, "complete", { value: true });
-  const hints = () => doc.head.querySelectorAll("link[rel=modulepreload]").length;
+  const hints = () => doc.head.querySelectorAll("link[rel=prefetch]").length;
   assert.equal(hints(), 0);
   const connection = { saveData: true };
   Object.defineProperty(dom.window.navigator, "connection", { value: connection });
@@ -337,8 +349,16 @@ test("only a visible loaded executable picture starts the build's renderer hints
   visible(true);
   attach(image);
   assert.equal(observers.size, 0);
-  assert.equal(hints(), 1);
-  assert.equal(doc.head.querySelector("template"), null);
+  assert.equal(hints(), 3);
+  assert.equal(doc.head.querySelector("link[rel=modulepreload]"), null);
+  for (const link of doc.head.querySelectorAll("link[rel=prefetch]"))
+    link.dispatchEvent(new dom.window.Event("error"));
+  preloadExecutableView(doc);
+  const live = doc.head.querySelectorAll("link[rel=modulepreload]");
+  assert.deepEqual(
+    [...live].map((link) => link.getAttribute("href")),
+    ["/chunks/SHARED23.js"],
+  );
   dom.window.close();
 });
 
@@ -356,10 +376,13 @@ test("a warm dashboard waits for the image, and skips a preview that unmounted",
   assert.equal(observers.size, 1);
   detach();
   visible(true);
-  assert.equal(doc.head.querySelector("link"), null);
+  assert.equal(doc.head.querySelector("link[rel=prefetch]"), null);
   prepareExecutableImage(image);
   image.dispatchEvent(new dom.window.Event("load"));
   visible(true);
-  assert.equal(doc.head.querySelector("link").getAttribute("href"), "/chunks/renderer.js");
+  assert.equal(
+    doc.head.querySelector("link[rel=prefetch]").getAttribute("href"),
+    "/chunks/RENDER23.js",
+  );
   dom.window.close();
 });
