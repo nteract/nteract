@@ -641,7 +641,15 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
     assert.ok(mediaGuide(path, origin).split("## Related guides")[0].includes("/llms/figures.txt"));
   }
   const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
-  assert.equal(examples.length, 3);
+  assert.equal(examples.length, 4);
+  const hybrid = examples.find(([, code]) => code.includes('from "d3"'));
+  assert.ok(hybrid);
+  assert.match(hybrid[1], /from "@observablehq\/plot"/);
+  assert.match(hybrid[1], /FigureReadout/);
+  assert.ok(
+    guide.indexOf("## Related guides") > 0 && guide.indexOf("## Related guides") <= 10_000,
+    "the first read includes all four complete recipes",
+  );
   assert.match(examples[0][1], /Plot.pointerY/);
   assert.match(examples[0][1], /FigurePlot/);
   assert.match(examples[0][1], /var\(--figure-accent\)/);

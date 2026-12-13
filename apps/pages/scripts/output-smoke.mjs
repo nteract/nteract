@@ -103,7 +103,12 @@ const comparison = [
   ...mediaGuide("/llms/views.txt", "https://pages.example").matchAll(/```js\n([\s\S]*?)\n```/g),
 ].find(([, code]) => code.includes("export function Compare"));
 assert.ok(comparison, "The views guide must contain its data-bound comparison.");
+const trace = [
+  ...mediaGuide("/llms/figures.txt", "https://pages.example").matchAll(/```js\n([\s\S]*?)\n```/g),
+].find(([, code]) => code.includes('from "d3"'));
+assert.ok(trace, "The figures guide must include its Plot and D3 example.");
 const entries = {
+  "trace-example": [Buffer.from(trace[1]), "text/javascript"],
   "figure-example": [Buffer.from(comparison[1]), "text/javascript"],
   runs: [Buffer.from("run,Tasks,Minutes\nBase,50,60\nLatest,63,25\n"), "text/csv"],
   updatedRuns: [
@@ -283,6 +288,7 @@ const chartCatalog = await buildLibraryCatalog(process.cwd(), {
     "react",
     "react-dom/client",
     "@observablehq/plot",
+    "d3",
     "@/components/ui/figure",
     "@/components/ui/toggle-group",
     "@/components/ui/toggle",
@@ -745,6 +751,20 @@ try {
     await mousePage.evaluate(() => window.fixture.updateRuns());
     await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Next 22");
     await expect(bars.last()).toHaveAttribute("fill", "var(--figure-accent)");
+    await mousePage.evaluate(() => window.fixture.endLibraryView());
+    await mousePage.evaluate(
+      (pin) => window.fixture.libraryView(pin, "trace-example"),
+      chartCatalog.revision,
+    );
+    const month = figure.getByRole("slider", { name: "Month" });
+    const values = figure.getByRole("status").locator("strong");
+    await expect(values).toHaveText(["86%", "73%"]);
+    await month.press("Home");
+    await expect(values).toHaveText(["54%", "66%"]);
+    const april = await plot.evaluate((svg) => svg.scale("x").apply(3));
+    await plot.hover({ position: { x: april, y: 50 } });
+    await expect(month).toHaveValue("3");
+    await expect(values).toHaveText(["74%", "70%"]);
     await mousePage.close();
     await page.evaluate(
       (pin) => window.fixture.libraryView(pin, "plotly-example"),
