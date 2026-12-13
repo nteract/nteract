@@ -156,6 +156,7 @@ const bundle = await build({
             // The rest of the editor's surface, from __editor when a test
             // installs a Page, else inert.
             "const pick = (name, fallback) => (...args) => (globalThis.__editor?.[name] ?? fallback)(...args);\n" +
+            "export function prepareExecutableImage(img) { if (img) img.dataset.prepared = 'yes'; }\n" +
             "export const SaveStatus = pick('SaveStatus', () => null);\n" +
             "export const PageControls = pick('PageControls', () => null);\n" +
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
@@ -3698,6 +3699,33 @@ for (const [name, owner] of [
     fresh.resolve(Response.json({ error: "Denied" }, { status: 403 }));
     await settle();
     assert.equal(showing(), false);
+  });
+}
+
+for (const route of ["boot", "library"]) {
+  test(`the ${route} preview shows a saved module image and only the library prepares the renderer`, async (t) => {
+    t.mock.method(localCatalog, "list", async () => []);
+    t.after(() => delete globalThis.__openPage);
+    const answer = deferredAnswer();
+    const who = { current: "one" };
+    if (route === "boot") await bootPreview(who, answer);
+    else {
+      history.replaceState(null, "", "/");
+      globalThis.__openPage = () => new Promise(() => {});
+      await boot(accountSession(who), previewCatalog, { connect: () => answer.promise });
+      await settle();
+      await openRow("Private plan");
+    }
+    const response = await previewAnswer("one").json();
+    response.preview.blocks[0].content = [["figure", { "data-view": "plot" }, "plot"]];
+    response.view_snapshots = {
+      plot: { executable: true, light: { asset_id: "a".repeat(64), width: 720, height: 400 } },
+    };
+    answer.resolve(Response.json(response));
+    await settle();
+    const image = document.querySelector(".page-preview .preview-view img");
+    assert.ok(image);
+    assert.equal(image.dataset.prepared, route === "library" ? "yes" : undefined);
   });
 }
 

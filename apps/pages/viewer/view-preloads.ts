@@ -8,9 +8,8 @@ export function preloadExecutableView(doc: Document) {
   if (hints) hints.replaceWith(hints.content);
 }
 
-// A React ref supplied by the editor chunk. On cold opens the saved image
-// can load before the editor's WASM. On a warm dashboard the reverse is
-// common. Wait for both so the renderer doesn't compete with either.
+// The library supplies this ref from the loaded editor. Wait for the
+// saved image too so renderer downloads cannot hold up its first paint.
 export function prepareExecutableImage(image: HTMLImageElement | null) {
   if (!image) return;
   const doc = image.ownerDocument;

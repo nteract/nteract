@@ -849,7 +849,7 @@ function App() {
     const discovery =
       fromLibrary && id && principal && eligible(id, principal) ? startPageDiscovery(id) : null;
     if (discovery && id && principal) {
-      const nextPreview = new BootPreview();
+      const nextPreview = new BootPreview("library");
       nextPreview.start(id, discovery.preview, dashboard.current?.take(id, principal));
       nextPreview.dispatch({ type: "session", principal });
       previews.update(() => nextPreview);
@@ -2312,7 +2312,11 @@ function App() {
             shownPreview ? (
               <PagePreview
                 preview={shownPreview}
-                executableImageRef={editorModule?.prepareExecutableImage}
+                // On a cold link, competing downloads delay the first live
+                // document on constrained connections. Keep boot lazy.
+                executableImageRef={
+                  preview.origin === "library" ? editorModule?.prepareExecutableImage : undefined
+                }
                 pageId={routedDocument()}
                 projectId={currentProjectId}
               />
