@@ -1,5 +1,6 @@
 declare global {
   const __PAGES_BUILD__: string | undefined;
+  const __PAGES_LIBRARY_CHUNKS__: string | undefined;
   const __PAGES_LIBRARY_CATALOG__: string | undefined;
   const __PAGES_THEME_SCRIPT__: string | undefined;
   const __PAGES_STYLESHEET__: string | undefined;

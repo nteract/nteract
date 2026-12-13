@@ -147,6 +147,9 @@ const viewer = await build(
     {
       ...buildDefine,
       ...catalogDefine,
+      // String constants stay in the lazy module renderer. An object define
+      // would add esbuild's shared initializer to the home page.
+      __PAGES_LIBRARY_CHUNKS__: JSON.stringify(JSON.stringify(libraryCatalog.staticChunks)),
     },
     Object.fromEntries(
       ["mermaid.js", "automerge.wasm", "sift.wasm", "sift-csv.wasm"].map((name) => [

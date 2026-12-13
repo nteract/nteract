@@ -57,6 +57,9 @@ export interface ByteSource {
 }
 
 export interface ModuleOutput {
+  /** Shared chunks to fetch after installing the map. Each URL must have
+   * a checked digest in libraryIntegrity. */
+  libraryPreloads?: string[];
   kind: "module";
   title?: string;
   assets: { entry: OutputAsset };

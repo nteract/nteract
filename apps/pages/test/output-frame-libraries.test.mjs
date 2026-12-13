@@ -220,6 +220,42 @@ async function runtimeMount(t, payload, html = BOOTSTRAP_HTML) {
   return { messages, maps, document: dom.window.document };
 }
 
+test("preload links follow the map and carry the checked chunk hash", async (t) => {
+  const chunk = url("chunk-ABC.js");
+  const fields = {
+    libraries: { d3: url("d3.js") },
+    libraryIntegrity: { [chunk]: hash(2) },
+    libraryPreloads: [chunk, chunk],
+  };
+  for (const libraryPreloads of [chunk, Array(MAX_LIBRARY_FILES + 1).fill(chunk)])
+    assert.throws(
+      () => preparePayload(modulePayload({ ...fields, libraryPreloads }), { origin }),
+      /bounded list/,
+    );
+  const payload = preparePayload(modulePayload(fields), { origin });
+  const { document } = await runtimeMount(t, payload);
+  const links = document.querySelectorAll('link[rel="modulepreload"]');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].previousElementSibling.type, "importmap");
+  assert.equal(links[0].integrity, hash(2));
+  assert.equal(links[0].href, chunk);
+  assert.equal(links[0].crossOrigin, "anonymous");
+  for (const libraryPreloads of [
+    [url("d3.js")],
+    ["https://other.example/test.js"],
+    [null],
+    Array(1),
+  ])
+    assert.throws(
+      () => preparePayload(modulePayload({ ...fields, libraryPreloads }), { origin }),
+      /checked library integrity/,
+    );
+  assert.throws(
+    () => preparePayload(modulePayload({ ...fields, libraryIntegrity: undefined }), { origin }),
+    /checked library integrity/,
+  );
+});
+
 test("the runtime's import map comes from the payload's libraries", async (t) => {
   const libraries = { d3: url("d3.js"), "@observablehq/plot": url("observablehq-plot.js") };
   const helper = {

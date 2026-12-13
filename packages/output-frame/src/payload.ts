@@ -127,6 +127,7 @@ export interface PreparedCommon {
 }
 
 export interface PreparedModulePayload extends PreparedCommon {
+  libraryPreloads?: string[];
   kind: "module";
   assets: { entry: CopiedAsset };
 }
@@ -205,7 +206,21 @@ export function preparePayload(
     ...(libraries && { libraries }),
     ...(integrity && { libraryIntegrity: integrity }),
   };
-  return module
-    ? { ...common, kind: "module" as const, assets: { entry: assets.entry } }
-    : { ...common, spec: structuredClone(payload.spec), assets };
+  if (!module) return { ...common, spec: structuredClone(payload.spec), assets };
+  // Hints grant no new URLs. Only the single revision and origin verified
+  // by checkLibraries above can be fetched by the frame.
+  const hints = payload.libraryPreloads;
+  if (hints !== undefined) {
+    if (!Array.isArray(hints) || hints.length > MAX_LIBRARY_FILES)
+      throw Error("Module preloads must be a bounded list of library URLs.");
+    for (const url of hints)
+      if (typeof url !== "string" || !integrity || !Object.hasOwn(integrity, url))
+        throw Error("A module preload requires a checked library integrity entry.");
+  }
+  return {
+    ...common,
+    kind: "module",
+    assets: { entry: assets.entry },
+    ...(hints?.length && { libraryPreloads: [...new Set(hints)] }),
+  };
 }

@@ -503,7 +503,7 @@ window.fixture={editor(){
   const shout=location.origin+'/catalog/${libraryRevision}/shout.js';
   const libraries=${process.env.PAGES_OUTPUT_LIVE ? "undefined" : "{'catalog-shout':shout}"};
   const libraryIntegrity=integrity?{[shout]:integrity}:undefined;
-  const output=mountModuleOutput(el,{kind:'module',title:'Module view',assets:{entry:{bytes:text(view.entry),mediaType:'text/javascript'}},imports:{'page-greeting':{bytes:text(view.greeting),mediaType:'text/javascript'}},libraries,libraryIntegrity},{
+  const output=mountModuleOutput(el,{kind:'module',title:'Module view',assets:{entry:{bytes:text(view.entry),mediaType:'text/javascript'}},imports:{'page-greeting':{bytes:text(view.greeting),mediaType:'text/javascript'}},libraries,libraryIntegrity,libraryPreloads:libraries && integrity ? [shout] : undefined},{
     frameUrl:${JSON.stringify(configuredFrameUrl)},runtime:FRAME_RUNTIME,hostContext:{theme:'light'},
     files:{'data/sample':{mimeType:'text/plain',byteLength:file.byteLength,read:async(offset,length)=>file.slice(offset,offset+length),bytes:async()=>file.slice()}},
     onState:(state,error)=>{el.dataset.outputState=state;if(error)el.dataset.error=error},
@@ -664,7 +664,7 @@ try {
   );
   await page.evaluate(() => window.fixture.endModule());
   if (!process.env.PAGES_OUTPUT_LIVE) {
-    // A library whose bytes differ from its integrity value does not load,
+    // A preloaded library whose bytes differ from its integrity value does not load,
     // and the view fails.
     await page.evaluate(
       (integrity) => window.fixture.module(integrity),

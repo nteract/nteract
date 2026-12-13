@@ -1,3 +1,4 @@
+import { modulePreloads } from "./module-preloads.ts";
 import { openAssetByteSource } from "./asset-byte-source.ts";
 import {
   BehaviorSubject,
@@ -780,6 +781,7 @@ export function mount(
                             ? {
                                 ...payloadCommon,
                                 kind: "module",
+                                libraryPreloads: modulePreloads(assets.entry.bytes, outcome),
                                 assets: assets as { entry: OutputAsset },
                               }
                             : {
