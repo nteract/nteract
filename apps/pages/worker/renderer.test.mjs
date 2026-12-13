@@ -7,7 +7,6 @@ import { RENDER_REPORT_ID } from "../shared/render-report.ts";
 import { RENDER_COOKIE, renderCookiePath } from "./render-links.ts";
 import {
   ANSWER_MAX_BYTES,
-  BROWSER_RUN,
   RENDER_ABANDON_MS,
   RENDER_IMAGE_MAX_BYTES,
   RENDER_NAVIGATION_MS,

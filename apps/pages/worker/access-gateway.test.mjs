@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SERVER_SESSION_COOKIE } from "@nteract/session";
-import worker, { Page } from "./index.ts";
-import { gatewayFixture, pageId, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
+import worker from "./index.ts";
+import { gatewayFixture, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
 
 for (const credential of ["cookie", "bearer"]) {
   test(`proxied sharing GET without Origin reauthenticates the ${credential} on the Page`, async (t) => {

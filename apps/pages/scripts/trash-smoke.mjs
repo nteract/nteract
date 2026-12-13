@@ -174,7 +174,7 @@ try {
   complete("Restore returned content, comments, and the editor's role and listing");
 
   const again = (await tool(owner, "read_page", { page_id: pageId })).body;
-  const authority = (await tool(owner, "list_pages")).body;
+  await tool(owner, "list_pages");
   const trashedAgain = await tool(owner, "delete_page", {
     page_id: pageId,
     revision: again.revision,

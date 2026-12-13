@@ -42,7 +42,7 @@ async function searchWorld(t, { gate = true } = {}) {
         docs.set(pageId, after);
         if (!heads) return;
         const patches = A.diff(after, heads, A.getHeads(after));
-        if (patches.length) for (const listener of [...listeners]) listener({ patches });
+        if (patches.length) for (const listener of Array.from(listeners)) listener({ patches });
       },
       broadcast() {},
       on(type, listener) {

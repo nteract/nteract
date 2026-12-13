@@ -72,7 +72,10 @@ export function RelatedChannelReviewDialog({
     <RuntimeDecisionDialog
       open={Boolean(pending || completed)}
       onOpenChange={(open) => {
-        if (!open) completed ? dispatch({ type: "reset" }) : submit("decline");
+        if (!open) {
+          if (completed) dispatch({ type: "reset" });
+          else submit("decline");
+        }
       }}
       title={completed ? "Channels approved" : "Review additional channels"}
       description={

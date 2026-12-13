@@ -324,7 +324,7 @@ test("an exchange records the id durably, once, and signs a session with the lin
     status: 409,
     code: "render_link_used",
   });
-  for (const [index, principal] of ids(RENDER_LINK_LIMITS.principal, "busy", now + 5).entries())
+  for (const principal of ids(RENDER_LINK_LIMITS.principal, "busy", now + 5))
     storage.values.set(principal[0], principal[1]);
   await assert.rejects(
     exchangeRenderLink(storage, { ...claims, principal: "busy", jti: "B".repeat(22) }, owner, now),

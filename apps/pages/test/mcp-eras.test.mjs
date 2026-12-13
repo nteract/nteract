@@ -310,7 +310,8 @@ test("2026-07-28 header validation rejects missing and mismatched headers", asyn
   ];
   for (const { name, request, code } of cases) {
     // An empty header value is the same as a missing one.
-    for (const [key, value] of [...request.headers]) if (value === "") request.headers.delete(key);
+    for (const [key, value] of Array.from(request.headers))
+      if (value === "") request.headers.delete(key);
     const { status, body } = await exchange(request);
     assert.equal(status, 400, name);
     assert.equal(body.jsonrpc, "2.0", name);

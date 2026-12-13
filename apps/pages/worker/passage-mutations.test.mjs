@@ -570,7 +570,6 @@ test("a native target edit during external preparation is caught by the second g
 test("native overlap after synchronous capture merges normally and exact retry never reauthors", async (t) => {
   const f = fixture(t);
   const args = await f.args();
-  const observed = A.getHeads(f.handle.doc());
   let flushes = 0;
   const receipt = await documentMutation(
     f.context(args, {

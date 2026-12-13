@@ -929,7 +929,7 @@ test("a statement result without a changed-row count is an error, not zero", asy
   await reserveRenders(db, request({ renders: [{ id: "s", theme: "light" }] }), LIMITS);
   const batch = db.batch.bind(db);
   db.batch = async (statements) =>
-    (await batch(statements)).map(({ meta, ...result }) => (void meta, result));
+    (await batch(statements)).map(({ meta: _meta, ...result }) => result);
   await assert.rejects(
     reserveRenders(db, request({ pageId: "p" }), LIMITS),
     /without its changed-row count/,

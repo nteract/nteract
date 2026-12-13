@@ -43,7 +43,7 @@ const localFetch = (input, options = {}) => {
       : AbortSignal.timeout(30000),
   });
 };
-const retry = (value) => ({
+const retry = (_value) => ({
   nonce: crypto.randomUUID(),
 });
 async function sessionApi(page, path, body) {

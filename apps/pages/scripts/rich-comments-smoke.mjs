@@ -577,7 +577,7 @@ try {
     action: "resolve",
     thread_id: openIds[0],
   });
-  const authority = await call("list_page_comments", { page_id: pageId, state: "all" });
+  await call("list_page_comments", { page_id: pageId, state: "all" });
   const batch = {
     page_id: pageId,
     action: "resolve",
@@ -633,7 +633,7 @@ try {
     try {
       await mutate("delete_page", { page_id: pageId });
       await purgeTrashedFixture(call, pageId, async () => {
-        const authority = await call("list_pages");
+        await call("list_pages");
         return {
           nonce: crypto.randomUUID(),
         };

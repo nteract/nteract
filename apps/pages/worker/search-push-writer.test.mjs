@@ -568,7 +568,7 @@ test("a later content time with the same sections takes a revision and moves eve
   assert.equal(h.calls.length, before + 2);
 });
 
-test("removeDeletedPage drops each principal whose Catalog removed the Page or refused its form, and throws while any has not", async (t) => {
+test("removeDeletedPage drops each principal whose Catalog removed the Page or refused its form, and throws while any has not", async () => {
   const values = new Map([
     [
       SEARCH_PUSH_KEY,

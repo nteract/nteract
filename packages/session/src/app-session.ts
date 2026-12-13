@@ -449,6 +449,7 @@ async function verifiedEmailProof(
   // Keep exact-email normalization unchanged; domain evidence is a separate proof.
   const rawDomain = identity.metadata.email.trim().split("@")[1]!;
   const domain = rawDomain.toLowerCase();
+  // oxlint-disable-next-line no-control-regex
   const canProveDomain = !/[^\x00-\x7f]/.test(rawDomain) && isNormalizedEmailDomain(domain);
   return {
     identity_verified_at: nowSeconds,

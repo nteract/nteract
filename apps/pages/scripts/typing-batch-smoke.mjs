@@ -291,7 +291,7 @@ let writer, reader;
 try {
   writer = await signIn("writer");
   reader = await signIn("reader");
-  const authority = await tool(writer.page, "list_pages");
+  await tool(writer.page, "list_pages");
   const created = await tool(writer.page, "create_page", {
     title: "Typing batch fixture",
     markdown: BASE,

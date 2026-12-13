@@ -219,7 +219,7 @@ export function unwrapPastedAsides(html: string, parser: DOMParser = new DOMPars
     const blocks: Node[] = [];
 
     let run: HTMLParagraphElement | null = null;
-    for (const child of [...aside.childNodes]) {
+    for (const child of Array.from(aside.childNodes)) {
       if (child.nodeType === 1) {
         const element = child as Element;
         if (BLOCK_ELEMENTS.has(element.tagName)) {
@@ -260,7 +260,7 @@ export function breakPastedCellBlocks(html: string, parser: DOMParser = new DOMP
     const lines: Node[][] = [];
     let line: Node[] | null = null;
     const visit = (parent: Node) => {
-      for (const child of [...parent.childNodes]) {
+      for (const child of Array.from(parent.childNodes)) {
         if (child.nodeType === 1 && BLOCK_ELEMENTS.has((child as Element).tagName)) {
           line = null;
           visit(child);

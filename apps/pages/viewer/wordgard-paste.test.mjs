@@ -26,7 +26,6 @@ import {
   decode,
   encode,
   schema,
-  CodeBlock,
   HorizontalRule,
   PagesUnknownBlock,
   Strikethrough,

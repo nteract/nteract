@@ -556,7 +556,7 @@ test("unknown heads require resync instead of returning a root-to-current feed",
     "heads",
     [],
     ["bad"],
-    new Array(1),
+    Object.assign([], { length: 1 }),
     Array.from({ length: 129 }, (_, index) => index.toString(16).padStart(64, "0")),
     [A.getHeads(doc)[0], A.getHeads(doc)[0]],
   ])

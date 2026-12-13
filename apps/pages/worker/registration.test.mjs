@@ -458,7 +458,7 @@ test("a restart replays registration without replacing later persisted history",
 
 test("deletion cancels a reserved registration that never reached its Page intent", async (t) => {
   const f = await fixture(t),
-    { args, doc } = registration(),
+    { args } = registration(),
     p = f.page();
   p.storage.fault = "host/creation";
   assert.equal((await f.send(args)).status, 500);
@@ -569,7 +569,7 @@ test("Page independently rejects a mismatched account assertion before its creat
 
 test("a changed account cannot cancel an unknown local draft in the wrong catalog", async (t) => {
   const f = await fixture(t),
-    { args, doc } = registration();
+    { args } = registration();
   const removal = {
     operation: "delete_page",
     arguments: {

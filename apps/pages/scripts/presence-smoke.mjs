@@ -663,7 +663,7 @@ try {
         (name, args) => mcp(a, name, args),
         pageId,
         async () => {
-          const authority = await mcp(a, "list_pages");
+          await mcp(a, "list_pages");
           return {
             nonce: crypto.randomUUID(),
           };

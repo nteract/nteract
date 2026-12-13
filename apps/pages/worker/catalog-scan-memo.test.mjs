@@ -188,7 +188,7 @@ test("a failed write still drops the scan", async (t) => {
   assert.deepEqual(read.scan, await locationScan(raw()));
 });
 
-test("a scan that overlaps a write is answered but not kept", async (t) => {
+test("a scan that overlaps a write is answered but not kept", async () => {
   const storage = new CountingStorage();
   const memo = locationScanMemo();
   const counted = countedStorage(storage, { onWrite: (keys) => memo.writing(keys) });

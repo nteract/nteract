@@ -54,7 +54,7 @@ test("a decimal reads as its number at any scale", () => {
   assert.equal(decimalNumber(-15n, 1), -1.5);
   assert.equal(decimalNumber(42n, 0), 42);
   assert.equal(decimalNumber(7n, -2), 700, "a negative scale multiplies");
-  assert.equal(decimalNumber(12345678901234567812n, 2), 123456789012345678.12);
+  assert.equal(decimalNumber(12345678901234567812n, 2), Number("123456789012345678.12"));
   const rows = rowsOf({
     cents: decimals(2, [1234n, -5n]),
     whole: decimals(0, [42n, -42n]),

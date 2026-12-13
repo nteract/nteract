@@ -31,10 +31,6 @@ const png = new Uint8Array(
     "base64",
   ),
 );
-const sha256 = async (bytes) =>
-  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 const absentId = "e".repeat(64);
 const absentPage = "55555555-5555-4555-8555-555555555555";
 const absentProject = "prj_66666666-6666-4666-8666-666666666666";

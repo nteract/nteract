@@ -21,7 +21,7 @@ import { celldCborPlugin } from "./celld-cbor.mjs";
 import { releaseFilesOf } from "./stage-artifacts.mjs";
 import { USAGE_D1 } from "./d1-databases.mjs";
 import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.ts";
-import { browserMermaidPlugin, mermaidSource } from "./browser-mermaid.mjs";
+import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import {
   CRITICAL_PATH_CEILING,
   IMMUTABLE,

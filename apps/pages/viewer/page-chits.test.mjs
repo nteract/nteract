@@ -374,7 +374,6 @@ test("a block that turns read-only closes its open chit", () => {
 
 const OTHER_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_PATH = `/p/${OTHER_ID}/meta.json`;
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const refused = (code) => Object.assign(Error(code), { status: 404, code });
 
 /** An editor that draws link marks as Page blocks and comments do. */

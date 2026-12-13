@@ -16,7 +16,7 @@ const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKe
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { completed: [], errors: [] };
 const complete = createStepLogger("Domain E2E", report);
-const retry = (read) => {
+const retry = (_read) => {
   return {
     nonce: crypto.randomUUID(),
   };

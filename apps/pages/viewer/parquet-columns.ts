@@ -89,11 +89,11 @@ function arrowColumn(
 
   const has = (row: number) => present[row] === 1;
   if (kind === "int64") {
-    const raw: bigint[] = new Array(numRows);
+    const raw: bigint[] = [];
     let safe = true;
     for (let row = 0; row < numRows; row++) {
       const value = has(row) ? BigInt(vector.get(row)) : 0n;
-      raw[row] = value;
+      raw.push(value);
       if (value > SAFE || value < -SAFE) safe = false;
     }
     if (safe)
@@ -115,18 +115,19 @@ function arrowColumn(
     return { name: field.name, type: kind, values, ...nulls };
   }
 
-  const values: unknown[] = new Array(numRows);
+  const values: unknown[] = [];
   for (let row = 0; row < numRows; row++) {
-    if (!has(row)) values[row] = null;
+    if (!has(row)) values.push(null);
     else if (kind === "other") {
       const value = read(vector.get(row));
       // A byte view would carry its whole IPC buffer through a clone.
       const sliceable = value as { slice?: () => unknown };
-      values[row] =
+      values.push(
         ArrayBuffer.isView(value) && typeof sliceable.slice === "function"
           ? sliceable.slice()
-          : value;
-    } else values[row] = vector.get(row);
+          : value,
+      );
+    } else values.push(vector.get(row));
   }
   return { name: field.name, type: kind, values, ...nulls } as OutputColumn;
 }

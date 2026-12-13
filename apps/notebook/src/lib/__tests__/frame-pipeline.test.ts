@@ -41,7 +41,7 @@ vi.mock("@/components/notebook/state/cell-store", () => ({
         cellStore.set(cell.id, cell);
       }
     }
-    for (const id of [...cellStore.keys()]) {
+    for (const id of Array.from(cellStore.keys())) {
       if (!finalIds.has(id)) cellStore.delete(id);
     }
   },

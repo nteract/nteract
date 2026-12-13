@@ -43,6 +43,7 @@ export class SearchError extends Error {
  * among them, read as spaces; tabs and newlines stay.
  */
 export const cleanText = (text: unknown): string =>
+  // oxlint-disable-next-line no-control-regex
   String(text ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ");
 
 /**

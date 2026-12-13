@@ -12,7 +12,7 @@ function createFakeDaemonEvents() {
   return {
     handlers,
     fire(kind: keyof typeof handlers): void {
-      for (const handler of [...handlers[kind]]) {
+      for (const handler of Array.from(handlers[kind])) {
         handler();
       }
     },
