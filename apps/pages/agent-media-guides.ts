@@ -357,6 +357,16 @@ export async function render({ model, el }) {
 }`;
 }
 
+const reuseComparison = `If the Project already has this renderer, reuse it without writing JavaScript. Here the Project module is \`team-figures\` and the new Page already has \`scores\`. Substitute your source IDs. Send each line as the sole operation in a separate edit_page on the new Page, with the current revision and a fresh nonce.
+
+\`\`\`jsonl
+{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"team-figures"}}
+{"op":"set_view","view_id":"comparison","view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}}
+{"op":"insert_node","type":"view","attrs":{"view_id":"comparison"}}
+\`\`\`
+
+The Page keeps its own copy when the Project changes. Update scores to refresh the figure.`;
+
 function figuresGuide(origin: string) {
   return `Start with the question. A few exact values may need only a sentence or table. For a figure, put the claim in Page prose, the title and controls inside Figure, and a numbered caption with the source and caveats in an editable paragraph below it. Each example is a separate browser-ready module. ${link(origin, "/llms/views.txt", "Save and place a view")}.
 
@@ -370,7 +380,9 @@ ${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned
 
 ## Reuse a Project figure
 
-Save the data-bound version in \`/llms/views.txt\` once on the Project. It reads a CSV or JSON array with run, Tasks and Minutes and highlights the last run. On a Page with a scores source, copy it with \`{"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"runs"}}\`. Then set_view with \`"view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}\`. The change:results listener preserves the selected metric when results change. Bind another source for the next figure. Updating the Project leaves existing copies alone.
+Save the data-bound version in \`/llms/views.txt\` once on the Project. It reads a CSV or JSON array with run, Tasks and Minutes and highlights the last run.
+
+${reuseComparison}
 
 For a custom layout, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to your own entry’s set_view and write \`import { Compare } from "team-figures"\` in that entry. Use \`h(Compare, {rows, highlight:"Tuned"})\` to choose a run by name. The alias is local to the view. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
 
@@ -595,7 +607,7 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
 
 ${VISUAL_CHOICE_ADVICE}
 
-For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
+Before writing a new view, check for a matching Project renderer with \`read_page({project_id, sources:true})\`. See Reuse a Project figure below. For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
 
 ## Choose a charting library
 
@@ -619,12 +631,16 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 - Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
 - Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
 
-For a metric switch, bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing. A second module can import Compare by binding this source in its own imports.
+For a metric switch, bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
 
 \`\`\`js
 ${comparisonEntry(`const file = model.get("results");
     const rows = file.mimeType.startsWith("text/csv") ? await file.csv() : await file.json();`)}
 \`\`\`
+
+## Reuse a Project figure
+
+${reuseComparison}
 
 See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.
 
@@ -669,7 +685,7 @@ ${edit("save-activity", [{ ...example, data: { activity: { source_id: "project-a
 Then place it in a third request:
 ${edit("place-activity", [place("activity")])}
 
-To reuse a Project module, copy its source to the Page with source_from (see ${link(origin, "/llms/figures.txt", "Project example")}). To share a component on a Page, write its JavaScript once as a source. Each view chooses an import name for that source. With the following definition the entry can write \`import { ChoiceGroup } from "activity-controls"\`. Omit revision to follow the source, or give a retained revision to pin it.
+To import Compare in a custom entry, bind the copy in imports (see ${link(origin, "/llms/figures.txt", "Project example")}). To share a component on a Page, write its JavaScript once as a source. Each view chooses an import name for that source. With the following definition the entry can write \`import { ChoiceGroup } from "activity-controls"\`. Omit revision to follow the source, or give a retained revision to pin it.
 
 ${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "activity-controls": { source_id: "controls" } }, data: { activity: { source_id: "project-activity" } } }])}
 
