@@ -86,6 +86,15 @@ function remember(
   }
 }
 
+export function figureBlocked(session: WordgardReplica) {
+  return !!(
+    session.hidden ||
+    session.authRequired ||
+    session.accessDenied ||
+    session.accessReloadRequired
+  );
+}
+
 export function showSavedFigure(
   session: WordgardReplica,
   dom: HTMLElement,
@@ -95,7 +104,7 @@ export function showSavedFigure(
 ) {
   const browser = dom.ownerDocument.defaultView;
   let previous = dom.querySelector<HTMLElement>(".preview-view");
-  if (!browser || session.authRequired || session.accessDenied || session.accessReloadRequired) {
+  if (!browser || figureBlocked(session)) {
     previous?.remove();
     return;
   }
@@ -154,9 +163,7 @@ export function showSavedFigure(
     img.onload = null;
     if (!dom.contains(img)) return;
     if (
-      session.accessDenied ||
-      session.authRequired ||
-      session.accessReloadRequired ||
+      figureBlocked(session) ||
       themeStore.getSnapshot().resolved !== theme ||
       key !== scope(session, id, theme)
     ) {

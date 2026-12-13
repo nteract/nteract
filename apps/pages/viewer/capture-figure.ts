@@ -28,7 +28,7 @@ import type { ReadyViewProjection, ViewProjection } from "./view-store.ts";
 import { themeStore } from "./theme.ts";
 import { uploadPageImage } from "./image-upload.ts";
 import { frameSnapshotRasterizer } from "./frame-runtime.ts";
-import { showSavedFigure } from "./saved-figure.ts";
+import { figureBlocked, showSavedFigure } from "./saved-figure.ts";
 import { mount } from "./view-output.ts";
 
 function element(root: HTMLElement, selector: string) {
@@ -236,9 +236,22 @@ export function watchFigure(
   });
   // A local replica can draw before discovery. Wait for a writer's
   // connection and cancel work on disconnect, theme or document change.
-  const syncState = session.sync$?.state$ ?? of(null);
-  const writer = syncState.pipe(
-    map((sync) => (sync?.link === "connected" && session.canWrite ? session.connection : null)),
+  // A pause can retire previews independently of both the view lookup
+  // and sync status. The link can still report connected after a refusal.
+  const access = combineLatest([
+    session.sync$?.state$ ?? of(null),
+    session.phase$?.state$ ?? of(null),
+  ]).pipe(
+    map(([sync]) =>
+      figureBlocked(session)
+        ? ("blocked" as const)
+        : sync?.link === "connected"
+          ? session.connection
+          : undefined,
+    ),
+  );
+  const writer = access.pipe(
+    map((connection) => (connection !== "blocked" && session.canWrite ? connection : null)),
     distinctUntilChanged(),
   );
   const theme = new Observable<"light" | "dark">((subscriber) => {
@@ -248,19 +261,16 @@ export function watchFigure(
   }).pipe(distinctUntilChanged());
   // Readers can receive an updated picture too. Only the writer stream
   // above can authorize a capture.
-  const connected = syncState.pipe(
-    map((sync) =>
-      session.accessDenied || session.authRequired || session.accessReloadRequired
-        ? null
-        : sync?.link === "connected"
-          ? session.connection
-          : undefined,
-    ),
-    distinctUntilChanged(),
-  );
-  const display = combineLatest([view$, connected, theme]).subscribe(([projection]) => {
-    if (projection.status === "unavailable") dom.querySelector(".preview-view")?.remove();
-    if (projection.status === "ready")
+  const display = combineLatest([
+    view$.pipe(startWith(null)),
+    access.pipe(distinctUntilChanged()),
+    theme,
+  ]).subscribe(([projection, connection]) => {
+    if (connection === "blocked" || projection?.status === "unavailable") {
+      dom.querySelector(".preview-view")?.remove();
+      return;
+    }
+    if (projection?.status === "ready")
       showSavedFigure(
         session,
         dom,

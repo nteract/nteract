@@ -95,12 +95,17 @@ type SyncState = Observable<{ link?: string } | null | undefined>;
 
 // One new admission, one retry. A hidden embed waits its turn, and a
 // manual Retry, plan replacement or teardown cancels both waits.
-function retryWhenVisible(root: HTMLElement, sync: SyncState) {
-  return sync.pipe(
+function retryWhenVisible(root: HTMLElement, sync: SyncState, failed: Observable<void>) {
+  // Observe admission from the start of the input request. Its rejection
+  // can arrive on either side of a reconnect. An initially connected
+  // attempt must lose its link before it can consume a retry.
+  const recovered = sync.pipe(
     map((state) => state?.link === "connected"),
     distinctUntilChanged(),
     skipWhile((connected) => connected),
-    switchMap((connected) =>
+  );
+  return combineLatest([recovered, failed]).pipe(
+    switchMap(([connected]) =>
       connected
         ? new Observable<void>((subscriber) => {
             const Observer = root.ownerDocument.defaultView?.IntersectionObserver;
@@ -579,7 +584,13 @@ export function mount(
                           );
                       };
 
-                      let recovery: import("rxjs").Subscription | undefined;
+                      const networkFailure$ = new Subject<void>();
+                      const recovery =
+                        syncState$ && !card
+                          ? retryWhenVisible(root, syncState$, networkFailure$).subscribe(() =>
+                              remount$.next(),
+                            )
+                          : undefined;
                       let changes: import("rxjs").Subscription | undefined;
                       // Presentation changes do not change code/input identity.
                       const appearance = theme.subscribe(() =>
@@ -803,6 +814,7 @@ export function mount(
                             }
                           }
                           controller.signal.throwIfAborted();
+                          recovery?.unsubscribe();
                           const payloadCommon = {
                             // The newest title: it may have changed while
                             // inputs loaded.
@@ -924,16 +936,15 @@ export function mount(
                           button.disabled = false;
                           button.hidden = false;
                           if (
-                            syncState$ &&
+                            recovery &&
+                            !recovery.closed &&
                             error instanceof TypeError &&
                             /failed to fetch|networkerror|load failed/i.test(error.message)
                           ) {
                             root.dataset.networkFailure = "";
                             button.title = error.message;
-                            recovery = retryWhenVisible(root, syncState$).subscribe(() =>
-                              remount$.next(),
-                            );
-                          }
+                            networkFailure$.next();
+                          } else recovery?.unsubscribe();
                         }
                       })();
                       return () => {

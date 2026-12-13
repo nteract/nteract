@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
+import { JSDOM } from "jsdom";
+import { NEVER, of } from "rxjs";
+import { watchFigure } from "./capture-figure.ts";
+import { showSavedFigure } from "./saved-figure.ts";
+import { viewLifecycle } from "./wordgard-views.ts";
 import * as A from "@automerge/automerge";
 import { PageSession, classifyRefusal } from "./session.ts";
 import { projectGrantGeneration } from "../shared/grant-generation.ts";
@@ -859,3 +864,63 @@ test("an offline comment is checkpointed beside the Page, archived, and exported
   assert.match(exported.markdown, /Typed offline, never sent/);
   assert.ok(exported.comments_snapshot);
 });
+
+for (const projection of ["offscreen", "pending", "ready"]) {
+  for (const pause of ["denied", "reload", "sign in"]) {
+    test(
+      "a saved figure clears on " + pause + " while " + projection + " without a sync event",
+      async (t) => {
+        const { session } = fixture();
+        t.after(() => session.close());
+        session.dispatch({ type: "opened", denied: false });
+        session.syncStatus({ type: "admitted" });
+        session.connection = {
+          view_snapshots: {
+            plot: {
+              light: { asset_id: "a".repeat(64), width: 704, height: 408, view_revision: "1" },
+            },
+          },
+        };
+        const { window } = new JSDOM("<section><div></div><p></p></section>", {
+          url: "https://example.test",
+        });
+        t.after(() => window.close());
+        const dom = window.document.querySelector("section");
+        showSavedFigure(session, dom, "plot");
+        dom.querySelector("img").dispatchEvent(new window.Event("load"));
+        if (projection === "offscreen") {
+          const lifecycle = viewLifecycle({
+            viewId: "plot",
+            views: null,
+            sources: null,
+            frame: { dom, canvas: dom.querySelector("div"), status: dom.querySelector("p") },
+            session,
+            observe: () => () => {},
+          });
+          lifecycle.connect();
+          t.after(() => lifecycle.disconnect());
+        } else {
+          const controller = new AbortController();
+          t.after(() => controller.abort());
+          const view = {
+            view_id: "plot",
+            revision: "1",
+            media_type: "application/vnd.vegalite.v6+json",
+          };
+          watchFigure(
+            session,
+            dom,
+            of({ status: projection, view }),
+            { versions: () => NEVER },
+            controller.signal,
+          );
+        }
+        assert.ok(dom.querySelector("[data-saved]"));
+        if (pause === "sign in") session.requireSignIn();
+        else session.pauseForAccess("changed", { denied: pause === "denied", checkpoint: false });
+        assert.equal(session.sync$.snapshot().link, "connected");
+        assert.equal(dom.querySelector(".preview-view"), null);
+      },
+    );
+  }
+}

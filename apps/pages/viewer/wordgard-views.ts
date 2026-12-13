@@ -15,7 +15,7 @@
 // applies it and releases it once the embed shows a chart or a sentence that
 // stays.
 import { watchFigure } from "./capture-figure.ts";
-import { showSavedFigure } from "./saved-figure.ts";
+import { figureBlocked, showSavedFigure } from "./saved-figure.ts";
 import type { WordgardReplica } from "./WordgardEditor.tsx";
 import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
@@ -189,6 +189,9 @@ export function viewLifecycle({
     if (lifecycle.state === "failed") frame.dom.dataset.embedState = "failed";
     else delete frame.dom.dataset.embedState;
   };
+  // Lazy embeds can display an image before they hold a view. Once
+  // mounted, watchFigure takes over admission and capture together.
+  let openingAccess: import("rxjs").Subscription | undefined;
   const lifecycle = dataframeLifecycle({
     ...frame,
     load: () =>
@@ -234,7 +237,10 @@ export function viewLifecycle({
             throw error;
           }
           const controller = new AbortController();
-          if (session) watchFigure(session, frame.dom, held.view$, sources, controller.signal);
+          if (session) {
+            openingAccess?.unsubscribe();
+            watchFigure(session, frame.dom, held.view$, sources, controller.signal);
+          }
           return {
             destroy() {
               controller.abort();
@@ -261,10 +267,16 @@ export function viewLifecycle({
   });
   return {
     connect() {
+      openingAccess?.unsubscribe();
+      if (session)
+        openingAccess = session.phase$?.state$.subscribe(() => {
+          if (figureBlocked(session)) frame.dom.querySelector(".preview-view")?.remove();
+        });
       lifecycle.connect();
       mirror();
     },
     disconnect() {
+      openingAccess?.unsubscribe();
       lifecycle.disconnect();
       mirror();
     },

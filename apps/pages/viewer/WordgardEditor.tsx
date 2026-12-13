@@ -248,6 +248,8 @@ export type RemoteCaretDisplay = {
 };
 export type WordgardReplica = {
   localPage?: import("./local-catalog.ts").LocalCatalogRecord | null;
+  phase$?: { state$: import("rxjs").Observable<unknown> };
+  hidden?: boolean;
   authRequired?: boolean;
   accessDenied?: boolean;
   accessReloadRequired?: boolean;

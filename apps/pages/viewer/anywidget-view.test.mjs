@@ -750,6 +750,52 @@ test("an input that fails while a view mounts ends the other loads and shows Ret
   assert.equal(calls.mounts.length, 0);
 });
 
+for (const initial of ["offline", "connected"]) {
+  test(
+    "a late network failure after admission retries only if this attempt saw disconnection (" +
+      initial +
+      ")",
+    async (t) => {
+      const syncState$ = new BehaviorSubject({ link: initial });
+      const doc$ = new BehaviorSubject(dataSources);
+      const answer = assetRequest();
+      const gate = Promise.withResolvers();
+      let pending = false;
+      let recovered = false;
+      const sources = new PageSourceStore({
+        pageId: PAGE,
+        doc$,
+        csvArrow,
+        request: async (...args) => {
+          if (recovered) return answer(...args);
+          pending = true;
+          await gate.promise;
+          throw new TypeError("Failed to fetch");
+        },
+      });
+      t.after(() => sources.destroy());
+      const { root, calls } = mountModuleView(t, { store: { doc$, sources }, syncState$ });
+      await until(() => pending, "inputs never started");
+      syncState$.next({ link: "connected" });
+      recovered = true;
+      gate.resolve();
+      if (initial === "connected") {
+        await until(
+          () => root.dataset.outputState === "failed",
+          "always-connected failures should wait",
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(calls.mounts.length, 0);
+        syncState$.next({ link: "offline" });
+        syncState$.next({ link: "connected" });
+      }
+      await until(() => root.dataset.outputState === "ready", "late failure missed recovery");
+      assert.equal(calls.mounts.length, 1);
+      assert.equal(syncState$.observed, false);
+    },
+  );
+}
+
 for (const recovery of ["reconnect", "offscreen", "manual", "permanent", "unmounted"]) {
   test("an interrupted input load handles " + recovery + " without repeated mounts", async (t) => {
     const doc$ = new BehaviorSubject(dataSources);
