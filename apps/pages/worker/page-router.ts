@@ -294,6 +294,20 @@ export interface PageRouterHost {
   armCardDue(now?: number): Promise<void>;
 }
 
+// Preparing a large report should cost at most one snapshot lookup.
+// The actual open still checks every view against its current inputs.
+function firstPreviewView(nodes: unknown[]): string | undefined {
+  for (const node of nodes) {
+    if (!Array.isArray(node)) continue;
+    const [tag, attrs, ...children] = node;
+    if (tag === "figure" && isMap(attrs) && typeof attrs["data-view"] === "string")
+      return attrs["data-view"];
+    const nested = firstPreviewView(children);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
 export async function run(
   host: PageRouterHost,
   request: Request,
@@ -642,6 +656,29 @@ export async function run(
       });
     }
     const state = pageState(host.metadata);
+    // Pointer intent isn't an open. Only the owner can prepare a Page.
+    // Never claim an invitation, observe a reader, or send sync metadata.
+    if (url.pathname === "/internal/open-preview") {
+      const metadata = loadedPageValue(host.metadata, "metadata");
+      if (
+        state !== "active" ||
+        identity.principal !== metadata.owner ||
+        host.recoveryBlocked ||
+        host.formatRefusal()
+      )
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      if (!loadedPageValue(host.policy, "access policy").account(identity).canRead)
+        throw new HttpError(403, "Document access denied");
+      const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
+      const preview = pagePreview(doc);
+      const view = firstPreviewView(preview.blocks[0]?.content ?? []);
+      return json({
+        page_id: metadata.pageId,
+        identity: { principal: identity.principal },
+        preview,
+        view_snapshots: view ? await currentSnapshots(host, [view]) : undefined,
+      });
+    }
     // Breadcrumb enrichment is a passive read. Do not claim invitations,
     // record an open or load source text on behalf of a Page reader.
     if (url.pathname === "/internal/project-modules") {

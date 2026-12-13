@@ -1968,6 +1968,22 @@ const gateway = {
           ...(agentPictures.size && { agentPictures: Object.fromEntries(agentPictures) }),
         });
       }
+      const previewRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/open-preview$/);
+      if (previewRoute && request.method === "POST") {
+        const pageId = previewRoute[1];
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        const identity = await authenticate(request, env);
+        if (identity.credentialKind !== "oidc")
+          throw new HttpError(403, "A signed-in browser session is required");
+        const result = await env.PAGES.getByName(pageId).fetch(
+          forwarded(request, "/internal/open-preview", {}),
+        );
+        if (result.status === 200) return result;
+        // An unavailable preview never distinguishes a missing Page from
+        // one the current user cannot open. Click gets normal diagnostics.
+        await result.body?.cancel();
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      }
       const snapshotRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/view-snapshot$/);
       if (snapshotRoute && request.method === "POST") {
         const pageId = snapshotRoute[1];

@@ -1263,6 +1263,7 @@ function PageList({
                     <a
                       className="index-row-link"
                       href={row.href}
+                      data-warm-page={row.shared || row.local ? undefined : row.id}
                       onPointerDown={onWarm}
                       onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
                     >
@@ -1445,6 +1446,7 @@ function GridCard({
       <a
         className="index-card-link"
         href={row.href}
+        data-warm-page={row.shared || row.local ? undefined : row.id}
         onPointerDown={onWarm}
         onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
       >

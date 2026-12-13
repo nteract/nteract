@@ -1456,12 +1456,41 @@ function browserRoutes(f, w) {
       }),
       w.env,
     );
-    return { status: response.status, data: await response.json() };
+    return {
+      status: response.status,
+      data: response.status === 204 ? null : await response.json(),
+    };
   };
   const tool = (cookie, operation, args, headers) =>
     call(cookie, "/api/tools", { operation, arguments: args }, headers);
   return { call, tool };
 }
+
+test("dashboard previews require the owner's browser session and hide unavailable Pages", async (t) => {
+  const f = await fixture(t);
+  const w = await world(t, { authsu: f.env });
+  f.env.DB = w.env.DB;
+  const owner = await signInWithOrg(f);
+  const other = await signInWithOrg(f, { ...withOrg, id: "0190a0b0-0000-7000-8000-00000000a002" });
+  const { call, tool } = browserRoutes(f, w);
+  const created = await tool(owner, "create_page", {
+    title: "Personal notes",
+    markdown: "Private",
+    nonce: w.key(),
+  });
+  assert.equal(created.status, 200);
+  const route = (id) => `/api/pages/${id}/open-preview`;
+  const path = route(created.data.page_id);
+  assert.equal((await call(null, path, {})).status, 401);
+  assert.equal((await call(owner, path, {}, { origin: "https://other.invalid" })).status, 403);
+  const denied = await call(other, path, {});
+  assert.deepEqual(denied, { status: 204, data: null });
+  assert.deepEqual(await call(other, route(crypto.randomUUID()), {}), denied);
+  const result = await call(owner, path, {});
+  assert.equal(result.status, 200);
+  assert.equal(result.data.preview.title, "Personal notes");
+  assert.equal(result.data.page_id, created.data.page_id);
+});
 
 test("comment pictures are limited to readable Pages and their visible human authors", async (t) => {
   const second = { ...withOrg, id: "0190a0b0-0000-7000-8000-00000000a002" };
