@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { PAGE_RECONNECTING, SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
+import { store as localCatalog } from "./local-catalog.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { safeReturnTo } from "../worker/http-safety.ts";
@@ -127,6 +128,12 @@ const bundle = await build({
         }));
         build.onLoad({ filter: /.*/, namespace: "card-backfill-stub" }, () => ({
           contents: "export function startCardBackfill() { return { offer() {}, stop() {} }; }",
+        }));
+        // Share the catalog store with the fixture so a test can hold its
+        // IndexedDB read independently of the server's dashboard listing.
+        build.onResolve({ filter: /\/local-catalog\.ts$/ }, () => ({
+          path: new URL("./local-catalog.ts", import.meta.url).href,
+          external: true,
         }));
         // The editor chunk loads the WASM runtimes; the landing never needs it.
         build.onResolve({ filter: /\/page-editor\.ts$/ }, () => ({
@@ -3443,7 +3450,93 @@ const previewCatalog = {
   },
 };
 
+test("a dashboard click starts the editor without showing host text before the draft list answers", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/");
+  const list = deferredAnswer();
+  t.mock.method(localCatalog, "list", () => list.promise);
+  const draft = { principal: "one", page_id: PREVIEW_PAGE, pending: true, title: "My draft" };
+  const load = t.mock.method(localCatalog, "load", async () =>
+    new TextEncoder().encode(JSON.stringify(draft)),
+  );
+  let opened;
+  globalThis.__openPage = (id) => {
+    opened = id;
+    return new Promise(() => {});
+  };
+  const app = await boot(signedIn, previewCatalog, { connect: () => previewAnswer("one") });
+  await settle();
+  await openRow("Private plan");
+  assert.equal(opened, PREVIEW_PAGE);
+  assert.equal(showing(), false);
+  list.resolve(["draft"]);
+  await settle();
+  assert.ok(load.mock.callCount());
+  assert.equal(showing(), false);
+  assert.equal(toolCalls(app, "/api/connect"), 0);
+});
+
+test("a failed local listing cannot authorize an early dashboard preview", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/");
+  t.mock.method(localCatalog, "list", async () => {
+    throw Error("storage blocked");
+  });
+  globalThis.__openPage = () => new Promise(() => {});
+  const app = await boot(signedIn, previewCatalog, { connect: () => previewAnswer("one") });
+  await settle();
+  await openRow("Private plan");
+  assert.equal(showing(), false);
+  assert.equal(toolCalls(app, "/api/connect"), 0);
+});
+
+for (const when of ["closing", "rereading", "refreshed", "unrelated"]) {
+  test(`dashboard preview around a local checkpoint: ${when}`, async (t) => {
+    cleanUp(t);
+    globalThis.__editor = editorSurface;
+    const leaving = when === "unrelated" ? ROADMAP : PREVIEW_PAGE;
+    history.replaceState(null, "", `/p/${leaving}`);
+    const close = deferredAnswer(),
+      reread = deferredAnswer();
+    const session = fakeSession(leaving, "one", "Private plan");
+    session.leave = () => close.promise;
+    let reads = 0,
+      opens = 0;
+    t.mock.method(localCatalog, "list", async () => (++reads > 2 ? reread.promise : []));
+    globalThis.__openPage = () =>
+      ++opens === 1 ? Promise.resolve(session) : new Promise(() => {});
+    const app = await boot(
+      signedIn,
+      { ...previewCatalog, read_page: { page_id: leaving, kind: "page", breadcrumbs: [] } },
+      { connect: () => previewAnswer("one") },
+    );
+    assert.ok(await until(() => document.querySelector("input.document-title")));
+    history.pushState(null, "", "/");
+    await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+    await settle();
+    assert.equal(reads, 2);
+    if (when === "rereading" || when === "refreshed") {
+      close.resolve();
+      assert.ok(await until(() => reads === 3));
+    }
+    if (when === "refreshed") {
+      reread.resolve([]);
+      await settle();
+    }
+    await openRow("Private plan");
+    const preview = when === "unrelated" || when === "refreshed";
+    assert.equal(toolCalls(app, "/api/connect"), preview ? 1 : 0);
+    assert.equal(showing(), preview);
+    assert.equal(opens, when === "closing" ? 1 : 2);
+    close.resolve();
+    reread.resolve([]);
+    await settle();
+    assert.equal(opens, 2);
+  });
+}
+
 test("a dashboard click shows fresh preview content only for the current account", async (t) => {
+  t.mock.method(localCatalog, "list", async () => []);
   t.after(() => delete globalThis.__openPage);
   history.replaceState(null, "", "/");
   const who = { current: "one" };
@@ -3464,6 +3557,7 @@ test("a dashboard click shows fresh preview content only for the current account
 });
 
 test("leaving a dashboard Page before adoption cancels discovery and ignores a late preview", async (t) => {
+  t.mock.method(localCatalog, "list", async () => []);
   t.after(() => delete globalThis.__openPage);
   history.replaceState(null, "", "/");
   globalThis.__openPage = () => new Promise(() => {});

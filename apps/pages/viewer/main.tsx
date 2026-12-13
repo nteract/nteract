@@ -327,6 +327,12 @@ function forgetRefusedAccountData() {
   picker.refused();
   pageRefs.refused();
 }
+type LocalListing = {
+  revision: number;
+  pages: Awaited<ReturnType<typeof listLocalPages>>;
+  closing?: (principal: string, pageId: string) => boolean;
+};
+const NO_LOCAL_PAGES: LocalListing["pages"] = [];
 const NO_PROJECTS: readonly Project[] = Object.freeze([]);
 // The sessions this tab owns. The reload gate follows them from here.
 const host = new SessionHost<PageSession>();
@@ -360,7 +366,7 @@ function App() {
     [notice, setNotice] = useState(""),
     // This browser's local catalog for the account (local-catalog.ts), as
     // the last refresh read it. The library and the picker show its drafts.
-    [localPages, setLocalPages] = useState<Awaited<ReturnType<typeof listLocalPages>>>([]),
+    [localListing, setLocalListing] = useState<LocalListing | null>(null),
     [trashOpen, setTrashOpen] = useState(false),
     // A Page the host refused to open for its document format, with no
     // session: { pageId, principal } for its stopped screen, or null.
@@ -424,6 +430,7 @@ function App() {
   const projectState = useStore(projectList.store);
   const projectsReady =
     !!account?.principal && projectState.principal === account.principal && projectState.ready;
+  const localPages = localListing?.pages ?? NO_LOCAL_PAGES;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
   const pickerSnapshot = useStore(picker.store);
@@ -508,7 +515,7 @@ function App() {
     const identity = authentication.current?.identity;
     if (!identity) return;
     const revision = ++catalogRevision.current;
-    const closing = host.closingPages();
+    const { pending: closing, includes } = host.closingPages();
     const refreshProjectsAfterClose = retitledProjectOnLeave.current && closing.length > 0;
     retitledProjectOnLeave.current = false;
     // A failure leaves the Project filter empty and everything else usable.
@@ -516,12 +523,12 @@ function App() {
     // renamed a Project; leaving a regular Page refreshes Projects immediately.
     if (listProjects && !refreshProjectsAfterClose)
       void projectList.request(identity.principal, { fresh }).catch(() => {});
-    const local = await listLocalPages(identity).catch(() => []);
+    const local = await listLocalPages(identity).catch(() => null);
     const stillCurrent = () =>
       identity.principal === authentication.current?.identity?.principal &&
       revision === catalogRevision.current;
     if (!stillCurrent()) return;
-    setLocalPages(local);
+    setLocalListing(local && { revision, pages: local, closing: includes });
     // A Page left by this navigation drains and writes its final local
     // checkpoint (title included) in the background. Read again once it lands.
     if (closing.length)
@@ -532,7 +539,7 @@ function App() {
           return listLocalPages(identity);
         })
         .then((latest) => {
-          if (stillCurrent()) setLocalPages(latest);
+          if (stillCurrent()) setLocalListing({ revision, pages: latest });
         })
         .catch(() => {});
   };
@@ -574,6 +581,8 @@ function App() {
     // rename or a peer's, over the one it remembered. A Page the host deleted
     // or stopped sharing leaves what this tab remembers instead.
     const leaving = host.current;
+    // A visit that skips refresh must not rely on a pre-edit catalog.
+    if (leaving) catalogRevision.current++;
     const leavingProjectId =
       screen.current?.projectOpen ??
       (screen.current?.placement?.kind === "project" ? screen.current.placement.project_id : null);
@@ -824,10 +833,16 @@ function App() {
     setOpening(true);
     releaseCurrent();
     const principal = authentication.current?.identity?.principal;
-    // Ask at click time, alongside the editor and its stylesheet. A known
-    // local replica opens from disk and may contain unpublished changes.
+    // Only a completed read for this account can rule out a local draft.
+    // A read racing a checkpoint is inconclusive for that Page until the
+    // post-close read lands. Always start the editor in parallel.
     const discovery =
-      fromLibrary && id && principal && !localPages.some((row) => row.page_id === id)
+      fromLibrary &&
+      id &&
+      principal &&
+      localListing?.revision === catalogRevision.current &&
+      !localListing.closing?.(principal, id) &&
+      !localPages.some((row) => row.page_id === id)
         ? startPageDiscovery(id)
         : null;
     if (discovery && id && principal) {
@@ -1188,7 +1203,7 @@ function App() {
           // The tab's first answer isn't a change of account: the device
           // cache stays, keyed by principal, for the account it names.
           void forgetAccountData({ device: authentication.current !== null });
-          setLocalPages([]);
+          setLocalListing(null);
           setQuota(null);
           setOpening(false);
         } else {
