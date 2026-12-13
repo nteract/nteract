@@ -17,8 +17,9 @@ const catalog = {
     [root + "scale.js"]: "digest",
   },
 };
-const hints = (source, outcome = catalog, graph = chunks) =>
-  modulePreloads(new TextEncoder().encode(source), outcome, graph);
+const bytes = (source) => new TextEncoder().encode(source);
+const hints = (source, outcome = catalog, graph = chunks, imports = {}) =>
+  modulePreloads(bytes(source), outcome, { chunks: graph, imports });
 
 test("static module imports hint only their verified chunks, once in import order", () => {
   assert.deepEqual(hints('import * as Plot from "@observablehq/plot"; export * from "d3"'), [
@@ -70,4 +71,43 @@ test("byte-identical entries reuse the hint but resolve chunks inside the pinned
     integrity: { [other + "d3.js"]: "d3Hash", [other + "shared.js"]: "oldChunk" },
   };
   assert.deepEqual(hints('import "d3"', pinned), [other + "shared.js"]);
+  const imports = { chart: { bytes: bytes('import "d3"') } };
+  assert.deepEqual(hints('import "chart"', pinned, chunks, imports), [other + "shared.js"]);
+  pinned.integrity[other + "d3.js"] = "olderBuild";
+  assert.equal(hints('import "chart"', pinned, chunks, imports), undefined);
+});
+
+test("static component re-exports and cycles reach Plot, unused and dynamic bindings stay lazy", () => {
+  const imports = {
+    chart: { bytes: bytes('export * from "axis"') },
+    axis: { bytes: bytes('import "chart"; import "@observablehq/plot"') },
+    lazy: { bytes: bytes('import("axis")') },
+  };
+  const resolve = (source) => hints(source, catalog, chunks, imports);
+  assert.deepEqual(resolve('import "chart"; import "axis"'), [
+    root + "shared.js",
+    root + "scale.js",
+  ]);
+  assert.deepEqual(resolve('import "chart"'), [root + "shared.js", root + "scale.js"]);
+  assert.equal(resolve('import "lazy"; import("chart")'), undefined);
+  assert.equal(resolve('import "constructor"'), undefined);
+});
+
+test("the source and module budgets apply across the graph and preserve direct hints", () => {
+  const imports = Object.fromEntries(
+    Array.from({ length: 16 }, (_, i) => [
+      "c" + i,
+      { bytes: bytes(i === 15 ? 'import "@observablehq/plot"' : 'import "c' + (i + 1) + '"') },
+    ]),
+  );
+  assert.deepEqual(hints('import "c0"; import "d3"', catalog, chunks, imports), [
+    root + "shared.js",
+  ]);
+  assert.deepEqual(hints('import "c1"', catalog, chunks, imports), [
+    root + "shared.js",
+    root + "scale.js",
+  ]);
+  imports.c1.bytes = bytes('import "c15"' + " ".repeat(32768));
+  imports.c0.bytes = bytes('import "c1"' + " ".repeat(32768));
+  assert.equal(hints('import "c0"', catalog, chunks, imports), undefined);
 });
