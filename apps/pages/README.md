@@ -224,7 +224,7 @@ build-update check.
 | Render links: `edit_page` `set_view` returns `preview: { url, expires_at, hint }` over MCP and `read_page` with `render: "link"` returns a whole-Page link (a browser session gets neither), exchange for the scoped cookie in a fresh browser, connect, open the sync socket, refuse a second exchange, no peer profile; save an unplaced view and open its `preview.url` directly, update it and open the new `preview.url` to verify the changed output; the render page settles a Page with every widget kind drawn, source-backed ones included, stays in its allowed requests on every load, writes no storage, keeps its widgets after the socket closes, matches the open Page's text layout, reloads dark and as each of three placed views alone, fails `view_not_found` for an id no view has, and fails a spent link in a second browser (screenshots at the report's document height in the output) | `node scripts/local-sharing-e2e.mjs --render-link` | Starts an isolated fixture with `PAGES_RENDER_LINKS=true` |
 | Boot preload timing for `/`, `/pages`, and direct Page loads (WASM and editor chunks) | `node scripts/local-sharing-e2e.mjs --home-boot` | Starts an isolated fixture |
 | Library grid LCP on Fast 4G (24 Pages, card images, first-click editor open; non-gating; env: `PAGES_LCP_RUNS`, `PAGES_LCP_PAGES`, `PAGES_LCP_HTTP=1.1`, `PAGES_LCP_OPEN=page`) | `node scripts/local-sharing-e2e.mjs --library-lcp` | Starts an isolated fixture behind an HTTP/2 brotli proxy (needs `openssl`); writes `report.json` |
-| Click from the dashboard into 300 paragraphs with two independent module views (non-gating) | `PAGES_COLD_SCENARIOS=dashboard PAGES_COLD_THROTTLE=latency PAGES_COLD_IMAGES=0 PAGES_COLD_VIEWS=1 node scripts/local-sharing-e2e.mjs --cold-open` | 100 ms simulated latency, fresh context per run. Reports first readable text, editor content and view readiness from the click. Set `PAGES_COLD_VIEWS=plot` for two Plot charts and the interval between the first and last catalog script request. |
+| Click from the dashboard into 300 paragraphs with two independent module views (non-gating) | `PAGES_COLD_SCENARIOS=dashboard PAGES_COLD_THROTTLE=latency PAGES_COLD_IMAGES=0 PAGES_COLD_VIEWS=1 node scripts/local-sharing-e2e.mjs --cold-open` | 100 ms simulated latency, fresh context per run. Set `PAGES_COLD_VIEWS=plot` for two Plot charts. Compare `project-inline` with `project-shared` to use inline Plot code or a component copied from a Project. |
 | Cold first open of a 300-paragraph Page on Fast 3G and 4x CPU (non-gating) | `node scripts/local-sharing-e2e.mjs --cold-open` | Starts an isolated fixture behind a brotli proxy; writes `report.json` |
 | Standalone Vega-Lite chart renderer: CSP, tooltips, light/dark/phone, Maximize, `url()` blocking, hung-chart timeout, max-size timing (`PAGES_CHART_ENGINES=chromium,firefox,webkit`) | `node scripts/chart-smoke.mjs` | Builds and serves its own fixture page; no celld |
 | Rich comment tables and drafts | `PAGES_ORIGIN=http://localhost:9894 node scripts/rich-comments-smoke.mjs` | Uses the running Wordgard fixture |
@@ -243,6 +243,23 @@ build-update check.
 | The render report's readers on 100 KiB, 1 MiB and 5 MiB serialized documents (report last, forged start tags, near-miss start tags), the largest report, and `classifySnapshot` on a 12 MiB answer with a 5 MiB PNG; median and p95, and time per MiB to show the scaling (records timings, gates on nothing) | `TSX_TSCONFIG_PATH=tsconfig.runtime.json node --import tsx scripts/render-report-benchmark.mjs` | Node only, no server or DOM; `PAGES_RENDER_REPORT_SAMPLES` sets the samples (default 31); writes `test-results/render-report-benchmark.json` |
 | The `active_nodes` hint: `ActiveNodes.changed` per commit, `ActiveNodes.read` with a full window pending, one 10,000-patch commit, one block's live node lookup, the envelope fit, and held heap, at 100, 1,000 and 10,000 nodes, median/p95 (records timings, gates on nothing) | `TSX_TSCONFIG_PATH=tsconfig.runtime.json node --expose-gc --import tsx scripts/active-nodes-benchmark.mjs` | Node only, no server; takes several minutes; writes `test-results/active-nodes-benchmark.json` |
 | `list_pages` for 50 shared Pages with cold and warm Page hosts, p50/p95 (records timings, gates on nothing) | `node scripts/local-sharing-e2e.mjs --listing-bench` | Starts an isolated fixture and restarts it between cold samples; writes `listing-benchmark.json` |
+
+The cold-open `report.json` keeps raw runs and medians. `readable` marks the
+opening text in the DOM. `currentContent` also requires the fixture’s typed
+passage. Use `PAGES_COLD_SCENARIOS=reopen` for a dashboard click with a saved
+copy that predates that passage. Set `PAGES_COLD_EDIT=1` for one extra trial
+of the last scenario. It types into the disposable Page, records when the
+character appears, and checks that the host received it. This includes driver
+and focus time. Read-only samples run first.
+
+For the two visible figures, `perView` times frame navigation, load, boot
+message, mount and readiness from the same start as the text. `firstInteractive`
+and `allInteractive` require both host readiness and a successful synthetic
+click on intersecting fixture content. They do not measure physical input or
+paint. Catalog requests use the driver’s clock. Compare the spread within each
+frame, since cached requests count too. Frame 0 is the Page. Fast 3G runs
+also time the same CPU loop in each frame before and after resetting CDP’s
+slowdown. The loopback frame document can escape network throttling.
 
 The editor checks exercise the same Wordgard path used by deployed Pages.
 
