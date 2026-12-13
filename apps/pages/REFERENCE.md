@@ -4845,7 +4845,10 @@ top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
 - **Receipt:** the edit entry has `op`, `nodes`, and `comments_moved` when it
   applies. When the batch rewrote or detached a thread, the receipt adds
   `comments: { reanchored, detached }`, thread ids each, and
-  `comment_revision` when it rewrote one; a retry returns the same receipt.
+  `comment_revision` when it rewrote one. A retry returns the same receipt.
+  For a move recorded before the single-entry journal, a retry resumes or
+  replays the original comments write under its separate nonce lane. The
+  stored anchor rewrite plan stays internal.
 - **Concurrency:** text a peer types into a moved node while the move lands
   is kept at the end of the node before the run's old place, as for
   `delete_node`. A comment a client anchors on the moved text concurrently

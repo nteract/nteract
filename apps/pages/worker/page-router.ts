@@ -144,6 +144,35 @@ const LIFECYCLE_ROUTES: Readonly<Record<string, keyof typeof LIFECYCLE_OPERATION
   "/internal/purge": "purge",
 };
 
+type SelectionAnchor = import("../model/comments.ts").SelectionAnchor;
+
+// Only receipts recorded by the old two-write move protocol include this plan.
+function isReanchorPlan(
+  value: unknown,
+): value is { rewrites: [string, SelectionAnchor][]; detached: string[] } {
+  const endpoint = (v: unknown) =>
+    isMap(v) &&
+    typeof v.blockId === "string" &&
+    typeof v.textObjectId === "string" &&
+    typeof v.relativePositionBase64 === "string";
+  const pair = (v: unknown) =>
+    Array.isArray(v) &&
+    v.length === 2 &&
+    typeof v[0] === "string" &&
+    isMap(v[1]) &&
+    v[1].kind === "selection" &&
+    endpoint(v[1].head) &&
+    endpoint(v[1].anchor) &&
+    (v[1].quote === undefined || typeof v[1].quote === "string");
+  return (
+    isMap(value) &&
+    Array.isArray(value.rewrites) &&
+    value.rewrites.every(pair) &&
+    Array.isArray(value.detached) &&
+    value.detached.every((id: unknown) => typeof id === "string")
+  );
+}
+
 export interface PageRouterHost {
   readonly ctx: DurableObjectState;
   env: HostEnv;
@@ -1395,6 +1424,43 @@ export async function run(
           undefined,
         );
       }
+      // An exact retry can cross an upgrade. Resume the old comments lane with
+      // its original nonce and fingerprint, or replay its completed receipt.
+      // New moves store both changes together and never enter this branch.
+      let receipt = pageReceipt;
+      const editResult = pageReceipt?.result;
+      if (isMap(editResult) && editResult.reanchor) {
+        const { reanchor, ...result } = editResult;
+        if (!isReanchorPlan(reanchor)) throw Error("Invalid comment rewrite in edit receipt");
+        const rewrites = new Map(reanchor.rewrites);
+        let reanchored;
+        if (rewrites.size) {
+          reanchored = await documentMutation({
+            storage: host.ctx.storage,
+            hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
+            handle: loadedPageValue(host.commentsHandle, "comments handle"),
+            doc: COMMENTS_DOC,
+            lane: "reanchor",
+            pageId: loadedPageValue(host.metadata, "metadata").pageId,
+            operation: "reanchor_comments",
+            args: { nonce: editArgs.nonce, threads: [...rewrites.keys()] },
+            identity,
+            baseRevision: () => undefined,
+            guard: (input) => input,
+            apply: (draft) => applyCommentRewrites({ threads: commentThreads(draft) }, rewrites),
+            flush: () => host.flush(),
+            onHeads: (heads) => (presence.commentHeads = heads),
+          });
+        }
+        receipt = {
+          ...pageReceipt,
+          result,
+          ...(reanchored?.comment_revision
+            ? { comment_revision: reanchored.comment_revision }
+            : {}),
+          comments: { reanchored: [...rewrites.keys()], detached: reanchor.detached },
+        };
+      }
       if (presence.commentHeads) {
         loadedPageValue(host.commentsHandle, "comments handle").broadcast({
           kind: "tool-edit",
@@ -1403,7 +1469,7 @@ export async function run(
           comments: true,
         });
       }
-      return json(pageReceipt);
+      return json(receipt);
     }
     throw new HttpError(404, "Not found");
   } catch (error) {
