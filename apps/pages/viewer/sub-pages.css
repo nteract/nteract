@@ -11,7 +11,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.45rem;
-  margin: 0 0 1.5rem;
+  margin: 0 0 0.5rem;
   color: var(--muted-foreground);
   font-size: 0.78rem;
   line-height: 20px;
