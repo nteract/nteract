@@ -1464,6 +1464,9 @@ dialog::backdrop {
     min-height: 44px;
     width: 100%;
   }
+  .has-document .header-actions {
+    justify-content: end;
+  }
   .has-document .document-meta {
     flex: 1;
   }
@@ -1964,6 +1967,7 @@ details.account-actions > div a:hover {
    including Pages without a Project. Longer paths can still wrap. */
 .document-location {
   min-height: 1.25rem;
+  line-height: 1rem;
   color: var(--muted-foreground);
 }
 /* Quiet non-clickable Project eyebrow above a Project's title. */
@@ -2005,7 +2009,6 @@ details.account-actions > div a:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  line-height: 1rem;
   margin: 0;
   padding: 0 0 0.25rem;
   list-style: none;

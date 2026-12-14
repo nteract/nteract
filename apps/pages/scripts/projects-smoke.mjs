@@ -428,11 +428,16 @@ try {
   );
   // Open a fresh copy with sync and then the Project lookup held, so even
   // on loopback we measure the preview, the editor and the breadcrumb.
-  for (const width of [390, 1280]) {
+  const pagePath = `/p/${topPage.page_id}`;
+  for (const { width, path, touch = false } of [
+    { width: 390, path: pagePath, touch: true },
+    { width: 540, path: `/project/${project.project_id}` },
+    { width: 1280, path: pagePath },
+  ]) {
     const tab = await browser.newPage({
       viewport: { width, height: 844 },
-      isMobile: width === 390,
-      hasTouch: width === 390,
+      isMobile: touch,
+      hasTouch: touch,
       storageState: await context.storageState(),
     });
     const sync = Promise.withResolvers();
@@ -448,19 +453,26 @@ try {
       if (route.request().postDataJSON()?.operation === "read_page") await placement.promise;
       await route.continue();
     });
-    const titleTop = () =>
-      tab.locator(".document-title").evaluate((el) => el.getBoundingClientRect().top);
-    await tab.goto(`${origin}/p/${topPage.page_id}`);
+    const position = () =>
+      tab.evaluate(() => ({
+        titleTop: document.querySelector(".document-title").getBoundingClientRect().top,
+        accountLeft: document.querySelector(".account-actions").getBoundingClientRect().left,
+      }));
+    await tab.goto(origin + path);
     await expect(tab.locator(".document-preview-title")).toBeVisible({ timeout: 15000 });
-    const initial = await titleTop();
+    const initial = await position();
     sync.resolve();
     await expect(tab.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
-    const crumbs = tab.getByRole("navigation", { name: "Breadcrumbs" });
-    await expect(crumbs).toHaveCount(0);
-    assert.equal(await titleTop(), initial, `opening the editor shifted the title at ${width}px`);
+    const location = tab.locator(".breadcrumbs");
+    await expect(location).toHaveCount(0);
+    assert.deepEqual(
+      await position(),
+      initial,
+      `opening the editor shifted the layout at ${width}px`,
+    );
     placement.resolve();
-    await expect(crumbs).toContainText(title);
-    assert.equal(await titleTop(), initial, `the Project shifted the title at ${width}px`);
+    await expect(location).toContainText(path === pagePath ? title : "Project");
+    assert.deepEqual(await position(), initial, `the Project shifted the layout at ${width}px`);
     await tab.close();
   }
   complete("The title stays in place as the editor and Project arrive on phone and desktop");
@@ -480,6 +492,8 @@ try {
     "href",
     `/project/${project.project_id}`,
   );
+  const titleInset = (tab) => tab.getByLabel("Page title").evaluate((el) => el.offsetTop);
+  const projectPageInset = await titleInset(owner);
   complete("A top-level Page shows the Project crumb once; the content document is no parent");
 
   // From a Page in the Project, the picker's New Page offers the Project and
@@ -1293,6 +1307,11 @@ try {
     timeout: 30000,
   });
   await subPagesRequest;
+  assert.equal(
+    await titleInset(alice),
+    projectPageInset,
+    "a standalone Page keeps the same title inset",
+  );
   const backMark = toolCalls.length;
   await alice.goBack();
   await expect(alice).toHaveURL(at(""));
