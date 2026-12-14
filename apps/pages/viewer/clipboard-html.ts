@@ -295,18 +295,24 @@ export function breakPastedCellBlocks(html: string, parser: DOMParser = new DOMP
   // Wordgard now parses external tables as closed nodes. When Docs wraps
   // just one copied cell, unwrap it before parsing so its leading space and
   // marks survive insertion in the middle of a paragraph.
-  const table = doc.body.querySelector<HTMLTableElement>(
-    '[id^="docs-internal-guid-"] > table:only-child',
+  // Keep distinct copies separate and leave empty cells in their grid.
+  const copies = doc.body.querySelectorAll('[id^="docs-internal-guid-"]');
+  const copy = copies.length === 1 ? copies[0] : null;
+  const table = copy?.querySelector<HTMLTableElement>(
+    ":scope > table:only-child, :scope > div:only-child > table:only-child",
   );
   if (
     table &&
     table.rows.length === 1 &&
     table.rows[0].cells.length === 1 &&
-    table.parentElement?.textContent === table.textContent &&
+    table.rows[0].cells[0].hasChildNodes() &&
+    copy?.textContent?.trim() === table.textContent.trim() &&
     !table.querySelector("caption, table") &&
     !doc.querySelector("[wg-content=true]")
   ) {
-    table.replaceWith(...table.rows[0].cells[0].childNodes);
+    const paragraph = doc.createElement("p");
+    paragraph.append(...table.rows[0].cells[0].childNodes);
+    table.replaceWith(paragraph);
     changed = true;
   }
   return changed ? doc.body.innerHTML : html;
