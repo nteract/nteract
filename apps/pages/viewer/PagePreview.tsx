@@ -124,8 +124,16 @@ function props(
   if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return out;
   for (const [name, value] of Object.entries(attrs)) {
     if (typeof value !== "string") continue;
-    if (DATA.has(name)) out[name] = value;
-    else if (tag === "a" && name === "href") {
+    if (DATA.has(name)) {
+      out[name] = value;
+      if (
+        (tag === "td" || tag === "th") &&
+        name === "data-align" &&
+        (value === "center" || value === "right")
+      ) {
+        out.style = { textAlign: value };
+      }
+    } else if (tag === "a" && name === "href") {
       const href = previewHref(value);
       if (href) out.href = href;
       // The editor draws a link to another Page or a Project with its

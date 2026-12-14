@@ -135,7 +135,7 @@ test("the preview renders auto-fitted tables in the editor's scroll wrapper and 
               "tr",
               {},
               ["th", { "data-table-header": "true", "data-align": "left" }, "Key"],
-              ["th", { "data-table-header": "true" }, "Details"],
+              ["th", { "data-table-header": "true", "data-align": "right" }, "Score"],
             ],
           ],
         ],
@@ -148,6 +148,10 @@ test("the preview renders auto-fitted tables in the editor's scroll wrapper and 
   );
   assert.equal(html.includes('data-wide="true"'), false);
   assert.match(html, /<th data-table-header="true" data-align="left">Key<\/th>/);
+  assert.match(
+    html,
+    /<th data-table-header="true" data-align="right" style="text-align:right">Score<\/th>/,
+  );
   assert.equal(html.includes("color:red"), false);
 });
 

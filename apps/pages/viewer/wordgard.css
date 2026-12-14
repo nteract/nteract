@@ -922,6 +922,9 @@
     display: none;
   }
 }
+.wordgard-document wg-content :is(td, th)[data-auto-align="right"] {
+  text-align: right;
+}
 .document.with-comments .pages-wide-toggle,
 .document.with-comments .pages-table-actions,
 .document:has(> .comment-margin) .pages-wide-toggle,
