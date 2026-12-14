@@ -292,6 +292,23 @@ export function breakPastedCellBlocks(html: string, parser: DOMParser = new DOMP
     });
     changed = true;
   }
+  // Wordgard now parses external tables as closed nodes. When Docs wraps
+  // just one copied cell, unwrap it before parsing so its leading space and
+  // marks survive insertion in the middle of a paragraph.
+  const table = doc.body.querySelector<HTMLTableElement>(
+    '[id^="docs-internal-guid-"] > table:only-child',
+  );
+  if (
+    table &&
+    table.rows.length === 1 &&
+    table.rows[0].cells.length === 1 &&
+    table.parentElement?.textContent === table.textContent &&
+    !table.querySelector("caption, table") &&
+    !doc.querySelector("[wg-content=true]")
+  ) {
+    table.replaceWith(...table.rows[0].cells[0].childNodes);
+    changed = true;
+  }
   return changed ? doc.body.innerHTML : html;
 }
 
