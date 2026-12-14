@@ -2364,6 +2364,12 @@ function App() {
                 key={`${noAccess.kind}:${noAccess.targetId}:${noAccess.principal}`}
                 kind={noAccess.kind}
                 accountName={shownAccountName}
+                organizations={menuAccount?.organizations}
+                signInHref={
+                  account
+                    ? `/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`
+                    : undefined
+                }
                 onHome={(event) => home(event)}
               />
             </Suspense>

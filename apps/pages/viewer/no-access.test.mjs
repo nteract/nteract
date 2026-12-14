@@ -133,7 +133,7 @@ test("unknown states and events throw", () => {
   );
 });
 
-test("the message never says the target exists, and names the account", () => {
+test("the message never says the target exists, and names the account and organizations", () => {
   assert.equal(
     noAccessMessage("page", "Display Name"),
     "This Page doesn't exist, or it isn't shared with your account. You're signed in as Display Name.",
@@ -141,6 +141,18 @@ test("the message never says the target exists, and names the account", () => {
   assert.equal(
     noAccessMessage("project", "Display Name"),
     "This Project doesn't exist, or it isn't shared with your account. You're signed in as Display Name.",
+  );
+  assert.equal(
+    noAccessMessage("page", "Display Name", ["Kilo"]),
+    "This Page doesn't exist, or it isn't shared with your account. You're signed in as Display Name (Kilo).",
+  );
+  assert.equal(
+    noAccessMessage("page", "Display Name", []),
+    "This Page doesn't exist, or it isn't shared with your account. You're signed in as Display Name with no organization memberships.",
+  );
+  assert.equal(
+    noAccessMessage("page", null, ["Kilo"]),
+    "This Page doesn't exist, or it isn't shared with your account. Your current account belongs to Kilo.",
   );
   assert.equal(
     noAccessMessage("page", null),
@@ -189,4 +201,19 @@ test("the screen is a heading, the message and one link to the library", () => {
   assert.match(html, /<a href="\/"[^>]*>Go to your Pages<\/a>/);
   assert.ok(!/<button/.test(html));
   assert.ok(!/role="alert"/.test(html));
+});
+
+test("the screen includes organization context and Sign in again when provided", () => {
+  const html = renderToStaticMarkup(
+    createElement(NoAccess, {
+      kind: "page",
+      accountName: "Greg J",
+      organizations: [],
+      signInHref: "/api/auth/login?return_to=%2Fp%2Fabc",
+      onHome: () => {},
+    }),
+  );
+  assert.ok(html.includes("signed in as Greg J with no organization memberships."));
+  assert.equal(html.match(/<a /g).length, 2);
+  assert.match(html, /<a href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"[^>]*>Sign in again<\/a>/);
 });

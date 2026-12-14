@@ -102,14 +102,31 @@ export const NO_ACCESS_HEADING = "No access";
 
 /**
  * The screen's body: what the refusal means for `kind`, then the signed-in
- * account by the name its menu shows. `accountName` is null when the menu
- * has no name to show, and the sentence naming it is left out.
+ * account by the name its menu shows and its organization memberships when
+ * reported (`organizations` is an array on directory-backed deployments, even
+ * when empty).
  */
 export function noAccessMessage(
   kind: NoAccessKind | string,
   accountName?: string | null | undefined,
+  organizations?: readonly string[] | null | undefined,
 ): string {
   const noun = kind === "project" ? "Project" : "Page";
   const refusal = `This ${noun} doesn't exist, or it isn't shared with your account.`;
-  return accountName ? `${refusal} You're signed in as ${accountName}.` : refusal;
+  const orgNames = Array.isArray(organizations)
+    ? organizations.map((name) => name.trim()).filter(Boolean)
+    : null;
+  if (accountName) {
+    if (orgNames && orgNames.length > 0) {
+      return `${refusal} You're signed in as ${accountName} (${orgNames.join(", ")}).`;
+    }
+    if (orgNames && orgNames.length === 0) {
+      return `${refusal} You're signed in as ${accountName} with no organization memberships.`;
+    }
+    return `${refusal} You're signed in as ${accountName}.`;
+  }
+  if (orgNames && orgNames.length > 0) {
+    return `${refusal} Your current account belongs to ${orgNames.join(", ")}.`;
+  }
+  return refusal;
 }
