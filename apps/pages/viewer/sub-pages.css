@@ -1,8 +1,9 @@
 /* Quiet under-title sub-pages disclosure line and anchored popover. */
 .document-title:has(+ .sub-pages-line) {
+  padding-bottom: 0;
   margin-bottom: 0;
 }
-.sources-line:has(+ .sub-pages-line) {
+.sub-pages-line + .sources-line {
   margin-bottom: 0.25rem;
 }
 .sub-pages-line {
