@@ -20,8 +20,7 @@
 // - cleared: a navigation started, a session installed, or the signed-in
 //   account changed.
 //
-// No effects: the screen's one action, going to the library, is a
-// navigation the driver owns.
+// The driver owns navigation home. Signing in again is a browser navigation.
 
 export type NoAccessKind = "page" | "project";
 export type NoAccessRefusal = { kind: NoAccessKind; targetId: string; principal: string };
@@ -102,9 +101,7 @@ export const NO_ACCESS_HEADING = "No access";
 
 /**
  * The screen's body: what the refusal means for `kind`, then the signed-in
- * account by the name its menu shows and its organization memberships when
- * reported (`organizations` is an array on directory-backed deployments, even
- * when empty).
+ * account and the organizations verified for this session, when reported.
  */
 export function noAccessMessage(
   kind: NoAccessKind | string,
@@ -113,20 +110,18 @@ export function noAccessMessage(
 ): string {
   const noun = kind === "project" ? "Project" : "Page";
   const refusal = `This ${noun} doesn't exist, or it isn't shared with your account.`;
-  const orgNames = Array.isArray(organizations)
-    ? organizations.map((name) => name.trim()).filter(Boolean)
-    : null;
-  if (accountName) {
-    if (orgNames && orgNames.length > 0) {
-      return `${refusal} You're signed in as ${accountName} (${orgNames.join(", ")}).`;
-    }
-    if (orgNames && orgNames.length === 0) {
-      return `${refusal} You're signed in as ${accountName} with no organization memberships.`;
-    }
-    return `${refusal} You're signed in as ${accountName}.`;
+  const names = organizations
+    ?.map((name) => name.trim())
+    .filter(Boolean)
+    .join(", ");
+  const signedIn = accountName ? " You're signed in as " + accountName : "";
+  if (names) {
+    return accountName
+      ? `${refusal}${signedIn} (${names}).`
+      : `${refusal} Signed in with ${names}.`;
   }
-  if (orgNames && orgNames.length > 0) {
-    return `${refusal} Your current account belongs to ${orgNames.join(", ")}.`;
-  }
-  return refusal;
+  const message = signedIn ? refusal + signedIn + "." : refusal;
+  return organizations?.length === 0
+    ? message + " No organizations are verified for this session."
+    : message;
 }

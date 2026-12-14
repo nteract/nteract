@@ -18,13 +18,7 @@ export type NoAccessProps = {
  * message is the heading's description, so a screen reader announces both
  * once; mount one per refusal.
  */
-export function NoAccess({
-  kind,
-  accountName,
-  organizations,
-  signInHref,
-  onHome,
-}: NoAccessProps) {
+export function NoAccess({ kind, accountName, organizations, signInHref, onHome }: NoAccessProps) {
   const heading: import("react").RefObject<HTMLHeadingElement | null> = useRef(null);
   const message = useId();
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);

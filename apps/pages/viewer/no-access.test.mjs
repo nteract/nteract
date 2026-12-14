@@ -148,11 +148,15 @@ test("the message never says the target exists, and names the account and organi
   );
   assert.equal(
     noAccessMessage("page", "Display Name", []),
-    "This Page doesn't exist, or it isn't shared with your account. You're signed in as Display Name with no organization memberships.",
+    "This Page doesn't exist, or it isn't shared with your account. You're signed in as Display Name. No organizations are verified for this session.",
   );
   assert.equal(
     noAccessMessage("page", null, ["Kilo"]),
-    "This Page doesn't exist, or it isn't shared with your account. Your current account belongs to Kilo.",
+    "This Page doesn't exist, or it isn't shared with your account. Signed in with Kilo.",
+  );
+  assert.equal(
+    noAccessMessage("project", null, []),
+    "This Project doesn't exist, or it isn't shared with your account. No organizations are verified for this session.",
   );
   assert.equal(
     noAccessMessage("page", null),
@@ -213,7 +217,7 @@ test("the screen includes organization context and Sign in again when provided",
       onHome: () => {},
     }),
   );
-  assert.ok(html.includes("signed in as Greg J with no organization memberships."));
+  assert.ok(html.includes("signed in as Greg J. No organizations are verified for this session."));
   assert.equal(html.match(/<a /g).length, 2);
   assert.match(html, /<a href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"[^>]*>Sign in again<\/a>/);
 });

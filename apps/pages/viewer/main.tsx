@@ -54,7 +54,7 @@ import {
   mergePageListings,
 } from "../shared/routes.ts";
 import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
-import { maintainBrowserSession } from "./browser-session.ts";
+import { maintainBrowserSession, signInHref } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession, startPageDiscovery } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
 import { ScreenBoundary } from "./BlockBoundary.tsx";
@@ -2365,11 +2365,7 @@ function App() {
                 kind={noAccess.kind}
                 accountName={shownAccountName}
                 organizations={menuAccount?.organizations}
-                signInHref={
-                  account
-                    ? `/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`
-                    : undefined
-                }
+                signInHref={account ? signInHref(location) : undefined}
                 onHome={(event) => home(event)}
               />
             </Suspense>

@@ -1880,6 +1880,32 @@ test("signed-out Project links name the Project and failed opens offer a way bac
   assert.equal(back?.getAttribute("href"), "/projects");
 });
 
+test("a refused Project shows this session's organizations and links back through sign-in", async (t) => {
+  cleanUp(t);
+  const address = "/project/" + PROJECT + "?thread=t1#section\\one";
+  history.replaceState(null, "", address);
+  await boot(
+    () =>
+      Response.json({
+        identity: { principal: "one", displayName: "Kyle" },
+        accountControls: true,
+        accountMenu: { organizations: ["Kilo", "Example Labs"] },
+      }),
+    {
+      ...catalog,
+      get_project: () =>
+        Response.json({ error: "Unavailable", code: "project_not_found" }, { status: 404 }),
+    },
+  );
+  const screen = await until(() => document.querySelector(".no-access"));
+  assert.match(screen.textContent, /Kyle \(Kilo, Example Labs\)/);
+  const login = new URL(screen.querySelector('a[href^="/api/auth/login"]').href);
+  assert.equal(
+    safeReturnTo(login.searchParams.get("return_to"), location.origin),
+    address.replaceAll("\\", "%5C"),
+  );
+});
+
 test("leaving a resolving Project cannot install its late document", async (t) => {
   cleanUp(t);
   const gate = closed();
