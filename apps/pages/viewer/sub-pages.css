@@ -1,9 +1,10 @@
 /* Quiet under-title sub-pages disclosure line and anchored popover. */
 .document-title:has(+ .sub-pages-line) {
-  margin-bottom: 0.25rem;
+  padding-bottom: 0;
+  margin-bottom: 0;
 }
-.sources-line:has(+ .sub-pages-line) {
-  margin-bottom: 0.35rem;
+.sub-pages-line + .sources-line {
+  margin-bottom: 0.25rem;
 }
 .sub-pages-line {
   position: relative;
@@ -11,7 +12,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.45rem;
-  margin: 0 0 1.5rem;
+  margin: 0;
   color: var(--muted-foreground);
   font-size: 0.78rem;
   line-height: 20px;

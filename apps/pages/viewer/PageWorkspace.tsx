@@ -196,14 +196,6 @@ export function PageWorkspace({
             onContinue={onContinueWriting}
             onError={onShowError}
           />
-          {editor.SourcesLine && (
-            <editor.SourcesLine
-              key={session.pageId}
-              session={session}
-              onOpen={openSources}
-              open={sourcesOpen}
-            />
-          )}
           {editor.ProjectPages && placement?.project_id && placement.kind === "project" && (
             <editor.ProjectPages
               key={placement.project_id}
@@ -239,6 +231,14 @@ export function PageWorkspace({
                 creating={creating}
               />
             )}
+          {editor.SourcesLine && (
+            <editor.SourcesLine
+              key={`sources-line-${session.pageId}`}
+              session={session}
+              onOpen={openSources}
+              open={sourcesOpen}
+            />
+          )}
           <PageBlocks
             blocks={page.blocks}
             renderBlock={(block) => (

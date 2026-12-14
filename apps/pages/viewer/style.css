@@ -857,7 +857,7 @@ details.document-actions > div button {
   min-width: 0;
   min-height: 68vh;
   background: var(--background);
-  padding: 1rem var(--article-inset) var(--article-bottom-padding);
+  padding: 0.5rem var(--article-inset) var(--article-bottom-padding);
 }
 /* Give the continuation target the rest of the writing column, including
    the bottom padding that would otherwise leave an unclickable strip. Keep
@@ -950,8 +950,8 @@ details.document-actions > div button {
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.045em;
-  padding: 0.25rem 0 0.6rem;
-  margin: 0 0 1.5rem;
+  padding: 0.25rem 0;
+  margin: 0 0 1.25rem;
   border-radius: 0;
 }
 .document-title::placeholder {
@@ -962,17 +962,17 @@ details.document-actions > div button {
   outline: none;
   border-bottom-color: var(--ring);
 }
-/* Source metadata is outside the document. No line means no change to the
-   title's existing spacing. Width follows the article, including comments. */
+/* Source metadata follows the article width, including with comments open. */
 .document article:has(> .sources-line) {
   container-type: inline-size;
   container-name: page-sources;
 }
+/* Move the space before the body from the title to the sources row. */
 .document-title:has(+ .sources-line) {
-  margin-bottom: 0.25rem;
+  margin-bottom: 0;
 }
 .sources-line {
-  margin: 0 0 1.5rem;
+  margin: 0 0 1.25rem;
   color: var(--muted-foreground);
   font-size: 0.75rem;
   line-height: 20px;
@@ -1963,10 +1963,10 @@ details.account-actions > div a:hover {
   max-height: 24dvh;
   border-top: 1px solid var(--border);
 }
-/* Reserve one breadcrumb line and its gap from the opening preview onward,
+/* Reserve one breadcrumb line from the opening preview onward,
    including Pages without a Project. Longer paths can still wrap. */
 .document-location {
-  min-height: 1.25rem;
+  min-height: 1rem;
   line-height: 1rem;
   color: var(--muted-foreground);
 }
@@ -2010,7 +2010,7 @@ details.account-actions > div a:hover {
   flex-wrap: wrap;
   gap: 0.25rem;
   margin: 0;
-  padding: 0 0 0.25rem;
+  padding: 0;
   list-style: none;
   font-size: 0.85rem;
 }
