@@ -91,6 +91,8 @@ export type PlanChange = {
   title: boolean;
 };
 export type LoadedDataEntry = { value: DataInput; size: number };
+class LibraryNetworkError extends Error {}
+
 type SyncState = Observable<{ link?: string } | null | undefined>;
 
 // One new admission, one retry. A hidden embed waits its turn, and a
@@ -755,7 +757,11 @@ export function mount(
                             forkJoin({
                               outcome: libraryMap(plan.view.catalog_revision ?? null).pipe(
                                 map((answer) => {
-                                  if (answer.kind === "failed") throw Error(answer.message);
+                                  if (answer.kind === "failed") {
+                                    if (answer.network)
+                                      throw new LibraryNetworkError(answer.message);
+                                    throw Error(answer.message);
+                                  }
                                   return answer;
                                 }),
                               ),
@@ -938,8 +944,9 @@ export function mount(
                           if (
                             recovery &&
                             !recovery.closed &&
-                            error instanceof TypeError &&
-                            /failed to fetch|networkerror|load failed/i.test(error.message)
+                            (error instanceof LibraryNetworkError ||
+                              (error instanceof TypeError &&
+                                /failed to fetch|networkerror|load failed/i.test(error.message)))
                           ) {
                             root.dataset.networkFailure = "";
                             button.title = error.message;

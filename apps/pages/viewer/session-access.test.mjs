@@ -886,6 +886,7 @@ for (const projection of ["offscreen", "pending", "ready"]) {
         });
         t.after(() => window.close());
         const dom = window.document.querySelector("section");
+        dom.dataset.opening = "";
         showSavedFigure(session, dom, "plot");
         dom.querySelector("img").dispatchEvent(new window.Event("load"));
         if (projection === "offscreen") {
@@ -920,6 +921,7 @@ for (const projection of ["offscreen", "pending", "ready"]) {
         else session.pauseForAccess("changed", { denied: pause === "denied", checkpoint: false });
         assert.equal(session.sync$.snapshot().link, "connected");
         assert.equal(dom.querySelector(".preview-view"), null);
+        assert.equal(dom.hasAttribute("data-opening"), false);
       },
     );
   }

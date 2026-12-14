@@ -15,7 +15,7 @@
 // applies it and releases it once the embed shows a chart or a sentence that
 // stays.
 import { watchFigure } from "./capture-figure.ts";
-import { figureBlocked, showSavedFigure } from "./saved-figure.ts";
+import { clearSavedFigure, figureBlocked, showSavedFigure } from "./saved-figure.ts";
 import type { WordgardReplica } from "./WordgardEditor.tsx";
 import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
@@ -270,7 +270,7 @@ export function viewLifecycle({
       openingAccess?.unsubscribe();
       if (session)
         openingAccess = session.phase$?.state$.subscribe(() => {
-          if (figureBlocked(session)) frame.dom.querySelector(".preview-view")?.remove();
+          if (figureBlocked(session)) clearSavedFigure(frame.dom);
         });
       lifecycle.connect();
       mirror();

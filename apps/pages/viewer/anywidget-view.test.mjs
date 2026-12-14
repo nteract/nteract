@@ -1000,7 +1000,7 @@ const notFound = () => new Response("No such library file\n", { status: 404 });
 
 /** Mount `view` on a document whose host names `current` as its catalog,
  * answering manifest requests from `answers` in order. */
-function mountWithLibraries(t, view, { current, answers, onAsset }) {
+function mountWithLibraries(t, view, { current, answers, onAsset, syncState$ }) {
   t.after(forgetLibraryMaps);
   const { window } = new JSDOM(`<!doctype html><head></head><body></body>`, {
     url: ORIGIN + "/",
@@ -1023,6 +1023,7 @@ function mountWithLibraries(t, view, { current, answers, onAsset }) {
     return next;
   };
   const mounted = mount(window.document.body, {
+    syncState$,
     view$: of({ status: "ready", view }),
     sources,
     frameUrl: FRAME,
@@ -1042,6 +1043,36 @@ function mountWithLibraries(t, view, { current, answers, onAsset }) {
   });
   const root = window.document.querySelector(".pages-anywidget-view");
   return { window, root, asked, mounts, fetch };
+}
+
+for (const failure of ["offline", "http"]) {
+  test(
+    "a pinned manifest " + failure + " failure only recovers on a network interruption",
+    async (t) => {
+      const syncState$ = new BehaviorSubject({ link: "offline" });
+      const network = failure === "offline";
+      const { root, asked, mounts } = mountWithLibraries(t, viewRecord(pinnedRevision), {
+        current: currentRevision,
+        syncState$,
+        answers: [
+          network ? new TypeError("network down") : new Response("", { status: 503 }),
+          new Response(pinnedManifest),
+        ],
+      });
+      await until(() => root.dataset.outputState === "failed", "manifest request never failed");
+      assert.equal(root.hasAttribute("data-network-failure"), network);
+      syncState$.next({ link: "connected" });
+      if (network) {
+        await until(() => mounts.length === 1, "missed manifest retry");
+        assert.deepEqual(asked, [manifestUrl(pinnedRevision), manifestUrl(pinnedRevision)]);
+        assert.deepEqual(mounts[0].payload.libraries, d3At(pinnedRevision, "d3.js"));
+      } else {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.deepEqual(asked, [manifestUrl(pinnedRevision)]);
+        assert.equal(root.querySelector(":scope > button").hidden, false);
+      }
+    },
+  );
 }
 
 const d3At = (revision, file) => ({ d3: `${ORIGIN}/catalog/${revision}/${file}` });

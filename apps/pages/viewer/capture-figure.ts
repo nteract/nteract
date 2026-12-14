@@ -28,7 +28,7 @@ import type { ReadyViewProjection, ViewProjection } from "./view-store.ts";
 import { themeStore } from "./theme.ts";
 import { uploadPageImage } from "./image-upload.ts";
 import { frameSnapshotRasterizer } from "./frame-runtime.ts";
-import { figureBlocked, showSavedFigure } from "./saved-figure.ts";
+import { clearSavedFigure, figureBlocked, showSavedFigure } from "./saved-figure.ts";
 import { mount } from "./view-output.ts";
 
 function element(root: HTMLElement, selector: string) {
@@ -162,14 +162,13 @@ function capture(
           if (!response.ok) return;
           const saved = (await response.json()) as ViewSnapshot;
           if (allowed() && saved.fingerprint === fingerprint) {
-            pictures[id] = { ...pictures[id], [theme]: saved };
-            showSavedFigure(
-              session,
-              dom,
-              id,
-              projection.view.revision,
-              isExecutableView(projection.view.media_type),
-            );
+            const executable = isExecutableView(projection.view.media_type);
+            pictures[id] = {
+              ...pictures[id],
+              [theme]: saved,
+              executable: executable ? true : undefined,
+            };
+            showSavedFigure(session, dom, id, projection.view.revision, executable);
           }
         } finally {
           timeout.unsubscribe();
@@ -267,7 +266,7 @@ export function watchFigure(
     theme,
   ]).subscribe(([projection, connection]) => {
     if (connection === "blocked" || projection?.status === "unavailable") {
-      dom.querySelector(".preview-view")?.remove();
+      clearSavedFigure(dom);
       return;
     }
     if (projection?.status === "ready")

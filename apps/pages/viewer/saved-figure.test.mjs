@@ -152,3 +152,35 @@ test("only the most recent 100 hints survive, without image bytes or source desc
   showSavedFigure(session, dom, "plot1");
   assert.equal(dom.querySelector(".preview-view").dataset.renderer, "module");
 });
+
+for (const stage of ["decoded", "loading", "replacement"]) {
+  test("discovery confirms the same asset under an updated grant while " + stage, (t) => {
+    const { session, dom, show, loaded } = setup(t);
+    loaded(show());
+    dom.replaceChildren();
+    const connection = session.connection;
+    delete session.connection;
+    const first = show();
+    if (stage !== "loading") loaded(first);
+    session.connection = connection;
+    if (stage === "replacement") {
+      connection.view_snapshots.plot.light = { ...picture, asset_id: "d".repeat(64) };
+      show();
+    }
+    session.localPage.grant_revision++;
+    show();
+    const target = dom.querySelector("img[hidden]") ?? dom.querySelector("img");
+    if (stage !== "decoded") loaded(target);
+    assert.ok(dom.querySelector("[data-saved]"));
+    dom.replaceChildren();
+    delete session.connection;
+    assert.equal(show()?.src, target.src);
+  });
+}
+
+test("a confirmed module keeps its action row on same-image reuse", (t) => {
+  const { session, dom, show, loaded } = setup(t);
+  loaded(show());
+  showSavedFigure(session, dom, "plot", "1", true);
+  assert.equal(dom.querySelector(".preview-view").dataset.renderer, "module");
+});

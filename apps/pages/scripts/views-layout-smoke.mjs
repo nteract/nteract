@@ -371,6 +371,25 @@ try {
       await expect(image).toBeVisible();
       await expect(canvas).toBeHidden();
       const reserve = await opening.evaluate((el) => el.offsetHeight);
+      await canvas.evaluate((el) => {
+        el.dataset.viewState = "unreachable";
+      });
+      await expect(image).toBeVisible();
+      await expect(canvas).toBeHidden();
+      assert.match(
+        await opening
+          .locator(".preview-view")
+          .evaluate((el) => getComputedStyle(el, "::before").content),
+        /Waiting for connection/,
+      );
+      await canvas.evaluate((el) => {
+        el.dataset.viewState = "failed";
+      });
+      await expect(image).toBeHidden();
+      await expect(canvas).toBeVisible();
+      await canvas.evaluate((el) => {
+        delete el.dataset.viewState;
+      });
       await widget.evaluate((el) => {
         el.dataset.outputState = "failed";
         el.dataset.networkFailure = "";

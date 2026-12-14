@@ -73,7 +73,11 @@ function remember(
   const previous = rows(browser);
   if (
     previous.some(
-      ([k, v]) => k === key && v.asset_id === asset_id && v.view_revision === view_revision,
+      ([k, v]) =>
+        k === key &&
+        v.asset_id === asset_id &&
+        v.view_revision === view_revision &&
+        v.executable === executable,
     )
   )
     return;
@@ -95,6 +99,11 @@ export function figureBlocked(session: WordgardReplica) {
   );
 }
 
+export function clearSavedFigure(dom: HTMLElement) {
+  delete dom.dataset.opening;
+  dom.querySelector(".preview-view")?.remove();
+}
+
 export function showSavedFigure(
   session: WordgardReplica,
   dom: HTMLElement,
@@ -105,7 +114,7 @@ export function showSavedFigure(
   const browser = dom.ownerDocument.defaultView;
   let previous = dom.querySelector<HTMLElement>(".preview-view");
   if (!browser || figureBlocked(session)) {
-    previous?.remove();
+    clearSavedFigure(dom);
     return;
   }
   const theme = themeStore.getSnapshot().resolved;
@@ -137,24 +146,33 @@ export function showSavedFigure(
   }
   const existing = previous?.querySelector<HTMLImageElement>("img:not([hidden])");
   const pending = previous?.querySelector<HTMLImageElement>("img[hidden]");
-  if (pending?.getAttribute("src") === picture.src) return;
-  pending?.remove();
-  if (existing?.getAttribute("src") === picture.src) {
-    if (revision) existing.loading = "eager";
-    return;
-  }
-  // Keep the decoded image in place if the replacement takes a while or
-  // fails. A hidden candidate is only used for an already mounted figure.
+  // Discovery may confirm the same URL under a newer grant. Rebind the
+  // pending load to that grant, or remember already decoded pixels without
+  // requesting them again. A local hint alone never crosses the boundary.
+  const matching =
+    pending?.getAttribute("src") === picture.src
+      ? pending
+      : existing?.getAttribute("src") === picture.src
+        ? existing
+        : null;
+  if (pending !== matching) pending?.remove();
   const keep = !!revision && previous?.hasAttribute("data-saved");
-  if (!keep) previous?.remove();
+  if (!keep && !matching) previous?.remove();
   const preview =
-    keep && previous ? previous : dom.appendChild(dom.ownerDocument.createElement("div"));
+    (matching || keep) && previous
+      ? previous
+      : dom.appendChild(dom.ownerDocument.createElement("div"));
   preview.className = "preview-view";
-  preview.dataset.renderer = hint.executable ? "module" : "chart";
+  const renderer = hint.executable ? "module" : "chart";
+  if (!keep || matching === existing) preview.dataset.renderer = renderer;
   preview.dataset.theme = theme;
   preview.dataset.revision = hint.view_revision;
-  const img = preview.appendChild(dom.ownerDocument.createElement("img"));
-  img.hidden = !!keep;
+  const img = matching ?? preview.appendChild(dom.ownerDocument.createElement("img"));
+  if (matching === existing && preview.hasAttribute("data-saved")) {
+    if (host && key) remember(browser, key, hint);
+    return;
+  }
+  if (!matching) img.hidden = !!keep;
   const { style, ...attrs } = picture;
   Object.assign(img.style, style);
   const discard = () => (img.hidden ? img.remove() : preview.remove());
@@ -178,9 +196,14 @@ export function showSavedFigure(
       existing?.remove();
       img.hidden = false;
     }
+    preview.dataset.renderer = renderer;
     preview.dataset.saved = "";
     if (host && key) remember(browser, key, hint);
   };
+  if (matching) {
+    if (revision) img.loading = "eager";
+    return;
+  }
   // Only mounted views need to warm an accepted image behind a live chart.
   if (dom.querySelector('[data-output-state="ready"],[data-chart-status="rendered"]'))
     img.fetchPriority = "low";

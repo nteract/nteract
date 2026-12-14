@@ -20,7 +20,7 @@ import {
 export type LibraryManifestOutcome =
   | { kind: "ready"; libraries: Record<string, string>; integrity: Record<string, string> }
   | { kind: "missing" }
-  | { kind: "failed" };
+  | { kind: "failed"; network?: true };
 export type LibraryDecision =
   | { kind: "fetch"; revision: string }
   | {
@@ -30,7 +30,7 @@ export type LibraryDecision =
       integrity: Record<string, string>;
     }
   | { kind: "none" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; network?: true };
 export type ResolvedLibraryDecision = Exclude<LibraryDecision, { kind: "fetch" }>;
 
 export const LIBRARIES_UNREACHABLE = "This view's libraries didn't load. Retry to try again.";
@@ -77,6 +77,7 @@ export function libraryManifestOutcome({
   digest?: string;
 }): LibraryManifestOutcome {
   const missing: LibraryManifestOutcome = { kind: "missing" };
+  if (status === 0) return { kind: "failed", network: true };
   if (status === 404) return missing;
   if (status !== 200) return { kind: "failed" };
   if (digest !== revision) return missing;
@@ -149,7 +150,7 @@ export function libraryDecision({
       : outcome.kind === "ready"
         ? { kind: "ready", revision, libraries: outcome.libraries, integrity: outcome.integrity }
         : outcome.kind === "failed"
-          ? { kind: "failed", message: LIBRARIES_UNREACHABLE }
+          ? { ...outcome, message: LIBRARIES_UNREACHABLE }
           : undefined;
   if (valid(pin)) {
     const decided = use(pin, pinned);

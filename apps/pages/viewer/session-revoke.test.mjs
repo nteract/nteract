@@ -518,6 +518,9 @@ test("a re-grant opens the server's version, never the archived copy", async (t)
   assert.doesNotMatch(JSON.stringify(page), new RegExp(BODY));
   const stored = await readLocalPage(first.auth.identity, first.pageId);
   assert.equal(stored.revoked, undefined);
+  assert.ok(stored.recovery_sequence > 0);
+  assert.equal(session.localPage.recovery_sequence, stored.recovery_sequence);
+  assert.equal(session.localPage.grant_revision, stored.grant_revision);
   assert.equal(stored.replicaKey, "2:writer");
   assert.equal(A.load(decodeSnapshot(stored.snapshot)).title, "Server version after re-grant");
   assert.equal((await listLocalPages(first.auth.identity)).length, 1);

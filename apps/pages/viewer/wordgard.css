@@ -730,10 +730,11 @@
   [data-embed-state="failed"]
 ) {
   min-height: var(--pages-view-reserve, var(--pages-view-default-height));
-  /* Keep the offline reserve, but show why the chart is waiting. */
-  &:is([data-opening], :has(> .preview-view[data-saved])):not(
-      :has([data-view-state="unreachable"])
-    ) {
+  /* Without decoded pixels, keep the offline explanation visible. */
+  &:is(
+    [data-opening]:not(:has([data-view-state="unreachable"])),
+    :has(> .preview-view[data-saved])
+  ) {
     position: relative;
     overflow: hidden;
     & > .wordgard-view-canvas,
@@ -773,6 +774,9 @@
    failure with decoded pixels can move Retry into the preview header. */
 .wordgard-view-embed > .preview-view[data-saved]::before {
   content: "Saved figure";
+}
+.wordgard-view-embed:has([data-view-state="unreachable"]) > .preview-view[data-saved]::before {
+  content: "Saved figure · Waiting for connection";
 }
 .wordgard-view-embed:has(> .preview-view[data-saved]):has(
     .pages-anywidget-view[data-network-failure][data-output-state="failed"]
