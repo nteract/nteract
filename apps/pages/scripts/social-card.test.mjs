@@ -15,6 +15,7 @@ import {
   encodePalettePng,
 } from "./social-card.mjs";
 import { socialCard } from "../worker/site-tags.ts";
+import { BRAND_MARK_FOREGROUND } from "../shared/brand-mark.ts";
 import {
   SOCIAL_CARD_BASE64,
   SOCIAL_CARD_HEIGHT,
@@ -131,15 +132,25 @@ test("an image of many colours is reduced to 256, each pixel near its own", () =
   );
 });
 
-test("the card's page escapes the product name and takes only an inline logo", () => {
+test("the default card centers the Pages P and cursors without the app icon tile", () => {
+  const html = cardHtml();
+  assert.ok(html.includes('<div class="block pages">'));
+  const [, encoded] = /src="data:image\/svg\+xml;base64,([^"]+)"/.exec(html);
+  const svg = Buffer.from(encoded, "base64").toString("utf8");
+  assert.ok(svg.includes(BRAND_MARK_FOREGROUND));
+  assert.doesNotMatch(svg, /<rect[^>]+rx=/);
+});
+
+test("a custom logo keeps the deployment layout and must be inline", () => {
   const html = cardHtml({ name: `A&B <i>"x"</i>`, logo: LOGO });
+  assert.ok(html.includes('<div class="block">'));
   assert.ok(html.includes("<h1>Meet A&amp;B &lt;i&gt;&quot;x&quot;&lt;/i&gt;</h1>"));
   assert.equal(html.includes("<i>"), false);
   assert.ok(html.includes(`<img class="logo" alt="" src="${LOGO}">`));
   // Nothing on the page is fetched or run.
   assert.equal(/<script|<link|https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(html), false);
   for (const logo of [
-    undefined,
+    "",
     "https://example.com/logo.png",
     "/logo.png",
     `data:image/png;base64,AAAA"><script>`,
@@ -150,7 +161,7 @@ test("the card's page escapes the product name and takes only an inline logo", (
 
 test("the logo, name and line sit inside the square a thumbnail keeps", () => {
   assert.deepEqual(CROP, { left: 285, right: 915 });
-  const html = cardHtml({ logo: LOGO });
+  const html = cardHtml();
   /** A rule's `left` and `width`, as its left and right edges on the card. */
   const edges = (selector) => {
     const rule = html.slice(html.indexOf(`${selector} {`));
