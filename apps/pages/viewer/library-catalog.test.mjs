@@ -62,7 +62,7 @@ test("each manifest answer decides what that catalog gives the view", () => {
     ["a library with no hash", { ...ok, text: unhashed({ "other.js": "1".repeat(64) }) }, missing],
     ["a malformed hash", { ...ok, text: unhashed({ "d3.js": "XYZ" }) }, missing],
     ["a server error", { status: 503 }, failed],
-    ["a failed request", { status: 0 }, failed],
+    ["a failed request", { status: 0 }, { ...failed, network: true }],
   ])
     assert.deepEqual(answer(fields), expected, name);
   // A text whose digest does match but which isn't a manifest is missing too.

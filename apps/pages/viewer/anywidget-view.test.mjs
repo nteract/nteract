@@ -456,6 +456,7 @@ function mountModuleView(
     fields = {},
     maxTotalBytes,
     store,
+    syncState$,
     decode = parquetColumns,
   } = {},
 ) {
@@ -472,6 +473,7 @@ function mountModuleView(
     view$,
     sources,
     frameUrl: FRAME,
+    syncState$,
     maxTotalBytes,
     columnDecoder: async () => decode,
     theme: { subscribe: () => () => {}, getSnapshot: () => ({ resolved: "light" }) },
@@ -748,6 +750,115 @@ test("an input that fails while a view mounts ends the other loads and shows Ret
   assert.equal(calls.mounts.length, 0);
 });
 
+for (const initial of ["offline", "connected"]) {
+  test(
+    "a late network failure after admission retries only if this attempt saw disconnection (" +
+      initial +
+      ")",
+    async (t) => {
+      const syncState$ = new BehaviorSubject({ link: initial });
+      const doc$ = new BehaviorSubject(dataSources);
+      const answer = assetRequest();
+      const gate = Promise.withResolvers();
+      let pending = false;
+      let recovered = false;
+      const sources = new PageSourceStore({
+        pageId: PAGE,
+        doc$,
+        csvArrow,
+        request: async (...args) => {
+          if (recovered) return answer(...args);
+          pending = true;
+          await gate.promise;
+          throw new TypeError("Failed to fetch");
+        },
+      });
+      t.after(() => sources.destroy());
+      const { root, calls } = mountModuleView(t, { store: { doc$, sources }, syncState$ });
+      await until(() => pending, "inputs never started");
+      syncState$.next({ link: "connected" });
+      recovered = true;
+      gate.resolve();
+      if (initial === "connected") {
+        await until(
+          () => root.dataset.outputState === "failed",
+          "always-connected failures should wait",
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(calls.mounts.length, 0);
+        syncState$.next({ link: "offline" });
+        syncState$.next({ link: "connected" });
+      }
+      await until(() => root.dataset.outputState === "ready", "late failure missed recovery");
+      assert.equal(calls.mounts.length, 1);
+      assert.equal(syncState$.observed, false);
+    },
+  );
+}
+
+for (const recovery of ["reconnect", "offscreen", "manual", "permanent", "unmounted"]) {
+  test("an interrupted input load handles " + recovery + " without repeated mounts", async (t) => {
+    const doc$ = new BehaviorSubject(dataSources);
+    const syncState$ = new BehaviorSubject({ link: "offline" });
+    const answer = assetRequest();
+    let offline = true;
+    const sources = new PageSourceStore({
+      pageId: PAGE,
+      doc$,
+      csvArrow,
+      request: async (...args) => {
+        if (offline) {
+          if (recovery === "permanent") return new Response(null, { status: 403 });
+          throw new TypeError("Failed to fetch");
+        }
+        return answer(...args);
+      },
+    });
+    t.after(() => sources.destroy());
+    const { root, calls, view$ } = mountModuleView(t, { store: { doc$, sources }, syncState$ });
+    await until(() => root.dataset.outputState === "failed", "missing input failure");
+    assert.equal(root.hasAttribute("data-network-failure"), recovery !== "permanent");
+    assert.equal(root.querySelector(":scope > button").hidden, false);
+    offline = false;
+    let intersect;
+    if (recovery === "offscreen") {
+      root.ownerDocument.defaultView.IntersectionObserver = class {
+        constructor(notify) {
+          intersect = (isIntersecting) => notify([{ isIntersecting }]);
+        }
+        observe(el) {
+          assert.equal(el, root);
+        }
+        disconnect() {
+          intersect = undefined;
+        }
+      };
+    }
+    if (recovery === "manual") root.querySelector(":scope > button").click();
+    if (recovery === "unmounted") view$.next({ status: "unavailable", sentence: "Gone" });
+    syncState$.next({ link: "connected" });
+    syncState$.next({ link: "connected" });
+    if (recovery === "offscreen") {
+      intersect(false);
+      assert.equal(root.dataset.outputState, "failed");
+      syncState$.next({ link: "offline" });
+      assert.equal(intersect, undefined);
+      syncState$.next({ link: "connected" });
+      intersect(true);
+      assert.equal(intersect, undefined);
+    }
+    if (recovery === "permanent" || recovery === "unmounted") {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(calls.mounts.length, 0);
+    } else {
+      await until(() => root.dataset.outputState === "ready", "the new admission never recovered");
+      assert.equal(root.hasAttribute("data-network-failure"), false);
+      assert.equal(calls.mounts.length, 1);
+    }
+    assert.equal(syncState$.observed, false);
+  });
+}
+
 test("two module views over one Parquet asset decode it once", async (t) => {
   const doc$ = new BehaviorSubject(dataSources);
   const sources = new PageSourceStore({ pageId: PAGE, doc$, request: assetRequest() });
@@ -889,7 +1000,7 @@ const notFound = () => new Response("No such library file\n", { status: 404 });
 
 /** Mount `view` on a document whose host names `current` as its catalog,
  * answering manifest requests from `answers` in order. */
-function mountWithLibraries(t, view, { current, answers, onAsset }) {
+function mountWithLibraries(t, view, { current, answers, onAsset, syncState$ }) {
   t.after(forgetLibraryMaps);
   const { window } = new JSDOM(`<!doctype html><head></head><body></body>`, {
     url: ORIGIN + "/",
@@ -912,6 +1023,7 @@ function mountWithLibraries(t, view, { current, answers, onAsset }) {
     return next;
   };
   const mounted = mount(window.document.body, {
+    syncState$,
     view$: of({ status: "ready", view }),
     sources,
     frameUrl: FRAME,
@@ -931,6 +1043,36 @@ function mountWithLibraries(t, view, { current, answers, onAsset }) {
   });
   const root = window.document.querySelector(".pages-anywidget-view");
   return { window, root, asked, mounts, fetch };
+}
+
+for (const failure of ["offline", "http"]) {
+  test(
+    "a pinned manifest " + failure + " failure only recovers on a network interruption",
+    async (t) => {
+      const syncState$ = new BehaviorSubject({ link: "offline" });
+      const network = failure === "offline";
+      const { root, asked, mounts } = mountWithLibraries(t, viewRecord(pinnedRevision), {
+        current: currentRevision,
+        syncState$,
+        answers: [
+          network ? new TypeError("network down") : new Response("", { status: 503 }),
+          new Response(pinnedManifest),
+        ],
+      });
+      await until(() => root.dataset.outputState === "failed", "manifest request never failed");
+      assert.equal(root.hasAttribute("data-network-failure"), network);
+      syncState$.next({ link: "connected" });
+      if (network) {
+        await until(() => mounts.length === 1, "missed manifest retry");
+        assert.deepEqual(asked, [manifestUrl(pinnedRevision), manifestUrl(pinnedRevision)]);
+        assert.deepEqual(mounts[0].payload.libraries, d3At(pinnedRevision, "d3.js"));
+      } else {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.deepEqual(asked, [manifestUrl(pinnedRevision)]);
+        assert.equal(root.querySelector(":scope > button").hidden, false);
+      }
+    },
+  );
 }
 
 const d3At = (revision, file) => ({ d3: `${ORIGIN}/catalog/${revision}/${file}` });

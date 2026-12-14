@@ -1,5 +1,5 @@
 import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
-import type { ViewSnapshots } from "../shared/view-snapshot.ts";
+import type { ViewSnapshots, ViewSnapshot } from "../shared/view-snapshot.ts";
 import { themeStore } from "./theme.ts";
 
 export function figurePreview(
@@ -7,7 +7,13 @@ export function figurePreview(
   pictures: ViewSnapshots | undefined,
   id: string,
 ) {
-  const picture = pictures?.[id]?.[themeStore.getSnapshot().resolved];
+  return figureImage(pageId, pictures?.[id]?.[themeStore.getSnapshot().resolved]);
+}
+
+export function figureImage(
+  pageId: string | null,
+  picture: Pick<ViewSnapshot, "asset_id" | "width" | "height"> | undefined,
+) {
   if (!pageId || !picture || !validAssetId(picture.asset_id)) return null;
   return {
     src: imageAssetUrl(pageId, picture.asset_id),

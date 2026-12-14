@@ -15,7 +15,7 @@
 // applies it and releases it once the embed shows a chart or a sentence that
 // stays.
 import { watchFigure } from "./capture-figure.ts";
-import { figurePreview } from "./figure-preview.ts";
+import { clearSavedFigure, figureBlocked, showSavedFigure } from "./saved-figure.ts";
 import type { WordgardReplica } from "./WordgardEditor.tsx";
 import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
@@ -189,6 +189,9 @@ export function viewLifecycle({
     if (lifecycle.state === "failed") frame.dom.dataset.embedState = "failed";
     else delete frame.dom.dataset.embedState;
   };
+  // Lazy embeds can display an image before they hold a view. Once
+  // mounted, watchFigure takes over admission and capture together.
+  let openingAccess: import("rxjs").Subscription | undefined;
   const lifecycle = dataframeLifecycle({
     ...frame,
     load: () =>
@@ -214,6 +217,7 @@ export function viewLifecycle({
           try {
             chart = chunk.mount(canvas, {
               view$: held.view$,
+              syncState$: session?.sync$?.state$,
               card,
               ...(snapshotRasterizer && { snapshotRasterizer }),
               ...(theme && { theme }),
@@ -233,7 +237,10 @@ export function viewLifecycle({
             throw error;
           }
           const controller = new AbortController();
-          if (session) watchFigure(session, frame.dom, held.view$, sources, controller.signal);
+          if (session) {
+            openingAccess?.unsubscribe();
+            watchFigure(session, frame.dom, held.view$, sources, controller.signal);
+          }
           return {
             destroy() {
               controller.abort();
@@ -260,10 +267,16 @@ export function viewLifecycle({
   });
   return {
     connect() {
+      openingAccess?.unsubscribe();
+      if (session)
+        openingAccess = session.phase$?.state$.subscribe(() => {
+          if (figureBlocked(session)) clearSavedFigure(frame.dom);
+        });
       lifecycle.connect();
       mirror();
     },
     disconnect() {
+      openingAccess?.unsubscribe();
       lifecycle.disconnect();
       mirror();
     },
@@ -367,20 +380,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     const session = attrs.session;
     if (session) {
       frame.dom.dataset.opening = "";
-      const picture = figurePreview(
-        session.pageId,
-        session.connection?.view_snapshots,
-        attrs.viewId,
-      );
-      if (picture) {
-        const preview = frame.dom.appendChild(document.createElement("div"));
-        preview.className = "preview-view";
-        const img = preview.appendChild(document.createElement("img"));
-        img.onerror = () => preview.remove();
-        const { style, ...attrs } = picture;
-        Object.assign(img, { loading: "lazy", ...attrs });
-        Object.assign(img.style, style);
-      }
+      showSavedFigure(session, frame.dom, attrs.viewId);
     }
     mounted.set(frame.dom, {
       lifecycle: viewLifecycle({

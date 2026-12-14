@@ -22,6 +22,9 @@ import {
   switchMap,
   toArray,
   takeUntil,
+  take,
+  EMPTY,
+  skipWhile,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.ts";
 import { createWideToggle } from "./wide-blocks.ts";
@@ -88,7 +91,45 @@ export type PlanChange = {
   title: boolean;
 };
 export type LoadedDataEntry = { value: DataInput; size: number };
+class LibraryNetworkError extends Error {}
+
+type SyncState = Observable<{ link?: string } | null | undefined>;
+
+// One new admission, one retry. A hidden embed waits its turn, and a
+// manual Retry, plan replacement or teardown cancels both waits.
+function retryWhenVisible(root: HTMLElement, sync: SyncState, failed: Observable<void>) {
+  // Observe admission from the start of the input request. Its rejection
+  // can arrive on either side of a reconnect. An initially connected
+  // attempt must lose its link before it can consume a retry.
+  const recovered = sync.pipe(
+    map((state) => state?.link === "connected"),
+    distinctUntilChanged(),
+    skipWhile((connected) => connected),
+  );
+  return combineLatest([recovered, failed]).pipe(
+    switchMap(([connected]) =>
+      connected
+        ? new Observable<void>((subscriber) => {
+            const Observer = root.ownerDocument.defaultView?.IntersectionObserver;
+            if (!Observer) {
+              if (root.isConnected) subscriber.next();
+              return;
+            }
+            const observer = new Observer((entries) => {
+              if (entries.some((entry) => entry.isIntersecting) && root.isConnected)
+                subscriber.next();
+            });
+            observer.observe(root);
+            return () => observer.disconnect();
+          })
+        : EMPTY,
+    ),
+    take(1),
+  );
+}
+
 export type AnywidgetMountOptions = {
+  syncState$?: SyncState;
   view$: Observable<ViewProjection>;
   sources: PageSourceStore;
   sourcesAnswer$?: Observable<SourcesAnswerState>;
@@ -279,6 +320,7 @@ export function mount(
         origin: libraryOrigin,
         current: hostLibraryRevision(),
       }),
+    syncState$,
     comments = null,
     card = false,
     // Resolves with the frame rasterizer's text (scripts/build-output.mjs
@@ -544,6 +586,13 @@ export function mount(
                           );
                       };
 
+                      const networkFailure$ = new Subject<void>();
+                      const recovery =
+                        syncState$ && !card
+                          ? retryWhenVisible(root, syncState$, networkFailure$).subscribe(() =>
+                              remount$.next(),
+                            )
+                          : undefined;
                       let changes: import("rxjs").Subscription | undefined;
                       // Presentation changes do not change code/input identity.
                       const appearance = theme.subscribe(() =>
@@ -553,6 +602,8 @@ export function mount(
                       button.hidden = true;
                       message.textContent = "Loading view inputs…";
                       root.dataset.outputState = "loading";
+                      delete root.dataset.networkFailure;
+                      button.removeAttribute("title");
                       delete root.dataset.inputError;
                       const plan = latest$.value;
                       const module = plan.view.media_type === MODULE_MEDIA_TYPE;
@@ -706,7 +757,11 @@ export function mount(
                             forkJoin({
                               outcome: libraryMap(plan.view.catalog_revision ?? null).pipe(
                                 map((answer) => {
-                                  if (answer.kind === "failed") throw Error(answer.message);
+                                  if (answer.kind === "failed") {
+                                    if (answer.network)
+                                      throw new LibraryNetworkError(answer.message);
+                                    throw Error(answer.message);
+                                  }
                                   return answer;
                                 }),
                               ),
@@ -765,6 +820,7 @@ export function mount(
                             }
                           }
                           controller.signal.throwIfAborted();
+                          recovery?.unsubscribe();
                           const payloadCommon = {
                             // The newest title: it may have changed while
                             // inputs loaded.
@@ -885,10 +941,22 @@ export function mount(
                           message.textContent = errorMessage(error);
                           button.disabled = false;
                           button.hidden = false;
+                          if (
+                            recovery &&
+                            !recovery.closed &&
+                            (error instanceof LibraryNetworkError ||
+                              (error instanceof TypeError &&
+                                /failed to fetch|networkerror|load failed/i.test(error.message)))
+                          ) {
+                            root.dataset.networkFailure = "";
+                            button.title = error.message;
+                            networkFailure$.next();
+                          } else recovery?.unsubscribe();
                         }
                       })();
                       return () => {
                         controller.abort();
+                        recovery?.unsubscribe();
                         changes?.unsubscribe();
                         appearance();
                         release();

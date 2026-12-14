@@ -348,6 +348,65 @@ try {
     });
     await expect(canvas).toBeVisible();
     await expect(opening.locator(".preview-view")).toBeHidden();
+    if (saved) {
+      // A remount happens after data-opening has been released. Its body
+      // should fit the existing slot even when the network fails.
+      await opening.evaluate((el) => {
+        delete el.dataset.opening;
+        const preview = el.querySelector(".preview-view");
+        preview.dataset.saved = "";
+        const image = preview.appendChild(document.createElement("img"));
+        image.style.height = "204px";
+        const canvas = el.querySelector(".wordgard-view-canvas");
+        delete canvas.dataset.viewState;
+        canvas.textContent = "";
+        const widget = canvas.appendChild(document.createElement("figure"));
+        widget.className = "pages-anywidget-view";
+        widget.dataset.outputState = "loading";
+        widget.appendChild(document.createElement("p")).textContent = "Loading view inputs…";
+        widget.appendChild(document.createElement("button")).textContent = "Retry interactive view";
+      });
+      const image = opening.locator("img");
+      const widget = opening.locator("figure");
+      await expect(image).toBeVisible();
+      await expect(canvas).toBeHidden();
+      const reserve = await opening.evaluate((el) => el.offsetHeight);
+      await canvas.evaluate((el) => {
+        el.dataset.viewState = "unreachable";
+      });
+      await expect(image).toBeVisible();
+      await expect(canvas).toBeHidden();
+      assert.match(
+        await opening
+          .locator(".preview-view")
+          .evaluate((el) => getComputedStyle(el, "::before").content),
+        /Waiting for connection/,
+      );
+      await canvas.evaluate((el) => {
+        el.dataset.viewState = "failed";
+      });
+      await expect(image).toBeHidden();
+      await expect(canvas).toBeVisible();
+      await canvas.evaluate((el) => {
+        delete el.dataset.viewState;
+      });
+      await widget.evaluate((el) => {
+        el.dataset.outputState = "failed";
+        el.dataset.networkFailure = "";
+      });
+      await expect(image).toBeVisible();
+      await expect(opening.getByRole("button")).toBeVisible();
+      assert.equal(await opening.evaluate((el) => el.offsetHeight), reserve);
+      await widget.evaluate((el) => {
+        delete el.dataset.networkFailure;
+      });
+      await expect(image).toBeHidden();
+      await expect(canvas).toBeVisible();
+      await widget.evaluate((el) => {
+        el.dataset.outputState = "ready";
+      });
+      await expect(image).toBeHidden();
+    }
     await opening.evaluate((el) => el.remove());
   }
   complete("opening figures reveal load failures and offline diagnostics");

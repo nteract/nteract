@@ -2428,12 +2428,18 @@ export class PageSession {
         snapshot: encodeSnapshot(A.save(present(this.doc, "Page document"))),
         localEdits: withActor(emptyLocalEdits(), this.actor(), this.replicaId),
       };
-      await writeLocalPage(this.identity, this.localPage, {
+      const opening = this.localPage;
+      const persisted = await writeLocalPage(this.identity, opening, {
         replica: this.replicaId,
         regrant: retired,
         // A discarded copy's record gives way to the host's.
         replace: !!this.localCopyDiscarded,
       });
+      // A replacement or regrant inherits the device's recovery sequence.
+      // Use the persisted scope immediately, without importing other tabs'
+      // merged edits into this live replica.
+      opening.grant_revision = persisted.grant_revision;
+      opening.recovery_sequence = persisted.recovery_sequence;
       unconfirmed = false;
     }
     this.observeSchema();

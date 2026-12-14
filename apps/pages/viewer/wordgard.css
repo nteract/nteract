@@ -730,8 +730,11 @@
   [data-embed-state="failed"]
 ) {
   min-height: var(--pages-view-reserve, var(--pages-view-default-height));
-  /* Keep the offline reserve, but show why the chart is waiting. */
-  &[data-opening]:not(:has([data-view-state="unreachable"])) {
+  /* Without decoded pixels, keep the offline explanation visible. */
+  &:is(
+    [data-opening]:not(:has([data-view-state="unreachable"])),
+    :has(> .preview-view[data-saved])
+  ) {
     position: relative;
     overflow: hidden;
     & > .wordgard-view-canvas,
@@ -757,6 +760,50 @@
   & .pages-view-placeholder .pages-chart-header[hidden] {
     display: flex;
     visibility: hidden;
+  }
+}
+/* Vega uses a 6px gap under the action row. Its saved image should
+   reserve the same height as its frame, including on a local reopen. */
+.wordgard-view-embed > .preview-view[data-renderer="chart"]:has(img:not([hidden]))::before {
+  height: 38px;
+  @media (max-width: 600px) {
+    height: 50px;
+  }
+}
+/* The saved image occupies the same slot on a remount. Only a network
+   failure with decoded pixels can move Retry into the preview header. */
+.wordgard-view-embed > .preview-view[data-saved]::before {
+  content: "Saved figure";
+}
+.wordgard-view-embed:has([data-view-state="unreachable"]) > .preview-view[data-saved]::before {
+  content: "Saved figure · Waiting for connection";
+}
+.wordgard-view-embed:has(> .preview-view[data-saved]):has(
+    .pages-anywidget-view[data-network-failure][data-output-state="failed"]
+  ) {
+  position: relative;
+  & > .preview-view {
+    display: block;
+  }
+  & > .wordgard-view-canvas {
+    position: absolute;
+    inset: 0 0 auto;
+  }
+  & .pages-anywidget-view > :not(button) {
+    display: none;
+  }
+  & .pages-anywidget-view > button {
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    min-height: 32px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  @media (max-width: 600px) {
+    & .pages-anywidget-view > button {
+      min-height: 44px;
+    }
   }
 }
 .wordgard-view-canvas,
