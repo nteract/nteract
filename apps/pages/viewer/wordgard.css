@@ -2148,6 +2148,10 @@ span.unknown-node {
   --document-outer-inset: 1.5rem;
   --article-inset: 1.5rem;
 }
+/* Render links have no breadcrumb row above the title. */
+.render-page .document-title {
+  padding-top: 0.25rem;
+}
 /* A render is for reading: no Maximize or Copy on diagrams, charts, views
    or equations. Maximize would put `?view=` in the address, which on this
    route draws one view alone. */
