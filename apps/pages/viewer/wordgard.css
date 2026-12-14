@@ -2148,10 +2148,14 @@ span.unknown-node {
   --document-outer-inset: 1.5rem;
   --article-inset: 1.5rem;
 }
-/* A render link has no app bar above the article. */
+/* Render links have no app bar or navigation rows around the title. */
 @media screen {
   .document.render-page article {
     padding-top: 1rem;
+  }
+  .render-page .document-title {
+    padding-bottom: 0.6rem;
+    margin-bottom: 1.5rem;
   }
 }
 /* A render is for reading: no Maximize or Copy on diagrams, charts, views
