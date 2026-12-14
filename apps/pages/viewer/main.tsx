@@ -2014,7 +2014,10 @@ function App() {
     editorUnavailable: editorUnavailable && !!account,
   });
   const body = (
-    <div className={page ? "app has-document" : "app"} onKeyDownCapture={formattingShortcut}>
+    <div
+      className={page || (opening && shownPreview) ? "app has-document" : "app"}
+      onKeyDownCapture={formattingShortcut}
+    >
       <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
         <div className="header-navigation">
           <a href="/" className="brand" onClick={account ? home : undefined}>

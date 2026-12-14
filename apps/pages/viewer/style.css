@@ -1297,6 +1297,7 @@ dialog::backdrop {
   .app-header,
   .status-stack,
   .toolbar-host,
+  .document-location:empty,
   .document-title,
   .document-meta,
   .writing-continuation,
@@ -1462,6 +1463,9 @@ dialog::backdrop {
   .has-document .header-actions {
     min-height: 44px;
     width: 100%;
+  }
+  .has-document .header-actions {
+    justify-content: end;
   }
   .has-document .document-meta {
     flex: 1;
@@ -1959,18 +1963,23 @@ details.account-actions > div a:hover {
   max-height: 24dvh;
   border-top: 1px solid var(--border);
 }
+/* Reserve one breadcrumb line and its gap from the opening preview onward,
+   including Pages without a Project. Longer paths can still wrap. */
+.document-location {
+  min-height: 1.25rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
 /* Quiet non-clickable Project eyebrow above a Project's title. */
 .project-eyebrow {
   display: flex;
   align-items: center;
   gap: 0.35rem;
   font-weight: 500;
-  color: var(--muted-foreground);
   user-select: none;
 }
 .project-eyebrow svg {
   flex-shrink: 0;
-  color: var(--muted-foreground);
 }
 .picker-create-choices {
   display: flex;
@@ -2000,10 +2009,9 @@ details.account-actions > div a:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  margin: 0 0 0.25rem;
-  padding: 0;
+  margin: 0;
+  padding: 0 0 0.25rem;
   list-style: none;
-  color: var(--muted-foreground);
   font-size: 0.85rem;
 }
 .breadcrumbs li + li::before {
