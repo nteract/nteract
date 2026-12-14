@@ -426,6 +426,45 @@ try {
     topPageRead.breadcrumbs.map((crumb) => [crumb.kind, crumb.title]),
     [["project", title]],
   );
+  // Open a fresh copy with sync and then the Project lookup held, so even
+  // on loopback we measure the preview, the editor and the breadcrumb.
+  for (const width of [390, 1280]) {
+    const tab = await browser.newPage({
+      viewport: { width, height: 844 },
+      isMobile: width === 390,
+      hasTouch: width === 390,
+      storageState: await context.storageState(),
+    });
+    const sync = Promise.withResolvers();
+    const placement = Promise.withResolvers();
+    await tab.routeWebSocket(/\/api\/sync\?/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage(async (message) => {
+        await sync.promise;
+        socket.send(message);
+      });
+    });
+    await tab.route("**/api/tools", async (route) => {
+      if (route.request().postDataJSON()?.operation === "read_page") await placement.promise;
+      await route.continue();
+    });
+    const titleTop = () =>
+      tab.locator(".document-title").evaluate((el) => el.getBoundingClientRect().top);
+    await tab.goto(`${origin}/p/${topPage.page_id}`);
+    await expect(tab.locator(".document-preview-title")).toBeVisible({ timeout: 15000 });
+    const initial = await titleTop();
+    sync.resolve();
+    await expect(tab.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
+    const crumbs = tab.getByRole("navigation", { name: "Breadcrumbs" });
+    await expect(crumbs).toHaveCount(0);
+    assert.equal(await titleTop(), initial, `opening the editor shifted the title at ${width}px`);
+    placement.resolve();
+    await expect(crumbs).toContainText(title);
+    assert.equal(await titleTop(), initial, `the Project shifted the title at ${width}px`);
+    await tab.close();
+  }
+  complete("The title stays in place as the editor and Project arrive on phone and desktop");
+
   await owner.goto(`${origin}/p/${roadmap.page_id}`);
   const subPages = owner.getByRole("navigation", { name: "Sub-pages", exact: true });
   await expect(subPages).toBeVisible({ timeout: 30000 });

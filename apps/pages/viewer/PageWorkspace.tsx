@@ -171,15 +171,17 @@ export function PageWorkspace({
               onError={onError}
             />
           )}
-          {placement?.kind === "project" && placement.project_id ? (
-            <ProjectChip />
-          ) : (
-            <Breadcrumbs
-              crumbs={placement?.breadcrumbs ?? []}
-              onOpenProject={onOpenProject}
-              onOpenPage={onOpenPage}
-            />
-          )}
+          <div className="document-location">
+            {placement?.kind === "project" && placement.project_id ? (
+              <ProjectChip />
+            ) : (
+              <Breadcrumbs
+                crumbs={placement?.breadcrumbs ?? []}
+                onOpenProject={onOpenProject}
+                onOpenPage={onOpenPage}
+              />
+            )}
+          </div>
           <editor.PageTitleInput
             inputRef={titleInput}
             articleRef={article}

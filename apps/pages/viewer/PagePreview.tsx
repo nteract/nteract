@@ -366,6 +366,7 @@ export function PagePreview({
         <p className="sr-only" role="status">
           Opening…
         </p>
+        <div className="document-location" />
         <h1 className="document-title document-preview-title">{preview.title || "Untitled"}</h1>
         {preview.blocks.map((block) => (
           <section className="page-block" data-preview-block={block.id} key={block.id}>
