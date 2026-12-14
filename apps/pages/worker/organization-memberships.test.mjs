@@ -879,9 +879,16 @@ test("the private browser menu shows organization names or the signed-in person'
   );
   assert.equal(foreign.status, 403);
   assert.ok(!(await foreign.text()).includes(another.verifiedEmail));
-  assert.deepEqual(personal.accountMenu, { email: another.verifiedEmail });
+  assert.deepEqual(personal.accountMenu, { email: another.verifiedEmail, organizations: [] });
   assert.deepEqual(Object.keys(personal.identity).sort(), ["displayName", "driver", "principal"]);
-  assert.equal((await status(await browserSignIn(env, kilo, person([])))).accountMenu, undefined);
+  assert.deepEqual((await status(await browserSignIn(env, kilo, person([])))).accountMenu, {
+    organizations: [],
+  });
+  const hidden = person([{ id: "org-hidden", name: "org-hidden" }]);
+  assert.equal(
+    (await status(await browserSignIn(env, kilo, hidden))).accountMenu?.organizations,
+    undefined,
+  );
   const links = [{ label: "Profile", href: "https://app.example/profile" }];
   env.PAGES_ACCOUNT_LINKS = links;
   const configured = await status(cookie);
@@ -889,6 +896,7 @@ test("the private browser menu shows organization names or the signed-in person'
   assert.equal(configured.identity.links, undefined);
   assert.deepEqual((await status(personalCookie)).accountMenu, {
     email: another.verifiedEmail,
+    organizations: [],
     links,
   });
   env.PAGES_ACCOUNT_LINKS = "{";

@@ -54,7 +54,7 @@ import {
   mergePageListings,
 } from "../shared/routes.ts";
 import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
-import { maintainBrowserSession } from "./browser-session.ts";
+import { maintainBrowserSession, signInHref } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession, startPageDiscovery } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
 import { ScreenBoundary } from "./BlockBoundary.tsx";
@@ -2364,6 +2364,8 @@ function App() {
                 key={`${noAccess.kind}:${noAccess.targetId}:${noAccess.principal}`}
                 kind={noAccess.kind}
                 accountName={shownAccountName}
+                organizations={menuAccount?.organizations}
+                signInHref={account ? signInHref(location) : undefined}
                 onHome={(event) => home(event)}
               />
             </Suspense>

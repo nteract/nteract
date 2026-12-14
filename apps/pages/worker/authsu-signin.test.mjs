@@ -1194,6 +1194,11 @@ test("a sign-in turns the oid claim into one organization lease for the browser"
   const identity = await authenticate(f.request("/", { cookie }), f.env);
   assert.equal(identity.principal, principalFor(withOrg));
   assert.deepEqual(leaseNames(identity), [{ id: orgId, name: AUTHSU_ORGANIZATION_NAME }]);
+  const status = await worker.fetch(f.request("/api/auth/session", { cookie }), f.env);
+  const body = await status.json();
+  assert.deepEqual(body.accountMenu.organizations, [AUTHSU_ORGANIZATION_NAME]);
+  assert.equal(body.identity.organizations, undefined);
+  assert.ok(!JSON.stringify(body).includes(orgId));
   const [lease] = identity.organizations;
   assert.equal(lease.namespace, "user:authsu");
   assert.ok(lease.expiresAt <= identity.expiresAt);

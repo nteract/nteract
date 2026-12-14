@@ -9,6 +9,16 @@ import { isUnansweredFailure } from "./request.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { Store } from "./store.ts";
 
+/** Keep the current deep link through the server's same-origin return check. */
+export function signInHref({
+  pathname,
+  search,
+  hash,
+}: Pick<Location, "pathname" | "search" | "hash">): string {
+  const target = pathname + (search + hash).replaceAll("\\", "%5C");
+  return "/api/auth/login?return_to=" + encodeURIComponent(target);
+}
+
 export type BrowserSessionValue = {
   identity:
     | (Pick<

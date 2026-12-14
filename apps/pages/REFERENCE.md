@@ -646,9 +646,12 @@ refused with `403 page_access_denied`, or a Project address is refused with
 screen instead of an error banner:
 "This Page doesn't exist, or it isn't shared with your account. You're signed
 in as …", with "Project" for a Project address, the name the account menu
-shows, and one link to the person's Pages. The sentence naming the account is
-left out when the menu has no name to show. The wording never says the target
-exists, since the host answers a missing target and an unreadable one alike.
+shows and any organization names it can display. An empty organization list
+means this session has no verified organizations. Membership evidence may
+have expired. Providers without a directory omit the list. The screen links
+to the library and offers “Sign in again” to return to the same address.
+The wording never says the target exists, since the host answers a missing
+target and an unreadable one alike.
 `page_trashed`, a format refusal, a 401 and transient failures keep their own
 notices. So does a readable Project whose content Page refuses: it keeps the
 banner and its retry screen. A refusal that lands after the person navigated
