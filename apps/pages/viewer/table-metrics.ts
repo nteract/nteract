@@ -98,7 +98,7 @@ function readFonts(): { sans: string; mono: string } {
 
 function fontString(style: MeasureStyle, fontSizePx: number): string {
   const { sans, mono } = readFonts();
-  const size = Math.max(10, Math.round(style.mono ? fontSizePx * 0.9 : fontSizePx));
+  const size = Math.max(10, Math.round(fontSizePx));
   const prefix = style.italic ? "italic " : "";
   const weight = style.weight;
   const family = style.mono ? mono : sans;

@@ -142,17 +142,24 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
     node.content.forEach((row, index) => {
       if (row.isPlot) {
         let cellPos = rowPos + 1;
-        for (const cell of row.content) {
+        row.content.forEach((cell, colIndex) => {
           const align = cell.mark(Alignment);
 
           const attrs: Record<string, string> = {
             role: index === 0 ? "columnheader" : "cell",
             "data-table-header": String(index === 0),
           };
-          if (validAlignment(align)) attrs.style = `text-align: ${align}`;
+          if (validAlignment(align)) {
+            attrs.style = `text-align: ${align}`;
+          } else {
+            // Use a separate attribute so Wordgard's Alignment.parseRules never
+            // persists inferred numeric alignment as an explicit cell mark.
+            const defaultAlign = layout.columns[colIndex]?.defaultAlign;
+            if (defaultAlign) attrs["data-auto-align"] = defaultAlign;
+          }
           entries.push([Decoration.Point.attributes(attrs), cellPos]);
           cellPos += cell.length;
-        }
+        });
       }
       rowPos += row.length;
     });

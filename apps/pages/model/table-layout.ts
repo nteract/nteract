@@ -23,13 +23,19 @@ export type TextMeasurer = (text: string, style: MeasureStyle) => number;
 export type TableColumnRole = "tight" | "compact" | "medium" | "prose";
 
 export type TableColumnLayout = {
-  /** Quantized integer percentage (all columns sum to 100). */
+  /** Integer column width percentage; columns across a table always sum to 100. */
   widthPct: number;
-  /** Readable minimum pixel floor for this column. */
+  /** Minimum readable column width in CSS px (unbreakable token + padding). */
   minPx: number;
-  /** Natural target pixel width before fitting into a container. */
+  /** Desired unwrapped width in CSS px, clamped by column role. */
   idealPx: number;
   role: TableColumnRole;
+  /**
+   * Default text alignment when a cell has no explicit Markdown alignment.
+   * Scalar numeric columns right-align except first-column bare-integer
+   * index/categorical columns (e.g. 1, 2, 3, 4 or years), which stay left.
+   */
+  defaultAlign?: "right";
 };
 
 export type TableLayout = {
@@ -82,6 +88,7 @@ const WIDE_CHARS = new Set("mwMW@%#&");
 const CURRENCY_CHARS = new Set("$€£¥₹₩¢");
 
 const PLACEHOLDER_CELL_RE = /^(?:—|–|-|--|n\/a|na|tbd|none|\.{2,3})$/i;
+const BARE_INTEGER_CELL_RE = /^\d+$/;
 const NUMERIC_CELL_RE =
   /^[+−–-]?\s*(?:(?:(?:US|CA|AU|NZ|HK|SG)?[$€£¥₹₩¢]|(?:USD|EUR|GBP|JPY|CAD|AUD|CHF)\s+)[+−–-]?\s*)?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?|\.\d+)(?:\s?(?:%|pp|bps|x|×|[kKmMbBtT]|bn|mn|ms|s|px|em|rem|KB|MB|GB|TB|KiB|MiB|GiB))?$/;
 
@@ -109,8 +116,8 @@ export function estimateTextWidth(
 ): number {
   if (!text) return 0;
   if (style.mono) {
-    // Inline code renders at ~0.9em monospace (~0.60em advance per glyph).
-    const advance = fontSizePx * 0.9 * 0.6;
+    // Inline code in tables inherits table font-size (~0.60em advance per glyph).
+    const advance = fontSizePx * 0.6;
     let total = 0;
     for (const ch of text) {
       const cp = ch.codePointAt(0) ?? 0;
@@ -148,11 +155,13 @@ function estimateInlineMathWidth(tex: string, fontSizePx: number): number {
   return Math.max(fontSizePx * 1.2, Math.min(260, cleaned.length * fontSizePx * 0.58)) + 2;
 }
 
-type CellValueKind = "numeric" | "placeholder" | "other";
+type CellValueKind = "integer" | "numeric" | "placeholder" | "other";
 
 type CellMeasurement = {
   naturalPx: number;
   minTokenPx: number;
+  /** Widest token segment with no natural CSS break opportunity (whitespace, `-`, `–`, `—`, `/`). */
+  hardTokenPx: number;
   nonEmpty: boolean;
   valueKind: CellValueKind;
 };
@@ -162,6 +171,7 @@ function classifyCellValue(text: string, hasNonTextInline: boolean): CellValueKi
   const trimmed = text.trim();
   if (!trimmed) return "other";
   if (PLACEHOLDER_CELL_RE.test(trimmed)) return "placeholder";
+  if (BARE_INTEGER_CELL_RE.test(trimmed)) return "integer";
   const unwrapped =
     trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
   return NUMERIC_CELL_RE.test(unwrapped) ? "numeric" : "other";
@@ -196,7 +206,7 @@ function measureCell(
   resolveLinkTitle?: (href: string) => string | null,
 ): CellMeasurement {
   if (!cell.isPlot || cell.content.length === 0) {
-    return { naturalPx: 0, minTokenPx: 0, nonEmpty: false, valueKind: "other" };
+    return { naturalPx: 0, minTokenPx: 0, hardTokenPx: 0, nonEmpty: false, valueKind: "other" };
   }
 
   // Bare Page/Project links render as single-line .wg-chit pills capped at 32em.
@@ -209,9 +219,11 @@ function measureCell(
       mono: false,
     });
     const chitW = Math.min(CHIT_MAX_EM * fontSizePx, textW + fontSizePx * 1.95);
+    const tokenW = Math.min(MAX_UNBREAKABLE_TOKEN_PX, chitW);
     return {
       naturalPx: chitW,
-      minTokenPx: Math.min(MAX_UNBREAKABLE_TOKEN_PX, chitW),
+      minTokenPx: tokenW,
+      hardTokenPx: tokenW,
       nonEmpty: true,
       valueKind: "other",
     };
@@ -221,15 +233,22 @@ function measureCell(
   let currentLinePx = 0;
   let maxTokenPx = 0;
   let currentTokenPx = 0;
+  let maxHardTokenPx = 0;
+  let currentHardTokenPx = 0;
   let nonEmpty = false;
   let hasSingleHighlightOnly = true;
   let highlightCount = 0;
   let plainText = "";
   let hasNonTextInline = false;
 
+  const commitHardToken = () => {
+    if (currentHardTokenPx > maxHardTokenPx) maxHardTokenPx = currentHardTokenPx;
+    currentHardTokenPx = 0;
+  };
   const commitToken = () => {
     if (currentTokenPx > maxTokenPx) maxTokenPx = currentTokenPx;
     currentTokenPx = 0;
+    commitHardToken();
   };
   const commitLine = () => {
     commitToken();
@@ -260,7 +279,6 @@ function measureCell(
         italic: isItalic,
         mono: isCode,
       };
-      const codePad = isCode ? 6 : 0;
       const parts = text.split(/(\s+)/);
       for (const part of parts) {
         if (!part) continue;
@@ -270,10 +288,14 @@ function measureCell(
           commitToken();
         } else {
           currentTokenPx += w;
+          const segments = part.split(/(?<=[-–—/])/);
+          for (const seg of segments) {
+            if (!seg) continue;
+            currentHardTokenPx += measure(seg, style);
+            if (/[-–—/]$/.test(seg)) commitHardToken();
+          }
         }
       }
-      currentLinePx += codePad;
-      if (currentTokenPx > 0) currentTokenPx += codePad;
 
       // Internal non-bare links render a trailing 1.01em glyph via ::after on
       // the last run of the link.
@@ -286,6 +308,7 @@ function measureCell(
           const glyph = fontSizePx * 1.01;
           currentLinePx += glyph;
           currentTokenPx += glyph;
+          currentHardTokenPx += glyph;
         }
       }
       continue;
@@ -301,22 +324,27 @@ function measureCell(
       const iconW = fontSizePx + (i < count - 1 ? fontSizePx * 0.2 : 0);
       currentLinePx += iconW;
       currentTokenPx += iconW;
+      currentHardTokenPx += iconW;
     } else if (child.type === InlineMath) {
       hasNonTextInline = true;
       nonEmpty = true;
       const tex = String((child as Leaf).param ?? "");
       const mathW = estimateInlineMathWidth(tex, fontSizePx);
       currentLinePx += mathW;
-      currentTokenPx += Math.min(MAX_UNBREAKABLE_TOKEN_PX, mathW);
+      const boundedMath = Math.min(MAX_UNBREAKABLE_TOKEN_PX, mathW);
+      currentTokenPx += boundedMath;
+      currentHardTokenPx += boundedMath;
     } else if (child.type === FootnoteRef) {
       nonEmpty = true;
       currentLinePx += 16;
       currentTokenPx += 16;
+      currentHardTokenPx += 16;
     } else if (child.type === PagesImage) {
       hasNonTextInline = true;
       nonEmpty = true;
       currentLinePx += 120;
       currentTokenPx += 120;
+      currentHardTokenPx += 120;
     } else if (child.isPlot) {
       // Defensive recursion if an unexpected inline plot appears.
       hasNonTextInline = true;
@@ -324,20 +352,25 @@ function measureCell(
       if (nested.nonEmpty) nonEmpty = true;
       currentLinePx += nested.naturalPx;
       currentTokenPx += nested.minTokenPx;
+      currentHardTokenPx += nested.hardTokenPx;
     }
   }
   commitLine();
 
-  // Status badges like `<mark>Pin PR open (cloud#14600)</mark>` read best on
-  // one line when the entire cell is a short highlighted label.
-  if (hasSingleHighlightOnly && highlightCount > 0 && maxLinePx <= 210) {
+  // Short status badges like `<mark>Merged (3 PRs)</mark>` read best on one
+  // line when the entire cell is a compact highlighted label; longer multi-word
+  // highlight pills still wrap cleanly between words.
+  if (hasSingleHighlightOnly && highlightCount > 0 && maxLinePx <= 148) {
     maxLinePx += 8;
-    maxTokenPx = Math.max(maxTokenPx, Math.min(MAX_UNBREAKABLE_TOKEN_PX, maxLinePx));
+    const bounded = Math.min(MAX_UNBREAKABLE_TOKEN_PX, maxLinePx);
+    maxTokenPx = Math.max(maxTokenPx, bounded);
+    maxHardTokenPx = Math.max(maxHardTokenPx, bounded);
   }
 
   return {
     naturalPx: maxLinePx,
     minTokenPx: Math.min(MAX_UNBREAKABLE_TOKEN_PX, maxTokenPx),
+    hardTokenPx: Math.min(MAX_UNBREAKABLE_TOKEN_PX, maxHardTokenPx),
     nonEmpty,
     valueKind: classifyCellValue(plainText, hasNonTextInline),
   };
@@ -350,6 +383,14 @@ function percentile(sorted: readonly number[], p: number): number {
   return sorted[idx];
 }
 
+/** Upper-tail percentile: keeps the exact max on small tables (n <= 10 at p = 0.9) while dropping single outliers on larger tables. */
+function upperPercentile(sorted: readonly number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  if (sorted.length === 1) return sorted[0];
+  const idx = Math.min(sorted.length - 1, Math.ceil((sorted.length - 1) * p));
+  return sorted[idx];
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
@@ -357,8 +398,8 @@ function clamp(value: number, min: number, max: number): number {
  * Quantize floating percentages to integers that sum to 100 using the largest-
  * remainder method, respecting per-column minimum percentage floors. Columns
  * flagged in `strictCeil` round their floor up with `Math.ceil` (when feasible
- * within 100%) so unbreakable numeric/currency values never lose pixels to
- * integer truncation.
+ * within 100%) so unbreakable numeric/currency and short-column tokens never
+ * lose pixels to integer truncation.
  */
 function quantizePercentages(
   raw: readonly number[],
@@ -373,17 +414,34 @@ function quantizePercentages(
   // column still receives at least 1% and the floors remain feasible.
   const floorSum = minPcts.reduce((sum, v) => sum + v, 0);
   const floorsRequired =
-    floorSum > 96
-      ? minPcts.map((v) => Math.max(1, (v / floorSum) * 96))
+    floorSum > 100
+      ? minPcts.map((v) => Math.max(1, (v / floorSum) * 100))
       : minPcts.map((v) => Math.max(1, v));
 
-  const preferredFloors = floorsRequired.map((v, i) =>
+  // Round strictCeil floors up when feasible; if rounding all of them up
+  // pushes the sum past 100, drop ceils with the smallest fractional parts
+  // first instead of discarding every column's ceil.
+  const intFloors = floorsRequired.map((v, i) =>
     Math.max(1, strictCeil[i] ? Math.ceil(v) : Math.floor(v)),
   );
-  const intFloors =
-    preferredFloors.reduce((sum, v) => sum + v, 0) <= 100
-      ? preferredFloors
-      : floorsRequired.map((v) => Math.max(1, Math.floor(v)));
+  let floorExcess = intFloors.reduce((sum, v) => sum + v, 0) - 100;
+  if (floorExcess > 0) {
+    const ceiled = floorsRequired
+      .map((v, i) => ({ i, frac: v - Math.floor(v), raised: intFloors[i] > Math.floor(v) }))
+      .filter((entry) => entry.raised)
+      .sort((a, b) => a.frac - b.frac || b.i - a.i);
+    for (const entry of ceiled) {
+      if (floorExcess <= 0) break;
+      intFloors[entry.i] -= 1;
+      floorExcess -= 1;
+    }
+    for (let i = n - 1; floorExcess > 0 && i >= 0; i--) {
+      while (floorExcess > 0 && intFloors[i] > 1) {
+        intFloors[i] -= 1;
+        floorExcess -= 1;
+      }
+    }
+  }
 
   const total = raw.reduce((sum, v) => sum + v, 0);
   const normalized = total > 0 ? raw.map((v) => (v / total) * 100) : raw.map(() => 100 / n);
@@ -472,7 +530,9 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
   const headerMinTokens = Array.from({ length: colCount }, () => 0);
   const bodyWidths: number[][] = Array.from({ length: colCount }, () => []);
   const bodyMinTokens: number[][] = Array.from({ length: colCount }, () => []);
+  const bodyHardTokens: number[][] = Array.from({ length: colCount }, () => []);
   const numericCounts = Array.from({ length: colCount }, () => 0);
+  const bareIntegerCounts = Array.from({ length: colCount }, () => 0);
   const placeholderCounts = Array.from({ length: colCount }, () => 0);
 
   rows.forEach((row, rowIndex) => {
@@ -492,30 +552,46 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
       } else if (measured.nonEmpty) {
         bodyWidths[c].push(measured.naturalPx);
         bodyMinTokens[c].push(measured.minTokenPx);
-        if (measured.valueKind === "numeric") numericCounts[c]++;
-        else if (measured.valueKind === "placeholder") placeholderCounts[c]++;
+        bodyHardTokens[c].push(measured.hardTokenPx);
+        if (measured.valueKind === "integer") {
+          numericCounts[c]++;
+          bareIntegerCounts[c]++;
+        } else if (measured.valueKind === "numeric") {
+          numericCounts[c]++;
+        } else if (measured.valueKind === "placeholder") {
+          placeholderCounts[c]++;
+        }
       }
     }
   });
 
   const columns: TableColumnLayout[] = [];
   const isNumericColumn: boolean[] = [];
+  const hasHardTokenFloor: boolean[] = [];
   for (let c = 0; c < colCount; c++) {
     const widths = bodyWidths[c].slice().sort((a, b) => a - b);
     const tokens = bodyMinTokens[c].slice().sort((a, b) => a - b);
+    const hardTokens = bodyHardTokens[c].slice().sort((a, b) => a - b);
     const maxBody = widths.at(-1) ?? 0;
+    const meanBody = widths.length > 0 ? widths.reduce((sum, w) => sum + w, 0) / widths.length : 0;
     const p75Body = widths.length <= 3 ? maxBody : percentile(widths, 0.75);
-    const p90Token = percentile(tokens, 0.9);
+    const p90Token = upperPercentile(tokens, 0.9);
+    const p90HardToken = upperPercentile(hardTokens, 0.9);
 
     const headerNeed = headerWidths[c] + CELL_HORIZONTAL_PADDING_PX;
     const maxNeed = Math.max(headerNeed, maxBody + CELL_HORIZONTAL_PADDING_PX);
     const p75Need = Math.max(headerNeed, p75Body + CELL_HORIZONTAL_PADDING_PX);
+    const meanNeed = Math.max(headerNeed, meanBody + CELL_HORIZONTAL_PADDING_PX);
     // Keep short single-word headers like "Priority" and "Owner" on one line,
     // and ensure unbreakable tokens like `nteract/nteract` or `(cloud#14600)`
     // stay intact at both prose width and the mobile scroll floor.
     const shortHeaderFloor =
       headerWidths[c] <= 108 ? headerNeed + 4 : headerMinTokens[c] + CELL_HORIZONTAL_PADDING_PX;
     const tokenFloor = Math.max(shortHeaderFloor, p90Token + CELL_HORIZONTAL_PADDING_PX + 4);
+    const hardTokenFloor = Math.max(
+      shortHeaderFloor,
+      p90HardToken + CELL_HORIZONTAL_PADDING_PX + 4,
+    );
 
     // Predominantly scalar numeric/currency columns (allowing dash/N/A
     // placeholders) always preserve their widest value on one line while
@@ -526,10 +602,16 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
       (numericCounts[c] + placeholderCounts[c]) / widths.length >= 0.75 &&
       maxBody <= 220;
     isNumericColumn.push(isNumeric);
+    // A first column of solo unsigned integers (1, 2, 3, 4; IDs; years) acts
+    // as a row label/index rather than a right-aligned quantity, so it stays
+    // left-aligned unless the author explicitly aligns it in Markdown.
+    const isFirstColBareInteger = c === 0 && bareIntegerCounts[c] === numericCounts[c];
+    const defaultAlign = isNumeric && !isFirstColBareInteger ? ("right" as const) : undefined;
 
     let role: TableColumnRole;
     let idealPx: number;
     let minPx: number;
+    let tokenDrivenFloor = false;
 
     if (isNumeric) {
       const numericFloor = Math.min(
@@ -554,18 +636,31 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
     } else if (p75Need <= 340) {
       role = "medium";
       idealPx = clamp(p75Need, Math.max(148, tokenFloor), 310);
-      minPx = clamp(Math.max(132, tokenFloor), 124, Math.min(200, idealPx));
+      minPx = clamp(Math.max(116, tokenFloor), 116, Math.min(200, idealPx));
     } else {
       role = "prose";
-      idealPx = clamp(p75Need, Math.max(240, tokenFloor), 780);
-      minPx = clamp(Math.max(colCount >= 4 ? 200 : 150, tokenFloor), 150, 240);
+      // Blend typical (p75) and sustained (mean) demand; keep moderate prose
+      // linear up to 560px and scale sublinearly above it (sqrt minimizes
+      // wrapped row height) instead of clipping all long columns to one cap.
+      const proseDemand = p75Need * 0.6 + meanNeed * 0.4;
+      const scaledProse =
+        proseDemand <= 560 ? proseDemand : 560 + 20 * Math.sqrt(proseDemand - 560);
+      idealPx = clamp(scaledProse, Math.max(240, hardTokenFloor), 1400);
+      // Prose columns break cleanly after hyphens/slashes, so only truly
+      // unbreakable tokens (like underscores/CamelCase identifiers) raise
+      // their floor and never starve adjacent columns.
+      const proseSoftMin = colCount <= 4 ? 150 : 128;
+      tokenDrivenFloor = hardTokenFloor > proseSoftMin;
+      minPx = clamp(Math.max(proseSoftMin, hardTokenFloor), 128, 224);
     }
+    hasHardTokenFloor.push(tokenDrivenFloor);
 
     columns.push({
       widthPct: 0,
       minPx: Math.round(minPx),
       idealPx: Math.round(idealPx),
       role,
+      ...(defaultAlign && { defaultAlign }),
     });
   }
 
@@ -610,7 +705,12 @@ export function computeTableLayout(table: Node, options: TableLayoutOptions = {}
     ),
   );
   const strictCeil = columns.map(
-    (col, index) => isNumericColumn[index] || col.role === "tight" || col.role === "compact",
+    (col, index) =>
+      isNumericColumn[index] ||
+      hasHardTokenFloor[index] ||
+      col.role === "tight" ||
+      col.role === "compact" ||
+      col.role === "medium",
   );
   const quantized = quantizePercentages(weights, colMinPcts, strictCeil);
   for (let c = 0; c < colCount; c++) {

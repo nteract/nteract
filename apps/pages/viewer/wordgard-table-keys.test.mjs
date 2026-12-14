@@ -235,3 +235,32 @@ test("4-column and 6-column tables default to fit and can still widen via the ho
     wg.dom.remove();
   }
 });
+
+test("tablePresentation auto-right-aligns numeric columns except first-column solo integers and respects explicit alignment", () => {
+  const wg = editor(
+    [
+      "| # | Fruit | Count | Price |",
+      "| --- | --- | :--- | --- |",
+      "| 1 | Apple | 12 | $1.50 |",
+      "| 2 | Banana | 4 | $0.75 |",
+      "| 3 | Cherry | 108 | $3.25 |",
+    ].join("\n"),
+  );
+  const rows = [...wg.contentDOM.querySelectorAll("tbody > tr")];
+  assert.equal(rows.length, 4);
+  for (const row of rows) {
+    const cells = [...row.children];
+    // Col 0 (# = 1, 2, 3): bare first-column integers stay left (no auto-align).
+    assert.equal(cells[0].getAttribute("data-auto-align"), null);
+    assert.equal(cells[0].style.textAlign, "");
+    // Col 1 (Fruit): text stays left.
+    assert.equal(cells[1].getAttribute("data-auto-align"), null);
+    // Col 2 (Count): explicit :---: wins over auto-right-align.
+    assert.equal(cells[2].getAttribute("data-auto-align"), null);
+    assert.equal(cells[2].style.textAlign, "left");
+    // Col 3 (Price): unaligned numeric column gets data-auto-align="right".
+    assert.equal(cells[3].getAttribute("data-auto-align"), "right");
+    assert.equal(cells[3].style.textAlign, "");
+  }
+  wg.dom.remove();
+});

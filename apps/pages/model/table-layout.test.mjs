@@ -260,3 +260,207 @@ test("shouldPinFirstColumn only pins compact index columns that leave readable s
   assert.equal(shouldPinFirstColumn(0, 358), false);
   assert.equal(shouldPinFirstColumn(80, 0), false);
 });
+
+test("dense 6-column prose table preserves unbreakable words and differentiates prose lengths at fit width", () => {
+  const markdown = [
+    "| \\# | Experiment | Arms | Metrics | Splits and trials | Adopt if |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| **1. Recommended first run** | Offline evolution of `/llms/views.txt` and `/llms/figures.txt` from full failure traces (the sibling's pilot), on the weaker model where headroom exists | A: current guides. B: guides after 3–5 offline iterations on the dev slice. C: A with best-of-k at inference, deterministic selection by `HeadlessRenderVerifier`, with k set so total tokens (search plus holdout runs for B) match | Holdout pass rate; Chromium render pass rate; tokens per task; B's one-off search tokens | Search on the PageBench dev slice only. Score on frozen holdouts `v6.2-hard`, `SF18`, `C1–C7`. Same `k` as the existing protocol; paired bootstrap on per-task differences | B beats A on holdout by more than the bootstrap interval, render pass does not fall, and B is no worse than C at matched tokens. Report B's break-even number of deployments |",
+    "| 2\\. Pre-rollout gate for guide edits | Port the `SurfaceSpec` idea to `llms_override_dir`: byte cap on each file, balanced code fences, zero dead `/llms/*` links, `check-view.mjs` passes | A: run every proposed edit. B: gate first. | Fraction of proposals the gate rejects; fraction of A's failed rollouts that the gate would have caught; rollouts saved | 20 or more proposals from experiment 1's proposer on the dev slice; no holdout use | Gate catches most edits that later fail the render verifier, with no rejected edit that would have passed |",
+    "| 3\\. Trace fidelity floor | Test the code's claim that observation truncation under 10,000 characters makes proposers fabricate defects (`spec.py` L163 rejects it) on our traces | Proposer input truncated per observation at 2,000, 10,000 and 50,000 characters, same failure traces | Share of diagnosed defects confirmed by a deterministic re-check (render JSON, `check-view.mjs`); downstream dev pass rate | About 30 failure traces from `pageling-1.2-mini`, 3 proposer samples each; holdout untouched | Confirmed-defect share rises with the floor; otherwise keep the cheaper floor |",
+  ].join("\n");
+
+  const layout = computeTableLayout(tableNode(markdown));
+  assert.equal(layout.columns.length, 6);
+  assert.equal(
+    layout.columns.reduce((sum, c) => sum + c.widthPct, 0),
+    100,
+  );
+  assert.ok(layout.minWidthPx <= TABLE_PROSE_WIDTH_PX);
+
+  const px = (colIndex) => (TABLE_PROSE_WIDTH_PX * layout.columns[colIndex].widthPct) / 100;
+  const recommendedNeed =
+    estimateTextWidth("Recommended", { weight: 700, italic: false, mono: false }) + 24;
+  const overrideDirNeed =
+    estimateTextWidth("llms_override_dir", { weight: 400, italic: false, mono: true }) +
+    estimateTextWidth(":", { weight: 400, italic: false, mono: false }) +
+    24;
+  const verifierNeed =
+    estimateTextWidth("HeadlessRenderVerifier", { weight: 400, italic: false, mono: true }) + 24;
+
+  assert.ok(
+    px(0) >= recommendedNeed,
+    `col 0 (${px(0)}px) should keep bold "Recommended" (${Math.ceil(recommendedNeed)}px) unbroken`,
+  );
+  assert.ok(
+    px(1) >= overrideDirNeed,
+    `col 1 (${px(1)}px) should keep "llms_override_dir:" (${Math.ceil(overrideDirNeed)}px) unbroken`,
+  );
+  assert.ok(
+    px(2) >= verifierNeed,
+    `col 2 (${px(2)}px) should keep "HeadlessRenderVerifier" (${Math.ceil(verifierNeed)}px) unbroken`,
+  );
+  // Longer prose columns outsize shorter prose columns instead of tying at a flat ceiling.
+  assert.ok(
+    layout.columns[2].widthPct > layout.columns[3].widthPct,
+    `Arms (${layout.columns[2].widthPct}%) should outsize Metrics (${layout.columns[3].widthPct}%)`,
+  );
+  assert.ok(
+    layout.columns[1].widthPct > layout.columns[3].widthPct,
+    `Experiment (${layout.columns[1].widthPct}%) should outsize Metrics (${layout.columns[3].widthPct}%)`,
+  );
+});
+
+test("small-table token floors keep the widest unbreakable word and sublinear prose distinguishes long columns", () => {
+  // 2-row table must not drop its longest word when computing the P90 token floor.
+  const twoRow = computeTableLayout(
+    tableNode(
+      [
+        "| Label | Long explanation |",
+        "| --- | --- |",
+        "| Ok | " +
+          "Detailed analysis across multiple benchmark runs and holdouts. ".repeat(5) +
+          " |",
+        "| **Recommended** | " +
+          "More thorough commentary covering deployment trade-offs. ".repeat(5) +
+          " |",
+      ].join("\n"),
+    ),
+  );
+  const recommendedNeed =
+    estimateTextWidth("Recommended", { weight: 700, italic: false, mono: false }) + 24;
+  assert.ok(
+    (TABLE_PROSE_WIDTH_PX * twoRow.columns[0].widthPct) / 100 >= recommendedNeed,
+    `2-row label col (${twoRow.columns[0].widthPct}%) should fit "Recommended" unbroken`,
+  );
+
+  // Two prose columns both exceeding 780px single-line width still diverge proportionally.
+  const twoProse = computeTableLayout(
+    tableNode(
+      [
+        "| Shorter prose | Much longer prose |",
+        "| --- | --- |",
+        `| ${"Brief summary of the test outcome and baseline metric. ".repeat(3)} | ${"Extensive methodology notes covering split boundaries, paired bootstrap confidence intervals, and full failure trace inspection. ".repeat(5)} |`,
+      ].join("\n"),
+    ),
+  );
+  assert.ok(
+    twoProse.columns[1].widthPct > twoProse.columns[0].widthPct + 5,
+    `longer prose (${twoProse.columns[1].widthPct}%) should beat shorter prose (${twoProse.columns[0].widthPct}%)`,
+  );
+});
+
+test("numeric defaultAlign right-aligns quantities while keeping first-column solo integers left-aligned", () => {
+  // First column of solo integers (1, 2, 3, 4) acts as a categorical/index label -> left.
+  const indexed = computeTableLayout(
+    tableNode(
+      [
+        "| # | Model | Pass rate | Tokens |",
+        "| --- | --- | --- | --- |",
+        "| 1 | Alpha | 93.3% | 1,420 |",
+        "| 2 | Beta | 88.0% | 980 |",
+        "| 3 | Gamma | 91.5% | 1,105 |",
+        "| 4 | Delta | — | 850 |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(indexed.columns[0].defaultAlign, undefined);
+  assert.equal(indexed.columns[1].defaultAlign, undefined);
+  assert.equal(indexed.columns[2].defaultAlign, "right");
+  assert.equal(indexed.columns[3].defaultAlign, "right");
+
+  // First-column years and bare counts stay left by default; non-first count columns right-align.
+  const years = computeTableLayout(
+    tableNode(
+      [
+        "| Year | Revenue | Headcount |",
+        "| --- | --- | --- |",
+        "| 2024 | $1.2M | 12 |",
+        "| 2025 | $2.4M | 28 |",
+        "| 2026 | $4.1M | 45 |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(years.columns[0].defaultAlign, undefined);
+  assert.equal(years.columns[1].defaultAlign, "right");
+  assert.equal(years.columns[2].defaultAlign, "right");
+
+  // Formatted currency/percentage quantities in column 0 still right-align by default.
+  const leadingCurrency = computeTableLayout(
+    tableNode(
+      [
+        "| Amount | Category |",
+        "| --- | --- |",
+        "| $1,240.00 | Housing |",
+        "| $85.50 | Utilities |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(leadingCurrency.columns[0].defaultAlign, "right");
+  assert.equal(leadingCurrency.columns[1].defaultAlign, undefined);
+
+  // Mixed bare integer + formatted quantity in column 0 right-aligns (not an index column).
+  const mixedFirst = computeTableLayout(
+    tableNode(
+      [
+        "| Value | Label |",
+        "| --- | --- |",
+        "| 1 | Base |",
+        "| 2 | Step |",
+        "| $3.50 | Premium |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(mixedFirst.columns[0].defaultAlign, "right");
+
+  // Bare integer counts stay left in column 0 but right-align in non-first columns.
+  const leadingCounts = computeTableLayout(
+    tableNode(
+      [
+        "| # of fruits | Fruit |",
+        "| --- | --- |",
+        "| 12 | Apple |",
+        "| 4 | Banana |",
+        "| 108 | Cherry |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(leadingCounts.columns[0].defaultAlign, undefined);
+
+  const trailingCounts = computeTableLayout(
+    tableNode(
+      [
+        "| Fruit | # of fruits |",
+        "| --- | --- |",
+        "| Apple | 12 |",
+        "| Banana | 4 |",
+        "| Cherry | 108 |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(trailingCounts.columns[0].defaultAlign, undefined);
+  assert.equal(trailingCounts.columns[1].defaultAlign, "right");
+});
+
+test("quantizePercentages demotes excess strictCeil floors cleanly when many columns have hard token floors", () => {
+  // 8 columns each with an unbreakable CamelCase identifier forces floorSum > 100
+  // and exercises selective strictCeil demotion while keeping percentages summing to 100.
+  const dense = computeTableLayout(
+    tableNode(
+      [
+        "| ColA | ColB | ColC | ColD | ColE | ColF | ColG | ColH |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| `LongIdentifierAlpha` notes | `LongIdentifierBeta` notes | `LongIdentifierGamma` notes | `LongIdentifierDelta` notes | `LongIdentifierEpsilon` notes | `LongIdentifierZeta` notes | `LongIdentifierEta` notes | `LongIdentifierTheta` plus extra prose description that wraps over multiple lines |",
+        "| `AnotherLongIdentifier` | `SecondLongIdentifier` | `ThirdLongIdentifier` | `FourthLongIdentifier` | `FifthLongIdentifier` | `SixthLongIdentifier` | `SeventhLongIdentifier` | `EighthLongIdentifier` with additional narrative details |",
+      ].join("\n"),
+    ),
+  );
+  assert.equal(dense.columns.length, 8);
+  assert.equal(
+    dense.columns.reduce((sum, c) => sum + c.widthPct, 0),
+    100,
+  );
+  for (const col of dense.columns) {
+    assert.ok(col.widthPct >= 10, `expected balanced width >= 10%, got ${col.widthPct}%`);
+  }
+});
