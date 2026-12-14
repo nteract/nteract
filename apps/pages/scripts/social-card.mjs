@@ -25,6 +25,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
+import { BRAND_MARK_FOREGROUND } from "../shared/brand-mark.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { brandCardKey } from "../worker/site-tags.ts";
 
@@ -32,10 +33,11 @@ export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
 
 const app = fileURLToPath(new URL("..", import.meta.url));
-/** The nteract logo drawn for dark backgrounds, in a full checkout. A
- * Pages-only checkout passes `--logo`. */
-const DEFAULT_LOGO = path.join(app, "../../logo-dark.svg");
 const DEFAULT_MODULE = path.join(app, "shared/social-card.ts");
+
+// Frame the P and all three cursors without the app icon's slate tile or padding.
+const pagesMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="92 108 328 328" fill="none">${BRAND_MARK_FOREGROUND}</svg>`;
+const DEFAULT_LOGO = `data:image/svg+xml;base64,${Buffer.from(pagesMark).toString("base64")}`;
 
 /** @type {Record<string, string | undefined>} */
 const LOGO_TYPES = {
@@ -149,8 +151,9 @@ function writersTable() {
 
 /** The card as a page: fixed text and drawing, `name` and `logo` (a data
  * URL) escaped into it. It loads nothing.
- * @param {{name?: string, logo: string}} options */
-export function cardHtml({ name = PRODUCT_NAME, logo }) {
+ * @param {{name?: string, logo?: string}} options */
+export function cardHtml({ name = PRODUCT_NAME, logo: customLogo } = {}) {
+  const logo = customLogo === undefined ? DEFAULT_LOGO : customLogo;
   if (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(logo ?? ""))
     throw new Error("The card's logo must be an image data URL");
   const product = escapeHtml(name);
@@ -176,6 +179,11 @@ export function cardHtml({ name = PRODUCT_NAME, logo }) {
   h1 { margin-top: 30px; font-size: 76px; line-height: 1; font-weight: 800; letter-spacing: -0.035em; white-space: nowrap; }
   .line { margin-top: 26px; font-size: 52px; line-height: 1.34; font-weight: 700; letter-spacing: -0.025em; white-space: nowrap; }
   .line mark { display: inline-block; padding: 0 12px; margin-left: -12px; border-radius: 6px; background: #86efac; color: #052e16; line-height: 1.22; }
+  /* Keep the original left-aligned layout for deployments supplying their own logo. */
+  .block.pages { align-items: center; text-align: center; }
+  .pages .logo { height: 164px; }
+  .pages h1 { margin-top: 16px; }
+  .pages .line mark { margin-left: 0; }
   /* A Page has no frame: only its content is drawn, turned about its top corner nearest the middle. */
   .page { position: absolute; top: 92px; }
   .page.left { left: -240px; width: ${leftEdge + 240}px; transform-origin: top right; transform: rotate(${PAGE_TILT}deg); }
@@ -210,7 +218,7 @@ export function cardHtml({ name = PRODUCT_NAME, logo }) {
     <div class="note"><mark style="background:#fbd452">We let the agent plot this data.</mark><span class="caret" style="background:#ff6fae"></span></div>
     <div class="chart">${barsSvg()}</div>
   </div>
-  <div class="words"><div class="block">
+  <div class="words"><div class="block${customLogo === undefined ? " pages" : ""}">
     <img class="logo" alt="" src="${logo}">
     <h1>Meet ${product}</h1>
     <p class="line">Your team and<br><mark>your agents</mark><br>write together.</p>
@@ -398,8 +406,8 @@ export const SOCIAL_CARD_BASE64 =
 
 /** @param {string[]} argv */
 function readArguments(argv) {
-  /** @type {{logo: string, name: string, png: string | null}} */
-  const options = { logo: DEFAULT_LOGO, name: PRODUCT_NAME, png: null };
+  /** @type {{logo?: string, name: string, png: string | null}} */
+  const options = { name: PRODUCT_NAME, png: null };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (!["--logo", "--name", "--png"].includes(flag) || argv[i + 1] === undefined)
@@ -411,7 +419,10 @@ function readArguments(argv) {
 
 async function main() {
   const options = readArguments(process.argv.slice(2));
-  const html = cardHtml({ name: options.name, logo: logoDataUrl(options.logo) });
+  const html = cardHtml({
+    name: options.name,
+    logo: options.logo === undefined ? undefined : logoDataUrl(options.logo),
+  });
   const png = encodePalettePng(await renderCard(html), CARD_WIDTH, CARD_HEIGHT);
   const target = options.png ?? DEFAULT_MODULE;
   writeFileSync(target, options.png ? png : cardModule(png));
