@@ -163,6 +163,7 @@ const bundle = await build({
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +
             "export const SourcesLine = pick('SourcesLine', () => null);\n" +
             "export const SubPages = pick('SubPages', () => null);\n" +
+            "export const PageFootnotes = pick('PageFootnotes', () => null);\n" +
             "export const ProjectPages = pick('ProjectPages', RealProjectPages);\n" +
             "export const PageTitleInput = pick('PageTitleInput', RealPageTitleInput);\n" +
             "export const PageWorkspace = pick('PageWorkspace', RealPageWorkspace);\n" +
@@ -1731,18 +1732,21 @@ const cleanUp = (t) =>
     history.replaceState(null, "", "/");
   });
 
-test("subpage navigation comes between the title and sources in reading order", async (t) => {
+test("subpage navigation stays between the title and a single sources row after updates", async (t) => {
   cleanUp(t);
   globalThis.__editor = {
     ...editorSurface,
     SubPages: () => createElement("nav", { "aria-label": "Sub-pages" }),
     SourcesLine: () => createElement("div", { "aria-label": "Sources" }),
   };
-  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  const session = fakeSession(ROADMAP, "one", "Roadmap");
+  globalThis.__openPage = async () => session;
   history.replaceState(null, "", `/p/${ROADMAP}`);
   await boot(signedIn, { ...catalog, read_page: { kind: "page", breadcrumbs: [] } });
   const menu = await until(() => document.querySelector('nav[aria-label="Sub-pages"]'));
   assert.ok(menu);
+  await act(() => session.rename("Roadmap v2"));
+  assert.equal(document.querySelectorAll('article [aria-label="Sources"]').length, 1);
   assert.ok(menu.previousElementSibling.matches(".document-title"));
   assert.equal(menu.nextElementSibling.getAttribute("aria-label"), "Sources");
 });

@@ -233,7 +233,7 @@ export function PageWorkspace({
             )}
           {editor.SourcesLine && (
             <editor.SourcesLine
-              key={session.pageId}
+              key={`sources-line-${session.pageId}`}
               session={session}
               onOpen={openSources}
               open={sourcesOpen}
