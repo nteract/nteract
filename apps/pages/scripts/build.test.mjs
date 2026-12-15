@@ -287,6 +287,7 @@ for (const fails of [true, false])
             readFileSync(new URL("../viewer/index.html", import.meta.url), "utf8"),
           );
           write("viewer/connect-agent.ts", "export {};");
+          write("viewer/connect-agent.css", "");
         }
         write("dist/build-receipt.json", JSON.stringify({ fingerprint: { sha256: "source-A" } }));
         write("dist/index.js", "source-A bundle");
@@ -1128,6 +1129,7 @@ test("_headers caches exactly the hashed files as immutable", () => {
   for (const file of [
     "public/index.html",
     "public/connect.js",
+    "public/connect.css",
     "public/app.js",
     "public/chunks/x.js",
   ])

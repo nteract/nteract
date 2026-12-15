@@ -76,7 +76,7 @@ test("setup is public, uses configured destinations, and never reflects credenti
     "https://anaconda.com/app/profile/api-keys",
   );
   assert.equal(dom.querySelectorAll("input, textarea, form").length, 0);
-  assert.equal(dom.querySelectorAll("[data-copy][hidden]").length, 14);
+  assert.equal(dom.querySelectorAll("[data-copy][hidden]").length, 15);
   assert.equal(dom.getElementById("oauth-endpoint").textContent, origin + "/mcp");
   assert.equal(dom.getElementById("kilo-config").textContent, kiloConfig(origin));
   assert.equal(dom.getElementById("kilo-api-key-config").textContent, kiloApiKeyConfig(origin));
@@ -137,8 +137,8 @@ test("Claude Code has its own recipe, and the generic block no longer names it",
   const response = await worker.fetch(new Request(origin + "/connect"), env);
   const dom = new JSDOM(await response.text()).window.document;
   const recipe = dom.getElementById("claude-code");
-  assert.equal(recipe.tagName, "DETAILS");
-  assert.equal(recipe.querySelector("summary").textContent, "Claude Code");
+  assert.equal(recipe.tagName, "SECTION");
+  assert.equal(recipe.querySelector(".setup-panel-title").textContent, "Claude Code");
   assert.ok(dom.querySelector('section[aria-labelledby="setup-client"]').contains(recipe));
   for (const id of ["claude-code-helper", "claude-code-add"]) {
     assert.ok(recipe.contains(dom.getElementById(id)), id);
@@ -163,7 +163,7 @@ test("Claude Code has its own recipe, and the generic block no longer names it",
     "on every connection and gives it 10 seconds",
     "doesn't fall back to OAuth",
     "folder-trust prompt",
-    "It writes your key into ~/.claude.json",
+    "writes your key into ~/.claude.json",
     'reports "Needs authentication"',
     "Configuration alone doesn't verify access",
   ])
@@ -171,7 +171,7 @@ test("Claude Code has its own recipe, and the generic block no longer names it",
   assert.ok(!dom.getElementById("save-key-command").textContent.includes("claude"));
   // The generic block is for clients without a header helper.
   const other = dom.getElementById("other-client");
-  assert.equal(other.querySelector("summary").textContent, "Other MCP clients");
+  assert.equal(other.querySelector(".setup-panel-title").textContent, "Other client");
   assert.equal(other.textContent.includes("Claude Code"), false);
   assert.ok(other.contains(dom.getElementById("mcp-headers")));
 });
@@ -204,14 +204,11 @@ test("setup exposes account-safe saving and reload-before-verification outside c
     check.querySelector("strong").textContent,
     "Reload MCP or start a new session, then call list_pages from that session.",
   );
-  for (const fact of [
-    "A config file or a client status label alone doesn't verify access",
-    "quota.count counts active owned Pages, excluding shared Pages",
-    "quota.trash_count counts your trashed Pages separately",
-    "no content edit time is recorded, including for new Pages and legacy Pages",
-    "don't invent an edit timestamp",
-  ])
+  for (const fact of ["A config file or a client status label alone doesn't verify access"])
     assert.ok(check.textContent.includes(fact), fact);
+  // API field schema details belong in /llms/reading.txt, not the human onboarding page.
+  assert.equal(check.textContent.includes("quota.count"), false);
+  assert.equal(check.textContent.includes("content_updated_at"), false);
   assert.ok(
     dom.body.textContent.includes("Anaconda User Resources permissions, not just Pages access"),
   );
@@ -227,7 +224,6 @@ test("setup exposes account-safe saving and reload-before-verification outside c
     "email only when the provider supplies a verified email",
     "not expiry",
     "does not replace MCP reload and list_pages verification",
-    "pending creations and lifecycle reservations in owned catalog slots",
   ])
     assert.ok(check.textContent.includes(fact), fact);
 });
@@ -405,6 +401,80 @@ test("/connect includes a compact CIMD disclosure only when client metadata disc
   const authsuText = authsuDetails.textContent.replace(/\s+/g, " ");
   assert.ok(authsuText.includes("Access tokens last 15 minutes"));
   assert.doesNotMatch(authsuText, /offline_access|30-second reuse window/);
+  // authsu uses its own authorization server, so /connect must not warn that
+  // Pages' metadata egress is disabled.
+  assert.doesNotMatch(
+    authsuDom.body.textContent,
+    /Client metadata discovery is disabled on this server/,
+  );
+  assert.ok(authsuDom.getElementById("codex"));
+});
+
+test("OAuth-only /connect (Kilo + CIMD) offers a client-first picker with Codex OAuth and Enterprise ChatGPT guidance", async () => {
+  const response = await worker.fetch(new Request(origin + "/connect"), {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_KILO_APP_URL: "https://app.kilo.ai",
+    PAGES_OAUTH_METADATA_EGRESS: "public-https",
+  });
+  assert.equal(response.status, 200);
+  const dom = new JSDOM(await response.text()).window.document;
+  const tabIds = [...dom.querySelectorAll("[data-client-tab]")].map((b) => b.dataset.clientTab);
+  assert.deepEqual(tabIds, [
+    "kilo",
+    "chatgpt",
+    "codex",
+    "claude",
+    "claude-code",
+    "opencode",
+    "other-client",
+  ]);
+  // Branded clients carry inline SVG marks with unique ids; Other is plain text.
+  for (const id of ["kilo", "chatgpt", "codex", "claude", "claude-code", "opencode"]) {
+    assert.ok(dom.querySelector(`#tab-${id} svg.setup-tab-icon`), id);
+  }
+  const allIds = [...dom.querySelectorAll("[id]")].map((el) => el.id);
+  assert.equal(new Set(allIds).size, allIds.length, "all element ids must be unique");
+  // Tabs start hidden without script so no-JS browsers see stacked panels only.
+  assert.equal(dom.querySelector(".setup-tabs").hidden, true);
+  // Codex OAuth panel documents Desktop Authenticate + Tools unavailable + CLI commands.
+  const codex = dom.getElementById("codex");
+  assert.ok(codex);
+  assert.equal(
+    dom.getElementById("codex-oauth-add").textContent,
+    `codex mcp add pages --url ${origin}/mcp`,
+  );
+  assert.equal(dom.getElementById("codex-oauth-login").textContent, "codex mcp login pages");
+  assert.match(dom.getElementById("codex-oauth-config").textContent, /\[mcp_servers\.pages\]/);
+  // OpenCode OAuth panel documents OpenCode 2 CLI + config.
+  const opencode = dom.getElementById("opencode");
+  assert.ok(opencode);
+  assert.equal(
+    dom.getElementById("opencode-oauth-add").textContent,
+    `opencode mcp add pages --global --url ${origin}/mcp`,
+  );
+  assert.equal(dom.getElementById("opencode-oauth-login").textContent, "opencode mcp auth pages");
+  assert.match(dom.getElementById("opencode-oauth-config").textContent, /"servers"/);
+  const codexText = codex.textContent.replace(/\s+/g, " ");
+  for (const fact of [
+    "Enterprise ChatGPT",
+    'no separate "choose OAuth" toggle',
+    "click Authenticate",
+    "Tools unavailable",
+  ])
+    assert.ok(codexText.includes(fact), fact);
+  // ChatGPT panel points Enterprise users to Codex and warns against pasting prompts in chat.
+  const chatgpt = dom.getElementById("chatgpt");
+  assert.ok(chatgpt.querySelector('a[href="#codex"]'));
+  assert.match(
+    chatgpt.textContent,
+    /Pasting setup prompts into ChatGPT chat cannot configure connectors/,
+  );
+  // Generic coding-agent prompt lives under Advanced & reference, not at the top.
+  const advanced = dom.querySelector('section[aria-labelledby="setup-advanced"]');
+  assert.ok(advanced.contains(dom.getElementById("setup-prompt")));
+  // API field schema details stay out of human /connect onboarding.
+  assert.equal(dom.body.textContent.includes("quota.count"), false);
+  assert.equal(dom.body.textContent.includes("content_updated_at"), false);
 });
 
 test("/connect adopts deployment brand marks under its CSP", async () => {
