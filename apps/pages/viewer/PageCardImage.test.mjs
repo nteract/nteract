@@ -135,3 +135,8 @@ test("card-image.css fits the full 4:3 width on grid cards while keeping 16:9 ho
   assert.match(css, /\.page-card-image\s*\{[^}]*background:\s*var\(--card\);/s);
   assert.match(css, /\.page-link-card-preview\s+\.page-card-image\s*\{[^}]*object-fit:\s*cover;/s);
 });
+
+test("card table cells keep whole words instead of inheriting overflow-wrap: anywhere", () => {
+  const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  assert.match(css, /\.page-card-doc\s+table\s*\{[^}]*overflow-wrap:\s*break-word;/s);
+});
