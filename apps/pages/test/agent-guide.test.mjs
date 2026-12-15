@@ -799,6 +799,12 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
     assert.doesNotMatch(claude, /Access tokens last 10 minutes|Access tokens last 15 minutes/);
     assert.match(chatgpt, /\/llms\/connect\/codex\.txt/);
     assert.match(chatgpt, /ChatGPT cannot add its own MCP connectors/);
+    if (discovery) {
+      assert.match(claude, /\/connect\/claude-plugin\.zip/);
+      assert.match(claude, /Upload plugin/);
+    } else {
+      assert.doesNotMatch(claude, /\/connect\/claude-plugin\.zip/);
+    }
     if (env.PAGES_KILO_APP_URL) {
       if (discovery) {
         assert.match(codex, /codex mcp add pages --url/);

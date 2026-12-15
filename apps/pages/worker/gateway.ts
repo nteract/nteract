@@ -76,6 +76,7 @@ import {
   withRefusalCode,
 } from "./project-api.ts";
 import { agentGuideResponse } from "../agent-guide.ts";
+import { CLAUDE_PLUGIN_PATH, claudePluginResponse } from "../claude-plugin.ts";
 import { connectAgentResponse } from "../connect-agent.ts";
 import { handleOAuth, mcpAuthChallenge, withAuthsuChallenge } from "./oauth.ts";
 import { handleAccountAuth } from "./account-auth.ts";
@@ -1490,6 +1491,7 @@ const gateway = {
         );
       if (url.pathname === "/connect")
         return await decorateHtmlResponse(await connectAgentResponse(request, env), env, url);
+      if (url.pathname === CLAUDE_PLUGIN_PATH) return claudePluginResponse(request, env);
       if (url.pathname === DEPLOYMENT_THEME_PATH) return deploymentThemeResponse(request, env);
       const brandAsset = deploymentBrandAssetResponse(request, url, env);
       if (brandAsset) return brandAsset;

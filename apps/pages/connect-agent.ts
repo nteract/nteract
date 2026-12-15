@@ -32,6 +32,7 @@ import {
   setupPrompt,
 } from "./agent-client-setup.ts";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
+import { CLAUDE_PLUGIN_PATH, claudePluginFilename } from "./claude-plugin.ts";
 import { DESCRIBED_BY } from "./worker/agent-shell.ts";
 import { siteTags, socialCard } from "./worker/site-tags.ts";
 import { PRODUCT_NAME, tabTitle } from "./shared/product.ts";
@@ -328,6 +329,16 @@ ${clientPicker("Choose your coding agent", localTabs)}
       <pre class="setup-value"><code id="codex-oauth-add">${escapeHtml(codexOAuthAddCommand(setup.origin))}</code></pre>
       <button type="button" class="setup-copy" data-copy="codex-oauth-add" data-copy-message="Codex add command copied. Run it in your terminal." hidden>Copy add command</button>
       <p class="setup-note">If your browser doesn't open automatically, run <code>${escapeHtml(codexOAuthLoginCommand)}</code>. Remove any API-key helper or <code>Authorization</code> header on <code>[mcp_servers.pages]</code> before using OAuth.</p>
+    </details>
+    <details class="setup-details" id="claude-oauth"><summary>Claude with OAuth (plugin or connector)</summary>
+      <p>Download the pre-configured plugin for this deployment. It bundles the remote MCP connector with the ${escapeHtml(PRODUCT_NAME)} workflow skill and works across claude.ai web chat, Claude Desktop, Cowork, and synced Claude Code sessions.</p>
+      <p class="setup-actions"><a class="primary setup-action" id="claude-plugin-download" href="${CLAUDE_PLUGIN_PATH}" download="${escapeHtml(claudePluginFilename(setup.origin))}">Download Claude plugin (.zip)</a></p>
+      <ol class="setup-steps">
+        <li>Open <strong>Customize &rarr; Plugins &rarr; Add &rarr; Upload plugin</strong> in claude.ai or the Claude desktop app and drop the downloaded <code>.zip</code> file.</li>
+        <li>Open the installed <strong>${escapeHtml(PRODUCT_NAME)}</strong> plugin, go to <strong>Connectors</strong>, connect <code>pages</code>, and approve access in your browser.</li>
+        <li>Start a new chat or Cowork task and ask: <strong>"List my Pages."</strong></li>
+      </ol>
+      <p class="setup-note">On Team and Enterprise plans, an organization Owner must first add <code>${escapeHtml(setup.endpoint)}</code> (include <code>/mcp</code>, not just the hostname shown on Claude's plugin card) under <strong>Organization settings &rarr; Connectors</strong>, leave client ID and secret blank, and enable it for org members. Prefer a custom connector without the plugin? Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong> and paste <code>${escapeHtml(setup.endpoint)}</code>. <a href="/llms/connect/claude.txt">Full Claude guide</a></p>
     </details>`
         : ""
     }
@@ -443,12 +454,23 @@ function oauthOnlyContent(
         label: "Claude",
         group: "anthropic",
         mark: "claude",
-        body: `        <p class="setup-note">Web, desktop, and mobile — add it in Claude Settings (Claude chat cannot add its own connectors).</p>
+        body: `        <p class="setup-note">Web, desktop, Cowork, and mobile — add via the plugin or Claude Settings (Claude chat cannot add its own connectors).</p>
+        <h4>Upload the ${escapeHtml(PRODUCT_NAME)} plugin (recommended)</h4>
+        <p>Bundles this deployment's MCP connector with the ${escapeHtml(PRODUCT_NAME)} workflow skill. Uploading it to your Claude account makes it available in web chat, Claude Desktop, Cowork, and synced Claude Code sessions.</p>
+        <p class="setup-actions"><a class="primary setup-action" id="claude-plugin-download" href="${CLAUDE_PLUGIN_PATH}" download="${escapeHtml(claudePluginFilename(setup.origin))}">Download Claude plugin (.zip)</a></p>
         <ol class="setup-steps">
-          <li>Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong>.</li>
-          <li>Paste the server URL above and leave client ID and secret blank. Keep the defaults: <strong>Sign in now</strong> and <strong>Use Claude's published identity</strong>.</li>
-          <li>Approve access in your browser, start a new chat, and ask: <strong>"List my Pages."</strong></li>
+          <li>Open <strong>Customize &rarr; Plugins &rarr; Add &rarr; Upload plugin</strong> in claude.ai or the Claude desktop app and drop the downloaded <code>.zip</code> file.</li>
+          <li>Open the installed <strong>${escapeHtml(PRODUCT_NAME)}</strong> plugin, go to <strong>Connectors</strong>, connect <code>pages</code>, and approve access in your browser.</li>
+          <li>Start a new chat or Cowork task and ask: <strong>"List my Pages."</strong></li>
         </ol>
+        <p class="setup-note">On Team and Enterprise Claude plans, an organization Owner must first add <code>${escapeHtml(setup.endpoint)}</code> (include <code>/mcp</code>, not just the hostname shown on Claude's plugin card) under <strong>Organization settings &rarr; Connectors</strong>, leave client ID and secret blank, and enable it for org members.</p>
+        <details class="setup-details" id="claude-custom-connector"><summary>Or add as a custom connector without the plugin</summary>
+          <ol class="setup-steps">
+            <li>Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong>.</li>
+            <li>Paste the server URL above and leave client ID and secret blank. Keep the defaults: <strong>Sign in now</strong> and <strong>Use Claude's published identity</strong>.</li>
+            <li>Approve access in your browser, start a new chat, and ask: <strong>"List my Pages."</strong></li>
+          </ol>
+        </details>
         <p class="setup-note"><a href="/llms/connect/claude.txt">Full Claude guide</a></p>`,
       },
       {
@@ -464,6 +486,7 @@ function oauthOnlyContent(
           <li>Inside Claude Code, run <code>/mcp</code>, select <code>pages</code>, and approve access in your browser.</li>
           <li>Reload MCP or start a new session, then ask: <strong>"List my Pages."</strong></li>
         </ol>
+        <p class="setup-note">Already uploaded the <a href="#claude">${escapeHtml(PRODUCT_NAME)} Claude plugin</a> to your Claude account? It syncs to Claude Code on the next session start (run <code>/reload-plugins</code> in an open session, then <code>/mcp</code>). Or extract <a href="${CLAUDE_PLUGIN_PATH}" download="${escapeHtml(claudePluginFilename(setup.origin))}">the plugin archive</a> into its own folder: <code>unzip ${escapeHtml(claudePluginFilename(setup.origin))} -d pages-plugin &amp;&amp; claude --plugin-dir ./pages-plugin</code>.</p>
         <details class="setup-details"><summary>Let Claude Code configure this for you</summary>
           <p class="setup-note">Paste into Claude Code. The prompt already includes the server URL and command — no web fetch needed.</p>
           <pre class="setup-value setup-prose"><code id="setup-prompt-claude-code">${escapeHtml(setupPrompt(setup.origin, provider, { client: "claude-code", metadataEnabled, authsuOAuth: susu }))}</code></pre>
