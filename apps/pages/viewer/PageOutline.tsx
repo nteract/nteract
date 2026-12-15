@@ -295,8 +295,8 @@ export function PageOutline({
   };
 
   return (
-    <aside className="page-outline" aria-label="Document outline" data-testid="page-outline">
-      <nav className="page-outline-panel" aria-label="Table of contents">
+    <div className="page-outline">
+      <nav className="page-outline-panel" aria-label="Table of contents" data-testid="page-outline">
         <div className="page-outline-header">
           <button
             type="button"
@@ -337,6 +337,6 @@ export function PageOutline({
           })}
         </ul>
       </nav>
-    </aside>
+    </div>
   );
 }

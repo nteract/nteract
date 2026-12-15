@@ -471,15 +471,27 @@
     0 0 0 3px var(--peer-color, var(--ring));
 }
 
-/* Hide the floating left outline when there is no left gutter or when the
-   right Comments panel shifts the document left. */
+/* Docked Comments and Sources compute --document-left in style.css. Measure
+   that gutter after the outline's left inset, so expanding the panel or
+   resizing the window never pushes the outline over the Page. */
+.app:has(> .document.with-comments) .page-outline {
+  container: outline-gutter / inline-size;
+  max-width: calc(var(--document-left) - 16px);
+}
+
+@container outline-gutter (width < 212px) {
+  .page-outline-panel {
+    display: none;
+  }
+}
+
 @media screen and (max-width: 1440px) {
   .page-outline {
     display: none;
   }
 }
 
-.app:has(> .document.with-comments) .page-outline {
+.app:has(> .document > .comments-review[open]) .page-outline {
   display: none;
 }
 
