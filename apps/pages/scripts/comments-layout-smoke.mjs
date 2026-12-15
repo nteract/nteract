@@ -14,7 +14,9 @@ import { COMMENTS_SHEET_QUERY } from "../viewer/comments-layout.ts";
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-comments-layout";
 const label = process.env.PAGES_LAYOUT_LABEL || "layout";
-const WIDTHS = [2560, 1920, 1536, 1440, 1366, 1280, 1180, 1100, 901, 800];
+const WIDTHS = [
+  2560, 1988, 1987, 1920, 1728, 1668, 1667, 1536, 1440, 1366, 1280, 1180, 1100, 901, 800, 390,
+];
 // Mirrors style.css: Page box, panel widths, and the 24px viewport margin.
 const PAGE_WIDTH = 1056,
   PAGE_PADDING = 24,
@@ -129,12 +131,14 @@ function measure(target) {
       bottom: Math.max(...lines.map((rect) => rect.bottom)),
     };
     const panel = document.getElementById("page-comments");
+    const outline = document.querySelector(".page-outline-panel");
     return {
       viewport,
       sheetQuery: matchMedia(sheetQuery).matches,
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
       article: box(article.getBoundingClientRect()),
+      outline: outline?.getClientRects().length ? box(outline.getBoundingClientRect()) : null,
       text: box({ ...text, width: text.right - text.left }),
       // The text column is wg-content's content box. Its inline padding is
       // room for a line-edge caret outside that column (wordgard.css).
@@ -188,6 +192,12 @@ function checkDocked(name, state, expanded) {
     `${at}: no horizontal scroll (${state.scrollWidth} > ${state.clientWidth})`,
   );
   const expected = expectedLayout(state.viewport, expanded);
+  // The fixed outline needs its 16px inset and its full 212px width before
+  // the Page box. The Page's own padding keeps heading controls clear.
+  const fits = expected.articleLeft - PAGE_PADDING >= 16 + 212;
+  check(Boolean(state.outline) === fits, `${at}: outline should be ${fits ? "visible" : "hidden"}`);
+  if (state.outline)
+    check(state.outline.right <= state.article.left - PAGE_PADDING, `${at}: outline covers Page`);
   for (const [field, actual] of [
     ["panelWidth", state.panel.width],
     ["panelLeft", state.panel.left],
@@ -211,6 +221,8 @@ async function closeComments(target) {
 async function checkWidth(target, name, screenshot) {
   await closeComments(target);
   const closed = await measure(target);
+  const showOutline = closed.viewport > 1440;
+  check(Boolean(closed.outline) === showOutline, `${name}: closed outline visibility`);
   await screenshot(`${name}-closed`);
   await press(target, "Comments");
   await expect(target.locator("#page-comments")).toBeVisible();
@@ -225,6 +237,7 @@ async function checkWidth(target, name, screenshot) {
     closedWidth: closed.article.width,
     openWidth: open.article.width,
     textRight: open.text.right,
+    outline: open.outline,
     panel: open.panel,
     sheet: open.sheet,
   });
@@ -244,6 +257,7 @@ async function checkWidth(target, name, screenshot) {
       articleLeft: expanded.article.left,
       articleWidth: expanded.article.width,
       textRight: expanded.text.right,
+      outline: expanded.outline,
       panel: expanded.panel,
     };
     checkDocked(name, expanded, true);
@@ -300,7 +314,13 @@ try {
   await expect(page.locator(".account-actions")).toBeVisible();
   const created = await mutate("create_page", {
     title: "Comments layout QA",
-    markdown: [paragraph, paragraph, "A passage for discussion sits here.", paragraph].join("\n\n"),
+    markdown: [
+      "## Reading",
+      paragraph,
+      "A passage for discussion sits here.",
+      "## Discussion",
+      paragraph,
+    ].join("\n\n"),
   });
   pageId = created.page_id;
   report.pageId = pageId;
@@ -315,6 +335,8 @@ try {
   });
   await page.goto(origin + "/p/" + pageId);
   await expect(page.locator("wg-content").first()).toContainText("reading column");
+  const outline = page.getByRole("navigation", { name: "Table of contents" });
+  await expect(outline).toBeVisible();
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 1000 });
@@ -322,6 +344,23 @@ try {
       page.screenshot({ path: `${output}/${label}-${name}.png` }),
     );
   }
+
+  // Resize from the phone sheet to a docked panel without closing Comments.
+  // Heading links should still work, and review takes over the whole workspace.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator(":root.dark")).toBeVisible();
+  await page.screenshot({ path: `${output}/${label}-390-dark.png` });
+  await page.setViewportSize({ width: 1728, height: 1000 });
+  await expect(outline).toBeVisible();
+  await page.screenshot({ path: `${output}/${label}-1728-dark.png` });
+  await outline.getByRole("link", { name: "Discussion" }).click();
+  await expect(page).toHaveURL(/#discussion$/);
+  await expect(page.locator("#page-comments")).toBeVisible();
+  await press(page, "Review open threads");
+  await expect(outline).toBeHidden();
+  await press(page, "Exit review");
+  await expect(outline).toBeVisible();
+  await page.emulateMedia({ colorScheme: null });
 
   // Comment on selection opens the inline composer beside the passage. The
   // thread panel stays closed, the Page does not move under the writer, and
