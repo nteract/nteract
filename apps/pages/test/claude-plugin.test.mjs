@@ -13,11 +13,28 @@ import worker from "../worker/gateway.ts";
 
 function unzipEntries(bytes) {
   const script = `
-import io, json, sys, zipfile
+import base64, io, json, struct, sys, zipfile, zlib
 with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()), "r") as zf:
     bad = zf.testzip()
     assert bad is None, f"CRC mismatch on {bad}"
-    print(json.dumps({name: zf.read(name).decode("utf-8") for name in zf.namelist()}))
+    out = {}
+    for name in zf.namelist():
+        raw = zf.read(name)
+        if name.endswith(".png"):
+            assert raw[:8] == b"\\x89PNG\\r\\n\\x1a\\n", f"invalid PNG header in {name}"
+            w, h = struct.unpack(">II", raw[16:24])
+            pos = 8
+            while pos < len(raw):
+                length = struct.unpack(">I", raw[pos:pos+4])[0]
+                chunk = raw[pos+4:pos+8+length]
+                crc = struct.unpack(">I", raw[pos+8+length:pos+12+length])[0]
+                assert crc == (zlib.crc32(chunk) & 0xffffffff), f"bad PNG CRC in {name}"
+                pos += 12 + length
+            assert pos == len(raw)
+            out[name] = {"width": w, "height": h, "bytes": len(raw)}
+        else:
+            out[name] = raw.decode("utf-8")
+    print(json.dumps(out))
 `;
   const stdout = execFileSync("python3", ["-c", script], { input: Buffer.from(bytes) });
   return JSON.parse(stdout.toString("utf8"));
@@ -51,11 +68,17 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
     ".mcp.json",
     "skills/pages/SKILL.md",
     "README.md",
+    "logo.png",
   ]);
+  assert.equal(entries["logo.png"].width, 256);
+  assert.equal(entries["logo.png"].height, 256);
 
   const manifest = JSON.parse(entries[".claude-plugin/plugin.json"]);
   assert.equal(manifest.name, "pages");
+  assert.equal(manifest.displayName, "Pages");
   assert.equal(manifest.homepage, `${origin}/connect`);
+  assert.equal(manifest.documentationUrl, `${origin}/connect`);
+  assert.equal(manifest.icon, "./logo.png");
   assert.equal("network" in manifest, false);
   assert.equal("mcpServers" in manifest, false);
   assert.equal("userConfig" in manifest, false);
@@ -74,11 +97,13 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   const skill = entries["skills/pages/SKILL.md"];
   assert.ok(skill.includes(`Deployment: ${origin}`));
   assert.ok(skill.includes(`${origin}/llms.txt`));
+  assert.ok(skill.includes("Not available to org members"));
   assert.ok(skill.includes(`${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters`));
   assert.ok(!skill.includes("${user_config."));
 
   const readme = entries["README.md"];
   assert.ok(readme.includes(`${origin}/mcp`));
+  assert.ok(readme.includes("Not available to org members"));
   assert.ok(
     readme.includes(`unzip ${filename} -d pages-plugin && claude --plugin-dir ./pages-plugin`),
   );
@@ -87,6 +112,29 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
     .trim()
     .split(/\s+/).length;
   assert.ok(proseWords >= 40, `Expected at least 40 prose words in README, got ${proseWords}`);
+});
+
+test("claudePluginArchive adopts deployment brand name, skips default icon on custom mark, and omits documentationUrl on loopback http", () => {
+  const branded = unzipEntries(
+    claudePluginArchive({
+      ...cimdEnv,
+      PAGES_BRAND_NAME: "Quill",
+      PAGES_BRAND_MARK_URL: "https://cdn.example.test/quill.svg",
+    }).bytes,
+  );
+  assert.equal("logo.png" in branded, false);
+  const brandedManifest = JSON.parse(branded[".claude-plugin/plugin.json"]);
+  assert.equal(brandedManifest.displayName, "Quill");
+  assert.equal("icon" in brandedManifest, false);
+
+  const loopback = unzipEntries(
+    claudePluginArchive({
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "http://127.0.0.1:9894",
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    }).bytes,
+  );
+  const loopbackManifest = JSON.parse(loopback[".claude-plugin/plugin.json"]);
+  assert.equal("documentationUrl" in loopbackManifest, false);
 });
 
 test("claudePluginFilename sanitizes hostnames cleanly", () => {

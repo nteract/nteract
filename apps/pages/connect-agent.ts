@@ -338,7 +338,7 @@ ${clientPicker("Choose your coding agent", localTabs)}
         <li>Open the installed <strong>${escapeHtml(PRODUCT_NAME)}</strong> plugin, go to <strong>Connectors</strong>, connect <code>pages</code>, and approve access in your browser.</li>
         <li>Start a new chat or Cowork task and ask: <strong>"List my Pages."</strong></li>
       </ol>
-      <p class="setup-note">Prefer a custom connector without the plugin? Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong> and paste the server URL above (leave client ID and secret blank). On Team and Enterprise plans, an Owner adds the connector for the organization first. <a href="/llms/connect/claude.txt">Full Claude guide</a></p>
+      <p class="setup-note">On Team and Enterprise plans, an organization Owner must first add <code>${escapeHtml(setup.endpoint)}</code> (include <code>/mcp</code>, not just the hostname shown on Claude's plugin card) under <strong>Organization settings &rarr; Connectors</strong>, leave client ID and secret blank, and enable it for org members. Prefer a custom connector without the plugin? Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong> and paste <code>${escapeHtml(setup.endpoint)}</code>. <a href="/llms/connect/claude.txt">Full Claude guide</a></p>
     </details>`
         : ""
     }
@@ -463,7 +463,7 @@ function oauthOnlyContent(
           <li>Open the installed <strong>${escapeHtml(PRODUCT_NAME)}</strong> plugin, go to <strong>Connectors</strong>, connect <code>pages</code>, and approve access in your browser.</li>
           <li>Start a new chat or Cowork task and ask: <strong>"List my Pages."</strong></li>
         </ol>
-        <p class="setup-note">On Team and Enterprise Claude plans, an Owner adds the connector for the organization before members connect their own account.</p>
+        <p class="setup-note">On Team and Enterprise Claude plans, an organization Owner must first add <code>${escapeHtml(setup.endpoint)}</code> (include <code>/mcp</code>, not just the hostname shown on Claude's plugin card) under <strong>Organization settings &rarr; Connectors</strong>, leave client ID and secret blank, and enable it for org members.</p>
         <details class="setup-details" id="claude-custom-connector"><summary>Or add as a custom connector without the plugin</summary>
           <ol class="setup-steps">
             <li>Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong>.</li>

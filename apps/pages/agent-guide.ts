@@ -668,7 +668,10 @@ Customize -> Plugins -> Add -> Upload plugin and drop the ZIP file, then open
 the installed plugin's Connectors tab to connect \`pages\` via browser OAuth.
 Uploading to a claude.ai account also syncs the plugin to Claude Code on next
 session start (run /reload-plugins in an open session, then /mcp). On Team and
-Enterprise plans, an Owner adds the connector for the organization first.
+Enterprise plans, an organization Owner must first add the full MCP URL
+${origin}/mcp (including /mcp — Claude's plugin card displays only the bare
+hostname) under Organization settings -> Connectors, leave Client ID and Client
+Secret blank, and enable it for org members.
 
 `
     : "";
