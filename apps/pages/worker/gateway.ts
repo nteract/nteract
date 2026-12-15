@@ -1410,14 +1410,32 @@ export default {
           service: "nteract-pages-native",
           event: "config.secrets_unavailable",
           reason: error.message,
+          transient: error.transient,
           timestamp: new Date().toISOString(),
         });
+        const retryAfterSeconds = error.retryAfterSeconds ?? 5;
         return withTransportSecurity(
           request,
-          Response.json(
-            { error: "Pages is misconfigured", code: "server_misconfigured" },
-            { status: 500, headers: { "cache-control": "no-store" } },
-          ),
+          error.transient
+            ? Response.json(
+                {
+                  error: "Pages is temporarily unavailable",
+                  code: "secrets_unavailable",
+                  retryable: true,
+                  retry_after_ms: retryAfterSeconds * 1000,
+                },
+                {
+                  status: 503,
+                  headers: {
+                    "cache-control": "no-store",
+                    "retry-after": String(retryAfterSeconds),
+                  },
+                },
+              )
+            : Response.json(
+                { error: "Pages is misconfigured", code: "server_misconfigured" },
+                { status: 500, headers: { "cache-control": "no-store" } },
+              ),
         );
       }
       const misconfigured = sessionKeysFailure(secured);
