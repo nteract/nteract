@@ -493,3 +493,32 @@ test("/connect adopts deployment brand marks under its CSP", async () => {
   assert.match(html, /src="\/brand-mark\.svg\?v=[0-9a-f]{8}"/);
   assert.match(html, /src="\/brand-mark-dark\.svg\?v=[0-9a-f]{8}"/);
 });
+
+test("/connect links /connect/claude-plugin.zip only when Claude OAuth discovery is enabled", async () => {
+  // Disabled on keyed or Kilo OAuth-only without CIMD egress.
+  for (const extra of [{}, { PAGES_KILO_APP_URL: "https://kilo.example" }]) {
+    const response = await worker.fetch(new Request(origin + "/connect"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      ...extra,
+    });
+    const dom = new JSDOM(await response.text()).window.document;
+    assert.equal(dom.getElementById("claude-plugin-download"), null);
+  }
+
+  // Enabled on keyed+CIMD, Kilo+CIMD, and authsu deployments.
+  for (const extra of [
+    { PAGES_OAUTH_METADATA_EGRESS: "public-https" },
+    { PAGES_KILO_APP_URL: "https://kilo.example", PAGES_OAUTH_METADATA_EGRESS: "public-https" },
+    { PAGES_AUTHSU_URL: "https://auth.example.org" },
+  ]) {
+    const response = await worker.fetch(new Request(origin + "/connect"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      ...extra,
+    });
+    const dom = new JSDOM(await response.text()).window.document;
+    const link = dom.getElementById("claude-plugin-download");
+    assert.ok(link);
+    assert.equal(link.getAttribute("href"), "/connect/claude-plugin.zip");
+    assert.equal(link.getAttribute("download"), "pages-page10-runtimed-run-plugin.zip");
+  }
+});

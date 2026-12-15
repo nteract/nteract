@@ -1,5 +1,6 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
+import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
 import {
   DATA_FORMAT_ADVICE,
   IMAGE_TRANSFER_PATHS,
@@ -655,6 +656,22 @@ ${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 function claudeConnectGuide(ctx: GuideContext) {
   const { env, origin, authsuOAuth, part } = ctx;
   const clientDiscovery = authsuOAuth || metadataEgressConfigured(env);
+  const pluginSection = claudePluginEnabled(env)
+    ? `### Claude plugin (web, desktop, Cowork, and synced Claude Code)
+
+Download the pre-configured plugin ZIP for this deployment at:
+${origin}${CLAUDE_PLUGIN_PATH}
+
+It bundles \`.mcp.json\` pointing at ${origin}/mcp with the ${PRODUCT_NAME}
+workflow skill (\`skills/pages/SKILL.md\`). In claude.ai or Claude Desktop, open
+Customize -> Plugins -> Add -> Upload plugin and drop the ZIP file, then open
+the installed plugin's Connectors tab to connect \`pages\` via browser OAuth.
+Uploading to a claude.ai account also syncs the plugin to Claude Code on next
+session start (run /reload-plugins in an open session, then /mcp). On Team and
+Enterprise plans, an Owner adds the connector for the organization first.
+
+`
+    : "";
   return `# ${PRODUCT_NAME}: Connect Claude and Claude Code
 
 ${instructionsSource(origin)}
@@ -664,7 +681,7 @@ parallel. **Reload MCP or start a new session, then call list_pages from that
 session.** Only a successful list_pages call proves the connection works;
 configuration alone is not verification.
 
-${part.claudeApiKeySection}### Claude (web, desktop, mobile and Claude Code OAuth)
+${part.claudeApiKeySection}${pluginSection}### Claude (web, desktop, mobile and Claude Code OAuth)
 
 ${clientDiscovery ? "" : "Client metadata discovery is disabled on this server. Ask the operator to enable discovery before using a metadata-based recipe.\n\n"}The client starts OAuth — ${origin}/connect has no sign-in button. Claude web,
 desktop, and mobile cannot add their own connectors from chat; the human adds
