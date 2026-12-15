@@ -687,10 +687,21 @@ ${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 function codexConnectGuide(ctx: GuideContext) {
   const { env, origin, provider, authsuOAuth, part } = ctx;
   const clientDiscovery = authsuOAuth || metadataEgressConfigured(env);
-  const discoveryWarning =
-    !provider.apiKey && !clientDiscovery
-      ? "Client metadata discovery is disabled on this server. Ask the operator to enable discovery before connecting Codex by OAuth.\n\n"
-      : "";
+  if (!provider.apiKey && !clientDiscovery) {
+    return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI
+
+${instructionsSource(origin)}
+
+Client metadata discovery is disabled on this server, and this deployment has
+no API keys. Codex authenticates with OAuth via its client ID metadata document
+(CIMD), so Codex cannot connect until the operator enables client metadata
+discovery on this deployment.
+
+Use a configured client such as Kilo (${origin}/llms/connect/kilo.txt) or
+ChatGPT (${origin}/llms/connect/chatgpt.txt), or see ${origin}/llms/connect.txt
+for operator requirements.
+${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
+  }
   const keyedOAuthSection =
     provider.apiKey && clientDiscovery
       ? `### Codex Desktop / CLI (OAuth)
@@ -714,7 +725,7 @@ parallel. **Reload MCP or start a new session, then call list_pages from that
 session.** Only a successful list_pages call proves the connection works;
 configuration alone is not verification.
 
-${discoveryWarning}${part.codexSection}${keyedOAuthSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
+${part.codexSection}${keyedOAuthSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 }
 
 function chatgptConnectGuide(ctx: GuideContext) {

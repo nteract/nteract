@@ -800,11 +800,16 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
     assert.match(chatgpt, /\/llms\/connect\/codex\.txt/);
     assert.match(chatgpt, /ChatGPT cannot add its own MCP connectors/);
     if (env.PAGES_KILO_APP_URL) {
-      assert.match(codex, /codex mcp add pages --url/);
-      assert.match(codex, /codex mcp login pages/);
-      assert.match(codex, /click Authenticate/);
-      assert.match(codex, /Tools unavailable/);
-      assert.match(codex, /Enterprise ChatGPT/);
+      if (discovery) {
+        assert.match(codex, /codex mcp add pages --url/);
+        assert.match(codex, /codex mcp login pages/);
+        assert.match(codex, /click Authenticate/);
+        assert.match(codex, /Tools unavailable/);
+        assert.match(codex, /Enterprise ChatGPT/);
+      } else {
+        assert.doesNotMatch(codex, /codex mcp add pages --url/);
+        assert.match(codex, /cannot connect until the operator enables client metadata/);
+      }
     }
   }
 });

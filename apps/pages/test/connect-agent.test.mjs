@@ -75,7 +75,7 @@ test("setup is public, uses configured destinations, and never reflects credenti
     "https://anaconda.com/app/profile/api-keys",
   );
   assert.equal(dom.querySelectorAll("input, textarea, form").length, 0);
-  assert.equal(dom.querySelectorAll("[data-copy][hidden]").length, 14);
+  assert.equal(dom.querySelectorAll("[data-copy][hidden]").length, 15);
   assert.equal(dom.getElementById("oauth-endpoint").textContent, origin + "/mcp");
   assert.equal(dom.getElementById("kilo-config").textContent, kiloConfig(origin));
   assert.equal(dom.getElementById("kilo-api-key-config").textContent, kiloApiKeyConfig(origin));
@@ -418,7 +418,21 @@ test("OAuth-only /connect (Kilo + CIMD) offers a client-first picker with Codex 
   assert.equal(response.status, 200);
   const dom = new JSDOM(await response.text()).window.document;
   const tabIds = [...dom.querySelectorAll("[data-client-tab]")].map((b) => b.dataset.clientTab);
-  assert.deepEqual(tabIds, ["kilo", "codex", "claude", "claude-code", "chatgpt", "other-client"]);
+  assert.deepEqual(tabIds, [
+    "kilo",
+    "chatgpt",
+    "codex",
+    "claude",
+    "claude-code",
+    "opencode",
+    "other-client",
+  ]);
+  // Branded clients carry inline SVG marks with unique ids; Other is plain text.
+  for (const id of ["kilo", "chatgpt", "codex", "claude", "claude-code", "opencode"]) {
+    assert.ok(dom.querySelector(`#tab-${id} svg.setup-tab-icon`), id);
+  }
+  const allIds = [...dom.querySelectorAll("[id]")].map((el) => el.id);
+  assert.equal(new Set(allIds).size, allIds.length, "all element ids must be unique");
   // Tabs start hidden without script so no-JS browsers see stacked panels only.
   assert.equal(dom.querySelector(".setup-tabs").hidden, true);
   // Codex OAuth panel documents Desktop Authenticate + Tools unavailable + CLI commands.
@@ -430,6 +444,15 @@ test("OAuth-only /connect (Kilo + CIMD) offers a client-first picker with Codex 
   );
   assert.equal(dom.getElementById("codex-oauth-login").textContent, "codex mcp login pages");
   assert.match(dom.getElementById("codex-oauth-config").textContent, /\[mcp_servers\.pages\]/);
+  // OpenCode OAuth panel documents OpenCode 2 CLI + config.
+  const opencode = dom.getElementById("opencode");
+  assert.ok(opencode);
+  assert.equal(
+    dom.getElementById("opencode-oauth-add").textContent,
+    `opencode mcp add pages --global --url ${origin}/mcp`,
+  );
+  assert.equal(dom.getElementById("opencode-oauth-login").textContent, "opencode mcp auth pages");
+  assert.match(dom.getElementById("opencode-oauth-config").textContent, /"servers"/);
   const codexText = codex.textContent.replace(/\s+/g, " ");
   for (const fact of [
     "Enterprise ChatGPT",

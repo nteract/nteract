@@ -84,7 +84,8 @@
 .setup-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 0.15rem;
   padding: 0.25rem;
   margin: 0 0 1rem;
   background: var(--muted);
@@ -94,17 +95,36 @@
 .setup-tabs[hidden] {
   display: none;
 }
+.setup-tab-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 0.1rem;
+  background: var(--border);
+}
 .setup-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   flex: 0 0 auto;
   min-height: 34px;
-  padding: 0.4rem 0.8rem;
+  padding: 0.4rem 0.56rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 0.875rem;
+  font-size: 0.84rem;
   font-weight: 500;
   cursor: pointer;
+}
+.setup-tab-icon {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.setup-tab-icon-tile {
+  border-radius: 3px;
 }
 .setup-tab:hover {
   color: var(--foreground);
@@ -137,9 +157,16 @@
   display: none;
 }
 .setup-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin: 0 0 0.85rem;
   font-size: 1.02rem;
   font-weight: 600;
+}
+.setup-panel-title .setup-tab-icon {
+  width: 18px;
+  height: 18px;
 }
 .setup-panel h4 {
   margin: 1.25rem 0 0.5rem;
@@ -221,5 +248,8 @@
 @media (max-width: 600px) {
   .setup-panel {
     padding: 1rem;
+  }
+  .setup-tab-sep {
+    display: none;
   }
 }

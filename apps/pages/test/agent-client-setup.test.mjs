@@ -317,9 +317,13 @@ test("/connect omits automatic client metadata discovery claims when metadata eg
       assert.doesNotMatch(disabled, /id="codex"/);
       assert.doesNotMatch(disabled, /id="claude"/);
       assert.doesNotMatch(disabled, /id="claude-code"/);
+      assert.doesNotMatch(disabled, /id="opencode"/);
       assert.doesNotMatch(disabled, /Use Claude's published identity/);
       assert.doesNotMatch(disabled, /claude mcp add --transport http/);
-      assert.match(disabled, /Codex, Claude, and Claude Code require client metadata discovery/);
+      assert.match(
+        disabled,
+        /Codex, Claude, Claude Code, and OpenCode require client metadata discovery/,
+      );
     }
 
     const enabled = await (
@@ -335,8 +339,10 @@ test("/connect omits automatic client metadata discovery claims when metadata eg
       assert.match(enabled, /id="codex"/);
       assert.match(enabled, /id="claude"/);
       assert.match(enabled, /id="claude-code"/);
+      assert.match(enabled, /id="opencode"/);
       assert.match(enabled, /claude mcp add --transport http/);
       assert.match(enabled, /codex mcp add pages --url/);
+      assert.match(enabled, /opencode mcp add pages --global --url/);
     }
   }
 });

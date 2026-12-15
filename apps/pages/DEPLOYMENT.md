@@ -356,7 +356,7 @@ deletion removes only `pages/<pageId>/` keys and never touches `catalog/`.
 
 The receipt's `files` maps every file the release carries, except
 `build-receipt.json` itself, to its sha256: `index.js`, both WASM modules,
-`wrangler.json`, `public/index.html`, `public/connect.js`, `public/_headers`,
+`wrangler.json`, `public/index.html`, `public/connect.js`, `public/connect.css`, `public/_headers`,
 the hashed chunks and shell assets above, and the library catalog's files. Staging refuses a receipt whose
 `files` lists anything else or leaves one out, and a file whose bytes changed
 since the build. The gate workflow's `release` job builds the

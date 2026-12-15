@@ -23,6 +23,10 @@ import {
   KILO_CLIENT_METADATA_URL,
   kiloApiKeyConfig,
   kiloConfig,
+  opencodeApiKeyConfig,
+  opencodeOAuthAddCommand,
+  opencodeOAuthConfig,
+  opencodeOAuthLoginCommand,
   pagesAgentEnvrc,
   saveKeyCommand,
   setupPrompt,
@@ -35,7 +39,25 @@ import { STYLESHEET, THEME_SCRIPT } from "./shared/shell-assets.ts";
 
 type OnboardingEnvironment = Parameters<typeof pagesPublicOrigin>[0] & IdentityProviderEnvironment;
 type ConnectionSetup = ReturnType<typeof agentConnectionSetup>;
-type ClientTab = { id: string; label: string; body: string };
+type ClientMarkKey = "kilo" | "chatgpt" | "codex" | "claude" | "opencode";
+type ClientTab = {
+  id: string;
+  label: string;
+  group: string;
+  mark?: ClientMarkKey;
+  body: string;
+};
+
+// Inline SVG brand marks (from viewer/AgentMark.tsx & viewer/agent-marks/kilo.svg)
+// so /connect keeps strict `default-src 'none'` CSP with zero external image requests.
+// Gradient ids use a `setup-mark-*` prefix so they never collide with panel ids.
+const CLIENT_MARK_SVG: Record<ClientMarkKey, string> = {
+  kilo: `<svg class="setup-tab-icon setup-tab-icon-tile" viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#FFDD00"/><g fill="#000000"><path d="M23,26v-2h3v-5l-2-2h-4v2h-3v5l2,2h4ZM20,20h3v3h-3v-3Z"/><rect x="12" y="17" width="3" height="3"/><polygon points="26 12 23 12 23 9 20 6 17 6 17 9 20 9 20 12 17 12 17 15 26 15 26 12"/><path d="M0,0v32h32V0H0ZM29,29H3V3h26v26Z"/><polygon points="15 26 15 23 9 23 9 17 6 17 6 23.1875 8.8125 26 15 26"/><rect x="12" y="6" width="3" height="3"/><polygon points="9 12 12 12 12 15 15 15 15 12 12 9 9 9 9 6 6 6 6 15 9 15 9 12"/></g></svg>`,
+  chatgpt: `<svg class="setup-tab-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>`,
+  codex: `<svg class="setup-tab-icon setup-tab-icon-tile" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><defs><linearGradient id="setup-mark-codex" x1="12" x2="12" y1="3" y2="21" gradientUnits="userSpaceOnUse"><stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/></linearGradient></defs><path fill="#fff" d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z"/><path fill="url(#setup-mark-codex)" d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z"/></svg>`,
+  claude: `<svg class="setup-tab-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#D97757" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>`,
+  opencode: `<svg class="setup-tab-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16 6H8v12h8V6zm4 16H4V2h16v20z"/></svg>`,
+};
 
 const escapes: Record<string, string> = {
   "&": "&amp;",
@@ -61,19 +83,27 @@ export function agentConnectionSetup(env: OnboardingEnvironment) {
   };
 }
 
+function clientMarkSvg(mark: ClientMarkKey, slot: string) {
+  return CLIENT_MARK_SVG[mark].replaceAll("setup-mark-codex", `setup-mark-codex-${slot}`);
+}
+
 function clientPicker(label: string, tabs: ClientTab[]) {
   const buttons = tabs
-    .map(
-      (tab, index) =>
-        `<button type="button" class="setup-tab" role="tab" id="tab-${tab.id}" aria-controls="${tab.id}" aria-selected="${index === 0 ? "true" : "false"}" tabindex="${index === 0 ? "0" : "-1"}" data-client-tab="${tab.id}">${escapeHtml(tab.label)}</button>`,
-    )
+    .map((tab, index) => {
+      const sep =
+        index > 0 && tabs[index - 1].group !== tab.group
+          ? `<span class="setup-tab-sep" aria-hidden="true"></span>`
+          : "";
+      const icon = tab.mark ? clientMarkSvg(tab.mark, `tab-${tab.id}`) : "";
+      return `${sep}<button type="button" class="setup-tab" role="tab" id="tab-${tab.id}" aria-controls="${tab.id}" aria-selected="${index === 0 ? "true" : "false"}" tabindex="${index === 0 ? "0" : "-1"}" data-client-tab="${tab.id}">${icon}<span>${escapeHtml(tab.label)}</span></button>`;
+    })
     .join("");
   const panels = tabs
     .map(
       (
         tab,
       ) => `      <section class="setup-panel" id="${tab.id}" role="tabpanel" aria-labelledby="tab-${tab.id}" data-client-panel="${tab.id}">
-        <h3 class="setup-panel-title">${escapeHtml(tab.label)}</h3>
+        <h3 class="setup-panel-title">${tab.mark ? clientMarkSvg(tab.mark, `panel-${tab.id}`) : ""}<span>${escapeHtml(tab.label)}</span></h3>
 ${tab.body}
       </section>`,
     )
@@ -166,6 +196,8 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
     {
       id: "kilo",
       label: "Kilo",
+      group: "kilo",
+      mark: "kilo",
       body: `        <ol class="setup-steps">
           <li>Merge this into your global <code>~/.config/kilo/kilo.jsonc</code> (or your customized XDG config directory) after saving your key:
             <pre class="setup-value"><code id="kilo-api-key-config">${escapeHtml(kiloApiKeyConfig(setup.origin))}</code></pre>
@@ -179,6 +211,8 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
     {
       id: "codex",
       label: "Codex",
+      group: "openai",
+      mark: "codex",
       body: `        <ol class="setup-steps">
           <li>Save this helper as <code>~/.config/pages/mcp-headers.py</code> (contains no secret; Codex runs it privately — don't print its output):
             <pre class="setup-value"><code id="codex-helper">${escapeHtml(codexHeaderHelper)}</code></pre>
@@ -195,6 +229,8 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
     {
       id: "claude-code",
       label: "Claude Code",
+      group: "anthropic",
+      mark: "claude",
       body: `        <ol class="setup-steps">
           <li>Save this helper as <code>~/.config/pages/claude-code-headers.py</code> (contains no secret; Claude Code runs it privately — don't print its output):
             <pre class="setup-value"><code id="claude-code-helper">${escapeHtml(claudeCodeHeaderHelper)}</code></pre>
@@ -209,8 +245,24 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
         <p class="setup-note">Claude Code runs the helper on every connection and gives it 10 seconds; its <code>Authorization</code> header replaces any static one and doesn't fall back to OAuth. User scope skips the folder-trust prompt from project <code>.mcp.json</code>. Don't use <code>claude mcp add --header "Authorization: Bearer ..."</code> (it writes your key into <code>~/.claude.json</code>). Set <code>PAGES_AGENT</code> to label sessions (<a href="#session-labels">Name each session</a>). Configuration alone doesn't verify access. <a href="https://code.claude.com/docs/en/mcp">Claude Code MCP docs</a></p>`,
     },
     {
+      id: "opencode",
+      label: "OpenCode",
+      group: "opencode",
+      mark: "opencode",
+      body: `        <ol class="setup-steps">
+          <li>Merge this into your global <code>~/.config/opencode/opencode.jsonc</code> after saving your key:
+            <pre class="setup-value"><code id="opencode-api-key-config">${escapeHtml(opencodeApiKeyConfig(setup.origin))}</code></pre>
+            <button type="button" class="setup-copy" data-copy="opencode-api-key-config" data-copy-message="OpenCode config copied. Merge it into ~/.config/opencode/opencode.jsonc after saving your key." hidden>Copy OpenCode config</button>
+          </li>
+          <li><code>oauth: false</code> keeps this recipe on API-key authentication — don't run <code>opencode mcp auth</code>. OpenCode 2 places servers under <code>mcp.servers</code>.</li>
+          <li>Restart OpenCode (or reconnect in <code>/mcps</code>), then ask it to list your Pages.</li>
+        </ol>
+        <p class="setup-note"><code>X-Pages-Agent</code> is optional (<a href="#session-labels">Name each session</a>). <a href="https://opencode.ai/docs/mcp-servers">OpenCode MCP docs</a></p>`,
+    },
+    {
       id: "other-client",
       label: "Other client",
+      group: "other",
       body: `        <p>For clients without a header helper, add a remote MCP server using <strong>Streamable HTTP</strong>:</p>
         <div class="setup-field-label"><h4>Server URL</h4><button type="button" class="setup-copy" data-copy="mcp-endpoint" aria-label="Copy server URL" hidden>Copy</button></div>
         <pre class="setup-value"><code id="mcp-endpoint">${escapeHtml(setup.endpoint)}</code></pre>
@@ -222,8 +274,9 @@ function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadata
 
   return {
     intro: `<p>Local coding agents and scripts connect with an ${key.name}. ChatGPT, Claude, and other cloud apps sign in with <a href="#setup-oauth">OAuth</a>.</p>`,
-    sections: `  <h2 id="setup-api-key-clients">Coding agents and scripts: use an API key</h2>
-  <p>Use an API key for Kilo, Claude Code, Codex, scripts, and unattended work. Any number of processes can share it, and nothing needs to refresh it. Keep the key out of chat.</p>
+    sections: `  <section aria-labelledby="setup-api-key-clients"><h2 id="setup-api-key-clients">Coding agents and scripts: use an API key</h2>
+    <p>Use an API key for Kilo, Claude Code, Codex, OpenCode, scripts, and unattended work. Any number of processes can share it, and nothing needs to refresh it. Keep the key out of chat.</p>
+  </section>
   <section aria-labelledby="setup-key"><h2 id="setup-key"><span>1</span> Create an API key</h2>${key.connectInstructions}</section>
   <section aria-labelledby="setup-save"><h2 id="setup-save"><span>2</span> Save it privately</h2>
     <p>Kilo, Claude Code, and Codex share one local key file: <code>${keyFile}</code>.</p>
@@ -306,6 +359,8 @@ function oauthOnlyContent(
     {
       id: "kilo",
       label: "Kilo",
+      group: "kilo",
+      mark: "kilo",
       body: `        <ol class="setup-steps">
           <li>Add <code>pages</code> to your global <code>~/.config/kilo/kilo.jsonc</code> (or your customized XDG config directory). If you already have a Pages entry for this deployment, remove its <code>Authorization</code> header and replace its <code>oauth</code> object:
             <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled, susu))}</code></pre>
@@ -324,6 +379,22 @@ function oauthOnlyContent(
         </details>
         <p class="setup-note">${susu ? `Kilo identifies itself with its published client ID metadata document, <code>${escapeHtml(KILO_CLIENT_METADATA_URL)}</code>. No client secret is needed.` : metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms/connect/kilo.txt">Full Kilo guide</a></p>`,
     },
+    {
+      id: "chatgpt",
+      label: "ChatGPT",
+      group: "openai",
+      mark: "chatgpt",
+      body: `        <div class="setup-callout">
+          <p><strong>Corporate or Enterprise ChatGPT?</strong> Custom MCP connectors in ChatGPT chat require Developer Mode and may be turned off by your workspace admin. If you don't see custom MCP connectors in ChatGPT settings, ${clientDiscovery ? '<a href="#codex">use Codex instead</a> — Codex connects to Pages directly.' : "ask your workspace admin about custom MCP connectors."}</p>
+        </div>
+        <p class="setup-note">Add the connector in ChatGPT Settings below. Pasting setup prompts into ChatGPT chat cannot configure connectors.</p>
+        <ol class="setup-steps">
+          <li>Open ChatGPT <strong>Settings &rarr; Apps &amp; Connectors</strong> and add a custom MCP server with the server URL above. ${clientDiscovery ? "Leave any client ID and client secret blank — client metadata and permissions are discovered automatically." : "Client metadata discovery is disabled on this server: enter <code>pages-chatgpt</code> as the client ID and leave the client secret blank."}</li>
+          <li>Click <strong>Connect</strong> or <strong>Authenticate</strong> and approve access in your browser.</li>
+          <li>Start a new chat with the connector enabled and ask: <strong>"List my Pages."</strong></li>
+        </ol>
+        <p class="setup-note">If ChatGPT reports a callback issue, see the <a href="/llms/connect/chatgpt.txt">ChatGPT connection guide</a>.</p>`,
+    },
   ];
 
   if (clientDiscovery) {
@@ -331,6 +402,8 @@ function oauthOnlyContent(
       {
         id: "codex",
         label: "Codex",
+        group: "openai",
+        mark: "codex",
         body: `        <div class="setup-callout">
           <p><strong>Using corporate or Enterprise ChatGPT?</strong> Workspace admins often turn off custom MCP connectors in ChatGPT chat. Codex has its own MCP server list and connects to Pages directly — Codex CLI, the ChatGPT desktop app, and the IDE extension share <code>~/.codex/config.toml</code>.</p>
         </div>
@@ -368,6 +441,8 @@ function oauthOnlyContent(
       {
         id: "claude",
         label: "Claude",
+        group: "anthropic",
+        mark: "claude",
         body: `        <p class="setup-note">Web, desktop, and mobile — add it in Claude Settings (Claude chat cannot add its own connectors).</p>
         <ol class="setup-steps">
           <li>Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong>.</li>
@@ -379,6 +454,8 @@ function oauthOnlyContent(
       {
         id: "claude-code",
         label: "Claude Code",
+        group: "anthropic",
+        mark: "claude",
         body: `        <ol class="setup-steps">
           <li>Register the server in your terminal:
             <pre class="setup-value"><code id="claude-code-add">${escapeHtml(claudeCodeOAuthCommand(setup.origin))}</code></pre>
@@ -394,31 +471,44 @@ function oauthOnlyContent(
         </details>
         <p class="setup-note"><a href="/llms/connect/claude.txt">Full Claude Code guide</a></p>`,
       },
+      {
+        id: "opencode",
+        label: "OpenCode",
+        group: "opencode",
+        mark: "opencode",
+        body: `        <ol class="setup-steps">
+          <li>Register Pages globally in OpenCode 2:
+            <pre class="setup-value"><code id="opencode-oauth-add">${escapeHtml(opencodeOAuthAddCommand(setup.origin))}</code></pre>
+            <button type="button" class="setup-copy" data-copy="opencode-oauth-add" data-copy-message="Command copied. Run it in your terminal." hidden>Copy add command</button>
+          </li>
+          <li>Sign in from your terminal (or run <code>/mcps</code> inside OpenCode) and approve in the browser:
+            <pre class="setup-value"><code id="opencode-oauth-login">${escapeHtml(opencodeOAuthLoginCommand)}</code></pre>
+            <button type="button" class="setup-copy" data-copy="opencode-oauth-login" data-copy-message="Login command copied. Run it in your terminal." hidden>Copy login command</button>
+          </li>
+          <li>Start a new session and ask: <strong>"List my Pages."</strong></li>
+        </ol>
+        <details class="setup-details"><summary>Equivalent ~/.config/opencode/opencode.jsonc entry</summary>
+          <p>Remove any older <code>Authorization</code> header or <code>oauth: false</code> on <code>mcp.servers.pages</code> before signing in with OAuth. Leave <code>oauth.redirect_uri</code> unset so OpenCode uses its published CIMD identity.</p>
+          <pre class="setup-value"><code id="opencode-oauth-config">${escapeHtml(opencodeOAuthConfig(setup.origin))}</code></pre>
+          <button type="button" class="setup-copy" data-copy="opencode-oauth-config" data-copy-message="OpenCode config copied. Merge it into ~/.config/opencode/opencode.jsonc, then run opencode mcp auth pages." hidden>Copy opencode.jsonc</button>
+        </details>
+        <details class="setup-details"><summary>Let OpenCode configure this for you</summary>
+          <p class="setup-note">Paste into OpenCode. The prompt already includes the server URL and commands — no web fetch needed.</p>
+          <pre class="setup-value setup-prose"><code id="setup-prompt-opencode">${escapeHtml(setupPrompt(setup.origin, provider, { client: "opencode", metadataEnabled, authsuOAuth: susu }))}</code></pre>
+          <button type="button" class="setup-copy" data-copy="setup-prompt-opencode" data-copy-message="OpenCode prompt copied. Paste it into OpenCode." hidden>Copy OpenCode prompt</button>
+        </details>
+        <p class="setup-note"><a href="https://opencode.ai/docs/mcp-servers">OpenCode MCP docs</a></p>`,
+      },
     );
   }
 
-  tabs.push(
-    {
-      id: "chatgpt",
-      label: "ChatGPT",
-      body: `        <div class="setup-callout">
-          <p><strong>Corporate or Enterprise ChatGPT?</strong> Custom MCP connectors in ChatGPT chat require Developer Mode and may be turned off by your workspace admin. If you don't see custom MCP connectors in ChatGPT settings, ${clientDiscovery ? '<a href="#codex">use Codex instead</a> — Codex connects to Pages directly.' : "ask your workspace admin about custom MCP connectors."}</p>
-        </div>
-        <p class="setup-note">Add the connector in ChatGPT Settings below. Pasting setup prompts into ChatGPT chat cannot configure connectors.</p>
-        <ol class="setup-steps">
-          <li>Open ChatGPT <strong>Settings &rarr; Apps &amp; Connectors</strong> and add a custom MCP server with the server URL above. ${clientDiscovery ? "Leave any client ID and client secret blank — client metadata and permissions are discovered automatically." : "Client metadata discovery is disabled on this server: enter <code>pages-chatgpt</code> as the client ID and leave the client secret blank."}</li>
-          <li>Click <strong>Connect</strong> or <strong>Authenticate</strong> and approve access in your browser.</li>
-          <li>Start a new chat with the connector enabled and ask: <strong>"List my Pages."</strong></li>
-        </ol>
-        <p class="setup-note">If ChatGPT reports a callback issue, see the <a href="/llms/connect/chatgpt.txt">ChatGPT connection guide</a>.</p>`,
-    },
-    {
-      id: "other-client",
-      label: "Other client",
-      body: `        ${otherClientsParagraph}
+  tabs.push({
+    id: "other-client",
+    label: "Other",
+    group: "other",
+    body: `        ${otherClientsParagraph}
         <p class="setup-note"><a href="/llms/connect.txt">Full connection and OAuth discovery guide</a></p>`,
-    },
-  );
+  });
 
   const account = provider.accountLabel ?? provider.label ?? PRODUCT_NAME;
   return {
@@ -431,7 +521,7 @@ function oauthOnlyContent(
 ${clientPicker("Choose your app", tabs)}${
       clientDiscovery
         ? ""
-        : `\n    <p class="setup-note">Codex, Claude, and Claude Code require client metadata discovery, which is disabled on this deployment.</p>`
+        : `\n    <p class="setup-note">Codex, Claude, Claude Code, and OpenCode require client metadata discovery, which is disabled on this deployment.</p>`
     }
   </section>
   <section aria-labelledby="setup-try"><h2 id="setup-try"><span>2</span> Verify the connection</h2>

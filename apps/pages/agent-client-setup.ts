@@ -65,7 +65,7 @@ except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, K
 PY`;
 }
 
-export type SetupPromptClient = "kilo" | "claude-code" | "codex";
+export type SetupPromptClient = "kilo" | "claude-code" | "codex" | "opencode";
 
 export type SetupPromptOptions = {
   client?: SetupPromptClient;
@@ -101,6 +101,9 @@ function oauthClientRecipeHint(
   }
   if (client === "codex") {
     return `For Codex, run \`${codexOAuthAddCommand(origin)}\` (or add \`[mcp_servers.pages]\` with \`url = "${origin}/mcp"\` to ~/.codex/config.toml, removing any old Authorization header or helper), then run \`${codexOAuthLoginCommand}\` (or have me click Authenticate next to \`pages\` in Codex Settings → MCP servers) and approve in the browser.`;
+  }
+  if (client === "opencode") {
+    return `For OpenCode, run \`${opencodeOAuthAddCommand(origin)}\` (or add a remote server named "pages" under \`mcp.servers\` in global ~/.config/opencode/opencode.jsonc with url "${origin}/mcp" and header "X-Pages-Driver": "OpenCode", removing any old Authorization header), then have me run \`${opencodeOAuthLoginCommand}\` and approve in the browser.`;
   }
   return `Add the remote MCP server named "pages" with url "${origin}/mcp" using OAuth (removing any old Authorization header).`;
 }
@@ -243,6 +246,59 @@ export function codexOAuthAddCommand(origin: string) {
 
 /** The Codex CLI command that starts browser OAuth for the registered server. */
 export const codexOAuthLoginCommand = "codex mcp login pages";
+
+/** OpenCode CLI command registering Pages globally as a remote OAuth MCP server. */
+export function opencodeOAuthAddCommand(origin: string) {
+  return `opencode mcp add pages --global --url ${origin}/mcp`;
+}
+
+/** OpenCode CLI command starting browser OAuth for Pages. */
+export const opencodeOAuthLoginCommand = "opencode mcp auth pages";
+
+/** OpenCode 2 remote OAuth config snippet for ~/.config/opencode/opencode.jsonc. */
+export function opencodeOAuthConfig(origin: string) {
+  return JSON.stringify(
+    {
+      mcp: {
+        servers: {
+          pages: {
+            type: "remote",
+            url: origin + "/mcp",
+            headers: {
+              "X-Pages-Driver": "OpenCode",
+            },
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+/** OpenCode 2 API-key config snippet reading the local key file privately. */
+export function opencodeApiKeyConfig(origin: string) {
+  return JSON.stringify(
+    {
+      mcp: {
+        servers: {
+          pages: {
+            type: "remote",
+            url: origin + "/mcp",
+            oauth: false,
+            headers: {
+              Authorization: `Bearer {file:${keyFile}}`,
+              "X-Pages-Driver": "OpenCode",
+              "X-Pages-Agent": "{env:PAGES_AGENT}",
+            },
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
 
 // Registers the helper at user scope. Project-scoped entries make Claude Code
 // ask for folder trust before it runs a headersHelper.
