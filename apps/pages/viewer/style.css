@@ -2480,6 +2480,7 @@ details.account-actions > div a:hover {
   margin: 0 0 0.8em;
   border-collapse: collapse;
   font-size: 0.92em;
+  overflow-wrap: break-word;
 }
 .page-card-doc :is(th, td) {
   padding: 5px 9px;
@@ -2497,8 +2498,7 @@ details.account-actions > div a:hover {
 .page-card-doc :is(th, td)[data-align="right"] {
   text-align: end;
 }
-.page-card-doc td > p,
-.page-card-doc th > p {
+.page-card-doc :is(th, td) > p {
   margin: 0;
 }
 /* Images and dataframes stand in as labeled boxes: a card holds no image

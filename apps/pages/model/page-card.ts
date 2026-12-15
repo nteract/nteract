@@ -61,7 +61,7 @@ export const CARD_VERSION = 1;
  * differently: the owner's tab redraws an image only for a new hash. It
  * isn't the bundle's `v`: readers don't need to know it.
  */
-export const CARD_BUILDER_VERSION = 3;
+export const CARD_BUILDER_VERSION = 4;
 /** The most UTF-8 bytes the serialized `blocks` array may take. */
 export const CARD_BLOCKS_MAX_BYTES = 8 * 1024;
 /** The longest title a card keeps, in code points. */

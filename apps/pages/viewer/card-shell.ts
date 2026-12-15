@@ -81,6 +81,9 @@ html, body { margin: 0; background: var(--card); }
 .card-shell .wordgard-diagram-actions, .card-shell .pele-zoom,
 .card-shell .wordgard-code-actions, .card-shell .wg-code-language { display: none !important; }
 .card-shell .wordgard-diagram-canvas { padding-inline-end: 0 !important; overflow: hidden; }
+.card-shell .wordgard-document .pages-table-scroll { overflow: hidden; }
+.card-shell .wordgard-document .pages-table-scroll > table { min-width: 0; table-layout: auto; }
+.card-shell .wordgard-document .pages-table-scroll > table > colgroup > col { width: auto !important; }
 .card-shell * { scrollbar-width: none; animation: none !important; transition: none !important; }
 .card-shell ::-webkit-scrollbar { display: none; }
 `;
