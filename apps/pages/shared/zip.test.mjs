@@ -52,7 +52,14 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()), "r") as zf:
   execFileSync("python3", ["-c", script], { input: Buffer.from(archive) });
 });
 
-test("createZip rejects unsafe and duplicate entry paths", () => {
+test("createZip preserves UTF-8 entry paths", () => {
+  const archive = createZip([{ path: "skills/pagés/SKILL.md", content: "héllo\n" }]);
+  assert.deepEqual(inspectWithPythonZipfile(archive), {
+    "skills/pagés/SKILL.md": "héllo\n",
+  });
+});
+
+test("createZip rejects unsafe, duplicate, and oversized entries", () => {
   for (const bad of ["", "/abs", "a/../b", "a/./b", "a\\b", "dir/", "a//b", "a\0b"]) {
     assert.throws(() => createZip([{ path: bad, content: "x" }]), /Invalid zip entry path/);
   }
@@ -63,5 +70,10 @@ test("createZip rejects unsafe and duplicate entry paths", () => {
         { path: "a.txt", content: "2" },
       ]),
     /Duplicate zip entry path/,
+  );
+  const oversized = /** @type {Uint8Array} */ ({ length: 0x1_0000_0000 });
+  assert.throws(
+    () => createZip([{ path: "huge.bin", content: oversized }]),
+    /exceeds 32-bit size limit/,
   );
 });

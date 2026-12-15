@@ -51,6 +51,7 @@ const VERSION_NEEDED = 20;
 const VERSION_MADE_BY_UNIX = (3 << 8) | 20;
 const FLAG_UTF8 = 0x0800;
 const METHOD_STORE = 0;
+const MAX_UINT32 = 0xffffffff;
 // Fixed DOS timestamp (1980-01-01 00:00:00) keeps output byte-for-byte deterministic.
 const DOS_TIME = 0x0000;
 const DOS_DATE = 0x0021;
@@ -66,6 +67,8 @@ export function createZip(entries: readonly ZipEntry[]): Uint8Array<ArrayBuffer>
     const name = UTF8.encode(entry.path);
     const data = typeof entry.content === "string" ? UTF8.encode(entry.content) : entry.content;
     if (name.length > 0xffff) throw new Error(`Zip entry path too long: ${entry.path}`);
+    if (data.length > MAX_UINT32)
+      throw new Error(`Zip entry exceeds 32-bit size limit: ${entry.path}`);
     return { name, data, crc: crc32(data) };
   });
 
@@ -76,6 +79,9 @@ export function createZip(entries: readonly ZipEntry[]): Uint8Array<ArrayBuffer>
   for (const entry of prepared) {
     localSize += 30 + entry.name.length + entry.data.length;
     centralSize += 46 + entry.name.length;
+  }
+  if (localSize > MAX_UINT32 || centralSize > MAX_UINT32) {
+    throw new Error("Zip archive exceeds 32-bit size limit");
   }
   const totalSize = localSize + centralSize + 22;
   const output = new Uint8Array(totalSize);

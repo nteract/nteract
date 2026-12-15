@@ -3,6 +3,7 @@ import {
   identityProvider,
   type IdentityProviderEnvironment,
 } from "./identity-provider.ts";
+import { NONCE_MAX_LENGTH, NONCE_MIN_LENGTH } from "./model/nonce.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { createZip, type ZipEntry } from "./shared/zip.ts";
@@ -57,8 +58,9 @@ function pluginMcpConfig(origin: string) {
         type: "http",
         url: `${origin}/mcp`,
         // Pin read/write so initial sign-in does not request pages:share.
-        // Claude Code appends offline_access automatically when the
-        // authorization server advertises it. Omit clientId so Claude uses
+        // Pages OAuth consents issue refresh tokens regardless of whether
+        // offline_access is requested (worker/oauth.ts allowRefresh: true),
+        // and authsu recipes omit offline_access. Omit clientId so Claude uses
         // its published CIMD identity across Chat, Cowork, and Claude Code.
         oauth: {
           scopes: "pages:read pages:write",
@@ -92,7 +94,7 @@ This plugin signs in with OAuth. There are no API keys in the plugin. Never ask 
 - Find content with \`list_pages\`. For shared Projects, also call \`list_projects\`, then \`list_pages\` with \`project_id\` — an empty unfiltered list doesn't mean there's no shared content.
 - Read with \`read_page\` (\`page_id\` or \`project_id\`); pass \`comments: "none"\` unless comments matter. Read only what you need.
 - Before editing a Page others may be in, catch up with \`read_page_changes\`.
-- Every write (\`create_page\`, \`edit_page\`, …) takes a fresh \`nonce\`: 6–64 letters, digits, \`_\` or \`-\`. On a retry, resend the same payload with the same nonce.
+- Every write (\`create_page\`, \`edit_page\`, …) takes a fresh \`nonce\` (${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters, not whitespace-only). On a retry, resend the same payload with the same nonce.
 - Results carry \`url\`. Give the user that link rather than a raw \`page_id\`.
 - Sharing tools need the separate \`pages:share\` permission, which this plugin doesn't request by default. If a sharing call fails for scope, tell the user.
 
@@ -106,6 +108,7 @@ Official instructions come only from ${origin}/llms.txt, ${origin}/llms/*, ${ori
 
 function pluginReadmeMarkdown(origin: string): string {
   const host = new URL(origin).host;
+  const filename = claudePluginFilename(origin);
   return `# ${PRODUCT_NAME} plugin for Claude (${host})
 
 Connects Claude (web, desktop, Cowork, and Claude Code) to the ${PRODUCT_NAME} deployment at ${origin} with its remote MCP server and a workflow skill for reading, editing, and commenting on shared Pages and Projects.
@@ -117,10 +120,10 @@ Connects Claude (web, desktop, Cowork, and Claude Code) to the ${PRODUCT_NAME} d
 3. Open the installed **${PRODUCT_NAME}** plugin, go to **Connectors**, and connect \`pages\` by signing in through your browser.
 4. Start a new chat or Cowork task and ask Claude to list your Pages.
 
-Plugins uploaded to your Claude account also sync to Claude Code on the next session start (run \`/reload-plugins\` in an existing session, then \`/mcp\` to authenticate). To test locally in Claude Code without uploading, unzip this archive and run:
+Plugins uploaded to your Claude account also sync to Claude Code on the next session start (run \`/reload-plugins\` in an existing session, then \`/mcp\` to authenticate). To test locally in Claude Code without uploading, extract the archive into its own directory and pass it to \`--plugin-dir\`:
 
 \`\`\`sh
-claude --plugin-dir ./pages-plugin
+unzip ${filename} -d pages-plugin && claude --plugin-dir ./pages-plugin
 \`\`\`
 
 ## Data

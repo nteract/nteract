@@ -516,9 +516,20 @@ test("/connect links /connect/claude-plugin.zip only when Claude OAuth discovery
       ...extra,
     });
     const dom = new JSDOM(await response.text()).window.document;
+    const allIds = [...dom.querySelectorAll("[id]")].map((el) => el.id);
+    assert.equal(new Set(allIds).size, allIds.length, "all element ids must be unique");
     const link = dom.getElementById("claude-plugin-download");
     assert.ok(link);
     assert.equal(link.getAttribute("href"), "/connect/claude-plugin.zip");
     assert.equal(link.getAttribute("download"), "pages-page10-runtimed-run-plugin.zip");
+    const claudeCodePanel = dom.getElementById("claude-code");
+    if (claudeCodePanel && extra.PAGES_KILO_APP_URL) {
+      assert.ok(claudeCodePanel.querySelector('a[href="#claude"]'));
+      assert.ok(
+        claudeCodePanel.textContent.includes(
+          "unzip pages-page10-runtimed-run-plugin.zip -d pages-plugin && claude --plugin-dir ./pages-plugin",
+        ),
+      );
+    }
   }
 });

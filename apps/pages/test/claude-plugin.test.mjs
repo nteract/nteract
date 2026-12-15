@@ -8,6 +8,7 @@ import {
   claudePluginFilename,
   claudePluginResponse,
 } from "../claude-plugin.ts";
+import { NONCE_MAX_LENGTH, NONCE_MIN_LENGTH } from "../model/nonce.ts";
 import worker from "../worker/gateway.ts";
 
 function unzipEntries(bytes) {
@@ -73,10 +74,14 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   const skill = entries["skills/pages/SKILL.md"];
   assert.ok(skill.includes(`Deployment: ${origin}`));
   assert.ok(skill.includes(`${origin}/llms.txt`));
+  assert.ok(skill.includes(`${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters`));
   assert.ok(!skill.includes("${user_config."));
 
   const readme = entries["README.md"];
   assert.ok(readme.includes(`${origin}/mcp`));
+  assert.ok(
+    readme.includes(`unzip ${filename} -d pages-plugin && claude --plugin-dir ./pages-plugin`),
+  );
   const proseWords = readme
     .replace(/```[\s\S]*?```/g, "")
     .trim()

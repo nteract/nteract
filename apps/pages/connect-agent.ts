@@ -486,7 +486,7 @@ function oauthOnlyContent(
           <li>Inside Claude Code, run <code>/mcp</code>, select <code>pages</code>, and approve access in your browser.</li>
           <li>Reload MCP or start a new session, then ask: <strong>"List my Pages."</strong></li>
         </ol>
-        <p class="setup-note">Already uploaded the <a href="#claude">${escapeHtml(PRODUCT_NAME)} Claude plugin</a> to your Claude account? It syncs to Claude Code on the next session start (run <code>/reload-plugins</code> in an open session, then <code>/mcp</code>). Or unzip <a href="${CLAUDE_PLUGIN_PATH}" download="${escapeHtml(claudePluginFilename(setup.origin))}">the plugin archive</a> and run <code>claude --plugin-dir ./pages-plugin</code>.</p>
+        <p class="setup-note">Already uploaded the <a href="#claude">${escapeHtml(PRODUCT_NAME)} Claude plugin</a> to your Claude account? It syncs to Claude Code on the next session start (run <code>/reload-plugins</code> in an open session, then <code>/mcp</code>). Or extract <a href="${CLAUDE_PLUGIN_PATH}" download="${escapeHtml(claudePluginFilename(setup.origin))}">the plugin archive</a> into its own folder: <code>unzip ${escapeHtml(claudePluginFilename(setup.origin))} -d pages-plugin &amp;&amp; claude --plugin-dir ./pages-plugin</code>.</p>
         <details class="setup-details"><summary>Let Claude Code configure this for you</summary>
           <p class="setup-note">Paste into Claude Code. The prompt already includes the server URL and command — no web fetch needed.</p>
           <pre class="setup-value setup-prose"><code id="setup-prompt-claude-code">${escapeHtml(setupPrompt(setup.origin, provider, { client: "claude-code", metadataEnabled, authsuOAuth: susu }))}</code></pre>
