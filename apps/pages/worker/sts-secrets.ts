@@ -295,9 +295,7 @@ function shouldColdRetry(attempt: Extract<Attempt, { kind: "unavailable" }>): bo
 
 function isUnavailableFailure(error: unknown): error is UnavailableFailure {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    Reflect.get(error, "kind") === "unavailable"
+    typeof error === "object" && error !== null && Reflect.get(error, "kind") === "unavailable"
   );
 }
 
