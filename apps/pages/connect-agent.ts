@@ -333,7 +333,7 @@ export function connectAgentResponse(request: Request, env: OnboardingEnvironmen
       "Referrer-Policy": "same-origin",
       Link: DESCRIBED_BY,
       "Content-Security-Policy":
-        "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     },
   });
 }
