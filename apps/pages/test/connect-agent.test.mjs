@@ -67,6 +67,7 @@ test("setup is public, uses configured destinations, and never reflects credenti
   );
   assert.ok(html.indexOf("/theme.js") < html.indexOf("/app.css"));
   assert.match(response.headers.get("content-security-policy"), /script-src 'self';/);
+  assert.match(response.headers.get("content-security-policy"), /img-src 'self' https: data:;/);
   assert.doesNotMatch(response.headers.get("content-security-policy"), /unsafe-inline|unsafe-eval/);
   assert.equal(dom.getElementById("mcp-endpoint").textContent, origin + "/mcp");
   assert.equal(dom.getElementById("mcp-headers").textContent, agentConnectionSetup(env).headers);
@@ -404,4 +405,21 @@ test("/connect includes a compact CIMD disclosure only when client metadata disc
   const authsuText = authsuDetails.textContent.replace(/\s+/g, " ");
   assert.ok(authsuText.includes("Access tokens last 15 minutes"));
   assert.doesNotMatch(authsuText, /offline_access|30-second reuse window/);
+});
+
+test("/connect adopts deployment brand marks under its CSP", async () => {
+  const response = await worker.fetch(
+    new Request(origin + "/connect"),
+    Object.assign(Object.create(env), {
+      PAGES_BRAND_NAME: "Quill",
+      PAGES_BRAND_MARK_URL: "https://cdn.example.test/quill-mark.svg",
+      PAGES_BRAND_MARK_DARK_URL: "https://cdn.example.test/quill-mark-dark.svg",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-security-policy"), /img-src 'self' https: data:;/);
+  const html = await response.text();
+  assert.match(html, /<link rel="icon" href="\/brand-mark\.svg\?v=[0-9a-f]{8}">/);
+  assert.match(html, /src="\/brand-mark\.svg\?v=[0-9a-f]{8}"/);
+  assert.match(html, /src="\/brand-mark-dark\.svg\?v=[0-9a-f]{8}"/);
 });
