@@ -24,6 +24,7 @@ export const releaseArtifacts = Object.freeze([
   "build-receipt.json",
   "public/index.html",
   "public/connect.js",
+  "public/connect.css",
   ...EMPTY_STATE_ART.map((state) => "public" + emptyArtPath(state)),
   "public/_headers",
 ]);

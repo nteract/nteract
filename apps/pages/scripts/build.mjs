@@ -242,6 +242,12 @@ await build({
   minify: true,
   outfile: path.join(dist, "public/connect.js"),
 });
+await build({
+  entryPoints: [path.join(app, "viewer/connect-agent.css")],
+  bundle: true,
+  minify: true,
+  outfile: path.join(dist, "public/connect.css"),
+});
 await writeFile(
   path.join(dist, "public/index.html"),
   withProductName(

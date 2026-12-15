@@ -5,14 +5,17 @@ import { JSDOM } from "jsdom";
 import {
   checkAccountCommand,
   codexHeaderHelper,
-  kiloConfig,
+  codexOAuthAddCommand,
+  codexOAuthConfig,
+  codexOAuthLoginCommand,
   kiloApiKeyConfig,
+  kiloConfig,
   saveKeyCommand,
   setupPrompt,
 } from "../agent-client-setup.ts";
 import { connectAgentResponse } from "../connect-agent.ts";
-import { wireConnectCopyButtons } from "../viewer/connect-agent.ts";
 import { identityProvider } from "../identity-provider.ts";
+import { wireConnectClientPickers, wireConnectCopyButtons } from "../viewer/connect-agent.ts";
 import { FAVICON_LINK } from "../shared/brand-mark.ts";
 
 test("private key recipe keeps secrets out of output and rejects empty input without overwriting", () => {
@@ -311,11 +314,12 @@ test("/connect omits automatic client metadata discovery claims when metadata eg
     assert.doesNotMatch(disabled, /Client metadata and permissions are discovered automatically/);
     assert.doesNotMatch(disabled, /client ID metadata document can connect/);
     if (extra.PAGES_KILO_APP_URL) {
+      assert.doesNotMatch(disabled, /id="codex"/);
       assert.doesNotMatch(disabled, /id="claude"/);
       assert.doesNotMatch(disabled, /id="claude-code"/);
       assert.doesNotMatch(disabled, /Use Claude's published identity/);
       assert.doesNotMatch(disabled, /claude mcp add --transport http/);
-      assert.match(disabled, /Claude and Claude Code require client metadata discovery/);
+      assert.match(disabled, /Codex, Claude, and Claude Code require client metadata discovery/);
     }
 
     const enabled = await (
@@ -326,11 +330,83 @@ test("/connect omits automatic client metadata discovery claims when metadata eg
       })
     ).text();
     assert.doesNotMatch(enabled, /Client metadata discovery is disabled on this server/);
-    assert.match(enabled, /Client metadata and permissions are discovered automatically/);
+    assert.match(enabled, /client metadata and permissions are discovered automatically/i);
     if (extra.PAGES_KILO_APP_URL) {
+      assert.match(enabled, /id="codex"/);
       assert.match(enabled, /id="claude"/);
       assert.match(enabled, /id="claude-code"/);
       assert.match(enabled, /claude mcp add --transport http/);
+      assert.match(enabled, /codex mcp add pages --url/);
     }
   }
+});
+
+test("OAuth setup prompts are self-contained with endpoint, client recipe, and sandbox fallback", () => {
+  const origin = "https://pages-dev.example";
+  const kiloProvider = identityProvider({ PAGES_KILO_APP_URL: "https://app.kilo.ai" });
+
+  assert.equal(codexOAuthAddCommand(origin), `codex mcp add pages --url ${origin}/mcp`);
+  assert.equal(codexOAuthLoginCommand, "codex mcp login pages");
+  assert.equal(codexOAuthConfig(origin), `[mcp_servers.pages]\nurl = "${origin}/mcp"`);
+
+  const generic = setupPrompt(origin, kiloProvider);
+  assert.ok(generic.includes(`${origin}/mcp`));
+  assert.match(generic, /you do not need to fetch it/);
+  assert.match(generic, /no sign-in button on https:\/\/pages-dev\.example\/connect/);
+  assert.match(generic, /cannot edit my local MCP settings/);
+
+  const codexPrompt = setupPrompt(origin, kiloProvider, { client: "codex", metadataEnabled: true });
+  assert.ok(codexPrompt.includes(codexOAuthAddCommand(origin)));
+  assert.ok(codexPrompt.includes(codexOAuthLoginCommand));
+
+  const kiloPrompt = setupPrompt(origin, kiloProvider, { client: "kilo", metadataEnabled: true });
+  assert.ok(kiloPrompt.includes("kilo mcp auth pages"));
+  assert.ok(kiloPrompt.includes("leave oauth.clientId and oauth.clientSecret unset"));
+
+  const claudePrompt = setupPrompt(origin, kiloProvider, {
+    client: "claude-code",
+    metadataEnabled: true,
+  });
+  assert.ok(claudePrompt.includes(`claude mcp add --transport http pages ${origin}/mcp`));
+});
+
+test("client picker switches tabs, supports keyboard navigation, and honors hash deep-links", async () => {
+  const html = await (
+    await connectAgentResponse(new Request("https://pages.example/connect"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example",
+      PAGES_KILO_APP_URL: "https://app.kilo.ai",
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    })
+  ).text();
+  const dom = new JSDOM(html, { url: "https://pages.example/connect#chatgpt" });
+  const doc = dom.window.document;
+  wireConnectClientPickers(doc);
+
+  // Initial #chatgpt hash reveals the ChatGPT panel and hides the others.
+  assert.equal(doc.querySelector(".setup-tabs").hidden, false);
+  assert.equal(doc.getElementById("chatgpt").hidden, false);
+  assert.equal(doc.getElementById("kilo").hidden, true);
+  assert.equal(doc.getElementById("tab-chatgpt").getAttribute("aria-selected"), "true");
+
+  // In-page link from ChatGPT panel to #codex switches active tab to Codex.
+  doc.querySelector('#chatgpt a[href="#codex"]').click();
+  assert.equal(doc.getElementById("codex").hidden, false);
+  assert.equal(doc.getElementById("chatgpt").hidden, true);
+  assert.equal(doc.getElementById("tab-codex").getAttribute("aria-selected"), "true");
+
+  // Keyboard ArrowRight from Codex moves to Claude.
+  const codexTab = doc.getElementById("tab-codex");
+  codexTab.focus();
+  doc
+    .querySelector(".setup-tabs")
+    .dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  assert.equal(doc.getElementById("claude").hidden, false);
+  assert.equal(doc.getElementById("codex").hidden, true);
+  assert.equal(doc.activeElement, doc.getElementById("tab-claude"));
+
+  // Hash pointing at a collapsed <details> opens it automatically.
+  dom.window.location.hash = "#custom-cimd";
+  dom.window.dispatchEvent(new dom.window.HashChangeEvent("hashchange"));
+  assert.equal(doc.getElementById("custom-cimd").open, true);
+  dom.window.close();
 });

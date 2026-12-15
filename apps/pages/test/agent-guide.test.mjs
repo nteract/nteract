@@ -752,22 +752,59 @@ test("connect guide documents minimal CIMD client.json and custom-harness rules 
 
 test("guides stay free of drift, broken links, and duplicate boilerplate", () => {
   const origin = "https://pages.example";
-  const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin };
-  const connect = agentSubGuide("/llms/connect.txt", env);
-  const chatgpt = agentSubGuide("/llms/connect/chatgpt.txt", env);
-  const reading = agentSubGuide("/llms/reading.txt", env);
-  const editing = agentSubGuide("/llms/editing.txt", env);
-  const errors = agentSubGuide("/llms/errors.txt", env);
-  const images = agentSubGuide("/llms/images-and-datasets.txt", env);
-  const mcp = agentSubGuide("/llms/mcp.txt", env);
+  const variants = [
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_KILO_APP_URL: "https://app.kilo.ai" },
+    {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_KILO_APP_URL: "https://app.kilo.ai",
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_AUTHSU_URL: "https://auth.example.org" },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_TAILSCALE_LOGINS: "1" },
+  ];
 
-  // Disabled CIMD must not claim CIMD authentication in the next bullet.
-  assert.doesNotMatch(connect, /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/);
-  assert.doesNotMatch(chatgpt, /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/);
-  assert.doesNotMatch(connect, /see "Name\n"Session/);
-  assert.doesNotMatch(reading, /as in\nPOST/);
-  assert.doesNotMatch(editing, /see Guarded edits/);
-  assert.match(errors, /comment_too_many_lines/);
-  assert.doesNotMatch(images, /separate live ChatGPT trial/);
-  assert.match(mcp, /manage_access, delete_page, purge_page and delete_project destructiveHint/);
+  for (const env of variants) {
+    const connect = agentSubGuide("/llms/connect.txt", env);
+    const chatgpt = agentSubGuide("/llms/connect/chatgpt.txt", env);
+    const codex = agentSubGuide("/llms/connect/codex.txt", env);
+    const claude = agentSubGuide("/llms/connect/claude.txt", env);
+    const reading = agentSubGuide("/llms/reading.txt", env);
+    const editing = agentSubGuide("/llms/editing.txt", env);
+    const errors = agentSubGuide("/llms/errors.txt", env);
+    const images = agentSubGuide("/llms/images-and-datasets.txt", env);
+    const mcp = agentSubGuide("/llms/mcp.txt", env);
+
+    const discovery = Boolean(env.PAGES_OAUTH_METADATA_EGRESS || env.PAGES_AUTHSU_URL);
+    if (!discovery) {
+      assert.doesNotMatch(
+        connect,
+        /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/,
+      );
+      assert.doesNotMatch(
+        chatgpt,
+        /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/,
+      );
+      if (env.PAGES_KILO_APP_URL || env.PAGES_TAILSCALE_LOGINS)
+        assert.match(codex, /Client metadata discovery is disabled on this server/);
+    }
+    assert.doesNotMatch(connect, /see "Name\n"Session/);
+    assert.doesNotMatch(reading, /as in\nPOST/);
+    assert.doesNotMatch(editing, /see Guarded edits/);
+    assert.match(errors, /comment_too_many_lines/);
+    assert.doesNotMatch(images, /separate live ChatGPT trial/);
+    assert.match(mcp, /manage_access, delete_page, purge_page and delete_project destructiveHint/);
+    // Client guides point back to /llms/connect.txt instead of duplicating the token-lifetime prose.
+    assert.doesNotMatch(chatgpt, /Access tokens last 10 minutes|Access tokens last 15 minutes/);
+    assert.doesNotMatch(claude, /Access tokens last 10 minutes|Access tokens last 15 minutes/);
+    assert.match(chatgpt, /\/llms\/connect\/codex\.txt/);
+    assert.match(chatgpt, /ChatGPT cannot add its own MCP connectors/);
+    if (env.PAGES_KILO_APP_URL) {
+      assert.match(codex, /codex mcp add pages --url/);
+      assert.match(codex, /codex mcp login pages/);
+      assert.match(codex, /click Authenticate/);
+      assert.match(codex, /Tools unavailable/);
+      assert.match(codex, /Enterprise ChatGPT/);
+    }
+  }
 });

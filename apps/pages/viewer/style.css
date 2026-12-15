@@ -1812,108 +1812,10 @@ details.account-actions > div a:hover {
   color: var(--muted-foreground);
   margin-bottom: 2.5rem;
 }
-.agent-setup section {
-  padding: 1.75rem 0;
-  border-top: 1px solid var(--border);
-}
-.agent-setup h2 {
-  font-size: 1.15rem;
-  font-weight: 600;
-  margin: 0 0 1rem;
-}
-.agent-setup h2 > span {
-  color: var(--muted-foreground);
-  margin-right: 0.7rem;
-  font-size: 0.9rem;
-}
-.setup-permissions {
-  margin: 1.25rem 0;
-}
-.setup-permissions > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  margin: 0.5rem 0;
-}
-.setup-permissions dt {
-  min-width: 160px;
-  font-weight: 500;
-}
-.setup-permissions dd {
-  margin: 0;
-}
-.setup-permissions dd span {
-  color: var(--muted-foreground);
-}
 .setup-action {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
-}
-.agent-setup .setup-note {
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
-}
-.setup-guide-link {
-  font-size: 0.875rem;
-  text-underline-offset: 0.2em;
-}
-.setup-field-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 1.5rem 0 0.4rem;
-  min-height: 36px;
-}
-.setup-field-label h3 {
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin: 0;
-}
-.setup-copy {
-  font-size: 0.8rem;
-  border-color: var(--border);
-  padding: 0.35rem 0.65rem;
-}
-/* Config and code keep their lines and indentation; a narrow screen scrolls
-   them sideways. Prose prompts (setup-prose) wrap. */
-.setup-value {
-  margin: 0;
-  background: var(--muted);
-  padding: 1rem;
-  border-radius: 0.5rem;
-  white-space: pre;
-  overflow-x: auto;
-  font-size: 0.85rem;
-}
-.setup-value.setup-prose {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.setup-copy-status {
-  min-height: 1.5em;
-  font-size: 0.85rem;
-  margin: 0;
-  color: var(--primary);
-  position: sticky;
-  bottom: 0;
-  background: var(--background);
-  padding: 0.75rem 0;
-  border-top: 1px solid var(--border);
-}
-.setup-copy-status:empty {
-  display: none;
-}
-.setup-details {
-  margin: 1rem 0;
-}
-.setup-details summary {
-  cursor: pointer;
-  font-weight: 500;
-  padding: 0.5rem 0;
-}
-.setup-details > .setup-copy {
-  margin-top: 0.6rem;
 }
 @media (max-width: 600px) {
   .agent-setup {
