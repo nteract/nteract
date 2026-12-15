@@ -1413,12 +1413,24 @@ export default {
           transient: error.transient,
           timestamp: new Date().toISOString(),
         });
+        const retryAfterSeconds = error.retryAfterSeconds ?? 5;
         return withTransportSecurity(
           request,
           error.transient
             ? Response.json(
-                { error: "Pages is temporarily unavailable", code: "secrets_unavailable" },
-                { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } },
+                {
+                  error: "Pages is temporarily unavailable",
+                  code: "secrets_unavailable",
+                  retryable: true,
+                  retry_after_ms: retryAfterSeconds * 1000,
+                },
+                {
+                  status: 503,
+                  headers: {
+                    "cache-control": "no-store",
+                    "retry-after": String(retryAfterSeconds),
+                  },
+                },
               )
             : Response.json(
                 { error: "Pages is misconfigured", code: "server_misconfigured" },

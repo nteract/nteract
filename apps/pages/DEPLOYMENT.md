@@ -1772,8 +1772,12 @@ wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEY
   pre-keyring version reads only the single secret).
 - **STS-served keyring:** a deployment that binds `STS` reads the keyring from
   its bundle instead ([Runtime secrets from
-  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to; every
-  isolate picks it up within five minutes, with no `wrangler secret put`.
+  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to, with
+  no `wrangler secret put`: isolates pick it up after STS's refresh interval
+  plus the five-minute isolate cache (typically within ~9 minutes while STS is
+  healthy). Because Pages accepts `stale: true` bundles for up to 24 hours
+  during a secret-manager outage, confirm STS is serving `stale: false` when
+  retiring a compromised key.
 
 ## Cloudflare Workers package
 
@@ -1895,16 +1899,22 @@ Worker revalidates with the cached etag and accepts a `not_modified` answer;
 the first read past the window waits for that one RPC.
 When STS serves a `stale: true` bundle during an upstream secret-manager
 hiccup, the Worker accepts and caches it for the normal five-minute TTL as long
-as its `fetchedAt` timestamp is younger than 24 hours, then fails closed.
+as its ISO-8601 `fetchedAt` timestamp is within five minutes of current time
+and younger than 24 hours, then fails closed.
 When STS answers `unavailable` or the RPC fails or times out (five seconds),
-the Worker serves its last good bundle for up to 24 hours; a cold isolate with
-no cached bundle retries a single `unavailable` answer once after 200 ms before
-returning `503 secrets_unavailable` with `Retry-After: 5`.
+the Worker serves its last good bundle for up to 24 hours. Without a cached
+bundle, a transport error or an `unavailable` answer with
+`retryAfterSeconds <= 1` retries once after 200 ms (skipping the retry if
+another request filled the cache; timeouts and longer `retryAfterSeconds` hints
+fail without retrying). At the Worker gateway, transient failures return
+`503 secrets_unavailable` (`retryable: true`, `retry_after_ms`, and
+`Retry-After` honoring STS's hint or defaulting to `5`); Durable Object entry
+points throw `PagesSecretsError`.
 `denied` fails immediately with `500 server_misconfigured` and never serves the
-last good copy, and a bundle the Worker cannot parse or a malformed keyring
-fails closed without entering the cache. Keep existing Worker copies while
-rollback to a pre-STS version is possible; delete them once rollback is no
-longer needed.
+last good copy, and a bundle the Worker cannot parse, a far-future `fetchedAt`,
+or a malformed keyring fails closed without entering the cache. Keep existing
+Worker copies while rollback to a pre-STS version is possible; delete them once
+rollback is no longer needed.
 
 Because traces would carry secret-holding requests, the package's structural
 config enables Worker observability with `traces: { "enabled": false }`, and a

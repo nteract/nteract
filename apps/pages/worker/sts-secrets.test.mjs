@@ -22,7 +22,7 @@ function bundle(values = {}, overrides = {}) {
     environment: "production",
     etag: `"${"a".repeat(24)}"`,
     stale: false,
-    fetchedAt: new Date().toISOString(),
+    fetchedAt: new Date(Date.now()).toISOString(),
     secrets: Object.fromEntries(
       Object.entries(values).map(([name, value]) => [name, { value, version: 1 }]),
     ),
@@ -350,7 +350,8 @@ test("a stale bundle is accepted within 24 hours and fails closed once its fetch
   assert.equal(calls.count, 2);
   assert.equal(refreshed.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
 
-  // Once fetchedAt crosses 24 hours without a fresh confirmation, fail closed as transient.
+  // Once fetchedAt crosses 24 hours without a fresh confirmation, fail closed as transient
+  // and purge the cache so a subsequent unavailable cannot serve it again.
   clock.advance(24 * 60 * 60 * 1000);
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
@@ -360,24 +361,106 @@ test("a stale bundle is accepted within 24 hours and fails closed once its fetch
   });
 });
 
-test("a stale cold bundle without a valid fetchedAt fails closed", async () => {
-  const env = legacyEnv({
-    STS: binding(
-      bundle(
-        {
-          NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
-          PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
-        },
-        { stale: true, fetchedAt: "" },
-      ),
-    ),
-  });
+test("a stale ok bundle replaces a fresh cache with rotated keys, requires its own fetchedAt, and refuses far-future timestamps", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
+
+  // Stale ok with rotated keyring replaces warm cache.
+  let response = full();
+  const env = legacyEnv({ STS: binding(() => response) });
+  assert.equal((await withPagesSecrets(env)).NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+
+  clock.advance(5 * 60 * 1000);
+  response = bundle(
+    {
+      NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING,
+      PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+    },
+    { etag: `"${"b".repeat(24)}"`, stale: true, fetchedAt: new Date(Date.now()).toISOString() },
+  );
+  assert.equal((await withPagesSecrets(env)).NOTEBOOK_CLOUD_APP_SESSION_KEYS, OTHER_KEYRING);
+
+  // Stale ok missing fetchedAt cannot borrow the warm cache's age.
+  clock.advance(5 * 60 * 1000);
+  response = bundle(
+    {
+      NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+      PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+    },
+    { etag: `"${"c".repeat(24)}"`, stale: true, fetchedAt: "" },
+  );
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
     assert.equal(error.transient, true);
     assert.match(error.message, /bundle is stale/);
     return true;
   });
+
+  // Far-future fetchedAt (> 5 minutes ahead) is refused as non-transient config/clock fault.
+  response = bundle(
+    {
+      NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+      PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+    },
+    { stale: true, fetchedAt: new Date(Date.now() + 10 * 60 * 1000).toISOString() },
+  );
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, false);
+    assert.match(error.message, /timestamp is in the future/);
+    return true;
+  });
+});
+
+test("cold unavailable retries only on retryAfterSeconds <= 1, skips retry on longer hints, and never retries cold timeouts", async (t) => {
+  // Short cold-fill hint (retryAfterSeconds: 1) retries once and succeeds.
+  let shortAttempts = 0;
+  const shortEnv = legacyEnv({
+    STS: {
+      async getBundle() {
+        shortAttempts += 1;
+        if (shortAttempts === 1) return { status: "unavailable", retryAfterSeconds: 1 };
+        return full();
+      },
+    },
+  });
+  const recovered = await withPagesSecrets(shortEnv);
+  assert.equal(shortAttempts, 2);
+  assert.equal(recovered.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+
+  // Longer backoff hint (retryAfterSeconds: 60) does not retry and preserves the hint.
+  let longAttempts = 0;
+  const longEnv = legacyEnv({
+    STS: {
+      async getBundle() {
+        longAttempts += 1;
+        return { status: "unavailable", retryAfterSeconds: 60 };
+      },
+    },
+  });
+  await assert.rejects(withPagesSecrets(longEnv), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, true);
+    assert.equal(error.retryAfterSeconds, 60);
+    return true;
+  });
+  assert.equal(longAttempts, 1);
+
+  // Cold timeout fails after one 5s attempt without retrying.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  let timeoutAttempts = 0;
+  const timeoutEnv = legacyEnv({
+    STS: {
+      getBundle() {
+        timeoutAttempts += 1;
+        return new Promise(() => {});
+      },
+    },
+  });
+  const pending = withPagesSecrets(timeoutEnv);
+  t.mock.timers.tick(5000);
+  await assert.rejects(pending, /bundle timed out/);
+  assert.equal(timeoutAttempts, 1);
 });
 
 test("a not-modified answer revalidates with the cached etag and keeps the values", async (t) => {
@@ -657,14 +740,39 @@ test("the serving entrypoint reads both secrets from STS, not from the Worker va
   const unavailableResponse = await worker.fetch(
     request,
     legacyEnv({
-      STS: binding({ status: "unavailable", reason: "internal" }),
+      STS: binding({ status: "unavailable", reason: "internal", retryAfterSeconds: 60 }),
       NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
     }),
     ctx,
   );
   assert.equal(unavailableResponse.status, 503);
-  assert.equal(unavailableResponse.headers.get("retry-after"), "5");
-  assert.equal((await unavailableResponse.json()).code, "secrets_unavailable");
+  assert.equal(unavailableResponse.headers.get("retry-after"), "60");
+  assert.deepEqual(await unavailableResponse.json(), {
+    error: "Pages is temporarily unavailable",
+    code: "secrets_unavailable",
+    retryable: true,
+    retry_after_ms: 60000,
+  });
+
+  const expiredStaleResponse = await worker.fetch(
+    request,
+    legacyEnv({
+      STS: binding(
+        bundle(
+          {
+            NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+            PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+          },
+          { stale: true, fetchedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() },
+        ),
+      ),
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
+    }),
+    ctx,
+  );
+  assert.equal(expiredStaleResponse.status, 503);
+  assert.equal(expiredStaleResponse.headers.get("retry-after"), "5");
+  assert.equal((await expiredStaleResponse.json()).code, "secrets_unavailable");
 });
 
 test("a Durable Object request reads the bundle before doing its work", async () => {
