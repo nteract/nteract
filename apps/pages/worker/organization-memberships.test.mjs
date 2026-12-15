@@ -701,10 +701,11 @@ test("each request on a leased answer writes for itself until one write succeeds
     };
   });
   const token = kilo.mintToken(account, { audience });
-  const requests = Promise.allSettled([
-    authenticate(bearer(token), env),
-    authenticate(bearer(token), env),
-  ]);
+  // Either request can reach D1 first. Make the first request own the
+  // write that fails before starting the second request on the same lease.
+  const first = authenticate(bearer(token), env);
+  await until(() => pending.length === 1, 2000, "the first request's write");
+  const requests = Promise.allSettled([first, authenticate(bearer(token), env)]);
   // The first write stays pending until the second request has started its
   // own: a request that waited on the first one's write would never get here.
   await until(() => pending.length === 2, 2000, "the second request's own write");
