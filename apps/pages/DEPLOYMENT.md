@@ -1893,12 +1893,18 @@ bundled name. Deployments without STS continue to use their own values.
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;
 the first read past the window waits for that one RPC.
+When STS serves a `stale: true` bundle during an upstream secret-manager
+hiccup, the Worker accepts and caches it for the normal five-minute TTL as long
+as its `fetchedAt` timestamp is younger than 24 hours, then fails closed.
 When STS answers `unavailable` or the RPC fails or times out (five seconds),
-the Worker serves its last good bundle for up to 24 hours, then fails closed.
-`denied` fails immediately and never serves the last good copy, and a bundle
-the Worker cannot parse or a malformed keyring fails closed without entering
-the cache. Keep existing Worker copies while rollback to a pre-STS version is possible;
-delete them once rollback is no longer needed.
+the Worker serves its last good bundle for up to 24 hours; a cold isolate with
+no cached bundle retries a single `unavailable` answer once after 200 ms before
+returning `503 secrets_unavailable` with `Retry-After: 5`.
+`denied` fails immediately with `500 server_misconfigured` and never serves the
+last good copy, and a bundle the Worker cannot parse or a malformed keyring
+fails closed without entering the cache. Keep existing Worker copies while
+rollback to a pre-STS version is possible; delete them once rollback is no
+longer needed.
 
 Because traces would carry secret-holding requests, the package's structural
 config enables Worker observability with `traces: { "enabled": false }`, and a

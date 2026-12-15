@@ -36,6 +36,7 @@ const SESSION_KEYS_NAME = "NOTEBOOK_CLOUD_APP_SESSION_KEYS";
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_STALE_MS = 24 * 60 * 60 * 1000;
 const ATTEMPT_TIMEOUT_MS = 5_000;
+const COLD_RETRY_DELAY_MS = 200;
 
 /** A bundle the timeout or a transport failure ended, as opposed to a shape
  * this build cannot read. Only this outcome may serve the last good bundle. */
@@ -44,9 +45,11 @@ const TIMED_OUT = Symbol("sts-secrets-timed-out");
 
 /** A bundle this Worker cannot read. It never carries a secret value. */
 export class PagesSecretsError extends Error {
-  constructor(reason: string) {
+  readonly transient: boolean;
+  constructor(reason: string, options?: { transient?: boolean }) {
     super(`Pages secrets are unavailable: ${reason}`);
     this.name = "PagesSecretsError";
+    this.transient = options?.transient === true;
   }
 }
 
@@ -95,10 +98,22 @@ function release(result: unknown): void {
 }
 
 type Attempt =
-  | { kind: "ok"; etag?: string; stale: boolean; values: Map<PagesSecretName, string> }
-  | { kind: "not_modified"; etag: unknown; stale: boolean }
+  | {
+      kind: "ok";
+      etag?: string;
+      stale: boolean;
+      fetchedAt?: number;
+      values: Map<PagesSecretName, string>;
+    }
+  | { kind: "not_modified"; etag: unknown; stale: boolean; fetchedAt?: number }
   | { kind: "denied" }
   | { kind: "unavailable" };
+
+function parseFetchedAt(value: unknown): number | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
 
 /** Validates the bundle's shape. Only names, never values, reach an error. */
 function parseResult(result: unknown): Attempt {
@@ -107,11 +122,13 @@ function parseResult(result: unknown): Attempt {
   const status: unknown = Reflect.get(result, "status");
   if (status === "denied") return { kind: "denied" };
   if (status === "unavailable") return { kind: "unavailable" };
-  // A copy the manager had to serve from its last-known state is not safe for
-  // a keyring: a rotation may already have moved past it.
+  // STS sets `stale: true` when its upstream secret-manager refresh failed or
+  // aged past two refresh intervals while continuing to serve the last-known
+  // bundle. `settle()` admits stale copies only within `MAX_STALE_MS`.
   const stale = Reflect.get(result, "stale") !== false;
+  const fetchedAt = parseFetchedAt(Reflect.get(result, "fetchedAt"));
   if (status === "not_modified")
-    return { kind: "not_modified", etag: Reflect.get(result, "etag"), stale };
+    return { kind: "not_modified", etag: Reflect.get(result, "etag"), stale, fetchedAt };
   if (status !== "ok") throw new PagesSecretsError("bundle failed");
 
   const secrets: unknown = Reflect.get(result, "secrets");
@@ -150,6 +167,7 @@ function parseResult(result: unknown): Attempt {
     kind: "ok",
     etag: typeof etag === "string" && etag.length > 0 ? etag : undefined,
     stale,
+    fetchedAt,
     values,
   };
 }
@@ -181,26 +199,44 @@ function lastGood(cached: Cached | undefined): Cached | null {
   return Date.now() - cached.fetchedAt >= MAX_STALE_MS ? null : cached;
 }
 
+function resolveFetchedAt(
+  stale: boolean,
+  reportedFetchedAt: number | undefined,
+  cached: Cached | undefined,
+  now: number,
+): number {
+  if (!stale) return now;
+  const baseline = reportedFetchedAt ?? cached?.fetchedAt;
+  if (baseline === undefined) {
+    throw new PagesSecretsError("bundle is stale", { transient: true });
+  }
+  const clamped = Math.min(now, baseline);
+  if (now - clamped >= MAX_STALE_MS) {
+    throw new PagesSecretsError("bundle is stale", { transient: true });
+  }
+  return clamped;
+}
+
 function settle(
   cached: Cached | undefined,
   attempt: Exclude<Attempt, { kind: "unavailable" }>,
 ): Cached {
+  const now = Date.now();
   switch (attempt.kind) {
     case "denied":
       throw new PagesSecretsError("bundle returned denied");
     case "not_modified": {
-      if (attempt.stale) throw new PagesSecretsError("bundle is stale");
       if (cached === undefined) throw new PagesSecretsError("bundle not modified without a copy");
       if (!cached.etag || attempt.etag !== cached.etag)
         throw new PagesSecretsError("bundle validator mismatch");
+      const fetchedAt = resolveFetchedAt(attempt.stale, attempt.fetchedAt, cached, now);
       return {
         ...cached,
-        fetchedAt: Date.now(),
-        expiresAt: Date.now() + CACHE_TTL_MS,
+        fetchedAt,
+        expiresAt: Math.min(now + CACHE_TTL_MS, fetchedAt + MAX_STALE_MS),
       };
     }
     case "ok": {
-      if (attempt.stale) throw new PagesSecretsError("bundle is stale");
       const keyring = attempt.values.get(SESSION_KEYS_NAME);
       if (keyring === undefined) throw new PagesSecretsError("bundle session keyring is missing");
       try {
@@ -208,14 +244,19 @@ function settle(
       } catch {
         throw new PagesSecretsError("bundle session keyring is invalid");
       }
+      const fetchedAt = resolveFetchedAt(attempt.stale, attempt.fetchedAt, cached, now);
       return {
         etag: attempt.etag,
         values: attempt.values,
-        fetchedAt: Date.now(),
-        expiresAt: Date.now() + CACHE_TTL_MS,
+        fetchedAt,
+        expiresAt: Math.min(now + CACHE_TTL_MS, fetchedAt + MAX_STALE_MS),
       };
     }
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function readBundle(binding: BundleBinding): Promise<Admission> {
@@ -229,7 +270,13 @@ async function readBundle(binding: BundleBinding): Promise<Admission> {
     return { bundle: cached, useUntil: cached.expiresAt };
   const sequence = ++state.issued;
   try {
-    const attempt = await withTimeout(parseAttempt(binding, cached?.etag));
+    let attempt = await withTimeout(parseAttempt(binding, cached?.etag));
+    // A cold isolate has no cached bundle to fall back on; absorb a single
+    // transient broker restart or RPC hiccup before failing the request.
+    if (attempt.kind === "unavailable" && cached === undefined) {
+      await delay(COLD_RETRY_DELAY_MS);
+      attempt = await withTimeout(parseAttempt(binding, undefined));
+    }
     if (attempt.kind === "unavailable") {
       throw UNAVAILABLE;
     }
@@ -257,11 +304,12 @@ async function readBundle(binding: BundleBinding): Promise<Admission> {
     }
     throw new PagesSecretsError(
       error === TIMED_OUT ? "bundle timed out" : "bundle returned unavailable",
+      { transient: true },
     );
   }
   // An overlapping request may already have observed rotation or denial.
   const current = lastGood(state.bundle);
-  if (!current) throw new PagesSecretsError("bundle is no longer current");
+  if (!current) throw new PagesSecretsError("bundle is no longer current", { transient: true });
   return { bundle: current, useUntil: current.expiresAt };
 }
 

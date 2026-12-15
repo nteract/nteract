@@ -307,8 +307,11 @@ test("an unrecognized bundle status fails with a bounded message and never serve
   });
 });
 
-test("a stale bundle is rejected for the keyring and not cached", async () => {
+test("a stale bundle is accepted within 24 hours and fails closed once its fetchedAt ages past 24 hours", async (t) => {
+  const clock = frozenClock();
+  t.after(clock.restore);
   const calls = { count: 0, requests: [] };
+  const initialFetchedAt = new Date().toISOString();
   const env = legacyEnv({
     STS: binding(
       (request, count) =>
@@ -320,16 +323,61 @@ test("a stale bundle is rejected for the keyring and not cached", async () => {
                 PAGES_SLACK_BOT_TOKEN: SLACK_BOT,
                 PAGES_SLACK_SIGNING_SECRET: SLACK_SIGNING,
               },
-              { stale: true },
+              { stale: true, fetchedAt: initialFetchedAt },
             )
-          : full(),
+          : {
+              status: "not_modified",
+              etag: `"${"a".repeat(24)}"`,
+              stale: true,
+              fetchedAt: initialFetchedAt,
+            },
       calls,
     ),
   });
-  await assert.rejects(withPagesSecrets(env), /bundle is stale/);
-  const secured = await withPagesSecrets(env);
+
+  const first = await withPagesSecrets(env);
+  assert.equal(calls.count, 1);
+  assert.equal(first.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+
+  // Stale bundle stays cached for the 5-minute TTL so an Infisical hiccup does not flood STS.
+  clock.advance(4 * 60 * 1000);
+  await withPagesSecrets(env);
+  assert.equal(calls.count, 1);
+
+  // Revalidation with stale not_modified keeps serving within the 24-hour ceiling.
+  clock.advance(2 * 60 * 1000);
+  const refreshed = await withPagesSecrets(env);
   assert.equal(calls.count, 2);
-  assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+  assert.equal(refreshed.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+
+  // Once fetchedAt crosses 24 hours without a fresh confirmation, fail closed as transient.
+  clock.advance(24 * 60 * 60 * 1000);
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, true);
+    assert.match(error.message, /bundle is stale/);
+    return true;
+  });
+});
+
+test("a stale cold bundle without a valid fetchedAt fails closed", async () => {
+  const env = legacyEnv({
+    STS: binding(
+      bundle(
+        {
+          NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+          PAGES_KILO_EXCHANGE_SECRET: EXCHANGE,
+        },
+        { stale: true, fetchedAt: "" },
+      ),
+    ),
+  });
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, true);
+    assert.match(error.message, /bundle is stale/);
+    return true;
+  });
 });
 
 test("a not-modified answer revalidates with the cached etag and keeps the values", async (t) => {
@@ -543,20 +591,39 @@ test("a refused RPC result is disposed too", async () => {
   assert.equal(disposed, 1);
 });
 
-test("a transport failure is not cached and the next read retries", async () => {
-  let attempts = 0;
-  const env = legacyEnv({
+test("a single cold-start transport failure retries automatically, and persistent failures stay uncached", async () => {
+  let singleAttempts = 0;
+  const singleEnv = legacyEnv({
     STS: {
       async getBundle() {
-        attempts += 1;
-        if (attempts === 1) throw new Error("rpc closed");
+        singleAttempts += 1;
+        if (singleAttempts === 1) throw new Error("rpc closed");
         return full();
       },
     },
   });
-  await assert.rejects(withPagesSecrets(env), /bundle returned unavailable/);
-  const secured = await withPagesSecrets(env);
-  assert.equal(attempts, 2);
+  const recovered = await withPagesSecrets(singleEnv);
+  assert.equal(singleAttempts, 2);
+  assert.equal(recovered.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
+
+  let persistentAttempts = 0;
+  const persistentEnv = legacyEnv({
+    STS: {
+      async getBundle() {
+        persistentAttempts += 1;
+        if (persistentAttempts <= 2) throw new Error("rpc closed");
+        return full();
+      },
+    },
+  });
+  await assert.rejects(withPagesSecrets(persistentEnv), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, true);
+    assert.match(error.message, /bundle returned unavailable/);
+    return true;
+  });
+  const secured = await withPagesSecrets(persistentEnv);
+  assert.equal(persistentAttempts, 3);
   assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, EXCHANGE);
 });
 
@@ -586,6 +653,18 @@ test("the serving entrypoint reads both secrets from STS, not from the Worker va
   );
   assert.equal(deniedResponse.status, 500);
   assert.equal((await deniedResponse.json()).code, "server_misconfigured");
+
+  const unavailableResponse = await worker.fetch(
+    request,
+    legacyEnv({
+      STS: binding({ status: "unavailable", reason: "internal" }),
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
+    }),
+    ctx,
+  );
+  assert.equal(unavailableResponse.status, 503);
+  assert.equal(unavailableResponse.headers.get("retry-after"), "5");
+  assert.equal((await unavailableResponse.json()).code, "secrets_unavailable");
 });
 
 test("a Durable Object request reads the bundle before doing its work", async () => {
