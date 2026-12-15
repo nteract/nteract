@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import {
   CLAUDE_PLUGIN_PATH,
+  CLAUDE_PLUGIN_VERSION,
   claudePluginArchive,
   claudePluginEnabled,
   claudePluginFilename,
@@ -76,6 +77,7 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   const manifest = JSON.parse(entries[".claude-plugin/plugin.json"]);
   assert.equal(manifest.name, "pages");
   assert.equal(manifest.displayName, "Pages");
+  assert.equal(manifest.version, CLAUDE_PLUGIN_VERSION);
   assert.equal(manifest.homepage, `${origin}/connect`);
   assert.equal(manifest.documentationUrl, `${origin}/connect`);
   assert.equal(manifest.icon, "./logo.png");

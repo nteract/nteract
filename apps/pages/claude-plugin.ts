@@ -13,7 +13,7 @@ import { resolveDeploymentBrand, type DeploymentBrandEnv } from "./worker/deploy
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 
 export const CLAUDE_PLUGIN_PATH = "/connect/claude-plugin.zip";
-export const CLAUDE_PLUGIN_VERSION = "0.1.0";
+export const CLAUDE_PLUGIN_VERSION = "0.1.1";
 
 type PluginEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
   IdentityProviderEnvironment &
