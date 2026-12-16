@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage } from "./page.ts";
-import { projectReadContent } from "./read-content.ts";
+import { OUTLINE_MAX_ITEMS, projectReadContent } from "./read-content.ts";
 import { projectReadChanges } from "./read-changes.ts";
 import { guardPassageEdits } from "./passage-edits.ts";
 import { guardCommentIntent } from "./comment-guard.ts";
@@ -98,6 +98,20 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
   const delta = projectReadChanges(after, { since_heads: baseHeads });
   assert.equal(delta.changes.length, 1);
   assert.deepEqual(delta.changes[0].rows, expectedRows);
+});
+
+test("a truncated outline still identifies the header and a table read includes every row", () => {
+  const doc = makePage(
+    ["| Name |", "| --- |", ...Array(OUTLINE_MAX_ITEMS).fill("| Lee |")].join("\n"),
+  );
+  const { entry, tableId } = tableInfo(doc);
+  assert.equal(entry.rows_truncated, true);
+  assert.equal(entry.rows.length, OUTLINE_MAX_ITEMS);
+  assert.equal(entry.rows[0].is_header, true);
+  const [table] = projectReadContent(doc, { node_ids: [tableId] }).nodes;
+  assert.equal(table.rows.length, OUTLINE_MAX_ITEMS + 1);
+  assert.deepEqual(table.rows.slice(0, OUTLINE_MAX_ITEMS), entry.rows);
+  assert.equal(table.rows.at(-1).is_header, undefined);
 });
 
 test("row-scoped replace_match with column updates whole cells (including empty cells) and preserves row & table ids", () => {
@@ -802,7 +816,7 @@ test("replace_match and format_match with column on a table node_id name the tab
         assert.equal(error.editReason, "field_invalid");
         assert.match(error.message, /outline\.entries\[i\]\.rows\[\]\.node_id/);
         assert.match(error.message, /not the table's node_id/);
-        for (const rowId of rowIds) assert.ok(error.message.includes(rowId), rowId);
+        assert.ok(error.message.includes(`${rowIds[0]} (header), ${rowIds.slice(1).join(", ")}`));
         return true;
       },
     );

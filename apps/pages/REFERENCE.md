@@ -3942,7 +3942,9 @@ table row's or list item's id in `node_ids` returns that row or item alone in
 `nodes`, with its table or list in the outline; an image's id is
 `wrong_address_kind`. In `read_page` and `read_page_changes`, a table's `rows`
 starts with the header (`{node_id, is_header: true}`), followed by one `{node_id}`
-per data row. Reading the header by id also returns `is_header: true` and `row: 0`.
+per data row. An outline sets `rows_truncated` when it omits trailing rows.
+Read the table by id for the full list. Reading the header by id also returns
+`is_header: true` and `row: 0`.
 `include_content:false` provides a paginated outline; explicit read projections
 use bounded response budgets and never silently truncate content. Partial slices
 are suitable for literal edits, not whole-range replacement. `list_page_comments`
