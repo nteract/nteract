@@ -168,12 +168,13 @@ export function resolveColumnScope(
       );
       if (tableIndex >= 0) {
         const { rows } = tableRowsInBlock(doc, id, addresses);
-        const rowIds = rows
-          .filter((row) => row.tableIndex === tableIndex && row.id !== null)
-          .map((row) => row.id as string);
-        if (rowIds.length) {
-          const shown = rowIds.slice(0, 8).join(", ");
-          const suffix = rowIds.length > 8 ? `, … (${rowIds.length} rows total)` : "";
+        const tableRows = rows.filter((row) => row.tableIndex === tableIndex && row.id !== null);
+        if (tableRows.length) {
+          const shown = tableRows
+            .slice(0, 8)
+            .map((row) => (row.isHeader ? `${row.id} (header)` : row.id))
+            .join(", ");
+          const suffix = tableRows.length > 8 ? `, … (${tableRows.length} rows total)` : "";
           hint = `column requires a table row's node_id (from outline.entries[i].rows[].node_id), not the table's node_id; row IDs in this table: ${shown}${suffix}`;
         }
       }
