@@ -196,7 +196,12 @@ try {
   await chooseColor("Yellow highlight");
   await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
   await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Muted text");
+  const muted = cell(b, 1, 1).locator('[data-text-color="muted"]');
+  await expect(muted).toHaveText("Ready");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
   await chooseColor("Default text color");
+  await expect(muted).toHaveCount(0);
   await expect(green(b)).toHaveCount(0);
   await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
   await chooseColor("No highlight");
@@ -495,9 +500,11 @@ try {
   await phone.getByRole("button", { name: "More formatting" }).tap();
   await colorItem.tap();
   await phone.screenshot({ path: output + "/table-colors-touch.png" });
-  await phone.getByRole("menuitemradio", { name: "Green text" }).tap();
+  const mutedOption = phone.getByRole("menuitemradio", { name: "Muted text" });
+  await expect(mutedOption).toBeInViewport({ ratio: 1 });
+  await mutedOption.tap();
   await phone.keyboard.insertText(" preview");
-  await expect(cell(b, 2, 0).locator('[data-text-color="green"]')).toHaveText("preview");
+  await expect(cell(b, 2, 0).locator('[data-text-color="muted"]')).toHaveText("preview");
   await expect(cell(phone, 2, 0)).toHaveText("Notebook preview");
   await expect(cell(b, 2, 0)).toHaveText("Notebook preview");
   await expect(phoneClose).toBeVisible();

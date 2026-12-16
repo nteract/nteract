@@ -42,6 +42,7 @@ import {
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_MEDIA_TYPES,
 } from "./shared/sources.ts";
+import { TEXT_COLORS, HIGHLIGHT_COLORS } from "./model/marks.ts";
 import { richContentGuide, typedReadFields } from "./model/rich-content-guide.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { searchIndexEnabled } from "./worker/search-gate.ts";
@@ -132,7 +133,7 @@ export const CORE_GUIDES = Object.freeze([
     path: "/llms/rich-content.txt",
     title: "Rich content and Markdown",
     description:
-      "Supported Markdown marks, highlights, links, autolinks, headings, footnotes, math, Mermaid, tables, and typed read fields.",
+      "Supported Markdown marks, text colors, background highlights, links, autolinks, headings, footnotes, math, Mermaid, tables, and typed read fields.",
   },
   {
     path: "/llms/images-and-datasets.txt",
@@ -1392,7 +1393,7 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | Op | Purpose & key fields |
 | --- | --- |
 | \`replace_match\` | Edit visible text inside \`node_id\` (no Markdown delimiters; cannot cross block boundaries). \`match_text\` + literal \`replacement\` or inline \`replacement_markdown\`; optional context_before/context_after, 1-based \`occurrence\`, or \`column\` on a table row. Diffs only changed words so untouched comment anchors and marks survive. Crossing a partial mark emits a \`marks_dropped\` warning; oversized diff → \`replace_match_too_large\`. |
-| \`format_match\` | Add/remove inline marks on \`match_text\` (or every non-overlapping match with \`all: true\`, ≤1000 matches, ≤2000 mark ranges/batch). \`add\`: \`strong\`, \`em\`, \`strike\`, \`code\` (\`true\`), \`color\` (\`red\`/\`orange\`/\`green\`/\`blue\`/\`purple\`/\`gray\`), \`highlight\` (\`yellow\`/\`green\`/\`blue\`/\`pink\`/\`#rrggbb\`), \`link\` (\`{href, title?}\`); \`remove\`: array of mark names. Refused inside code blocks. |
+| \`format_match\` | Mark \`match_text\` (\`all:true\` for ≤1000 non-overlapping matches, ≤2000 mark ranges/batch). \`add\` takes strong/em/strike/code (true), color (${TEXT_COLORS.join("/")}), highlight (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), link ({href, title?}). \`remove\` takes mark names. No code blocks. |
 | \`set_node\` | Change node \`type\` (\`"paragraph"\` or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\` (\`checked\` on task items, \`language\` on code blocks, \`align\` on table cells, \`asset_id\`/\`title\` on dataframes) without rewriting text. |
 | \`insert_markdown\` | Insert Markdown blocks after \`after_node_id\` (omit for end, \`null\` for start); replaces an empty Page's blank starter paragraph. After a table row id inserts GFM rows; after a list item id inserts same-kind list items. |
 | \`replace_nodes\` | Rewrite top-level run \`node_id\` (through optional \`through_node_id\`) with \`markdown\`. Mints new \`node_id\`s in \`result.edits[].nodes\`; refuses ranges containing markdownless nodes (dataframes/views) with \`markdownless_node\`. |
@@ -1403,12 +1404,16 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | \`insert_image\` / \`set_image\` | Place or update an image (see Images guide). |
 | \`insert_node\` | Place a \`dataframe\` or \`view\` node after \`after_node_id\`. |
 
-Examples:
+Set or replace the text color with \`"add":{"color":"red"}\`. For a red background
+use \`"add":{"highlight":"#ff0000"}\`. Clear only the text color with \`"remove":["color"]\`.
+
+For repeated +12% values, skip the header (\`rows[0]\`). Pass row IDs to
+\`read_page\` in \`node_ids\` and verify the row label (here in \`cells[0]\`) before coloring.
 
 \`\`\`json
 [
-  {"op":"format_match","node_id":"<row_node_id>","column":"Change","add":{"color":"green"}},
-  {"op":"format_match","node_id":"<node_id>","match_text":"launch date","add":{"highlight":"green","strong":true},"remove":["em"]}
+  {"op":"format_match","node_id":"<signups_row_id>","column":"Change","add":{"color":"green"}},
+  {"op":"format_match","node_id":"<wait_time_row_id>","column":"Change","add":{"color":"red"}}
 ]
 \`\`\`
 
@@ -1423,13 +1428,10 @@ Examples:
 
 ### Table rows and list items
 
-- **Table rows** (\`rows: [{node_id}]\`, header row 0): use a row's \`node_id\`
-  with \`replace_match\`/\`format_match\` + \`column\` (header's visible text;
-  omit \`match_text\` to target the whole cell), \`insert_markdown\` with
-  \`after_node_id\` set to a row id to insert GFM rows, or \`delete_node\` on body
-  row ids. In the Change column example, use the row's node_id. Set another
-  color to recolor it or use \`"remove":["color"]\` to keep the other marks.
-  Passing the table's \`node_id\` acts at top level.
+- **Table rows**: use \`rows[].node_id\` with \`replace_match\`/\`format_match\` and
+  \`column\` (header text). Omit \`match_text\` for the whole cell. Insert GFM rows
+  with \`insert_markdown\` and a row ID as \`after_node_id\`. \`delete_node\` accepts body row IDs.
+  The table ID targets the whole table.
 - **List items** (\`items: [{node_id}]\`): use an item's \`node_id\` with
   \`replace_match\`/\`format_match\`, \`set_node\` (\`attrs: {checked}\` without
   \`match_text\` on task items), \`insert_markdown\` (\`after_node_id\` inserts

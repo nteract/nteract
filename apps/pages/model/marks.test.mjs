@@ -434,6 +434,19 @@ test("colored table changes retain their sign, highlights and bold without requi
   }
 });
 
+test("muted and gray are distinct text colors that survive Markdown round trips", () => {
+  const source =
+    '<span data-text-color="gray">Label</span> <span data-text-color="muted">Note</span>';
+  const { doc, id } = fixture(source);
+  assert.deepEqual(textMarks(doc, id), [
+    ["Label", { color: "gray" }],
+    [" ", {}],
+    ["Note", { color: "muted" }],
+  ]);
+  assert.equal(blockMarkdown(doc.blocks[id]), source);
+  assert.throws(() => decodeMarkValue("highlight", "muted"));
+});
+
 test("format_match changes only the requested color and keeps old editors writable", () => {
   const { doc, id } = fixture("**+12%**");
   const op = { op: "format_match", node_id: nodeAddresses(doc, id)[0], match_text: "+12%" };

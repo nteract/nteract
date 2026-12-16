@@ -227,7 +227,10 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
   });
   let page = await call("read_page", {});
   const table = page.outline.entries.find((entry) => entry.type === "table");
-  const target = { op: "format_match", node_id: table.rows[1].node_id, column: "Change" };
+  const rows = await call("read_page", { node_ids: table.rows.map((row) => row.node_id) });
+  assert.equal(rows.nodes[0].cells[0], "Metric");
+  const revenue = rows.nodes.find((row) => row.cells[0] === "Revenue");
+  const target = { op: "format_match", node_id: revenue.node_id, column: "Change" };
   const format = (marks, options) =>
     call(
       "edit_page",
@@ -240,7 +243,7 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
     );
   const original = page.blocks[0].markdown;
   assert.ok(original.includes(markdown));
-  for (const color of ["green", "blue"]) {
+  for (const color of ["green", "blue", "gray", "muted"]) {
     await format({ add: { color } });
     page = await call("read_page", {});
     assert.equal(

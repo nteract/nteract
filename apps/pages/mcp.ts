@@ -255,14 +255,14 @@ const editOperation = {
     column: {
       ...string,
       description:
-        "Header text for replace/format_match with a row node_id. Omit match_text to target the whole cell.",
+        "Header text for replace/format_match with a row node_id. rows[0] is the header. Check the row label first. Omit match_text for the whole cell.",
     },
     replacement: { ...string, description: "Literal text." },
     replacement_markdown: { ...string, description: "Inline Markdown." },
     add: {
       ...addSchema,
       description:
-        'format_match marks, e.g. {"color":"green"} for text. Clear with remove:["color"].',
+        'format_match marks. Set or replace text color with {"color":"red"}. For a red background use {"highlight":"#ff0000"}. Clear text color with remove:["color"].',
     },
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },

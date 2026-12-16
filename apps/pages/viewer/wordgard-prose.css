@@ -21,23 +21,31 @@
   --ink-hue: 255;
   --ink-chroma: 0.018;
 }
+[data-text-color="muted"] {
+  --ink-hue: 0;
+  --ink-chroma: 0;
+  --ink-light: 0.545;
+  --ink-dark: 0.683;
+  --ink-highlight: 0.4;
+  --ink-custom: 0.3;
+}
 [data-text-color] {
-  color: oklch(0.48 var(--ink-chroma, 0.16) var(--ink-hue));
+  color: oklch(var(--ink-light, 0.48) var(--ink-chroma, 0.16) var(--ink-hue));
 }
 :root.dark [data-text-color] {
-  color: oklch(0.8 var(--ink-chroma, 0.14) var(--ink-hue));
+  color: oklch(var(--ink-dark, 0.8) var(--ink-chroma, 0.14) var(--ink-hue));
 }
 :root mark [data-text-color],
 :root [data-text-color] mark,
 :root.dark mark [data-text-color],
 :root.dark [data-text-color] mark[data-highlight] {
-  color: oklch(0.35 var(--ink-chroma, 0.12) var(--ink-hue));
+  color: oklch(var(--ink-highlight, 0.35) var(--ink-chroma, 0.12) var(--ink-hue));
 }
 
 /* A dark custom highlight can tint light paper more than a preset does. */
 :root:not(.dark) mark[data-highlight="custom"] [data-text-color],
 :root:not(.dark) [data-text-color] mark[data-highlight="custom"] {
-  color: oklch(0.26 var(--ink-chroma, 0.1) var(--ink-hue));
+  color: oklch(var(--ink-custom, 0.26) var(--ink-chroma, 0.1) var(--ink-hue));
 }
 
 .wordgard-editor {

@@ -47,7 +47,7 @@
       "name": "color",
       "value": {
         "type": "string",
-        "enum": ["red", "orange", "green", "blue", "purple", "gray"]
+        "enum": ["red", "orange", "green", "blue", "purple", "gray", "muted"]
       },
       "expand": "both",
       "markdown": "html"

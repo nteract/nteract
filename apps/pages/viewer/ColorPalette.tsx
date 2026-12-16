@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Eraser } from "lucide-react";
 import { HIGHLIGHT_COLORS, TEXT_COLORS } from "../model/marks.ts";
 
@@ -16,8 +17,10 @@ export function ColorPalette({
   format?: ColorState | null;
   onPick: PickColor;
 }) {
+  // Keep both rows aligned for vertical arrow navigation. Each has a reset button.
+  const columns = Math.max(TEXT_COLORS.length, HIGHLIGHT_COLORS.length) + 1;
   return (
-    <div className="pages-color-palette">
+    <div className="pages-color-palette" style={{ "--swatch-columns": columns } as CSSProperties}>
       {(["color", "highlight"] as const).map((kind) => {
         const text = kind === "color";
         const title = text ? "Text" : "Highlight";

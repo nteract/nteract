@@ -108,7 +108,7 @@ export function pageLinks() {
 export function markdownSyntax() {
   return [
     "Pages stores Markdown as native rich text:",
-    `- **Inline marks:** ${join(inlineList())}. Text colors: ${TEXT_COLORS.join(", ")}. Highlight colors: ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb.`,
+    `- **Inline marks:** ${join(inlineList())}. Text colors: ${TEXT_COLORS.join(", ")}. Use gray for secondary labels and muted for quieter notes. Background highlights: ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb.`,
     `- **Blocks:** ${join(blockList())}.`,
     `- **Diagrams:** ${diagram}.`,
     `- **Links:** ${headingLinks()} ${pageLinks()}`,

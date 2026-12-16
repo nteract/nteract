@@ -1476,7 +1476,7 @@
 }
 .pages-color-palette {
   --swatch-size: 34px;
-  width: min(calc(7 * var(--swatch-size)), 100vw - 32px);
+  width: min(calc(var(--swatch-columns) * var(--swatch-size)), 100vw - 32px);
 }
 .color-label {
   padding: 6px 8px 3px;
@@ -1485,7 +1485,7 @@
 }
 .color-options {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--swatch-columns), minmax(0, 1fr));
 }
 .pages-color-palette .color-options button {
   display: inline-flex;

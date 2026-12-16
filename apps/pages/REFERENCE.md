@@ -214,8 +214,9 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     spans.
 - **Text color and highlight** share one toolbar menu, under More formatting
   on touch screens. Each can be set or cleared independently on a selection or
-  at the caret, including in table cells. Both sync like bold. The six text
-  colors adapt to the theme. For example, `format_match` with
+  at the caret, including in table cells. Both sync like bold. The seven text
+  colors adapt to the theme. Use `gray` for secondary labels and `muted` for
+  quieter captions or notes. For example, `format_match` with
   `"add":{"color":"green"}` on `+12%` projects as
   `<span data-text-color="green">+12%</span>`. The author chooses the color.
   The four highlight colors also support custom `#rrggbb` values from agents.

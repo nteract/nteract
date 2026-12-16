@@ -76,6 +76,7 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
     "blue",
     "purple",
     "gray",
+    "muted",
   ]);
   assert.ok(fields.remove.items.enum.includes("color"));
 });
@@ -123,6 +124,11 @@ test("/llms/rich-content.txt has the rich content section with the language menu
   const guide = agentSubGuide("/llms/rich-content.txt", env);
   const editing = agentSubGuide("/llms/editing.txt", env);
   assert.ok(guide.includes(richContentGuide()));
+  assert.match(guide, /gray, muted/);
+  assert.ok(editing.includes('{"color":"red"}'));
+  assert.ok(editing.includes('{"highlight":"#ff0000"}'));
+  assert.ok(editing.includes("rows[0]"));
+  assert.ok(editing.includes("cells[0]"));
   for (const language of CODE_LANGUAGES) assert.ok(guide.includes(language), language);
   for (const op of editOps) assert.ok(guide.includes(op), op);
   assert.match(guide, /Use <Icon \/> sparingly for semantic status markers and key callouts/);
