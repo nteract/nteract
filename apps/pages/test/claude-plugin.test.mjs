@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   CLAUDE_PLUGIN_PATH,
@@ -69,8 +70,13 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
     ".mcp.json",
     "skills/pages/SKILL.md",
     "README.md",
+    "LICENSE",
     "logo.png",
   ]);
+  assert.equal(
+    entries["LICENSE"],
+    readFileSync(new URL("../../../LICENSE", import.meta.url), "utf8"),
+  );
   assert.equal(entries["logo.png"].width, 256);
   assert.equal(entries["logo.png"].height, 256);
 
@@ -81,6 +87,9 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   assert.equal(manifest.homepage, `${origin}/connect`);
   assert.equal(manifest.documentationUrl, `${origin}/connect`);
   assert.equal(manifest.icon, "./logo.png");
+  assert.equal("supportUrl" in manifest, false);
+  assert.equal("privacyPolicyUrl" in manifest, false);
+  assert.equal("termsOfServiceUrl" in manifest, false);
   assert.equal("network" in manifest, false);
   assert.equal("mcpServers" in manifest, false);
   assert.equal("userConfig" in manifest, false);
@@ -137,6 +146,25 @@ test("claudePluginArchive adopts deployment brand name, skips default icon on cu
   );
   const loopbackManifest = JSON.parse(loopback[".claude-plugin/plugin.json"]);
   assert.equal("documentationUrl" in loopbackManifest, false);
+});
+
+test("claudePluginArchive adds Kilo directory legal and support URLs only on Kilo deployments", () => {
+  const kiloEntries = unzipEntries(
+    claudePluginArchive({
+      ...cimdEnv,
+      PAGES_KILO_APP_URL: "https://app.kilo.ai",
+    }).bytes,
+  );
+  const kiloManifest = JSON.parse(kiloEntries[".claude-plugin/plugin.json"]);
+  assert.equal(kiloManifest.supportUrl, "https://kilo.ai/support");
+  assert.equal(kiloManifest.privacyPolicyUrl, "https://kilo.ai/privacy");
+  assert.equal(kiloManifest.termsOfServiceUrl, "https://kilo.ai/terms");
+
+  const authsuEntries = unzipEntries(claudePluginArchive(authsuEnv).bytes);
+  const authsuManifest = JSON.parse(authsuEntries[".claude-plugin/plugin.json"]);
+  assert.equal("supportUrl" in authsuManifest, false);
+  assert.equal("privacyPolicyUrl" in authsuManifest, false);
+  assert.equal("termsOfServiceUrl" in authsuManifest, false);
 });
 
 test("claudePluginFilename sanitizes hostnames cleanly", () => {
