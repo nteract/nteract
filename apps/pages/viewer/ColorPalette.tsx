@@ -32,7 +32,10 @@ export function ColorPalette({
             <div className="color-options">
               {[null, ...(text ? TEXT_COLORS : HIGHLIGHT_COLORS)].map((color) => {
                 const label = color
-                  ? color[0].toUpperCase() + color.slice(1) + " " + title.toLowerCase()
+                  ? color[0].toUpperCase() +
+                    color.slice(1).replaceAll("-", " ") +
+                    " " +
+                    title.toLowerCase()
                   : text
                     ? "Default text color"
                     : "No highlight";

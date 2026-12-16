@@ -214,12 +214,13 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     spans.
 - **Text color and highlight** share one toolbar menu, under More formatting
   on touch screens. Each can be set or cleared independently on a selection or
-  at the caret, including in table cells. Both sync like bold. The seven text
-  colors adapt to the theme. Use `gray` for secondary labels and `muted` for
-  quieter captions or notes. For example, `format_match` with
+  at the caret, including in table cells. Both sync like bold. The eight text
+  colors adapt to the theme. Use `light-red` for a softer red, `gray` for secondary
+  labels and `muted` for quieter captions or notes. For example, `format_match` with
   `"add":{"color":"green"}` on `+12%` projects as
   `<span data-text-color="green">+12%</span>`. The author chooses the color.
-  The four highlight colors also support custom `#rrggbb` values from agents.
+  The five highlight presets include `red` and `pink`. Agents can also set
+  custom `#rrggbb` highlights.
   Cmd/Ctrl+Shift+H toggles a highlight with yellow as the default. Highlights
   project as `<mark data-color="…">…</mark>`. Comment anchors keep their own
   tint and underline when they overlap a highlight.

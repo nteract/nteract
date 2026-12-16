@@ -52,7 +52,7 @@ const textMarks = (doc, id) =>
 
 test("every consumer derives its mark list from the registry", () => {
   assert.deepEqual(MARK_NAMES, ["link", "em", "strong", "strike", "highlight", "color", "code"]);
-  assert.deepEqual(HIGHLIGHT_COLORS, ["yellow", "green", "blue", "pink"]);
+  assert.deepEqual(HIGHLIGHT_COLORS, ["yellow", "green", "blue", "pink", "red"]);
   for (const name of MARK_NAMES) {
     const value =
       name === "link"
@@ -77,7 +77,7 @@ test("mark values validate against the registry shapes", () => {
   assert.throws(() => decodeMarkValue("strong", "yes"));
   assert.equal(decodeMarkValue("highlight", "green"), "green");
   assert.equal(decodeMarkValue("highlight", "#00ff88"), "#00ff88");
-  for (const bad of ["red", "#00FF88", "#0f8", "", null])
+  for (const bad of ["teal", "#00FF88", "#0f8", "", null])
     assert.throws(() => decodeMarkValue("highlight", bad));
   assert.equal(
     encodeMarkValue("link", { href: "https://example.com" }),
@@ -128,7 +128,7 @@ test("unbalanced, nested and unknown-color mark tags stay literal text", () => {
   for (const [source, text] of [
     ["open <mark>only", "open <mark>only"],
     ["close only</mark>", "close only</mark>"],
-    ['bad <mark data-color="red">x</mark>', 'bad <mark data-color="red">x</mark>'],
+    ['bad <mark data-color="teal">x</mark>', 'bad <mark data-color="teal">x</mark>'],
   ]) {
     const tree = parseMarkdown(source);
     assert.equal(tree.textContent({ blockSeparator: "", leafText: "" }), text, source);
@@ -352,7 +352,7 @@ test("format_match links text and rejects unsafe or unknown marks", () => {
     );
   fail({ match_text: "docs", add: { link: { href: "javascript:alert(1)" } } }, /Invalid link/);
   fail({ match_text: "docs", add: { underline: true } }, /Unsupported rich mark/);
-  fail({ match_text: "docs", add: { highlight: "red" } }, /Invalid highlight/);
+  fail({ match_text: "docs", add: { highlight: "teal" } }, /Invalid highlight/);
   fail({ match_text: "docs", add: { strong: "yes" } }, /true/);
   fail({ match_text: "docs" }, /add or remove/);
   fail({ match_text: "docs", add: { em: true }, remove: ["em"] }, /both added and removed/);
@@ -432,6 +432,22 @@ test("colored table changes retain their sign, highlights and bold without requi
     assert.throws(() => decodeMarkValue("color", bad));
     assert.ok(unsupportedMarkdown('<span data-text-color="' + bad + '">x</span>'));
   }
+});
+
+test("light red text and red highlights round trip independently", () => {
+  const source = '<span data-text-color="light-red">−4%</span> <mark data-color="red">−12%</mark>';
+  const { doc, id } = fixture(source);
+  assert.deepEqual(textMarks(doc, id), [
+    ["−4%", { color: "light-red" }],
+    [" ", {}],
+    ["−12%", { highlight: "red" }],
+  ]);
+  assert.equal(blockMarkdown(doc.blocks[id]), source);
+  assert.ok(!unsupportedMarkdown(source));
+  const { properties } = formatAddSchema();
+  assert.ok(properties.color.enum.includes("light-red"));
+  assert.match("red", new RegExp(properties.highlight.pattern));
+  assert.throws(() => decodeMarkValue("highlight", "light-red"));
 });
 
 test("muted and gray are distinct text colors that survive Markdown round trips", () => {

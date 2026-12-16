@@ -71,6 +71,7 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
     .items.properties;
   assert.deepEqual(fields.add.properties.color.enum, [
     "red",
+    "light-red",
     "orange",
     "green",
     "blue",
@@ -126,7 +127,8 @@ test("/llms/rich-content.txt has the rich content section with the language menu
   assert.ok(guide.includes(richContentGuide()));
   assert.match(guide, /gray, muted/);
   assert.ok(editing.includes('{"color":"red"}'));
-  assert.ok(editing.includes('{"highlight":"#ff0000"}'));
+  assert.ok(editing.includes('{"highlight":"red"}'));
+  assert.ok(editing.includes("light-red"));
   assert.ok(editing.includes("rows[0]"));
   assert.ok(editing.includes("cells[0]"));
   for (const language of CODE_LANGUAGES) assert.ok(guide.includes(language), language);

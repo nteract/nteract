@@ -37,7 +37,7 @@
       "name": "highlight",
       "value": {
         "type": "string",
-        "enum": ["yellow", "green", "blue", "pink"],
+        "enum": ["yellow", "green", "blue", "pink", "red"],
         "pattern": "^#[0-9a-f]{6}$"
       },
       "expand": "both",
@@ -47,7 +47,7 @@
       "name": "color",
       "value": {
         "type": "string",
-        "enum": ["red", "orange", "green", "blue", "purple", "gray", "muted"]
+        "enum": ["red", "light-red", "orange", "green", "blue", "purple", "gray", "muted"]
       },
       "expand": "both",
       "markdown": "html"

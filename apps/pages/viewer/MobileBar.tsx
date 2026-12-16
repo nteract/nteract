@@ -135,7 +135,11 @@ export function MobileBar({
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
   }, [more]);
-  useEffect(() => onFocusChange?.(!!more), [more, onFocusChange]);
+  // Escape returns keyboard focus to More. Keep the bar mounted even after
+  // the menu closes and the editor has reported losing focus.
+  useEffect(() => {
+    onFocusChange?.(!!more || !!barRef.current?.contains(document.activeElement));
+  }, [more, barRef, onFocusChange]);
   // The bar belongs to one editor. When focus moves anywhere else, by pointer,
   // keyboard or code (into a Reply composer, the title), close the menu and
   // let the bar go, so no command can reach this editor from there.

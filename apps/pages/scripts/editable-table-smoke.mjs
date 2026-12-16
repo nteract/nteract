@@ -180,7 +180,7 @@ try {
   await colors.click();
   await expect(a.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
   await a.keyboard.press("ArrowRight");
-  await expect(a.getByRole("menuitemradio", { name: "Red text" })).toBeFocused();
+  await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
   await a.keyboard.press("Shift+Tab");
   await expect(colors).toHaveAttribute("aria-expanded", "false");
   await expect(close).toBeVisible();
@@ -196,6 +196,12 @@ try {
   await chooseColor("Yellow highlight");
   await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
   await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Light red text");
+  const lightRed = cell(b, 1, 1).locator('[data-text-color="light-red"]');
+  await expect(lightRed).toHaveText("Ready");
+  await chooseColor("Red highlight");
+  await expect(cell(b, 1, 1).locator('mark[data-highlight="red"]')).toHaveText("Ready");
+  await expect(lightRed).toHaveText("Ready");
   await chooseColor("Muted text");
   const muted = cell(b, 1, 1).locator('[data-text-color="muted"]');
   await expect(muted).toHaveText("Ready");

@@ -357,7 +357,7 @@ test("invalid format_match input and code text are the caller's error, not a con
   const { doc, nodes, heads } = fixture();
   for (const bad of [
     { add: { underline: true } },
-    { add: { highlight: "red" } },
+    { add: { highlight: "teal" } },
     { add: undefined },
   ])
     assert.throws(

@@ -21,6 +21,7 @@
   --highlight-green: #34c26b;
   --highlight-blue: #4b9cf5;
   --highlight-pink: #f0609e;
+  --highlight-red: rgb(245 48 53);
   --highlight-strength: 38%;
   /* Comment anchors: an orange tint and underline that read apart from yellow
      highlights and warning accents. */
@@ -93,6 +94,9 @@
 [data-highlight="pink"] {
   --pages-highlight: var(--highlight-pink);
 }
+[data-highlight="red"] {
+  --pages-highlight: var(--highlight-red);
+}
 [data-highlight="custom"] {
   --pages-highlight: var(--pages-highlight-custom);
 }
@@ -100,13 +104,14 @@
    with dark text. Any translucent yellow over a dark page reads as olive.
    A custom property never falls back: an unsupported color function inside
    one makes `background` invalid, leaving dark text on a dark page. The
-   palette is plain hex (oklch 0.83-0.88 lightness, matched across hues), and
-   relative color syntax is used only where @supports says it parses. */
+   presets use fixed sRGB colors. Only custom highlights use relative color
+   syntax, guarded by @supports below. */
 :root.dark {
   --highlight-yellow: #fbd452;
   --highlight-green: #81e8a0;
   --highlight-blue: #8fcfff;
   --highlight-pink: #ffa9cb;
+  --highlight-red: rgb(255 177 169);
 }
 /* A custom color keeps its hue at the palette's lightness where relative
    color syntax exists, and is the yellow fill elsewhere. */

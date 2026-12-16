@@ -369,7 +369,7 @@ test("exported literal math and HTML read back as the same text", () => {
     "Before\r$$\n\\{x\\}",
     "$<b>! <mark>!$    </mark>~~",
     "<!-- _&amp;$$$$$<[x] |-->_",
-    'Inline <b>x</b> and <mark data-color="red">y</mark>',
+    'Inline <b>x</b> and <mark data-color="teal">y</mark>',
     "| A | $x$ |\n| --- | --- |\n| <b>q</b> | `$y$` |",
     "> quote with $a$\n> and <i>b</i>",
   ]) {

@@ -58,7 +58,10 @@ const STYLES = [
   ["h1", "Heading 1"],
 ];
 
-async function renderBar(t, { format = {}, onComment = () => true, onRun = () => {} } = {}) {
+async function renderBar(
+  t,
+  { format = {}, onComment = () => true, onRun = () => {}, onFocusChange = () => {} } = {},
+) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -70,7 +73,7 @@ async function renderBar(t, { format = {}, onComment = () => true, onRun = () =>
     onStyle: () => {},
     onImage: () => {},
     onComment,
-    onFocusChange: () => {},
+    onFocusChange,
     barRef: { current: null },
     editorDom: null,
   };
@@ -155,6 +158,34 @@ test("the More menu no longer repeats Comment on selection", async (t) => {
   assert.ok(items.includes("Text color and highlight"));
   assert.equal(items.includes("Comment on selection"), false);
   assert.deepEqual(ran, []);
+});
+
+test("Escape from the color menu keeps the bar while More has keyboard focus", async (t) => {
+  let focused;
+  const view = await renderBar(t, {
+    onFocusChange: (value) => {
+      focused = value;
+    },
+  });
+  const more = view.button("More formatting");
+  await click(more);
+  const colors = view.bar.querySelector('[role="menuitem"]');
+  await act(async () => colors.focus());
+  await click(colors);
+  assert.equal(document.activeElement.ariaLabel, "Default text color");
+  const escape = () =>
+    act(async () => {
+      document.activeElement.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+  await escape();
+  assert.equal(document.activeElement.textContent, "Text color and highlight");
+  await escape();
+  assert.equal(document.activeElement, more);
+  assert.equal(focused, true);
+  await act(async () => more.blur());
+  assert.equal(focused, false);
 });
 
 test("inside a table, More offers row and column actions instead of Insert table", async (t) => {

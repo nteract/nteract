@@ -5,6 +5,14 @@
 [data-text-color="red"] {
   --ink-hue: 25;
 }
+[data-text-color="light-red"] {
+  --ink-hue: 18;
+  --ink-chroma: 0.12;
+  --ink-light: 0.55;
+  --ink-dark: 0.87;
+  --ink-highlight: 0.39;
+  --ink-custom: 0.29;
+}
 [data-text-color="orange"] {
   --ink-hue: 52;
 }
