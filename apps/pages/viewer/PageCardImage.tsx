@@ -1,6 +1,7 @@
 // A grid card's image (worker/card-images.ts): the Page's first screen as
-// its owner's browser drew it, one per theme. Both <img> elements are in the
-// card; CSS (card-image.css) shows the one for the current theme, and a
+// its owner's browser drew it, one per theme. A shared card waits for
+// the image promised by its listing before mounting that theme's <img>.
+// CSS (card-image.css) shows the one for the current theme, and a
 // lazily loaded image that isn't shown isn't fetched. The JSON card stays
 // underneath, so an image that fails to load leaves it showing.
 //
@@ -13,6 +14,8 @@
 // loads; the owner's grid uses it to find images larger than a capture
 // (card-shrink-offers.ts).
 import { useState, useSyncExternalStore } from "react";
+import { normalImage, thumbnails } from "./thumbnail.ts";
+import { useStore } from "./store.ts";
 import { themeStore } from "./theme.ts";
 import { CARD_PIXEL_HEIGHT, CARD_PIXEL_WIDTH } from "./card-raster.ts";
 
@@ -41,15 +44,18 @@ export function PageCardImage({
     themeStore.getSnapshot,
     themeStore.getSnapshot,
   );
+  const frame = useStore(thumbnails.get(image) ?? normalImage);
   if (failed === image.card_hash) return null;
   return THEMES.map((theme) => {
+    const streamed = frame.name !== "fallback" && frame.theme === theme;
+    if (streamed && frame.name === "waiting") return null;
     const eager = priority && theme === resolved;
     return (
       <img
         key={theme}
         className="page-card-image"
         data-theme={theme}
-        src={image[theme]}
+        src={streamed && frame.name === "ready" ? frame.src : image[theme]}
         alt=""
         width={CARD_IMAGE_WIDTH}
         height={CARD_IMAGE_HEIGHT}

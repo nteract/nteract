@@ -98,9 +98,10 @@ import {
 } from "./listing.ts";
 import { DEVICE_GROUP, groupAccent, groupRows } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
-import { listingCache } from "./listing-cache.ts";
+import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
+import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
@@ -297,12 +298,22 @@ export function Library({
   // or list_pages delivered inline.
   const cardsRef: import("react").RefObject<PageCards | null> = useRef(null);
   const listing = useConnected(() => {
-    const toolCall = tool as import("./listing.ts").ListingToolCall;
+    const toolCall: import("./listing.ts").ListingToolCall = (operation, args, options) => {
+      const state = created.snapshot().state;
+      return tool(operation, args, {
+        ...options,
+        // Rechecks, restored rows and filtered views use ordinary JSON.
+        cachedThumbnails:
+          state.name === "loading" && thumbnailView(state.params)
+            ? scope?.hasThumbnails
+            : undefined,
+      });
+    };
     const fetchPages = pagesRequest(toolCall, {
       includeCards: () => displayNow.current === "grid" && !!principal,
     });
     const created = new Listing({
-      fetch: ({ params, cursor }) => fetchPages({ params, cursor }),
+      fetch: fetchPages,
       // A Project the account can't list says so beside its filter, with
       // the way out, rather than in the banner. When the filter bar still
       // carries that Project, ask the shell to refresh `list_projects` so
@@ -1360,8 +1371,6 @@ function HeldRow({ source }: { source: boolean }) {
 // LCP with 5, 10 or 20 eager images (2.40, 2.38 and 2.39 s, 24 captured cards
 // at 1440x900). With nothing to gain from more, the first row keeps the
 // fewest images ahead of everything else on the link. Measure before raising.
-export const FIRST_SCREEN_CARDS = 5;
-
 function PageGrid({
   sections,
   folded,
@@ -1374,27 +1383,26 @@ function PageGrid({
   shrink,
   backfill,
 }: LibraryRowsProps) {
-  // The order batches top up in (page-cards.ts): the cards as shown, which
-  // leaves out a folded group's.
-  useEffect(
-    () =>
-      cards.arrange(
-        sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
-      ),
-    [cards, sections, folded],
+  const ordered = useMemo(
+    () => sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
+    [sections, folded],
   );
-  // The first-screen cards, whose images load first. A held slot has no
-  // image, so it takes no place among them.
+  // Restored shared rows wait for list_pages. Neither observers nor
+  // top-ups should race that answer with another access check.
+  useEffect(
+    () => cards.arrange(busy ? ordered.filter((row) => !row.shared) : ordered),
+    [cards, ordered, busy],
+  );
+  // A held slot has no image, so it takes no place among eager cards.
   const first = useMemo(
     () =>
       new Set(
-        sections
-          .flatMap((section) => (folded.includes(section.key) ? [] : section.rows))
+        ordered
           .filter((row) => !row.held)
           .slice(0, FIRST_SCREEN_CARDS)
           .map((row) => row.id),
       ),
-    [sections, folded],
+    [ordered],
   );
   return (
     <div className="library-results" aria-busy={busy}>
@@ -1416,6 +1424,7 @@ function PageGrid({
                 onOpen={onOpen}
                 onWarm={onWarm}
                 priority={first.has(row.id)}
+                defer={busy && row.shared}
               />
             ))}
           </ul>
@@ -1440,6 +1449,7 @@ function GridCard({
   onOpen,
   onWarm,
   priority,
+  defer,
 }: {
   row: LibraryRow;
   cards: PageCards;
@@ -1448,11 +1458,12 @@ function GridCard({
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
   onWarm?: () => void;
   priority: boolean;
+  defer: boolean;
 }) {
   const element: import("react").RefObject<HTMLLIElement | null> = useRef(null);
   const cardRow = row;
   const key = cardKeyOf(cardRow);
-  const listed = !row.local && !row.held;
+  const listed = !defer && !row.local && !row.held;
   const owned = listed && !row.shared;
   const onImageLoaded = useMemo(
     () =>

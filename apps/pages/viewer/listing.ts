@@ -68,7 +68,11 @@ export type ListingToolResult = {
   quota?: unknown;
   [key: string]: unknown;
 };
-export type ListingToolCall = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+export type ListingToolCall = (
+  name: string,
+  args: Record<string, unknown>,
+  options?: { signal?: AbortSignal },
+) => Promise<unknown>;
 
 export type ListingFetchResult<T = unknown> = {
   items?: readonly T[] | unknown;
@@ -105,6 +109,7 @@ export type ListingCacheLike<T> = {
     items: readonly T[],
     principal: string | null,
     revision: number | undefined,
+    cards?: Record<string, unknown>,
   ) => void;
   revision?: () => number;
   deviceView?: (params: ListingParams) => boolean;
@@ -115,6 +120,7 @@ export type ListingOptions<T> = {
   fetch: (request: {
     params: ListingParams;
     cursor: string | null;
+    signal: AbortSignal;
   }) => ListingFetchResult<T> | Promise<ListingFetchResult<T>>;
   report?: (message: string) => void;
   idOf: (item: T) => string;
@@ -192,6 +198,9 @@ export class Listing<T = Record<string, unknown>> {
   #recalled: Map<string, ListingRecalledRecord<T>> = new Map();
 
   #pagesShown = 0;
+  // Each new first page replaces the previous request, including image
+  // frames still in flight. Appending a page leaves the first page alive.
+  #first?: AbortController;
 
   #searches: Subject<string> = new Subject();
 
@@ -272,6 +281,7 @@ export class Listing<T = Record<string, unknown>> {
       if (connection !== this.#connection) return;
       this.#connection++;
       this.#connected = false;
+      this.#first?.abort();
       this.#results.clear();
       this.#recalled.clear();
     };
@@ -374,6 +384,7 @@ export class Listing<T = Record<string, unknown>> {
             firstItems ?? items,
             answer.principal,
             revision,
+            shown.cards,
           );
         }
         this.store.update((current) => ({
@@ -416,12 +427,17 @@ export class Listing<T = Record<string, unknown>> {
     depth: number,
   ) {
     const connection = this.#connection;
+    if (!cursor || !this.#first) {
+      this.#first?.abort();
+      this.#first = new AbortController();
+    }
+    const signal = this.#first.signal;
     const revision = this.#cache?.revision?.();
     const current = () => connection === this.#connection;
 
     let pending: ListingFetchResult<T> | Promise<ListingFetchResult<T>>;
     try {
-      pending = this.#fetch({ params, cursor });
+      pending = this.#fetch({ params, cursor, signal });
     } catch (error) {
       pending = Promise.reject(error);
     }
@@ -435,7 +451,7 @@ export class Listing<T = Record<string, unknown>> {
       while (pageCount < depth && typeof next === "string" && next) {
         const state = this.snapshot().state;
         if (!current() || !("key" in state) || state.key !== key) break;
-        const part = await this.#fetch({ params, cursor: next });
+        const part = await this.#fetch({ params, cursor: next, signal });
         if (part.principal !== page.principal) throw new Error("Your account changed.");
         items = appendRows(items, Array.isArray(part.items) ? part.items : [], this.#idOf);
         if (part.cards) cards = { ...cards, ...part.cards };
@@ -505,7 +521,15 @@ export const pagesRequest =
       includeCards,
     }: { limit?: number; includeCards?: () => boolean } = {},
   ) =>
-  async ({ params, cursor }: { params?: LibraryViewInput; cursor?: string | null }) => {
+  async ({
+    params,
+    cursor,
+    signal,
+  }: {
+    params?: LibraryViewInput;
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }) => {
     const { query, access, sort, projectId } = libraryRequest(params);
     const withCards = includeCards?.() === true;
     const args = {
@@ -517,7 +541,7 @@ export const pagesRequest =
       ...(cursor ? { cursor } : {}),
     };
     const list = (arguments_: Record<string, unknown>) =>
-      call("list_pages", arguments_) as Promise<ListingToolResult>;
+      call("list_pages", arguments_, { signal }) as Promise<ListingToolResult>;
     let result: ListingToolResult;
     try {
       result = await list(withCards ? { ...args, include_cards: true } : args);

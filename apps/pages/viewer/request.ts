@@ -1,3 +1,6 @@
+import { readCardStream } from "./shared-card-stream.ts";
+import { CARD_STREAM_TYPE, CARD_THEME_HEADER } from "../shared/card-stream.ts";
+import { themeStore } from "./theme.ts";
 import type { ToolResponses } from "./tool-responses.ts";
 import { invalidPayload, isResponseObject } from "./response-values.ts";
 // Include authentication and the response body in one deadline. The server's
@@ -13,6 +16,7 @@ export type RequestError = Error & {
 };
 export type HeaderReader = { get?: (name: string) => string | null | undefined };
 export type RequestRuntimeOptions = {
+  cardStream?: boolean;
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
   setTimeout?: typeof globalThis.setTimeout;
@@ -112,6 +116,7 @@ export async function request(
   url: string | URL | Request,
   options: RequestInit = {},
   {
+    cardStream,
     timeoutMs = REQUEST_TIMEOUT_MS,
     fetch: fetchRequest = globalThis.fetch,
     setTimeout: schedule = globalThis.setTimeout,
@@ -169,6 +174,19 @@ export async function request(
         } catch {}
       }
       const contentType = response.headers.get("content-type") ?? "";
+      if (response.ok && cardStream && contentType === CARD_STREAM_TYPE) {
+        try {
+          const listing = await readCardStream(response, {
+            signal: controller.signal,
+            caller: callerSignal,
+          });
+          controller.signal.throwIfAborted();
+          return listing;
+        } catch {
+          controller.signal.throwIfAborted();
+          throw invalidResponse(response);
+        }
+      }
       if (!/^application\/(?:[\w.-]+\+)?json(?:\s*;|$)/i.test(contentType)) {
         void response.body?.cancel().catch(() => {});
         throw invalidResponse(response);
@@ -241,6 +259,8 @@ function reportSignedOut(error: unknown, signal: AbortSignal | null | undefined)
   }
 }
 
+type ToolOptions = { signal?: AbortSignal; cachedThumbnails?: (theme: string) => Promise<boolean> };
+
 /**
  * Call one Pages tool through /api/tools. Once `signal` aborts, the call
  * rejects with its reason and its answer is never read; a call its caller
@@ -249,25 +269,41 @@ function reportSignedOut(error: unknown, signal: AbortSignal | null | undefined)
 export function tool<K extends keyof ToolResponses>(
   operation: K,
   args?: Record<string, unknown>,
-  options?: { signal?: AbortSignal },
+  options?: ToolOptions,
 ): Promise<ToolResponses[K]>;
 export function tool(
   operation: string,
   args?: Record<string, unknown>,
-  options?: { signal?: AbortSignal },
+  options?: ToolOptions,
 ): Promise<unknown>;
 export async function tool(
   operation: string,
   args: Record<string, unknown> = {},
-  { signal }: { signal?: AbortSignal } = {},
+  { signal, cachedThumbnails }: ToolOptions = {},
 ): Promise<unknown> {
   try {
-    const result = await request("/api/tools", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operation, arguments: args }),
-      ...(signal && { signal }),
-    });
+    const theme = cachedThumbnails && themeStore.getSnapshot().resolved;
+    const grid =
+      !!theme &&
+      operation === "list_pages" &&
+      args.include_cards === true &&
+      !args.cursor &&
+      args.access !== "owned" &&
+      typeof DecompressionStream === "function" &&
+      !(await cachedThumbnails(theme));
+    const result = await request(
+      "/api/tools",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(grid && { [CARD_THEME_HEADER]: theme }),
+        },
+        body: JSON.stringify({ operation, arguments: args }),
+        ...(signal && { signal }),
+      },
+      { cardStream: grid },
+    );
     switch (operation) {
       case "list_pages":
       case "list_projects": {

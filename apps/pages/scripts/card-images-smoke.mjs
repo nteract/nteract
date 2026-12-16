@@ -288,13 +288,78 @@ try {
   );
   assert.ok([403, 415].includes(memberUpload), String(memberUpload));
   await openGrid(alice);
-  await expect(card(alice, TITLE).locator('img.page-card-image[data-theme="light"]')).toBeVisible({
-    timeout: 30000,
-  });
+  const memberCard = card(alice, TITLE).locator('img.page-card-image[data-theme="light"]');
+  await expect(memberCard).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  await expect(memberCard).toHaveAttribute("src", /^data:image\/(webp|png);base64,/);
+  assert.equal(
+    await alice.evaluate(
+      (url) => performance.getEntriesByName(new URL(url, location.href).href).length,
+      image.light,
+    ),
+    0,
+  );
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
+  // Hold the first answer across a full navigation. The shared slot can
+  // paint from IndexedDB, but the separate image record cannot.
+  const reload = Promise.withResolvers();
+  const holdReload = async (route) => {
+    if (route.request().postDataJSON()?.operation === "list_pages") await reload.promise;
+    await route.continue();
+  };
+  await alice.route("**/api/tools", holdReload);
+  const request = alice.waitForRequest(
+    (r) => r.url().endsWith("/api/tools") && r.postDataJSON()?.operation === "list_pages",
+  );
+  try {
+    await alice.reload();
+    await expect(alice.locator(".index-card-held").first()).toBeVisible();
+    await expect(card(alice, TITLE)).toHaveCount(0);
+    await expect(alice.locator("img.page-card-image")).toHaveCount(0);
+    assert.equal((await request).headers()["x-pages-card-theme"], undefined);
+  } finally {
+    reload.resolve();
+  }
+  await expect(memberCard).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  await alice.unroute("**/api/tools", holdReload);
+  complete("Reload reuses the saved thumbnail only after a fresh JSON listing");
+
+  // On Back, hold the fresh listing while the tab restores its remembered
+  // row. It must neither paint private bytes nor race the listing with a
+  // separate card request. Playwright routing disables HTTP cache here.
+  await card(alice, TITLE).click();
+  await expect(alice.locator("wg-content").first()).toContainText("Weekly usage review");
+  const release = Promise.withResolvers();
+  const requests = [];
+  const hold = async (route) => {
+    const request = route.request();
+    const op = request.postDataJSON()?.operation;
+    if (op === "page_cards" || op === "list_pages") {
+      requests.push([op, request.headers()["x-pages-card-theme"]]);
+      if (op === "list_pages") await release.promise;
+    }
+    await route.continue();
+  };
+  await alice.route("**/api/tools", hold);
+  try {
+    await alice.goBack();
+    await expect(card(alice, TITLE)).toBeVisible();
+    await expect(memberCard).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(memberCard).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  assert.deepEqual(requests, [["list_pages", undefined]]);
+  await alice.unroute("**/api/tools", hold);
+  complete("Back reuses the thumbnail only after a fresh listing");
+
   await access({ action: "set_role", principal: alicePrincipal, role: null });
+  await alice.getByRole("button", { name: "Shared with you", exact: true }).click();
+  await expect(card(alice, TITLE)).toHaveCount(0);
   const revoked = await fetchImage(alice, image.light);
   assert.ok([403, 404].includes(revoked.status), JSON.stringify(revoked));
   const after = await tool(alice, "page_cards", { page_ids: [pageId] });
