@@ -1513,10 +1513,13 @@
 :root.dark .pages-color-palette .highlight-swatch::before {
   background: var(--pages-highlight);
 }
-.pages-color-palette .color-options button:hover,
-.pages-color-palette .color-options button:focus-visible {
+.pages-color-palette .color-options button:hover {
   background: var(--accent);
-  outline: none;
+}
+.pages-color-palette .color-options button:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+  background: var(--accent);
 }
 .pages-color-palette button[aria-checked="true"] {
   box-shadow: inset 0 0 0 2px var(--ring);

@@ -208,3 +208,49 @@ test("target scope refuses an insert, and a join refusal leaves the Page as it w
   assert.equal(after.revision, listed.revision);
   assert.notEqual(after.title, "Changed");
 });
+
+test("MCP can recolor one cell in an inserted table without changing text or other marks", async (t) => {
+  const { call } = await session(t);
+  const initial = await call("read_page", { include_content: false });
+  const markdown = [
+    "| Metric | Change | Prior |",
+    "| --- | --- | --- |",
+    "| Revenue | **+12%** | +12% |",
+    '| Returns | <span data-text-color="red">-4%</span> | 0% |',
+  ].join("\n");
+  await call("edit_page", {
+    revision: initial.revision,
+    nonce: nonce(),
+    operations: [
+      { op: "insert_markdown", after_node_id: initial.outline.entries[0].node_id, markdown },
+    ],
+  });
+  let page = await call("read_page", {});
+  const table = page.outline.entries.find((entry) => entry.type === "table");
+  const target = { op: "format_match", node_id: table.rows[1].node_id, column: "Change" };
+  const format = (marks, options) =>
+    call(
+      "edit_page",
+      {
+        revision: page.revision,
+        nonce: nonce(),
+        operations: [{ ...target, ...marks }],
+      },
+      options,
+    );
+  const original = page.blocks[0].markdown;
+  assert.ok(original.includes(markdown));
+  for (const color of ["green", "blue"]) {
+    await format({ add: { color } });
+    page = await call("read_page", {});
+    assert.equal(
+      page.blocks[0].markdown,
+      original.replace("+12%", `<span data-text-color="${color}">+12%</span>`),
+    );
+  }
+  await format({ remove: ["color"] });
+  page = await call("read_page", {});
+  assert.equal(page.blocks[0].markdown, original);
+  await format({ add: { color: "#ffffff" } }, { ok: false });
+  assert.equal((await call("read_page", {})).blocks[0].markdown, original);
+});

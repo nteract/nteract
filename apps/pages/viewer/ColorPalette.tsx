@@ -32,7 +32,7 @@ export function ColorPalette({
                   ? color[0].toUpperCase() + color.slice(1) + " " + title.toLowerCase()
                   : text
                     ? "Default text color"
-                    : "Remove highlight";
+                    : "No highlight";
                 return (
                   <button
                     key={color ?? "default"}

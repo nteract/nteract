@@ -1407,7 +1407,7 @@ Examples:
 
 \`\`\`json
 [
-  {"op":"format_match","node_id":"<node_id>","match_text":"+12%","add":{"color":"green"}},
+  {"op":"format_match","node_id":"<row_node_id>","column":"Change","add":{"color":"green"}},
   {"op":"format_match","node_id":"<node_id>","match_text":"launch date","add":{"highlight":"green","strong":true},"remove":["em"]}
 ]
 \`\`\`
@@ -1425,9 +1425,11 @@ Examples:
 
 - **Table rows** (\`rows: [{node_id}]\`, header row 0): use a row's \`node_id\`
   with \`replace_match\`/\`format_match\` + \`column\` (header's visible text;
-  omitting \`match_text\` replaces the whole cell), \`insert_markdown\` with
+  omit \`match_text\` to target the whole cell), \`insert_markdown\` with
   \`after_node_id\` set to a row id to insert GFM rows, or \`delete_node\` on body
-  row ids. Passing the table's \`node_id\` acts at top level.
+  row ids. In the Change column example, use the row's node_id. Set another
+  color to recolor it or use \`"remove":["color"]\` to keep the other marks.
+  Passing the table's \`node_id\` acts at top level.
 - **List items** (\`items: [{node_id}]\`): use an item's \`node_id\` with
   \`replace_match\`/\`format_match\`, \`set_node\` (\`attrs: {checked}\` without
   \`match_text\` on task items), \`insert_markdown\` (\`after_node_id\` inserts

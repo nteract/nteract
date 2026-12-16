@@ -67,6 +67,8 @@ export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) 
   }, [visible]);
 
   function keys(event: import("react").KeyboardEvent<HTMLDivElement>) {
+    // Tab proceeds from the toolbar trigger, not the end of the portal.
+    if (event.key === "Tab") return close(true);
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -76,6 +78,8 @@ export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) 
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
       return;
     event.preventDefault();
+    // The portal is a React child of the toolbar, which also handles arrows.
+    event.stopPropagation();
     const items = menu.current ? [...menu.current.querySelectorAll("button:not(:disabled)")] : [];
     const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
     const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
@@ -119,7 +123,7 @@ export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) 
         data-highlight={swatch ?? (current ? "custom" : undefined)}
         style={customStyle}
         onPointerDown={(event) => event.preventDefault()}
-        onClick={() => setOpen(!open)}
+        onClick={() => (open ? close(true) : setOpen(true))}
       >
         <Baseline data-text-color={format?.textColor ?? undefined} size={18} aria-hidden="true" />
       </button>
@@ -132,6 +136,13 @@ export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) 
             role="menu"
             aria-label="Text color and highlight"
             onKeyDown={keys}
+            onBlur={(event) => {
+              if (
+                !event.currentTarget.contains(event.relatedTarget) &&
+                event.relatedTarget !== button.current
+              )
+                close();
+            }}
           >
             <ColorPalette
               format={format}

@@ -34,6 +34,12 @@
   color: oklch(0.35 var(--ink-chroma, 0.12) var(--ink-hue));
 }
 
+/* A dark custom highlight can tint light paper more than a preset does. */
+:root:not(.dark) mark[data-highlight="custom"] [data-text-color],
+:root:not(.dark) [data-text-color] mark[data-highlight="custom"] {
+  color: oklch(0.26 var(--ink-chroma, 0.1) var(--ink-hue));
+}
+
 .wordgard-editor {
   position: relative;
   min-width: 0;

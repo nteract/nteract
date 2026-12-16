@@ -50,6 +50,7 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
   const instructions = richContentInstructions("https://pages.example");
   assert.ok(instructions.includes(markdownRules()));
   assert.ok(instructions.includes(MARK_SYNTAX.highlight));
+  assert.ok(instructions.includes(MARK_SYNTAX.color));
   assert.match(instructions, /```mermaid diagrams/);
   assert.match(instructions, /unsupported_markdown/);
   assert.ok(instructions.includes("[text](#anchor)"), "heading links are described");
@@ -65,6 +66,18 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
   for (const piece of syntax)
     assert.ok(guide.includes(piece), `/llms/rich-content.txt lacks ${piece}`);
   assert.ok(guide.includes(markdownSyntax()));
+  assert.match(guide, /Escaping & HTML.*<span data-text-color=/);
+  const fields = tools.find((tool) => tool.name === "edit_page").inputSchema.properties.operations
+    .items.properties;
+  assert.deepEqual(fields.add.properties.color.enum, [
+    "red",
+    "orange",
+    "green",
+    "blue",
+    "purple",
+    "gray",
+  ]);
+  assert.ok(fields.remove.items.enum.includes("color"));
 });
 
 test("edit_page advertises set_node, occurrence, all and replacement_markdown", () => {

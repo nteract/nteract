@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Bold,
@@ -167,8 +167,21 @@ export function MobileBar({
       ? !!format?.[name]
       : !nodeSelected && (name === "link" ? !!format?.link : name !== "table" || !format?.table));
 
+  // Keep keyboard focus inside the bar while replacing menu items. A touch
+  // pick leaves focus in the editor so its software keyboard stays open.
+  function switchMenu(next: "colors" | "actions") {
+    if (menu.current?.contains(document.activeElement)) menu.current.focus();
+    setMore(next);
+  }
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (el && document.activeElement === el) {
+      const selected = el.querySelector<HTMLButtonElement>('button[aria-checked="true"]');
+      (selected ?? el.querySelector("button"))?.focus();
+    }
+  }, [more]);
   const pick = (name: string) => {
-    if (name === "colors") return setMore("colors");
+    if (name === "colors") return switchMenu("colors");
     setMore(null);
     onRun(name);
   };
@@ -259,6 +272,17 @@ export function MobileBar({
         <div
           ref={menu}
           className="mobile-bar-menu"
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (more === "colors") switchMenu("actions");
+            else {
+              moreButton.current?.focus();
+              setMore(null);
+            }
+          }}
           role="menu"
           aria-label={more === "colors" ? "Text color and highlight" : "More formatting"}
         >
@@ -279,6 +303,7 @@ export function MobileBar({
                 key={name}
                 type="button"
                 role="menuitem"
+                aria-haspopup={name === "colors" ? "menu" : undefined}
                 disabled={!enabled(name)}
                 onPointerDown={keep}
                 onClick={() => pick(name)}
