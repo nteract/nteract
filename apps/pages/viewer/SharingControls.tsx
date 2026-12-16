@@ -341,7 +341,7 @@ function PageSharing({
     };
 
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !root.current?.querySelector(".published-preview[open]")) {
         changeOpen.current(false);
         escapeTarget.current()?.focus();
       }

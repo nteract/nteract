@@ -122,7 +122,27 @@ try {
   await capture("chart-with-caption");
   await fitChoice.check();
   const selected = await capture("selected");
+  // Disabling the focused button can send key presses to the document.
+  // Neither Share nor the native dialog should close during publication.
+
+  const resume = Promise.withResolvers();
+  await page.route(
+    "**/api/link-preview?*",
+    async (route) => {
+      await resume.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.getByRole("button", { name: "Publish preview", exact: true }).click();
+  try {
+    await expect(page.getByText("Saving preview…", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".published-preview[open]")).toBeVisible();
+  } finally {
+    resume.resolve();
+  }
+
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const settings = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(settings.snapshot.layout, "fit");
@@ -348,10 +368,22 @@ try {
   await page.reload();
   await open();
   await expect(fillChoice).toBeChecked();
+  await page.getByRole("button", { name: "Remove public preview" }).click();
+  await page.getByRole("button", { name: "Remove preview", exact: true }).click();
+  await expect(page.getByText("Preview removed.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "View default" }).click();
+  await expect
+    .poll(() => page.getByAltText("Site default").evaluate((el) => el.naturalWidth))
+    .toBe(1200);
   // A saved executable figure contributes its default image, not the
   // reader's current state or a screenshot of the output frame.
-  moduleId = (await tool("create_page", { title: "Saved figure", nonce: crypto.randomUUID() }))
-    .page_id;
+  moduleId = (
+    await tool("create_page", {
+      title: "Saved figure",
+      markdown: "```mermaid\nflowchart LR\nA[Start] --> B[Finish]\n```",
+      nonce: crypto.randomUUID(),
+    })
+  ).page_id;
   for (const operation of [
     {
       op: "set_source",
@@ -391,6 +423,25 @@ try {
   await open();
   await page.locator(".preview-choices button").filter({ hasText: "Figure" }).first().click();
   assert.equal(await capture("saved-from-share"), saved);
+  await page.getByRole("button", { name: "Back to sharing" }).click();
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.getByRole("button", { name: "Maximize diagram", exact: true }).click();
+  await page.getByRole("button", { name: "Use as link preview" }).click();
+  await captionChoice.check();
+  const diagram = await capture("dark-diagram-caption");
+  const connectorContrast = await page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    // A vertical slice between Start and Finish crosses just the arrow and its backdrop.
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(image, -image.naturalWidth / 2, -170);
+    const pixels = ctx.getImageData(0, 0, 1, 100).data;
+    const green = pixels.filter((_, index) => index % 4 === 1);
+    return Math.max(...green) - Math.min(...green);
+  }, diagram);
+  assert.ok(connectorContrast > 100, "the connector remains visible on a dark diagram");
   console.log(
     "PASS: retained chart pixels through reopen and republish; private bounded sources, including a tall Page image; an uploaded cover fills the published card.",
   );

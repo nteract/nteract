@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, Image, Type, Upload } from "lucide-react";
 import { imageAssetUrl } from "../shared/image-assets.ts";
+import { previewDiagram } from "./preview-diagram.ts";
 import { chartSnapshot, pngDataUrl } from "./chart-snapshots.ts";
 import type { PreviewVisualChoice } from "./published-preview-image.ts";
 import type { PreviewDraft, PreviewEditorEvent } from "./published-preview-state.ts";
@@ -21,11 +22,13 @@ function Thumbnail({ choice }: { choice: PreviewVisualChoice }) {
         } else {
           const svg = choice.node.querySelector(":scope > svg");
           if (!svg) return;
-          const { domToCanvas } = await import("modern-screenshot");
-          if (controller.signal.aborted) return;
-          const canvas = await domToCanvas(svg, {
-            scale: Math.min(1, 160 / Math.max(1, svg.getBoundingClientRect().width)),
-          });
+          const { width, height } = svg.getBoundingClientRect();
+          const canvas = await previewDiagram(
+            svg,
+            width,
+            height,
+            Math.min(1, 160 / Math.max(1, width)),
+          );
           if (!controller.signal.aborted) setSrc(canvas.toDataURL());
         }
       })().catch(() => {}); // A failed thumbnail still has a labelled button.

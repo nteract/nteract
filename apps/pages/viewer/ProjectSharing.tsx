@@ -304,13 +304,18 @@ export function ProjectSharing({
 
     const outside = (event: Event) => {
       const target = event.target as Node | null;
-      if (!root.current?.contains(target)) dismiss();
+      if (
+        !root.current?.contains(target) &&
+        !root.current?.querySelector(".published-preview[open]")
+      )
+        dismiss();
     };
     // Document-level: a button that disables mid-save drops focus to <body>,
     // and Escape must still close the panel.
 
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") escape();
+      if (event.key === "Escape" && !root.current?.querySelector(".published-preview[open]"))
+        escape();
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("focusin", outside);

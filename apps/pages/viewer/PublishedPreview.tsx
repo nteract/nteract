@@ -209,8 +209,8 @@ export function PublishedPreview({
   const showPublic = !!published && (!state.edited || compare);
   const publishedImagePath = imagePath(session.pageId, projectId, state.value?.revision);
   const copy = showPublic ? published : compare ? null : draft;
-  const fallback = document.querySelector<HTMLMetaElement>('meta[property="og:image"]')?.content;
-  const defaultPath = fallback?.match(/\/social-card\.png\?v=[a-z0-9]+$/i)?.[0];
+  const defaultPath =
+    typeof state.value?.default_image === "string" ? state.value.default_image : undefined;
   const src = showPublic ? publishedImagePath : compare ? defaultPath : prepared?.url;
   const edit = (patch: Partial<PreviewDraft>) => dispatch({ type: "edit", patch });
   const close = () => {

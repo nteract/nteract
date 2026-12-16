@@ -1,4 +1,5 @@
 import { imageAssetUrl, IMAGE_MAX_BYTES, validAssetId } from "../shared/image-assets.ts";
+import { previewDiagram } from "./preview-diagram.ts";
 import { chartSnapshot } from "./chart-snapshots.ts";
 
 export type PreviewVisualChoice = {
@@ -260,16 +261,16 @@ export async function renderPublishedPreview(
         if (!response.ok) throw Error("Could not load this image. Choose it again or try another.");
         captured = await createImageBitmap(await response.blob());
       } else {
-        const { domToCanvas } = await import("modern-screenshot");
         const bounds = node.getBoundingClientRect();
         const width = Math.max(1, bounds.width);
         const height = Math.max(1, bounds.height);
-        captured = await domToCanvas(node, {
-          backgroundColor: "#ffffff",
-          width,
-          height,
-          scale: previewCaptureScale(width, height),
-        });
+        const scale = previewCaptureScale(width, height);
+        if (choice.kind === "Diagram") {
+          captured = await previewDiagram(node, width, height, scale);
+        } else {
+          const { domToCanvas } = await import("modern-screenshot");
+          captured = await domToCanvas(node, { backgroundColor: "#ffffff", width, height, scale });
+        }
       }
       // Normalize the capture's actual dimensions too: DOM layout and capture
       // rounding can differ. Compose and retain this same bounded raster.
