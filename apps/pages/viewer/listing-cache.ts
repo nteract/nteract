@@ -52,6 +52,7 @@
 // check hasn't settled yet.
 import { LIBRARY_DEFAULTS, libraryRequest, sameLibraryRequest } from "../shared/routes.ts";
 import { libraryDevice } from "./library-device-cache.ts";
+import { batches, thumbnails, type StreamSlot } from "./thumbnail.ts";
 import { monotonicNow } from "./monotonic.ts";
 
 export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
@@ -72,6 +73,7 @@ export type LibraryDeviceCacheLike = {
   clear: () => Promise<boolean>;
 };
 export type ListingCacheScope = {
+  hasThumbnails: () => boolean;
   read: (params?: LibraryViewInput | null) => readonly ListingCacheItem[] | null;
   revision: () => number;
   write: (
@@ -79,6 +81,7 @@ export type ListingCacheScope = {
     items: readonly ListingCacheItem[],
     answeredBy: unknown,
     revision: number | undefined,
+    cards?: Record<string, unknown>,
   ) => void;
   deviceView: typeof deviceView;
   device: {
@@ -108,6 +111,35 @@ const keyOf = (principal: string, params: LibraryViewInput | null | undefined): 
 export class ListingCache {
   #entries: Map<string, ListingCacheEntry> = new Map();
   #revision = 0;
+
+  // The last streamed first screen, at most five images for one account.
+  // Never paint from this on restore. Only a fresh, accepted list_pages
+  // with the same Page and exact themed URL can bind a slot to a new card.
+  #batch?: {
+    principal: string;
+    at: number;
+    slots: readonly (StreamSlot | undefined)[];
+  };
+
+  #batchFor(principal: string) {
+    if (this.#batch && this.#now() - this.#batch.at > this.#maxAge) this.#batch = undefined;
+    return this.#batch?.principal === principal ? this.#batch : undefined;
+  }
+
+  #bind(principal: string, rows: readonly ListingCacheItem[], cards: Record<string, unknown>) {
+    const slots = batches.get(rows);
+    if (slots) {
+      this.#batch = { principal, slots, at: this.#now() };
+      return;
+    }
+    for (const slot of this.#batchFor(principal)?.slots ?? []) {
+      if (!slot || slot.store.snapshot().name !== "ready") continue;
+      const { id, theme, url, store } = slot;
+      const image = (cards[id] as { image?: Record<string, unknown> } | null)?.image;
+      if (image?.[theme] === url && rows.some((row) => row.shared === true && row.page_id === id))
+        thumbnails.set(image, store);
+    }
+  }
 
   #limit: number;
 
@@ -204,6 +236,7 @@ export class ListingCache {
    * Drop `pageId` from every remembered page (it moved to Trash).
    */
   forget(pageId: string) {
+    this.#batch = undefined;
     void this.#device?.forget(pageId);
     this.#patch((items) =>
       items.some((page) => page.page_id === pageId)
@@ -237,6 +270,7 @@ export class ListingCache {
    * before this is refused, the device cache's included. */
   clear() {
     this.#revision++;
+    this.#batch = undefined;
     this.#entries.clear();
   }
   /**
@@ -268,8 +302,15 @@ export class ListingCache {
     return {
       read: (params) => this.read(principal, params),
       revision: () => this.#revision,
-      write: (params, items, answeredBy, revision) =>
-        this.write(principal, params, answeredBy === principal ? items : [], { revision }),
+      hasThumbnails: () =>
+        this.#batchFor(principal)?.slots.some((slot) => slot?.store.snapshot().name === "ready") ??
+        false,
+      write: (params, items, answeredBy, revision, cards) => {
+        if (revision !== this.#revision) return;
+        if (answeredBy !== principal) this.#batch = undefined;
+        else if (cards) this.#bind(principal, items, cards);
+        this.write(principal, params, answeredBy === principal ? items : [], { revision });
+      },
       deviceView,
       device: device
         ? {

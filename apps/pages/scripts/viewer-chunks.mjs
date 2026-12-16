@@ -218,9 +218,9 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
  * PagePicker, and off-happy-path StateScreens all load dynamically. Raise the
  * ceiling only in a change that says why.
  */
-// The first grid response can carry images. Its streaming decoder must be
-// available before that response arrives, including on a cold visit.
-export const CRITICAL_PATH_CEILING = 587_000;
+// The first grid response can carry images. The decoder, cancellation and
+// account-scoped reuse checks must be ready before the first listing.
+export const CRITICAL_PATH_CEILING = 588_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

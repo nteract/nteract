@@ -1015,3 +1015,61 @@ test("a shared listing streams just its chosen theme after the authorized rows a
   assert.deepEqual((await revoked.json()).pages, []);
   assert.ok(!assets.reads.includes(dark));
 });
+
+test("a cancelled listing releases active and late R2 bodies and skips owned or later rows", async () => {
+  const { streamSharedCards } = await import("./shared-card-stream.ts");
+  const { cardImageUrl } = await import("./card-images.ts");
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    page_id: crypto.randomUUID(),
+    shared: i % 2 === 1,
+  }));
+  const hash = "f".repeat(64);
+  const cards = Object.fromEntries(
+    rows.map(({ page_id: id }) => [
+      id,
+      {
+        card_hash: hash,
+        image: { dark: cardImageUrl(id, hash, "dark", "webp") },
+      },
+    ]),
+  );
+  const pending = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const released = [];
+  const reads = [];
+  const bucket = {
+    async get(key) {
+      const id = rows.find(
+        (row) => key === cardImageKey(row.page_id, hash, "dark", "webp"),
+      ).page_id;
+      reads.push(id);
+      if (id === rows[3].page_id) await pending.promise;
+      return {
+        size: 10,
+        httpMetadata: { contentType: "image/webp" },
+        customMetadata: { page_id: id, card_hash: hash, theme: "dark" },
+        body: new ReadableStream(
+          {
+            pull() {
+              reading.resolve();
+            },
+            cancel() {
+              released.push(id);
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      };
+    },
+  };
+  const response = await streamSharedCards(bucket, rows, { cards }, "dark", new Headers());
+  const reader = response.body.getReader();
+  assert.equal((await reader.read()).value[4], 0);
+  await reading.promise;
+  await reader.cancel();
+  assert.deepEqual(released, [rows[1].page_id]);
+  pending.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reads, [rows[1].page_id, rows[3].page_id]);
+  assert.deepEqual(released, reads);
+});

@@ -302,7 +302,39 @@ try {
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
+  // On Back, hold the fresh listing while the tab restores its remembered
+  // row. It must neither paint private bytes nor race the listing with a
+  // separate card request. Playwright routing disables HTTP cache here.
+  await card(alice, TITLE).click();
+  await expect(alice.locator("wg-content").first()).toContainText("Weekly usage review");
+  const release = Promise.withResolvers();
+  const requests = [];
+  const hold = async (route) => {
+    const request = route.request();
+    const op = request.postDataJSON()?.operation;
+    if (op === "page_cards" || op === "list_pages") {
+      requests.push([op, request.headers()["x-pages-card-theme"]]);
+      if (op === "list_pages") await release.promise;
+    }
+    await route.continue();
+  };
+  await alice.route("**/api/tools", hold);
+  try {
+    await alice.goBack();
+    await expect(card(alice, TITLE)).toBeVisible();
+    await expect(memberCard).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(memberCard).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  assert.deepEqual(requests, [["list_pages", undefined]]);
+  await alice.unroute("**/api/tools", hold);
+  complete("Back reuses the thumbnail only after a fresh listing");
+
   await access({ action: "set_role", principal: alicePrincipal, role: null });
+  await alice.getByRole("button", { name: "Shared with you", exact: true }).click();
+  await expect(card(alice, TITLE)).toHaveCount(0);
   const revoked = await fetchImage(alice, image.light);
   assert.ok([403, 404].includes(revoked.status), JSON.stringify(revoked));
   const after = await tool(alice, "page_cards", { page_ids: [pageId] });

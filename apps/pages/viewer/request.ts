@@ -176,7 +176,10 @@ export async function request(
       const contentType = response.headers.get("content-type") ?? "";
       if (response.ok && cardStream && contentType === CARD_STREAM_TYPE) {
         try {
-          const listing = await readCardStream(response);
+          const listing = await readCardStream(response, {
+            signal: controller.signal,
+            caller: callerSignal,
+          });
           controller.signal.throwIfAborted();
           return listing;
         } catch {
@@ -256,6 +259,8 @@ function reportSignedOut(error: unknown, signal: AbortSignal | null | undefined)
   }
 }
 
+type ToolOptions = { signal?: AbortSignal; cardStream?: boolean };
+
 /**
  * Call one Pages tool through /api/tools. Once `signal` aborts, the call
  * rejects with its reason and its answer is never read; a call its caller
@@ -264,20 +269,21 @@ function reportSignedOut(error: unknown, signal: AbortSignal | null | undefined)
 export function tool<K extends keyof ToolResponses>(
   operation: K,
   args?: Record<string, unknown>,
-  options?: { signal?: AbortSignal },
+  options?: ToolOptions,
 ): Promise<ToolResponses[K]>;
 export function tool(
   operation: string,
   args?: Record<string, unknown>,
-  options?: { signal?: AbortSignal },
+  options?: ToolOptions,
 ): Promise<unknown>;
 export async function tool(
   operation: string,
   args: Record<string, unknown> = {},
-  { signal }: { signal?: AbortSignal } = {},
+  { signal, cardStream }: ToolOptions = {},
 ): Promise<unknown> {
   try {
     const grid =
+      cardStream === true &&
       operation === "list_pages" &&
       args.include_cards === true &&
       !args.cursor &&

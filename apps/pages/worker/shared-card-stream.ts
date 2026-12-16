@@ -50,11 +50,13 @@ function thumbnail(
 async function readThumbnail(
   bucket: CardR2Bucket,
   { id, hash, theme, ext }: NonNullable<ReturnType<typeof thumbnail>>,
+  signal: AbortSignal,
 ) {
   const object = await bucket.get(cardImageKey(id, hash, theme, ext));
   const type = ext === "jpg" ? "image/jpeg" : "image/" + ext;
   const meta = object?.customMetadata;
   if (
+    signal.aborted ||
     !object?.body ||
     !(object.size > 0 && object.size <= THUMBNAIL_MAX_BYTES) ||
     object.httpMetadata?.contentType !== type ||
@@ -65,8 +67,27 @@ async function readThumbnail(
     await object?.body?.cancel();
     return null;
   }
-  const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
-  return bytes.length === object.size ? bytes : null;
+  // R2 cannot abort a get, but the returned body can be cancelled, including
+  // when a slow get finishes after the response has already closed.
+  const reader = object.body.getReader();
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel);
+  try {
+    const bytes = new Uint8Array(object.size);
+    let offset = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return offset === bytes.length ? bytes : null;
+      if (offset + value.length > bytes.length) {
+        cancel();
+        return null;
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 function frame(slot: number, bytes: Uint8Array | null) {
@@ -101,20 +122,28 @@ export async function streamSharedCards(
   } catch {
     return null;
   }
-  // At most five 64 KiB payloads can queue behind the listing. R2 gets
-  // cannot be cancelled. A disconnected reader stops receiving frames.
+  // At most five 64 KiB payloads can queue behind the listing. A closed
+  // stream's desiredSize can be zero, just like one under backpressure.
+  const reads = new AbortController();
   const body = new ReadableStream<Uint8Array>({
+    cancel() {
+      reads.abort();
+    },
     async start(controller) {
       controller.enqueue(first);
       await Promise.all(
         images.map(async (image, index) => {
-          const bytes = await withTimeout(readThumbnail(bucket, image), DEADLINE_MS).catch(
-            () => null,
-          );
-          if (controller.desiredSize !== null) controller.enqueue(frame(index + 1, bytes));
+          const bytes = await withTimeout(
+            readThumbnail(bucket, image, reads.signal),
+            DEADLINE_MS,
+          ).catch(() => null);
+          if (!reads.signal.aborted) controller.enqueue(frame(index + 1, bytes));
         }),
       );
-      if (controller.desiredSize !== null) controller.close();
+      if (!reads.signal.aborted) {
+        reads.abort(); // Release bodies still pending at the deadline.
+        controller.close();
+      }
     },
   });
   headers.set("content-type", CARD_STREAM_TYPE);

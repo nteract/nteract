@@ -4,7 +4,8 @@ import { gzipSync } from "node:zlib";
 import { firstValueFrom, filter } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import { readCardStream, settleThumbnail } from "./shared-card-stream.ts";
-import { tool } from "./request.ts";
+import { request, tool } from "./request.ts";
+import { ListingCache } from "./listing-cache.ts";
 import { thumbnails } from "./thumbnail.ts";
 
 function frame(index, bytes) {
@@ -77,7 +78,7 @@ test("deadline releases a stalled thumbnail, and settled states ignore later eve
       },
     }),
   );
-  const body = await readCardStream(response, 500, scheduler);
+  const body = await readCardStream(response, { deadlineMs: 500, scheduler });
   const slot = thumbnails.get(body.cards.a.image);
   assert.equal(slot.snapshot().name, "waiting");
   scheduler.flush();
@@ -99,19 +100,115 @@ test("only first grid listings opt into the theme stream, and an old Worker can 
       : Response.json({ pages: [] });
   });
   const grid = { include_cards: true };
-  const body = await tool("list_pages", { ...grid, access: "shared" });
+  const stream = { cardStream: true };
+  const body = await tool("list_pages", { ...grid, access: "shared" }, stream);
   assert.deepEqual(body.pages, listing.pages);
   assert.equal((await settled(thumbnails.get(body.cards.a.image))).name, "ready");
-  assert.deepEqual(await tool("list_pages", grid), { pages: [] });
-  await tool("list_pages", { ...grid, cursor: "next" });
-  await tool("list_pages", { ...grid, access: "owned" });
-  await tool("list_pages", {});
+  assert.deepEqual(await tool("list_pages", grid, stream), { pages: [] });
+  await tool("list_pages", { ...grid, cursor: "next" }, stream);
+  await tool("list_pages", { ...grid, access: "owned" }, stream);
+  await tool("list_pages", {}, stream);
+  await tool("list_pages", grid);
   const saved = globalThis.DecompressionStream;
   try {
     globalThis.DecompressionStream = undefined;
-    await tool("list_pages", grid);
+    await tool("list_pages", grid, stream);
   } finally {
     globalThis.DecompressionStream = saved;
   }
-  assert.deepEqual(headers, ["light", "light", null, null, null, null]);
+  assert.deepEqual(headers, ["light", "light", null, null, null, null, null]);
+});
+
+test("abort cancels even a transport that ignores the signal, before and after the listing", async () => {
+  for (const after of [false, true]) {
+    const caller = new AbortController();
+    const started = Promise.withResolvers();
+    let cancelled = false;
+    const response = new Response(
+      new ReadableStream(
+        {
+          start(controller) {
+            if (after) controller.enqueue(first);
+          },
+          pull() {
+            started.resolve();
+          },
+          cancel() {
+            cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers: { "content-type": "application/vnd.nteract.page-cards.v1" } },
+    );
+    const pending = request(
+      "/api/tools",
+      { signal: caller.signal },
+      {
+        cardStream: true,
+        fetch: async () => response,
+      },
+    );
+    if (!after) {
+      await started.promise;
+      caller.abort();
+      await assert.rejects(pending, { name: "AbortError" });
+    } else {
+      const body = await pending;
+      const slot = thumbnails.get(body.cards.a.image);
+      caller.abort();
+      assert.equal((await settled(slot)).name, "fallback");
+    }
+    assert.equal(cancelled, true);
+  }
+});
+
+test("only a fresh matching listing can reuse the tab's stream, within its original lifetime", async () => {
+  let now = 0;
+  const cache = new ListingCache({ now: () => now, maxAgeMs: 10 });
+  const scope = cache.scope("alice");
+  const body = await readCardStream(new Response(Buffer.concat([first, image])));
+  const slot = thumbnails.get(body.cards.a.image);
+  await settled(slot);
+  const bind = (
+    rows = listing.pages,
+    cards = structuredClone(listing.cards),
+    account = "alice",
+    revision = scope.revision(),
+  ) => {
+    scope.write({}, rows, account, revision, cards);
+    return thumbnails.get(cards.a.image);
+  };
+  assert.equal(bind(), undefined, "decoding alone does not publish a batch");
+  // Deep refills keep the first-page rows but combine the cards from all pages.
+  bind(body.pages, { ...body.cards, c: null });
+  assert.equal(scope.hasThumbnails(), true);
+  assert.equal(cache.scope("bob").hasThumbnails(), false);
+  assert.equal(bind([]), undefined, "revoked row");
+  assert.equal(bind([{ page_id: "a", shared: false }]), undefined);
+  assert.equal(bind(undefined, { a: { image: { dark: "changed.webp" } } }), undefined);
+  assert.equal(bind(undefined, { a: { image: { light: "a.webp" } } }), undefined);
+  const stale = scope.revision();
+  cache.retitle("a", "New title");
+  assert.equal(bind(undefined, undefined, "alice", stale), undefined);
+  now = 9;
+  assert.equal(bind(), slot);
+  now = 11;
+  assert.equal(bind(), undefined, "reuse does not extend expiry");
+  bind(body.pages, body.cards);
+  assert.equal(bind(undefined, undefined, "bob"), undefined);
+  assert.equal(scope.hasThumbnails(), false);
+  bind(body.pages, body.cards);
+  const before = scope.revision();
+  cache.clear();
+  bind(body.pages, body.cards, "alice", before);
+  assert.equal(bind(), undefined, "an in-flight reply cannot repopulate a cleared cache");
+});
+
+test("a stream with no usable frames leaves the next grid eligible to stream", async () => {
+  const scope = new ListingCache().scope("alice");
+  const body = await readCardStream(new Response(first));
+  scope.write({}, body.pages, "alice", scope.revision(), body.cards);
+  await settled(thumbnails.get(body.cards.a.image));
+  assert.equal(scope.hasThumbnails(), false);
 });

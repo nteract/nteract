@@ -1034,3 +1034,19 @@ test("a reply asked for before a patch is never written after it", async () => {
   await settle();
   assert.deepEqual(cache.read("alice", { access: "owned" }), [{ id: "mine" }]);
 });
+
+test("a first page owns its stream through pagination, until replacement or disconnect", async () => {
+  const { listing, requests, disconnect } = harness();
+  listing.load();
+  const first = requests[0];
+  first.resolve({ items: [{ id: "one" }], cursor: "more" });
+  await settle();
+  listing.more();
+  assert.equal(first.signal.aborted, false);
+  assert.equal(requests[1].signal, first.signal);
+  listing.load({ access: "shared" });
+  assert.equal(first.signal.aborted, true);
+  assert.equal(requests[2].signal.aborted, false);
+  disconnect();
+  assert.equal(requests[2].signal.aborted, true);
+});
