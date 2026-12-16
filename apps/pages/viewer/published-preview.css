@@ -522,3 +522,37 @@
     0 3px 0 -1px var(--popover),
     0 4px 0 -1px currentColor;
 }
+
+.preview-confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+  z-index: 2;
+}
+.preview-confetti i {
+  position: absolute;
+  right: 80px;
+  bottom: 54px;
+  aspect-ratio: 7 / 12;
+  opacity: 0;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 12.5%,
+    61% 12.5%,
+    61% 87.5%,
+    100% 87.5%,
+    100% 100%,
+    0 100%,
+    0 87.5%,
+    39% 87.5%,
+    39% 12.5%,
+    0 12.5%
+  );
+}
+@media (prefers-reduced-motion: reduce) {
+  .preview-confetti {
+    display: none;
+  }
+}

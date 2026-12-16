@@ -125,6 +125,8 @@ try {
   // Disabling the focused button can send key presses to the document.
   // Neither Share nor the native dialog should close during publication.
 
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const burst = page.locator(".preview-confetti");
   const resume = Promise.withResolvers();
   await page.route(
     "**/api/link-preview?*",
@@ -137,6 +139,23 @@ try {
   await page.getByRole("button", { name: "Publish preview", exact: true }).click();
   try {
     await expect(page.getByText("Saving preview…", { exact: true })).toBeVisible();
+    await expect(burst).toHaveCount(0);
+    // Pause the short burst as soon as the bars appear, even on a slow runner.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const layer = document.querySelector(".preview-confetti");
+        if (!layer?.childElementCount) return;
+        observer.disconnect();
+        for (const flight of layer.getAnimations({ subtree: true })) {
+          flight.pause();
+          flight.currentTime = 430;
+        }
+      });
+      observer.observe(document.querySelector(".published-preview"), {
+        childList: true,
+        subtree: true,
+      });
+    });
     await page.keyboard.press("Escape");
     await expect(page.locator(".published-preview[open]")).toBeVisible();
   } finally {
@@ -144,6 +163,14 @@ try {
   }
 
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
+  await expect(burst.locator("i")).toHaveCount(32);
+  await expect(burst).toHaveCSS("pointer-events", "none");
+  await page.getByRole("button", { name: "Done", exact: true }).click({ trial: true });
+  await page.screenshot({ path: output + "published-confetti.png" });
+  await burst.evaluate((node) => {
+    for (const flight of node.getAnimations({ subtree: true })) flight.play();
+  });
+  await expect(burst.locator("i")).toHaveCount(0);
   const settings = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(settings.snapshot.layout, "fit");
   assert.equal(!!settings.snapshot.cover, true, "saved cover source");
@@ -191,6 +218,7 @@ try {
   await page.screenshot({ path: output + "reopened-narrow.png" });
   await page.getByRole("button", { name: "Update preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
+  await expect(burst).toHaveCount(0);
   const updated = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(updated.snapshot.cover.asset_id, settings.snapshot.cover.asset_id);
   const anon = await browser.newContext();
@@ -442,6 +470,11 @@ try {
     return Math.max(...green) - Math.min(...green);
   }, diagram);
   assert.ok(connectorContrast > 100, "the connector remains visible on a dark diagram");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("button", { name: "Publish preview", exact: true }).click();
+  await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
+  await expect(burst).toBeHidden();
+  await expect(burst.locator("i")).toHaveCount(0);
   console.log(
     "PASS: retained chart pixels through reopen and republish; private bounded sources, including a tall Page image; an uploaded cover fills the published card.",
   );

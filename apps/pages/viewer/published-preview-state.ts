@@ -31,6 +31,7 @@ export type PreviewSnapshot = Pick<PublishedFields, "title" | "description"> &
   Partial<Pick<PublishedFields, "author" | "cover" | "layout">> &
   Record<string, unknown>;
 export type PreviewServerValue = {
+  revision?: number;
   snapshot?: PreviewSnapshot | null;
   [key: string]: unknown;
 };
@@ -41,7 +42,7 @@ export type PreviewEditorState = {
   prepared: PreparedPreview | null;
   edited?: boolean;
   error: unknown;
-  message?: string | null;
+  outcome?: "created" | "updated" | "removed" | null;
   nonce?: string;
   asset?: unknown;
 };
@@ -147,7 +148,7 @@ export function previewEditorTransition(
             },
             edited: true,
             error: null,
-            message: null,
+            outcome: null,
           }
         : state;
     case "prepare":
@@ -169,7 +170,7 @@ export function previewEditorTransition(
             prepared: null,
             edited: true,
             error: null,
-            message: null,
+            outcome: null,
           }
         : state;
     case "choose_visual": {
@@ -195,7 +196,7 @@ export function previewEditorTransition(
           prepared: null,
           edited,
           error: null,
-          message: null,
+          outcome: null,
         };
       }
       return ["ready", "rendering", "render_failed"].includes(state.name) &&
@@ -213,7 +214,7 @@ export function previewEditorTransition(
             prepared: null,
             edited: true,
             error: null,
-            message: null,
+            outcome: null,
           }
         : state;
     }
@@ -233,7 +234,7 @@ export function previewEditorTransition(
             prepared: null,
             edited: true,
             error: null,
-            message: null,
+            outcome: null,
           }
         : state;
     case "prepared":
@@ -245,6 +246,7 @@ export function previewEditorTransition(
         ? {
             ...state,
             name: state.draft.file || state.prepared.sourceFile ? "uploading_cover" : "uploading",
+            outcome: null,
             nonce: event.nonce,
           }
         : state;
@@ -262,7 +264,7 @@ export function previewEditorTransition(
         : state;
     case "unpublish":
       return state.name === "ready" && state.value?.snapshot
-        ? { ...state, name: "unpublishing", nonce: event.nonce }
+        ? { ...state, name: "unpublishing", outcome: null, nonce: event.nonce }
         : state;
     case "saved":
       return ["publishing", "unpublishing"].includes(state.name)
@@ -272,7 +274,13 @@ export function previewEditorTransition(
             value: event.value,
             prepared: null,
             edited: false,
-            message: event.value.snapshot ? "Preview published." : "Preview removed.",
+            // Revision zero is the initial unpublished state. Removing a
+            // preview advances the revision, so republishing is quiet too.
+            outcome: !event.value.snapshot
+              ? "removed"
+              : event.value.revision === 1
+                ? "created"
+                : "updated",
           }
         : state;
     case "failed":
@@ -287,7 +295,7 @@ export function previewEditorTransition(
         : state;
     case "reload":
       return ["ready", "failed"].includes(state.name)
-        ? { ...state, name: "loading", error: null, prepared: null }
+        ? { ...state, name: "loading", error: null, prepared: null, outcome: null }
         : state;
     default:
       return state;

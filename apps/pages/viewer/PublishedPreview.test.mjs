@@ -138,6 +138,7 @@ test("automatically render locally, owner must approve exact image bytes; publis
     await settle(() => button("Publish preview").click());
     assert.equal(calls.length, 3);
     assert.ok(document.body.textContent.includes("Preview published."));
+    assert.equal(document.querySelector(".preview-confetti")?.getAttribute("aria-hidden"), "true");
     assert.equal(
       document.querySelector("img[alt='Currently published preview']").getAttribute("src"),
       `/p/${id}/preview.png?v=1`,
@@ -152,6 +153,7 @@ test("automatically render locally, owner must approve exact image bytes; publis
     await settle(() => button("Remove preview").click());
     assert.equal(calls.length, 4);
     assert.ok(document.body.textContent.includes("Preview removed."));
+    assert.equal(document.querySelector(".preview-confetti"), null);
     assert.equal(document.querySelector("img[alt='Currently published preview']"), null);
     assert.equal(
       document.querySelector("select"),
@@ -258,6 +260,7 @@ test("automatically render locally, owner must approve exact image bytes; publis
       "publish uploads the source cover, composed card, then the snapshot",
     );
     assert.deepEqual(server.snapshot.cover, { asset_id: coverAsset, name: "cover.png" });
+    assert.equal(document.querySelector(".preview-confetti"), null, "republish stays quiet");
     assert.equal(server.snapshot.layout, "caption");
     await settle(() =>
       root.render(
@@ -268,6 +271,7 @@ test("automatically render locally, owner must approve exact image bytes; publis
       ),
     );
     assert.equal(document.querySelector(".preview-cover-heading small").textContent, "cover.png");
+    assert.equal(document.querySelector(".preview-confetti"), null, "reopening stays quiet");
     assert.equal(layoutInput("caption").checked, true, "reopening restores the stored layout");
     await settle(() => button("Title").click());
     assert.equal(button("Saved").getAttribute("aria-pressed"), "false");
@@ -302,6 +306,7 @@ test("automatically render locally, owner must approve exact image bytes; publis
       "reopening and editing reuses the saved cover without uploading it again",
     );
     assert.equal(server.snapshot.description, "Keep this draft");
+    assert.equal(document.querySelector(".preview-confetti"), null, "updates stay quiet");
     assert.deepEqual(server.snapshot.cover, { asset_id: coverAsset, name: "cover.png" });
     uploadFails = true;
     await settle(() => editReopened("Keep the cover after a failed upload"));
@@ -309,6 +314,7 @@ test("automatically render locally, owner must approve exact image bytes; publis
     await settle(() => button("Update preview").click());
     assert.equal(document.querySelector(".published-preview-image").src, failedUploadImage);
     assert.ok(document.querySelector("[role='alert']").textContent.includes("Upload unavailable"));
+    assert.equal(document.querySelector(".preview-confetti"), null);
     assert.equal(button("Update preview").disabled, true);
     assert.ok(button("Reload settings"));
     assert.equal(
@@ -386,6 +392,7 @@ test("when projectId is set, published image and link use /project/<projectId> w
     );
 
     await settle(() => button("Publish preview").click());
+    assert.ok(document.querySelector(".preview-confetti"), "Projects celebrate first publication");
     assert.deepEqual(
       calls.map((c) => `${c.method} ${c.url}`),
       [
