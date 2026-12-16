@@ -50,7 +50,7 @@ const bundle = await build({
     },
   ],
 });
-const { PageControls } = await import(
+const { PageControls, copyMarkdownAction } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act } = await import("react");
@@ -488,4 +488,42 @@ test("presence avatar renders a registered agent avatar over persona icons and b
   assert.ok(img, "renders the registered avatar image");
   assert.equal(img.getAttribute("src"), avatarPath);
   assert.equal(avatar.querySelector(".agent-icon-mic"), null);
+});
+
+test("Copy as Markdown reads on demand, rechecks access and reports clipboard failures", async (t) => {
+  const current = session();
+  const writes = [],
+    messages = [];
+  let reads = 0;
+  current.markdownProjection = () => {
+    reads++;
+    return { title: "Trip notes", blocks: [{ id: "a", markdown: "**Bring a map.**" }] };
+  };
+  const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text) => writes.push(text) },
+  });
+  t.after(() => {
+    if (before) Object.defineProperty(navigator, "clipboard", before);
+    else delete navigator.clipboard;
+  });
+  const action = copyMarkdownAction(current, (message) => messages.push(message));
+  assert.equal(reads, 0);
+  await action.run();
+  assert.match(writes[0], /Trip notes[\s\S]*\*\*Bring a map\.\*\*/);
+  assert.equal(messages[0], "Markdown copied");
+  navigator.clipboard.writeText = async () => {
+    throw Error("Clipboard blocked");
+  };
+  await action.run();
+  assert.match(messages[1], /Could not copy/);
+  current.accessDenied = true;
+  assert.equal(
+    copyMarkdownAction(current, () => {}),
+    null,
+  );
+  await action.run();
+  assert.equal(reads, 2);
+  assert.equal(messages.length, 2);
 });

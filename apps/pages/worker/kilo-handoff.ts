@@ -57,6 +57,7 @@ import {
 import { html } from "./oauth.ts";
 import { safeReturnTo } from "./http-safety.ts";
 import { recordProfilePicture } from "./profile-pictures.ts";
+import { brokerMintBinding } from "./sts-broker-auth.ts";
 import { canMintServiceTokens } from "./sts-tokens.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -318,7 +319,7 @@ async function completeHandoff(
     const input = { appUrl: config.appUrl, code, audience: config.audience, state };
     account =
       completion.kind === "scoped"
-        ? await exchangeScopedKiloCode(fetch, env.STS, {
+        ? await exchangeScopedKiloCode(fetch, brokerMintBinding(env), {
             ...input,
             origin: completion.origin,
             verifier: await codeVerifier(binding, state),

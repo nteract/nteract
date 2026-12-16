@@ -37,6 +37,7 @@ const EVENTS = {
   pointerDown: { type: "pointerDown", id: 9, x: 400, y: 400 },
   pointerMove: { type: "pointerMove", id: 1, x: 150, y: 120 },
   pointerUp: { type: "pointerUp", id: 1 },
+  stageClick: { type: "stageClick" },
   wheel: { type: "wheel", deltaY: -100, deltaMode: 0, ctrlKey: false, x: 600, y: 400 },
   zoom: { type: "zoom", factor: ZOOM_STEP },
   pan: { type: "pan", dx: -48, dy: 0 },
@@ -67,6 +68,7 @@ const NEXT = {
     pointerDown: "closed",
     pointerMove: "closed",
     pointerUp: "closed",
+    stageClick: "closed",
     wheel: "closed",
     zoom: "closed",
     pan: "closed",
@@ -80,6 +82,7 @@ const NEXT = {
     pointerDown: "panning",
     pointerMove: "idle",
     pointerUp: "idle",
+    stageClick: "idle",
     wheel: "idle",
     zoom: "idle",
     pan: "idle",
@@ -93,6 +96,7 @@ const NEXT = {
     pointerDown: "pinching",
     pointerMove: "panning",
     pointerUp: "idle",
+    stageClick: "panning",
     wheel: "panning",
     zoom: "panning",
     pan: "panning",
@@ -106,6 +110,7 @@ const NEXT = {
     pointerDown: "pinching",
     pointerMove: "pinching",
     pointerUp: "panning",
+    stageClick: "pinching",
     wheel: "pinching",
     zoom: "pinching",
     pan: "pinching",
@@ -225,6 +230,34 @@ test("the wheel zooms: up zooms in, a trackpad pinch (ctrlKey) faster per pixel"
   assert.equal(wheelFactor("nonsense"), 1);
   const zoomed = step(open(), EVENTS.wheel);
   close(zoomed.view.scale, 0.5 * wheelFactor(-100), "scale");
+});
+
+test("a tap on the backdrop closes, allowing for a little finger movement", () => {
+  const down = { type: "pointerDown", id: 1, x: 600, y: 100 };
+  const pressed = run(open(), down, { ...down, type: "pointerMove", x: 603 });
+  const released = step(pressed, { type: "pointerUp", id: 1, release: { x: 604, y: 101 } });
+  assert.equal(released.name, "idle");
+  const closed = step(released, EVENTS.stageClick);
+  assert.equal(closed, initialViewer);
+  assert.deepEqual(viewerEffects(released, closed), ["hide", "returnFocus"]);
+});
+
+test("content taps, drags, pinches and cancelled presses leave the viewer open", () => {
+  const down = (y, id = 1) => ({ type: "pointerDown", id, x: 600, y });
+  const up = (y, id = 1) => ({ type: "pointerUp", id, release: { x: 600, y } });
+  const move = (y) => ({ type: "pointerMove", id: 1, x: 600, y });
+  for (const gesture of [
+    [down(400), up(400)],
+    // The fitted image begins at y=325. Crossing its edge isn't a backdrop tap.
+    [down(326), up(324)],
+    [down(324), up(326)],
+    [down(100), move(150), move(100), up(100)],
+    [down(100), up(150)],
+    [down(100), down(200, 2), up(200, 2), up(100)],
+    [down(100), { type: "pointerUp", id: 1 }],
+  ]) {
+    assert.equal(run(open(), ...gesture, EVENTS.stageClick).name, "idle", JSON.stringify(gesture));
+  }
 });
 
 test("dragging pans a zoomed diagram until its edge reaches the padding", () => {

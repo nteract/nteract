@@ -643,9 +643,47 @@ details.document-actions > div button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
   margin-bottom: 1.5rem;
+}
+.session-cursors > svg {
+  display: block;
+  width: 88px;
+  height: 88px;
+  margin-left: -8px;
+}
+@media (max-width: 600px) {
+  .session-cursors > svg {
+    width: 76px;
+    height: 76px;
+  }
+}
+/* Only the three cursors are direct paths. The P stays still inside its group. */
+@media (prefers-reduced-motion: no-preference) {
+  .session-cursors > svg > path {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: session-hop 2.1s ease-in-out infinite;
+  }
+  .session-cursors > svg > path:nth-of-type(1) {
+    --tilt: 14deg;
+    animation-delay: 165ms;
+  }
+  .session-cursors > svg > path:nth-of-type(2) {
+    --tilt: -12deg;
+  }
+  .session-cursors > svg > path:nth-of-type(3) {
+    --tilt: 12deg;
+    animation-delay: 330ms;
+  }
+}
+@keyframes session-hop {
+  17% {
+    transform: translateY(-31px) rotate(var(--tilt)) scale(1.11);
+  }
+  34%,
+  100% {
+    transform: none;
+  }
 }
 .session-gate-emblem .session-gate-mark {
   width: 56px;
@@ -1604,23 +1642,6 @@ dialog::backdrop {
 }
 .page-sharing-popover > .page-sharing-retry {
   margin: 0 16px 12px;
-}
-.page-sharing-export {
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-}
-.page-sharing-export > button {
-  width: 100%;
-  justify-content: flex-start;
-  font-size: 0.85rem;
-}
-.page-sharing-export .copy-status {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-}
-.page-sharing-export .copy-status:not(:empty) {
-  padding: 4px 8px;
 }
 .page-domain-sharing {
   display: grid;

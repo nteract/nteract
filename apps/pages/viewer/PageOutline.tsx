@@ -1,7 +1,7 @@
 // Floating Table of Contents projection for a Page: live headings in document
 // order as native #anchor links, caret-aware + scroll-spy active tracking
 // (RxJS), and clickable participant presence pips.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
 import "./page-outline.css";
 import { orderedBlockIds } from "../model/order.ts";
@@ -131,6 +131,25 @@ function OutlinePresencePips({
   );
 }
 
+// ResizeObserver fires on attachment and when the list changes size,
+// including when a hidden outline reopens. Manual scrolling doesn't trigger it.
+function trackActiveRow(row: HTMLLIElement | null) {
+  const list = row?.parentElement;
+  if (!row || !list || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => {
+    const box = list.getBoundingClientRect();
+    if (!box.height) return;
+    const item = row.getBoundingClientRect();
+    // Leave a couple of headings in the direction of travel. Scroll only
+    // the list so the Page and the editor's selection stay put.
+    const context = Math.min(2 * item.height, Math.max(0, (box.height - item.height) / 2));
+    if (item.top < box.top) list.scrollTop += item.top - box.top - context;
+    else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom + context;
+  });
+  observer.observe(list);
+  return () => observer.disconnect();
+}
+
 export function PageOutline({
   article,
   session,
@@ -151,6 +170,12 @@ export function PageOutline({
     void docTick;
     return pageOutline(session.doc);
   }, [session.doc, docTick]);
+
+  // An edit in an earlier block can move the active heading without changing
+  // its ID or the list height. Ordinary text edits should leave the list alone.
+  const activeRow = useRef<HTMLLIElement>(null);
+  const activeIndex = items.findIndex((item) => item.id === activeId);
+  useLayoutEffect(() => trackActiveRow(activeRow.current), [activeId, activeIndex]);
 
   const blockOrder = useMemo(() => {
     void docTick;
@@ -309,11 +334,11 @@ export function PageOutline({
         </div>
 
         <ul className="page-outline-list">
-          {items.map((item) => {
+          {items.map((item, index) => {
             const here = presenceByItem.get(item.id) ?? [];
-            const isActive = activeId === item.id;
+            const isActive = index === activeIndex;
             return (
-              <li key={item.id} className="page-outline-row">
+              <li key={item.id} className="page-outline-row" ref={isActive ? activeRow : undefined}>
                 <a
                   href={anchorFragment(item.anchor)}
                   className={`page-outline-link level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}

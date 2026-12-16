@@ -43,6 +43,7 @@ import {
   KiloUnavailable,
 } from "./kilo-exchange.ts";
 import { kiloTokenLease, leaseEnd } from "./kilo-token-lease.ts";
+import { brokerMintBinding } from "./sts-broker-auth.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type KiloSignInConfig = import("./kilo-config.ts").KiloSignInConfig;
@@ -161,7 +162,7 @@ export function kiloToken(
     config,
     claims,
     uts,
-    ...(config.exchange === "scoped" ? { sts: env.STS } : {}),
+    ...(config.exchange === "scoped" ? { sts: brokerMintBinding(env) } : {}),
   };
 }
 

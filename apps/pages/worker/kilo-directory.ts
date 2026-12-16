@@ -44,6 +44,7 @@ import {
   kiloPrincipalNamespace,
 } from "./kilo-config.ts";
 import { KiloUnavailable, readLimited } from "./kilo-exchange.ts";
+import { brokerMintBinding } from "./sts-broker-auth.ts";
 import { mintServiceToken } from "./sts-tokens.ts";
 import {
   DirectoryProtocolError,
@@ -217,7 +218,7 @@ export function kiloDirectory(
    * DirectoryUnavailable when minting fails. */
   const memberSearchToken = async () => {
     try {
-      return await mintServiceToken(env.STS, {
+      return await mintServiceToken(brokerMintBinding(env), {
         audience: "web",
         scope: "web:pages-auth.organization-members.read",
       });

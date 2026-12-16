@@ -31,7 +31,10 @@ function releaseRpc(result: unknown): void {
 }
 
 type MintBinding = {
-  mintTokens(request: { tokens: Array<{ audience: string; scope: string }> }): Promise<unknown>;
+  mintTokens(
+    request: { tokens: Array<{ audience: string; scope: string }> },
+    proof?: string,
+  ): Promise<unknown>;
 };
 
 const SAFE_REASON = /^[a-z0-9_]{1,64}$/;

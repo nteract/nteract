@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { brokerCallerProof, brokerMintBinding, brokerProofKey } from "./sts-broker-auth.ts";
+import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
+import { KiloUnavailable, mintServiceToken } from "./sts-tokens.ts";
+
+const KEY = `${"k".repeat(32)}-pages-dev-test-key`;
+const NOW = 1_700_000_000_000; // bucket 56666666
+// HMAC-SHA256(KEY, "v1\nSecretsBroker\n<method>\nproduction\npages-dev\n56666666"), base64url.
+const GET_BUNDLE_PROOF = "k3Mobf9BrrKij3ByX-soh3cnVawlIMdYT4f8uJQMRD4";
+const MINT_TOKENS_PROOF = "qVO5m3sPjvxBTSFE8TjlDgTQVI2rtRgUMBrx2MHxnzA";
+const KEYRING = JSON.stringify({ active: "k1", keys: { k1: "a".repeat(32) } });
+const TARGET = { audience: "web", scope: "web:pages-auth.exchange" };
+
+function withClock(now, run) {
+  const real = Date.now;
+  Date.now = () => now;
+  return Promise.resolve()
+    .then(run)
+    .finally(() => {
+      Date.now = real;
+    });
+}
+
+function bundleBinding(calls) {
+  return {
+    async getBundle(...args) {
+      calls.push(args);
+      return {
+        status: "ok",
+        workload: "pages-dev",
+        environment: "production",
+        etag: `"${"a".repeat(24)}"`,
+        stale: false,
+        fetchedAt: new Date(Date.now()).toISOString(),
+        secrets: { NOTEBOOK_CLOUD_APP_SESSION_KEYS: { value: KEYRING, version: 1 } },
+        missing: [],
+      };
+    },
+  };
+}
+
+function mintBinding(calls) {
+  return {
+    async mintTokens(...args) {
+      calls.push(args);
+      return { status: "ok", tokens: [{ status: "issued", ...TARGET, token: "service-token" }] };
+    },
+  };
+}
+
+test("the proof is the exact HMAC-SHA256 vector for each method and bucket", async () => {
+  assert.equal(await brokerCallerProof(KEY, "getBundle", NOW), GET_BUNDLE_PROOF);
+  assert.equal(await brokerCallerProof(KEY, "mintTokens", NOW), MINT_TOKENS_PROOF);
+  const lastInBucket = NOW + 29_999 - (NOW % 30_000);
+  assert.equal(await brokerCallerProof(KEY, "getBundle", lastInBucket), GET_BUNDLE_PROOF);
+  assert.notEqual(await brokerCallerProof(KEY, "getBundle", NOW + 30_000), GET_BUNDLE_PROOF);
+  assert.match(GET_BUNDLE_PROOF, /^[A-Za-z0-9_-]{43}$/);
+});
+
+test("an absent or empty key sends no proof; a malformed key fails closed", () => {
+  assert.equal(brokerProofKey({}), undefined);
+  assert.equal(brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: "" }), undefined);
+  assert.equal(brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: KEY }), KEY);
+  for (const bad of ["k".repeat(31), `${"k".repeat(32)} x`, "k".repeat(513), 42]) {
+    assert.throws(
+      () => brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: bad }),
+      (error) => {
+        assert.doesNotMatch(String(error), /kkkk/);
+        return true;
+      },
+    );
+  }
+});
+
+test("getBundle keeps one argument without a key and appends the proof with one", async () => {
+  await withClock(NOW, async () => {
+    for (const key of [undefined, ""]) {
+      const calls = [];
+      await withPagesSecrets({ STS: bundleBinding(calls), STS_BROKER_CALLER_HMAC_KEY: key });
+      assert.deepEqual(calls, [[{}]]);
+    }
+    const calls = [];
+    const env = await withPagesSecrets({
+      STS: bundleBinding(calls),
+      STS_BROKER_CALLER_HMAC_KEY: KEY,
+    });
+    assert.equal(env.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+    assert.deepEqual(calls, [[{}, GET_BUNDLE_PROOF]]);
+  });
+});
+
+test("a malformed key refuses direct and queued bundle reads even with a cached bundle", async () => {
+  const calls = [];
+  const STS = bundleBinding(calls);
+  await withPagesSecrets({ STS });
+  const env = { STS, STS_BROKER_CALLER_HMAC_KEY: "short" };
+  const misconfigured = (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, false);
+    return true;
+  };
+
+  await assert.rejects(withPagesSecrets(env), misconfigured);
+  const queued = prepareQueuedPagesSecrets(env);
+  await assert.rejects(queued(), misconfigured);
+  assert.deepEqual(calls, [[{}]]);
+});
+
+test("mintTokens keeps one argument without a key and appends the proof with one", async () => {
+  await withClock(NOW, async () => {
+    for (const key of [undefined, ""]) {
+      const calls = [];
+      const sts = mintBinding(calls);
+      assert.equal(brokerMintBinding({ STS: sts, STS_BROKER_CALLER_HMAC_KEY: key }), sts);
+      await mintServiceToken(
+        brokerMintBinding({ STS: sts, STS_BROKER_CALLER_HMAC_KEY: key }),
+        TARGET,
+      );
+      assert.deepEqual(calls, [[{ tokens: [TARGET] }]]);
+    }
+    const calls = [];
+    const token = await mintServiceToken(
+      brokerMintBinding({ STS: mintBinding(calls), STS_BROKER_CALLER_HMAC_KEY: KEY }),
+      TARGET,
+    );
+    assert.equal(token, "service-token");
+    assert.deepEqual(calls, [[{ tokens: [TARGET] }, MINT_TOKENS_PROOF]]);
+  });
+});
+
+test("a malformed key refuses the mint before any RPC", async () => {
+  const calls = [];
+  await assert.rejects(
+    () =>
+      mintServiceToken(
+        brokerMintBinding({
+          STS: mintBinding(calls),
+          STS_BROKER_CALLER_HMAC_KEY: "with space ".repeat(4),
+        }),
+        TARGET,
+      ),
+    KiloUnavailable,
+  );
+  assert.deepEqual(calls, []);
+});

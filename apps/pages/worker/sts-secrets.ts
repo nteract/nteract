@@ -9,6 +9,7 @@
 // unchanged, byte for byte.
 
 import { assertSessionKeyring } from "@nteract/session";
+import { brokerCallerProof, brokerProofKey } from "./sts-broker-auth.ts";
 
 /** The exact names the Pages STS grant covers. Only the session keyring is
  * required: a deployment retires the shared Kilo exchange secret from its
@@ -29,7 +30,7 @@ type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
 
 /** The STS entrypoint as a consumer's service binding exposes it. */
 export type BundleBinding = {
-  getBundle(request: { ifNoneMatch?: string }): Promise<unknown>;
+  getBundle(request: { ifNoneMatch?: string }, proof?: string): Promise<unknown>;
 };
 
 const SESSION_KEYS_NAME = "NOTEBOOK_CLOUD_APP_SESSION_KEYS";
@@ -193,12 +194,19 @@ function parseResult(result: unknown): Attempt {
 
 /** Parses and disposes the RPC result in one promise, so a result that
  * settles after the deadline is still released. A transport failure names no
- * secret and is one more `unavailable` bundle. */
-function parseAttempt(binding: BundleBinding, ifNoneMatch?: string): Promise<Attempt> {
+ * secret and is one more `unavailable` bundle. A proof key appends a fresh
+ * caller proof; without one the RPC keeps its single argument. */
+function parseAttempt(
+  binding: BundleBinding,
+  proofKey: string | undefined,
+  ifNoneMatch?: string,
+): Promise<Attempt> {
   return Promise.resolve()
-    .then(() =>
-      ifNoneMatch === undefined ? binding.getBundle({}) : binding.getBundle({ ifNoneMatch }),
-    )
+    .then(async () => {
+      const request = ifNoneMatch === undefined ? {} : { ifNoneMatch };
+      if (proofKey === undefined) return binding.getBundle(request);
+      return binding.getBundle(request, await brokerCallerProof(proofKey, "getBundle"));
+    })
     .then(
       (result) => {
         try {
@@ -299,7 +307,13 @@ function isUnavailableFailure(error: unknown): error is UnavailableFailure {
   );
 }
 
-async function readBundle(binding: BundleBinding): Promise<Admission> {
+async function readBundle(binding: BundleBinding, env: object): Promise<Admission> {
+  let proofKey: string | undefined;
+  try {
+    proofKey = brokerProofKey(env);
+  } catch {
+    throw new PagesSecretsError("STS_BROKER_CALLER_HMAC_KEY is malformed");
+  }
   let state = loaded.get(binding);
   if (!state) {
     state = { issued: 0, confirmed: 0 };
@@ -310,7 +324,7 @@ async function readBundle(binding: BundleBinding): Promise<Admission> {
     return { bundle: cached, useUntil: cached.expiresAt };
   const sequence = ++state.issued;
   try {
-    let attempt = await withTimeout(parseAttempt(binding, cached?.etag));
+    let attempt = await withTimeout(parseAttempt(binding, proofKey, cached?.etag));
     // Without a cached bundle to fall back on, absorb a single transient RPC
     // error or short cold-fill hint (`retryAfterSeconds <= 1`) before failing.
     if (attempt.kind === "unavailable" && cached === undefined && shouldColdRetry(attempt)) {
@@ -319,7 +333,7 @@ async function readBundle(binding: BundleBinding): Promise<Admission> {
       if (concurrent && Date.now() < concurrent.expiresAt) {
         return { bundle: concurrent, useUntil: concurrent.expiresAt };
       }
-      attempt = await withTimeout(parseAttempt(binding, undefined));
+      attempt = await withTimeout(parseAttempt(binding, proofKey, undefined));
     }
     if (attempt.kind === "unavailable") {
       throw {
@@ -407,7 +421,7 @@ function applyBundle<T extends object>(env: T, binding: BundleBinding, bundle: C
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   const binding = stsBinding(env);
   if (binding === null) return env;
-  return applyBundle(env, binding, (await readBundle(binding)).bundle);
+  return applyBundle(env, binding, (await readBundle(binding, env)).bundle);
 }
 
 /** Start the request-owned read at admission; its queue slot consumes the result. */
@@ -416,7 +430,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
 ): (() => Promise<T>) | undefined {
   if (!hasSts(env)) return "STS" in env ? () => withPagesSecrets(env) : undefined;
   const binding = env.STS;
-  const pending = readBundle(binding);
+  const pending = readBundle(binding, env);
   // Refusal can arrive before the queued handler starts.
   void pending.catch(() => {});
   return async () => {
@@ -426,7 +440,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
       binding,
       loaded.get(binding)?.bundle === bundle && Date.now() < useUntil
         ? bundle
-        : (await readBundle(binding)).bundle,
+        : (await readBundle(binding, env)).bundle,
     );
   };
 }

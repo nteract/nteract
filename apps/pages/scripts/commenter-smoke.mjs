@@ -111,9 +111,9 @@ try {
   await expect(content(owner)).toContainText("worth discussing");
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = owner.getByRole("dialog", { name: "Share Page" });
-  await dialog.getByLabel("Invite by email").fill("alice@localhost");
+  await dialog.getByLabel("Add a person").fill("alice@localhost");
   await dialog.getByLabel("Access", { exact: true }).selectOption("commenter");
-  await dialog.getByRole("button", { name: "Invite", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expectPendingInvite(dialog, "alice@localhost", "commenter");
   const invited = await api(owner, `/api/access?page=${pageId}`);
   assert.equal(invited.body.invites[0]?.role, "commenter", JSON.stringify(invited.body));
