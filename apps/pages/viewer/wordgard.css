@@ -956,31 +956,36 @@
   margin-left: auto;
   flex-shrink: 0;
 }
-/* Hide the Wide/Fit toggle whenever no margin room exists to widen into. */
-@media (max-width: 1120px) {
-  .pages-wide-toggle,
-  .pages-table-actions {
+/* wordgard.css loads before app.css. Outrank .icon-button and remove the
+   entire action bar (including its flex gap) when Wide/Fit is its only item. */
+.wordgard-diagram-actions > .pages-wide-toggle,
+.wordgard-diagram-actions:has(> .pages-wide-toggle:only-child) {
+  @media (max-width: 1120px) {
+    display: none;
+  }
+  @media screen and (width > 1440px) and (max-width: 1500px) {
+    .page-outline ~ .document & {
+      display: none;
+    }
+  }
+  .document.with-comments &,
+  .document:has(> .comment-margin) &,
+  :is(.comments, .comment-popover) &,
+  .render-page & {
     display: none;
   }
 }
-@media screen and (width > 1440px) and (max-width: 1500px) {
-  .page-outline ~ .document .pages-wide-toggle,
-  .page-outline ~ .document .pages-table-actions {
-    display: none;
+@media (max-width: 1120px) {
+  .wordgard-dataframe-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 .wordgard-document wg-content :is(td, th)[data-auto-align="right"] {
   text-align: right;
-}
-.document.with-comments .pages-wide-toggle,
-.document.with-comments .pages-table-actions,
-.document:has(> .comment-margin) .pages-wide-toggle,
-.document:has(> .comment-margin) .pages-table-actions,
-:is(.comments, .comment-popover) .pages-wide-toggle,
-:is(.comments, .comment-popover) .pages-table-actions,
-.render-page .pages-wide-toggle,
-.render-page .pages-table-actions {
-  display: none;
 }
 .wordgard-diagram-copy-error {
   position: absolute;
