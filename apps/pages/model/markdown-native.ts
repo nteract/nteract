@@ -28,6 +28,7 @@ import {
   Code,
   PagesLink,
   PagesHighlight,
+  PagesTextColor,
   PagesImage,
 } from "./wordgard-doc.ts";
 import { normalizeSource } from "./markdown-scan.ts";
@@ -54,6 +55,7 @@ const INLINE_MARK_TYPES: Readonly<Record<string, Mark.Type<unknown>>> = {
   s: Strikethrough.type,
   link: PagesLink,
   pages_highlight: PagesHighlight,
+  pages_text_color: PagesTextColor,
 };
 
 const BLOCK_TAGS: Readonly<Record<string, PlotTag>> = {
@@ -175,13 +177,15 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
                   href: urlAttribute(token, "href"),
                   title: token.attrGet("title") || null,
                 })
-              : name === "pages_highlight"
-                ? PagesHighlight.of(String(token.attrGet("color") ?? ""))
-                : name === "strong"
-                  ? Strong
-                  : name === "em"
-                    ? Emphasis
-                    : Strikethrough;
+              : name === "pages_text_color"
+                ? PagesTextColor.of(String(token.attrGet("color") ?? ""))
+                : name === "pages_highlight"
+                  ? PagesHighlight.of(String(token.attrGet("color") ?? ""))
+                  : name === "strong"
+                    ? Strong
+                    : name === "em"
+                      ? Emphasis
+                      : Strikethrough;
           marks = mark.addToSet(marks);
         }
         continue;

@@ -3,7 +3,7 @@ import * as A from "@automerge/automerge/slim";
 import { GardSelection } from "wordgard/state";
 import { FootnoteRef } from "../model/footnote-ref.ts";
 import { noteBody, referencedFootnotes } from "../model/footnotes.ts";
-import { decodeMarkValue } from "../model/marks.ts";
+import { decodeMarkValue, isTextColor, textColorAttributes } from "../model/marks.ts";
 import { commentPopoverPosition } from "./comment-popover.ts";
 import { editorFor, returnFocus } from "./editor-focus.ts";
 import type { PageDoc } from "../types/pages.d.ts";
@@ -21,6 +21,8 @@ function Body({ doc, id }: { doc: PageDoc; id: string }) {
         if (marks.strong) content = <strong>{content}</strong>;
         if (marks.em) content = <em>{content}</em>;
         if (marks.strike) content = <s>{content}</s>;
+        if (isTextColor(marks.color))
+          content = <span {...textColorAttributes(marks.color)}>{content}</span>;
         if (marks.highlight) content = <mark>{content}</mark>;
         if (marks.link) {
           try {

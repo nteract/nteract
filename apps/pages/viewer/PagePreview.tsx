@@ -78,6 +78,8 @@ const DATA = new Set([
   "data-task-checked",
   "data-align",
   "data-highlight",
+  "data-text-color",
+  "data-variant",
   "data-table-header",
   "data-table-prefers-wide",
   // Cards (model/page-card.ts): image and dataframe stand-ins, and a code

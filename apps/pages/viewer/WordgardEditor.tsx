@@ -74,7 +74,16 @@ import {
 } from "./upload-preview.ts";
 import { HighlightMenu } from "./HighlightMenu.tsx";
 import { monotonicNow } from "./monotonic.ts";
-import { selectionHighlight, toggleHighlight } from "./highlight.ts";
+import type { ColorState, PickColor } from "./ColorPalette.tsx";
+import {
+  selectionHighlight,
+  toggleHighlight,
+  selectionTextColor,
+  setHighlight,
+  clearHighlight,
+  setTextColor,
+  clearTextColor,
+} from "./highlight.ts";
 import { PROSE_ENTRY_ATTRIBUTES } from "./prose-entry.ts";
 import { codeBlockLanguage } from "wordgard/schema";
 import {
@@ -204,7 +213,7 @@ export type ImageUploadStatus = {
 export type CopyStatusState =
   | { confirming: true; token: number; pending: true; message: string | null }
   | { confirming?: false; pending: boolean; message: string };
-export type EditorFormatSnapshot = {
+export type EditorFormatSnapshot = ColorState & {
   image: boolean;
   imageAlign: string;
   atom: "dataframe" | "chart" | "image" | null;
@@ -221,8 +230,6 @@ export type EditorFormatSnapshot = {
   bullet: boolean;
   ordered: boolean;
   task: boolean;
-  highlight?: string | null;
-  highlightPresent?: boolean;
   uploadPreview?: boolean;
   focused?: boolean;
   bold?: boolean;
@@ -1416,6 +1423,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
         ordered: listIsActive(OrderedList.of(1))(state),
         task: listIsActive(TaskList)(state),
       };
+      const textColor = selectionTextColor(state);
+      snapshot.textColor = textColor.color;
+      snapshot.textColorPresent = textColor.colors.length > 0;
       const highlight = selectionHighlight(state);
       snapshot.highlight = highlight.color;
       snapshot.highlightPresent = highlight.colors.length > 0;
@@ -1708,6 +1718,19 @@ export function WordgardEditor(props: WordgardEditorProps) {
     };
   }, [toolbarHost, toolbarOpen, toolbarUsable, editable, generation, mobile]);
 
+  const pickColor: PickColor = (kind, value) => {
+    const editor = view.current;
+    if (!editor?.editable || !editable || editor.state.selection instanceof GardSelection.Node)
+      return;
+    try {
+      if (value) Command.dispatch(editor, kind === "color" ? setTextColor : setHighlight, value);
+      else Command.dispatch(editor, kind === "color" ? clearTextColor : clearHighlight);
+      editor.focus();
+    } catch (error) {
+      report(error);
+    }
+  };
+
   function run(name: string) {
     const editor = view.current;
     if (editor && name === "comment" && commentable) return comment();
@@ -1719,8 +1742,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     try {
       if (name === "link") return openLink();
       const tableCommand = TABLE_COMMANDS[name];
-      if (name === "highlight") Command.dispatch(editor, toggleHighlight);
-      else if (name === "table") insertTable(editor);
+      if (name === "table") insertTable(editor);
       else if (tableCommand) {
         if (!selectedTable(editor.state)) return;
         if (tableCommand.length === 2) Command.dispatch(editor, tableCommand[0], tableCommand[1]);
@@ -1983,13 +2005,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
                     <Fragment key={control[0]}>
                       {formatButton(control)}
                       {control[0] === "code" && (
-                        <HighlightMenu
-                          editor={view.current}
-                          current={format?.highlight ?? null}
-                          present={!!format?.highlightPresent}
-                          editable={editable}
-                          onError={report}
-                        />
+                        <HighlightMenu format={format} editable={editable} onPick={pickColor} />
                       )}
                     </Fragment>
                   ))}
@@ -2071,6 +2087,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
           editable={editable}
           styles={styles}
           editorDom={view.current?.dom}
+          onColor={(kind, value) => ownsBar() && pickColor(kind, value)}
           onRun={(name) => ownsBar() && run(name)}
           onStyle={(value) => ownsBar() && run(value === "code" ? "code-block" : value)}
           onImage={() => ownsBar() && chooseImage()}

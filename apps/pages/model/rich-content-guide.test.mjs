@@ -50,6 +50,7 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
   const instructions = richContentInstructions("https://pages.example");
   assert.ok(instructions.includes(markdownRules()));
   assert.ok(instructions.includes(MARK_SYNTAX.highlight));
+  assert.ok(instructions.includes(MARK_SYNTAX.color));
   assert.match(instructions, /```mermaid diagrams/);
   assert.match(instructions, /unsupported_markdown/);
   assert.ok(instructions.includes("[text](#anchor)"), "heading links are described");
@@ -65,6 +66,21 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
   for (const piece of syntax)
     assert.ok(guide.includes(piece), `/llms/rich-content.txt lacks ${piece}`);
   assert.ok(guide.includes(markdownSyntax()));
+  assert.match(guide, /Escaping & HTML.*<span data-text-color=/);
+  const fields = tools.find((tool) => tool.name === "edit_page").inputSchema.properties.operations
+    .items.properties;
+  assert.deepEqual(fields.add.properties.color.enum, [
+    "red",
+    "orange",
+    "green",
+    "blue",
+    "purple",
+    "gray",
+  ]);
+  assert.deepEqual(fields.add.properties.variant.enum, ["light"]);
+  assert.match(fields.add.properties.variant.description, /mute default text/);
+  assert.ok(fields.add.description.includes('{"variant":"light"}'));
+  assert.ok(fields.remove.items.enum.includes("color"));
 });
 
 test("edit_page advertises set_node, occurrence, all and replacement_markdown", () => {
@@ -110,6 +126,14 @@ test("/llms/rich-content.txt has the rich content section with the language menu
   const guide = agentSubGuide("/llms/rich-content.txt", env);
   const editing = agentSubGuide("/llms/editing.txt", env);
   assert.ok(guide.includes(richContentGuide()));
+  assert.match(guide, /data-text-color="green" data-variant="light"/);
+  assert.ok(guide.includes('data-text-color="gray" data-variant="light"'));
+  assert.ok(editing.includes('{"variant":"light"}'));
+  assert.ok(editing.includes('{"color":"red"}'));
+  assert.ok(editing.includes('{"highlight":"red"}'));
+  assert.ok(editing.includes('{"color":"red","variant":"light"}'));
+  assert.ok(editing.includes("rows[0]"));
+  assert.ok(editing.includes("cells[0]"));
   for (const language of CODE_LANGUAGES) assert.ok(guide.includes(language), language);
   for (const op of editOps) assert.ok(guide.includes(op), op);
   assert.match(guide, /Use <Icon \/> sparingly for semantic status markers and key callouts/);

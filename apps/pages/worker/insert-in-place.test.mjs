@@ -208,3 +208,98 @@ test("target scope refuses an insert, and a join refusal leaves the Page as it w
   assert.equal(after.revision, listed.revision);
   assert.notEqual(after.title, "Changed");
 });
+
+test("MCP can recolor one cell in an inserted table without changing text or other marks", async (t) => {
+  const { call } = await session(t);
+  const initial = await call("read_page", { include_content: false });
+  const markdown = [
+    "| Metric | Change | Prior |",
+    "| --- | --- | --- |",
+    "| Revenue | **+12%** | +12% |",
+    '| Returns | <span data-text-color="red">-4%</span> | 0% |',
+  ].join("\n");
+  await call("edit_page", {
+    revision: initial.revision,
+    nonce: nonce(),
+    operations: [
+      { op: "insert_markdown", after_node_id: initial.outline.entries[0].node_id, markdown },
+    ],
+  });
+  let page = await call("read_page", {});
+  const table = page.outline.entries.find((entry) => entry.type === "table");
+  const rows = await call("read_page", { node_ids: table.rows.map((row) => row.node_id) });
+  assert.equal(rows.nodes[0].cells[0], "Metric");
+  const revenue = rows.nodes.find((row) => row.cells[0] === "Revenue");
+  const target = { op: "format_match", node_id: revenue.node_id, column: "Change" };
+  const format = (marks, options) =>
+    call(
+      "edit_page",
+      {
+        revision: page.revision,
+        nonce: nonce(),
+        operations: [{ ...target, ...marks }],
+      },
+      options,
+    );
+  const original = page.blocks[0].markdown;
+  assert.ok(original.includes(markdown));
+  for (const add of [
+    { color: "green" },
+    { color: "green", variant: "light" },
+    { color: "green" },
+    { color: "blue" },
+    { color: "gray" },
+    { color: "gray", variant: "light" },
+    { color: "red", variant: "light" },
+  ]) {
+    await format({ add });
+    page = await call("read_page", {});
+    assert.equal(
+      page.blocks[0].markdown,
+      original.replace(
+        "+12%",
+        `<span data-text-color="${add.color}"${add.variant ? ' data-variant="light"' : ""}>+12%</span>`,
+      ),
+    );
+  }
+  await format({ remove: ["color"], add: { highlight: "red" } });
+  page = await call("read_page", {});
+  assert.equal(
+    page.blocks[0].markdown,
+    original.replace("+12%", '<mark data-color="red">+12%</mark>'),
+  );
+  await format({ remove: ["highlight"] });
+  page = await call("read_page", {});
+  assert.equal(page.blocks[0].markdown, original);
+  for (const [base, expected] of [
+    [null, "gray"],
+    ["green", "green"],
+  ]) {
+    if (base) {
+      await format({ add: { color: base } });
+      page = await call("read_page", {});
+    }
+    await format({ add: { variant: "light" } });
+    page = await call("read_page", {});
+    assert.equal(
+      page.blocks[0].markdown,
+      original.replace(
+        "+12%",
+        `<span data-text-color="${expected}" data-variant="light">+12%</span>`,
+      ),
+    );
+    await format({ remove: ["color"] });
+    page = await call("read_page", {});
+  }
+  for (const add of [
+    { variant: "dark" },
+    { color: "muted" },
+    { color: "green", variant: "dark" },
+  ]) {
+    const failure = await format({ add }, { ok: false });
+    assert.equal(failure.error_reason, "field_invalid");
+    assert.equal(failure.field, "add");
+  }
+  await format({ add: { color: "#ffffff" } }, { ok: false });
+  assert.equal((await call("read_page", {})).blocks[0].markdown, original);
+});

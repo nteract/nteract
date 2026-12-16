@@ -128,13 +128,13 @@ export function codeTextUnmarked(spans: readonly A.Span[]): A.Span[] {
       : span;
   });
 }
-// How the Markdown serializer writes a whitespace-only run. Code, link and
-// highlight wrap it in syntax (`` ` ` ``, `[ ](url)`, `<mark> </mark>`).
+// For a whitespace-only run, code, link, highlight and text color all wrap
+// the whitespace in Markdown delimiters or HTML tags.
 // Strong, em and strike expel it: when one of them opens on that run, the run
 // is written as plain whitespace and none of its marks open. A mark this build
 // doesn't know is written as plain text. A new mark in marks.json belongs in
 // one of these lists (model/blank-block.test.mjs checks each mark).
-const WHITESPACE_VISIBLE_MARKS = ["code", "link", "highlight"];
+const WHITESPACE_VISIBLE_MARKS = ["code", "link", "highlight", "color"];
 const WHITESPACE_EXPELLING_MARKS = ["strong", "em", "strike"];
 
 const hasMark = (marks: Record<string, unknown> | undefined, names: readonly string[]) =>

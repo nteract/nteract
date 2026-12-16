@@ -252,10 +252,18 @@ const editOperation = {
     },
     alt: string,
     ...locator,
-    column: { ...string, description: "Header text for replace/format_match on a row." },
+    column: {
+      ...string,
+      description:
+        "Header text for replace/format_match with a row node_id. rows[0] is the header. Check the row label first. Omit match_text for the whole cell.",
+    },
     replacement: { ...string, description: "Literal text." },
     replacement_markdown: { ...string, description: "Inline Markdown." },
-    add: addSchema,
+    add: {
+      ...addSchema,
+      description:
+        'format_match marks. {"variant":"light"} softens each color or mutes default text. Text {"color":"red"}, background {"highlight":"red"}. Clear text color with remove:["color"].',
+    },
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
     type: {

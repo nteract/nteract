@@ -119,7 +119,7 @@ test("native positions preserve paragraph ends and opaque leaf endpoints", () =>
 // know: kept as stored, drawn as nothing, written back by encode.
 test("invalid marks and unsafe links are kept as stored; code blocks need no language mark", () => {
   for (const marks of [
-    { highlight: "red" },
+    { highlight: "teal" },
     { link: JSON.stringify({ href: "javascript:alert(1)" }) },
   ]) {
     const spans = [opening(), { type: "text", value: "x", marks }];
@@ -193,13 +193,13 @@ test("marks this build doesn't know decode as plain text and encode back unchang
 });
 
 test("highlights decode to palette or custom colors and round trip", () => {
-  for (const color of ["yellow", "green", "blue", "pink", "#1f6feb"]) {
+  for (const color of ["yellow", "green", "blue", "pink", "red", "#1f6feb"]) {
     const spans = [opening(), { type: "text", value: "lit", marks: { highlight: color } }];
     const { doc } = decode(spans);
     assert.equal(PagesHighlight.isInSet(doc.content[0].content[0].marks).value, color);
     assert.deepEqual(encode(doc), spans);
   }
-  for (const color of ["red", "#ABCDEF", "#abc", true]) {
+  for (const color of ["teal", "#ABCDEF", "#abc", true]) {
     const { doc } = decode([{ type: "text", value: "x", marks: { highlight: color } }]);
     const text = doc.content[0].content[0];
     assert.ok(!PagesHighlight.isInSet(text.marks));

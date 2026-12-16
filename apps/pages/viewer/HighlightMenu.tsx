@@ -1,26 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Highlighter, Eraser } from "lucide-react";
-import { Command } from "wordgard/command";
-import { HIGHLIGHT_COLORS } from "../model/marks.ts";
-import { clearHighlight, setHighlight } from "./highlight.ts";
-
+import { textColorAttributes } from "../model/marks.ts";
+import { Baseline } from "lucide-react";
+import { ColorPalette, type ColorState, type PickColor } from "./ColorPalette.tsx";
 export type MenuPosition = { left: number; top: number };
 export type CustomStyle = import("react").CSSProperties & Record<string, string | undefined>;
 export type HighlightMenuProps = {
-  editor: import("wordgard/editor").Wordgard | null | undefined;
-  current: string | null | undefined;
-  present: boolean;
+  format?: ColorState | null;
   editable: boolean;
-  onError: (error: unknown) => void;
+  onPick: PickColor;
 };
 
-const label = (color: string) => `${color[0].toUpperCase()}${color.slice(1)} highlight`;
-
-// The palette lives in marks.json. Custom #rrggbb colors are available to the
-// API and render here, but the menu offers only the palette.
-
-export function HighlightMenu({ editor, current, present, editable, onError }: HighlightMenuProps) {
+export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) {
+  const current = format?.highlight;
   const button: import("react").RefObject<HTMLButtonElement | null> = useRef(null);
 
   const menu: import("react").RefObject<HTMLDivElement | null> = useRef(null);
@@ -33,14 +25,20 @@ export function HighlightMenu({ editor, current, present, editable, onError }: H
   useEffect(() => {
     if (!editable) setOpen(false);
   }, [editable]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
       const rect = button.current?.getBoundingClientRect();
-      if (rect)
+      const size = menu.current?.getBoundingClientRect();
+      if (rect && size)
         setPosition({
-          left: Math.max(8, Math.min(rect.left, innerWidth - 220)),
-          top: Math.max(8, Math.min(rect.bottom + 6, innerHeight - 64)),
+          left: Math.max(8, Math.min(rect.left, innerWidth - size.width - 8)),
+          top: Math.max(
+            8,
+            rect.bottom + 6 + size.height <= innerHeight - 8
+              ? rect.bottom + 6
+              : rect.top - size.height - 6,
+          ),
         });
     };
     place();
@@ -69,38 +67,15 @@ export function HighlightMenu({ editor, current, present, editable, onError }: H
     return () => cancelAnimationFrame(frame);
   }, [visible]);
 
-  function run<P>(command: import("wordgard/command").Command<P>, value: P) {
-    try {
-      if (!editor?.editable) return close();
-      Command.dispatch(editor, command, value);
-      close();
-      editor.focus();
-    } catch (error) {
-      onError(error);
-    }
-  }
-
   function keys(event: import("react").KeyboardEvent<HTMLDivElement>) {
+    // Tab proceeds from the toolbar trigger, not the end of the portal.
+    if (event.key === "Tab") return close(true);
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       close(true);
       return;
     }
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
-      return;
-    event.preventDefault();
-    const items = menu.current ? [...menu.current.querySelectorAll("button:not(:disabled)")] : [];
-    const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
-    const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-    const next = items[
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? items.length - 1
-          : (index + (forward ? 1 : -1) + items.length) % items.length
-    ] as HTMLElement | undefined;
-    next?.focus();
   }
   const swatch = current && !current.startsWith("#") ? current : null;
 
@@ -112,56 +87,47 @@ export function HighlightMenu({ editor, current, present, editable, onError }: H
       <button
         ref={button}
         type="button"
-        className={`toolbar-button highlight-button${current ? " is-active" : ""}`}
-        aria-label="Highlight"
-        title="Highlight (⌘⇧H)"
+        className={`toolbar-button highlight-button${current || format?.textColor ? " is-active" : ""}`}
+        aria-label="Text color and highlight"
+        title="Text color and highlight (⌘⇧H to toggle highlight)"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={!editable}
         data-highlight={swatch ?? (current ? "custom" : undefined)}
         style={customStyle}
         onPointerDown={(event) => event.preventDefault()}
-        onClick={() => setOpen(!open)}
+        onClick={() => (open ? close(true) : setOpen(true))}
       >
-        <Highlighter size={18} aria-hidden="true" />
+        <Baseline
+          {...(format?.textColor ? textColorAttributes(format.textColor) : {})}
+          size={18}
+          aria-hidden="true"
+        />
       </button>
-      {visible &&
+      {open &&
         createPortal(
           <div
             ref={menu}
             className="pages-highlight-menu"
-            style={position}
+            style={position ?? { visibility: "hidden" }}
             role="menu"
-            aria-label="Highlight color"
+            aria-label="Text color and highlight"
             onKeyDown={keys}
+            onBlur={(event) => {
+              if (
+                !event.currentTarget.contains(event.relatedTarget) &&
+                event.relatedTarget !== button.current
+              )
+                close();
+            }}
           >
-            {HIGHLIGHT_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                role="menuitemradio"
-                aria-checked={current === color}
-                aria-label={label(color)}
-                title={label(color)}
-                className="highlight-swatch"
-                data-highlight={color}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => run(setHighlight, color)}
-              />
-            ))}
-            <span className="toolbar-separator" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              aria-label="Remove highlight"
-              title="Remove highlight"
-              className="highlight-remove"
-              disabled={!present}
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => run(clearHighlight, null)}
-            >
-              <Eraser size={16} aria-hidden="true" />
-            </button>
+            <ColorPalette
+              format={format}
+              onPick={(kind, value) => {
+                close();
+                onPick(kind, value);
+              }}
+            />
           </div>,
           button.current?.closest("dialog") ?? document.body,
         )}

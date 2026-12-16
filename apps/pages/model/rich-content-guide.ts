@@ -5,7 +5,7 @@
 // shared/code-languages.ts; rich-content-guide.test.mjs fails when one of
 // them gains an entry this module can't describe.
 import featureFile from "./features.json" with { type: "json" };
-import { HIGHLIGHT_COLORS, MARK_REGISTRY } from "./marks.ts";
+import { HIGHLIGHT_COLORS, TEXT_COLORS, MARK_REGISTRY } from "./marks.ts";
 import { ICON_COLORS, ICON_NAMES } from "./icon-catalog.ts";
 import { CODE_LANGUAGES, DIAGRAM_LANGUAGE } from "../shared/code-languages.ts";
 import { OUTLINE_MAX_ITEMS } from "./read-content.ts";
@@ -21,6 +21,7 @@ export const MARK_SYNTAX: Readonly<Record<string, string>> = Object.freeze({
   em: "*italic*",
   strong: "**bold**",
   strike: "~~strike~~",
+  color: '<span data-text-color="green">+12%</span>',
   highlight: '<mark data-color="yellow">highlight</mark>',
   code: "`code`",
 });
@@ -107,11 +108,11 @@ export function pageLinks() {
 export function markdownSyntax() {
   return [
     "Pages stores Markdown as native rich text:",
-    `- **Inline marks:** ${join(inlineList())}. Highlight colors: ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb.`,
+    `- **Inline marks:** ${join(inlineList())}. Text colors: ${TEXT_COLORS.join(", ")}. Each has a lighter variant, e.g. <span data-text-color="green" data-variant="light">+4%</span>. For muted notes use <span data-text-color="gray" data-variant="light">note</span>. Background highlights: ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb.`,
     `- **Blocks:** ${join(blockList())}.`,
     `- **Diagrams:** ${diagram}.`,
     `- **Links:** ${headingLinks()} ${pageLinks()}`,
-    "- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Raw HTML (other than <mark> and <Icon />) is refused with unsupported_markdown; escape a literal $ or < with a backslash.",
+    '- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Use <span data-text-color="green"> for text color, <mark> for highlights, <Icon /> for icons and <br> for line breaks in tables. Other raw HTML returns unsupported_markdown. Escape a literal $ or < with a backslash.',
   ].join("\n");
 }
 
@@ -119,7 +120,7 @@ export function markdownSyntax() {
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Pages Markdown: ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, [text](#anchor) heading links, autolinks <https://…/p/<id>> or <https://…/project/<id>> (live chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline, $$ display. <Icon name="…" /> in guide; other raw HTML fails with unsupported_markdown (escape < with \\).`;
+  return `Pages Markdown: ${MARK_SYNTAX.color} (${TEXT_COLORS.join("/")}, optional data-variant="light"), ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, [text](#anchor) headings, autolinks <https://…/p/<id>> or <https://…/project/<id>> (live chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline, $$ display. <Icon name="…" /> in guide; other HTML: unsupported_markdown (escape < with \\).`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'

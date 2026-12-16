@@ -164,6 +164,65 @@ try {
   await expect(block).toHaveCSS("position", "fixed");
   await expect(a.locator(".wordgard-caret-layer .peer-caret")).toHaveCount(1);
   await a.screenshot({ path: output + "/table-expanded.png" });
+  checkpoint();
+  stage = "expanded table text color syncs and resets independently of highlighting";
+  const colors = a.getByRole("button", { name: "Text color and highlight" });
+  const green = (page) => cell(page, 1, 1).locator('[data-text-color="green"]');
+  async function chooseColor(name) {
+    await selectCell(a, 1, 1);
+    await colors.click();
+    const option = a.getByRole("menuitemradio", { name, exact: true });
+    await expect(option).toBeVisible();
+    if (name === "Green text") await a.screenshot({ path: output + "/table-colors.png" });
+    await option.click();
+  }
+  await selectCell(a, 1, 1);
+  await colors.click();
+  await expect(a.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
+  await a.keyboard.press("ArrowRight");
+  await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitemradio", { name: "Light red text" })).toBeFocused();
+  await a.keyboard.press("ArrowUp");
+  await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
+  await a.keyboard.press("Shift+Tab");
+  await expect(colors).toHaveAttribute("aria-expanded", "false");
+  await expect(close).toBeVisible();
+  await colors.click();
+  await expect(a.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitemradio", { name: "No highlight" })).toBeFocused();
+  await a.keyboard.press("Escape");
+  await expect(colors).toBeFocused();
+  await expect(close).toBeVisible();
+  await chooseColor("Green text");
+  await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Yellow highlight");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
+  await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Light green text");
+  await expect(green(b)).toHaveAttribute("data-variant", "light");
+  await chooseColor("Green text");
+  await expect(green(b)).not.toHaveAttribute("data-variant", "light");
+  await chooseColor("Light red text");
+  const lightRed = cell(b, 1, 1).locator('[data-text-color="red"][data-variant="light"]');
+  await expect(lightRed).toHaveText("Ready");
+  await chooseColor("Red highlight");
+  await expect(cell(b, 1, 1).locator('mark[data-highlight="red"]')).toHaveText("Ready");
+  await expect(lightRed).toHaveText("Ready");
+  await chooseColor("Light gray text");
+  const muted = cell(b, 1, 1).locator('[data-text-color="gray"][data-variant="light"]');
+  await expect(muted).toHaveText("Ready");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
+  await chooseColor("Default text color");
+  await expect(muted).toHaveCount(0);
+  await expect(green(b)).toHaveCount(0);
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
+  await chooseColor("No highlight");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveCount(0);
+  await expect(cell(b, 1, 1).locator("strong")).toHaveText("Ready");
+  checkpoint();
+  stage = "expanded table layout adapts to notices and restores editing on Escape";
   // The status stack can grow after opening, e.g. a reconnect notice.
   await a.locator(".status-stack").evaluate((stack) => {
     const notice = document.createElement("div");
@@ -441,7 +500,34 @@ try {
   await cell(phone, 2, 0).tap();
   await expect(phone.locator(".mobile-bar")).toBeVisible();
   await phone.keyboard.press("End");
+  await phone.getByRole("button", { name: "More formatting" }).tap();
+  const colorItem = phone.getByRole("menuitem", { name: "Text color and highlight" });
+  await colorItem.focus();
+  await phone.keyboard.press("Enter");
+  await expect(phone.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
+  await phone.keyboard.press("Escape");
+  await expect(colorItem).toBeFocused();
+  await phone.keyboard.press("Escape");
+  await expect(phone.getByRole("button", { name: "More formatting" })).toBeFocused();
+  await cell(phone, 2, 0).tap();
+  await phone.keyboard.press("End");
+  await phone.getByRole("button", { name: "More formatting" }).tap();
+  await colorItem.tap();
+  await phone.screenshot({ path: output + "/table-colors-touch.png" });
+  const primaryGreen = phone.getByRole("menuitemradio", { name: "Green text", exact: true });
+  const softGreen = phone.getByRole("menuitemradio", { name: "Light green text" });
+  const top = await primaryGreen.boundingBox();
+  const bottom = await softGreen.boundingBox();
+  await expect(softGreen).toBeInViewport({ ratio: 1 });
+  if (!top || !bottom || top.x !== bottom.x || top.y >= bottom.y)
+    throw Error("Green swatches must line up vertically");
+  const mutedOption = phone.getByRole("menuitemradio", { name: "Light gray text" });
+  await expect(mutedOption).toBeInViewport({ ratio: 1 });
+  await mutedOption.tap();
   await phone.keyboard.insertText(" preview");
+  await expect(cell(b, 2, 0).locator('[data-text-color="gray"][data-variant="light"]')).toHaveText(
+    "preview",
+  );
   await expect(cell(phone, 2, 0)).toHaveText("Notebook preview");
   await expect(cell(b, 2, 0)).toHaveText("Notebook preview");
   await expect(phoneClose).toBeVisible();
@@ -557,12 +643,12 @@ try {
   const nextVisit =
     "Move the sign closer to the junction and ask the next group to describe how they chose the accessible route.";
   const longSource = [
-    "| Site | Region | Observations | Follow-up | Lead | Status |",
+    "| Site | Region | Observations | Follow-up | Lead | Change |",
     "| --- | --- | --- | --- | --- | --- |",
     ...Array.from(
       { length: 120 },
       (_, i) =>
-        `| Site ${i + 1} | East | ${observation} ${i % 4 === 0 ? observation : ""} | ${nextVisit} | Alex | Open |`,
+        `| Site ${i + 1} | East | ${observation} ${i % 4 === 0 ? observation : ""} | ${nextVisit} | Alex | ${i % 2 ? '<span data-text-color="red">−4%</span>' : '<span data-text-color="green">+12%</span>'} |`,
     ),
   ].join("\n");
   await create(`${denseSource}\n\nField notes\n\n${longSource}`, "Dense table fit default");
@@ -607,6 +693,8 @@ try {
   await expect(long).toHaveAttribute("data-table-expanded", "true");
   await expect(long).toHaveCSS("width", "1400px");
   await expect(denseBlock).not.toHaveAttribute("data-table-expanded");
+  await expect(long.locator('[data-text-color="green"]')).toHaveCount(60);
+  await expect(long.locator('[data-text-color="red"]')).toHaveCount(60);
   const deep = long.locator("tr").nth(75).locator("td").nth(2);
   await deep.click();
   await a.keyboard.press("End");

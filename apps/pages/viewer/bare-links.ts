@@ -23,7 +23,7 @@ import { Wordgard } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { history } from "wordgard/history";
 import { Code } from "wordgard/types";
-import { safeUrl } from "../model/marks.ts";
+import { safeUrl } from "../shared/safe-url.ts";
 import { PagesLink } from "./wordgard-model.ts";
 
 /**

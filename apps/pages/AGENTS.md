@@ -36,6 +36,11 @@ browser E2E runs in `pages-browser-e2e.yml`.
   Test tie allocation without overwriting concurrent moves.
 - Handle concurrent merge outcomes deterministically without discarding
   content. A decoder's tolerance does not replace host admission checks.
+- For a new mark, check both directions. Can the new editor edit an existing
+  Page? Can an editor that doesn't recognize the mark edit within and around
+  the marked text without stripping it? Save, reopen and check the text and
+  feature list. Use a schema feature when safe editing depends on recognizing
+  the mark. Keep existing feature IDs and stamps.
 - No parity work. Don't compare bytes with an earlier encoder or add
   compatibility matrices. Delete fixtures that pin replaced code; keep tests
   that state behavior.
