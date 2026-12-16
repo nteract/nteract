@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { pngDataUrl } from "./chart-snapshots.ts";
 import { PreviewCovers } from "./PreviewCovers.tsx";
+import { PreviewConfetti } from "./PreviewConfetti.tsx";
 import { publishedLinkDescription } from "../shared/preview-description.ts";
 import { request } from "./request.ts";
 import { uploadPageImage, validateImageFile } from "./image-upload.ts";
@@ -491,7 +492,11 @@ export function PublishedPreview({
             </button>
           </p>
         )}
-        {state.message && <p role="status">{state.message}</p>}
+        {state.outcome && (
+          <p role="status">
+            {state.outcome === "removed" ? "Preview removed." : "Preview published."}
+          </p>
+        )}
         {state.value &&
           (confirm ? (
             <>
@@ -546,6 +551,7 @@ export function PublishedPreview({
             </div>
           ))}
       </footer>
+      {state.outcome === "created" && <PreviewConfetti />}
     </dialog>
   );
 }
