@@ -34,6 +34,7 @@ import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
 import { DATA_CELL, viewSettled, viewWidget } from "./widget-report.ts";
+import { themeStore } from "./theme.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
 export type ScreenBudget = { nodes: number; text: number };
@@ -333,7 +334,11 @@ async function widgetsReady(shell: Element, signal: AbortSignal) {
  * for each image URL it embeds; a cross-origin URL gets a transparent pixel,
  * and so does an image below the first screen.
  */
-function cardImageFetch(shell: Element, origin: string): (url: string) => Promise<string | false> {
+function cardImageFetch(
+  shell: Element,
+  origin: string,
+  scale: number,
+): (url: string) => Promise<string | false> {
   return async (url) => {
     let target: URL;
     try {
@@ -350,8 +355,8 @@ function cardImageFetch(shell: Element, origin: string): (url: string) => Promis
     if (!onScreen(img) || !img.naturalWidth) return TRANSPARENT;
     const rect = img.getBoundingClientRect();
     const canvas = shell.ownerDocument.createElement("canvas");
-    canvas.width = Math.max(1, Math.min(img.naturalWidth, Math.round(rect.width * CARD_SCALE)));
-    canvas.height = Math.max(1, Math.min(img.naturalHeight, Math.round(rect.height * CARD_SCALE)));
+    canvas.width = Math.max(1, Math.min(img.naturalWidth, Math.round(rect.width * scale)));
+    canvas.height = Math.max(1, Math.min(img.naturalHeight, Math.round(rect.height * scale)));
     const context = canvas.getContext("2d");
     if (!context) return TRANSPARENT;
     context.imageSmoothingQuality = "high";
@@ -489,6 +494,7 @@ export async function rasterizeFirstScreen(
   shell: HTMLElement,
   signal: AbortSignal,
   theme: CardTheme,
+  scale = CARD_SCALE,
 ): Promise<Blob> {
   const { domToCanvas } = await import("modern-screenshot");
   await whenIdle();
@@ -498,11 +504,11 @@ export async function rasterizeFirstScreen(
   const canvas = await domToCanvas(shell, {
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
-    scale: CARD_SCALE,
+    scale,
     backgroundColor,
     font: false,
     timeout: 5_000,
-    fetchFn: cardImageFetch(shell, globalThis.location.origin),
+    fetchFn: cardImageFetch(shell, globalThis.location.origin, scale),
     filter: (node) => {
       if (node.nodeType !== 1) return true;
       const element = node as Element;
@@ -563,6 +569,31 @@ export async function renderCardImages({
       images.push({ theme, blob: await rasterizeFirstScreen(frame, shell, signal, theme), report });
     }
     return images;
+  } finally {
+    closeCardFrame(frame);
+  }
+}
+
+// An explicit, local cover choice. The isolated read-only shell omits editor
+// controls, selections and comments. Never run executable figures for this.
+export async function previewScreen(
+  session: import("./session.ts").PageSession,
+  signal: AbortSignal,
+) {
+  const { doc, pageId, views, pageSources } = session;
+  if (!doc || doc.page_id !== pageId) throw Error("Open the Page to capture its first screen.");
+  const theme = themeStore.getSnapshot().resolved;
+  const frame = await openCardFrame(signal);
+  try {
+    const { shell } = await mountFirstScreen(frame, {
+      doc,
+      pageId,
+      signal,
+      theme,
+      views,
+      sources: pageSources,
+    });
+    return await rasterizeFirstScreen(frame, shell, signal, theme, 2);
   } finally {
     closeCardFrame(frame);
   }

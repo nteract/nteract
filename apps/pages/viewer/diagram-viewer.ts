@@ -4,6 +4,7 @@
 //
 // diagram-viewer-machine.ts holds the state. This module is its interpreter:
 // it turns DOM input into events and runs the effects the machine returns.
+import { offerExpandedVisual } from "./expanded-preview.ts";
 import { diagramIcon } from "./diagram-icons.ts";
 import { openExpandedHistory } from "./expanded-history.ts";
 import {
@@ -181,6 +182,7 @@ export function openDiagramViewer({
   return openViewer({
     id,
     node: copy.svg,
+    source: svg,
     width: copy.width,
     height: copy.height,
     label,
@@ -218,6 +220,7 @@ export function openImageViewer({
   return openViewer({
     id: nextViewerId(),
     node: copy,
+    source: image,
     width: image.naturalWidth,
     height: image.naturalHeight,
     label,
@@ -236,6 +239,7 @@ export function openImageViewer({
  * box (an SVG, an img) can be shown.
  */
 function openViewer({
+  source,
   id,
   node,
   width,
@@ -249,6 +253,7 @@ function openViewer({
   stageLabel = "Diagram view",
 }: {
   id: string;
+  source: Element;
   node: HTMLElement | SVGElement;
   width: number;
   height: number;
@@ -357,6 +362,7 @@ function openViewer({
           dialog.removeAttribute("open");
         }
       }
+      releasePreview();
       dialog.remove();
       if (active === handle) active = null;
       historyHandle.close({ unmounting: closeUnmounting });
@@ -495,6 +501,7 @@ function openViewer({
     },
   };
   active = handle;
+  const releasePreview = offerExpandedVisual({ source, container: dialog, close: handle.close });
 
   // Measure the stage after the dialog is laid out, then open the machine.
   effects.show();

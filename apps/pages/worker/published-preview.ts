@@ -13,7 +13,13 @@ import { isProjectId } from "../shared/routes.ts";
 import { resolveDeploymentBrand } from "./deployment-brand.ts";
 import { withTimeout } from "./catalog-index.ts";
 import { resolveProjectContent, type ProjectContentEnv } from "./project-content.ts";
-import { escapeHtml, renderMetaTags, socialCard, socialCardTags } from "./site-tags.ts";
+import {
+  escapeHtml,
+  renderMetaTags,
+  socialCard,
+  socialCardTags,
+  socialCardUrl,
+} from "./site-tags.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesDurableObjectStorage = import("../types/pages.d.ts").PagesDurableObjectStorage;
@@ -248,6 +254,9 @@ export async function publicationHost(host: PublicationHost, request: Request): 
     const snap = publishedSnapshot(record, value);
     return {
       revision: value.revision,
+      // A published Page's HTML names its approved image. The editor also
+      // needs the deployment default after removal or client navigation.
+      default_image: socialCardUrl("", socialCard(host.env)),
       snapshot: snap
         ? {
             title: snap.title,

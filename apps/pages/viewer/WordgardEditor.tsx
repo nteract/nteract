@@ -1885,6 +1885,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
   return (
     <div
       className="rich-editor wordgard-editor"
+      data-preview-page={replica.pageId}
       onClickCapture={pickingParagraph ? pickParagraph : undefined}
       onKeyDownCapture={pickingParagraph ? pickParagraph : undefined}
     >

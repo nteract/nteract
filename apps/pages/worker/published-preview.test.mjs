@@ -108,6 +108,7 @@ test("an unpublished Page link names the deployment's own card until a snapshot 
   const card = socialCard(w.env);
   const url = socialCardUrl(origin, card);
   assert.equal(url, `${origin}/social-card.png?v=0123456789ab`);
+  assert.equal((await (await manage()).json()).default_image, "/social-card.png?v=0123456789ab");
   for (const path of ["/", `/p/${id}`, `/p/${id}/Some-slug`]) {
     const html = await (await send(path)).text();
     assert.match(html, /property="og:description" content="Field notes"/);

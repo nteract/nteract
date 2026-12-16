@@ -1,24 +1,59 @@
-import { imageAssetUrl, IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { imageAssetUrl, IMAGE_MAX_BYTES, validAssetId } from "../shared/image-assets.ts";
+import { previewDiagram } from "./preview-diagram.ts";
 import { chartSnapshot } from "./chart-snapshots.ts";
 
-export type PreviewVisualChoice = { id: string; node: Element; label: string };
+export type PreviewVisualChoice = {
+  id: string;
+  node: Element;
+  label: string;
+  src?: string;
+  kind?: string;
+};
 export type PreviewRect = { x: number; y: number; width: number; height: number };
 export type PreviewDraft = import("./published-preview-state.ts").PreviewDraft;
 
 /**
  * Only visual nodes, never the editor chrome, comments, or full document.
  */
-export function previewVisuals(root: ParentNode = document): PreviewVisualChoice[] {
+export function previewVisuals(
+  root: ParentNode = document,
+  pageId?: string,
+): PreviewVisualChoice[] {
+  const scope = pageId
+    ? [...root.querySelectorAll(".rich-editor[data-preview-page]")].find(
+        (el) => el.getAttribute("data-preview-page") === pageId,
+      )
+    : root;
+  if (!scope) return [];
   return [
-    ...root.querySelectorAll(
-      '.rich-editor img, .rich-editor .pages-chart[data-chart-status="rendered"] .pages-chart-canvas, .rich-editor .wordgard-diagram-canvas',
+    ...scope.querySelectorAll(
+      '.rich-editor img, .rich-editor .pages-chart[data-chart-status="rendered"] .pages-chart-canvas, .rich-editor .wordgard-diagram-canvas, .rich-editor [data-preview-asset]',
     ),
   ]
+    .filter(
+      (node) =>
+        node.tagName !== "IMG" ||
+        !node.closest("[data-view-id], .pages-chart, .wordgard-diagram-canvas"),
+    )
     .filter((node) => (previewVisualNode({ node })?.getBoundingClientRect().width ?? 0) > 0)
     .map((node, index) => {
       const chart = node.closest(".pages-chart");
+      const asset = node.getAttribute("data-preview-asset");
+      if (pageId && asset && validAssetId(asset))
+        return {
+          id: String(index),
+          node,
+          kind: "Figure",
+          label:
+            node.querySelector(".pages-anywidget-view")?.getAttribute("aria-label") ||
+            "Saved figure " + (index + 1),
+          src: imageAssetUrl(pageId, asset),
+        };
+      const image = node.tagName === "IMG" ? (node as HTMLImageElement) : null;
       return {
         id: String(index),
+        kind: image ? "Image" : chart ? "Chart" : "Diagram",
+        src: image?.currentSrc || image?.src,
         node,
         label:
           node.tagName === "IMG"
@@ -39,7 +74,7 @@ export function previewVisualNode(
 ): Element | null {
   const node = choice?.node;
   if (!node?.isConnected) return null;
-  if (node.tagName === "IMG") return node;
+  if (node.tagName === "IMG" || node.hasAttribute("data-preview-asset")) return node;
   if (node.matches(".pages-chart-canvas")) return node.querySelector("iframe, img, svg, canvas");
   return node.querySelector(
     node.matches(".wordgard-diagram-canvas") ? ":scope > svg" : "svg, canvas",
@@ -176,7 +211,7 @@ export async function renderPublishedPreview(
   let sourceFile: File | undefined;
   if (!textOnly) {
     let visual: ImageBitmap | HTMLCanvasElement;
-    if (draft.visual === "upload") {
+    if (draft.visual === "upload" || draft.file) {
       let source: Blob | undefined = draft.file;
       if (!source && draft.cover && pageId) {
         const response = await fetch(imageAssetUrl(pageId, draft.cover.asset_id), {
@@ -201,7 +236,14 @@ export async function renderPublishedPreview(
       const chartBackground = chart
         ? getComputedStyle(choice.node).getPropertyValue("--background").trim()
         : "";
-      if (chart) {
+      if (choice.kind === "Figure" && choice.src) {
+        const asset = choice.node.getAttribute("data-preview-asset");
+        if (!pageId || !asset || imageAssetUrl(pageId, asset) !== choice.src)
+          throw Error("The figure changed. Reopen Link preview to refresh it.");
+        const response = await fetch(choice.src, { signal, credentials: "same-origin" });
+        if (!response.ok) throw Error("Could not load this saved figure.");
+        captured = await createImageBitmap(await response.blob());
+      } else if (chart) {
         const snap = await chartSnapshot(choice.node, { scale: 2 });
         signal.throwIfAborted();
         if (!snap) throw Error("Could not capture this chart. Choose a different visual.");
@@ -219,16 +261,16 @@ export async function renderPublishedPreview(
         if (!response.ok) throw Error("Could not load this image. Choose it again or try another.");
         captured = await createImageBitmap(await response.blob());
       } else {
-        const { domToCanvas } = await import("modern-screenshot");
         const bounds = node.getBoundingClientRect();
         const width = Math.max(1, bounds.width);
         const height = Math.max(1, bounds.height);
-        captured = await domToCanvas(node, {
-          backgroundColor: "#ffffff",
-          width,
-          height,
-          scale: previewCaptureScale(width, height),
-        });
+        const scale = previewCaptureScale(width, height);
+        if (choice.kind === "Diagram") {
+          captured = await previewDiagram(node, width, height, scale);
+        } else {
+          const { domToCanvas } = await import("modern-screenshot");
+          captured = await domToCanvas(node, { backgroundColor: "#ffffff", width, height, scale });
+        }
       }
       // Normalize the capture's actual dimensions too: DOM layout and capture
       // rounding can differ. Compose and retain this same bounded raster.

@@ -922,6 +922,14 @@ export class PageSession {
       },
     });
   }
+  // The shell stays outside the editor bundle. Render only when the
+  // owner explicitly chooses the Page itself as a link cover.
+  previewScreen = async (signal: AbortSignal) => {
+    const { previewScreen } = await import("./card-shell.ts");
+    signal.throwIfAborted();
+    return previewScreen(this, signal);
+  };
+
   get doc() {
     // The session installs its Page handle after creating the Page or discovering its ID.
     return this.handle?.doc() as A.Doc<SessionDoc> | undefined;

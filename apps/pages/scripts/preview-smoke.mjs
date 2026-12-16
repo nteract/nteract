@@ -29,14 +29,14 @@ const tool = async (operation, args) => {
   assert.equal(r.status, 200, JSON.stringify(r));
   return r.body;
 };
-let id;
+let id, moduleId;
 const open = async () => {
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await page.getByRole("button", { name: /Link preview/ }).click();
 };
 const capture = async (name) => {
   await expect(
-    page.getByRole("button", { name: /^(Publish preview|Update public preview)$/ }),
+    page.getByRole("button", { name: /^(Publish preview|Update preview)$/ }),
   ).toBeEnabled();
   const src = await page
     .locator('img[alt="Exact image that will be published"]')
@@ -97,15 +97,52 @@ try {
   }
   await page.goto(origin + "/p/" + id);
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
+  await page.getByRole("button", { name: "Maximize chart" }).click();
+  await page.getByRole("button", { name: "Use as link preview" }).click();
+  await capture("quick-chart");
+  await page.screenshot({ path: output + "quick.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: output + "quick-mobile.png" });
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Page", exact: true }).click();
+  await capture("first-screen");
+  await page.screenshot({ path: output + "screen.png" });
+  await page.getByRole("button", { name: "Close link preview" }).click();
+  assert.equal((await api("/api/link-preview?page=" + id)).body.snapshot, null);
   await open();
-  await page.getByRole("group", { name: "Page visuals" }).getByRole("button").first().click();
+  await page
+    .getByRole("group", { name: "Cover", exact: true })
+    .getByRole("button", { name: /Events by surface|Chart/ })
+    .first()
+    .click();
   const fitChoice = page.getByRole("radio", { name: "Fit whole image" });
   await expect(fitChoice).toBeChecked();
   await page.getByRole("radio", { name: "Title below", exact: true }).check();
   await capture("chart-with-caption");
   await fitChoice.check();
   const selected = await capture("selected");
+  // Disabling the focused button can send key presses to the document.
+  // Neither Share nor the native dialog should close during publication.
+
+  const resume = Promise.withResolvers();
+  await page.route(
+    "**/api/link-preview?*",
+    async (route) => {
+      await resume.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.getByRole("button", { name: "Publish preview", exact: true }).click();
+  try {
+    await expect(page.getByText("Saving preview…", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".published-preview[open]")).toBeVisible();
+  } finally {
+    resume.resolve();
+  }
+
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const settings = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(settings.snapshot.layout, "fit");
@@ -113,6 +150,7 @@ try {
   await page.reload();
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
   await open();
+  await expect(page.getByRole("button", { name: "Update preview", exact: true })).toHaveCount(0);
   await page.getByLabel("Author", { exact: true }).fill("Kyle Kelley");
   await expect(page.locator(".preview-link-copy")).toContainText("by Kyle Kelley");
   const afterAuthor = await capture("after-author");
@@ -136,12 +174,22 @@ try {
   await page.screenshot({ path: output + "reopened.png" });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: output + "reopened-dark.png" });
-  await expect(page.getByRole("button", { name: "Remove cover", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Title", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /Link details/ }).click();
+  await expect(page.getByLabel("Author", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Link details/ }).click();
   await page.screenshot({ path: output + "reopened-narrow-dark.png" });
+  await page.getByRole("button", { name: "Public now" }).click();
+  await expect(page.locator(".preview-link-copy")).not.toContainText("Kyle Kelley");
+  await page.getByRole("button", { name: "Draft", exact: true }).click();
+  await page.getByRole("button", { name: "Square", exact: true }).click();
+  await expect(page.locator(".preview-link-copy")).toContainText("Kyle Kelley");
+  await page.screenshot({ path: output + "square.png" });
+  await page.getByRole("button", { name: "Wide", exact: true }).click();
   await page.emulateMedia({ colorScheme: "light" });
   await page.screenshot({ path: output + "reopened-narrow.png" });
-  await page.getByRole("button", { name: "Update public preview", exact: true }).click();
+  await page.getByRole("button", { name: "Update preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const updated = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(updated.snapshot.cover.asset_id, settings.snapshot.cover.asset_id);
@@ -158,7 +206,11 @@ try {
   await page.reload();
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
   await open();
-  await page.getByRole("group", { name: "Page visuals" }).getByRole("button").first().click();
+  await page
+    .getByRole("group", { name: "Cover", exact: true })
+    .getByRole("button", { name: /Events by surface|Chart/ })
+    .first()
+    .click();
   const darkChart = await capture("dark-chart");
   const darkPixels = await page.evaluate(async (src) => {
     const image = new Image();
@@ -223,11 +275,11 @@ try {
     await expect(pageImage).toBeVisible();
     await open();
     await page
-      .getByRole("group", { name: "Page visuals" })
+      .getByRole("group", { name: "Cover", exact: true })
       .getByRole("button", { name: `Visual ${width}x${height}`, exact: true })
       .click();
     await capture(`visual-${width}x${height}`);
-    await page.getByRole("button", { name: "Update public preview", exact: true }).click();
+    await page.getByRole("button", { name: "Update preview", exact: true }).click();
     await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
     const tallSettings = (await api("/api/link-preview?page=" + id)).body;
     const dimensions = await page.evaluate(
@@ -299,7 +351,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await captionChoice.evaluate((input) => input.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: output + "fill-narrow.png" });
-  await page.getByRole("button", { name: "Update public preview", exact: true }).click();
+  await page.getByRole("button", { name: "Update preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const fillSettings = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(fillSettings.snapshot.layout, "fill");
@@ -316,6 +368,80 @@ try {
   await page.reload();
   await open();
   await expect(fillChoice).toBeChecked();
+  await page.getByRole("button", { name: "Remove public preview" }).click();
+  await page.getByRole("button", { name: "Remove preview", exact: true }).click();
+  await expect(page.getByText("Preview removed.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "View default" }).click();
+  await expect
+    .poll(() => page.getByAltText("Site default").evaluate((el) => el.naturalWidth))
+    .toBe(1200);
+  // A saved executable figure contributes its default image, not the
+  // reader's current state or a screenshot of the output frame.
+  moduleId = (
+    await tool("create_page", {
+      title: "Saved figure",
+      markdown: "```mermaid\nflowchart LR\nA[Start] --> B[Finish]\n```",
+      nonce: crypto.randomUUID(),
+    })
+  ).page_id;
+  for (const operation of [
+    {
+      op: "set_source",
+      source_id: "figure",
+      name: "Figure",
+      media_type: "text/javascript",
+      text: "export function render({el}){el.style.cssText='height:180px;display:grid;place-items:center;background:teal;color:white;font-size:24px'; el.textContent='Saved default'; el.onclick=()=>{el.textContent='Transient edit'}}",
+      source_revision: null,
+    },
+    {
+      op: "set_view",
+      view_id: "plot",
+      title: "Saved plot",
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: "figure" } },
+      view_revision: null,
+    },
+    { op: "insert_node", type: "view", attrs: { view_id: "plot" } },
+  ]) {
+    const current = await tool("read_page", { page_id: moduleId, comments: "none" });
+    await tool("edit_page", {
+      page_id: moduleId,
+      revision: current.revision,
+      nonce: crypto.randomUUID(),
+      operations: [operation],
+    });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/p/" + moduleId);
+  const figure = page.locator('.rich-editor [data-view-id="plot"][data-preview-asset]');
+  await expect(figure).toBeVisible({ timeout: 20000 });
+  await figure.getByRole("button", { name: "Maximize view" }).click();
+  await page.getByRole("button", { name: "Use as link preview" }).click();
+  await expect(page.getByText("Saved figure without your interactive changes.")).toBeVisible();
+  const saved = await capture("saved-figure");
+  await page.getByRole("button", { name: "Close link preview" }).click();
+  await open();
+  await page.locator(".preview-choices button").filter({ hasText: "Figure" }).first().click();
+  assert.equal(await capture("saved-from-share"), saved);
+  await page.getByRole("button", { name: "Back to sharing" }).click();
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.getByRole("button", { name: "Maximize diagram", exact: true }).click();
+  await page.getByRole("button", { name: "Use as link preview" }).click();
+  await captionChoice.check();
+  const diagram = await capture("dark-diagram-caption");
+  const connectorContrast = await page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    // A vertical slice between Start and Finish crosses just the arrow and its backdrop.
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(image, -image.naturalWidth / 2, -170);
+    const pixels = ctx.getImageData(0, 0, 1, 100).data;
+    const green = pixels.filter((_, index) => index % 4 === 1);
+    return Math.max(...green) - Math.min(...green);
+  }, diagram);
+  assert.ok(connectorContrast > 100, "the connector remains visible on a dark diagram");
   console.log(
     "PASS: retained chart pixels through reopen and republish; private bounded sources, including a tall Page image; an uploaded cover fills the published card.",
   );
@@ -323,6 +449,8 @@ try {
   await page.screenshot({ path: output + "failure.png", fullPage: true }).catch(() => {});
   throw error;
 } finally {
+  if (moduleId)
+    await tool("delete_page", { page_id: moduleId, nonce: crypto.randomUUID() }).catch(() => {});
   if (id) await tool("delete_page", { page_id: id, nonce: crypto.randomUUID() }).catch(() => {});
   await browser.close();
 }

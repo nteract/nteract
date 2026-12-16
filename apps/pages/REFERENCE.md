@@ -11,21 +11,29 @@ what the next format and tool surface change.
 
 ## Published link previews
 
-The Page owner can open **Share → Link preview**, enter a title (max 160
-characters), optional author (max 120 characters), and description (max 400
-characters), then prepare and explicitly publish a 1200×630 raster card:
+The Page owner can open **Share → Link preview** or choose **Use as link
+preview** from an expanded visual. The shortcut starts with that cover
+and keeps existing publication details. The browser renders a 1200×630
+PNG locally as the owner edits. Only **Publish preview** or **Update
+preview** uploads the prepared image and requests publication.
 
-- **Visual source:** defaults to a 1200×630 text card. The owner can instead
-  select a rendered image, chart, or Mermaid diagram from the open Page, or
-  upload a cover image. The browser previews the exact bytes before upload; the
-  host validates the raster and publishes only that Page-local asset.
+- **Cover** starts with the title for a new preview. Pick an image, chart,
+  Mermaid diagram, saved figure, the Page’s first screen, or a file.
+  **Saved** restores a previously published cover. The first screen can
+  contain private text. Review the result before publishing. Executable
+  figures use a saved default render matching the view, sources and theme,
+  so a reader’s interactions stay out of the card.
+- **Wide** shows the published aspect ratio. **Square** simulates a center
+  crop by a receiving app. **Public now** shows the last approved card.
+- **Link details** holds the title (up to 160 characters), optional author
+  (120) and description (400). On wider screens these appear beside the card.
 - **Card layouts**
-  - **Fit whole image** (`fit`) centers the entire visual on the card with a
+  - **Fit** (`fit`) centers the entire visual on the card with a
     small margin. Page-selected charts, diagrams and images start here.
-  - **Fill the card** (`fill`) crops the cover edge-to-edge. Uploaded covers
+  - **Fill** (`fill`) crops the cover edge-to-edge. Uploaded covers
     start here. Both visual-only layouts leave the title and byline to the
     receiving app's link preview.
-  - **Title below** (`caption`) fits the visual above a title band. Text cards
+  - **Caption** (`caption`) fits the visual above a title band. Text cards
     and older previews without a stored layout use `caption`.
   - The host requires a cover for `fit` and `fill`. Reopening a saved
     preview restores its layout.
@@ -38,9 +46,9 @@ characters), then prepare and explicitly publish a 1200×630 raster card:
   the deployment’s configured site name when present. Without one, it omits
   the generic site label.
 
-When publishing an uploaded cover or a Page-selected image, chart or diagram,
+When publishing an uploaded or Page-selected cover,
 its uncaptioned raster also enters the existing private Page asset storage.
-For a Page-selected visual this is the exact raster used to compose the card,
+For an individual Page visual this is the exact raster used to compose the card,
 bounded to one megapixel with a maximum 2048-pixel edge so large or tall sources fit upload limits. The publication record retains the cover asset ID,
 filename and card layout for owner settings; public metadata and image routes expose only
 the composed card. Reopening the editor restores that cover so text edits can

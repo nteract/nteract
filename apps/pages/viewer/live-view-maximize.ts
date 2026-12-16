@@ -2,6 +2,7 @@
 // the module, and reflowing a chart can reset a selection or a 3D camera.
 import { diagramButton, diagramIcon } from "./diagram-icons.ts";
 import { fitScale, scaleLimits, ZOOM_STEP } from "./diagram-viewer-machine.ts";
+import { offerExpandedVisual } from "./expanded-preview.ts";
 import { matchesCurrentFocus, openExpandedHistory, watchFocusHistory } from "./expanded-history.ts";
 import { validViewId } from "../shared/views.ts";
 import type { ExpandedHistoryHandle } from "./expanded-history.ts";
@@ -236,8 +237,14 @@ export function liveViewMaximize(root: HTMLElement, stage: HTMLElement, label: s
     };
     doc.addEventListener("focusin", keepFocus);
 
+    const releasePreview = offerExpandedVisual({
+      source: stage,
+      container: root,
+      close: () => dispatch({ type: "requestClose" }),
+    });
     session = {
       teardown(unmounting: boolean) {
+        releasePreview();
         doc.removeEventListener("focusin", keepFocus);
         observer?.disconnect();
         historyHandle.close({ unmounting });

@@ -86,7 +86,11 @@ async function fixture(
   } = {},
 ) {
   globalThis.fetch = (url, options) =>
-    url === "/api/auth/grants" ? grants(options) : fetch(url, options);
+    url === "/api/auth/grants"
+      ? grants(options)
+      : url.startsWith("/api/link-preview?")
+        ? json({ snapshot: null, revision: 0 })
+        : fetch(url, options);
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   let props = { session: current, inheritedProject };

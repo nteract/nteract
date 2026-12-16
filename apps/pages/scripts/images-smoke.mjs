@@ -468,6 +468,8 @@ try {
       .first()
       .evaluate((img) => img.currentSrc),
   );
+  const useAsPreview = { name: "Use as link preview", exact: true };
+  await expect(imageViewer.getByRole("button", useAsPreview)).toBeVisible();
   await owner.screenshot({ path: `${output}/image-expanded.png` });
   const focusedUrl = owner.url();
   assert.equal(new URL(focusedUrl).searchParams.get("image"), asset.asset_id);
@@ -499,6 +501,10 @@ try {
   await expect(imageViewer.locator(".diagram-viewer-content > img")).toBeVisible();
   await owner.keyboard.press("Escape");
   await expect(imageViewer).toHaveCount(0);
+  await images(editor).first().dblclick();
+  await expect(editor.locator("dialog.diagram-viewer")).toBeVisible();
+  await expect(editor.getByRole("button", useAsPreview)).toHaveCount(0);
+  await editor.keyboard.press("Escape");
   // Comment on image opens the composer on that image; the thread quotes it.
   await images(owner).first().hover();
   await content(owner)
@@ -683,6 +689,7 @@ try {
   // A reader's click on an image expands it.
   await images(viewer).first().click();
   await expect(viewer.locator("dialog.diagram-viewer .diagram-viewer-content > img")).toBeVisible();
+  await expect(viewer.getByRole("button", useAsPreview)).toHaveCount(0);
   await viewer.keyboard.press("Escape");
   await expect(viewer.locator("dialog.diagram-viewer")).toHaveCount(0);
   await expect.poll(() => new URL(viewer.url()).searchParams.has("image")).toBe(false);

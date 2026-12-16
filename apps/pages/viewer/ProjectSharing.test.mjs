@@ -748,7 +748,10 @@ test("Project owner with a session pageId can open Link preview; closing or swit
     entry.click();
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
-  assert.deepEqual(fetches, [`/api/link-preview?page=${pageId}`]);
+  assert.deepEqual(fetches, [
+    `/api/link-preview?page=${pageId}`,
+    `/api/link-preview?page=${pageId}`,
+  ]);
   assert.equal(
     document.querySelector("img[alt='Currently published preview']")?.getAttribute("src"),
     `/project/${projectA.project_id}/preview.png?v=3`,
