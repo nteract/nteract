@@ -195,11 +195,11 @@ try {
   await expect(content(owner)).toContainText("shared garden");
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
-    owner.getByRole("dialog", { name: "Share Page" }).getByLabel("Invite by email"),
+    owner.getByRole("dialog", { name: "Share Page" }).getByLabel("Add a person"),
   ).toBeVisible();
-  await owner.getByLabel("Invite by email").fill("alice@localhost");
+  await owner.getByLabel("Add a person").fill("alice@localhost");
   await owner.getByLabel("Access", { exact: true }).selectOption("editor");
-  await owner.getByRole("button", { name: "Invite", exact: true }).click();
+  await owner.getByRole("button", { name: "Add", exact: true }).click();
   await expectPendingInvite(
     owner.getByRole("dialog", { name: "Share Page" }),
     "alice@localhost",
@@ -217,6 +217,7 @@ try {
   // Refresh the owner's ledger after the invitations have been claimed.
   await owner.reload();
   await owner.getByRole("button", { name: "Share", exact: true }).click();
+  await owner.getByRole("button", { name: /^Manage access/ }).click();
   const editorName = identities[1].body.identity.displayName;
   const editorRole = owner.getByLabel(`Role for ${editorName}`, { exact: true });
   await expect(editorRole).toHaveValue("editor");

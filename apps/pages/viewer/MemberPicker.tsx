@@ -59,6 +59,20 @@ export function memberSearchStatus(state: MemberSearchState, organizationName: s
   return "";
 }
 
+export function useMemberSearch(search?: MemberPickerProps["search"]) {
+  const picker = useMemo(() => createMemberSearch(search ? { search } : {}), [search]);
+  useEffect(() => {
+    picker.activate();
+    return () => picker.dispose();
+  }, [picker]);
+
+  const state: MemberSearchState = useSyncExternalStore((listener) => {
+    const subscription = picker.state$.subscribe(listener);
+    return () => subscription.unsubscribe();
+  }, picker.getState);
+  return { picker, state };
+}
+
 /**
  * Add people by name from one of the owner's organizations. `organizations`
  * are the owner's organizations now (`organizationOptions`); with more than
@@ -80,16 +94,7 @@ export function MemberPicker({
   search,
 }: MemberPickerProps) {
   const id = useId();
-  const picker = useMemo(() => createMemberSearch(search ? { search } : {}), [search]);
-  useEffect(() => {
-    picker.activate();
-    return () => picker.dispose();
-  }, [picker]);
-
-  const state: MemberSearchState = useSyncExternalStore((listener) => {
-    const subscription = picker.state$.subscribe(listener);
-    return () => subscription.unsubscribe();
-  }, picker.getState);
+  const { picker, state } = useMemberSearch(search);
   const [chosen, setChosen] = useState(() =>
     preferred && organizations.some(({ id: value }) => value === preferred)
       ? preferred
@@ -203,21 +208,7 @@ function MemberResultRow({
   const name = member.name + (member.accountId ? `, account ${member.accountId}` : "");
   return (
     <li>
-      <ProfilePicture
-        imageUrl={member.imageUrl}
-        className="member-picker-avatar"
-        fallback={
-          <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
-            {initials(member.name)}
-          </span>
-        }
-      />
-      <span className="member-picker-name">
-        {member.name}
-        {member.accountId && (
-          <small className="member-picker-account">Account {member.accountId}</small>
-        )}
-      </span>
+      <MemberIdentity member={member} />
       <div className="member-picker-actions">
         <select
           aria-label={`Access for ${name}`}
@@ -244,5 +235,27 @@ function MemberResultRow({
         </button>
       </div>
     </li>
+  );
+}
+
+export function MemberIdentity({ member }: { member: MemberResult }) {
+  return (
+    <>
+      <ProfilePicture
+        imageUrl={member.imageUrl}
+        className="member-picker-avatar"
+        fallback={
+          <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
+            {initials(member.name)}
+          </span>
+        }
+      />
+      <span className="member-picker-name">
+        {member.name}
+        {member.accountId && (
+          <small className="member-picker-account">Account {member.accountId}</small>
+        )}
+      </span>
+    </>
   );
 }

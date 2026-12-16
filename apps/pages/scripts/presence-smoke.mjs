@@ -495,7 +495,7 @@ try {
   await expect(share).toBeFocused();
   await withinViewport(share, "Share");
   // Rotating past the phone breakpoint keeps the open panel and its draft.
-  const inviteEmail = share.getByRole("textbox", { name: "Invite by email" });
+  const inviteEmail = share.getByRole("textbox", { name: "Add a person" });
   await inviteEmail.fill("rotation@example.com");
   await share.getByRole("combobox", { name: "Access" }).selectOption("editor");
   await phone.setViewportSize({ width: 700, height: 390 });

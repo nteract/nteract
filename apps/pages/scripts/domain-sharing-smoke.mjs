@@ -104,6 +104,9 @@ async function openSharing() {
     // Access may already be prefetched; opening a cached panel need not fetch.
     await owner.getByRole("button", { name: "Share", exact: true }).click();
   }
+  const manage = owner.getByRole("button", { name: /^Manage access/ });
+  if (!(await owner.getByRole("combobox", { name: "Link access", exact: true }).isVisible()))
+    await manage.click();
   await expect(owner.getByRole("combobox", { name: "Link access", exact: true })).toBeVisible();
 }
 async function selectDomain(domain) {
@@ -200,12 +203,12 @@ try {
   await consumer.goto(`${origin}/p/${outsiderPageId}`);
   await expect(content(consumer)).toContainText("Not company content");
   await consumer.getByRole("button", { name: "Share", exact: true }).click();
+  await consumer.getByRole("button", { name: /^Manage access/ }).click();
   // The owner row appears only after the owner's access ledger has loaded.
   await expect(
     consumer
-      .getByRole("dialog", { name: "Share Page" })
-      .getByText("Owner", { exact: true })
-      .first(),
+      .getByRole("region", { name: "Current Page access" })
+      .getByText("Owner", { exact: true }),
   ).toBeVisible();
   assert.equal(
     await consumer.getByRole("combobox", { name: "Link access", exact: true }).count(),
@@ -237,9 +240,10 @@ try {
   assert.deepEqual(initial.domainProof, { "anaconda.com": "verified" });
   assert.equal(initial.domainView, null);
   complete("Company owner sees only their verified company option; new Page stays Restricted");
-  await owner.getByLabel("Invite by email").fill("alice@localhost");
+  await owner.getByRole("button", { name: "Back to sharing" }).click();
+  await owner.getByLabel("Add a person").fill("alice@localhost");
   await owner.getByLabel("Access", { exact: true }).selectOption("editor");
-  await owner.getByRole("button", { name: "Invite", exact: true }).click();
+  await owner.getByRole("button", { name: "Add", exact: true }).click();
   await expectPendingInvite(
     owner.getByRole("dialog", { name: "Share Page" }),
     "alice@localhost",

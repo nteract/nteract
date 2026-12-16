@@ -368,3 +368,173 @@
   opacity: 0.5;
   cursor: default;
 }
+
+/* Page overview. The roster keeps the shared panel's row styles. */
+.share-heading,
+.share-agent,
+.add-person-label,
+.add-person-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.share-heading,
+.share-agent {
+  padding: 14px 16px;
+  font-size: 13px;
+}
+.share-heading h2 {
+  display: inline;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 6px 0 0;
+}
+.share-heading span,
+.share-heading p,
+.share-agent p,
+.add-person-label span {
+  margin: 2px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.share-agent {
+  border-block: 1px solid var(--border);
+  align-items: flex-start;
+}
+.share-agent svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.share-agent a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.page-sharing-popover .share-primary {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.share-primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.share-loading {
+  margin: 12px 16px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+.share-overview .page-preview-entry {
+  padding-block: 12px;
+  border-radius: 0;
+}
+.share-overview .page-preview-entry span {
+  overflow-wrap: anywhere;
+}
+.page-sharing-popover > [role="alert"] {
+  color: var(--destructive);
+}
+.add-person {
+  border: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 13px;
+  margin: 0;
+  padding: 12px 16px;
+}
+.add-person-label {
+  justify-content: space-between;
+}
+.add-person-label :is(span, select) {
+  max-width: 60%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.add-person-label select {
+  padding: 5px 8px;
+}
+.add-person-field {
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  min-height: 40px;
+  padding: 0 10px;
+}
+.add-person-field:focus-within {
+  outline: 1px solid var(--ring);
+}
+.add-person-field svg {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.add-person-field input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+  outline: none;
+}
+.add-person-field .member-picker-name {
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.add-person-field button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 4px;
+  background: transparent;
+}
+.add-person .member-picker-status:empty {
+  display: none;
+}
+.add-person .member-picker-status svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.add-person .member-picker-results {
+  max-height: min(30dvh, 240px);
+  overflow: auto;
+}
+.add-person .member-picker-results li {
+  display: block;
+  padding: 0;
+}
+.add-person .member-picker-results button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border: 0;
+}
+.add-person .member-picker-actions {
+  grid-column: 1;
+}
+.add-person .member-picker-actions select {
+  flex: 1;
+}
+.add-person .member-picker-actions button {
+  min-width: 88px;
+}
+@media (max-width: 520px) {
+  .add-person-field input {
+    font-size: 16px;
+  }
+  .page-sharing-popover .share-primary {
+    min-height: 42px;
+  }
+}
