@@ -1600,23 +1600,6 @@ dialog::backdrop {
 .page-sharing-popover > .page-sharing-retry {
   margin: 0 16px 12px;
 }
-.page-sharing-export {
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-}
-.page-sharing-export > button {
-  width: 100%;
-  justify-content: flex-start;
-  font-size: 0.85rem;
-}
-.page-sharing-export .copy-status {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-}
-.page-sharing-export .copy-status:not(:empty) {
-  padding: 4px 8px;
-}
 .page-domain-sharing {
   display: grid;
   gap: 8px;

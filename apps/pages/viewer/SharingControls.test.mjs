@@ -75,11 +75,21 @@ function deferred() {
   });
   return { promise, resolve };
 }
-async function fixture(t, fetch, { current = session(), strict = false } = {}) {
-  globalThis.fetch = fetch;
+async function fixture(
+  t,
+  fetch,
+  {
+    current = session(),
+    inheritedProject,
+    strict = false,
+    grants = () => json({ agents: [] }),
+  } = {},
+) {
+  globalThis.fetch = (url, options) =>
+    url === "/api/auth/grants" ? grants(options) : fetch(url, options);
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
-  let props = { session: current };
+  let props = { session: current, inheritedProject };
   const render = () =>
     root.render(
       strict
@@ -95,11 +105,14 @@ async function fixture(t, fetch, { current = session(), strict = false } = {}) {
     container,
     current,
     async render(next = current) {
-      props = { session: next };
+      props = { session: next, inheritedProject };
       await act(render);
     },
     async toggle() {
       await act(() => container.querySelector('button[aria-haspopup="dialog"]').click());
+    },
+    async manage() {
+      await act(() => container.querySelector(".share-access-entry").click());
     },
     async submit() {
       await act(() =>
@@ -137,6 +150,7 @@ test("preloads on mount and opens repeatedly without blanking or fetching again"
   assert.equal(f.container.querySelector('[role="dialog"]'), null);
   for (let i = 0; i < 3; i++) {
     await f.toggle();
+    await f.manage();
     assert.match(f.container.textContent, /account-a owner/);
     assert.doesNotMatch(f.container.textContent, /Loading/);
     await f.toggle();
@@ -153,11 +167,17 @@ test("known owner can compose while preloading, but cannot submit without the se
   });
   await f.toggle();
   assert.ok(f.container.querySelector('input[type="email"]'));
+  assert.equal(f.container.querySelector('button[type="submit"]'), null);
+  await typeName(f.container, "River");
+  assert.match(f.container.textContent, /Loading sharing settings/);
+  assert.doesNotMatch(f.container.textContent, /complete email/);
+  await f.typeEmail("pat@example.org");
   assert.equal(f.container.querySelector('button[type="submit"]').disabled, true);
   assert.doesNotMatch(f.container.textContent, /Only the owner/);
   await f.submit();
   assert.equal(calls, 1);
   await f.settle(response, json(ledger()));
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
 });
 
@@ -170,7 +190,7 @@ test("temporary preload failure preserves the owner's visible invite draft throu
   await f.typeEmail("colleague@example.com");
   await f.settle(preload, json({ error: "Sharing is temporarily unavailable" }, 503));
   assert.equal(f.container.querySelector('input[type="email"]').value, "colleague@example.com");
-  assert.match(f.container.textContent, /Invite by email, then share the link/);
+  assert.match(f.container.textContent, /Add a person/);
   assert.doesNotMatch(f.container.textContent, /Only the owner/);
   assert.match(f.container.querySelector('[role="alert"]').textContent, /temporarily unavailable/);
   assert.equal(f.container.querySelector('button[type="submit"]').disabled, true);
@@ -202,6 +222,7 @@ test("a write completing while closed updates the cache and keeps busy on reopen
     return Promise.resolve(json(ledger()));
   });
   await f.toggle();
+  await f.typeEmail("colleague@example.com");
   await f.submit();
   await f.toggle();
   await f.toggle();
@@ -213,6 +234,7 @@ test("a write completing while closed updates the cache and keeps busy on reopen
   await f.toggle();
   await f.settle(response, json(updated));
   await f.toggle();
+  await f.manage();
   // Emails stay masked until the row is hovered or focused.
   assert.match(f.container.textContent, /c•••@example\.com/);
   assert.doesNotMatch(f.container.textContent, /colleague@example\.com/);
@@ -229,6 +251,7 @@ test("account/Page switch never renders the previous private ledger or its delay
   assert.equal(f.container.querySelector('[role="dialog"]'), null);
   await f.toggle();
   await f.settle(delayed, json(ledger()));
+  await f.manage();
   assert.match(f.container.textContent, /account-b owner/);
   assert.doesNotMatch(f.container.textContent, /account-a owner/);
 });
@@ -246,6 +269,7 @@ test("session access loss clears cached rows and restoration preloads again", as
   assert.equal(f.container.querySelector("form"), null);
   f.current.authRequired = false;
   await f.render();
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
   assert.equal(calls, 2);
 });
@@ -263,12 +287,14 @@ test("an access error exposes retry without cached owner controls", async (t) =>
     (button) => button.textContent === "Retry sharing settings",
   );
   await act(() => retry.click());
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
 });
 
 test("StrictMode effect restart can still preload sharing", async (t) => {
   const f = await fixture(t, async () => json(ledger()), { strict: true });
   await f.toggle();
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
   assert.doesNotMatch(f.container.textContent, /Loading/);
 });
@@ -278,6 +304,7 @@ test("an owner without company email proof sees no company link option", async (
     json({ ...ledger(), domainOptions: [], domainView: null }),
   );
   await f.toggle();
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
   assert.equal(f.container.querySelector(".page-domain-sharing"), null);
   assert.doesNotMatch(f.container.textContent, /Anyone at/);
@@ -298,6 +325,7 @@ test("an unproven stored company audience shows a note and can be switched to Re
     });
   });
   await f.toggle();
+  await f.manage();
   const select = f.container.querySelector(".page-domain-sharing select");
   assert.equal(select.value, "anaconda.com");
   assert.deepEqual(
@@ -343,6 +371,7 @@ test("company proof that expires while the panel is open disables the option and
     return json(companyLedger(proof));
   });
   await f.toggle();
+  await f.manage();
   assert.equal(companyOption(f.container).disabled, false);
   assert.equal(f.container.querySelector(".page-domain-sharing-note"), null);
   proof = "expired";
@@ -390,6 +419,7 @@ test("company proof that expires before the owner's choice lands shows sign-in i
     return json(companyLedger(proof));
   });
   await f.toggle();
+  await f.manage();
   proof = "expired";
   const select = () => f.container.querySelector(".page-domain-sharing select");
   await act(() => {
@@ -429,6 +459,7 @@ test("company proof that expires before the owner's choice lands shows sign-in i
 test("a personal-account owner with a missing company proof still sees no company row", async (t) => {
   const f = await fixture(t, async () => json(companyLedger("missing")));
   await f.toggle();
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
   assert.equal(f.container.querySelector(".page-domain-sharing"), null);
 });
@@ -467,6 +498,7 @@ test("an owner shares with an organization, sets its role, and Restricted withdr
     return json(current);
   });
   await f.toggle();
+  await f.manage();
   assert.deepEqual(
     [...linkSelect(f.container).options].map((option) => option.textContent),
     ["Restricted", "Anyone in Acme Research with the link"],
@@ -519,6 +551,7 @@ test("an owner who can't prove a stored company domain may only lower its role o
     return json(current);
   });
   await f.toggle();
+  await f.manage();
   const select = roleSelect(f.container);
   assert.equal(select.disabled, false);
   assert.deepEqual(
@@ -572,6 +605,7 @@ test("an owner shares with a company domain, sets its role, and Restricted withd
     return json(current);
   });
   await f.toggle();
+  await f.manage();
   assert.equal(roleSelect(f.container), null);
   await choose(linkSelect(f.container), "anaconda.com");
   await flush();
@@ -610,6 +644,7 @@ test("an organization the owner can no longer prove stays shared, with sign-in a
     json(organizationLedger({ role: "commenter" }, { proof: "expired" })),
   );
   await f.toggle();
+  await f.manage();
   assert.equal(linkSelect(f.container).value, "org:org-acme");
   assert.equal(linkSelect(f.container).options[1].disabled, true);
   assert.equal(roleSelect(f.container).disabled, true);
@@ -622,6 +657,7 @@ test("an organization the owner can no longer prove stays shared, with sign-in a
 test("an owner who belongs to no organization and has no grant sees no link access row", async (t) => {
   const f = await fixture(t, async () => json(organizationLedger(null, { proof: "missing" })));
   await f.toggle();
+  await f.manage();
   assert.match(f.container.textContent, /account-a owner/);
   assert.equal(f.container.querySelector(".page-domain-sharing"), null);
 });
@@ -671,14 +707,13 @@ async function typeName(container, value) {
 /** Past the picker's pause before a search, and the answer after it. */
 const afterPause = () => act(() => new Promise((resolve) => setTimeout(resolve, 320)));
 
-test("without member search from the host there is no picker, and email invites stay", async (t) => {
+test("without member search the same field takes email only", async (t) => {
   const f = await fixture(t, async () =>
     json({ ...organizationLedger(null), memberSearch: false }),
   );
   await f.toggle();
   await flush();
-  assert.equal(f.container.querySelector(".member-picker"), null);
-  assert.ok(f.container.querySelector('input[type="email"]'));
+  assert.equal(pickerInput(f.container).placeholder, "Enter email address");
 });
 
 test("an owner finds a colleague by name and adds them; the grant names only the picked id", async (t) => {
@@ -728,16 +763,11 @@ test("an owner finds a colleague by name and adds them; the grant names only the
   assert.equal(avatar.getAttribute("alt"), "");
   assert.equal(results[1].closest("li").querySelector("img"), null);
   assert.equal(results[1].closest("li").querySelector(".member-picker-initials").textContent, "JR");
-  await choose(
-    f.container.querySelector('.member-picker select[aria-label="Access for Jesse Doe"]'),
-    "editor",
-  );
-  assert.equal(
-    results[1].closest("li").querySelector("select").value,
-    "viewer",
-    "each person has their own draft role",
-  );
+  assert.equal(posts.length, 0);
   await act(() => results[0].click());
+  assert.equal(posts.length, 0, "picking a result does not grant access");
+  await choose(f.container.querySelector(".member-picker-actions select"), "editor");
+  await f.submit();
   await flush();
   assert.equal(posts.length, 1);
   const { nonce, ...grant } = posts[0];
@@ -750,8 +780,8 @@ test("an owner finds a colleague by name and adds them; the grant names only the
     expected_revision: 1,
   });
   assert.match(f.container.textContent, /Access updated/);
-  assert.match(f.container.textContent, /Jesse Doe/);
   assert.equal(pickerInput(f.container).value, "", "a grant clears the search");
+  await f.manage();
   const access = f.container.querySelector('select[aria-label="Role for Jesse Doe"]');
   assert.equal(access.value, "editor");
   await choose(access, "commenter");
@@ -806,8 +836,7 @@ test("an outage fails one search and keeps the picker; no organization search hi
   answer = 404;
   await typeName(f.container, "jesse");
   await afterPause();
-  assert.equal(f.container.querySelector(".member-picker"), null);
-  assert.ok(f.container.querySelector('input[type="email"]'));
+  assert.equal(pickerInput(f.container).placeholder, "Enter email address");
 });
 
 test("a pick Kilo no longer confirms shows its refusal and keeps the Page's sharing", async (t) => {
@@ -823,11 +852,12 @@ test("a pick Kilo no longer confirms shows its refusal and keeps the Page's shar
   await flush();
   await typeName(f.container, "gone");
   await afterPause();
-  const role = f.container.querySelector(".member-picker-results select");
-  await choose(role, "editor");
   await act(() => f.container.querySelector(".member-picker-results button").click());
+  const role = f.container.querySelector(".member-picker-actions select");
+  await choose(role, "editor");
+  await f.submit();
   assert.equal(role.disabled, true);
-  assert.equal(f.container.querySelector(".member-picker-results button").disabled, true);
+  assert.equal(f.container.querySelector(".member-picker-actions button").disabled, true);
   assert.match(f.container.textContent, /Adding…/);
   await act(() =>
     refusal.resolve(
@@ -842,7 +872,7 @@ test("a pick Kilo no longer confirms shows its refusal and keeps the Page's shar
   assert.equal(role.value, "editor");
   assert.match(f.container.textContent, /isn't a member of this organization now/);
   assert.ok(f.container.querySelector(".member-picker"), "the owner's sharing stays loaded");
-  assert.equal(pickerInput(f.container).value, "gone", "the search stays for another pick");
+  assert.match(f.container.querySelector(".add-person-field").textContent, /Gone Person/);
 });
 
 test("with several organizations the picker starts at the one the Page is shared with", async (t) => {
@@ -876,15 +906,15 @@ test("with several organizations the picker starts at the one the Page is shared
   assert.deepEqual(searches.at(-1), { organization_id: acme.id, query: "jes" });
 });
 
-test("a Page owner sees the sign-in service's email invitation limitation", async (t) => {
+test("a site without search or claimable email omits the form", async (t) => {
   const f = await fixture(t, async () =>
     json({ ...organizationLedger(null), emailInvitationsClaimable: false }),
   );
   await f.toggle();
   await flush();
-  assert.match(f.container.textContent, /Email invitations cannot be claimed here/);
-  assert.match(f.container.textContent, /choose a role under Link access/);
-  assert.ok(f.container.querySelector('input[type="email"]'));
+  assert.equal(f.container.querySelector("form"), null);
+  await f.manage();
+  assert.ok(linkSelect(f.container));
 });
 
 test("the picker distinguishes equal names and adds the selected account as viewer", async (t) => {
@@ -918,10 +948,11 @@ test("the picker distinguishes equal names and adds the selected account as view
     ids.map((id) => `Account ${id}`),
   );
   assert.deepEqual(
-    buttons.map((b) => b.getAttribute("aria-label")),
-    ids.map((id) => `Add River Park, account ${id}, Can view`),
+    buttons.map((b) => b.querySelector(".member-picker-name").textContent),
+    ids.map((id) => `River ParkAccount ${id}`),
   );
   await act(() => buttons[1].click());
+  await f.submit();
   assert.equal(posts.length, 1);
   assert.equal(posts[0].member_id, ids[1]);
   assert.equal(posts[0].role, "viewer");
@@ -932,6 +963,7 @@ test("the owner can distinguish bare account grants and people who share a name"
   const members = ids.map((id) => ({ principal: `user:authsu:${id}`, role: "viewer" }));
   const f = await fixture(t, () => json({ ...ledger(), members }));
   await f.toggle();
+  await f.manage();
   const names = () =>
     [...f.container.querySelectorAll("[data-sharing-person] strong")].map((e) => e.textContent);
   assert.deepEqual(
@@ -941,6 +973,7 @@ test("the owner can distinguish bare account grants and people who share a name"
   for (const member of members) member.displayName = "Alex";
   const named = await fixture(t, () => json({ ...ledger(), members }));
   await named.toggle();
+  await named.manage();
   const rows = [...named.container.querySelectorAll("[data-sharing-person]")].slice(1);
   assert.deepEqual(
     rows.map((e) => e.querySelector("strong").textContent),
@@ -973,6 +1006,7 @@ test("unique named collaborators omit account IDs from text, tooltips, and aria-
   ];
   const f = await fixture(t, () => json({ ...ledger(), members }));
   await f.toggle();
+  await f.manage();
   const rows = [...f.container.querySelectorAll("[data-sharing-row]")].slice(1);
   assert.deepEqual(
     rows.map((row) => row.querySelector("[data-sharing-person] strong").textContent),
@@ -1017,6 +1051,7 @@ test("a collaborator sharing the owner's display name shows an account ID", asyn
     }),
   );
   await f.toggle();
+  await f.manage();
   const person = f.container.querySelectorAll("[data-sharing-person]")[1];
   assert.equal(person.querySelector("strong").textContent, "kyle kelley");
   assert.equal(person.querySelector("span").textContent, `Account ${id}`);
@@ -1042,6 +1077,7 @@ test("Page sharing rows render profile pictures and fall back to the person icon
     }),
   );
   await f.toggle();
+  await f.manage();
   const rows = [...f.container.querySelectorAll("[data-sharing-row]")];
   assert.equal(rows.length, 3, f.container.innerHTML);
   const ownerImg = rows[0].querySelector("img[data-sharing-avatar]");
@@ -1072,6 +1108,7 @@ test("a role change disables controls and a refusal preserves confirmed access",
     options.method === "POST" ? response.promise : json(current),
   );
   await f.toggle();
+  await f.manage();
   await flush();
   const role = () => f.container.querySelector('select[aria-label="Role for Jesse Doe"]');
   await choose(role(), "editor");
@@ -1091,27 +1128,36 @@ test("a role change disables controls and a refusal preserves confirmed access",
   );
 });
 
-for (const role of ["viewer", "commenter"]) {
-  test(`a ${role} sees current access without role editing controls`, async (t) => {
+for (const role of ["viewer", "commenter", "editor"]) {
+  test(`a ${role} can share a link with an agent without seeing owner controls`, async (t) => {
     const current = {
       ...session(),
       canManageAccess: false,
       access: { canRead: true, role, revision: 1 },
     };
+    let requests = 0;
     const f = await fixture(
       t,
-      () =>
-        json({
-          ...ledger(),
-          access: { canManageAccess: false, revision: 1 },
-          members: [{ principal: "colleague", displayName: "Jesse Doe", role: "editor" }],
-        }),
-      { current },
+      async () => {
+        requests++;
+        return json(ledger());
+      },
+      { current, inheritedProject: "Field notes" },
     );
     await f.toggle();
+    await act(() => window.dispatchEvent(new dom.window.Event("focus")));
     await flush();
-    assert.match(f.container.textContent, /Jesse Doe/);
-    assert.match(f.container.textContent, /Can edit/);
+    assert.equal(requests, 0);
+    assert.doesNotMatch(f.container.textContent, /Loading sharing settings/);
+    assert.match(f.container.textContent, /Only the owner can add people/);
+    assert.match(f.container.textContent, /People with access to Field notes/);
+    assert.doesNotMatch(
+      f.container.textContent,
+      /Jesse Doe|Manage access|Link preview|Copy as Markdown/,
+    );
+    assert.match(f.container.textContent, /Paste this link into your agent/);
+    assert.equal(f.container.querySelector(".share-agent a").getAttribute("href"), "/connect");
+    assert.equal(f.container.querySelector(".share-heading span").textContent.toLowerCase(), role);
     assert.equal(f.container.querySelector('select[aria-label^="Role for"]'), null);
     assert.equal(f.container.querySelector(".member-picker"), null);
   });
@@ -1126,5 +1172,171 @@ test("unknown member roles are not editable", async (t) => {
   );
   await f.toggle();
   await flush();
+  await f.manage();
   assert.equal(f.container.querySelector('select[aria-label="Role for Future colleague"]'), null);
+});
+
+test("the agent guide adapts on open and falls back when grants are unavailable", async (t) => {
+  const late = deferred();
+  const replies = [
+    late.promise,
+    json({ agents: [{ id: "active" }] }),
+    json({ agents: [{ id: "old", reconnect_recommended: true }] }),
+    json({}, 404),
+    json({ agents: [] }),
+  ];
+  let signal;
+  const f = await fixture(t, () => json(ledger()), {
+    grants: (options) => {
+      signal = options.signal;
+      return replies.shift();
+    },
+  });
+  assert.equal(signal, undefined);
+  await f.toggle();
+  await f.toggle();
+  assert.equal(signal.aborted, true);
+  await f.toggle();
+  await f.settle(late, json({ agents: [] }));
+  const guide = () => f.container.querySelector('.share-agent a[href="/connect"]');
+  assert.equal(guide().textContent, "Check agent setup");
+  for (const label of ["Reconnect an agent", "setup instructions", "setup instructions"]) {
+    await f.toggle();
+    await f.toggle();
+    assert.equal(guide().textContent, label);
+    assert.match(f.container.textContent, /Paste this link/);
+    assert.equal(f.container.querySelector('[role="alert"]'), null);
+  }
+});
+
+test("an email in the name field never reaches directory search and survives visiting Manage access", async (t) => {
+  const posts = [];
+  const value = { ...organizationLedger(null), memberSearch: true };
+  const f = await fixture(t, async (url, options) => {
+    if (options.method === "POST") posts.push([url, JSON.parse(options.body)]);
+    return json(
+      posts.length
+        ? {
+            ...value,
+            invites: [{ id: "invite", email: "alex@example.org", role: "viewer" }],
+            access: { ...value.access, revision: 2 },
+            receipt: { revision: 2 },
+          }
+        : value,
+    );
+  });
+  await f.toggle();
+  await typeName(f.container, "alx@example.org");
+  await choose(f.container.querySelector(".member-picker-actions select"), "commenter");
+  await typeName(f.container, "alex@example.org");
+  await afterPause();
+  assert.equal(posts.length, 0);
+  assert.match(
+    f.container.textContent,
+    /No email will be sent. Send them the link after you add them/,
+  );
+  await f.manage();
+  const back = f.container.querySelector('[aria-label="Back to sharing"]');
+  assert.equal(document.activeElement, back);
+  await act(() => back.click());
+  assert.equal(document.activeElement, f.container.querySelector(".share-access-entry"));
+  assert.equal(pickerInput(f.container).value, "alex@example.org");
+  await f.submit();
+  await flush();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0][1].action, "invite");
+  assert.equal(posts[0][1].email, "alex@example.org");
+  assert.equal(posts[0][1].role, "commenter");
+  assert.match(f.container.textContent, /Pending. Send them the link/);
+  assert.equal(pickerInput(f.container).value, "");
+});
+
+test("name-only sites explain a pasted email and never submit it", async (t) => {
+  const calls = [];
+  const f = await fixture(t, async (url, options) => {
+    if (options.method === "POST") calls.push(url);
+    return json({
+      ...organizationLedger(null),
+      memberSearch: true,
+      emailInvitationsClaimable: false,
+    });
+  });
+  await f.toggle();
+  assert.equal(pickerInput(f.container).placeholder, "Search by name");
+  await typeName(f.container, "alex@example.org");
+  await afterPause();
+  await f.submit();
+  assert.deepEqual(calls, []);
+  assert.match(f.container.textContent, /Search by name instead/);
+  assert.equal(f.container.querySelector('button[type="submit"]'), null);
+});
+
+test("adding an existing member by email reports the immediate update", async (t) => {
+  const f = await fixture(t, async (_url, options) =>
+    json({
+      ...ledger(options.method === "POST" ? 2 : 1),
+      members: [{ principal: "pat", displayName: "Pat", role: "viewer", email: "pat@example.org" }],
+    }),
+  );
+  await f.toggle();
+  await f.typeEmail("pat@example.org");
+  await f.submit();
+  await flush();
+  assert.match(f.container.textContent, /Access updated/);
+  assert.doesNotMatch(f.container.textContent, /Pending/);
+});
+
+test("a clipboard retry succeeds independently of access errors", async (t) => {
+  const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  let failed = false;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async () => {
+        if (!failed) {
+          failed = true;
+          throw Error("clipboard denied");
+        }
+      },
+    },
+  });
+  t.after(() => {
+    if (before) Object.defineProperty(navigator, "clipboard", before);
+    else delete navigator.clipboard;
+  });
+  const f = await fixture(t, async () => json({ error: "Sharing settings unavailable" }, 503), {
+    current: session("1a160b47-6df1-4983-81eb-489ca5a26812"),
+  });
+  await f.toggle();
+  const copy = f.container.querySelector('button[aria-label="Copy link"]');
+  await act(async () => copy.click());
+  assert.equal(failed, true);
+  assert.match(f.container.textContent, /Could not copy the link/);
+  await act(async () => copy.click());
+  assert.doesNotMatch(f.container.textContent, /Could not copy the link/);
+  assert.match(f.container.querySelector(".share-heading").textContent, /Link copied/);
+  assert.match(f.container.textContent, /Retry sharing settings/);
+});
+
+test("an open collaborator panel starts fetching settings only after promotion", async (t) => {
+  const current = { ...session(), canManageAccess: false };
+  let reads = 0;
+  const f = await fixture(
+    t,
+    async () => {
+      reads++;
+      return json(ledger());
+    },
+    { current },
+  );
+  await f.toggle();
+  assert.equal(reads, 0);
+  current.canManageAccess = true;
+  await f.render();
+  assert.equal(reads, 1);
+  await f.manage();
+  current.canManageAccess = false;
+  await f.render();
+  assert.equal(f.container.querySelector(".share-overview").hidden, false);
+  assert.doesNotMatch(f.container.textContent, /account-a owner|Manage access/);
 });

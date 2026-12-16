@@ -24,6 +24,10 @@ export const maskedEmail = (email) => `${email[0]}•••${email.slice(email.i
  */
 export async function expectPendingInvite(panel, email, role, resource = "Page") {
   const page = panel.page();
+  if (resource === "Page") {
+    await expect(panel.getByRole("status").filter({ hasText: "Pending." })).toBeVisible();
+    await panel.getByRole("button", { name: /^Manage access/ }).click();
+  }
   const access = panel.getByRole("region", { name: `Current ${resource} access`, exact: true });
   const remove = access.getByRole("button", { name: `Remove ${email}`, exact: true });
   const row = access.getByRole("listitem").filter({
@@ -59,7 +63,8 @@ export async function expectPendingInvite(panel, email, role, resource = "Page")
   // it straight out of the row.
   await remove.focus();
   await expectRevealed();
-  await panel.getByLabel("Invite by email", { exact: true }).focus();
+  if (resource === "Page") await panel.getByRole("button", { name: "Back to sharing" }).focus();
+  else await panel.getByLabel("Invite by email", { exact: true }).focus();
   await expectMasked();
   return row;
 }

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { MoreHorizontal, Share2, UsersRound } from "lucide-react";
+import { Copy, MoreHorizontal, Share2, UsersRound } from "lucide-react";
+import { pageMarkdown } from "../model/markdown-export.ts";
 import { SharingControls } from "./SharingControls.tsx";
 import { ProjectSharing } from "./ProjectSharing.tsx";
 import { ActivityList, PageActivity, activitySessions, usePageActivity } from "./PageActivity.tsx";
@@ -27,6 +28,30 @@ export type PageMenuAction = {
   kbd?: string;
   attributes?: import("react").ButtonHTMLAttributes<HTMLButtonElement>;
 };
+/** Keep Markdown serialization in the editor bundle and run it only on click. */
+export function copyMarkdownAction(
+  session: import("./session.ts").PageSession,
+  notify: (message: string) => void,
+): PageMenuAction | null {
+  if (!session.access?.canRead || session.accessDenied) return null;
+  return {
+    key: "copy-markdown",
+    label: "Copy as Markdown",
+    icon: Copy,
+    async run() {
+      try {
+        if (!session.access?.canRead || session.accessDenied) return;
+        const page = session.markdownProjection();
+        if (!page) return;
+        await navigator.clipboard.writeText(pageMarkdown(page));
+        notify("Markdown copied");
+      } catch {
+        notify("Could not copy the Markdown. Try again.");
+      }
+    },
+  };
+}
+
 export type PageControlsProps = {
   phone: boolean;
   session: PageControlsSession;
