@@ -1305,8 +1305,8 @@ within a Page, or \`[text](/p/<page_id>#anchor)\` across Pages).
 ${typedReadFields()}
 
 A table's \`rows[0]\` is the header (\`is_header: true\`). Data rows start at
-\`rows[1]\`. To check a row before editing, read its \`node_id\` with \`node_ids\`.
-If \`rows_truncated\` is true, read the table by ID for the full list.
+\`rows[1]\`. If a row's \`node_id\` is null or \`rows_truncated\` is true, pass the
+table's \`node_id\` in \`node_ids\` to read all rows.
 
 \`replace_nodes\` and \`move_nodes\` mint new \`node_id\`s for changed nodes while
 keeping untouched neighbors' ids.
