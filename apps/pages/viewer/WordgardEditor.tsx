@@ -79,6 +79,7 @@ import { PROSE_ENTRY_ATTRIBUTES } from "./prose-entry.ts";
 import { codeBlockLanguage } from "wordgard/schema";
 import {
   Paragraph,
+  Table,
   Heading,
   Strong,
   Emphasis,
@@ -541,7 +542,10 @@ export function WordgardEditor(props: WordgardEditorProps) {
       anchor: hit.pos + 1,
       head: hit.pos + hit.node.length - 1,
     });
-    if (selected) latest.current.onComment?.(selected, true);
+    if (selected) {
+      closeExpandedTable(editor);
+      latest.current.onComment?.(selected, true);
+    }
   }
 
   function openLink(position?: number) {
@@ -1090,7 +1094,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
         // it (wordgard.css), and the reading bar and image dot sit on its edges.
         const content = editor.contentDOM.getBoundingClientRect(),
           padding = getComputedStyle(editor.contentDOM);
-        const bounds = {
+        // The fixed table can extend well outside the inline text column.
+        // Only paint peers editing visible cells in this table over it.
+        const activeTable = editor.state.field(expandedTable);
+        const scroller =
+          activeTable === null
+            ? null
+            : editor.nodeDOM(activeTable)?.querySelector(".pages-table-scroll");
+        const bounds = scroller?.getBoundingClientRect() ?? {
           top: content.top,
           bottom: content.bottom,
           left: content.left + parseFloat(padding.paddingLeft),
@@ -1124,6 +1135,15 @@ export function WordgardEditor(props: WordgardEditorProps) {
               message?: string;
             };
             try {
+              if (
+                activeTable !== null &&
+                (peer.type !== "caret" ||
+                  peer.position == null ||
+                  editor.state.doc
+                    .resolve(peer.position)
+                    .matchingParent((node) => node.type === Table.type)?.before !== activeTable)
+              )
+                return [];
               if (peer.type === "dot")
                 return [
                   { ...peer, left: bounds.right - origin.left, top: bounds.top - origin.top },
@@ -1161,6 +1181,12 @@ export function WordgardEditor(props: WordgardEditorProps) {
               }
               if (!rect) return [];
               if (
+                scroller &&
+                !scroller.contains(document.elementFromPoint(rect.left, rect.top + rect.height / 2))
+              )
+                return [];
+              if (
+                !scroller &&
                 motion &&
                 article &&
                 peer.tag === "agent" &&

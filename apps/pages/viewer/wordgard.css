@@ -951,6 +951,14 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* Keep the actions reachable halfway down a long inline table. */
+.pages-table-block:not([data-table-expanded]) > .pages-table-actions:has(.pages-table-maximize) {
+  position: sticky;
+  top: calc(var(--page-header-height) + var(--status-stack-height, 0px) + 4px);
+  right: auto;
+  width: max-content;
+  margin-left: auto;
+}
 /* Keep the hover targets inside the table as it widens, just above the
    editable header. Use the existing top margin for the lower half. */
 @media (hover: hover) and (pointer: fine) and (width > 600px) {
@@ -962,8 +970,8 @@
     margin-top: 0;
     padding-top: 16px;
     & > .pages-table-actions {
-      top: -12px;
-      right: 0;
+      margin-top: -28px;
+      margin-bottom: -2px;
     }
     &::before,
     &::after {
@@ -975,10 +983,8 @@
    column header remains editable, even on a phone. */
 @media (hover: none), (pointer: coarse), (max-width: 600px) {
   .pages-table-actions:has(.pages-table-maximize) {
-    position: static;
-    justify-content: flex-end;
     border: 0;
-    background: transparent;
+    background: var(--background);
     box-shadow: none;
     opacity: 1;
     pointer-events: auto;
@@ -1025,6 +1031,8 @@
   }
   .pages-table-block[data-table-expanded] > .pages-table-actions {
     position: static;
+    min-height: max(44px, var(--status-stack-height, 0px));
+    align-items: flex-start;
     justify-content: flex-end;
     margin-bottom: 6px;
     border: 0;
@@ -1045,6 +1053,11 @@
     overflow: auto;
     overscroll-behavior: contain;
   }
+  .pages-table-block[data-pin-header] tr > [data-table-header="true"] {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
   .app:has(.pages-table-block[data-table-expanded]) .status-stack {
     z-index: 66;
     position: fixed;
@@ -1063,10 +1076,15 @@
     overflow-x: auto;
     white-space: nowrap;
   }
-  body:has(.pages-table-block[data-table-expanded]) .mobile-bar {
+  .wordgard-editor:has(.pages-table-block[data-table-expanded]) > .wordgard-caret-layer {
+    position: fixed;
+    z-index: 65;
+  }
+  body:has(.pages-table-block[data-table-expanded])
+    :is(.mobile-bar, .reading-comment-action, .selection-comment-action) {
     z-index: 66;
   }
-  body:has(.mobile-bar) .pages-table-block[data-table-expanded] {
+  body:has(.mobile-bar, .reading-comment-action) .pages-table-block[data-table-expanded] {
     padding-bottom: calc(64px + var(--safe-area-bottom, 0px));
   }
 }
@@ -1363,7 +1381,7 @@
   tr
   > [data-table-header="true"]:first-child {
   background: color-mix(in oklab, var(--muted) 75%, var(--card));
-  z-index: 3;
+  z-index: 4;
 }
 /* Selection takes precedence over header, hover and sticky-column styling. */
 .wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell {

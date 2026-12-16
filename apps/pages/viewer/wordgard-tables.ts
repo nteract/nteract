@@ -211,6 +211,15 @@ function isSelectionInFirstColumn(state: GardState): boolean {
 export function syncScrollIndicators(scrollEl: HTMLElement): void {
   const block = scrollEl.closest(".pages-table-block");
   if (!block) return;
+  // Keep the labels visible in tall tables, unless a long header would
+  // crowd out the body (for example, above the on-screen keyboard).
+  if (block.hasAttribute("data-table-expanded")) {
+    const header = scrollEl.querySelector("tr");
+    block.toggleAttribute(
+      "data-pin-header",
+      !!header && header.getBoundingClientRect().height < scrollEl.clientHeight / 3,
+    );
+  } else block.removeAttribute("data-pin-header");
   const maxScroll = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
   const scrollable = maxScroll > 1;
   if (scrollable) {
@@ -236,7 +245,7 @@ export function syncScrollIndicators(scrollEl: HTMLElement): void {
 // horizontal table scroller needs this handler to keep typed or Tab-selected
 // cells in view (clear of the sticky first column on narrow screens).
 const tableScrollHandler = WordgardView.scrollHandler.of((wg, target) => {
-  const scrollTarget = target as typeof target & { assoc?: 1 | -1 };
+  const scrollTarget = target as typeof target & { assoc?: 1 | -1; spec?: WordgardView.ScrollSpec };
   const resolved = wg.state.doc.resolve(Math.min(scrollTarget.from, wg.state.doc.length));
   const tablePlot = resolved.matchingParent((node) => node.type === Table.type);
   if (!tablePlot) return false;
@@ -265,7 +274,13 @@ const tableScrollHandler = WordgardView.scrollHandler.of((wg, target) => {
     );
   }
   if (expanded) {
-    if (coords.top < box.top + margin) scrollEl.scrollTop -= box.top + margin - coords.top;
+    const header = blockDom.hasAttribute("data-pin-header") ? scrollEl.querySelector("tr") : null;
+    const visibleTop = box.top + margin + (header?.getBoundingClientRect().height ?? 0);
+    const row = resolved.matchingParent((node) => node.type === TableRow.type);
+    if (header && row?.before === tablePlot.start) return true;
+    if (scrollTarget.spec?.y === "center")
+      scrollEl.scrollTop += coords.top - (visibleTop + box.bottom) / 2;
+    else if (coords.top < visibleTop) scrollEl.scrollTop -= visibleTop - coords.top;
     else if (coords.bottom > box.bottom - margin)
       scrollEl.scrollTop += coords.bottom - box.bottom + margin;
   }

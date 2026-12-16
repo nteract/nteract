@@ -146,6 +146,10 @@ export class HeadingScroll {
   /** Back, Forward or a typed fragment: the entry's recorded position, or
    * else its heading. */
   requestFromHistory() {
+    // An editor returning from a maximized table restores its active cell.
+    // Its previous Page offset would override that newer position.
+    if ("scrollRestoration" in this.#history && this.#history.scrollRestoration === "manual")
+      return;
     const y = savedScroll({ history: this.#history, location: this.#location });
     const anchor = anchorFromHash(this.#location.hash);
     this.dispatch({

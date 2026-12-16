@@ -162,7 +162,27 @@ try {
   await expect(close).toBeVisible();
   await expect(a.getByRole("button", { name: "Table options" })).toBeVisible();
   await expect(block).toHaveCSS("position", "fixed");
+  await expect(a.locator(".wordgard-caret-layer .peer-caret")).toHaveCount(1);
   await a.screenshot({ path: output + "/table-expanded.png" });
+  // The status stack can grow after opening, e.g. a reconnect notice.
+  await a.locator(".status-stack").evaluate((stack) => {
+    const notice = document.createElement("div");
+    notice.id = "test-strip";
+    notice.style.height = "58px";
+    stack.append(notice);
+  });
+  await expect
+    .poll(() =>
+      a.evaluate(
+        () =>
+          document
+            .querySelector("[data-table-expanded] .pages-table-scroll")
+            .getBoundingClientRect().top >=
+          document.querySelector(".status-stack").getBoundingClientRect().bottom,
+      ),
+    )
+    .toBe(true);
+  await a.locator("#test-strip").evaluate((el) => el.remove());
   await a.keyboard.press("Escape");
   await expect(close).toHaveCount(0);
   await selectCell(a, 1, 0);
@@ -394,7 +414,8 @@ try {
       .and(reader.locator(":enabled")),
   ).toHaveCount(0);
   const before = await call(a, "read_page", { page_id: fixture.page_id });
-  await cell(reader, 1, 0).click();
+  await cell(reader, 2, 0).dblclick({ position: { x: 22, y: 18 } });
+  await expect(reader.locator("[data-table-expanded]")).toHaveCount(1);
   await reader.keyboard.type("must not edit");
   await expect(table(reader)).not.toContainText("must not edit");
   const after = await call(a, "read_page", { page_id: fixture.page_id });
@@ -531,12 +552,20 @@ try {
     '| **P1** | <mark data-color="yellow">PR open (#5649)</mark> | **Auto-generated Table of Contents (TOC) projection + Follow Mode** | `nteract/nteract` (`apps/pages`) | Kyle | Implements auto-generated TOC outline, visual thumbnails, presence avatars, and Follow Mode |',
   ].join("\n");
   await a.setViewportSize({ width: 1400, height: 900 });
+  const observation =
+    "Visitors paused at the junction to compare the trail map with the paper guide. Both arrows were visible but the distance markers were hard to read in bright light.";
+  const nextVisit =
+    "Move the sign closer to the junction and ask the next group to describe how they chose the accessible route.";
   const longSource = [
-    "| Day | Visits |",
-    "| --- | ---: |",
-    ...Array.from({ length: 30 }, (_, i) => `| Day ${i + 1} | ${i + 10} |`),
+    "| Site | Region | Observations | Follow-up | Lead | Status |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...Array.from(
+      { length: 120 },
+      (_, i) =>
+        `| Site ${i + 1} | East | ${observation} ${i % 4 === 0 ? observation : ""} | ${nextVisit} | Alex | Open |`,
+    ),
   ].join("\n");
-  await create(`${denseSource}\n\nDaily figures\n\n${longSource}`, "Dense table fit default");
+  await create(`${denseSource}\n\nField notes\n\n${longSource}`, "Dense table fit default");
   const denseBlock = content(a).locator(".pages-table-block").first();
   const denseScroll = denseBlock.locator(":scope > .pages-table-scroll");
   await expect(denseBlock).toHaveAttribute("data-table-prefers-wide", "true");
@@ -578,10 +607,23 @@ try {
   await expect(long).toHaveAttribute("data-table-expanded", "true");
   await expect(long).toHaveCSS("width", "1400px");
   await expect(denseBlock).not.toHaveAttribute("data-table-expanded");
-  await long.locator("tr").last().locator("td").first().click();
+  const deep = long.locator("tr").nth(75).locator("td").nth(2);
+  await deep.click();
+  await a.keyboard.press("End");
+  await a.keyboard.insertText(" Checked.");
+  await expect(deep).toContainText("Checked.");
+  await expect(long.locator("tr").first().locator("th, td").first()).toBeInViewport();
+  await a.screenshot({ path: output + "/table-expanded-long.png" });
+  await a.keyboard.press("Escape");
+  await expect(deep).toBeInViewport();
+  await deep.hover();
+  await expect(long.getByRole("button", { name: "Maximize table" })).toBeInViewport();
+  await long.getByRole("button", { name: "Maximize table" }).click();
+  await expect(deep).toBeInViewport();
+  await long.locator("tr").last().locator("td").nth(4).click();
   await a.keyboard.press("Tab");
   await a.keyboard.press("Tab");
-  await expect(long.locator("tr")).toHaveCount(32);
+  await expect(long.locator("tr")).toHaveCount(122);
   await expect(long.locator("tr").last()).toBeInViewport();
   await long.getByRole("button", { name: "Close expanded table" }).click();
   await expect(long).not.toHaveAttribute("data-table-expanded");
@@ -590,6 +632,24 @@ try {
   await wideToggle.click();
   await expect(denseBlock).not.toHaveAttribute("data-wide");
   await expect(wideToggle).toHaveAttribute("aria-pressed", "false");
+  checkpoint();
+
+  stage = "keep the visible row on Back after reading further down a maximized table";
+  await b.setViewportSize({ width: 390, height: 844 });
+  const narrow = content(b).locator(".pages-table-block").nth(1);
+  const rowAt = (index) => narrow.locator("tr").nth(index);
+  await rowAt(45).evaluate((row) => row.scrollIntoView({ block: "center" }));
+  const narrowMax = narrow.getByRole("button", { name: "Maximize table" });
+  await expect(narrowMax).toBeInViewport();
+  await narrowMax.click();
+  await expect(rowAt(45)).toBeInViewport();
+  await rowAt(90).evaluate((row) => row.scrollIntoView({ block: "center" }));
+  await expect(rowAt(90)).toBeInViewport();
+  await b.screenshot({ path: output + "/table-expanded-long-mobile.png" });
+  await b.goBack();
+  await expect(narrowMax).toBeInViewport();
+  await expect(rowAt(90)).toBeInViewport();
+  await expect.poll(() => b.evaluate(() => history.scrollRestoration)).toBe("auto");
   checkpoint();
 
   for (const page of [a, b]) await expect(page.locator(".app > .error")).toHaveCount(0);
