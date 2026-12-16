@@ -25,7 +25,7 @@
  * - rechecking: the rows shown for `params` are asked for again under `key`
  *   (the tab came back to the foreground). They stay shown, and `cursor`
  *   continues them if the request goes unanswered.
- * - failed: the first page for `params` failed with the server's error
+ * - failed: the first page failed or any page refused the Project with an error
  *   `code` (or null). Nothing is listed, even after a refresh painted rows
  *   from memory: those rows were never confirmed, and the failure may be the
  *   server refusing them (listing-cache.ts explains). The screen reads
@@ -69,7 +69,8 @@
  * began on D1 while D1 is failing). Either way a next page that fails that
  * way can't succeed with that cursor. The listing starts over from the first
  * page instead of stalling; the failed request has settled, so its key names
- * the restart. Other failures stall and retry the same cursor.
+ * the restart. A missing Project invalidates every page, including rows
+ * already shown. Other failures stall and retry the same cursor.
  *
  * Effects: `fetch` requests one page; `paint` puts the remembered rows for
  * `params` on screen; `read` asks the device cache for `key`'s rows;
@@ -191,7 +192,7 @@ export const listingSpec = Object.freeze({
     "revalidating/loaded": ["current", "stale"],
     "revalidating/failed": ["current", "stale"],
     "more/loaded": ["current", "stale"],
-    "more/failed": ["current", "stale", "expired"],
+    "more/failed": ["current", "stale", "expired", "missing"],
     "rechecking/loaded": ["current", "stale"],
     "rechecking/failed": ["answered", "unanswered", "stale"],
     "ready/more": ["cursor", "end"],
@@ -232,6 +233,9 @@ export const listingSpec = Object.freeze({
 
 /** list_pages' answer for a cursor that expired or was never valid. */
 export const INVALID_CURSOR = "invalid_cursor";
+/** list_pages' code for a `project_id` the account can't list: deleted,
+ * someone else's, or mistyped (worker/spaces.ts spaceNotFound). */
+export const PROJECT_NOT_FOUND = "project_not_found";
 
 export const REJECT = Object.freeze({
   nothingListed: "Nothing is listed yet",
@@ -337,9 +341,15 @@ function transition(
       effects: [{ type: "show", key: input.key, append }],
     };
   return {
-    state: append
-      ? { name: "stalled", params: current.params, cursor: current.cursor, message: input.message }
-      : { name: "failed", params: current.params, message: input.message, code: input.code },
+    state:
+      append && input.code !== PROJECT_NOT_FOUND
+        ? {
+            name: "stalled",
+            params: current.params,
+            cursor: current.cursor,
+            message: input.message,
+          }
+        : { name: "failed", params: current.params, message: input.message, code: input.code },
     effects: [{ type: "report", message: input.message }],
   };
 }

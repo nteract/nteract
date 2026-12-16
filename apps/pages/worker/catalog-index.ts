@@ -2833,6 +2833,19 @@ export async function markSpaceIndexDirty(storage: CatalogStorage): Promise<void
   await storage.put(SPACES_DIRTY, crypto.randomUUID());
 }
 
+/**
+ * Whether `pages_catalog_spaces` needs a rewrite for this owner: true when
+ * a Space changed since the last reconcile or the index epoch moved.
+ */
+export async function spaceIndexNeedsReconcile(
+  storage: CatalogStorage,
+  epoch: string,
+): Promise<boolean> {
+  return (
+    (await storage.get(SPACES_DIRTY)) !== undefined || (await storage.get(SPACES_SYNCED)) !== epoch
+  );
+}
+
 function spaceUpsert(db: D1Database, owner: string, entry: CatalogSpaceEntry): D1PreparedStatement {
   const title = catalogTitle(entry.title);
   return db

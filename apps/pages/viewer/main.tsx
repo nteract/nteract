@@ -2498,6 +2498,11 @@ function App() {
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}
+              onRefreshProjects={({ fresh = false } = {}) => {
+                const current = authentication.current?.identity?.principal;
+                if (current && current === (index?.principal ?? account.principal))
+                  void projectList.request(current, { fresh }).catch(() => {});
+              }}
               onAnswer={({ quota: value, principal: answeredBy }) => {
                 // Checked when the answer lands: the account may have changed
                 // since this library mounted.
