@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { brokerCallerProof, brokerMintBinding, brokerProofKey } from "./sts-broker-auth.ts";
-import { withPagesSecrets } from "./sts-secrets.ts";
+import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import { KiloUnavailable, mintServiceToken } from "./sts-tokens.ts";
 
 const KEY = `${"k".repeat(32)}-pages-dev-test-key`;
@@ -90,12 +90,21 @@ test("getBundle keeps one argument without a key and appends the proof with one"
   });
 });
 
-test("a malformed key refuses the bundle read before any RPC", async () => {
+test("a malformed key refuses direct and queued bundle reads even with a cached bundle", async () => {
   const calls = [];
-  await assert.rejects(() =>
-    withPagesSecrets({ STS: bundleBinding(calls), STS_BROKER_CALLER_HMAC_KEY: "short" }),
-  );
-  assert.deepEqual(calls, []);
+  const STS = bundleBinding(calls);
+  await withPagesSecrets({ STS });
+  const env = { STS, STS_BROKER_CALLER_HMAC_KEY: "short" };
+  const misconfigured = (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.transient, false);
+    return true;
+  };
+
+  await assert.rejects(withPagesSecrets(env), misconfigured);
+  const queued = prepareQueuedPagesSecrets(env);
+  await assert.rejects(queued(), misconfigured);
+  assert.deepEqual(calls, [[{}]]);
 });
 
 test("mintTokens keeps one argument without a key and appends the proof with one", async () => {

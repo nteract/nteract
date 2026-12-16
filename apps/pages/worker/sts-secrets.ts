@@ -307,10 +307,13 @@ function isUnavailableFailure(error: unknown): error is UnavailableFailure {
   );
 }
 
-async function readBundle(
-  binding: BundleBinding,
-  proofKey: string | undefined,
-): Promise<Admission> {
+async function readBundle(binding: BundleBinding, env: object): Promise<Admission> {
+  let proofKey: string | undefined;
+  try {
+    proofKey = brokerProofKey(env);
+  } catch {
+    throw new PagesSecretsError("STS_BROKER_CALLER_HMAC_KEY is malformed");
+  }
   let state = loaded.get(binding);
   if (!state) {
     state = { issued: 0, confirmed: 0 };
@@ -418,7 +421,7 @@ function applyBundle<T extends object>(env: T, binding: BundleBinding, bundle: C
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   const binding = stsBinding(env);
   if (binding === null) return env;
-  return applyBundle(env, binding, (await readBundle(binding, brokerProofKey(env))).bundle);
+  return applyBundle(env, binding, (await readBundle(binding, env)).bundle);
 }
 
 /** Start the request-owned read at admission; its queue slot consumes the result. */
@@ -427,8 +430,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
 ): (() => Promise<T>) | undefined {
   if (!hasSts(env)) return "STS" in env ? () => withPagesSecrets(env) : undefined;
   const binding = env.STS;
-  const proofKey = brokerProofKey(env);
-  const pending = readBundle(binding, proofKey);
+  const pending = readBundle(binding, env);
   // Refusal can arrive before the queued handler starts.
   void pending.catch(() => {});
   return async () => {
@@ -438,7 +440,7 @@ export function prepareQueuedPagesSecrets<T extends object>(
       binding,
       loaded.get(binding)?.bundle === bundle && Date.now() < useUntil
         ? bundle
-        : (await readBundle(binding, proofKey)).bundle,
+        : (await readBundle(binding, env)).bundle,
     );
   };
 }
