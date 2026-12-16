@@ -158,6 +158,7 @@ const bundle = await build({
             "const pick = (name, fallback) => (...args) => (globalThis.__editor?.[name] ?? fallback)(...args);\n" +
             "export function prepareExecutableImage(img) { if (img) img.dataset.prepared = 'yes'; }\n" +
             "export const SaveStatus = pick('SaveStatus', () => null);\n" +
+            "export const copyMarkdownAction = pick('copyMarkdownAction', () => null);\n" +
             "export const PageControls = pick('PageControls', () => null);\n" +
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +

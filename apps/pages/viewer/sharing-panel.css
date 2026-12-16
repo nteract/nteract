@@ -441,6 +441,7 @@
 }
 .share-overview .page-preview-entry span {
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .page-sharing-popover > [role="alert"] {
   color: var(--destructive);
@@ -499,9 +500,14 @@
 .add-person .member-picker-status:empty {
   display: none;
 }
+.add-person .member-picker-status:has(svg) {
+  display: flex;
+  gap: 6px;
+  text-wrap: balance;
+}
 .add-person .member-picker-status svg {
-  vertical-align: middle;
-  margin-right: 6px;
+  flex: none;
+  margin-top: 2px;
 }
 .add-person .member-picker-results {
   max-height: min(30dvh, 240px);
@@ -531,6 +537,9 @@
   min-width: 88px;
 }
 @media (max-width: 520px) {
+  .add-person .member-picker-actions select {
+    height: 42px;
+  }
   .add-person-field input {
     font-size: 16px;
   }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowLeft, Plug, ChevronRight, Copy, Image, Link2, Share2, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, Image, Link2, Share2, Users } from "lucide-react";
 import { CurrentAccess } from "@nteract/sharing-panel";
 import { AddPerson } from "./AddPerson.tsx";
 import { request } from "./request.ts";
@@ -16,7 +16,6 @@ import {
   linkAccessProjection,
 } from "./sharing-projection.ts";
 import { LinkAccess } from "./LinkAccess.tsx";
-import { pageMarkdown } from "../model/markdown-export.ts";
 import { copyLinkPath, readPageRoute } from "../shared/routes.ts";
 import { sessionTitle } from "./address-slug.ts";
 
@@ -68,7 +67,6 @@ export type SharingControlsSession = import("./sharing-access.ts").SharingSessio
   hidden?: boolean;
   subscribe?: (listener: () => void) => () => void;
   snapshot?: () => { title?: string } | null | undefined;
-  markdownProjection?: () => import("../model/markdown-export.ts").ProjectedPage | null;
 };
 export type SharingControlsProps = {
   session: SharingControlsSession;
@@ -193,7 +191,21 @@ function AgentHint() {
   );
   return (
     <div className="share-agent">
-      <Plug size={18} aria-hidden="true" />
+      {/* Keep the robot in the editor chunk, off the home route. */}
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="4" y="8" width="16" height="12" rx="3" />
+        <path d="M12 8V4H9 M2 14h2 M20 14h2 M9 13v2 M15 13v2" />
+      </svg>
       <div>
         Paste this link into your agent’s chat.
         <p>
@@ -246,8 +258,7 @@ function PageSharing({
   const [own, setOwn] = useState(false),
     [view, setView] = useState<ShareView>("share"),
     [copyError, setCopyError] = useState(""),
-    [message, setMessage] = useState(""),
-    [copyMessage, setCopyMessage] = useState("");
+    [message, setMessage] = useState("");
   const cache = useMemo(() => createSharingAccess(session), [session]);
   const state = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
   const available = sharingAvailable(session);
@@ -308,7 +319,6 @@ function PageSharing({
     ++epoch.current;
     setCopyError("");
     setMessage("");
-    setCopyMessage("");
     // While company proof is expired, returning from the sign-in tab must
     // bypass the freshness window to pick up the renewed proof.
     const refresh = () => {
@@ -357,9 +367,14 @@ function PageSharing({
     try {
       const result = await cache.mutate(action, key);
       if (!result || revision !== epoch.current) return false;
-      if (key === "invite") {
+      // An email can update an existing member immediately.
+      if (
+        key === "invite" &&
+        Array.isArray(result.invites) &&
+        result.invites.some((invite) => invite.email === action.email)
+      ) {
         setMessage("Pending. Send them the link to open with their verified email within 7 days.");
-      } else if (key === "pick") {
+      } else if (key === "pick" || key === "invite") {
         setMessage("Access updated. Copy the link to share it.");
       } else if (action.action === "set_role") {
         setMessage("Access updated.");
@@ -368,18 +383,6 @@ function PageSharing({
     } catch {
       // The resource retains the error and invalidates/reloads stale access.
       return false;
-    }
-  }
-  async function copyMarkdown() {
-    const revision = epoch.current;
-    setCopyMessage("");
-    try {
-      if (!session.access?.canRead || session.accessDenied || !session.markdownProjection)
-        throw Error("Page access changed");
-      await navigator.clipboard.writeText(pageMarkdown(session.markdownProjection()));
-      if (revision === epoch.current) setCopyMessage("Markdown copied.");
-    } catch {
-      if (revision === epoch.current) setCopyMessage("Could not copy the Markdown. Try again.");
     }
   }
   async function copyLink() {
@@ -437,7 +440,6 @@ function PageSharing({
     if (button) origin.current = button;
     setMessage("");
     setCopyError("");
-    setCopyMessage("");
     setView(next);
     if (dialog.current) dialog.current.scrollTop = 0;
   }
@@ -529,20 +531,12 @@ function PageSharing({
                 </button>
               </>
             )}
-            <div className="page-sharing-export">
-              <button
-                type="button"
-                className="subtle-button"
-                disabled={!session.access?.canRead || session.accessDenied}
-                onClick={copyMarkdown}
-              >
-                <Copy size={16} aria-hidden="true" /> Copy as Markdown
-              </button>
-              <p className="copy-status" role="status" aria-live="polite" aria-atomic="true">
-                {copyMessage}
-              </p>
-            </div>
           </div>
+          {available && !session.canManageAccess && inheritedProject && (
+            <p className="page-sharing-note">
+              People with access to {inheritedProject} can open this Page.
+            </p>
+          )}
           {active === "preview" && (
             <PublishedPreview session={session} onBack={() => navigate("share")} />
           )}

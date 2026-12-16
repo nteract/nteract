@@ -1929,6 +1929,13 @@ function App() {
           },
         },
         { key: "copy-link", label: "Copy link", icon: Link, run: () => copyLink() },
+        !projectOpen &&
+          placement?.kind !== "project" &&
+          editorModule?.copyMarkdownAction(session, (message) => {
+            if (host.current !== session) return;
+            if (documentDisclosure.current) documentDisclosure.current.open = false;
+            setNotice(message);
+          }),
         {
           key: "save-recovery",
           label: "Save recovery copy",

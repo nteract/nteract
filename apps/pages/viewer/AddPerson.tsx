@@ -80,7 +80,7 @@ export function AddPerson({
     enteringEmail && !emailAllowed
       ? "This site can’t add people by email. Search by name instead."
       : email
-        ? "No email will be sent. Share the link yourself."
+        ? "No email will be sent. Send them the link after you add them."
         : enteringEmail || (!organization && query)
           ? "Enter a complete email address."
           : query.trim().length > MAX_MEMBER_QUERY

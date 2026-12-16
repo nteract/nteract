@@ -78,13 +78,18 @@ function deferred() {
 async function fixture(
   t,
   fetch,
-  { current = session(), strict = false, grants = () => json({ agents: [] }) } = {},
+  {
+    current = session(),
+    inheritedProject,
+    strict = false,
+    grants = () => json({ agents: [] }),
+  } = {},
 ) {
   globalThis.fetch = (url, options) =>
     url === "/api/auth/grants" ? grants(options) : fetch(url, options);
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
-  let props = { session: current };
+  let props = { session: current, inheritedProject };
   const render = () =>
     root.render(
       strict
@@ -100,7 +105,7 @@ async function fixture(
     container,
     current,
     async render(next = current) {
-      props = { session: next };
+      props = { session: next, inheritedProject };
       await act(render);
     },
     async toggle() {
@@ -1133,11 +1138,15 @@ for (const role of ["viewer", "commenter", "editor"]) {
           access: { canManageAccess: false, revision: 1 },
           members: [{ principal: "colleague", displayName: "Jesse Doe", role: "editor" }],
         }),
-      { current },
+      { current, inheritedProject: "Field notes" },
     );
     await f.toggle();
     await flush();
-    assert.doesNotMatch(f.container.textContent, /Jesse Doe|Manage access|Link preview/);
+    assert.match(f.container.textContent, /People with access to Field notes/);
+    assert.doesNotMatch(
+      f.container.textContent,
+      /Jesse Doe|Manage access|Link preview|Copy as Markdown/,
+    );
     assert.match(f.container.textContent, /Paste this link into your agent/);
     assert.equal(f.container.querySelector(".share-agent a").getAttribute("href"), "/connect");
     assert.equal(f.container.querySelector(".share-heading span").textContent.toLowerCase(), role);
@@ -1199,7 +1208,12 @@ test("an email in the name field never reaches directory search and survives vis
     if (options.method === "POST") posts.push([url, JSON.parse(options.body)]);
     return json(
       posts.length
-        ? { ...value, access: { ...value.access, revision: 2 }, receipt: { revision: 2 } }
+        ? {
+            ...value,
+            invites: [{ id: "invite", email: "alex@example.org", role: "viewer" }],
+            access: { ...value.access, revision: 2 },
+            receipt: { revision: 2 },
+          }
         : value,
     );
   });
@@ -1207,7 +1221,10 @@ test("an email in the name field never reaches directory search and survives vis
   await typeName(f.container, "alex@example.org");
   await afterPause();
   assert.equal(posts.length, 0);
-  assert.match(f.container.textContent, /No email will be sent/);
+  assert.match(
+    f.container.textContent,
+    /No email will be sent. Send them the link after you add them/,
+  );
   await f.manage();
   const back = f.container.querySelector('[aria-label="Back to sharing"]');
   assert.equal(document.activeElement, back);
@@ -1241,4 +1258,19 @@ test("name-only sites explain a pasted email and never submit it", async (t) => 
   assert.deepEqual(calls, []);
   assert.match(f.container.textContent, /Search by name instead/);
   assert.equal(f.container.querySelector('button[type="submit"]'), null);
+});
+
+test("adding an existing member by email reports the immediate update", async (t) => {
+  const f = await fixture(t, async (_url, options) =>
+    json({
+      ...ledger(options.method === "POST" ? 2 : 1),
+      members: [{ principal: "pat", displayName: "Pat", role: "viewer", email: "pat@example.org" }],
+    }),
+  );
+  await f.toggle();
+  await f.typeEmail("pat@example.org");
+  await f.submit();
+  await flush();
+  assert.match(f.container.textContent, /Access updated/);
+  assert.doesNotMatch(f.container.textContent, /Pending/);
 });
