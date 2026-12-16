@@ -1,7 +1,7 @@
 import { exceptionMessage } from "./error-message.ts";
 import { useContext, useEffect, useEffectEvent, useId, useReducer, useRef, useState } from "react";
 import { defer } from "rxjs";
-import { ChevronRight, Image, Share2 } from "lucide-react";
+import { Share2 } from "lucide-react";
 import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
 import { copyLinkPath } from "../shared/routes.ts";
 import { sessionTitle, type TitleSessionLike } from "./address-slug.ts";
@@ -16,6 +16,7 @@ import {
 import { LinkAccess } from "./LinkAccess.tsx";
 import { MemberPicker } from "./MemberPicker.tsx";
 import { ViewerProfile } from "./ProfilePicture.tsx";
+import { FigurePreviewAction, PreviewEntry } from "./PreviewEntry.tsx";
 import { PublishedPreview } from "./PublishedPreview.tsx";
 import "./sharing-panel.css";
 
@@ -82,6 +83,8 @@ export type ProjectSharingProject = {
 };
 export type ProjectSharingSession = {
   pageId?: string | null;
+  canManageAccess?: boolean;
+  previewScreen?: (signal: AbortSignal) => Promise<Blob>;
   snapshot?: () => { title?: string } | null | undefined;
   identity?: {
     principal?: string;
@@ -401,6 +404,17 @@ export function ProjectSharing({
       : session?.identity;
   return (
     <div className="page-sharing" ref={root}>
+      {!open && previewPageId && session?.canManageAccess && (
+        <FigurePreviewAction
+          key={previewPageId}
+          session={{
+            pageId: previewPageId,
+            snapshot: () => session.snapshot?.(),
+            previewScreen: session.previewScreen,
+          }}
+          projectId={project.project_id}
+        />
+      )}
       {trigger && (
         <button
           ref={(node) => {
@@ -432,7 +446,11 @@ export function ProjectSharing({
         >
           {previewPageId && previewOpen ? (
             <PublishedPreview
-              session={{ pageId: previewPageId, snapshot: session?.snapshot }}
+              session={{
+                pageId: previewPageId,
+                snapshot: () => session?.snapshot?.(),
+                previewScreen: session?.previewScreen,
+              }}
               projectId={project.project_id}
               onBack={() => setPreviewOpen(false)}
             />
@@ -510,17 +528,11 @@ export function ProjectSharing({
                 />
               )}
               {previewPageId && (
-                <button
-                  type="button"
-                  className="page-preview-entry"
+                <PreviewEntry
+                  pageId={previewPageId}
+                  projectId={project.project_id}
                   onClick={() => setPreviewOpen(true)}
-                >
-                  <Image size={18} aria-hidden="true" />
-                  <span>
-                    <strong>Link preview</strong>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
+                />
               )}
               {linkAccess && !failed && (
                 <LinkAccess

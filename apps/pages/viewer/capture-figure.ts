@@ -168,6 +168,7 @@ function capture(
               [theme]: saved,
               executable: executable ? true : undefined,
             };
+            if (executable) dom.dataset.previewAsset = saved.asset_id;
             showSavedFigure(session, dom, id, projection.view.revision, executable);
           }
         } finally {
@@ -283,7 +284,16 @@ export function watchFigure(
     .pipe(
       switchMap(([version, connection, mode]) => {
         const plan = capturePlan(version, session, mode);
-        if (!version || plan === "reuse") return EMPTY;
+        // The cover picker must never offer an old browser hint. Expose only
+        // a host snapshot matching the projection, sources and current theme.
+        delete dom.dataset.previewAsset;
+        if (!version) return EMPTY;
+        if (plan === "reuse") {
+          const view = version.projection.view;
+          const saved = connection?.view_snapshots?.[view.view_id]?.[mode];
+          if (saved && isExecutableView(view.media_type)) dom.dataset.previewAsset = saved.asset_id;
+          return EMPTY;
+        }
         if (!connection || plan !== "capture") return EMPTY;
         return settledFigure(live).pipe(
           switchMap(() => capture(session, dom, version.projection, sources, version.fingerprint)),
@@ -294,6 +304,7 @@ export function watchFigure(
   signal.addEventListener(
     "abort",
     () => {
+      delete dom.dataset.previewAsset;
       display.unsubscribe();
       done.unsubscribe();
       subscription.unsubscribe();

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowLeft, ChevronRight, Image, Link2, Share2, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, Link2, Share2, Users } from "lucide-react";
 import { CurrentAccess } from "@nteract/sharing-panel";
 import { AddPerson } from "./AddPerson.tsx";
 import { request } from "./request.ts";
@@ -19,6 +19,7 @@ import { LinkAccess } from "./LinkAccess.tsx";
 import { copyLinkPath, readPageRoute } from "../shared/routes.ts";
 import { sessionTitle } from "./address-slug.ts";
 
+import { FigurePreviewAction, PreviewEntry } from "./PreviewEntry.tsx";
 import { PublishedPreview } from "./PublishedPreview.tsx";
 
 export type SharingAccessRow = import("@nteract/sharing-panel").SharingAccessRow;
@@ -433,7 +434,11 @@ function PageSharing({
     if (active !== "share")
       dialog.current?.querySelector<HTMLButtonElement>('[aria-label="Back to sharing"]')?.focus();
     else if (origin.current) {
-      origin.current.focus();
+      if (!origin.current.isConnected)
+        dialog.current
+          ?.querySelector<HTMLButtonElement>(".page-preview-entry:not(.share-access-entry)")
+          ?.focus();
+      else origin.current.focus();
       origin.current = null;
     }
   }, [active, open]);
@@ -470,6 +475,7 @@ function PageSharing({
   }
   return (
     <div className="page-sharing" ref={root}>
+      {manage && !open && <FigurePreviewAction session={session} />}
       {trigger && (
         <button
           ref={(node) => {
@@ -555,17 +561,12 @@ function PageSharing({
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  className="page-preview-entry"
-                  onClick={(event) => navigate("preview", event.currentTarget)}
-                >
-                  <Image size={18} aria-hidden="true" />
-                  <span>
-                    <strong>Link preview</strong>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
+                {active !== "preview" && (
+                  <PreviewEntry
+                    pageId={session.pageId}
+                    onClick={(event) => navigate("preview", event.currentTarget)}
+                  />
+                )}
               </>
             )}
           </div>

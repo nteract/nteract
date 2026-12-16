@@ -36,7 +36,7 @@ const open = async () => {
 };
 const capture = async (name) => {
   await expect(
-    page.getByRole("button", { name: /^(Publish preview|Update public preview)$/ }),
+    page.getByRole("button", { name: /^(Publish preview|Update preview)$/ }),
   ).toBeEnabled();
   const src = await page
     .locator('img[alt="Exact image that will be published"]')
@@ -97,8 +97,25 @@ try {
   }
   await page.goto(origin + "/p/" + id);
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
+  await page.getByRole("button", { name: "Maximize chart" }).click();
+  await page.getByRole("button", { name: "Use as link preview" }).click();
+  await capture("quick-chart");
+  await page.screenshot({ path: output + "quick.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: output + "quick-mobile.png" });
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Page", exact: true }).click();
+  await capture("first-screen");
+  await page.screenshot({ path: output + "screen.png" });
+  await page.getByRole("button", { name: "Close link preview" }).click();
+  assert.equal((await api("/api/link-preview?page=" + id)).body.snapshot, null);
   await open();
-  await page.getByRole("group", { name: "Page visuals" }).getByRole("button").first().click();
+  await page
+    .getByRole("group", { name: "Cover", exact: true })
+    .getByRole("button", { name: /Events by surface|Chart/ })
+    .first()
+    .click();
   const fitChoice = page.getByRole("radio", { name: "Fit whole image" });
   await expect(fitChoice).toBeChecked();
   await page.getByRole("radio", { name: "Title below", exact: true }).check();
@@ -113,6 +130,7 @@ try {
   await page.reload();
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
   await open();
+  await expect(page.getByRole("button", { name: "Update preview", exact: true })).toHaveCount(0);
   await page.getByLabel("Author", { exact: true }).fill("Kyle Kelley");
   await expect(page.locator(".preview-link-copy")).toContainText("by Kyle Kelley");
   const afterAuthor = await capture("after-author");
@@ -136,12 +154,22 @@ try {
   await page.screenshot({ path: output + "reopened.png" });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: output + "reopened-dark.png" });
-  await expect(page.getByRole("button", { name: "Remove cover", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Title", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /Link details/ }).click();
+  await expect(page.getByLabel("Author", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Link details/ }).click();
   await page.screenshot({ path: output + "reopened-narrow-dark.png" });
+  await page.getByRole("button", { name: "Public now" }).click();
+  await expect(page.locator(".preview-link-copy")).not.toContainText("Kyle Kelley");
+  await page.getByRole("button", { name: "Draft", exact: true }).click();
+  await page.getByRole("button", { name: "Square", exact: true }).click();
+  await expect(page.locator(".preview-link-copy")).toContainText("Kyle Kelley");
+  await page.screenshot({ path: output + "square.png" });
+  await page.getByRole("button", { name: "Wide", exact: true }).click();
   await page.emulateMedia({ colorScheme: "light" });
   await page.screenshot({ path: output + "reopened-narrow.png" });
-  await page.getByRole("button", { name: "Update public preview", exact: true }).click();
+  await page.getByRole("button", { name: "Update preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const updated = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(updated.snapshot.cover.asset_id, settings.snapshot.cover.asset_id);
@@ -158,7 +186,11 @@ try {
   await page.reload();
   await expect(page.locator('figure.pages-chart[data-chart-status="rendered"]')).toBeVisible();
   await open();
-  await page.getByRole("group", { name: "Page visuals" }).getByRole("button").first().click();
+  await page
+    .getByRole("group", { name: "Cover", exact: true })
+    .getByRole("button", { name: /Events by surface|Chart/ })
+    .first()
+    .click();
   const darkChart = await capture("dark-chart");
   const darkPixels = await page.evaluate(async (src) => {
     const image = new Image();
@@ -223,11 +255,11 @@ try {
     await expect(pageImage).toBeVisible();
     await open();
     await page
-      .getByRole("group", { name: "Page visuals" })
+      .getByRole("group", { name: "Cover", exact: true })
       .getByRole("button", { name: `Visual ${width}x${height}`, exact: true })
       .click();
     await capture(`visual-${width}x${height}`);
-    await page.getByRole("button", { name: "Update public preview", exact: true }).click();
+    await page.getByRole("button", { name: "Update preview", exact: true }).click();
     await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
     const tallSettings = (await api("/api/link-preview?page=" + id)).body;
     const dimensions = await page.evaluate(
@@ -299,7 +331,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await captionChoice.evaluate((input) => input.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: output + "fill-narrow.png" });
-  await page.getByRole("button", { name: "Update public preview", exact: true }).click();
+  await page.getByRole("button", { name: "Update preview", exact: true }).click();
   await expect(page.getByText("Preview published.", { exact: true })).toBeVisible();
   const fillSettings = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(fillSettings.snapshot.layout, "fill");

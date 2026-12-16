@@ -46,8 +46,8 @@ export type PreviewEditorState = {
   asset?: unknown;
 };
 export type PreviewEditorEvent =
-  | { type: "loaded"; value: PreviewServerValue }
-  | { type: "edit"; patch: Partial<PreviewDraft> }
+  | { type: "loaded"; value: PreviewServerValue; visual?: string }
+  | { type: "edit"; patch: Partial<Pick<PreviewDraft, "title" | "author" | "description">> }
   | { type: "prepare" }
   | { type: "choose_cover"; file?: File | null }
   | { type: "choose_visual"; visual?: unknown }
@@ -102,36 +102,49 @@ export function previewEditorTransition(
   event: PreviewEditorEvent,
 ): PreviewEditorState {
   switch (event.type) {
-    case "loaded":
+    case "loaded": {
       if (state.name !== "loading") return state;
-      return {
-        name: "ready",
+      const draft: PreviewDraft =
+        !state.edited && event.value.snapshot
+          ? {
+              title: event.value.snapshot.title,
+              description: event.value.snapshot.description,
+              author: event.value.snapshot.author ?? "",
+              visual: event.value.snapshot.cover ? "upload" : "text",
+              cover: event.value.snapshot.cover,
+              // A snapshot with no layout, or with no cover, is caption.
+              layout:
+                event.value.snapshot.cover && isPreviewLayout(event.value.snapshot.layout)
+                  ? event.value.snapshot.layout
+                  : "caption",
+            }
+          : state.draft;
+      const loaded: PreviewEditorState = {
+        name: state.edited || !event.value.snapshot ? "rendering" : "ready",
         value: event.value,
-        draft:
-          !state.edited && event.value.snapshot
-            ? {
-                title: event.value.snapshot.title,
-                description: event.value.snapshot.description,
-                author: event.value.snapshot.author ?? "",
-                visual: event.value.snapshot.cover ? "upload" : "text",
-                cover: event.value.snapshot.cover,
-                // A snapshot with no layout, or with no cover, is caption.
-                layout:
-                  event.value.snapshot.cover && isPreviewLayout(event.value.snapshot.layout)
-                    ? event.value.snapshot.layout
-                    : "caption",
-              }
-            : state.draft,
+        draft,
         prepared: null,
         edited: state.edited ?? false,
         error: null,
       };
+      return !state.edited && event.visual
+        ? previewEditorTransition(loaded, { type: "choose_visual", visual: event.visual })
+        : loaded;
+    }
     case "edit":
       return ["ready", "rendering", "render_failed"].includes(state.name)
         ? {
             ...state,
-            name: "rendering",
-            draft: { ...state.draft, ...event.patch },
+            // Metadata lives outside Fit and Fill. Keep the exact pixels.
+            name:
+              state.prepared && (state.draft.layout === "fit" || state.draft.layout === "fill")
+                ? "ready"
+                : "rendering",
+            draft: {
+              ...state.draft,
+              file: state.draft.file ?? state.prepared?.sourceFile,
+              ...event.patch,
+            },
             edited: true,
             error: null,
             message: null,
@@ -186,7 +199,11 @@ export function previewEditorTransition(
         ? {
             ...state,
             name: "rendering",
-            draft: { ...state.draft, layout: event.layout },
+            draft: {
+              ...state.draft,
+              file: state.draft.file ?? state.prepared?.sourceFile,
+              layout: event.layout,
+            },
             prepared: null,
             edited: true,
             error: null,
@@ -225,7 +242,7 @@ export function previewEditorTransition(
       return ["publishing", "unpublishing"].includes(state.name)
         ? {
             ...state,
-            name: "ready",
+            name: event.value.snapshot ? "ready" : "rendering",
             value: event.value,
             prepared: null,
             edited: false,
