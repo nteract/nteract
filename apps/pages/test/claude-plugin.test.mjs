@@ -76,6 +76,7 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   assert.equal(
     entries["LICENSE"],
     readFileSync(new URL("../../../LICENSE", import.meta.url), "utf8"),
+    "PLUGIN_LICENSE_TEXT in claude-plugin.ts must match repo-root LICENSE",
   );
   assert.equal(entries["logo.png"].width, 256);
   assert.equal(entries["logo.png"].height, 256);
@@ -149,22 +150,31 @@ test("claudePluginArchive adopts deployment brand name, skips default icon on cu
 });
 
 test("claudePluginArchive adds Kilo directory legal and support URLs only on Kilo deployments", () => {
-  const kiloEntries = unzipEntries(
-    claudePluginArchive({
-      ...cimdEnv,
-      PAGES_KILO_APP_URL: "https://app.kilo.ai",
-    }).bytes,
-  );
-  const kiloManifest = JSON.parse(kiloEntries[".claude-plugin/plugin.json"]);
-  assert.equal(kiloManifest.supportUrl, "https://kilo.ai/support");
-  assert.equal(kiloManifest.privacyPolicyUrl, "https://kilo.ai/privacy");
-  assert.equal(kiloManifest.termsOfServiceUrl, "https://kilo.ai/terms");
+  for (const extra of [{}, { PAGES_BRAND_NAME: "Kilo Pages" }]) {
+    const kiloEntries = unzipEntries(
+      claudePluginArchive({
+        ...cimdEnv,
+        PAGES_KILO_APP_URL: "https://app.kilo.ai",
+        ...extra,
+      }).bytes,
+    );
+    const kiloManifest = JSON.parse(kiloEntries[".claude-plugin/plugin.json"]);
+    assert.equal(kiloManifest.supportUrl, "https://kilo.ai/support");
+    assert.equal(kiloManifest.privacyPolicyUrl, "https://kilo.ai/privacy");
+    assert.equal(kiloManifest.termsOfServiceUrl, "https://kilo.ai/terms");
+  }
 
-  const authsuEntries = unzipEntries(claudePluginArchive(authsuEnv).bytes);
-  const authsuManifest = JSON.parse(authsuEntries[".claude-plugin/plugin.json"]);
-  assert.equal("supportUrl" in authsuManifest, false);
-  assert.equal("privacyPolicyUrl" in authsuManifest, false);
-  assert.equal("termsOfServiceUrl" in authsuManifest, false);
+  for (const nonKiloEnv of [
+    authsuEnv,
+    { ...cimdEnv, PAGES_TAILSCALE_LOGINS: "true" },
+    { ...cimdEnv, NOTEBOOK_CLOUD_OIDC_ISSUER: "https://oidc.example.test" },
+  ]) {
+    const entries = unzipEntries(claudePluginArchive(nonKiloEnv).bytes);
+    const manifest = JSON.parse(entries[".claude-plugin/plugin.json"]);
+    assert.equal("supportUrl" in manifest, false);
+    assert.equal("privacyPolicyUrl" in manifest, false);
+    assert.equal("termsOfServiceUrl" in manifest, false);
+  }
 });
 
 test("claudePluginFilename sanitizes hostnames cleanly", () => {

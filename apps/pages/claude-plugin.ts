@@ -21,6 +21,8 @@ const KILO_DIRECTORY_URLS = {
   termsOfServiceUrl: "https://kilo.ai/terms",
 } as const;
 
+// Verbatim copy of repo-root LICENSE (enforced by test/claude-plugin.test.mjs)
+// because the Worker bundle runs without filesystem access.
 const PLUGIN_LICENSE_TEXT = `BSD 3-Clause License
 
 Copyright (c) 2024, runtimed
