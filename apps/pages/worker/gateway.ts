@@ -154,6 +154,8 @@ import { isProjectId } from "../shared/routes.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
 import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
+import { streamSharedCards } from "./shared-card-stream.ts";
+import { CARD_THEME_HEADER } from "../shared/card-stream.ts";
 import { cardObjectReaders, handleCardImage } from "./card-images.ts";
 import {
   NO_TIMING,
@@ -478,7 +480,6 @@ async function invoke(
       typeof args.include_cards !== "boolean"
     )
       throw new HttpError(400, "include_cards must be a boolean", "invalid_arguments");
-    const includeCards = operation === "list_pages" && args.include_cards === true;
     const catalogArgs =
       operation === "list_pages" && Object.hasOwn(args, "include_cards")
         ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== "include_cards"))
@@ -515,8 +516,7 @@ async function invoke(
         { safe },
       ),
     );
-    if (!includeCards || response.status !== 200 || catalogArgs.in_trash === true) return response;
-    return await withListedCards(response, env, timing);
+    return response;
   }
   // A render link is for one Page, and its arguments name nothing else
   // (render-links.ts). With the feature off no Page host is asked; the host
@@ -821,6 +821,7 @@ async function withListedCards(
   response: Response,
   env: GatewayEnv,
   timing: ReturnType<typeof timingFor>,
+  theme: string | null,
 ): Promise<Response> {
   const listed = responseRecord(await response.json());
   const rawPages = Array.isArray(listed.pages) ? listed.pages : [];
@@ -844,6 +845,10 @@ async function withListedCards(
         : Object.fromEntries(cardIds.map((id) => [id, null]));
   const headers = new Headers(response.headers);
   headers.delete("content-length");
+  if (bucket && (theme === "light" || theme === "dark")) {
+    const stream = await streamSharedCards(bucket, rawPages, { ...listed, cards }, theme, headers);
+    if (stream) return stream;
+  }
   headers.set("content-type", "application/json; charset=utf-8");
   return new Response(JSON.stringify({ ...listed, cards }), { status: response.status, headers });
 }
@@ -1760,6 +1765,22 @@ const gateway = {
             body.arguments,
             { env },
           );
+          // Only the browser tool route accepts include_cards. Attach the cards
+          // after Project names and links are mapped, before streaming any bytes.
+          if (
+            operation === "list_pages" &&
+            response.status === 200 &&
+            isMap(body.arguments) &&
+            body.arguments.include_cards === true &&
+            body.arguments.in_trash !== true
+          ) {
+            response = await withListedCards(
+              response,
+              env,
+              timing,
+              body.arguments.cursor ? null : request.headers.get(CARD_THEME_HEADER),
+            );
+          }
         } catch (error) {
           response = errorResponse(error, "gateway");
         }

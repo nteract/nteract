@@ -4,6 +4,9 @@
 // Run through the isolated fixture:
 //   node scripts/local-sharing-e2e.mjs --library-lcp
 // Options (environment):
+//   PAGES_LCP_SHARED "1": invite and measure a second account with viewer
+//                    access. Measure grid loads only (no click or editor).
+//   PAGES_LCP_PHONE  "1": 390×844 viewport instead of 1440×900
 //   PAGES_LCP_RUNS   loads to measure (default 5)
 //   PAGES_LCP_PAGES  Pages in the library, each with a captured card image
 //                    (default 24)
@@ -76,11 +79,22 @@ const FAST_4G = {
   downloadThroughput: (9 * 1000 * 1000 * 0.9) / 8,
   uploadThroughput: (1.5 * 1000 * 1000 * 0.9) / 8,
 };
-const VIEWPORT = { width: 1440, height: 900 };
+const SHARED = process.env.PAGES_LCP_SHARED === "1";
+const VIEWPORT =
+  process.env.PAGES_LCP_PHONE === "1" ? { width: 390, height: 844 } : { width: 1440, height: 900 };
 // Every fixture Page's body says this, so the editor that shows it holds the
 // opened Page.
 const BODY_TEXT = "met on Tuesday";
-const report = { completed: [], errors: [], images: [], runs: [], cleaned: false };
+const report = {
+  shared: SHARED,
+  viewport: VIEWPORT,
+  repeat: REPEAT,
+  completed: [],
+  errors: [],
+  images: [],
+  runs: [],
+  cleaned: false,
+};
 const complete = (name) => {
   report.completed.push(name);
   console.log(`[Library LCP] ${name}`);
@@ -202,7 +216,39 @@ try {
       `${Math.round(sizes[0] / 1024)}-${Math.round(sizes.at(-1) / 1024)} KB`,
   );
 
-  const storageState = await ownerContext.storageState();
+  let storageState = await ownerContext.storageState();
+  if (SHARED) {
+    assert.ok(!PAGE_OPEN, "shared mode measures the grid");
+    const reader = await browser.newPage();
+    const email = "bob@localhost";
+    const login = await reader.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
+    const authorize = new URL(login.headers().location);
+    authorize.searchParams.set("login_hint", email);
+    await reader.goto(authorize.href);
+    await expect(reader.locator(".account-actions")).toBeVisible();
+    for (const id of ids) {
+      const url = origin + "/api/access?page=" + id;
+      const { access } = await (await owner.request.get(url)).json();
+      const invite = await owner.request.post(url, {
+        headers: { Origin: origin },
+        data: {
+          action: "invite",
+          email,
+          role: "viewer",
+          expected_revision: access.revision,
+          nonce: crypto.randomUUID(),
+        },
+      });
+      assert.equal(invite.status(), 200, await invite.text());
+      await tool(reader, "read_page", { page_id: id, include_content: false, comments: "none" });
+    }
+    const listing = await tool(reader, "list_pages", {});
+    assert.equal(listing.pages.length, ids.length);
+    assert.ok(listing.pages.every((row) => row.shared && ids.includes(row.page_id)));
+    storageState = await reader.context().storageState();
+    await reader.close();
+    complete(`Verified ${ids.length} shared rows for a separate viewer`);
+  }
   // Each viewer's editor chunk and hashed WASM.
   const files = async ({ dir }) => {
     const read = (name) => readFile(path.join(dir, name), "utf8");
@@ -228,6 +274,17 @@ try {
   // ---- Measured loads -------------------------------------------------------
   const INSTRUMENT = () => {
     window.__lcp = [];
+    // Resource Timing misses images bundled into list_pages. Use the same
+    // successful image load event for both paths and check actual grid order.
+    window.__cardLoads = new WeakMap();
+    document.addEventListener(
+      "load",
+      ({ target }) => {
+        if (target.matches?.(".index-card img.page-card-image") && target.naturalWidth)
+          window.__cardLoads.set(target, performance.now());
+      },
+      true,
+    );
     // When the first drawn card joins the document.
     window.__firstCard = null;
     new MutationObserver((_, observer) => {
@@ -242,7 +299,7 @@ try {
           element: entry.element
             ? `${entry.element.tagName.toLowerCase()}.${[...entry.element.classList].join(".")}`
             : null,
-          url: entry.url ? new URL(entry.url).pathname : null,
+          url: entry.url?.startsWith("http") ? new URL(entry.url).pathname : null,
         });
     }).observe({ type: "largest-contentful-paint", buffered: true });
   };
@@ -321,7 +378,7 @@ try {
       // the device keeps, are what the measured load starts from.
       await page.goto(target, { waitUntil: "load", timeout: 120000 });
       await drawn(page);
-      await page.waitForTimeout(5000);
+      await page.waitForTimeout(SHARED ? 1000 : 5000);
     }
     await cdp.send("Network.emulateNetworkConditions", FAST_4G);
     await page.goto(target, { waitUntil: "commit", timeout: 120000 });
@@ -330,11 +387,11 @@ try {
     return { context, page, priorities };
   };
   for (let run = 1; run <= RUNS; run++)
-    for (const variant of variants) {
+    for (const variant of run % 2 ? variants : [...variants].reverse()) {
       current = VARIANTS.length ? variant : null;
       const { editorChunk, wasm } = variant;
       variant.clicks ??= [];
-      if (!PAGE_OPEN) {
+      if (!PAGE_OPEN && !SHARED) {
         const { context, page } = await openGrid(true);
         await expect
           .poll(() => page.evaluate(() => window.__editorReady), {
@@ -352,21 +409,41 @@ try {
       }
       const { context, page, priorities } = await openGrid(false);
       await drawn(page);
+      if (SHARED) {
+        await page.waitForFunction(
+          (count) => {
+            const cards = [...document.querySelectorAll(".index-card")].slice(0, count);
+            return (
+              cards.length === count &&
+              cards.every((card) =>
+                [...card.querySelectorAll("img.page-card-image")].some(
+                  (image) =>
+                    getComputedStyle(image).display !== "none" && window.__cardLoads.has(image),
+                ),
+              )
+            );
+          },
+          Math.min(PAGES, 5),
+        );
+      }
       // Let the editor and WASM finish, or give up after a minute.
-      await expect
-        .poll(
-          () =>
-            page.evaluate(
-              (wasm) =>
-                performance
-                  .getEntriesByType("resource")
-                  .some((entry) => new URL(entry.name).pathname === wasm && entry.responseEnd > 0),
-              wasm,
-            ),
-          { timeout: 60000, intervals: [500] },
-        )
-        .toBe(true)
-        .catch(() => {});
+      if (!SHARED)
+        await expect
+          .poll(
+            () =>
+              page.evaluate(
+                (wasm) =>
+                  performance
+                    .getEntriesByType("resource")
+                    .some(
+                      (entry) => new URL(entry.name).pathname === wasm && entry.responseEnd > 0,
+                    ),
+                wasm,
+              ),
+            { timeout: 60000, intervals: [500] },
+          )
+          .toBe(true)
+          .catch(() => {});
       await page.waitForTimeout(500);
       const sample = await page.evaluate(
         ({ editorChunk, wasm }) => {
@@ -390,6 +467,14 @@ try {
               getComputedStyle(image).display !== "none" &&
               image.getBoundingClientRect().top < innerHeight,
           );
+          const leading = [...document.querySelectorAll(".index-card")]
+            .slice(0, 5)
+            .flatMap((card) => [...card.querySelectorAll("img.page-card-image")])
+            .filter(
+              (image) =>
+                getComputedStyle(image).display !== "none" && window.__cardLoads.has(image),
+            );
+          const loads = leading.map((image) => window.__cardLoads.get(image));
           const shownEntries = shown
             .map((image) =>
               resources.find(
@@ -402,6 +487,17 @@ try {
           return {
             protocol: resources.find((entry) => entry.nextHopProtocol)?.nextHopProtocol ?? null,
             firstCard: window.__firstCard,
+            firstLoaded: loads.length ? Math.min(...loads) : null,
+            visibleLoaded:
+              shown.length && shown.every((image) => window.__cardLoads.has(image))
+                ? Math.max(...shown.map((image) => window.__cardLoads.get(image)))
+                : null,
+            imageTransfers: images.filter((entry) => entry.transferSize > 0).length,
+            rowLoaded: loads.length ? Math.max(...loads) : null,
+            bundled: leading.filter((image) => image.src.startsWith("data:")).length,
+            toolsBytes: resources
+              .filter((entry) => entry.name.endsWith("/api/tools"))
+              .reduce((sum, entry) => sum + entry.encodedBodySize, 0),
             contentShown: window.__contentShown,
             // A banner over the grid would be measured instead of the grid.
             banner: document.querySelector(".build-update-message")?.textContent ?? null,
@@ -443,6 +539,19 @@ try {
       await context.close();
     }
   current = null;
+  if (SHARED) {
+    assert.deepEqual(report.errors, []);
+    // A baseline build uses ordinary image GETs. Require at least one
+    // variant to exercise the stream in every round, never gate on latency.
+    assert.ok(
+      variants.some(({ name }) =>
+        report.runs
+          .filter((run) => run.variant === name)
+          .every((run) => run.bundled === Math.min(PAGES, 5)),
+      ),
+      "No viewer consistently streamed the leading images",
+    );
+  }
   const median = (values) => {
     const sorted = values.filter((value) => typeof value === "number").sort((a, b) => a - b);
     return sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)]) : null;
@@ -451,6 +560,12 @@ try {
     clickAt: median(clicks.map((click) => click.clickAt)),
     editorReadyAfterClick: median(clicks.map((click) => click.editorReady)),
     firstCard: median(runs.map((run) => run.firstCard)),
+    firstLoaded: median(runs.map((run) => run.firstLoaded)),
+    visibleLoaded: median(runs.map((run) => run.visibleLoaded)),
+    imageTransfers: median(runs.map((run) => run.imageTransfers)),
+    rowLoaded: median(runs.map((run) => run.rowLoaded)),
+    bundled: median(runs.map((run) => run.bundled)),
+    toolsBytes: median(runs.map((run) => run.toolsBytes)),
     contentShown: median(runs.map((run) => run.contentShown)),
     contentShowns: runs.map((run) => Math.round(run.contentShown ?? NaN)),
     lcp: median(runs.map((run) => run.lcp)),

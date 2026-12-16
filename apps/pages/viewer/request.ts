@@ -1,3 +1,6 @@
+import { readCardStream } from "./shared-card-stream.ts";
+import { CARD_STREAM_TYPE, CARD_THEME_HEADER } from "../shared/card-stream.ts";
+import { themeStore } from "./theme.ts";
 import type { ToolResponses } from "./tool-responses.ts";
 import { invalidPayload, isResponseObject } from "./response-values.ts";
 // Include authentication and the response body in one deadline. The server's
@@ -13,6 +16,7 @@ export type RequestError = Error & {
 };
 export type HeaderReader = { get?: (name: string) => string | null | undefined };
 export type RequestRuntimeOptions = {
+  cardStream?: boolean;
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
   setTimeout?: typeof globalThis.setTimeout;
@@ -112,6 +116,7 @@ export async function request(
   url: string | URL | Request,
   options: RequestInit = {},
   {
+    cardStream,
     timeoutMs = REQUEST_TIMEOUT_MS,
     fetch: fetchRequest = globalThis.fetch,
     setTimeout: schedule = globalThis.setTimeout,
@@ -169,6 +174,16 @@ export async function request(
         } catch {}
       }
       const contentType = response.headers.get("content-type") ?? "";
+      if (response.ok && cardStream && contentType === CARD_STREAM_TYPE) {
+        try {
+          const listing = await readCardStream(response);
+          controller.signal.throwIfAborted();
+          return listing;
+        } catch {
+          controller.signal.throwIfAborted();
+          throw invalidResponse(response);
+        }
+      }
       if (!/^application\/(?:[\w.-]+\+)?json(?:\s*;|$)/i.test(contentType)) {
         void response.body?.cancel().catch(() => {});
         throw invalidResponse(response);
@@ -262,12 +277,25 @@ export async function tool(
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<unknown> {
   try {
-    const result = await request("/api/tools", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operation, arguments: args }),
-      ...(signal && { signal }),
-    });
+    const grid =
+      operation === "list_pages" &&
+      args.include_cards === true &&
+      !args.cursor &&
+      args.access !== "owned" &&
+      typeof DecompressionStream === "function";
+    const result = await request(
+      "/api/tools",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(grid && { [CARD_THEME_HEADER]: themeStore.getSnapshot().resolved }),
+        },
+        body: JSON.stringify({ operation, arguments: args }),
+        ...(signal && { signal }),
+      },
+      { cardStream: grid },
+    );
     switch (operation) {
       case "list_pages":
       case "list_projects": {

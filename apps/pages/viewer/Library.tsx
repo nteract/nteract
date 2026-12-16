@@ -101,6 +101,7 @@ import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache } from "./listing-cache.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
+import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
@@ -1360,7 +1361,7 @@ function HeldRow({ source }: { source: boolean }) {
 // LCP with 5, 10 or 20 eager images (2.40, 2.38 and 2.39 s, 24 captured cards
 // at 1440x900). With nothing to gain from more, the first row keeps the
 // fewest images ahead of everything else on the link. Measure before raising.
-export const FIRST_SCREEN_CARDS = 5;
+export { FIRST_SCREEN_CARDS };
 
 function PageGrid({
   sections,

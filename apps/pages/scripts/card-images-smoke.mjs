@@ -288,9 +288,17 @@ try {
   );
   assert.ok([403, 415].includes(memberUpload), String(memberUpload));
   await openGrid(alice);
-  await expect(card(alice, TITLE).locator('img.page-card-image[data-theme="light"]')).toBeVisible({
-    timeout: 30000,
-  });
+  const memberCard = card(alice, TITLE).locator('img.page-card-image[data-theme="light"]');
+  await expect(memberCard).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  await expect(memberCard).toHaveAttribute("src", /^data:image\/(webp|png);base64,/);
+  assert.equal(
+    await alice.evaluate(
+      (url) => performance.getEntriesByName(new URL(url, location.href).href).length,
+      image.light,
+    ),
+    0,
+  );
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
