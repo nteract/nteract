@@ -1,6 +1,11 @@
 import React from "react";
 import { ChevronDown, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  BRAND_MARK_DARK_HREF,
+  BRAND_MARK_DARK_SVG,
+  BRAND_MARK_HREF,
+} from "../shared/brand-mark.ts";
 import { readDeploymentBrand } from "./brand.ts";
 
 export type SessionGateProps = {
@@ -11,7 +16,7 @@ export type SessionGateProps = {
 
 /**
  * Shown while the initial session check is pending or has failed
- * (`account === undefined`). Keeps the Pages mark upright while checking and
+ * (`account === undefined`). Animates the built-in cursors while checking and
  * tilts it slightly with a static disconnect badge on failure, with diagnostic
  * error detail tucked into a native disclosure.
  */
@@ -19,24 +24,36 @@ export function SessionGate({ errorMessage, href, onReload }: SessionGateProps) 
   const failed = errorMessage !== null;
   const detail = errorMessage?.trim() ?? "";
   const brand = readDeploymentBrand();
+  const showCursors =
+    !failed && brand.mark === BRAND_MARK_HREF && brand.markDark === BRAND_MARK_DARK_HREF;
 
   return (
     <main className="welcome session-gate" data-state={failed ? "failed" : "pending"}>
       <div className="session-gate-emblem" aria-hidden="true">
-        <img
-          className="brand-mark session-gate-mark"
-          src={brand.mark}
-          alt=""
-          width={56}
-          height={56}
-        />
-        <img
-          className="brand-mark brand-mark-dark session-gate-mark"
-          src={brand.markDark}
-          alt=""
-          width={56}
-          height={56}
-        />
+        {showCursors ? (
+          // Only the bundled SVG is inline. Deployment marks always stay images.
+          <span
+            className="session-cursors"
+            dangerouslySetInnerHTML={{ __html: BRAND_MARK_DARK_SVG }}
+          />
+        ) : (
+          <>
+            <img
+              className="brand-mark session-gate-mark"
+              src={brand.mark}
+              alt=""
+              width={56}
+              height={56}
+            />
+            <img
+              className="brand-mark brand-mark-dark session-gate-mark"
+              src={brand.markDark}
+              alt=""
+              width={56}
+              height={56}
+            />
+          </>
+        )}
         {failed && (
           <span className="session-gate-badge">
             <Unplug size={14} aria-hidden="true" />

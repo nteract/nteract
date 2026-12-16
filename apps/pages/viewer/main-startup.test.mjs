@@ -416,15 +416,37 @@ test("a slow first session check offers reload at the shared address, then settl
     assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
     assert.equal(document.querySelector("main.session-gate")?.dataset.state, "pending");
     assert.equal(document.querySelector(".session-gate-badge"), null);
+    assert.equal(document.querySelectorAll(".session-cursors > svg > path").length, 3);
     assert.equal(document.querySelector(".welcome a")?.href, `http://localhost${path}`);
     assert.deepEqual(app.banners(), []);
     await act(async () => {
       answer(Response.json({ identity: null, canWrite: false }));
     });
     assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
+    assert.equal(document.querySelector(".session-cursors"), null);
     assert.equal(document.querySelector(".welcome a")?.textContent, "agent guide");
   } finally {
     history.replaceState(null, "", "/");
+  }
+});
+
+test("a pending session keeps the deployment's own marks as images", async () => {
+  const meta = document.createElement("meta");
+  meta.name = "pages-brand";
+  const mark = "/brand-mark.svg?v=123";
+  const markDark = "/brand-mark-dark.svg?v=456";
+  meta.content = JSON.stringify({ mark, markDark });
+  document.head.append(meta);
+  try {
+    await boot(() => new Promise(() => {}));
+    const emblem = document.querySelector(".session-gate-emblem");
+    assert.equal(emblem.querySelector("svg"), null);
+    assert.deepEqual(
+      [...emblem.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+      [mark, markDark],
+    );
+  } finally {
+    meta.remove();
   }
 });
 

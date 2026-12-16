@@ -251,9 +251,20 @@ try {
     await expect(page.getByRole("status")).toHaveText("Checking your session…");
     await expect(page).toHaveURL(address);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    const emblem = page.locator(".session-gate-emblem");
+    const movingCursors = () =>
+      emblem.evaluate((node) =>
+        node.getAnimations({ subtree: true }).map((animation) => animation.effect.target.localName),
+      );
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect.poll(movingCursors).toEqual(["path", "path", "path"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(movingCursors).toEqual([]);
     await page.screenshot({ path: path.join(output, `startup-session-pending-${name}.png`) });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     release();
     await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
+    await expect.poll(movingCursors).toEqual([]);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
     await expect(page.locator(".app-error")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();
