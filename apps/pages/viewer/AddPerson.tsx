@@ -36,6 +36,7 @@ export function AddPerson({
   organizations,
   preferred,
   emailAllowed,
+  hasLinkAccess,
   ready,
   busy,
   onAdd,
@@ -43,6 +44,7 @@ export function AddPerson({
   organizations: readonly OrganizationOption[];
   preferred?: string | undefined;
   emailAllowed: boolean;
+  hasLinkAccess: boolean;
   ready: boolean;
   busy: string | null;
   onAdd: (change: Recipient & { role: ShareRole }) => Promise<boolean>;
@@ -76,8 +78,9 @@ export function AddPerson({
     state.organizationId === orgId &&
     state.query === query.trim();
   const members = current && state.name === "results" ? state.members : [];
-  const status =
-    enteringEmail && !emailAllowed
+  const status = !ready
+    ? ""
+    : enteringEmail && !emailAllowed
       ? "This site can’t add people by email. Search by name instead."
       : email
         ? "No email will be sent. Send them the link after you add them."
@@ -106,7 +109,14 @@ export function AddPerson({
     }
   }, [draft, busy, selected]);
 
-  if (!organization && !emailAllowed) return null;
+  if (!organization && !emailAllowed)
+    return (
+      <p className="page-sharing-note">
+        {hasLinkAccess
+          ? "Open Manage access to share with a group."
+          : "Adding people is unavailable on this site."}
+      </p>
+    );
   const disabled = !!busy;
   function clear() {
     setDraft(empty);
@@ -152,7 +162,13 @@ export function AddPerson({
           ))}
       </div>
       <div className="add-person-field">
-        {selected ? <MemberIdentity member={selected} /> : <Search aria-hidden="true" size={17} />}
+        {selected ? (
+          <MemberIdentity member={selected} />
+        ) : enteringEmail || (!organization && ready) ? (
+          <Mail aria-hidden="true" size={17} />
+        ) : (
+          <Search aria-hidden="true" size={17} />
+        )}
         <input
           id={id}
           ref={input}
@@ -168,7 +184,7 @@ export function AddPerson({
           disabled={disabled}
           onChange={(e) => {
             setDraft({ kind: "typing", query: e.target.value });
-            setRole("viewer");
+            if (!e.target.value.trim()) setRole("viewer");
           }}
         />
         {(query || selected) && (
@@ -178,7 +194,6 @@ export function AddPerson({
         )}
       </div>
       <p id={id + "-status"} className="member-picker-status" role="status">
-        {email && <Mail size={15} aria-hidden="true" />}
         {status}
         {current && state.name === "signin" && (
           <>
@@ -196,7 +211,10 @@ export function AddPerson({
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => setDraft({ kind: "selected", organization: orgId, member })}
+                onClick={() => {
+                  setRole("viewer");
+                  setDraft({ kind: "selected", organization: orgId, member });
+                }}
               >
                 <MemberIdentity member={member} />
                 <ChevronRight aria-hidden="true" size={16} />
@@ -204,7 +222,7 @@ export function AddPerson({
             </li>
           ))}
       </ul>
-      {(recipient || !ready || busy === "invite" || busy === "pick") && (
+      {(recipient || busy === "invite" || busy === "pick") && (
         <div className="member-picker-actions">
           <select
             ref={select}

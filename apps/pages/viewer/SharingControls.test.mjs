@@ -167,6 +167,10 @@ test("known owner can compose while preloading, but cannot submit without the se
   });
   await f.toggle();
   assert.ok(f.container.querySelector('input[type="email"]'));
+  assert.equal(f.container.querySelector('button[type="submit"]'), null);
+  await typeName(f.container, "River");
+  assert.doesNotMatch(f.container.textContent, /complete email/);
+  await f.typeEmail("pat@example.org");
   assert.equal(f.container.querySelector('button[type="submit"]').disabled, true);
   assert.doesNotMatch(f.container.textContent, /Only the owner/);
   await f.submit();
@@ -1130,18 +1134,21 @@ for (const role of ["viewer", "commenter", "editor"]) {
       canManageAccess: false,
       access: { canRead: true, role, revision: 1 },
     };
+    let requests = 0;
     const f = await fixture(
       t,
-      () =>
-        json({
-          ...ledger(),
-          access: { canManageAccess: false, revision: 1 },
-          members: [{ principal: "colleague", displayName: "Jesse Doe", role: "editor" }],
-        }),
+      async () => {
+        requests++;
+        return json(ledger());
+      },
       { current, inheritedProject: "Field notes" },
     );
     await f.toggle();
+    await act(() => window.dispatchEvent(new dom.window.Event("focus")));
     await flush();
+    assert.equal(requests, 0);
+    assert.equal(f.container.querySelector(".share-loading"), null);
+    assert.match(f.container.textContent, /Only the owner can add people/);
     assert.match(f.container.textContent, /People with access to Field notes/);
     assert.doesNotMatch(
       f.container.textContent,
@@ -1218,6 +1225,8 @@ test("an email in the name field never reaches directory search and survives vis
     );
   });
   await f.toggle();
+  await typeName(f.container, "alx@example.org");
+  await choose(f.container.querySelector(".member-picker-actions select"), "commenter");
   await typeName(f.container, "alex@example.org");
   await afterPause();
   assert.equal(posts.length, 0);
@@ -1236,6 +1245,7 @@ test("an email in the name field never reaches directory search and survives vis
   assert.equal(posts.length, 1);
   assert.equal(posts[0][1].action, "invite");
   assert.equal(posts[0][1].email, "alex@example.org");
+  assert.equal(posts[0][1].role, "commenter");
   assert.match(f.container.textContent, /Pending. Send them the link/);
   assert.equal(pickerInput(f.container).value, "");
 });
@@ -1273,4 +1283,59 @@ test("adding an existing member by email reports the immediate update", async (t
   await flush();
   assert.match(f.container.textContent, /Access updated/);
   assert.doesNotMatch(f.container.textContent, /Pending/);
+});
+
+test("a clipboard retry succeeds independently of access errors", async (t) => {
+  const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  let failed = false;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async () => {
+        if (!failed) {
+          failed = true;
+          throw Error("clipboard denied");
+        }
+      },
+    },
+  });
+  t.after(() => {
+    if (before) Object.defineProperty(navigator, "clipboard", before);
+    else delete navigator.clipboard;
+  });
+  const f = await fixture(t, async () => json({ error: "Sharing settings unavailable" }, 503), {
+    current: session("1a160b47-6df1-4983-81eb-489ca5a26812"),
+  });
+  await f.toggle();
+  const copy = f.container.querySelector('button[aria-label="Copy link"]');
+  await act(async () => copy.click());
+  assert.equal(failed, true);
+  assert.match(f.container.textContent, /Could not copy the link/);
+  await act(async () => copy.click());
+  assert.doesNotMatch(f.container.textContent, /Could not copy the link/);
+  assert.match(f.container.querySelector(".share-heading").textContent, /Link copied/);
+  assert.match(f.container.textContent, /Retry sharing settings/);
+});
+
+test("an open collaborator panel starts fetching settings only after promotion", async (t) => {
+  const current = { ...session(), canManageAccess: false };
+  let reads = 0;
+  const f = await fixture(
+    t,
+    async () => {
+      reads++;
+      return json(ledger());
+    },
+    { current },
+  );
+  await f.toggle();
+  assert.equal(reads, 0);
+  current.canManageAccess = true;
+  await f.render();
+  assert.equal(reads, 1);
+  await f.manage();
+  current.canManageAccess = false;
+  await f.render();
+  assert.equal(f.container.querySelector(".share-overview").hidden, false);
+  assert.doesNotMatch(f.container.textContent, /account-a owner|Manage access/);
 });

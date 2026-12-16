@@ -164,20 +164,25 @@ function agentHint(body: unknown) {
   return agents.length ? "connected" : "guide";
 }
 
-function AgentHint() {
+function useAgentHint(open: boolean) {
   const [hint, setHint] = useState<ReturnType<typeof agentHint>>("guide");
   useEffect(() => {
+    if (!open) return;
     const controller = new AbortController();
     void request("/api/auth/grants", { signal: controller.signal }).then(
       (body) => {
         if (!controller.signal.aborted) setHint(agentHint(body));
       },
       () => {
-        /* The guide works even on deployments without this endpoint. */
+        if (!controller.signal.aborted) setHint("guide");
       },
     );
     return () => controller.abort();
-  }, []);
+  }, [open]);
+  return hint;
+}
+
+function AgentHint({ hint }: { hint: ReturnType<typeof agentHint> }) {
   const label =
     hint === "connected"
       ? "Check agent setup"
@@ -214,7 +219,7 @@ function AgentHint() {
           ) : hint === "reconnect" ? (
             <>New sign-in available. {guide}</>
           ) : (
-            <>Agents can find {guide} on the Page.</>
+            <>The link includes {guide}.</>
           )}
         </p>
       </div>
@@ -257,25 +262,22 @@ function PageSharing({
 }: SharingControlsProps) {
   const [own, setOwn] = useState(false),
     [view, setView] = useState<ShareView>("share"),
-    [copyError, setCopyError] = useState(""),
+    [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle"),
     [message, setMessage] = useState("");
   const cache = useMemo(() => createSharingAccess(session), [session]);
   const state = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
   const available = sharingAvailable(session);
-  const rawValue = state.value as PageSharingAccessValue | null;
+  const owner = available && !!session.canManageAccess;
+  const value = owner ? (state.value as PageSharingAccessValue | null) : null;
   const stateError =
     state.error !== null && typeof state.error === "object"
       ? (state.error as { message?: string; status?: number })
       : null;
-  const value =
-      available && (!rawValue?.access?.canManageAccess || session.canManageAccess)
-        ? rawValue
-        : null,
-    busy = state.busy,
-    error = stateError?.message || copyError,
-    loading = available && !value && !state.error;
+  const busy = state.busy;
+  const loading = owner && !value && !state.error;
   const controlled = requested !== undefined;
   const open = controlled ? requested : own;
+  const hint = useAgentHint(open && available);
 
   const setOpen: (next: boolean) => void = controlled
     ? (next) => onOpenChange?.(next)
@@ -306,19 +308,10 @@ function PageSharing({
   // not on ordinary document edits or popover close/reopen.
   useEffect(() => {
     cache.invalidate();
-    if (available) void cache.read().catch(() => {});
-  }, [
-    cache,
-    available,
-    session.canManageAccess,
-    session.access?.revision,
-    session.access?.generation,
-  ]);
+    if (owner) void cache.read().catch(() => {});
+  }, [cache, owner, session.access?.revision, session.access?.generation]);
   useEffect(() => {
-    if (!open) return;
-    ++epoch.current;
-    setCopyError("");
-    setMessage("");
+    if (!open || !owner) return;
     // While company proof is expired, returning from the sign-in tab must
     // bypass the freshness window to pick up the renewed proof.
     const refresh = () => {
@@ -328,6 +321,19 @@ function PageSharing({
     refresh();
     const timer = setInterval(refresh, SHARING_FRESH_MS);
 
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [open, owner, cache]);
+  useEffect(() => {
+    if (!open) return;
+    ++epoch.current;
+    setCopyStatus("idle");
+    setMessage("");
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!root.current?.contains(target)) changeOpen.current(false);
@@ -341,16 +347,11 @@ function PageSharing({
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
     return () => {
       epoch.current++;
       origin.current = null;
-      clearInterval(timer);
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
     };
   }, [open, cache]);
   // Opened from another control, the panel takes focus so its contents come
@@ -362,7 +363,6 @@ function PageSharing({
   async function mutate(action: Record<string, unknown>, key: string) {
     if (busy || !manage) return false;
     const revision = epoch.current;
-    setCopyError("");
     setMessage("");
     try {
       const result = await cache.mutate(action, key);
@@ -386,6 +386,8 @@ function PageSharing({
     }
   }
   async function copyLink() {
+    if (copyStatus === "copying") return;
+    setCopyStatus("copying");
     const revision = epoch.current;
     try {
       // The same link the document menu's Copy link gives (copyLinkPath):
@@ -397,17 +399,16 @@ function PageSharing({
       await navigator.clipboard.writeText(
         location.origin + copyLinkPath(id, location.href, sessionTitle(titleSession)),
       );
-      if (revision === epoch.current) setMessage("Link copied.");
+      if (revision === epoch.current) setCopyStatus("copied");
     } catch {
-      if (revision === epoch.current) setCopyError("Could not copy the link.");
+      if (revision === epoch.current) setCopyStatus("failed");
     }
   }
-  const manage = available && !!session.canManageAccess && !!value?.access?.canManageAccess;
+  const manage = owner && !!value?.access?.canManageAccess;
   const showInvite =
     manage ||
     (!value &&
-      available &&
-      !!session.canManageAccess &&
+      owner &&
       session.access?.role === "owner" &&
       ![401, 403, 404].includes(stateError?.status ?? -1));
   const linkAccess = manage ? linkAccessProjection(value) : null;
@@ -436,10 +437,34 @@ function PageSharing({
       origin.current = null;
     }
   }, [active, open]);
+  const feedback = owner && (
+    <>
+      {stateError?.message ? (
+        <p className="page-sharing-note" role="alert">
+          {stateError.message}
+        </p>
+      ) : (
+        message && (
+          <p className="page-sharing-note" role="status">
+            {message}
+          </p>
+        )
+      )}
+      {!!state.error && (
+        <button
+          className="subtle-button page-sharing-retry"
+          disabled={state.refreshing || !!busy}
+          onClick={() => void cache.read({ force: true }).catch(() => {})}
+        >
+          Retry sharing settings
+        </button>
+      )}
+    </>
+  );
   function navigate(next: ShareView, button?: HTMLButtonElement) {
     if (button) origin.current = button;
+    if (copyStatus !== "copying") setCopyStatus("idle");
     setMessage("");
-    setCopyError("");
     setView(next);
     if (dialog.current) dialog.current.scrollTop = 0;
   }
@@ -475,7 +500,13 @@ function PageSharing({
             <header className="share-heading">
               <div>
                 <h2>Share Page</h2> <span>{roleNames.get(session.access?.role ?? "")}</span>
-                <p>Copying doesn’t grant access.</p>
+                <p>
+                  {available && !owner
+                    ? "Only the owner can add people."
+                    : "Copying doesn’t grant access."}
+                </p>
+                {copyStatus === "failed" && <p role="alert">Could not copy the link. Try again.</p>}
+                {copyStatus === "copied" && <p role="status">Link copied.</p>}
               </div>
               <button
                 type="button"
@@ -487,7 +518,7 @@ function PageSharing({
                 Copy link
               </button>
             </header>
-            {available && <AgentHint />}
+            {available && <AgentHint hint={hint} />}
             {showInvite && (
               <AddPerson
                 organizations={
@@ -496,11 +527,13 @@ function PageSharing({
                 preferred={value?.organizationAccess?.id}
                 emailAllowed={value?.emailInvitationsClaimable !== false}
                 busy={busy}
+                hasLinkAccess={!!linkAccess}
                 ready={manage}
                 onAdd={(change) => mutate(change, change.action === "invite" ? "invite" : "pick")}
               />
             )}
-            {loading && (
+            {active === "share" && feedback}
+            {loading && !showInvite && (
               <div className="share-loading" role="status" aria-label="Loading sharing settings" />
             )}
             {manage && (
@@ -514,7 +547,9 @@ function PageSharing({
                   <span>
                     <strong>Manage access</strong>
                     <span>{summary || "Only you"}</span>
-                    {linkAccess?.unverified && <span>Check link access</span>}
+                    {linkAccess?.unverified && (
+                      <span className="share-warning">Check link access</span>
+                    )}
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
@@ -591,26 +626,7 @@ function PageSharing({
               )}
             </>
           )}
-          {error ? (
-            <p className="page-sharing-note" role="alert">
-              {error}
-            </p>
-          ) : (
-            message && (
-              <p className="page-sharing-note" role="status">
-                {message}
-              </p>
-            )
-          )}
-          {!!state.error && available && (
-            <button
-              className="subtle-button page-sharing-retry"
-              disabled={state.refreshing || !!busy}
-              onClick={() => void cache.read({ force: true }).catch(() => {})}
-            >
-              Retry sharing settings
-            </button>
-          )}
+          {active === "access" && feedback}
         </div>
       )}
     </div>
