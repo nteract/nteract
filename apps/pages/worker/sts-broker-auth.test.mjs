@@ -63,10 +63,13 @@ test("an absent or empty key sends no proof; a malformed key fails closed", () =
   assert.equal(brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: "" }), undefined);
   assert.equal(brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: KEY }), KEY);
   for (const bad of ["k".repeat(31), `${"k".repeat(32)} x`, "k".repeat(513), 42]) {
-    assert.throws(() => brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: bad }), (error) => {
-      assert.doesNotMatch(String(error), /kkkk/);
-      return true;
-    });
+    assert.throws(
+      () => brokerProofKey({ STS_BROKER_CALLER_HMAC_KEY: bad }),
+      (error) => {
+        assert.doesNotMatch(String(error), /kkkk/);
+        return true;
+      },
+    );
   }
 });
 
