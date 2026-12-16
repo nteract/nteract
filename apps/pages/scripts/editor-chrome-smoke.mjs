@@ -427,7 +427,7 @@ try {
       "Strikethrough",
       "Link",
       "Inline code",
-      "Highlight",
+      "Text color and highlight",
       "Bulleted list",
       "Numbered list",
       "Task list",

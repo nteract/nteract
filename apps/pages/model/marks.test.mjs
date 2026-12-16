@@ -51,7 +51,7 @@ const textMarks = (doc, id) =>
     .map((span) => [span.value, span.marks ?? {}]);
 
 test("every consumer derives its mark list from the registry", () => {
-  assert.deepEqual(MARK_NAMES, ["link", "em", "strong", "strike", "highlight", "code"]);
+  assert.deepEqual(MARK_NAMES, ["link", "em", "strong", "strike", "highlight", "color", "code"]);
   assert.deepEqual(HIGHLIGHT_COLORS, ["yellow", "green", "blue", "pink"]);
   for (const name of MARK_NAMES) {
     const value =
@@ -59,7 +59,9 @@ test("every consumer derives its mark list from the registry", () => {
         ? encodeMarkValue("link", { href: "/x" })
         : name === "highlight"
           ? "yellow"
-          : true;
+          : name === "color"
+            ? "green"
+            : true;
     assert.deepEqual(toMarks(fromMarks({ [name]: value })), { [name]: value });
   }
   assert.deepEqual(updateSpansConfig, {
@@ -385,7 +387,7 @@ test("encoded spans name their marks in one fixed order, whatever the marks' ran
   // build doesn't know sit together between code and highlight, in the order
   // they arrived.
   const BEFORE = ["strike", "em", "strong", "code"];
-  const AFTER = ["highlight", "link"];
+  const AFTER = ["color", "highlight", "link"];
   const values = {
     strike: true,
     em: true,
@@ -393,6 +395,7 @@ test("encoded spans name their marks in one fixed order, whatever the marks' ran
     code: true,
     "x-foreign": 1,
     "y-foreign": "two",
+    color: "red",
     highlight: "green",
     link: encodeMarkValue("link", { href: "https://example.com/" }),
   };
@@ -412,4 +415,31 @@ test("encoded spans name their marks in one fixed order, whatever the marks' ran
       assert.deepEqual(Object.keys(encoded), expected, marks.join(", "));
     }
   }
+});
+
+test("colored table changes retain their sign, highlights and bold without requiring a newer editor", () => {
+  const source =
+    '| Metric | Change |\n| --- | --- |\n| Revenue | **<mark data-color="yellow"><span data-text-color="green">+12%</span></mark>** |';
+  const { doc, id } = fixture(source);
+  assert.ok(markdownReproduces(doc.blocks[id]), blockMarkdown(doc.blocks[id]));
+  assert.deepEqual(textMarks(doc, id).at(-1), [
+    "+12%",
+    { strong: true, highlight: "yellow", color: "green" },
+  ]);
+  assert.deepEqual(doc.schema?.features, fixture("plain").doc.schema?.features);
+  assert.ok(!unsupportedMarkdown(source));
+  for (const bad of ["#ffffff", "lime", "red;display:none"]) {
+    assert.throws(() => decodeMarkValue("color", bad));
+    assert.ok(unsupportedMarkdown('<span data-text-color="' + bad + '">x</span>'));
+  }
+});
+
+test("format_match changes only the requested color and keeps old editors writable", () => {
+  const { doc, id } = fixture("**+12%**");
+  const op = { op: "format_match", node_id: nodeAddresses(doc, id)[0], match_text: "+12%" };
+  const { after } = apply(doc, [{ ...op, add: { color: "Green" } }]);
+  assert.deepEqual(after.schema?.features, doc.schema?.features);
+  assert.equal(blockMarkdown(after.blocks[id]), '**<span data-text-color="green">+12%</span>**');
+  const cleared = apply(after, [{ ...op, remove: ["color"] }]).after;
+  assert.deepEqual(textMarks(cleared, id), [["+12%", { strong: true }]]);
 });

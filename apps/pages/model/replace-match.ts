@@ -4,7 +4,14 @@ import { diffArrays } from "diff";
 import { textPath } from "./richtext-format.ts";
 import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { ancestryAt, blockAddresses, nodeIndexAt } from "./node-addresses.ts";
-import { encodeMarkValue, isKnownMark, markExpand, markSpec, normalizeHighlight } from "./marks.ts";
+import {
+  encodeMarkValue,
+  isKnownMark,
+  markExpand,
+  markSpec,
+  normalizeHighlight,
+  normalizeTextColor,
+} from "./marks.ts";
 import { stampMarks } from "./schema-features.ts";
 import { refuseUnreadableText } from "./richtext-spans.ts";
 import { refused } from "./edit-refusals.ts";
@@ -1023,6 +1030,7 @@ export function formatMarks(add: unknown): Record<string, A.MarkValue> {
       const rule = markSpec(name).value;
       if (rule.type === "flag" && value !== true)
         throw refused("field_invalid", `${name} takes the value true`, "add");
+      if (name === "color") return [name, normalizeTextColor(value)];
       if (name === "highlight") return [name, normalizeHighlight(value)];
       return [name, encodeMarkValue(name, value)];
     }),

@@ -1,11 +1,11 @@
 // The Pages Markdown tokenizer: markdown-it with the Pages rules (task items,
-// table line breaks, highlight tags) and the lossy-construct rules that record
+// table line breaks, color and highlight tags) and the lossy-construct rules that record
 // `env.pagesLossy`. Token-level only; it builds no document tree.
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
 import MarkdownIt from "markdown-it";
-import { DEFAULT_HIGHLIGHT, normalizeHighlight, safeUrl } from "./marks.ts";
+import { DEFAULT_HIGHLIGHT, normalizeHighlight, normalizeTextColor, safeUrl } from "./marks.ts";
 
 export type LossyConstruct =
   | "table-cells"
@@ -294,68 +294,95 @@ tokenizer.inline.ruler.before(
     return true;
   },
 );
-// Highlights have no Markdown syntax. Pages reads and writes exactly
-// `<mark data-color="…">` and `</mark>`; other HTML stays literal text. The
-// tokenizer emits every tag it recognizes, and the balance pass below turns
-// nested, unopened or unclosed tags back into their source text.
+// Only the two color tags are recognized. The balance pass turns nested
+// tags of the same kind, unopened or unclosed tags back into literal text.
 // Tag whitespace is ASCII only, as in CommonMark. Both patterns are
 // anchored at one `<`. Every run of spaces is followed by `data-color`, `=`, a
 // quote or `>`, none of which is a space, so giving back a space fails on the
 // next character. One attempt reads its run of spaces a bounded number of
 // times, and attempts at different `<` read different runs.
-export const HIGHLIGHT_OPEN =
+const HIGHLIGHT_OPEN =
   /^<mark(?:[ \t\r\n]+data-color[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)'))?[ \t\r\n]*>/i;
-export const HIGHLIGHT_CLOSE = /^<\/mark[ \t\r\n]*>/i;
-tokenizer.inline.ruler.before(
-  "html_inline",
-  "pages_highlight",
-  (state: InlineState, silent: boolean) => {
-    if (state.src.charCodeAt(state.pos) !== 0x3c) return false;
-    const rest = state.src.slice(state.pos);
-    const close = HIGHLIGHT_CLOSE.exec(rest);
-    const open = close ? null : HIGHLIGHT_OPEN.exec(rest);
-    const match = close ?? open;
-    if (!match) return false;
-
-    let color: string | undefined;
+const HIGHLIGHT_CLOSE = /^<\/mark[ \t\r\n]*>/i;
+const TEXT_COLOR_OPEN =
+  /^<span[ \t\r\n]+data-text-color[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)')[ \t\r\n]*>/i;
+const TEXT_COLOR_CLOSE = /^<\/span[ \t\r\n]*>/i;
+const colorTags = [
+  {
+    name: "pages_highlight",
+    tag: "mark",
+    start: HIGHLIGHT_OPEN,
+    end: HIGHLIGHT_CLOSE,
+    normalize: normalizeHighlight,
+  },
+  {
+    name: "pages_text_color",
+    tag: "span",
+    start: TEXT_COLOR_OPEN,
+    end: TEXT_COLOR_CLOSE,
+    normalize: normalizeTextColor,
+  },
+];
+// The unsupported-HTML scanner and the parser accept exactly the same tags.
+export function colorTag(source: string) {
+  for (const { name, tag, start, end, normalize } of colorTags) {
+    const close = end.exec(source);
+    if (close) return { name, tag, markup: close[0], color: null };
+    const open = start.exec(source);
     if (open) {
       try {
-        color = normalizeHighlight(open[1] ?? open[2] ?? DEFAULT_HIGHLIGHT);
+        return {
+          name,
+          tag,
+          markup: open[0],
+          color: normalize(open[1] ?? open[2] ?? DEFAULT_HIGHLIGHT),
+        };
       } catch {
-        return false;
+        return null;
       }
     }
+  }
+  return null;
+}
+tokenizer.inline.ruler.before(
+  "html_inline",
+  "pages_color",
+  (state: InlineState, silent: boolean) => {
+    if (state.src.charCodeAt(state.pos) !== 0x3c) return false;
+    const matched = colorTag(state.src.slice(state.pos));
+    if (!matched) return false;
+    const { name, tag, markup, color } = matched;
     if (!silent) {
-      // Nesting 0: markdown-it's delimiter stack must not see these tags, since
-      // the balance pass may turn either one back into text.
-      const token = state.push(open ? "pages_highlight_open" : "pages_highlight_close", "mark", 0);
-      token.markup = match[0];
-      if (open && color !== undefined) token.attrSet("color", color);
+      // Nesting 0 keeps these out of markdown-it's delimiter stack until balanced.
+      const token = state.push(name + (color ? "_open" : "_close"), tag, 0);
+      token.markup = markup;
+      if (color) token.attrSet("color", color);
     }
-    state.pos += match[0].length;
+    state.pos += markup.length;
     return true;
   },
 );
-tokenizer.inline.ruler2.push("pages_highlight_balance", (state: InlineState) => {
-  let open: MarkdownToken | null = null;
+for (const { name } of colorTags)
+  tokenizer.inline.ruler2.push(name + "_balance", (state: InlineState) => {
+    let open: MarkdownToken | null = null;
 
-  const literal = (token: MarkdownToken) => {
-    token.type = "text";
-    token.tag = "";
-    token.content = token.markup;
-    token.attrs = null;
-  };
-  for (const token of state.tokens) {
-    if (token.type === "pages_highlight_open") {
-      if (open) literal(token);
-      else open = token;
-    } else if (token.type === "pages_highlight_close") {
-      if (open) open = null;
-      else literal(token);
+    const literal = (token: MarkdownToken) => {
+      token.type = "text";
+      token.tag = "";
+      token.content = token.markup;
+      token.attrs = null;
+    };
+    for (const token of state.tokens) {
+      if (token.type === name + "_open") {
+        if (open) literal(token);
+        else open = token;
+      } else if (token.type === name + "_close") {
+        if (open) open = null;
+        else literal(token);
+      }
     }
-  }
-  if (open) literal(open);
-});
+    if (open) literal(open);
+  });
 // Markdown-it's ordinary inline pass, with context scoped to the current cell.
 tokenizer.core.ruler.at("inline", (state: CoreState) => {
   let inCell = false;
@@ -499,7 +526,14 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
   const env = state.env;
   for (const [label, offset] of env.pagesDefinitions ?? [])
     if (!env.pagesUsedDefinitions?.has(label)) lossy(env, "definition", offset);
-  const marks = new Set(["link_open", "strong_open", "em_open", "s_open", "pages_highlight_open"]);
+  const marks = new Set([
+    "link_open",
+    "strong_open",
+    "em_open",
+    "s_open",
+    "pages_highlight_open",
+    "pages_text_color_open",
+  ]);
 
   let lineStarts: number[] | undefined;
 
@@ -542,7 +576,7 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
     let depth = 0;
     const children = token.children ?? [];
     children.forEach((child, index) => {
-      // Highlight tokens have nesting 0, so each close is matched by name.
+      // Color and highlight tokens have nesting 0, so each close is matched by name.
       if (marks.has(child.type)) depth++;
       else if (marks.has(child.type.replace(/_close$/, "_open"))) depth--;
       if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));

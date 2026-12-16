@@ -1392,7 +1392,7 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | Op | Purpose & key fields |
 | --- | --- |
 | \`replace_match\` | Edit visible text inside \`node_id\` (no Markdown delimiters; cannot cross block boundaries). \`match_text\` + literal \`replacement\` or inline \`replacement_markdown\`; optional context_before/context_after, 1-based \`occurrence\`, or \`column\` on a table row. Diffs only changed words so untouched comment anchors and marks survive. Crossing a partial mark emits a \`marks_dropped\` warning; oversized diff → \`replace_match_too_large\`. |
-| \`format_match\` | Add/remove inline marks on \`match_text\` (or every non-overlapping match with \`all: true\`, ≤1000 matches, ≤2000 mark ranges/batch). \`add\`: \`strong\`, \`em\`, \`strike\`, \`code\` (\`true\`), \`highlight\` (\`yellow\`/\`green\`/\`blue\`/\`pink\`/\`#rrggbb\`), \`link\` (\`{href, title?}\`); \`remove\`: array of mark names. Refused inside code blocks. |
+| \`format_match\` | Add/remove inline marks on \`match_text\` (or every non-overlapping match with \`all: true\`, ≤1000 matches, ≤2000 mark ranges/batch). \`add\`: \`strong\`, \`em\`, \`strike\`, \`code\` (\`true\`), \`color\` (\`red\`/\`orange\`/\`green\`/\`blue\`/\`purple\`/\`gray\`), \`highlight\` (\`yellow\`/\`green\`/\`blue\`/\`pink\`/\`#rrggbb\`), \`link\` (\`{href, title?}\`); \`remove\`: array of mark names. Refused inside code blocks. |
 | \`set_node\` | Change node \`type\` (\`"paragraph"\` or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\` (\`checked\` on task items, \`language\` on code blocks, \`align\` on table cells, \`asset_id\`/\`title\` on dataframes) without rewriting text. |
 | \`insert_markdown\` | Insert Markdown blocks after \`after_node_id\` (omit for end, \`null\` for start); replaces an empty Page's blank starter paragraph. After a table row id inserts GFM rows; after a list item id inserts same-kind list items. |
 | \`replace_nodes\` | Rewrite top-level run \`node_id\` (through optional \`through_node_id\`) with \`markdown\`. Mints new \`node_id\`s in \`result.edits[].nodes\`; refuses ranges containing markdownless nodes (dataframes/views) with \`markdownless_node\`. |
@@ -1406,7 +1406,10 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 Examples:
 
 \`\`\`json
-{"op":"format_match","node_id":"<node_id>","match_text":"launch date","add":{"highlight":"green","strong":true},"remove":["em"]}
+[
+  {"op":"format_match","node_id":"<node_id>","match_text":"+12%","add":{"color":"green"}},
+  {"op":"format_match","node_id":"<node_id>","match_text":"launch date","add":{"highlight":"green","strong":true},"remove":["em"]}
+]
 \`\`\`
 
 \`\`\`json

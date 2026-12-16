@@ -21,6 +21,7 @@ import {
   OrderedList,
   PagesDataframe,
   PagesHighlight,
+  PagesTextColor,
   PagesImage,
   PagesLink,
   Paragraph,
@@ -249,9 +250,11 @@ export function toWordgardTree(description) {
           const mark =
             name === "link"
               ? PagesLink.of(data)
-              : name === "highlight"
-                ? PagesHighlight.of(data)
-                : types[name];
+              : name === "color"
+                ? PagesTextColor.of(data)
+                : name === "highlight"
+                  ? PagesHighlight.of(data)
+                  : types[name];
           return mark.addToSet(set);
         }, Mark.none);
         return Leaf.text(value.value, marks);

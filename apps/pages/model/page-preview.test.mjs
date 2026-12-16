@@ -10,6 +10,14 @@ const page = (markdown) =>
     initializePage(draft, markdown),
   );
 
+test("the preview keeps the color on the signed change inside a heading", (t) => {
+  const doc = page('# Growth <span data-text-color="green">+12%</span>');
+  t.after(() => A.free(doc));
+  assert.deepEqual(pagePreview(doc).blocks[0].content, [
+    ["h1", {}, "Growth ", ["span", { "data-text-color": "green" }, "+12%"]],
+  ]);
+});
+
 test("the preview renders blocks with the schema's own tags and attributes", (t) => {
   const doc = page(
     [

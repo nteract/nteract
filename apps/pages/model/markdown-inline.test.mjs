@@ -45,6 +45,8 @@ const fixtures = [
   " **bold**\t",
   "[&#10;](/link)",
   "***both***",
+  '<span data-text-color="green">+12%</span> <span data-text-color="red">-2%</span>',
+  '<mark><span data-text-color="purple">both</span></mark>',
   '**<mark data-color="pink">a** b</mark>',
   '<mark data-color="pink">a **b</mark> c**',
   "[**bold** *em*](https://example.org)",

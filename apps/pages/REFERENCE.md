@@ -212,12 +212,16 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `content_error: "rich_text_unavailable"` rather than failing the Page.
     Limits: 16,000 text characters (block markers excluded) and 64 KiB of stored
     spans.
-- **Highlights:** the formatting toolbar's highlighter offers the four palette
-  colors and Remove; Cmd/Ctrl+Shift+H toggles yellow. A highlight is a text mark
-  (`highlight`), so it syncs, merges, and follows edit permission like bold.
-  Palette names resolve to theme tokens; agents can also set `#rrggbb`. Markdown
-  projects highlights as `<mark data-color="…">…</mark>`. Comment anchors keep
-  their own tint and underline; where they overlap a highlight, both tints show.
+- **Text color and highlight** share one toolbar menu, under More formatting
+  on touch screens. Each can be set or cleared independently on a selection or
+  at the caret, including in table cells. Both sync like bold. The six text
+  colors adapt to the theme. For example, `format_match` with
+  `"add":{"color":"green"}` on `+12%` projects as
+  `<span data-text-color="green">+12%</span>`. The author chooses the color.
+  The four highlight colors also support custom `#rrggbb` values from agents.
+  Cmd/Ctrl+Shift+H toggles a highlight with yellow as the default. Highlights
+  project as `<mark data-color="…">…</mark>`. Comment anchors keep their own
+  tint and underline when they overlap a highlight.
 - **Typing shortcuts:** `*x*` and `_x_` italicize, `**x**` bolds, `~~x~~`
   strikes through when the closing delimiter is typed. A delimiter touching a
   letter or digit (`snake_case_name`, `2*3*4`), an escaped one, and one inside
@@ -253,11 +257,14 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   Importing it throws when a mark or feature block has no agent syntax, so a
   new one can't reach people without reaching agents.
 - **Schema features:** every mark and block type that existed when Page10
-  launched is baseline. A later one names a feature id: a mark in
+  launched is baseline. A later addition that older builds cannot safely edit names a feature id: a mark in
   `marks.json`, a block type in [`model/features.json`](model/features.json).
   A Page that uses one carries a stamp at its document root,
   `schema: { features: [...] }`, sorted and never shrinking. Unstamped Pages
   use only the baseline, so no Page10 document needs a migration.
+  Text color is optional formatting. It needs no stamp because older editors
+  keep unrecognized marks on existing text. They show the default text color
+  and may omit color when inserting text or exporting Markdown.
   [`model/schema-features.ts`](model/schema-features.ts) holds the rules:
 
   | Who | Rule |
@@ -324,7 +331,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     CSS draws glyphs (`::after` mask, empty alt, RTL-flipped), keeping widgets
     out of the editor so caret, selection, end-typing, and copy behave normally.
     `PagesLink` uses Wordgard's link rank and nests outside bold, italic,
-    strike, code, and highlight (`model/wordgard-doc.ts`; stored spans keep
+    strike, code, text color, and highlight (`model/wordgard-doc.ts`; stored spans keep
     their mark order), and `PagePreview.tsx` (`joinLinks`) joins host-rendered
     fragments so each link draws as one element with one glyph.
   - *Hover card (`viewer/PageLinkCard.tsx`, `viewer/page-link-card.ts`):*

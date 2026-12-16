@@ -23,7 +23,7 @@
 //   `/p/<id>/meta.json` or `/project/<id>/meta.json`, reads as missing.
 //
 // This module has no DOM or editor dependencies; the Worker can import it.
-import { safeUrl } from "../model/marks.ts";
+import { safeUrl } from "./safe-url.ts";
 import { readPageRoute } from "./routes.ts";
 
 /**

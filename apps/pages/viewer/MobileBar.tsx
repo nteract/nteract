@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Bold,
   Code as CodeIcon,
-  Highlighter,
+  Baseline,
   Image as ImageIcon,
   Italic,
   Link as LinkIcon,
@@ -22,8 +22,10 @@ import {
 } from "lucide-react";
 import { MOBILE_COMMENT_HINT, MOBILE_COMMENT_LABELS } from "./mobile-comment.ts";
 
+import { ColorPalette, type ColorState, type PickColor } from "./ColorPalette.tsx";
+
 export type MobileActionEntry = [string, string, import("lucide-react").LucideIcon];
-export type MobileFormatState = {
+export type MobileFormatState = ColorState & {
   atom?: import("./WordgardEditor.tsx").EditorFormatSnapshot["atom"];
   nodeSelected?: boolean;
   codeBlock?: boolean;
@@ -43,6 +45,7 @@ export type MobileBarProps = {
   format?: MobileFormatState | null;
   editable: boolean;
   styles: ReadonlyArray<[string, string]>;
+  onColor: PickColor;
   onRun: (name: string) => void;
   onStyle: (style: string) => void;
   onImage: () => void;
@@ -56,7 +59,7 @@ export type MobileBarProps = {
 // Overflow actions, in the order the mockup shows them.
 
 const MORE: MobileActionEntry[] = [
-  ["highlight", "Highlight", Highlighter],
+  ["colors", "Text color and highlight", Baseline],
   ["undo", "Undo", Undo2],
   ["redo", "Redo", Redo2],
   ["ordered", "Numbered list", ListOrdered],
@@ -84,7 +87,7 @@ const PRIMARY_ACTIONS: MobileActionEntry[] = [
   ["bullet", "Bulleted list", List],
 ];
 // Off inside a code block: code text carries no marks.
-const MARKS = new Set(["bold", "italic", "strike", "code", "highlight", "link"]);
+const MARKS = new Set(["bold", "italic", "strike", "code", "colors", "link"]);
 const HINT_MS = 3000;
 
 /**
@@ -101,6 +104,7 @@ export function MobileBar({
   format,
   editable,
   styles,
+  onColor,
   onRun,
   onStyle,
   onImage,
@@ -110,7 +114,7 @@ export function MobileBar({
   barRef,
   editorDom,
 }: MobileBarProps) {
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState<"actions" | "colors" | null>(null);
   const [hint, setHint] = useState("");
   useEffect(() => {
     if (!hint) return;
@@ -126,12 +130,12 @@ export function MobileBar({
 
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (!menu.current?.contains(target) && !moreButton.current?.contains(target)) setMore(false);
+      if (!menu.current?.contains(target) && !moreButton.current?.contains(target)) setMore(null);
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
   }, [more]);
-  useEffect(() => onFocusChange?.(more), [more, onFocusChange]);
+  useEffect(() => onFocusChange?.(!!more), [more, onFocusChange]);
   // The bar belongs to one editor. When focus moves anywhere else, by pointer,
   // keyboard or code (into a Reply composer, the title), close the menu and
   // let the bar go, so no command can reach this editor from there.
@@ -139,7 +143,7 @@ export function MobileBar({
     const away = (event: FocusEvent) => {
       const target = event.target as Node | null;
       if (barRef.current?.contains(target) || editorDom?.contains(target)) return;
-      setMore(false);
+      setMore(null);
       onFocusChange?.(false);
     };
     document.addEventListener("focusin", away, true);
@@ -164,7 +168,8 @@ export function MobileBar({
       : !nodeSelected && (name === "link" ? !!format?.link : name !== "table" || !format?.table));
 
   const pick = (name: string) => {
-    setMore(false);
+    if (name === "colors") return setMore("colors");
+    setMore(null);
     onRun(name);
   };
   return createPortal(
@@ -178,7 +183,7 @@ export function MobileBar({
         const next = event.relatedTarget as Node | null;
         if (event.currentTarget.contains(next)) return;
         // Back to the editor keeps the bar; the editor's own focus shows it.
-        if (!editorDom?.contains(next)) setMore(false);
+        if (!editorDom?.contains(next)) setMore(null);
         onFocusChange?.(false);
       }}
     >
@@ -231,7 +236,7 @@ export function MobileBar({
         disabled={!editable}
         onPointerDown={keep}
         onClick={() => {
-          setMore(false);
+          setMore(null);
           setHint(onComment() ? "" : MOBILE_COMMENT_HINT);
         }}
       >
@@ -243,31 +248,46 @@ export function MobileBar({
         className="mobile-bar-button"
         aria-label="More formatting"
         aria-haspopup="menu"
-        aria-expanded={more}
+        aria-expanded={!!more}
         disabled={!editable}
         onPointerDown={keep}
-        onClick={() => setMore(!more)}
+        onClick={() => setMore(more ? null : "actions")}
       >
         <MoreHorizontal size={20} aria-hidden="true" />
       </button>
       {more && (
-        <div ref={menu} className="mobile-bar-menu" role="menu" aria-label="More formatting">
-          {(format?.table
-            ? MORE.flatMap((entry) => (entry[0] === "table" ? TABLE_ACTIONS : [entry]))
-            : MORE
-          ).map(([name, label, Icon]) => (
-            <button
-              key={name}
-              type="button"
-              role="menuitem"
-              disabled={!enabled(name)}
-              onPointerDown={keep}
-              onClick={() => pick(name)}
-            >
-              <Icon size={18} aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div
+          ref={menu}
+          className="mobile-bar-menu"
+          role="menu"
+          aria-label={more === "colors" ? "Text color and highlight" : "More formatting"}
+        >
+          {more === "colors" ? (
+            <ColorPalette
+              format={format}
+              onPick={(kind, value) => {
+                setMore(null);
+                onColor(kind, value);
+              }}
+            />
+          ) : (
+            (format?.table
+              ? MORE.flatMap((entry) => (entry[0] === "table" ? TABLE_ACTIONS : [entry]))
+              : MORE
+            ).map(([name, label, Icon]) => (
+              <button
+                key={name}
+                type="button"
+                role="menuitem"
+                disabled={!enabled(name)}
+                onPointerDown={keep}
+                onClick={() => pick(name)}
+              >
+                <Icon size={18} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))
+          )}
         </div>
       )}
       <p className="mobile-bar-hint" role="status">

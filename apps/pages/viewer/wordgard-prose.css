@@ -1,5 +1,39 @@
 @import "./code-highlight.css";
 
+/* Store names, so the same text has readable ink on both Page backgrounds.
+   Highlights always have a light fill, even on a dark Page. */
+[data-text-color="red"] {
+  --ink-hue: 25;
+}
+[data-text-color="orange"] {
+  --ink-hue: 52;
+}
+[data-text-color="green"] {
+  --ink-hue: 151;
+}
+[data-text-color="blue"] {
+  --ink-hue: 255;
+}
+[data-text-color="purple"] {
+  --ink-hue: 305;
+}
+[data-text-color="gray"] {
+  --ink-hue: 255;
+  --ink-chroma: 0.018;
+}
+[data-text-color] {
+  color: oklch(0.48 var(--ink-chroma, 0.16) var(--ink-hue));
+}
+:root.dark [data-text-color] {
+  color: oklch(0.8 var(--ink-chroma, 0.14) var(--ink-hue));
+}
+:root mark [data-text-color],
+:root [data-text-color] mark,
+:root.dark mark [data-text-color],
+:root.dark [data-text-color] mark[data-highlight] {
+  color: oklch(0.35 var(--ink-chroma, 0.12) var(--ink-hue));
+}
+
 .wordgard-editor {
   position: relative;
   min-width: 0;

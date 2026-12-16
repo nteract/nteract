@@ -1,7 +1,9 @@
 // The inline mark registry. Every writer, validator and projection reads mark
 // names, value shapes and expand rules from marks.json. Rendering stays in each
 // editor's code, keyed by mark name.
+import { safeUrl } from "../shared/safe-url.ts";
 import registry from "./marks.json" with { type: "json" };
+export { safeUrl };
 
 export type MarkFieldRule = { type: "url" | "string"; required?: boolean; nullable?: boolean };
 export type MarkFlagRule = { type: "flag" };
@@ -21,8 +23,16 @@ export const MARK_REGISTRY: MarkRegistry = registry as MarkRegistry;
 
 const specs: Map<string, MarkSpec> = new Map(MARK_REGISTRY.marks.map((spec) => [spec.name, spec]));
 export const MARK_NAMES = Object.freeze(MARK_REGISTRY.marks.map((spec) => spec.name));
-const highlightRule = specs.get("highlight")?.value as MarkStringRule | undefined;
-export const HIGHLIGHT_COLORS = Object.freeze([...(highlightRule?.enum ?? [])]);
+function palette(name: string) {
+  const rule = markSpec(name).value;
+  if (rule.type !== "string" || !rule.enum?.length) throw Error("Expected a palette for " + name);
+  return Object.freeze([...rule.enum]);
+}
+export const HIGHLIGHT_COLORS = palette("highlight");
+export const TEXT_COLORS = palette("color");
+export function isTextColor(value: unknown): value is string {
+  return typeof value === "string" && TEXT_COLORS.includes(value);
+}
 export const DEFAULT_HIGHLIGHT = HIGHLIGHT_COLORS[0];
 
 export const isKnownMark = (name: string) => specs.has(name);
@@ -51,14 +61,6 @@ export const updateSpansConfig: Readonly<import("@automerge/automerge/slim").Upd
       ),
     ),
   });
-
-export function safeUrl(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    ![...value].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) &&
-    !/^[a-z][a-z0-9+.-]*:/i.test(value.replace(/^(https?|mailto|tel):/i, ""))
-  );
-}
 
 function fieldValid(field: MarkFieldRule, value: unknown): boolean {
   if (value === undefined) return !field.required;
@@ -143,8 +145,14 @@ export function validateMarkValue(name: string, value: unknown): void {
 }
 
 /**
- * Normalize caller input (API or Markdown import) for a highlight color.
+ * Normalize caller input (API or Markdown import) for a text or highlight color.
  */
+export function normalizeTextColor(value: unknown): string {
+  return decodeMarkValue(
+    "color",
+    typeof value === "string" ? value.trim().toLowerCase() : value,
+  ) as string;
+}
 export function normalizeHighlight(value: unknown): string {
   const color = typeof value === "string" ? value.trim().toLowerCase() : value;
   return decodeMarkValue("highlight", color) as string;
@@ -162,6 +170,8 @@ export function formatAddSchema(): {
   for (const spec of MARK_REGISTRY.marks) {
     const rule = spec.value;
     if (rule.type === "flag") properties[spec.name] = { type: "boolean" };
+    else if (rule.type === "string" && !rule.pattern)
+      properties[spec.name] = { type: "string", enum: rule.enum };
     else if (rule.type === "string")
       properties[spec.name] = {
         type: "string",

@@ -152,7 +152,7 @@ test("the More menu no longer repeats Comment on selection", async (t) => {
   const view = await renderBar(t, { onRun: (name) => ran.push(name) });
   await click(view.button("More formatting"));
   const items = [...document.querySelectorAll("[role='menuitem']")].map((item) => item.textContent);
-  assert.ok(items.includes("Highlight"));
+  assert.ok(items.includes("Text color and highlight"));
   assert.equal(items.includes("Comment on selection"), false);
   assert.deepEqual(ran, []);
 });
@@ -245,5 +245,5 @@ test("in a code block the marks are disabled; text style, lists and the rest sta
   const off = [...view.bar.querySelectorAll("[role='menuitem']")]
     .filter((item) => item.disabled)
     .map((item) => item.textContent);
-  assert.deepEqual(off, ["Highlight", "Strikethrough", "Inline code", "Link"]);
+  assert.deepEqual(off, ["Text color and highlight", "Strikethrough", "Inline code", "Link"]);
 });
