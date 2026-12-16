@@ -392,8 +392,12 @@ function openViewer({
   stage.addEventListener("pointermove", (event) =>
     dispatch({ type: "pointerMove", id: event.pointerId, ...local(event) }),
   );
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const)
+  stage.addEventListener("pointerup", (event) =>
+    dispatch({ type: "pointerUp", id: event.pointerId, release: local(event) }),
+  );
+  for (const type of ["pointercancel", "lostpointercapture"] as const)
     stage.addEventListener(type, (event) => dispatch({ type: "pointerUp", id: event.pointerId }));
+  stage.addEventListener("click", () => dispatch({ type: "stageClick" }));
   stage.addEventListener("dblclick", (event) =>
     dispatch({ type: "zoom", factor: DOUBLE_CLICK_ZOOM, ...local(event) }),
   );
