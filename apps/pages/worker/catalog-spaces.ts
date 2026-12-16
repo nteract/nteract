@@ -21,6 +21,7 @@ import {
   reconcileSpaceIndex,
   sealCursor,
   spaceCatalogSource,
+  spaceIndexNeedsReconcile,
   spaceIndexSource,
   withTimeout,
 } from "./catalog-index.ts";
@@ -944,6 +945,21 @@ export async function listSpaces(
           (space.updated_at === after.updated_at && space.space_id < after.page_id),
       );
     const last = sorted[limit - 1];
+    // Keep the owner's D1 space projection in sync even when shared or opened
+    // Project hints route listing through per-Project reads instead of D1.
+    const epoch = catalogIndexEpoch(host.env);
+    if (epoch && (await spaceIndexNeedsReconcile(storage, epoch))) {
+      try {
+        const db = await timing.measure("d1_open", () =>
+          withTimeout(catalogIndexDatabase(host.env, host.ctx), catalogIndexTimeouts.read),
+        );
+        await timing.measure("reconcile", () =>
+          reconcileSpaceIndex({ db, storage, principal: identity.principal, epoch }),
+        );
+      } catch (error) {
+        logFailure(error, "catalog-index");
+      }
+    }
     return json({
       spaces: sorted.slice(0, limit),
       limit,

@@ -3541,6 +3541,67 @@ test("Back from a regular Page requests list_projects immediately without waitin
   await settle();
 });
 
+test("Library tab return and stale project_not_found filter refresh list_projects without looping 404s", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/?show=owned");
+  const deletedProject = "prj_3d2f8c10-4b7a-4e92-8f61-9a0b1c2d3e4f";
+  const launchDoc = "2b160b47-6df1-4983-81eb-489ca5a26812";
+  let deleted = false;
+  let missingProjectPageCalls = 0;
+  const app = await boot(signedIn, {
+    list_pages: (args) => {
+      if (deleted && args?.project_id === deletedProject) {
+        missingProjectPageCalls += 1;
+        return Response.json(
+          { error: "Project not found", code: "project_not_found" },
+          { status: 404 },
+        );
+      }
+      return { pages: [], next_cursor: null, principal: "one" };
+    },
+    list_projects: () => ({
+      projects: deleted
+        ? [{ project_id: PROJECT, document_id: launchDoc, title: "Launch", role: "owner" }]
+        : [
+            { project_id: deletedProject, document_id: ROADMAP, title: "Archive", role: "owner" },
+            { project_id: PROJECT, document_id: launchDoc, title: "Launch", role: "owner" },
+          ],
+      next_cursor: null,
+      principal: "one",
+    }),
+  });
+  await settle();
+  const findChit = (label) =>
+    [...document.querySelectorAll(".project-chit")].find((el) => el.textContent?.includes(label));
+  assert.ok(findChit("Archive"), "the Project pill shows before deletion");
+
+  // Delete the Project externally, then click the stale pill before switching tabs.
+  deleted = true;
+  await act(async () => {
+    findChit("Archive").click();
+  });
+  await settle();
+  assert.equal(missingProjectPageCalls, 1);
+  assert.equal(
+    findChit("Archive"),
+    undefined,
+    "the stale Project title drops after project_not_found",
+  );
+  assert.ok(findChit("Unknown Project"), "the active filter falls back to Unknown Project");
+  assert.match(
+    document.querySelector(".library-filter-notice")?.textContent ?? "",
+    /This Project isn't one you can open\./,
+  );
+
+  // Focusing away and returning does not loop 404 list_pages calls, while still refreshing Projects.
+  const projectsBeforeReturn = toolCalls(app, "list_projects");
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.equal(missingProjectPageCalls, 1, "tab return does not repeat 404 list_pages");
+  assert.equal(toolCalls(app, "list_projects"), projectsBeforeReturn + 1);
+});
+
 const previewCatalog = {
   ...catalog,
   list_pages: {

@@ -770,3 +770,59 @@ test("delete_project keeps its receipt under the caller's account", async (t) =>
   assert.equal(malformed.status, 400, JSON.stringify(malformed.body));
   assert.equal(malformed.body.code, "invalid_nonce");
 });
+
+test("delete_project reconciles D1 pages_catalog_spaces even when the owner has a shared Project", async (t) => {
+  const w = await world(t);
+  t.mock.method(console, "info", () => {});
+  const owned = await w.createProject("Owned retiring");
+  // Populate D1 pages_catalog_spaces before a shared Project hint exists.
+  assert.deepEqual(
+    (await w.call("owner", "list_projects")).body.projects.map((p) => p.project_id),
+    [owned.project_id],
+  );
+  const rows = async (id) =>
+    (await w.db.prepare("SELECT * FROM pages_catalog_spaces WHERE space_id = ?").bind(id).all())
+      .results;
+  assert.equal((await rows(owned.project_id)).length, 1);
+
+  // Give the owner a shared Project from another account so list_projects
+  // takes the discovered-hints path rather than scanning D1 directly.
+  const otherCreated = await w.call("member", "create_project", {
+    title: "From member",
+    nonce: w.key(),
+  });
+  assert.equal(otherCreated.status, 200, JSON.stringify(otherCreated.body));
+  const other = otherCreated.body;
+  const share = await w.call("member", "manage_project_access", {
+    project_id: other.project_id,
+    action: "set_role",
+    principal: w.owner,
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(share.status, 200, JSON.stringify(share.body));
+  assert.equal(
+    (await w.call("owner", "get_project", { project_id: other.project_id })).status,
+    200,
+  );
+  assert.ok(await w.catalogStorage().get(`project-discovery/${other.project_id}`));
+
+  // Delete the owned Project and list Projects as the owner.
+  const previewed = await preview(w, owned.project_id);
+  assert.equal(previewed.status, 200, JSON.stringify(previewed.body));
+  const deleted = await confirm(w, owned.project_id, previewed.body.preview_token, w.key());
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+
+  const listed = await w.call("owner", "list_projects");
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.deepEqual(
+    listed.body.projects.map((p) => p.project_id),
+    [other.project_id],
+  );
+  assert.deepEqual(
+    await rows(owned.project_id),
+    [],
+    "pages_catalog_spaces drops the deleted owned Project even with shared hints present",
+  );
+});

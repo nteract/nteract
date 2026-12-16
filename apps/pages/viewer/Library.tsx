@@ -89,6 +89,7 @@ import {
 } from "../shared/routes.ts";
 import {
   Listing,
+  PROJECT_NOT_FOUND,
   deviceRows,
   listingView,
   pageRow,
@@ -168,6 +169,7 @@ export type LibraryProps = {
   onWarm?: () => void;
   onError: (message: string) => void;
   onRetry: (retry: () => void) => void;
+  onRefreshProjects?: (options?: { fresh?: boolean }) => void;
   onAnswer?: (answer: LibraryAnswer) => void;
   cache?: ListingCache | null;
   searchMemory?: Map<string, boolean>;
@@ -210,9 +212,7 @@ export const SHARED_PROJECT_REASON =
 export const DATE_GROUP_REASON = "Sort by Last activity to group by date";
 /** The Project menu's label for a `project` the account can't list. */
 export const UNKNOWN_PROJECT = "Unknown Project";
-/** list_pages' code for a `project_id` the account can't list: deleted,
- * someone else's, or mistyped (worker/spaces.ts spaceNotFound). */
-export const PROJECT_NOT_FOUND = "project_not_found";
+export { PROJECT_NOT_FOUND };
 /** What the library says about a Project filter it can't name. */
 export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
 
@@ -256,6 +256,7 @@ export function Library({
   onWarm,
   onError,
   onRetry,
+  onRefreshProjects,
   onAnswer,
   cache = listingCache,
   searchMemory = BODY_SEARCH_MEMORY,
@@ -271,8 +272,22 @@ export function Library({
   const clock = useConnected(() => givenClock ?? new Clock());
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
-  const latest = useRef({ onViewChange, onAnswer, onError, onQuerySync });
-  latest.current = { onViewChange, onAnswer, onError, onQuerySync };
+  const latest = useRef({
+    onViewChange,
+    onAnswer,
+    onError,
+    onQuerySync,
+    onRefreshProjects,
+    projects,
+  });
+  latest.current = {
+    onViewChange,
+    onAnswer,
+    onError,
+    onQuerySync,
+    onRefreshProjects,
+    projects,
+  };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
@@ -289,11 +304,21 @@ export function Library({
     const created = new Listing({
       fetch: ({ params, cursor }) => fetchPages({ params, cursor }),
       // A Project the account can't list says so beside its filter, with
-      // the way out, rather than in the banner.
+      // the way out, rather than in the banner. When the filter bar still
+      // carries that Project, ask the shell to refresh `list_projects` so
+      // the deleted pill drops without waiting for a reload.
       report: (message) => {
         const state = created.snapshot().state;
         const code = state.name === "failed" || state.name === "kept" ? state.code : null;
-        if (code !== PROJECT_NOT_FOUND) latest.current.onError(message);
+        if (code !== PROJECT_NOT_FOUND) {
+          latest.current.onError(message);
+          return;
+        }
+        const missing =
+          state.name === "failed" || state.name === "kept" ? state.params.projectId : null;
+        if (missing && latest.current.projects?.some((project) => project.project_id === missing)) {
+          latest.current.onRefreshProjects?.({ fresh: true });
+        }
       },
       idOf: (page) => String(page.page_id ?? ""),
       cache: scope,
@@ -409,7 +434,14 @@ export function Library({
       document.removeEventListener("visibilitychange", again);
     };
   }, [inboxCount, principal]);
-  useEffect(() => onListingReturn(() => listing.refresh()), [listing]);
+  useEffect(
+    () =>
+      onListingReturn(() => {
+        listing.refresh();
+        latest.current.onRefreshProjects?.();
+      }),
+    [listing],
+  );
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
   // The loaded body search, once its chunk is in.

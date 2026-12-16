@@ -135,6 +135,9 @@ export const PAGES_PER_REQUEST = 50;
 export const PROJECTS_PER_REQUEST = 100;
 /** How long typing pauses before a search runs. */
 export const SEARCH_DEBOUNCE_MS = 250;
+/** list_pages' code for a `project_id` the account can't list: deleted,
+ * someone else's, or mistyped (worker/spaces.ts spaceNotFound). */
+export const PROJECT_NOT_FOUND = "project_not_found";
 
 const EMPTY: Readonly<{ state: ListingState; items: readonly never[] }> = Object.freeze({
   state: listingMachine.initial,
@@ -306,7 +309,8 @@ export class Listing<T = Record<string, unknown>> {
   }
   /**
    * Ask again for the pages shown, with the rows still on screen (the tab
-   * came back). A failed or kept first page loads again instead.
+   * came back). A failed or kept first page loads again unless the server
+   * already refused the filtered Project as missing (`project_not_found`).
    */
   refresh() {
     if (!this.#connected) return;
@@ -314,7 +318,7 @@ export class Listing<T = Record<string, unknown>> {
     const depth = Math.max(1, this.#pagesShown);
     if (state.name === "ready" || state.name === "stalled")
       this.#dispatch({ type: "recheck", key: this.#newKey() }, depth);
-    else if (state.name === "failed" || state.name === "kept")
+    else if ((state.name === "failed" || state.name === "kept") && state.code !== PROJECT_NOT_FOUND)
       this.#dispatch({ type: "load", key: this.#newKey(), params: state.params }, depth);
   }
 
