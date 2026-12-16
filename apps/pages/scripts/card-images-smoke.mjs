@@ -309,16 +309,21 @@ try {
     if (route.request().postDataJSON()?.operation === "list_pages") await reload.promise;
     await route.continue();
   };
+  // Exercise a warm cache. Pause the 25 ms fallback while real IndexedDB
+  // loads, then resume as soon as the listing has chosen its headers.
+  await alice.clock.install({ time: Date.now() - 10_000 });
+  await alice.clock.pauseAt(Date.now());
   await alice.route("**/api/tools", holdReload);
   const request = alice.waitForRequest(
     (r) => r.url().endsWith("/api/tools") && r.postDataJSON()?.operation === "list_pages",
   );
   try {
     await alice.reload();
+    assert.equal((await request).headers()["x-pages-card-theme"], undefined);
+    await alice.clock.resume();
     await expect(alice.locator(".index-card-held").first()).toBeVisible();
     await expect(card(alice, TITLE)).toHaveCount(0);
     await expect(alice.locator("img.page-card-image")).toHaveCount(0);
-    assert.equal((await request).headers()["x-pages-card-theme"], undefined);
   } finally {
     reload.resolve();
   }
