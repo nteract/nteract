@@ -439,73 +439,87 @@ for (const code of [
     },
   );
 
-test(
-  "explicit synchronize during a gated ack waits for its own refused round",
-  { timeout: 5000 },
-  async (t) => {
-    const { h, id, client, handle } = await fixture(t, {
-      policy: {
-        admit(conn, _doc, _live, _fresh, preview) {
-          if (conn.principal === "account:a") throw new Refusal("history_capacity", "full");
-          return preview;
+// Fixed actors and timestamps exercise both a direct retry and a Bloom
+// false positive where the host must first request the omitted change.
+for (const bloomMiss of [false, true])
+  test(
+    `explicit synchronize during a gated ack waits for its own refused round (bloomMiss=${bloomMiss})`,
+    { timeout: 5000 },
+    async (t) => {
+      const { h, id, client, handle } = await fixture(t, {
+        policy: {
+          admit(conn, _doc, _live, _fresh, preview) {
+            if (conn.principal === "account:a") throw new Refusal("history_capacity", "full");
+            return preview;
+          },
         },
-      },
-    });
-    await handle.update((doc) =>
-      A.change(doc, (d) => {
-        d.n = 1;
-      }),
-    );
-    assert.equal((await client.backend.synchronizeTree(id)).outcome, "failed");
-    const peer = await browser(h, { principal: "account:b" });
-    t.after(() => peer.repo.shutdown());
-    const other = await peer.repo.find(urlOf(id));
-    const send = client.link.host.send;
-    const held = [];
-    client.link.host.send = (frame) => {
-      if (frame.r !== undefined) held.push(frame);
-      else send(frame);
-    };
-    t.after(() => {
+      });
+      const seed = bloomMiss ? 2 : 1;
+      const actor = (n) => n.toString(16).padStart(32, "0");
+      await handle.update((doc) =>
+        A.change(A.clone(doc, { actor: actor(seed) }), { time: 0 }, (d) => {
+          d.n = 1;
+        }),
+      );
+      assert.equal((await client.backend.synchronizeTree(id)).outcome, "failed");
+      const localHeads = A.getHeads(handle.doc());
+      const peer = await browser(h, { principal: "account:b" });
+      t.after(() => peer.repo.shutdown());
+      const other = await peer.repo.find(urlOf(id));
+      const send = client.link.host.send;
+      let ack, refused;
+      const requested = [];
+      client.link.host.send = (frame) => {
+        if (frame.r === undefined) return send(frame);
+        if (!ack) ack = frame;
+        else if (frame.t === "refused") refused = frame;
+        else {
+          // Holding a request for history would prevent the refusal itself.
+          if (frame.m) requested.push(...A.decodeSyncMessage(frame.m).need);
+          send(frame);
+        }
+      };
+      t.after(() => {
+        client.link.host.send = send;
+      });
+      const outgoing = [];
+      client.link.host.onMessage((frame) => {
+        if (frame.t === "sync") outgoing.push(frame);
+      });
+      await other.update((doc) =>
+        A.change(A.clone(doc, { actor: actor(seed + 65536) }), { time: 0 }, (d) => {
+          d.peer = 1;
+        }),
+      );
+      assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
+      await until(() => ack);
+      assert.equal(ack.t, "sync");
+      assert.ok(
+        outgoing.every((frame) => !frame.m || A.decodeSyncMessage(frame.m).changes.length === 0),
+      );
+      let settled = false;
+      const round = client.backend.synchronizeTree(id).then((result) => {
+        settled = true;
+        return result;
+      });
+      send(ack);
+      await until(() => refused);
+      assert.equal(settled, false, "finishing the ack must not report local durability");
+      assert.deepEqual(requested, bloomMiss ? localHeads : []);
+      assert.equal(refused.code, "history_capacity");
+      assert.ok(refused.r > ack.r);
+      assert.ok(
+        outgoing.some(
+          (frame) =>
+            frame.r === refused.r && frame.m && A.decodeSyncMessage(frame.m).changes.length > 0,
+        ),
+      );
       client.link.host.send = send;
-    });
-    const outgoing = [];
-    client.link.host.onMessage((frame) => {
-      if (frame.t === "sync") outgoing.push(frame);
-    });
-    await other.update((doc) =>
-      A.change(doc, (d) => {
-        d.peer = 1;
-      }),
-    );
-    assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
-    await until(() => held.length > 0);
-    const ack = held.shift();
-    assert.equal(ack.t, "sync");
-    assert.ok(
-      outgoing.every((frame) => !frame.m || A.decodeSyncMessage(frame.m).changes.length === 0),
-    );
-    let settled = false;
-    const round = client.backend.synchronizeTree(id).then((result) => {
-      settled = true;
-      return result;
-    });
-    send(ack);
-    await until(() => held.some((frame) => frame.t === "refused"));
-    assert.equal(settled, false, "finishing the ack must not report local durability");
-    const refused = held.find((frame) => frame.t === "refused");
-    assert.ok(refused.r > ack.r);
-    assert.ok(
-      outgoing.some(
-        (frame) => frame.r > ack.r && frame.m && A.decodeSyncMessage(frame.m).changes.length > 0,
-      ),
-    );
-    client.link.host.send = send;
-    send(refused);
-    assert.equal((await round).outcome, "failed");
-    assert.equal((await h.document(id)).n, 0);
-  },
-);
+      send(refused);
+      assert.equal((await round).outcome, "failed");
+      assert.equal((await h.document(id)).n, 0);
+    },
+  );
 
 for (const code of ["io", "history_capacity", "missing_dependencies"])
   test(
