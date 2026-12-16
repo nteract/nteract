@@ -1894,6 +1894,14 @@ cannot retire the secret silently. STS is authoritative: local copies cannot
 mask a broken grant, and a Worker that binds it never reads its own copy of a
 bundled name. Deployments without STS continue to use their own values.
 
+When STS requires caller proofs, set the Worker secret
+`STS_BROKER_CALLER_HMAC_KEY` (32 to 512 non-whitespace characters) to the key
+STS holds for the binding's caller. Each `getBundle` and `mintTokens` RPC
+then carries an HMAC-SHA256 proof over the method, the `production`
+environment, the caller `pages-dev` and the current 30-second window. A
+malformed key fails every STS call instead of sending none. Left unset or
+empty, the RPCs carry no proof, as before.
+
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;
 the first read past the window waits for that one RPC.
