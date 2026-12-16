@@ -79,7 +79,6 @@ import { PROSE_ENTRY_ATTRIBUTES } from "./prose-entry.ts";
 import { codeBlockLanguage } from "wordgard/schema";
 import {
   Paragraph,
-  Table,
   Heading,
   Strong,
   Emphasis,
@@ -1135,15 +1134,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
               message?: string;
             };
             try {
-              if (
-                activeTable !== null &&
-                (peer.type !== "caret" ||
-                  peer.position == null ||
-                  editor.state.doc
-                    .resolve(peer.position)
-                    .matchingParent((node) => node.type === Table.type)?.before !== activeTable)
-              )
-                return [];
+              if (activeTable !== null && peer.type !== "caret") return [];
               if (peer.type === "dot")
                 return [
                   { ...peer, left: bounds.right - origin.left, top: bounds.top - origin.top },
@@ -1180,11 +1171,21 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 }
               }
               if (!rect) return [];
-              if (
-                scroller &&
-                !scroller.contains(document.elementFromPoint(rect.left, rect.top + rect.height / 2))
-              )
-                return [];
+              if (scroller) {
+                // A sticky header or frozen column may cover a body cell.
+                // Hit-test the peer's own cell, not just the scroll viewport.
+                if (peer.position == null) return [];
+                const cell = editor.state.doc.resolve(peer.position).textblockParent;
+                const element = cell && editor.nodeDOM(cell.before);
+                if (
+                  !element ||
+                  !scroller.contains(element) ||
+                  !element.contains(
+                    document.elementFromPoint(rect.left, rect.top + rect.height / 2),
+                  )
+                )
+                  return [];
+              }
               if (
                 !scroller &&
                 motion &&

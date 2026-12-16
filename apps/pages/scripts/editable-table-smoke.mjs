@@ -620,6 +620,26 @@ try {
   await expect(long.getByRole("button", { name: "Maximize table" })).toBeInViewport();
   await long.getByRole("button", { name: "Maximize table" }).click();
   await expect(deep).toBeInViewport();
+  // A pinned label covers a body caret, but only while the cell is underneath.
+  const peerCell = content(b)
+    .locator(".pages-table-block")
+    .nth(1)
+    .locator("tr")
+    .nth(75)
+    .locator("td")
+    .nth(1);
+  await peerCell.click();
+  const peerCaret = a.locator(".wordgard-caret-layer .peer-caret");
+  await expect(peerCaret).toHaveCount(1);
+  const delta = await peerCaret.evaluate((el) => {
+    const scroll = document.querySelector("[data-table-expanded] .pages-table-scroll");
+    const delta = el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 10;
+    scroll.scrollTop += delta;
+    return delta;
+  });
+  await expect(peerCaret).toHaveCount(0);
+  await long.locator(".pages-table-scroll").evaluate((el, dy) => (el.scrollTop -= dy), delta);
+  await expect(peerCaret).toHaveCount(1);
   await long.locator("tr").last().locator("td").nth(4).click();
   await a.keyboard.press("Tab");
   await a.keyboard.press("Tab");
