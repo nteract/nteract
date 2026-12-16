@@ -218,8 +218,11 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   colors each have a lighter variant in the row below. For example, `format_match`
   with `"add":{"color":"green","variant":"light"}` on `+4%` projects as
   `<span data-text-color="green" data-variant="light">+4%</span>`. Setting
-  `color` without `variant` restores the regular shade. Light gray gives muted
-  text. Color and variant share one stored mark and clear together with
+  `color` without `variant` restores the regular shade. Use `"add":{"variant":"light"}`
+  to soften each existing color in the match. Green becomes light green, default
+  text becomes muted gray, and light shades stay as they are. For muted gray
+  across the whole match use `"add":{"color":"gray","variant":"light"}`.
+  Color and variant share one stored mark and clear together with
   `"remove":["color"]`. The author chooses the emphasis.
   The five highlight presets include `red` and `pink`. Agents can also set
   custom `#rrggbb` highlights.

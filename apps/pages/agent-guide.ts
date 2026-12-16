@@ -1393,7 +1393,7 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | Op | Purpose & key fields |
 | --- | --- |
 | \`replace_match\` | Edit visible text inside \`node_id\` (no Markdown delimiters; cannot cross block boundaries). \`match_text\` + literal \`replacement\` or inline \`replacement_markdown\`; optional context_before/context_after, 1-based \`occurrence\`, or \`column\` on a table row. Diffs only changed words so untouched comment anchors and marks survive. Crossing a partial mark emits a \`marks_dropped\` warning; oversized diff → \`replace_match_too_large\`. |
-| \`format_match\` | Mark \`match_text\` (\`all:true\` for ≤1000 non-overlapping matches, ≤2000 mark ranges/batch). \`add\` takes strong/em/strike/code (true), color (${TEXT_COLORS.join("/")}), highlight (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), link ({href, title?}). \`remove\` takes mark names. No code blocks. |
+| \`format_match\` | Mark \`match_text\` (\`all:true\` for ≤1000 non-overlapping matches, ≤2000 mark ranges/batch). \`add\` takes strong/em/strike/code (true), color (${TEXT_COLORS.join("/")}), variant ("light"), highlight (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), link ({href, title?}). \`remove\` takes mark names. No code blocks. |
 | \`set_node\` | Change node \`type\` (\`"paragraph"\` or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\` (\`checked\` on task items, \`language\` on code blocks, \`align\` on table cells, \`asset_id\`/\`title\` on dataframes) without rewriting text. |
 | \`insert_markdown\` | Insert Markdown blocks after \`after_node_id\` (omit for end, \`null\` for start); replaces an empty Page's blank starter paragraph. After a table row id inserts GFM rows; after a list item id inserts same-kind list items. |
 | \`replace_nodes\` | Rewrite top-level run \`node_id\` (through optional \`through_node_id\`) with \`markdown\`. Mints new \`node_id\`s in \`result.edits[].nodes\`; refuses ranges containing markdownless nodes (dataframes/views) with \`markdownless_node\`. |
@@ -1404,11 +1404,12 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | \`insert_image\` / \`set_image\` | Place or update an image (see Images guide). |
 | \`insert_node\` | Place a \`dataframe\` or \`view\` node after \`after_node_id\`. |
 
-Text \`{"color":"red"}\`, softer \`{"color":"red","variant":"light"}\`, background
+\`{"variant":"light"}\` softens each color and mutes default text.
+Regular \`{"color":"red"}\`, light \`{"color":"red","variant":"light"}\`, background
 \`{"highlight":"red"}\`. Clear text color with \`"remove":["color"]\`.
 
-For repeated +12% values, skip the header (\`rows[0]\`). Pass row IDs to
-\`read_page\` in \`node_ids\` and verify the row label (here in \`cells[0]\`) before coloring.
+For repeated +12%, skip header \`rows[0]\`. Pass row IDs to
+\`read_page\` in \`node_ids\` to check \`cells[0]\` first.
 
 \`\`\`json
 [

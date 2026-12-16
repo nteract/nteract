@@ -271,8 +271,35 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
   await format({ remove: ["highlight"] });
   page = await call("read_page", {});
   assert.equal(page.blocks[0].markdown, original);
-  await format({ add: { variant: "light" } }, { ok: false });
-  await format({ add: { color: "green", variant: "dark" } }, { ok: false });
+  for (const [base, expected] of [
+    [null, "gray"],
+    ["green", "green"],
+  ]) {
+    if (base) {
+      await format({ add: { color: base } });
+      page = await call("read_page", {});
+    }
+    await format({ add: { variant: "light" } });
+    page = await call("read_page", {});
+    assert.equal(
+      page.blocks[0].markdown,
+      original.replace(
+        "+12%",
+        `<span data-text-color="${expected}" data-variant="light">+12%</span>`,
+      ),
+    );
+    await format({ remove: ["color"] });
+    page = await call("read_page", {});
+  }
+  for (const add of [
+    { variant: "dark" },
+    { color: "muted" },
+    { color: "green", variant: "dark" },
+  ]) {
+    const failure = await format({ add }, { ok: false });
+    assert.equal(failure.error_reason, "field_invalid");
+    assert.equal(failure.field, "add");
+  }
   await format({ add: { color: "#ffffff" } }, { ok: false });
   assert.equal((await call("read_page", {})).blocks[0].markdown, original);
 });

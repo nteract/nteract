@@ -78,6 +78,8 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
     "gray",
   ]);
   assert.deepEqual(fields.add.properties.variant.enum, ["light"]);
+  assert.match(fields.add.properties.variant.description, /mute default text/);
+  assert.ok(fields.add.description.includes('{"variant":"light"}'));
   assert.ok(fields.remove.items.enum.includes("color"));
 });
 
@@ -125,6 +127,8 @@ test("/llms/rich-content.txt has the rich content section with the language menu
   const editing = agentSubGuide("/llms/editing.txt", env);
   assert.ok(guide.includes(richContentGuide()));
   assert.match(guide, /data-text-color="green" data-variant="light"/);
+  assert.ok(guide.includes('data-text-color="gray" data-variant="light"'));
+  assert.ok(editing.includes('{"variant":"light"}'));
   assert.ok(editing.includes('{"color":"red"}'));
   assert.ok(editing.includes('{"highlight":"red"}'));
   assert.ok(editing.includes('{"color":"red","variant":"light"}'));

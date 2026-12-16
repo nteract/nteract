@@ -158,16 +158,24 @@ export function validateMarkValue(name: string, value: unknown): void {
   decodeMarkValue(name, value);
 }
 
-/**
- * Normalize caller input (API or Markdown import) for a text or highlight color.
- */
+/** The lighter shade of a stored color. Uncolored text uses muted gray. */
+export function lightTextColor(value: unknown): string {
+  if (value === undefined || value === "gray") return "muted";
+  if (!isTextColor(value)) throw Error("Invalid color mark value");
+  if (!TEXT_COLORS.includes(value)) return value;
+  return decodeMarkValue("color", "light-" + value) as string;
+}
+
+/** Normalize caller input (API or Markdown import) for a text or highlight color. */
 export function normalizeTextColor(value: unknown, variant?: unknown): string {
   const color = typeof value === "string" ? value.trim().toLowerCase() : value;
   if (typeof color !== "string" || !TEXT_COLORS.includes(color))
-    throw Error("Invalid color mark value");
+    throw Error(
+      `Invalid color. Use ${TEXT_COLORS.join(", ")}. For muted text use gray with variant "light".`,
+    );
   if (variant === undefined) return color;
-  if (variant !== "light") throw Error('Text color variant must be "light"');
-  return decodeMarkValue("color", color === "gray" ? "muted" : "light-" + color) as string;
+  if (variant !== "light") throw Error('Use variant "light" or omit it for the regular shade.');
+  return lightTextColor(color);
 }
 export function normalizeHighlight(value: unknown): string {
   const color = typeof value === "string" ? value.trim().toLowerCase() : value;
@@ -213,7 +221,8 @@ export function formatAddSchema(): {
   properties.variant = {
     type: "string",
     enum: ["light"],
-    description: "Only with color. Omit for the regular shade.",
+    description:
+      "Soften the given or existing text color and mute default text. Set color alone to restore regular.",
   };
   return { type: "object", properties, minProperties: 1 };
 }

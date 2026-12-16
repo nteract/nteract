@@ -262,7 +262,7 @@ const editOperation = {
     add: {
       ...addSchema,
       description:
-        'format_match marks. Set or replace text color with {"color":"red"}. Use {"color":"green","variant":"light"} for softer green or {"highlight":"red"} for a red background. Clear text color with remove:["color"].',
+        'format_match marks. {"variant":"light"} softens each color or mutes default text. Text {"color":"red"}, background {"highlight":"red"}. Clear text color with remove:["color"].',
     },
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
