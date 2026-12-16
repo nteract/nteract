@@ -167,9 +167,22 @@ try {
   await expect(burst).toHaveCSS("pointer-events", "none");
   await page.getByRole("button", { name: "Done", exact: true }).click({ trial: true });
   await page.screenshot({ path: output + "published-confetti.png" });
-  await burst.evaluate((node) => {
-    for (const flight of node.getAnimations({ subtree: true })) flight.play();
+  // At the end of each arc the whole cursor should have passed the clip edge.
+  const cleanExit = await burst.evaluate((node) => {
+    const flights = node.getAnimations({ subtree: true });
+    for (const flight of flights)
+      flight.currentTime = flight.effect.getComputedTiming().endTime - 1;
+    const bottom = node.getBoundingClientRect().bottom;
+    const exited = Array.from(node.children).every(
+      (bar) => getComputedStyle(bar).opacity === "1" && bar.getBoundingClientRect().top >= bottom,
+    );
+    for (const flight of flights) {
+      flight.currentTime = 430;
+      flight.play();
+    }
+    return exited;
   });
+  assert.ok(cleanExit, "confetti falls out of view at full opacity");
   await expect(burst.locator("i")).toHaveCount(0);
   const settings = (await api("/api/link-preview?page=" + id)).body;
   assert.equal(settings.snapshot.layout, "fit");
