@@ -27,10 +27,10 @@ const TABLE = new URL("../test/fixtures/machines/listing.json", import.meta.url)
 
 test("the listing table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(listingMachine, loadTable(TABLE)), {
-    rows: 94,
+    rows: 95,
     pairs: 77,
     unreachable: 3,
-    cases: 26,
+    cases: 27,
   });
 });
 

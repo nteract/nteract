@@ -628,6 +628,8 @@ test("filtering by a stale Project pill that returns project_not_found asks to r
   await click(projectChit(host, "Launch"));
   await settle();
   assert.deepEqual(projectRefreshes, [{ fresh: true }]);
+  assert.ok(projectChit(host, "Unknown Project"), "a stale Project list cannot override a refusal");
+  assert.equal(projectChit(host, "Launch"), undefined);
   assert.match(
     host.querySelector(".library-filter-notice")?.textContent ?? "",
     /This Project isn't one you can open\./,

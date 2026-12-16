@@ -20,7 +20,7 @@
 import { Subject, asyncScheduler, debounceTime } from "rxjs";
 import { failureMessage } from "./alerts.ts";
 import { isUnansweredFailure } from "./request.ts";
-import { listingMachine } from "./listing-machine.ts";
+import { listingMachine, PROJECT_NOT_FOUND } from "./listing-machine.ts";
 import { Store } from "./store.ts";
 import { matchingPages } from "./page-list.ts";
 import {
@@ -135,9 +135,7 @@ export const PAGES_PER_REQUEST = 50;
 export const PROJECTS_PER_REQUEST = 100;
 /** How long typing pauses before a search runs. */
 export const SEARCH_DEBOUNCE_MS = 250;
-/** list_pages' code for a `project_id` the account can't list: deleted,
- * someone else's, or mistyped (worker/spaces.ts spaceNotFound). */
-export const PROJECT_NOT_FOUND = "project_not_found";
+export { PROJECT_NOT_FOUND };
 
 const EMPTY: Readonly<{ state: ListingState; items: readonly never[] }> = Object.freeze({
   state: listingMachine.initial,

@@ -814,6 +814,23 @@ test("delete_project reconciles D1 pages_catalog_spaces even when the owner has 
   const deleted = await confirm(w, owned.project_id, previewed.body.preview_token, w.key());
   assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
 
+  // Index bookkeeping is best effort. Even a failed dirty check must leave
+  // the Project host answers usable and the repair pending for the next list.
+  const storage = w.catalogStorage();
+  const get = storage.get.bind(storage);
+  const broken = t.mock.method(storage, "get", async (key) => {
+    if (key === "host/index/spaces-dirty") throw new Error("index unavailable");
+    return get(key);
+  });
+  const fallback = await w.call("owner", "list_projects");
+  broken.mock.restore();
+  assert.equal(fallback.status, 200, JSON.stringify(fallback.body));
+  assert.deepEqual(
+    fallback.body.projects.map((p) => p.project_id),
+    [other.project_id],
+  );
+  assert.equal((await rows(owned.project_id)).length, 1);
+
   const listed = await w.call("owner", "list_projects");
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
   assert.deepEqual(

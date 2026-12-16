@@ -3600,6 +3600,15 @@ test("Library tab return and stale project_not_found filter refresh list_project
   await settle();
   assert.equal(missingProjectPageCalls, 1, "tab return does not repeat 404 list_pages");
   assert.equal(toolCalls(app, "list_projects"), projectsBeforeReturn + 1);
+
+  // Access can also be granted again after a Project was hidden from this account.
+  deleted = false;
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.ok(findChit("Archive"));
+  assert.ok(!document.querySelector(".library-filter-notice"));
+  assert.match(document.body.textContent, /No Pages in this Project/);
 });
 
 const previewCatalog = {

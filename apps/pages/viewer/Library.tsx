@@ -309,13 +309,14 @@ export function Library({
       // the deleted pill drops without waiting for a reload.
       report: (message) => {
         const state = created.snapshot().state;
-        const code = state.name === "failed" || state.name === "kept" ? state.code : null;
-        if (code !== PROJECT_NOT_FOUND) {
+        if (
+          (state.name !== "failed" && state.name !== "kept") ||
+          state.code !== PROJECT_NOT_FOUND
+        ) {
           latest.current.onError(message);
           return;
         }
-        const missing =
-          state.name === "failed" || state.name === "kept" ? state.params.projectId : null;
+        const missing = state.params.projectId;
         if (missing && latest.current.projects?.some((project) => project.project_id === missing)) {
           latest.current.onRefreshProjects?.({ fresh: true });
         }
@@ -606,6 +607,15 @@ export function Library({
     !!chosen.projectId &&
     view.failureCode === PROJECT_NOT_FOUND &&
     params.projectId === chosen.projectId;
+  // A Project may be shared again. Retry only when the missing ID reappears,
+  // never just because another copy of a stale Project list arrived.
+  const absent = useRef<string | null>(null);
+  useEffect(() => {
+    const id = unknownProject ? params.projectId : null;
+    const returned = id && id === absent.current && titles.has(id);
+    absent.current = id && !titles.has(id) ? id : null;
+    if (returned && listing.snapshot() === snapshot) listing.load(params);
+  }, [listing, snapshot, params, unknownProject, titles]);
   const activeProject = useMemo(
     () =>
       chosen.projectId && !unknownProject
@@ -662,7 +672,9 @@ export function Library({
       <h1 className="sr-only">Pages</h1>
       <div className="library-workspace-bar">
         <ProjectFilterBar
-          projects={projects}
+          projects={
+            unknownProject ? projects?.filter((p) => p.project_id !== chosen.projectId) : projects
+          }
           selectedProjectId={chosen.projectId}
           unknownProject={unknownProject}
           unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}

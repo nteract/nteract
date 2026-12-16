@@ -881,7 +881,28 @@ export async function listSpaces(
   });
   const opened = await openedProjects(storage);
   endDiscovery();
-  if (discovered.size || opened.length) {
+  const hasHints = discovered.size > 0 || opened.length > 0;
+  // Both paths repair the owner's projection. With hints the Project hosts
+  // supply the list, so a clean index needn't open D1. An index failure,
+  // including a failed dirty check, must never prevent listing from the hosts.
+  const prepareIndex = async () => {
+    const epoch = catalogIndexEpoch(host.env);
+    if (!epoch) return;
+    try {
+      if (hasHints && !(await spaceIndexNeedsReconcile(storage, epoch))) return;
+      const db = await timing.measure("d1_open", () =>
+        withTimeout(catalogIndexDatabase(host.env, host.ctx), catalogIndexTimeouts.read),
+      );
+      await timing.measure("reconcile", () =>
+        reconcileSpaceIndex({ db, storage, principal: identity.principal, epoch }),
+      );
+      if (!hasHints) return spaceIndexSource(db, { principal: identity.principal });
+    } catch (error) {
+      logFailure(error, "catalog-index");
+    }
+    return undefined;
+  };
+  if (hasHints) {
     // Owned Projects, member hints and opened hints, one candidate per
     // Project, so a Project with more than one is read once.
     type Candidate = { space_id: string; pending?: boolean; deletion?: string };
@@ -945,21 +966,7 @@ export async function listSpaces(
           (space.updated_at === after.updated_at && space.space_id < after.page_id),
       );
     const last = sorted[limit - 1];
-    // Keep the owner's D1 space projection in sync even when shared or opened
-    // Project hints route listing through per-Project reads instead of D1.
-    const epoch = catalogIndexEpoch(host.env);
-    if (epoch && (await spaceIndexNeedsReconcile(storage, epoch))) {
-      try {
-        const db = await timing.measure("d1_open", () =>
-          withTimeout(catalogIndexDatabase(host.env, host.ctx), catalogIndexTimeouts.read),
-        );
-        await timing.measure("reconcile", () =>
-          reconcileSpaceIndex({ db, storage, principal: identity.principal, epoch }),
-        );
-      } catch (error) {
-        logFailure(error, "catalog-index");
-      }
-    }
+    await prepareIndex();
     return json({
       spaces: sorted.slice(0, limit),
       limit,
@@ -986,21 +993,7 @@ export async function listSpaces(
         maxLength: SHORT_CURSOR_MAX_LENGTH,
       })
     : null;
-  let source;
-  const epoch = catalogIndexEpoch(host.env);
-  if (epoch) {
-    try {
-      const db = await timing.measure("d1_open", () =>
-        withTimeout(catalogIndexDatabase(host.env, host.ctx), catalogIndexTimeouts.read),
-      );
-      await timing.measure("reconcile", () =>
-        reconcileSpaceIndex({ db, storage, principal: identity.principal, epoch }),
-      );
-      source = spaceIndexSource(db, { principal: identity.principal });
-    } catch (error) {
-      logFailure(error, "catalog-index");
-    }
-  }
+  const source = await prepareIndex();
   const scan = async (candidates: SpaceCandidateSource) => {
     const spaces = [];
     let position: SpacePosition | null = after;
