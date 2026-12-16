@@ -4,12 +4,13 @@
    Highlights always have a light fill, even on a dark Page. */
 [data-text-color="red"] {
   --ink-hue: 25;
+  --ink-dark: rgb(255 83 79);
 }
 [data-text-color="light-red"] {
   --ink-hue: 18;
   --ink-chroma: 0.12;
   --ink-light: 0.55;
-  --ink-dark: 0.87;
+  --ink-dark: rgb(255 152 144);
   --ink-highlight: 0.39;
   --ink-custom: 0.29;
 }
@@ -33,7 +34,7 @@
   --ink-hue: 0;
   --ink-chroma: 0;
   --ink-light: 0.545;
-  --ink-dark: 0.683;
+  --ink-dark: oklch(0.683 0 0);
   --ink-highlight: 0.4;
   --ink-custom: 0.3;
 }
@@ -41,7 +42,7 @@
   color: oklch(var(--ink-light, 0.48) var(--ink-chroma, 0.16) var(--ink-hue));
 }
 :root.dark [data-text-color] {
-  color: oklch(var(--ink-dark, 0.8) var(--ink-chroma, 0.14) var(--ink-hue));
+  color: var(--ink-dark, oklch(0.8 var(--ink-chroma, 0.14) var(--ink-hue)));
 }
 :root mark [data-text-color],
 :root [data-text-color] mark,
