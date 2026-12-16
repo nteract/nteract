@@ -951,6 +951,125 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* Keep the hover targets inside the table as it widens, just above the
+   editable header. Use the existing top margin for the lower half. */
+@media (hover: hover) and (pointer: fine) and (width > 600px) {
+  .wordgard-document
+    wg-content
+    .pages-table-block:has(> .pages-table-actions > .pages-table-maximize):not(
+      [data-table-expanded]
+    ) {
+    margin-top: 0;
+    padding-top: 16px;
+    & > .pages-table-actions {
+      top: -12px;
+      right: 0;
+    }
+    &::before,
+    &::after {
+      top: 17px;
+    }
+  }
+}
+/* Touch has no hover. Give the controls their own row so the last
+   column header remains editable, even on a phone. */
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+  .pages-table-actions:has(.pages-table-maximize) {
+    position: static;
+    justify-content: flex-end;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pages-table-actions:has(.pages-table-maximize) .wordgard-diagram-action {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* Keep the existing contenteditable and formatting tools together. Let the
+   fixed table escape wg-scroller's stacking context. The browser caret
+   follows both axes of the table scroller and clips at its edges. */
+@media screen {
+  :root:has(.pages-table-block[data-table-expanded]) {
+    overflow: hidden;
+  }
+  .wordgard-document > wg-scroller:has(.pages-table-block[data-table-expanded]) {
+    z-index: auto;
+  }
+  .wordgard-document > wg-scroller:has(.pages-table-block[data-table-expanded]) > wg-cursor-layer {
+    display: none;
+  }
+  .wordgard-document wg-content .pages-table-block[data-table-expanded] {
+    position: fixed;
+    inset: var(--vv-top, 0px) 0 auto;
+    z-index: 65;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: var(--vv-height, 100dvh);
+    /* Override the centered prose measure when a sibling is Wide. */
+    max-width: none !important;
+    margin: 0;
+    padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: var(--background);
+    caret-color: var(--foreground);
+    overscroll-behavior: contain;
+    /* The inline scroll shadows span their entire block. */
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+  .pages-table-block[data-table-expanded] > .pages-table-actions {
+    position: static;
+    justify-content: flex-end;
+    margin-bottom: 6px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pages-table-block[data-table-expanded] .pages-table-maximize {
+    width: 44px;
+    height: 44px;
+  }
+  .pages-table-block[data-table-expanded] .pages-wide-toggle {
+    display: none;
+  }
+  .pages-table-block[data-table-expanded] > .pages-table-scroll {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .status-stack {
+    z-index: 66;
+    position: fixed;
+    inset: calc(var(--vv-top, 0px) + max(6px, env(safe-area-inset-top)))
+      max(64px, calc(env(safe-area-inset-right) + 56px)) auto env(safe-area-inset-left);
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .toolbar-host:has(.is-pinned) {
+    padding: 0 12px;
+    border: 0;
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .rich-toolbar.is-pinned {
+    height: 44px;
+    padding: 0;
+    margin: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  body:has(.pages-table-block[data-table-expanded]) .mobile-bar {
+    z-index: 66;
+  }
+  body:has(.mobile-bar) .pages-table-block[data-table-expanded] {
+    padding-bottom: calc(64px + var(--safe-area-bottom, 0px));
+  }
+}
 .wordgard-dataframe-header .wordgard-diagram-actions {
   position: static;
   margin-left: auto;

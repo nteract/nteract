@@ -144,13 +144,27 @@ try {
   checkpoint();
 
   stage = "two peers edit different cells and format shared text";
+  const block = content(a).locator(".pages-table-block").first();
+  const maximize = block.getByRole("button", { name: "Maximize table" });
+  const close = block.getByRole("button", { name: "Close expanded table" });
   await selectCell(a, 1, 0);
+  await block.hover();
+  await maximize.click();
+  await expect(close).toBeVisible();
+  await expect(block.locator(".pages-wide-toggle")).toBeHidden();
+  await expect(b.locator("[data-table-expanded]")).toHaveCount(0);
   await selectCell(b, 2, 1);
   await Promise.all([a.keyboard.insertText("Pages A"), b.keyboard.insertText("Reviewed B")]);
   for (const page of [a, b]) {
     await expect(cell(page, 1, 0)).toHaveText("Pages A");
     await expect(cell(page, 2, 1)).toHaveText("Reviewed B");
   }
+  await expect(close).toBeVisible();
+  await expect(a.getByRole("button", { name: "Table options" })).toBeVisible();
+  await expect(block).toHaveCSS("position", "fixed");
+  await a.screenshot({ path: output + "/table-expanded.png" });
+  await a.keyboard.press("Escape");
+  await expect(close).toHaveCount(0);
   await selectCell(a, 1, 0);
   await a.keyboard.press("ControlOrMeta+b");
   await expect(cell(b, 1, 0).locator("strong")).toHaveText("Pages A");
@@ -160,7 +174,11 @@ try {
 
   stage = "comment on selected cell text retains the correct passage";
   await selectCell(a, 1, 0);
+  await block.hover();
+  await maximize.click();
+  await expect(close).toBeVisible();
   await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
+  await expect(close).toHaveCount(0);
   const popover = a.getByRole("dialog", { name: "Comment on selection", exact: true });
   await expect(a.locator(".comment-draft-passage")).toHaveText("Pages A");
   await popover
@@ -185,8 +203,13 @@ try {
 
   stage = "insert a column, edit it, and delete it across peers";
   await selectCell(a, 1, 0, true);
-  await action(a, "Insert column right");
+  await block.hover();
+  await maximize.click();
+  await a.getByRole("button", { name: "Table options", exact: true }).click();
+  await a.getByRole("menuitem", { name: "Insert column right" }).click();
   for (const page of [a, b]) await shape(page, 3, 4);
+  await close.click();
+  await expect(close).toHaveCount(0);
   await selectCell(a, 1, 1, true);
   await a.keyboard.insertText("Collaborate");
   await expect(cell(b, 1, 1)).toHaveText("Collaborate");
@@ -323,6 +346,29 @@ try {
     "table does not overflow the mobile page",
   );
   await a.screenshot({ path: output + "/editable-table-mobile.png", fullPage: true });
+  await expect(block.locator(".pages-wide-toggle")).toBeHidden();
+  await maximize.click();
+  await expect(close).toBeVisible();
+  await expect(a.getByRole("button", { name: "Table options" })).toBeVisible();
+  assert.ok(
+    await block.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const first = el.querySelector("th, td").getBoundingClientRect();
+      return (
+        rect.width === innerWidth &&
+        rect.height === innerHeight &&
+        !!document.elementFromPoint(first.left + 12, first.top + 12)?.closest("th, td")
+      );
+    }),
+    "the expanded table fills the window and the toolbar clears the cells",
+  );
+  await a.screenshot({ path: output + "/table-expanded-mobile.png" });
+  await close.click();
+  await expect(maximize).toBeVisible();
+  await maximize.click();
+  await expect(close).toBeVisible();
+  await a.goBack();
+  await expect(maximize).toBeVisible();
   checkpoint();
 
   stage = "read-only table controls and typing (frontend fixture, not authorization proof)";
@@ -339,6 +385,9 @@ try {
   await reader.goto(origin + "/p/" + fixture.page_id);
   await expect(content(reader).first()).toHaveAttribute("contenteditable", "false");
   await shape(reader, 4, 3);
+  await table(reader).hover();
+  await reader.getByRole("button", { name: "Maximize table" }).click();
+  await expect(reader.getByRole("button", { name: "Close expanded table" })).toBeVisible();
   await expect(
     reader
       .getByRole("button", { name: /^(Table options|Insert table)$/ })
@@ -353,8 +402,39 @@ try {
   await readerContext.close();
   checkpoint();
 
+  stage = "touch readers can maximize before focusing a cell, then edit above the mobile bar";
+  const touch = await browser.newContext({
+    storageState: await contexts[0].storageState(),
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    colorScheme: "dark",
+  });
+  const phone = await touch.newPage();
+  phone.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+  await phone.goto(origin + "/p/" + fixture.page_id);
+  await phone.getByRole("button", { name: "Maximize table" }).tap();
+  const phoneClose = phone.getByRole("button", { name: "Close expanded table" });
+  await expect(phoneClose).toBeFocused();
+  await expect(phone.locator(".mobile-bar")).toHaveCount(0);
+  await cell(phone, 2, 0).tap();
+  await expect(phone.locator(".mobile-bar")).toBeVisible();
+  await phone.keyboard.press("End");
+  await phone.keyboard.insertText(" preview");
+  await expect(cell(phone, 2, 0)).toHaveText("Notebook preview");
+  await expect(cell(b, 2, 0)).toHaveText("Notebook preview");
+  await expect(phoneClose).toBeVisible();
+  await phone.screenshot({ path: output + "/table-expanded-touch.png" });
+  await phoneClose.tap();
+  await expect(phoneClose).toHaveCount(0);
+  await touch.close();
+  checkpoint();
+
   stage = "insert a table through the toolbar";
   await a.setViewportSize({ width: 1280, height: 900 });
+  await block.hover();
+  await maximize.click();
+  await expect(close).toBeVisible();
   current = await call(a, "read_page", { page_id: fixture.page_id, include_content: false });
   const entries = current.outline.entries;
   assert.ok(entries.length >= 1, JSON.stringify(entries));
@@ -375,6 +455,7 @@ try {
     await expect(table(page)).toHaveCount(0);
     await expect(content(page).first()).toHaveText("A place to write.");
   }
+  await expect(a.locator("[data-table-expanded]")).toHaveCount(0);
   await content(a).first().click();
   await a.keyboard.press("ControlOrMeta+End");
   await a.keyboard.press("Enter");
@@ -450,7 +531,12 @@ try {
     '| **P1** | <mark data-color="yellow">PR open (#5649)</mark> | **Auto-generated Table of Contents (TOC) projection + Follow Mode** | `nteract/nteract` (`apps/pages`) | Kyle | Implements auto-generated TOC outline, visual thumbnails, presence avatars, and Follow Mode |',
   ].join("\n");
   await a.setViewportSize({ width: 1400, height: 900 });
-  await create(denseSource, "Dense table fit default");
+  const longSource = [
+    "| Day | Visits |",
+    "| --- | ---: |",
+    ...Array.from({ length: 30 }, (_, i) => `| Day ${i + 1} | ${i + 10} |`),
+  ].join("\n");
+  await create(`${denseSource}\n\nDaily figures\n\n${longSource}`, "Dense table fit default");
   const denseBlock = content(a).locator(".pages-table-block").first();
   const denseScroll = denseBlock.locator(":scope > .pages-table-scroll");
   await expect(denseBlock).toHaveAttribute("data-table-prefers-wide", "true");
@@ -483,6 +569,24 @@ try {
     borderBottomWidth: "1px",
     borderTopLeftRadius: "0px",
   });
+  checkpoint();
+
+  stage = "maximize a second table independently and follow Tab down its own scroller";
+  const long = content(a).locator(".pages-table-block").nth(1);
+  await long.locator("th, td").first().hover();
+  await long.getByRole("button", { name: "Maximize table" }).click();
+  await expect(long).toHaveAttribute("data-table-expanded", "true");
+  await expect(long).toHaveCSS("width", "1400px");
+  await expect(denseBlock).not.toHaveAttribute("data-table-expanded");
+  await long.locator("tr").last().locator("td").first().click();
+  await a.keyboard.press("Tab");
+  await a.keyboard.press("Tab");
+  await expect(long.locator("tr")).toHaveCount(32);
+  await expect(long.locator("tr").last()).toBeInViewport();
+  await long.getByRole("button", { name: "Close expanded table" }).click();
+  await expect(long).not.toHaveAttribute("data-table-expanded");
+  await expect(wideToggle).toHaveAttribute("aria-pressed", "true");
+  await denseBlock.hover();
   await wideToggle.click();
   await expect(denseBlock).not.toHaveAttribute("data-wide");
   await expect(wideToggle).toHaveAttribute("aria-pressed", "false");
