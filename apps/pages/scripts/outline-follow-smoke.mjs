@@ -1,5 +1,4 @@
-// Auto-generated Table of Contents (floating outline + tick rail + scaled
-// Mermaid/image thumbnails), clickable header presence avatars, and Follow
+// Floating Table of Contents, clickable header presence avatars, and Follow
 // Mode in a real browser against local celld.
 //
 //   PAGES_ORIGIN=http://localhost:9894 node scripts/outline-follow-smoke.mjs
@@ -66,6 +65,78 @@ const filler = (label, n) =>
     (_, i) =>
       `${label} detail paragraph ${i + 1}: collaborative Automerge documents keep headings, diagrams, and live presence synchronized across browsers and agents.`,
   ).join("\n\n");
+
+async function checkLongOutline(page) {
+  const { page_id } = await tool(page, "create_page", {
+    title: "Long outline",
+    markdown: Array.from(
+      { length: 60 },
+      (_, i) => `## Section ${i + 1}\n\n${filler("Notes", 2)}`,
+    ).join("\n\n"),
+    nonce: `long-outline-${crypto.randomUUID()}`,
+  });
+  await page.setViewportSize({ width: 1728, height: 700 });
+  await page.goto(`${origin}/p/${page_id}#section-48`);
+  const outline = page.getByTestId("page-outline");
+  const list = outline.locator(".page-outline-list");
+  const active = list.locator('[aria-current="location"]');
+  const expectSection = async (number) => {
+    await expect(active).toHaveText(`Section ${number}`);
+    await expect(active).toBeInViewport({ ratio: 1 });
+  };
+  const heading = (number) => page.locator("wg-content h2").nth(number - 1);
+  const scrollToSection = (number) =>
+    heading(number).evaluate((heading) => {
+      window.scrollBy({ top: heading.getBoundingClientRect().top - 100, behavior: "instant" });
+      return window.scrollY;
+    });
+
+  await expectSection(48);
+  await shot(page, "long-outline-deep-link");
+  const top = await scrollToSection(4);
+  await expectSection(4);
+  assert.equal(
+    await page.evaluate(() => window.scrollY),
+    top,
+    "revealing a row leaves the Page in place",
+  );
+
+  // Browsing elsewhere in the outline should stick until the section changes.
+  await list.evaluate((ul) => {
+    ul.scrollTop = ul.scrollHeight;
+  });
+  await page.evaluate(() => window.scrollBy(0, 10));
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  await expect(active).toHaveText("Section 4");
+  await expect(active).not.toBeInViewport();
+  await scrollToSection(30);
+  await expectSection(30);
+  const listTop = await list.evaluate((ul) => ul.scrollTop);
+  await scrollToSection(31);
+  await expectSection(31);
+  assert.equal(await list.evaluate((ul) => ul.scrollTop), listTop, "a visible row stays put");
+
+  // Enter a different section with the caret while its outline row is offscreen.
+  await list.evaluate((ul) => {
+    ul.scrollTop = 0;
+  });
+  await heading(32).click();
+  await expectSection(32);
+  await expect(page.locator("wg-content:focus")).toHaveCount(1);
+
+  // The current section can change while the narrow layout hides the list.
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await expect(outline).toBeHidden();
+  await scrollToSection(6);
+  await expect(active).toHaveText("Section 6");
+  await page.setViewportSize({ width: 1728, height: 700 });
+  await expectSection(6);
+  checkpoint(
+    "long outline follows deep links and section changes without overriding manual scrolling",
+  );
+}
 
 let owner, peer;
 try {
@@ -276,6 +347,7 @@ try {
   await shot(owner.page, "outline-narrow-1280");
   checkpoint("narrower viewport hides outline cleanly without overlapping prose");
 
+  await checkLongOutline(owner.page);
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
   console.log(JSON.stringify({ pageId, completed, screenshots }, null, 2));
 } catch (error) {

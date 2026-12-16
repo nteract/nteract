@@ -131,6 +131,26 @@ function OutlinePresencePips({
   );
 }
 
+// A stable ref on just the active row. ResizeObserver fires on attachment
+// and when the list changes size (including when a hidden outline reopens).
+// Scrolling the list by hand doesn't trigger it.
+function trackActiveRow(row: HTMLLIElement | null) {
+  const list = row?.parentElement;
+  if (!row || !list || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => {
+    const box = list.getBoundingClientRect();
+    if (!box.height) return;
+    const item = row.getBoundingClientRect();
+    // Leave a couple of headings in the direction of travel. Scroll only
+    // the list so the Page and the editor's selection stay put.
+    const context = Math.min(2 * item.height, Math.max(0, (box.height - item.height) / 2));
+    if (item.top < box.top) list.scrollTop += item.top - box.top - context;
+    else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom + context;
+  });
+  observer.observe(list);
+  return () => observer.disconnect();
+}
+
 export function PageOutline({
   article,
   session,
@@ -313,7 +333,11 @@ export function PageOutline({
             const here = presenceByItem.get(item.id) ?? [];
             const isActive = activeId === item.id;
             return (
-              <li key={item.id} className="page-outline-row">
+              <li
+                key={item.id}
+                className="page-outline-row"
+                ref={isActive ? trackActiveRow : undefined}
+              >
                 <a
                   href={anchorFragment(item.anchor)}
                   className={`page-outline-link level-${Math.min(6, Math.max(1, item.level))}${isActive ? " active" : ""}`}
