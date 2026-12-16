@@ -103,6 +103,30 @@ test("edits invalidate approval; rendering, publishing and removing block duplic
   assert.equal(step(failed, { type: "reload" }).name, "loading");
 });
 
+test("only the first saved preview reports creation and reloading clears the outcome", () => {
+  const snapshot = { title: "Title", description: "" };
+  const publish = (previous) =>
+    step(
+      { name: "publishing", draft: snapshot, value: previous },
+      { type: "saved", value: { revision: previous.revision + 1, snapshot } },
+    );
+  const first = publish({ revision: 0, snapshot: null });
+  assert.equal(first.outcome, "created");
+  const loading = step(first, { type: "reload" });
+  assert.ok(!loading.outcome, "reload clears the success message immediately");
+  const reopened = step(loading, { type: "loaded", value: first.value });
+  assert.equal(reopened.name, "ready");
+  assert.ok(!reopened.outcome, "loading revision one does not replay the celebration");
+
+  const updated = publish(reopened.value);
+  assert.equal(updated.outcome, "updated");
+  const removing = step(updated, { type: "unpublish", nonce: "remove" });
+  const removed = step(removing, { type: "saved", value: { revision: 3, snapshot: null } });
+  assert.equal(removed.outcome, "removed");
+  const republished = publish(removed.value);
+  assert.equal(republished.outcome, "updated");
+});
+
 test("reopening restores the private cover and render recovery preserves edited text", () => {
   const cover = { asset_id: "a".repeat(64), name: "cover.png" };
   const value = {
