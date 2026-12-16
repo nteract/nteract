@@ -172,7 +172,32 @@ export function previewEditorTransition(
             message: null,
           }
         : state;
-    case "choose_visual":
+    case "choose_visual": {
+      if (event.visual === "saved") {
+        const snapshot = state.value?.snapshot;
+        if (!snapshot?.cover || !["ready", "rendering", "render_failed"].includes(state.name))
+          return state;
+        const draft: PreviewDraft = {
+          ...state.draft,
+          visual: "upload",
+          file: undefined,
+          cover: snapshot.cover,
+          layout: snapshot.layout ?? "caption",
+        };
+        const edited =
+          draft.title !== snapshot.title ||
+          draft.description !== snapshot.description ||
+          (draft.author ?? "") !== (snapshot.author ?? "");
+        return {
+          ...state,
+          name: edited ? "rendering" : "ready",
+          draft,
+          prepared: null,
+          edited,
+          error: null,
+          message: null,
+        };
+      }
       return ["ready", "rendering", "render_failed"].includes(state.name) &&
         typeof event.visual === "string"
         ? {
@@ -191,6 +216,7 @@ export function previewEditorTransition(
             message: null,
           }
         : state;
+    }
     case "choose_layout":
       return ["ready", "rendering", "render_failed"].includes(state.name) &&
         state.draft.visual !== "text" &&

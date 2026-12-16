@@ -289,7 +289,7 @@ export function PublishedPreview({
                         disabled={saving}
                         onClick={() => setCompare(true)}
                       >
-                        {published ? "Public now" : "Site default"}
+                        {published ? "Public now" : "View default"}
                       </button>
                     </div>
                   ) : (
@@ -297,11 +297,9 @@ export function PublishedPreview({
                   )}
                   <div className="preview-options">
                     <button type="button" aria-pressed={!square} onClick={() => setSquare(false)}>
-                      <i className="preview-wide-icon" />
                       Wide
                     </button>
                     <button type="button" aria-pressed={square} onClick={() => setSquare(true)}>
-                      <i className="preview-square-icon" />
                       Square
                     </button>
                   </div>
@@ -399,6 +397,7 @@ export function PublishedPreview({
                 <PreviewCovers
                   pageId={session.pageId}
                   visuals={visuals}
+                  savedCover={published?.cover}
                   draft={draft}
                   dispatch={dispatch}
                   quick={!!initial}

@@ -269,6 +269,12 @@ test("automatically render locally, owner must approve exact image bytes; publis
     );
     assert.equal(document.querySelector(".preview-cover-heading small").textContent, "cover.png");
     assert.equal(layoutInput("caption").checked, true, "reopening restores the stored layout");
+    await settle(() => button("Title").click());
+    assert.equal(button("Saved").getAttribute("aria-pressed"), "false");
+    await settle(() => button("Saved").click());
+    assert.equal(button("Saved").getAttribute("aria-pressed"), "true");
+    assert.equal(button("Update preview"), undefined);
+    assert.equal(layoutInput("caption").checked, true);
     const reopenedDescription = document.querySelector("textarea");
     const editReopened = (value) => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value").set.call(

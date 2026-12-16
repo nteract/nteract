@@ -50,6 +50,7 @@ const layouts = [
 export function PreviewCovers({
   pageId,
   visuals,
+  savedCover,
   draft,
   dispatch,
   quick,
@@ -59,6 +60,7 @@ export function PreviewCovers({
 }: {
   pageId: string;
   visuals: PreviewVisualChoice[];
+  savedCover?: PreviewDraft["cover"];
   draft: PreviewDraft;
   dispatch: (event: PreviewEditorEvent) => void;
   quick: boolean;
@@ -69,6 +71,7 @@ export function PreviewCovers({
   const [show, setShow] = useState(!quick);
   const { visual, cover, file } = draft;
   const choice = visuals.find((item) => item.id === visual);
+  const kinds = visuals.map((item) => item.kind);
   const fileInput = useRef<HTMLInputElement>(null);
   const choose = (visual: string) => dispatch({ type: "choose_visual", visual });
   const name =
@@ -98,21 +101,21 @@ export function PreviewCovers({
             </span>
             Title
           </button>
-          {cover && (
+          {savedCover && (
             <button
               type="button"
-              aria-pressed="true"
+              aria-pressed={!!cover}
               disabled={disabled}
-              onClick={() => fileInput.current?.click()}
-              title="Replace cover"
+              onClick={() => choose("saved")}
+              title="Restore published cover"
             >
               <span>
-                <img alt="" src={imageAssetUrl(pageId, cover.asset_id)} />
+                <img alt="" src={imageAssetUrl(pageId, savedCover.asset_id)} />
               </span>
               Saved
             </button>
           )}
-          {visuals.map((item) => (
+          {visuals.map((item, index) => (
             <button
               type="button"
               key={item.id}
@@ -124,6 +127,8 @@ export function PreviewCovers({
             >
               <Thumbnail choice={item} />
               {item.kind}
+              {kinds.indexOf(item.kind) !== kinds.lastIndexOf(item.kind) &&
+                " " + kinds.slice(0, index + 1).filter((kind) => kind === item.kind).length}
             </button>
           ))}
           {hasPage && (

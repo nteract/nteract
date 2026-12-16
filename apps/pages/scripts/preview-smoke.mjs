@@ -29,7 +29,7 @@ const tool = async (operation, args) => {
   assert.equal(r.status, 200, JSON.stringify(r));
   return r.body;
 };
-let id;
+let id, moduleId;
 const open = async () => {
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await page.getByRole("button", { name: /Link preview/ }).click();
@@ -348,6 +348,49 @@ try {
   await page.reload();
   await open();
   await expect(fillChoice).toBeChecked();
+  // A saved executable figure contributes its default image, not the
+  // reader's current state or a screenshot of the output frame.
+  moduleId = (await tool("create_page", { title: "Saved figure", nonce: crypto.randomUUID() }))
+    .page_id;
+  for (const operation of [
+    {
+      op: "set_source",
+      source_id: "figure",
+      name: "Figure",
+      media_type: "text/javascript",
+      text: "export function render({el}){el.style.cssText='height:180px;display:grid;place-items:center;background:teal;color:white;font-size:24px'; el.textContent='Saved default'; el.onclick=()=>{el.textContent='Transient edit'}}",
+      source_revision: null,
+    },
+    {
+      op: "set_view",
+      view_id: "plot",
+      title: "Saved plot",
+      media_type: "application/vnd.nteract.module-view.v1+json",
+      spec: { module: { source_id: "figure" } },
+      view_revision: null,
+    },
+    { op: "insert_node", type: "view", attrs: { view_id: "plot" } },
+  ]) {
+    const current = await tool("read_page", { page_id: moduleId, comments: "none" });
+    await tool("edit_page", {
+      page_id: moduleId,
+      revision: current.revision,
+      nonce: crypto.randomUUID(),
+      operations: [operation],
+    });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/p/" + moduleId);
+  const figure = page.locator('.rich-editor [data-view-id="plot"][data-preview-asset]');
+  await expect(figure).toBeVisible({ timeout: 20000 });
+  await figure.getByRole("button", { name: "Maximize view" }).click();
+  await page.getByRole("button", { name: "Use as link preview" }).click();
+  await expect(page.getByText("Saved figure without your interactive changes.")).toBeVisible();
+  const saved = await capture("saved-figure");
+  await page.getByRole("button", { name: "Close link preview" }).click();
+  await open();
+  await page.locator(".preview-choices button").filter({ hasText: "Figure" }).first().click();
+  assert.equal(await capture("saved-from-share"), saved);
   console.log(
     "PASS: retained chart pixels through reopen and republish; private bounded sources, including a tall Page image; an uploaded cover fills the published card.",
   );
@@ -355,6 +398,8 @@ try {
   await page.screenshot({ path: output + "failure.png", fullPage: true }).catch(() => {});
   throw error;
 } finally {
+  if (moduleId)
+    await tool("delete_page", { page_id: moduleId, nonce: crypto.randomUUID() }).catch(() => {});
   if (id) await tool("delete_page", { page_id: id, nonce: crypto.randomUUID() }).catch(() => {});
   await browser.close();
 }

@@ -489,9 +489,6 @@
     font-size: 11px;
     padding: 4px 5px;
   }
-  .preview-options i {
-    display: none;
-  }
   .preview-choices {
     gap: 7px;
   }
@@ -507,17 +504,12 @@
   }
 }
 
-.preview-options i,
 .preview-layout i {
   display: inline-block;
   border: 1.5px solid currentColor;
   border-radius: 2px;
   width: 14px;
   height: 10px;
-}
-.preview-options .preview-square-icon {
-  width: 12px;
-  height: 12px;
 }
 .preview-layout .preview-fit-icon {
   border-style: dashed;
