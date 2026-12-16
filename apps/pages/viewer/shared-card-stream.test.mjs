@@ -1,3 +1,6 @@
+import "fake-indexeddb/auto";
+import { LocalStore } from "./local-store.ts";
+import { LibraryDeviceCache } from "./library-device-cache.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
@@ -5,7 +8,7 @@ import { firstValueFrom, filter } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import { readCardStream, settleThumbnail } from "./shared-card-stream.ts";
 import { request, tool } from "./request.ts";
-import { ListingCache } from "./listing-cache.ts";
+import { ListingCache, thumbnailView } from "./listing-cache.ts";
 import { thumbnails } from "./thumbnail.ts";
 
 function frame(index, bytes) {
@@ -100,7 +103,7 @@ test("only first grid listings opt into the theme stream, and an old Worker can 
       : Response.json({ pages: [] });
   });
   const grid = { include_cards: true };
-  const stream = { cardStream: true };
+  const stream = { cachedThumbnails: async () => false };
   const body = await tool("list_pages", { ...grid, access: "shared" }, stream);
   assert.deepEqual(body.pages, listing.pages);
   assert.equal((await settled(thumbnails.get(body.cards.a.image))).name, "ready");
@@ -182,8 +185,8 @@ test("only a fresh matching listing can reuse the tab's stream, within its origi
   assert.equal(bind(), undefined, "decoding alone does not publish a batch");
   // Deep refills keep the first-page rows but combine the cards from all pages.
   bind(body.pages, { ...body.cards, c: null });
-  assert.equal(scope.hasThumbnails(), true);
-  assert.equal(cache.scope("bob").hasThumbnails(), false);
+  assert.equal(await scope.hasThumbnails("dark"), true);
+  assert.equal(await cache.scope("bob").hasThumbnails("dark"), false);
   assert.equal(bind([]), undefined, "revoked row");
   assert.equal(bind([{ page_id: "a", shared: false }]), undefined);
   assert.equal(bind(undefined, { a: { image: { dark: "changed.webp" } } }), undefined);
@@ -191,13 +194,15 @@ test("only a fresh matching listing can reuse the tab's stream, within its origi
   const stale = scope.revision();
   cache.retitle("a", "New title");
   assert.equal(bind(undefined, undefined, "alice", stale), undefined);
-  now = 9;
   assert.equal(bind(), slot);
   now = 11;
+  assert.equal(scope.read({}), null);
+  assert.equal(bind(), slot, "thumbnail outlives the listing");
+  now = 86_400_000;
   assert.equal(bind(), undefined, "reuse does not extend expiry");
   bind(body.pages, body.cards);
   assert.equal(bind(undefined, undefined, "bob"), undefined);
-  assert.equal(scope.hasThumbnails(), false);
+  assert.equal(await scope.hasThumbnails("dark"), false);
   bind(body.pages, body.cards);
   const before = scope.revision();
   cache.clear();
@@ -210,5 +215,161 @@ test("a stream with no usable frames leaves the next grid eligible to stream", a
   const body = await readCardStream(new Response(first));
   scope.write({}, body.pages, "alice", scope.revision(), body.cards);
   await settled(thumbnails.get(body.cards.a.image));
-  assert.equal(scope.hasThumbnails(), false);
+  assert.equal(await scope.hasThumbnails("dark"), false);
+});
+
+test("a reload reuses one day's rasters only after a fresh matching answer", async () => {
+  let now = 100;
+  const store = new LocalStore({ database: "shared-reload" });
+  const device = new LibraryDeviceCache({ store, now: () => now });
+  const reload = () => new ListingCache({ device, now: () => now });
+  const alice = reload().scope("alice");
+  const body = await readCardStream(new Response(Buffer.concat([first, image])));
+  alice.write({}, body.pages, "alice", alice.revision(), body.cards);
+  await settled(thumbnails.get(body.cards.a.image));
+  await settled(thumbnails.get(body.cards.b.image));
+  await Promise.resolve();
+  now += 23 * 60 * 60_000;
+  const cache = reload();
+  const scope = cache.scope("alice");
+  assert.equal(await cache.scope("bob").hasThumbnails("dark"), false);
+  assert.equal(await scope.hasThumbnails("dark"), true);
+  assert.equal(await scope.hasThumbnails("light"), false);
+  assert.equal(scope.read({}), null);
+  const recalled = await scope.device.read();
+  assert.deepEqual(recalled.cards, []);
+  assert.ok(recalled.rows.every((row) => row.held && !row.title));
+  const bind = (rows, url = "a.webp") => {
+    const fresh = { dark: url };
+    scope.write({}, rows, "alice", scope.revision(), { a: { image: fresh } });
+    return thumbnails.get(fresh)?.snapshot().src;
+  };
+  assert.equal(bind([]), undefined);
+  assert.equal(bind(listing.pages, "new.webp"), undefined);
+  assert.equal(bind(listing.pages), "data:image/webp;base64,YWJj");
+  now += 60 * 60_000;
+  assert.equal(bind(listing.pages), undefined);
+  assert.equal(await reload().scope("alice").hasThumbnails("dark"), false);
+  assert.equal((await device.keys()).length, 1, "only the rows remain");
+});
+
+test("forget, account switch and late completion cannot restore saved thumbnails", async () => {
+  const device = new LibraryDeviceCache({ store: new LocalStore({ database: "shared-clear" }) });
+  const cache = new ListingCache({ device });
+  const scope = cache.scope("alice");
+  for (const action of ["forget", "clear", "pending"]) {
+    let stream;
+    const body = await readCardStream(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            stream = controller;
+            controller.enqueue(first);
+          },
+        }),
+      ),
+    );
+    scope.write({}, body.pages, "alice", scope.revision(), body.cards);
+    if (action === "pending") await cache.clearDevice();
+    stream.enqueue(image);
+    stream.close();
+    await settled(thumbnails.get(body.cards.b.image));
+    await Promise.resolve();
+    if (action !== "pending") {
+      assert.ok(await device.readThumbnails("alice"));
+      if (action === "forget") cache.forget("a");
+      else await cache.clearDevice();
+    }
+    assert.equal(await device.readThumbnails("alice"), undefined);
+    assert.equal(await scope.hasThumbnails("dark"), false);
+  }
+});
+
+test("bad thumbnail records cannot choose an external source or outlive a clock rollback", async () => {
+  const store = new LocalStore({ database: "shared-bad" });
+  const device = new LibraryDeviceCache({ store, now: () => 10 });
+  const slot = { id: "a", theme: "dark", url: "a.webp", src: "data:image/webp;base64,YWJj" };
+  const record = { principal: "alice", at: 5, images: [slot] };
+  for (const change of [
+    { principal: "bob" },
+    { at: 11 },
+    { images: Array(6).fill(slot) },
+    ...["https://example.org", "data:image/svg+xml;base64,YWJj", slot.src + "a".repeat(90000)].map(
+      (src) => ({ images: [{ ...slot, src }] }),
+    ),
+  ]) {
+    await store.save(
+      "library/thumbnails/v1/alice",
+      new TextEncoder().encode(JSON.stringify({ ...record, ...change })),
+    );
+    assert.equal(await device.readThumbnails("alice"), undefined);
+  }
+});
+
+test("a stalled thumbnail read cannot block a listing or install after a clear", async () => {
+  const read = Promise.withResolvers();
+  const cache = new ListingCache({ device: { readThumbnails: () => read.promise } });
+  const scope = cache.scope("alice");
+  assert.equal(await scope.hasThumbnails("dark"), false);
+  cache.clear();
+  const pending = scope.hasThumbnails("dark");
+  cache.clear();
+  read.resolve({
+    age: 0,
+    slots: [{ theme: "dark", store: { snapshot: () => ({ name: "ready" }) } }],
+  });
+  assert.equal(await pending, false);
+});
+
+test("only the dashboard and Shared with you can replace its thumbnails", () => {
+  assert.equal(thumbnailView({}), true);
+  assert.equal(thumbnailView({ access: "shared" }), true);
+  for (const filter of [
+    { access: "owned" },
+    { query: "budget" },
+    { projectId: "prj_00000000-0000-4000-8000-000000000001" },
+  ])
+    assert.equal(thumbnailView(filter), false);
+});
+
+test("the session and grid share one lookup, including a miss", async () => {
+  let reads = 0;
+  const cache = new ListingCache({
+    device: {
+      async readThumbnails() {
+        reads++;
+      },
+    },
+  });
+  const scope = cache.scope("alice");
+  void cache.prepareThumbnails("alice");
+  assert.equal(await scope.hasThumbnails("dark"), false);
+  assert.equal(await scope.hasThumbnails("light"), false);
+  assert.equal(reads, 1);
+});
+
+test("a failed lookup leaves the grid eligible to stream", async () => {
+  const cache = new ListingCache({
+    device: {
+      async readThumbnails() {
+        throw Error("storage unavailable");
+      },
+    },
+  });
+  assert.equal(await cache.scope("alice").hasThumbnails("dark"), false);
+});
+
+test("a sign-out removes even a pending device write on the same store", async () => {
+  const device = new LibraryDeviceCache({ store: new LocalStore({ database: "shared-inflight" }) });
+  const body = await readCardStream(new Response(Buffer.concat([first, image])));
+  const store = thumbnails.get(body.cards.a.image);
+  await settled(store);
+  const save = device.writeThumbnails(
+    "alice",
+    [{ id: "a", theme: "dark", url: "a.webp", store }],
+    0,
+  );
+  await device.clear();
+  await save;
+  assert.deepEqual(await device.keys(), []);
 });

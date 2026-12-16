@@ -98,13 +98,18 @@ export async function readCardStream(
       thumbnails.set(image, store);
       return { id, url, theme, store, type: ext === "jpg" ? "jpeg" : ext };
     });
-    batches.set(listing.pages, slots);
+    let complete!: () => void;
+    const done = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    batches.set(listing.pages, { slots, done });
     // The request deadline covers the listing. Its caller still owns the
     // remaining image frames until completion, cancellation or their deadline.
     caller?.addEventListener("abort", cancel);
     function finish() {
       caller?.removeEventListener("abort", cancel);
       for (const slot of slots) slot?.store.update((state) => settleThumbnail(state, null));
+      complete();
       cancel();
     }
     from(parts)

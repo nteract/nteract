@@ -302,6 +302,31 @@ try {
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
+  // Hold the first answer across a full navigation. The shared slot can
+  // paint from IndexedDB, but the separate image record cannot.
+  const reload = Promise.withResolvers();
+  const holdReload = async (route) => {
+    if (route.request().postDataJSON()?.operation === "list_pages") await reload.promise;
+    await route.continue();
+  };
+  await alice.route("**/api/tools", holdReload);
+  const request = alice.waitForRequest(
+    (r) => r.url().endsWith("/api/tools") && r.postDataJSON()?.operation === "list_pages",
+  );
+  try {
+    await alice.reload();
+    await expect(alice.locator(".index-card-held").first()).toBeVisible();
+    await expect(card(alice, TITLE)).toHaveCount(0);
+    await expect(alice.locator("img.page-card-image")).toHaveCount(0);
+    assert.equal((await request).headers()["x-pages-card-theme"], undefined);
+  } finally {
+    reload.resolve();
+  }
+  await expect(memberCard).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  await alice.unroute("**/api/tools", holdReload);
+  complete("Reload reuses the saved thumbnail only after a fresh JSON listing");
+
   // On Back, hold the fresh listing while the tab restores its remembered
   // row. It must neither paint private bytes nor race the listing with a
   // separate card request. Playwright routing disables HTTP cache here.

@@ -259,7 +259,7 @@ function reportSignedOut(error: unknown, signal: AbortSignal | null | undefined)
   }
 }
 
-type ToolOptions = { signal?: AbortSignal; cardStream?: boolean };
+type ToolOptions = { signal?: AbortSignal; cachedThumbnails?: (theme: string) => Promise<boolean> };
 
 /**
  * Call one Pages tool through /api/tools. Once `signal` aborts, the call
@@ -279,23 +279,25 @@ export function tool(
 export async function tool(
   operation: string,
   args: Record<string, unknown> = {},
-  { signal, cardStream }: ToolOptions = {},
+  { signal, cachedThumbnails }: ToolOptions = {},
 ): Promise<unknown> {
   try {
+    const theme = cachedThumbnails && themeStore.getSnapshot().resolved;
     const grid =
-      cardStream === true &&
+      !!theme &&
       operation === "list_pages" &&
       args.include_cards === true &&
       !args.cursor &&
       args.access !== "owned" &&
-      typeof DecompressionStream === "function";
+      typeof DecompressionStream === "function" &&
+      !(await cachedThumbnails(theme));
     const result = await request(
       "/api/tools",
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(grid && { [CARD_THEME_HEADER]: themeStore.getSnapshot().resolved }),
+          ...(grid && { [CARD_THEME_HEADER]: theme }),
         },
         body: JSON.stringify({ operation, arguments: args }),
         ...(signal && { signal }),

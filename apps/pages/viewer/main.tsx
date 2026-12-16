@@ -78,7 +78,8 @@ import {
   restorePage,
 } from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
-import { listingCache } from "./listing-cache.ts";
+import { listingCache, thumbnailView } from "./listing-cache.ts";
+import { readDisplayMode } from "./display-mode.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
@@ -1207,6 +1208,14 @@ function App() {
           // The tab's first answer isn't a change of account: the device
           // cache stays, keyed by principal, for the account it names.
           void forgetAccountData({ device: authentication.current !== null });
+          const route = readPageRoute(location.href);
+          if (
+            result.identity &&
+            isLibraryRoute(route) &&
+            thumbnailView(route.library) &&
+            readDisplayMode(window) === "grid"
+          )
+            void listingCache.prepareThumbnails(result.identity.principal);
           setLocalListing(null);
           setQuota(null);
           setOpening(false);

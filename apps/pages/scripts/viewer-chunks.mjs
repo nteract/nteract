@@ -219,8 +219,9 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
  * ceiling only in a change that says why.
  */
 // The first grid response can carry images. The decoder, cancellation and
-// account-scoped reuse checks must be ready before the first listing.
-export const CRITICAL_PATH_CEILING = 588_000;
+// account-scoped reuse checks (including the IndexedDB lookup that prevents
+// retransmission on reload) must be ready before the first listing.
+export const CRITICAL_PATH_CEILING = 589_500;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

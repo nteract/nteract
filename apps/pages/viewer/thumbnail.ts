@@ -17,4 +17,10 @@ export type StreamSlot = {
   theme: "light" | "dark";
   store: Store<Thumbnail>;
 };
-export const batches = new WeakMap<readonly unknown[], readonly (StreamSlot | undefined)[]>();
+export type ThumbnailSlots = readonly (StreamSlot | undefined)[];
+export const batches = new WeakMap<
+  readonly unknown[],
+  { slots: ThumbnailSlots; done: Promise<void> }
+>();
+// Match the private lifetime of the ordinary versioned image URLs.
+export const THUMBNAIL_AGE_MS = 24 * 60 * 60_000;

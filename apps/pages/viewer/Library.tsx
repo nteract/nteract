@@ -98,7 +98,7 @@ import {
 } from "./listing.ts";
 import { DEVICE_GROUP, groupAccent, groupRows } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
-import { listingCache } from "./listing-cache.ts";
+import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
@@ -298,13 +298,17 @@ export function Library({
   // or list_pages delivered inline.
   const cardsRef: import("react").RefObject<PageCards | null> = useRef(null);
   const listing = useConnected(() => {
-    const toolCall: import("./listing.ts").ListingToolCall = (operation, args, options) =>
-      tool(operation, args, {
+    const toolCall: import("./listing.ts").ListingToolCall = (operation, args, options) => {
+      const state = created.snapshot().state;
+      return tool(operation, args, {
         ...options,
-        // Rechecks and restored rows always take JSON, even after the
-        // tab's batch expires. The ordinary image URLs can use HTTP cache.
-        cardStream: created.snapshot().state.name === "loading" && !scope?.hasThumbnails(),
+        // Rechecks, restored rows and filtered views use ordinary JSON.
+        cachedThumbnails:
+          state.name === "loading" && thumbnailView(state.params)
+            ? scope?.hasThumbnails
+            : undefined,
       });
+    };
     const fetchPages = pagesRequest(toolCall, {
       includeCards: () => displayNow.current === "grid" && !!principal,
     });

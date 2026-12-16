@@ -380,11 +380,18 @@ try {
       await drawn(page);
       await page.waitForTimeout(SHARED ? 1000 : 5000);
     }
+    // Both a new stream and a device hit paint data URLs. Count responses
+    // separately so a repeat measurement can distinguish them.
+    const streams = [];
+    page.on("response", (response) => {
+      if (response.headers()["content-type"]?.startsWith("application/vnd.nteract.page-cards."))
+        streams.push(response.url());
+    });
     await cdp.send("Network.emulateNetworkConditions", FAST_4G);
     await page.goto(target, { waitUntil: "commit", timeout: 120000 });
     // The init scripts ran; arm before the first paint can report.
     if (click) await page.evaluate(() => window.__armClick());
-    return { context, page, priorities };
+    return { context, page, priorities, streams };
   };
   for (let run = 1; run <= RUNS; run++)
     for (const variant of run % 2 ? variants : [...variants].reverse()) {
@@ -407,7 +414,7 @@ try {
         console.log(`[Library LCP] ${variant.name} click ${run}: ${JSON.stringify(click)}`);
         await context.close();
       }
-      const { context, page, priorities } = await openGrid(false);
+      const { context, page, priorities, streams } = await openGrid(false);
       await drawn(page);
       if (SHARED) {
         await page.waitForFunction(
@@ -524,6 +531,7 @@ try {
         { editorChunk, wasm },
       );
       sample.variant = variant.name;
+      sample.streams = streams.length;
       // Chrome's network priority for the editor chunk and the WASM; in a
       // repeat visit the HTTP cache may answer without a request.
       sample.networkPriority = {
@@ -542,14 +550,14 @@ try {
   if (SHARED) {
     assert.deepEqual(report.errors, []);
     // A baseline build uses ordinary image GETs. Require at least one
-    // variant to exercise the stream in every round, never gate on latency.
+    // variant to use inline images in every round, never gate on latency.
     assert.ok(
       variants.some(({ name }) =>
         report.runs
           .filter((run) => run.variant === name)
           .every((run) => run.bundled === Math.min(PAGES, 5)),
       ),
-      "No viewer consistently streamed the leading images",
+      "No viewer consistently used inline data for the leading images",
     );
   }
   const median = (values) => {
@@ -564,6 +572,7 @@ try {
     visibleLoaded: median(runs.map((run) => run.visibleLoaded)),
     imageTransfers: median(runs.map((run) => run.imageTransfers)),
     rowLoaded: median(runs.map((run) => run.rowLoaded)),
+    streams: median(runs.map((run) => run.streams)),
     bundled: median(runs.map((run) => run.bundled)),
     toolsBytes: median(runs.map((run) => run.toolsBytes)),
     contentShown: median(runs.map((run) => run.contentShown)),
