@@ -256,15 +256,24 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   `features.json` and [`shared/code-languages.ts`](shared/code-languages.ts).
   Importing it throws when a mark or feature block has no agent syntax, so a
   new one can't reach people without reaching agents.
-- **Schema features:** every mark and block type that existed when Page10
-  launched is baseline. A later addition that older builds cannot safely edit names a feature id: a mark in
-  `marks.json`, a block type in [`model/features.json`](model/features.json).
-  A Page that uses one carries a stamp at its document root,
-  `schema: { features: [...] }`, sorted and never shrinking. Unstamped Pages
-  use only the baseline, so no Page10 document needs a migration.
-  Text color is optional formatting. It needs no stamp because older editors
-  keep unrecognized marks on existing text. They show the default text color
-  and may omit color when inserting text or exporting Markdown.
+- **Schema features** describe what a build must understand to edit a
+  document safely. Within a supported document format, the schema check
+  compares the document's required features with the build's capabilities.
+  Shipping a feature leaves existing documents unchanged. A writer adds a
+  requirement only when the document first uses that feature.
+
+  For example, applying text color leaves the feature list unchanged.
+  Older editors show the default color and preserve the mark on existing
+  text, though they may omit it on new text or in Markdown exports.
+  Inserting a horizontal rule adds `horizontal-rule` to the list.
+  A build missing that feature opens the Page read-only even if a later edit
+  removes the rule.
+
+  [`model/features.json`](model/features.json) lists feature IDs, block types
+  and attributes. Marks name their feature in [`model/marks.json`](model/marks.json).
+  Marks and block types without a feature are baseline. The document root
+  stores required IDs in `schema: { features: [...] }`, sorted and never
+  shrinking. An unstamped document uses only the baseline.
   [`model/schema-features.ts`](model/schema-features.ts) holds the rules:
 
   | Who | Rule |

@@ -151,17 +151,20 @@ records the node addresses agents use.
 - **Format 3 is the format production starts on.** Before production, a
   deployment changes format by deleting its old Pages and Projects (Trash and
   purge, then `delete_project`; sign-ins, grants and secrets stay). Once
-  people's documents are in format 3, no target that holds them is emptied: a
-  later stored change is additive under a schema feature, or a new format
-  number with a new document written from the old one.
-- **After format 3, older Pages stay readable and owners upgrade them in
-  place.** An older-format Page opens read-only (readable and copyable, not
-  editable), and its owner upgrades it with one action under the same Page.
-- **Additive changes stay in the document. Structural changes get a new
-  document.** New keys and node types layer onto existing documents, and
-  readers keep what they do not understand. Structural reshapes take a new
-  format number and a new document, following
+  people's documents are in format 3, never empty a target that holds them.
+- **Additive changes stay in the document.** A Page created by an earlier
+  build stays editable when the current build supports its format and
+  features. For the other direction, check what an older editor does with
+  new content. If it can safely preserve optional formatting such as text
+  color, no feature stamp is needed. If editing requires understanding the
+  addition, stamp the feature on first use. Builds missing that feature open
+  the affected Page read-only.
+- **Structural changes get a new format number.** Write a new document from
+  the old one, following
   [schema evolution and genesis](../../docs/adr/schema-evolution-and-genesis.md).
+  When a new format supersedes format 3, the plan is to serve older-format
+  Pages read-only, with copying available and a one-action upgrade for the
+  owner under the same Page.
 - **A Project moves by copy, through the agent edge.**
   `scripts/project-transfer.mjs` reads a Project from one target's `/mcp` and
   writes it to another's, copying content, titles, images, dataframes and the
