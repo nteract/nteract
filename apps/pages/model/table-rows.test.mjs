@@ -59,12 +59,15 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
   assert.equal(new Set([tableId, ...rowIds]).size, 5, "table and all 4 rows have distinct ids");
   assert.ok(rowIds.every((id) => typeof id === "string" && id.includes("@")));
 
+  const expectedRows = [
+    { node_id: rowIds[0], is_header: true },
+    ...rowIds.slice(1).map((node_id) => ({ node_id })),
+  ];
+  assert.deepEqual(entry.rows, expectedRows);
+
   // Reading by table_id returns the same unbounded rows alongside markdown.
   const byNode = projectReadContent(doc, { node_ids: [tableId] });
-  assert.deepEqual(
-    byNode.nodes[0].rows.map((r) => r.node_id),
-    rowIds,
-  );
+  assert.deepEqual(byNode.nodes[0].rows, expectedRows);
 
   // A row id reads that row alone; the outline carries its table.
   const byRow = projectReadContent(doc, { node_ids: [rowIds[1]] });
@@ -80,6 +83,7 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
     },
   ]);
   assert.deepEqual(byRow.blocks, []);
+  assert.deepEqual(byRow.outline[0].rows, expectedRows);
   assert.deepEqual(
     byRow.outline.map((e) => e.node_id),
     [tableId],
@@ -93,10 +97,7 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
   ]);
   const delta = projectReadChanges(after, { since_heads: baseHeads });
   assert.equal(delta.changes.length, 1);
-  assert.deepEqual(
-    delta.changes[0].rows.map((r) => r.node_id),
-    rowIds,
-  );
+  assert.deepEqual(delta.changes[0].rows, expectedRows);
 });
 
 test("row-scoped replace_match with column updates whole cells (including empty cells) and preserves row & table ids", () => {
@@ -598,6 +599,7 @@ test("a row read alone writes back unchanged: insert_markdown after it, and each
     heading_path: ["Tracker"],
     table: tableId,
     row: 0,
+    is_header: true,
     markdown: "| Item | Status \\| note | Owner |",
     cells: ["Item", "Status | note", "Owner"],
   });
@@ -609,7 +611,10 @@ test("a row read alone writes back unchanged: insert_markdown after it, and each
       { op: "insert_markdown", after_node_id: id, markdown: before.markdown },
     ]);
     const [fresh] = result.edits[0].nodes;
-    assert.deepEqual({ ...read(fresh, next), node_id: id, row }, before);
+    // Even a copy of the header is a data row at its new position.
+    const { is_header, ...original } = before;
+    assert.equal(is_header, row === 0 ? true : undefined);
+    assert.deepEqual({ ...read(fresh, next), node_id: id, row }, original);
     // Each cell, written whole by its column, leaves the row as it was.
     if (row === 0) continue;
     let rewritten = doc;
