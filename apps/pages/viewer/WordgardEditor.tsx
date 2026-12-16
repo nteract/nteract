@@ -43,6 +43,7 @@ import {
   tableKeys,
   selectedTable,
 } from "./wordgard-tables.ts";
+import { closeExpandedTable, expandedTable, tableMaximization } from "./wordgard-table-maximize.ts";
 import { TableMenu } from "./TableMenu.tsx";
 
 // The phone bar's table actions, by MobileBar TABLE_ACTIONS name.
@@ -208,6 +209,7 @@ export type EditorFormatSnapshot = {
   imageAlign: string;
   atom: "dataframe" | "chart" | "image" | null;
   table: boolean;
+  expandedTable: boolean;
   codeBlock: boolean;
   nodeSelected: boolean;
   style: string;
@@ -378,7 +380,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     commentable = editable,
     pickingParagraph = false,
     toolbarHost,
-    toolbarOpen = false,
+    toolbarOpen: pinned = false,
     threads,
     commentTarget,
     commentDraft,
@@ -433,6 +435,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const [imageStatus, setImageStatus] = useState(null as ImageUploadStatus | null);
   const [copyStatus, setCopyStatus] = useState(null as CopyStatusState | null);
   const [mobile, setMobile] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches);
+  // While the table fills the window, keep cell actions in its header.
+  // Phones already have the bottom bar. Leave the Page pin setting alone.
+  const toolbarOpen = format?.expandedTable ? editable && !mobile : pinned;
   const [barFocus, setBarFocus] = useState(false);
 
   const mobileBar: import("react").RefObject<HTMLDivElement | null> = useRef(null);
@@ -468,6 +473,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     if (!editor || !(canEdit || canComment) || !binding.current) return false;
     const selected = wordgardCommentSelection(replica, id, editor, binding.current.current.map);
     if (!selected) return false;
+    closeExpandedTable(editor);
     latest.current.onComment?.(selected);
     return true;
   }
@@ -535,7 +541,10 @@ export function WordgardEditor(props: WordgardEditorProps) {
       anchor: hit.pos + 1,
       head: hit.pos + hit.node.length - 1,
     });
-    if (selected) latest.current.onComment?.(selected, true);
+    if (selected) {
+      closeExpandedTable(editor);
+      latest.current.onComment?.(selected, true);
+    }
   }
 
   function openLink(position?: number) {
@@ -702,6 +711,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         ...wordgardMathEditing(),
         markdownShortcuts(),
         tables({ cellContent: "inline", cellSpanning: false }),
+        tableMaximization,
         tablePresentation,
         // Before the table keys: in a code block Tab indents.
         codeIndentation,
@@ -1083,7 +1093,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
         // it (wordgard.css), and the reading bar and image dot sit on its edges.
         const content = editor.contentDOM.getBoundingClientRect(),
           padding = getComputedStyle(editor.contentDOM);
-        const bounds = {
+        // The fixed table can extend well outside the inline text column.
+        // Only paint peers editing visible cells in this table over it.
+        const activeTable = editor.state.field(expandedTable);
+        const scroller =
+          activeTable === null
+            ? null
+            : editor.nodeDOM(activeTable)?.querySelector(".pages-table-scroll");
+        const bounds = scroller?.getBoundingClientRect() ?? {
           top: content.top,
           bottom: content.bottom,
           left: content.left + parseFloat(padding.paddingLeft),
@@ -1117,6 +1134,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
               message?: string;
             };
             try {
+              if (activeTable !== null && (!scroller || peer.type !== "caret")) return [];
               if (peer.type === "dot")
                 return [
                   { ...peer, left: bounds.right - origin.left, top: bounds.top - origin.top },
@@ -1153,7 +1171,23 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 }
               }
               if (!rect) return [];
+              if (scroller) {
+                // A sticky header or frozen column may cover a body cell.
+                // Hit-test the peer's own cell, not just the scroll viewport.
+                if (peer.position == null) return [];
+                const cell = editor.state.doc.resolve(peer.position).textblockParent;
+                const element = cell && editor.nodeDOM(cell.before);
+                if (
+                  !element ||
+                  !scroller.contains(element) ||
+                  !element.contains(
+                    document.elementFromPoint(rect.left, rect.top + rect.height / 2),
+                  )
+                )
+                  return [];
+              }
               if (
+                !scroller &&
                 motion &&
                 article &&
                 peer.tag === "agent" &&
@@ -1355,6 +1389,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 ? "image"
                 : null,
         table: !!selectedTable(state),
+        expandedTable: state.field(expandedTable) !== null,
         // A selection inside one code block. Code text carries no marks
         // (wordgardCodeNewlines), so the mark controls don't apply. `code`
         // itself is the inline code mark's state.
@@ -1460,7 +1495,10 @@ export function WordgardEditor(props: WordgardEditorProps) {
         return;
       const coords = editor.posAtCoords({ x: event.clientX, y: event.clientY });
       const thread = coords ? collab.commentAtPosition(coords.pos) : null;
-      if (thread) latest.current.onRevealComment?.(thread, "passage");
+      if (thread) {
+        closeExpandedTable(editor);
+        latest.current.onRevealComment?.(thread, "passage");
+      }
     };
     // A middle click fires auxclick, not click.
 
@@ -1913,27 +1951,31 @@ export function WordgardEditor(props: WordgardEditorProps) {
                         : "Block"}
                 </span>
                 {format.image && imageAlignmentControl}
-                {toolbarOpen && insertImageButton}
+                {toolbarOpen && !format?.expandedTable && insertImageButton}
                 {formatButton(commentControl)}
               </>
             ) : (
               <>
-                <select
-                  className="toolbar-select"
-                  aria-label="Text style"
-                  disabled={!editable || format?.table}
-                  value={format?.style ?? "p"}
-                  onChange={(event) =>
-                    run(event.target.value === "code" ? "code-block" : event.target.value)
-                  }
-                >
-                  {styles.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <span className="toolbar-separator" role="separator" />
+                {!format?.expandedTable && (
+                  <>
+                    <select
+                      className="toolbar-select"
+                      aria-label="Text style"
+                      disabled={!editable || format?.table}
+                      value={format?.style ?? "p"}
+                      onChange={(event) =>
+                        run(event.target.value === "code" ? "code-block" : event.target.value)
+                      }
+                    >
+                      {styles.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="toolbar-separator" role="separator" />
+                  </>
+                )}
                 {/* In a code block the text style and Comment are what apply. */}
                 {!format?.codeBlock &&
                   markControls.map((control) => (
@@ -1950,7 +1992,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
                       )}
                     </Fragment>
                   ))}
-                {toolbarOpen && listControls.map(formatButton)}
+                {toolbarOpen && !format?.expandedTable && listControls.map(formatButton)}
                 {(toolbarOpen || format?.table) && (
                   <>
                     <span className="toolbar-separator" role="separator" />
@@ -1962,7 +2004,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
                     />
                   </>
                 )}
-                {toolbarOpen && insertImageButton}
+                {toolbarOpen && !format?.expandedTable && insertImageButton}
                 {formatButton(commentControl)}
               </>
             )}
