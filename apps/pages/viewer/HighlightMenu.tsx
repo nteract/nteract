@@ -1,5 +1,6 @@
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { textColorAttributes } from "../model/marks.ts";
 import { Baseline } from "lucide-react";
 import { ColorPalette, type ColorState, type PickColor } from "./ColorPalette.tsx";
 export type MenuPosition = { left: number; top: number };
@@ -75,34 +76,6 @@ export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) 
       close(true);
       return;
     }
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
-      return;
-    event.preventDefault();
-    // The portal is a React child of the toolbar, which also handles arrows.
-    event.stopPropagation();
-    const items = menu.current ? [...menu.current.querySelectorAll("button:not(:disabled)")] : [];
-    const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
-    const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
-    if (vertical) {
-      const rows = menu.current?.querySelectorAll('[role="group"]');
-      if (!rows || rows.length !== 2) return;
-      const row = rows[0].contains(document.activeElement) ? 0 : 1;
-      const column = [...rows[row].querySelectorAll("button")].findIndex(
-        (button) => button === document.activeElement,
-      );
-      const other = rows[1 - row].querySelectorAll("button");
-      other[Math.min(column, other.length - 1)]?.focus();
-      return;
-    }
-    const forward = event.key === "ArrowRight";
-    const next = items[
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? items.length - 1
-          : (index + (forward ? 1 : -1) + items.length) % items.length
-    ] as HTMLElement | undefined;
-    next?.focus();
   }
   const swatch = current && !current.startsWith("#") ? current : null;
 
@@ -125,7 +98,11 @@ export function HighlightMenu({ format, editable, onPick }: HighlightMenuProps) 
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => (open ? close(true) : setOpen(true))}
       >
-        <Baseline data-text-color={format?.textColor ?? undefined} size={18} aria-hidden="true" />
+        <Baseline
+          {...(format?.textColor ? textColorAttributes(format.textColor) : {})}
+          size={18}
+          aria-hidden="true"
+        />
       </button>
       {open &&
         createPortal(

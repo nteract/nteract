@@ -1404,8 +1404,8 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | \`insert_image\` / \`set_image\` | Place or update an image (see Images guide). |
 | \`insert_node\` | Place a \`dataframe\` or \`view\` node after \`after_node_id\`. |
 
-Use \`"add":{"color":"red"}\` for text (or \`light-red\` for less emphasis) and
-\`"add":{"highlight":"red"}\` for a background. Clear just the text color with \`"remove":["color"]\`.
+Text \`{"color":"red"}\`, softer \`{"color":"red","variant":"light"}\`, background
+\`{"highlight":"red"}\`. Clear text color with \`"remove":["color"]\`.
 
 For repeated +12% values, skip the header (\`rows[0]\`). Pass row IDs to
 \`read_page\` in \`node_ids\` and verify the row label (here in \`cells[0]\`) before coloring.

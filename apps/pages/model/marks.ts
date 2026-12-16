@@ -29,9 +29,23 @@ function palette(name: string) {
   return Object.freeze([...rule.enum]);
 }
 export const HIGHLIGHT_COLORS = palette("highlight");
-export const TEXT_COLORS = palette("color");
+// Color and variant travel as one mark, so a concurrent recolor cannot
+// inherit a different writer's variant. Keep the original stored values.
+const storedColors = palette("color");
+export const TEXT_COLORS = Object.freeze(
+  storedColors.filter((color) => color !== "muted" && !color.startsWith("light-")),
+);
 export function isTextColor(value: unknown): value is string {
-  return typeof value === "string" && TEXT_COLORS.includes(value);
+  return typeof value === "string" && storedColors.includes(value);
+}
+
+export function textColorAttributes(value: unknown): Record<string, string> {
+  if (!isTextColor(value)) throw Error("Invalid color mark value");
+  if (TEXT_COLORS.includes(value)) return { "data-text-color": value };
+  return {
+    "data-text-color": value === "muted" ? "gray" : value.slice("light-".length),
+    "data-variant": "light",
+  };
 }
 export const DEFAULT_HIGHLIGHT = HIGHLIGHT_COLORS[0];
 
@@ -147,11 +161,13 @@ export function validateMarkValue(name: string, value: unknown): void {
 /**
  * Normalize caller input (API or Markdown import) for a text or highlight color.
  */
-export function normalizeTextColor(value: unknown): string {
-  return decodeMarkValue(
-    "color",
-    typeof value === "string" ? value.trim().toLowerCase() : value,
-  ) as string;
+export function normalizeTextColor(value: unknown, variant?: unknown): string {
+  const color = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (typeof color !== "string" || !TEXT_COLORS.includes(color))
+    throw Error("Invalid color mark value");
+  if (variant === undefined) return color;
+  if (variant !== "light") throw Error('Text color variant must be "light"');
+  return decodeMarkValue("color", color === "gray" ? "muted" : "light-" + color) as string;
 }
 export function normalizeHighlight(value: unknown): string {
   const color = typeof value === "string" ? value.trim().toLowerCase() : value;
@@ -193,5 +209,11 @@ export function formatAddSchema(): {
           .map(([key]) => key),
       };
   }
+  properties.color = { type: "string", enum: TEXT_COLORS };
+  properties.variant = {
+    type: "string",
+    enum: ["light"],
+    description: "Only with color. Omit for the regular shade.",
+  };
   return { type: "object", properties, minProperties: 1 };
 }

@@ -1,5 +1,5 @@
 import { GardSelection } from "wordgard/state";
-import { DEFAULT_HIGHLIGHT, normalizeHighlight, normalizeTextColor } from "../model/marks.ts";
+import { DEFAULT_HIGHLIGHT, normalizeHighlight, decodeMarkValue } from "../model/marks.ts";
 import { PagesHighlight, PagesTextColor } from "./wordgard-model.ts";
 
 export type GardState = import("wordgard/state").GardState;
@@ -111,7 +111,7 @@ export const {
   selectionColor: selectionTextColor,
   setColor: setTextColor,
   clearColor: clearTextColor,
-} = colorCommands(PagesTextColor, normalizeTextColor);
+} = colorCommands(PagesTextColor, (value) => decodeMarkValue("color", value) as string);
 
 /**
  * Wordgard command for the keyboard shortcut: clear a uniform highlight,

@@ -47,7 +47,7 @@ import type { Subscription } from "rxjs";
 import { orderedBlockIds } from "../model/order.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { noteBody, referencedFootnotes } from "../model/footnotes.ts";
-import { isTextColor } from "../model/marks.ts";
+import { isTextColor, textColorAttributes } from "../model/marks.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { VIEW_BLOCK, validViewId } from "../shared/views.ts";
 import {
@@ -236,7 +236,8 @@ function footnoteBody(document: Document, doc: A.Doc<PageDoc>, id: string): Node
     let node: Node = document.createTextNode(String(span.value));
     if (isTextColor(marks.color)) {
       const span = document.createElement("span");
-      span.dataset.textColor = marks.color;
+      for (const [key, value] of Object.entries(textColorAttributes(marks.color)))
+        span.setAttribute(key, value);
       span.append(node);
       node = span;
     }

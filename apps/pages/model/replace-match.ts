@@ -1023,14 +1023,17 @@ export function formatMarks(add: unknown): Record<string, A.MarkValue> {
   if (add === undefined) return {};
   if (!add || typeof add !== "object" || Array.isArray(add))
     throw refused("field_invalid", "add must map mark names to values", "add");
+  const { variant, ...marks } = add as Record<string, unknown>;
+  if (variant !== undefined && !Object.hasOwn(marks, "color"))
+    throw refused("field_invalid", "variant requires a text color in add", "add");
   return Object.fromEntries(
-    Object.entries(add as Record<string, unknown>).map(([name, value]) => {
+    Object.entries(marks).map(([name, value]) => {
       if (!isKnownMark(name))
         throw refused("field_invalid", `Unsupported rich mark: ${name}`, "add");
       const rule = markSpec(name).value;
       if (rule.type === "flag" && value !== true)
         throw refused("field_invalid", `${name} takes the value true`, "add");
-      if (name === "color") return [name, normalizeTextColor(value)];
+      if (name === "color") return [name, normalizeTextColor(value, variant)];
       if (name === "highlight") return [name, normalizeHighlight(value)];
       return [name, encodeMarkValue(name, value)];
     }),

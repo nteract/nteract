@@ -2593,40 +2593,52 @@ html:has(main.workspace.document) {
   font-weight: 500;
   white-space: nowrap;
 }
-.project-chit[data-accent="1"],
-.project-popover-row[data-accent="1"],
-.library-project-banner[data-accent="1"],
-.library-matching-project[data-accent="1"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="1"] {
   --project-accent: var(--chart-1);
 }
-.project-chit[data-accent="2"],
-.project-popover-row[data-accent="2"],
-.library-project-banner[data-accent="2"],
-.library-matching-project[data-accent="2"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="2"] {
   --project-accent: var(--chart-2);
 }
-.project-chit[data-accent="3"],
-.project-popover-row[data-accent="3"],
-.library-project-banner[data-accent="3"],
-.library-matching-project[data-accent="3"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="3"] {
   --project-accent: var(--chart-3);
 }
-.project-chit[data-accent="4"],
-.project-popover-row[data-accent="4"],
-.library-project-banner[data-accent="4"],
-.library-matching-project[data-accent="4"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="4"] {
   --project-accent: var(--chart-4);
 }
-.project-chit[data-accent="5"],
-.project-popover-row[data-accent="5"],
-.library-project-banner[data-accent="5"],
-.library-matching-project[data-accent="5"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="5"] {
   --project-accent: var(--chart-5);
 }
-.project-chit[data-accent="6"],
-.project-popover-row[data-accent="6"],
-.library-project-banner[data-accent="6"],
-.library-matching-project[data-accent="6"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="6"] {
   --project-accent: var(--chart-6);
 }
 .project-chit-dot {
@@ -3293,14 +3305,16 @@ a.library-matching-project-link:hover {
   border-radius: 3px;
   background: var(--group-bar);
 }
-.library-group-heading[data-accent="1"],
-.library-group-heading[data-accent="2"],
-.library-group-heading[data-accent="3"],
-.library-group-heading[data-accent="4"],
-.library-group-heading[data-accent="5"],
-.library-group-heading[data-accent="6"],
-.library-group-heading[data-accent="shared"],
-.library-group-heading[data-accent="device"] {
+.library-group-heading:is(
+  [data-accent="1"],
+  [data-accent="2"],
+  [data-accent="3"],
+  [data-accent="4"],
+  [data-accent="5"],
+  [data-accent="6"],
+  [data-accent="shared"],
+  [data-accent="device"]
+) {
   --group-bar: var(--group-accent);
 }
 .library-group-heading[data-accent="1"] {

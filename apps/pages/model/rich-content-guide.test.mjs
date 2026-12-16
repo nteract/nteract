@@ -71,14 +71,13 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms/ri
     .items.properties;
   assert.deepEqual(fields.add.properties.color.enum, [
     "red",
-    "light-red",
     "orange",
     "green",
     "blue",
     "purple",
     "gray",
-    "muted",
   ]);
+  assert.deepEqual(fields.add.properties.variant.enum, ["light"]);
   assert.ok(fields.remove.items.enum.includes("color"));
 });
 
@@ -125,10 +124,10 @@ test("/llms/rich-content.txt has the rich content section with the language menu
   const guide = agentSubGuide("/llms/rich-content.txt", env);
   const editing = agentSubGuide("/llms/editing.txt", env);
   assert.ok(guide.includes(richContentGuide()));
-  assert.match(guide, /gray, muted/);
+  assert.match(guide, /data-text-color="green" data-variant="light"/);
   assert.ok(editing.includes('{"color":"red"}'));
   assert.ok(editing.includes('{"highlight":"red"}'));
-  assert.ok(editing.includes("light-red"));
+  assert.ok(editing.includes('{"color":"red","variant":"light"}'));
   assert.ok(editing.includes("rows[0]"));
   assert.ok(editing.includes("cells[0]"));
   for (const language of CODE_LANGUAGES) assert.ok(guide.includes(language), language);

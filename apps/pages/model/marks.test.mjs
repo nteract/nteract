@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import {
   MARK_NAMES,
+  TEXT_COLORS,
   HIGHLIGHT_COLORS,
   decodeMarkValue,
   encodeMarkValue,
@@ -69,7 +70,7 @@ test("every consumer derives its mark list from the registry", () => {
     perMarkExpand: { link: "none", code: "none" },
   });
   assert.equal(expand, updateSpansConfig);
-  assert.deepEqual(Object.keys(formatAddSchema().properties), MARK_NAMES);
+  assert.deepEqual(Object.keys(formatAddSchema().properties), [...MARK_NAMES, "variant"]);
 });
 
 test("mark values validate against the registry shapes", () => {
@@ -353,6 +354,11 @@ test("format_match links text and rejects unsafe or unknown marks", () => {
   fail({ match_text: "docs", add: { link: { href: "javascript:alert(1)" } } }, /Invalid link/);
   fail({ match_text: "docs", add: { underline: true } }, /Unsupported rich mark/);
   fail({ match_text: "docs", add: { highlight: "teal" } }, /Invalid highlight/);
+  fail({ match_text: "docs", add: { variant: "light" } }, /variant requires/);
+  fail({ match_text: "docs", add: { highlight: "red", variant: "light" } }, /variant requires/);
+  fail({ match_text: "docs", add: { color: "green", variant: "bright" } }, /variant/);
+  fail({ match_text: "docs", add: { color: "light-green" } }, /Invalid color/);
+  fail({ match_text: "docs", remove: ["variant"] }, /Unsupported rich mark/);
   fail({ match_text: "docs", add: { strong: "yes" } }, /true/);
   fail({ match_text: "docs" }, /add or remove/);
   fail({ match_text: "docs", add: { em: true }, remove: ["em"] }, /both added and removed/);
@@ -435,7 +441,8 @@ test("colored table changes retain their sign, highlights and bold without requi
 });
 
 test("light red text and red highlights round trip independently", () => {
-  const source = '<span data-text-color="light-red">−4%</span> <mark data-color="red">−12%</mark>';
+  const source =
+    '<span data-text-color="red" data-variant="light">−4%</span> <mark data-color="red">−12%</mark>';
   const { doc, id } = fixture(source);
   assert.deepEqual(textMarks(doc, id), [
     ["−4%", { color: "light-red" }],
@@ -445,14 +452,15 @@ test("light red text and red highlights round trip independently", () => {
   assert.equal(blockMarkdown(doc.blocks[id]), source);
   assert.ok(!unsupportedMarkdown(source));
   const { properties } = formatAddSchema();
-  assert.ok(properties.color.enum.includes("light-red"));
+  assert.deepEqual(properties.color.enum, TEXT_COLORS);
+  assert.deepEqual(properties.variant.enum, ["light"]);
   assert.match("red", new RegExp(properties.highlight.pattern));
   assert.throws(() => decodeMarkValue("highlight", "light-red"));
 });
 
 test("muted and gray are distinct text colors that survive Markdown round trips", () => {
   const source =
-    '<span data-text-color="gray">Label</span> <span data-text-color="muted">Note</span>';
+    '<span data-text-color="gray">Label</span> <span data-text-color="gray" data-variant="light">Note</span>';
   const { doc, id } = fixture(source);
   assert.deepEqual(textMarks(doc, id), [
     ["Label", { color: "gray" }],
@@ -461,6 +469,35 @@ test("muted and gray are distinct text colors that survive Markdown round trips"
   ]);
   assert.equal(blockMarkdown(doc.blocks[id]), source);
   assert.throws(() => decodeMarkValue("highlight", "muted"));
+});
+
+test("each color and variant is one mark that can be reset without losing the hue", () => {
+  for (const color of TEXT_COLORS) {
+    const { doc, id } = fixture("**<mark>+4%</mark>**");
+    const op = { op: "format_match", node_id: nodeAddresses(doc, id)[0], match_text: "+4%" };
+    const light = apply(doc, [{ ...op, add: { color, variant: "light" } }]).after;
+    const value = color === "gray" ? "muted" : "light-" + color;
+    assert.deepEqual(textMarks(light, id), [
+      ["+4%", { strong: true, highlight: "yellow", color: value }],
+    ]);
+    assert.ok(
+      blockMarkdown(light.blocks[id]).includes(
+        `<span data-text-color="${color}" data-variant="light">+4%</span>`,
+      ),
+    );
+    assert.ok(markdownReproduces(light.blocks[id]));
+    const base = apply(light, [{ ...op, add: { color } }]).after;
+    assert.deepEqual(textMarks(base, id), [["+4%", { strong: true, highlight: "yellow", color }]]);
+    const cleared = apply(base, [{ ...op, remove: ["color"] }]).after;
+    assert.deepEqual(textMarks(cleared, id), [["+4%", { strong: true, highlight: "yellow" }]]);
+  }
+  for (const extra of [
+    'data-variant="bold"',
+    'data-variant=""',
+    'data-variant="light" onclick="bad()"',
+  ]) {
+    assert.ok(unsupportedMarkdown(`<span data-text-color="red" ${extra}>−4%</span>`));
+  }
 });
 
 test("format_match changes only the requested color and keeps old editors writable", () => {

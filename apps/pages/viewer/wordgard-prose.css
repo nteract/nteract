@@ -5,41 +5,52 @@
 [data-text-color="red"] {
   --ink-hue: 25;
   --ink-dark: rgb(255 83 79);
-}
-[data-text-color="light-red"] {
-  --ink-hue: 18;
-  --ink-chroma: 0.12;
-  --ink-light: 0.55;
-  --ink-dark: rgb(255 152 144);
-  --ink-highlight: 0.39;
-  --ink-custom: 0.29;
+  --soft: rgb(172 81 87);
+  --soft-dark: rgb(255 152 144);
 }
 [data-text-color="orange"] {
   --ink-hue: 52;
+  --soft: rgb(160 78 38);
+  --soft-dark: rgb(255 194 155);
 }
 [data-text-color="green"] {
   --ink-hue: 151;
+  --soft: rgb(64 127 84);
+  --soft-dark: rgb(162 223 179);
 }
 [data-text-color="blue"] {
   --ink-hue: 255;
+  --soft: rgb(57 108 159);
+  --soft-dark: rgb(169 210 255);
 }
 [data-text-color="purple"] {
   --ink-hue: 305;
+  --soft: rgb(132 88 157);
+  --soft-dark: rgb(224 197 252);
 }
 [data-text-color="gray"] {
   --ink-hue: 255;
   --ink-chroma: 0.018;
-}
-[data-text-color="muted"] {
-  --ink-hue: 0;
-  --ink-chroma: 0;
-  --ink-light: 0.545;
-  --ink-dark: oklch(0.683 0 0);
-  --ink-highlight: 0.4;
-  --ink-custom: 0.3;
+  --soft: rgb(112 112 112);
+  --soft-dark: rgb(153 153 153);
 }
 [data-text-color] {
-  color: oklch(var(--ink-light, 0.48) var(--ink-chroma, 0.16) var(--ink-hue));
+  color: oklch(0.48 var(--ink-chroma, 0.16) var(--ink-hue));
+}
+[data-text-color][data-variant="light"] {
+  color: var(--soft);
+  --ink-dark: var(--soft-dark);
+  --ink-chroma: 0.12;
+  --ink-highlight: 0.39;
+  --ink-custom: 0.29;
+}
+[data-text-color="red"][data-variant="light"] {
+  --ink-hue: 18;
+}
+[data-text-color="gray"][data-variant="light"] {
+  --ink-chroma: 0;
+  --ink-highlight: 0.4;
+  --ink-custom: 0.3;
 }
 :root.dark [data-text-color] {
   color: var(--ink-dark, oklch(0.8 var(--ink-chroma, 0.14) var(--ink-hue)));

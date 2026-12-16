@@ -108,7 +108,20 @@ export function pageTreeArbitrary({
       strike: fc.boolean(),
       link,
       ...(textColors
-        ? { color: fc.constantFrom(null, "green", "red", "light-red", "gray", "muted") }
+        ? {
+            color: fc.constantFrom(
+              null,
+              "green",
+              "red",
+              "light-red",
+              "light-orange",
+              "light-blue",
+              "light-green",
+              "light-purple",
+              "gray",
+              "muted",
+            ),
+          }
         : {}),
       highlight: fc.constantFrom(
         null,

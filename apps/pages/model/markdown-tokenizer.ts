@@ -305,7 +305,7 @@ const HIGHLIGHT_OPEN =
   /^<mark(?:[ \t\r\n]+data-color[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)'))?[ \t\r\n]*>/i;
 const HIGHLIGHT_CLOSE = /^<\/mark[ \t\r\n]*>/i;
 const TEXT_COLOR_OPEN =
-  /^<span[ \t\r\n]+data-text-color[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)')[ \t\r\n]*>/i;
+  /^<span[ \t\r\n]+data-text-color[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)')(?:[ \t\r\n]+data-variant[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)'))?[ \t\r\n]*>/i;
 const TEXT_COLOR_CLOSE = /^<\/span[ \t\r\n]*>/i;
 const colorTags = [
   {
@@ -335,7 +335,7 @@ export function colorTag(source: string) {
           name,
           tag,
           markup: open[0],
-          color: normalize(open[1] ?? open[2] ?? DEFAULT_HIGHLIGHT),
+          color: normalize(open[1] ?? open[2] ?? DEFAULT_HIGHLIGHT, open[3] ?? open[4]),
         };
       } catch {
         return null;

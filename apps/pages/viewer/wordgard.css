@@ -1487,6 +1487,12 @@
   display: grid;
   grid-template-columns: repeat(var(--swatch-columns), minmax(0, 1fr));
 }
+.pages-color-palette .light-label {
+  align-self: center;
+  text-align: center;
+  font: 500 11px/1.4 system-ui;
+  color: var(--muted-foreground);
+}
 .pages-color-palette .color-options button {
   display: inline-flex;
   align-items: center;

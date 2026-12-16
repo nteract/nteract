@@ -9,7 +9,7 @@ import { dataframeLine } from "../shared/dataset-assets.ts";
 // model/markdown-serializer.test.mjs pins it byte for byte against a frozen
 // corpus. A change to any rule here changes what agents read and write back.
 //
-import { MARK_REGISTRY } from "./marks.ts";
+import { MARK_REGISTRY, textColorAttributes } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
@@ -215,7 +215,11 @@ const MARKS: Record<SerialMarkName, SerialMarkSpec> = {
   // them inside it makes a strong run reopen after </mark> with a leading
   // space, which Markdown reads as literal asterisks.
   color: {
-    open: (_state, mark) => '<span data-text-color="' + mark.value + '">',
+    open: (_state, mark) => {
+      const attrs = textColorAttributes(mark.value);
+      const variant = attrs["data-variant"] ? ' data-variant="light"' : "";
+      return `<span data-text-color="${attrs["data-text-color"]}"${variant}>`;
+    },
     close: "</span>",
   },
   highlight: { open: (_state, mark) => `<mark data-color="${mark.value}">`, close: "</mark>" },

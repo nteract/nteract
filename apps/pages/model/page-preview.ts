@@ -9,7 +9,7 @@ import { computeTableLayout } from "./table-layout.ts";
 import { readChildren, readKind } from "./native-read.ts";
 import { surfaceRead } from "./page-surface-read.ts";
 import { orderedBlockIds } from "./order.ts";
-import { MARK_REGISTRY, safeUrl } from "./marks.ts";
+import { MARK_REGISTRY, safeUrl, textColorAttributes } from "./marks.ts";
 import { unknownNodeNotice } from "./richtext-notices.ts";
 import { Leaf, Mark } from "wordgard/doc";
 import {
@@ -104,8 +104,7 @@ export function renderNode(
           : [["span", {}, ...content]];
       } else if (name === "highlight")
         content = [["mark", { "data-highlight": mark.value }, ...content]];
-      else if (name === "color")
-        content = [["span", { "data-text-color": mark.value }, ...content]];
+      else if (name === "color") content = [["span", textColorAttributes(mark.value), ...content]];
       else if (name === "foreign") content = [["span", { "data-unknown-mark": true }, ...content]];
       else if (name) content = [[name === "strike" ? "s" : name, {}, ...content]];
     }

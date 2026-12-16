@@ -454,7 +454,7 @@ test("a table at the start of a paste keeps its first cell after text", (t) => {
 test("Pages text colors survive HTML paste and arbitrary styles stay out", (t) => {
   const stored = pasteHTML(
     t,
-    '<p><span data-text-color="green">+12%</span> <span data-text-color="red;background:lime">bad</span></p>',
+    '<p><span data-text-color="green">+12%</span> <span data-text-color="green" data-variant="light">+4%</span> <span data-text-color="red" data-variant="unknown">bad</span> <span data-text-color="red;background:lime">bad</span></p>',
   );
   const runs = [];
   stored.iterate((node) => {
@@ -462,7 +462,9 @@ test("Pages text colors survive HTML paste and arbitrary styles stay out", (t) =
   });
   assert.deepEqual(runs, [
     ["+12%", "green"],
-    [" bad", null],
+    [" ", null],
+    ["+4%", "light-green"],
+    [" bad bad", null],
   ]);
 });
 

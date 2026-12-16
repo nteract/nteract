@@ -181,6 +181,10 @@ try {
   await expect(a.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
   await a.keyboard.press("ArrowRight");
   await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitemradio", { name: "Light red text" })).toBeFocused();
+  await a.keyboard.press("ArrowUp");
+  await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
   await a.keyboard.press("Shift+Tab");
   await expect(colors).toHaveAttribute("aria-expanded", "false");
   await expect(close).toBeVisible();
@@ -196,14 +200,18 @@ try {
   await chooseColor("Yellow highlight");
   await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
   await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Light green text");
+  await expect(green(b)).toHaveAttribute("data-variant", "light");
+  await chooseColor("Green text");
+  await expect(green(b)).not.toHaveAttribute("data-variant", "light");
   await chooseColor("Light red text");
-  const lightRed = cell(b, 1, 1).locator('[data-text-color="light-red"]');
+  const lightRed = cell(b, 1, 1).locator('[data-text-color="red"][data-variant="light"]');
   await expect(lightRed).toHaveText("Ready");
   await chooseColor("Red highlight");
   await expect(cell(b, 1, 1).locator('mark[data-highlight="red"]')).toHaveText("Ready");
   await expect(lightRed).toHaveText("Ready");
-  await chooseColor("Muted text");
-  const muted = cell(b, 1, 1).locator('[data-text-color="muted"]');
+  await chooseColor("Light gray text");
+  const muted = cell(b, 1, 1).locator('[data-text-color="gray"][data-variant="light"]');
   await expect(muted).toHaveText("Ready");
   await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
   await chooseColor("Default text color");
@@ -506,11 +514,20 @@ try {
   await phone.getByRole("button", { name: "More formatting" }).tap();
   await colorItem.tap();
   await phone.screenshot({ path: output + "/table-colors-touch.png" });
-  const mutedOption = phone.getByRole("menuitemradio", { name: "Muted text" });
+  const primaryGreen = phone.getByRole("menuitemradio", { name: "Green text", exact: true });
+  const softGreen = phone.getByRole("menuitemradio", { name: "Light green text" });
+  const top = await primaryGreen.boundingBox();
+  const bottom = await softGreen.boundingBox();
+  await expect(softGreen).toBeInViewport({ ratio: 1 });
+  if (!top || !bottom || top.x !== bottom.x || top.y >= bottom.y)
+    throw Error("Green swatches must line up vertically");
+  const mutedOption = phone.getByRole("menuitemradio", { name: "Light gray text" });
   await expect(mutedOption).toBeInViewport({ ratio: 1 });
   await mutedOption.tap();
   await phone.keyboard.insertText(" preview");
-  await expect(cell(b, 2, 0).locator('[data-text-color="muted"]')).toHaveText("preview");
+  await expect(cell(b, 2, 0).locator('[data-text-color="gray"][data-variant="light"]')).toHaveText(
+    "preview",
+  );
   await expect(cell(phone, 2, 0)).toHaveText("Notebook preview");
   await expect(cell(b, 2, 0)).toHaveText("Notebook preview");
   await expect(phoneClose).toBeVisible();

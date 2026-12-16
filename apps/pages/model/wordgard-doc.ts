@@ -46,7 +46,8 @@ import {
 
 import {
   DEFAULT_HIGHLIGHT,
-  isTextColor,
+  normalizeTextColor,
+  textColorAttributes,
   MARK_NAMES,
   decodeMarkValue,
   encodeMarkValue,
@@ -176,10 +177,16 @@ export const PagesTextColor = Mark.Type.define<string>("PagesTextColor", {
   shape: {
     element: "span",
     selector: "span[data-text-color]",
-    attributes: (value) => ({ "data-text-color": value }),
+    attributes: textColorAttributes,
     readElement(element) {
-      const value = element.getAttribute("data-text-color");
-      return isTextColor(value) ? value : parse.Reject;
+      try {
+        return normalizeTextColor(
+          element.getAttribute("data-text-color"),
+          element.getAttribute("data-variant") ?? undefined,
+        );
+      } catch {
+        return parse.Reject;
+      }
     },
   },
 });

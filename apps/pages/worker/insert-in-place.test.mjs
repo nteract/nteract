@@ -243,12 +243,23 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
     );
   const original = page.blocks[0].markdown;
   assert.ok(original.includes(markdown));
-  for (const color of ["green", "blue", "gray", "muted", "light-red"]) {
-    await format({ add: { color } });
+  for (const add of [
+    { color: "green" },
+    { color: "green", variant: "light" },
+    { color: "green" },
+    { color: "blue" },
+    { color: "gray" },
+    { color: "gray", variant: "light" },
+    { color: "red", variant: "light" },
+  ]) {
+    await format({ add });
     page = await call("read_page", {});
     assert.equal(
       page.blocks[0].markdown,
-      original.replace("+12%", `<span data-text-color="${color}">+12%</span>`),
+      original.replace(
+        "+12%",
+        `<span data-text-color="${add.color}"${add.variant ? ' data-variant="light"' : ""}>+12%</span>`,
+      ),
     );
   }
   await format({ remove: ["color"], add: { highlight: "red" } });
@@ -260,6 +271,8 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
   await format({ remove: ["highlight"] });
   page = await call("read_page", {});
   assert.equal(page.blocks[0].markdown, original);
+  await format({ add: { variant: "light" } }, { ok: false });
+  await format({ add: { color: "green", variant: "dark" } }, { ok: false });
   await format({ add: { color: "#ffffff" } }, { ok: false });
   assert.equal((await call("read_page", {})).blocks[0].markdown, original);
 });

@@ -108,7 +108,7 @@ export function pageLinks() {
 export function markdownSyntax() {
   return [
     "Pages stores Markdown as native rich text:",
-    `- **Inline marks:** ${join(inlineList())}. Text colors: ${TEXT_COLORS.join(", ")}. Use gray for secondary labels and muted for quieter notes. Background highlights: ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb.`,
+    `- **Inline marks:** ${join(inlineList())}. Text colors: ${TEXT_COLORS.join(", ")}. Each has a lighter variant, e.g. <span data-text-color="green" data-variant="light">+4%</span>. Use light gray for muted notes. Background highlights: ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb.`,
     `- **Blocks:** ${join(blockList())}.`,
     `- **Diagrams:** ${diagram}.`,
     `- **Links:** ${headingLinks()} ${pageLinks()}`,
@@ -120,7 +120,7 @@ export function markdownSyntax() {
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Pages Markdown: ${MARK_SYNTAX.color} (${TEXT_COLORS.join("/")}), ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, [text](#anchor) heading links, autolinks <https://…/p/<id>> or <https://…/project/<id>> (live chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline, $$ display. <Icon name="…" /> in guide; other raw HTML fails with unsupported_markdown (escape < with \\).`;
+  return `Pages Markdown: ${MARK_SYNTAX.color} (${TEXT_COLORS.join("/")}, optional data-variant="light"), ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, [text](#anchor) headings, autolinks <https://…/p/<id>> or <https://…/project/<id>> (live chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline, $$ display. <Icon name="…" /> in guide; other HTML: unsupported_markdown (escape < with \\).`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'
