@@ -81,7 +81,7 @@ async function checkLongOutline(page) {
   const list = outline.locator(".page-outline-list");
   const active = list.locator('[aria-current="location"]');
   const expectSection = async (number) => {
-    await expect(active).toHaveText(`Section ${number}`);
+    await expect(active).toHaveText(`Section ${number}`, { timeout: 15000 });
     await expect(active).toBeInViewport({ ratio: 1 });
   };
   const heading = (number) => page.locator("wg-content h2").nth(number - 1);
@@ -133,6 +133,30 @@ async function checkLongOutline(page) {
   await expect(active).toHaveText("Section 6");
   await page.setViewportSize({ width: 1728, height: 700 });
   await expectSection(6);
+
+  // A collaborator can move the same active heading below the fold without
+  // resizing the list. At scrollTop 0 the browser won't anchor the list for us.
+  await scrollToSection(17);
+  await heading(17).click();
+  await list.evaluate((ul) => {
+    ul.scrollTop = 0;
+  });
+  await expectSection(17);
+  const { revision } = await tool(page, "read_page", { page_id, include_content: false });
+  await tool(page, "edit_page", {
+    page_id,
+    revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      {
+        op: "insert_markdown",
+        after_node_id: null,
+        markdown: Array.from({ length: 8 }, (_, i) => `## Preface ${i + 1}`).join("\n\n"),
+      },
+    ],
+  });
+  await expect(list).toContainText("Preface 8");
+  await expectSection(17);
   checkpoint(
     "long outline follows deep links and section changes without overriding manual scrolling",
   );
