@@ -1134,7 +1134,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
               message?: string;
             };
             try {
-              if (activeTable !== null && peer.type !== "caret") return [];
+              if (activeTable !== null && (!scroller || peer.type !== "caret")) return [];
               if (peer.type === "dot")
                 return [
                   { ...peer, left: bounds.right - origin.left, top: bounds.top - origin.top },
