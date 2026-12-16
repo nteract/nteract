@@ -13,7 +13,45 @@ import { resolveDeploymentBrand, type DeploymentBrandEnv } from "./worker/deploy
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 
 export const CLAUDE_PLUGIN_PATH = "/connect/claude-plugin.zip";
-export const CLAUDE_PLUGIN_VERSION = "0.1.1";
+export const CLAUDE_PLUGIN_VERSION = "0.1.2";
+
+const KILO_DIRECTORY_URLS = {
+  supportUrl: "https://kilo.ai/support",
+  privacyPolicyUrl: "https://kilo.ai/privacy",
+  termsOfServiceUrl: "https://kilo.ai/terms",
+} as const;
+
+// Verbatim copy of repo-root LICENSE (enforced by test/claude-plugin.test.mjs)
+// because the Worker bundle runs without filesystem access.
+const PLUGIN_LICENSE_TEXT = `BSD 3-Clause License
+
+Copyright (c) 2024, runtimed
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+`;
 
 type PluginEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
   IdentityProviderEnvironment &
@@ -37,7 +75,12 @@ export function claudePluginFilename(origin: string): string {
   return `pages-${hostSlug(origin)}-plugin.zip`;
 }
 
-function pluginManifest(origin: string, displayName: string, hasBundledIcon: boolean) {
+function pluginManifest(
+  origin: string,
+  displayName: string,
+  hasBundledIcon: boolean,
+  isKiloDeployment: boolean,
+) {
   const host = new URL(origin).host;
   return {
     name: "pages",
@@ -50,6 +93,7 @@ function pluginManifest(origin: string, displayName: string, hasBundledIcon: boo
     },
     homepage: `${origin}/connect`,
     ...(origin.startsWith("https://") ? { documentationUrl: `${origin}/connect` } : {}),
+    ...(isKiloDeployment ? KILO_DIRECTORY_URLS : {}),
     repository: "https://github.com/nteract/nteract",
     license: "BSD-3-Clause",
     keywords: ["pages", "documents", "mcp", "nteract"],
@@ -154,10 +198,16 @@ export function claudePluginFiles(env: PluginEnvironment): ZipEntry[] {
   const brand = resolveDeploymentBrand(env);
   const displayName = brand.name ?? PRODUCT_NAME;
   const hasBundledIcon = brand.markUrl === null;
+  const isKiloDeployment = identityProvider(env).id === "kilo";
   const entries: ZipEntry[] = [
     {
       path: ".claude-plugin/plugin.json",
-      content: JSON.stringify(pluginManifest(origin, displayName, hasBundledIcon), null, 2) + "\n",
+      content:
+        JSON.stringify(
+          pluginManifest(origin, displayName, hasBundledIcon, isKiloDeployment),
+          null,
+          2,
+        ) + "\n",
     },
     {
       path: ".mcp.json",
@@ -170,6 +220,10 @@ export function claudePluginFiles(env: PluginEnvironment): ZipEntry[] {
     {
       path: "README.md",
       content: pluginReadmeMarkdown(origin, displayName),
+    },
+    {
+      path: "LICENSE",
+      content: PLUGIN_LICENSE_TEXT,
     },
   ];
   if (hasBundledIcon) {
