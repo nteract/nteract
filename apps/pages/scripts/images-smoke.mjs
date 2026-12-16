@@ -157,7 +157,7 @@ async function imageEvent(page, kind, base64, name) {
 try {
   owner = await signIn("dev@localhost");
   editor = await signIn("alice@localhost", { hasTouch: true });
-  viewer = await signIn("bob@localhost");
+  viewer = await signIn("bob@localhost", { hasTouch: true });
   pageId = await createPage("Private images qualification");
   report.pageId = pageId;
   await access({ action: "invite", email: "alice@localhost", role: "editor" });
@@ -488,8 +488,12 @@ try {
     await shared.close();
   }
 
-  await owner.keyboard.press("Escape");
+  const stage = imageViewer.locator(".diagram-viewer-stage");
+  await stage.click(); // Center of the fitted image.
+  await expect(imageViewer).toBeVisible();
+  await stage.click({ position: { x: 40, y: 40 } });
   await expect(imageViewer).toHaveCount(0);
+  await expect.poll(() => new URL(owner.url()).searchParams.has("image")).toBe(false);
   // While editing, a double-click expands too, and Escape still reaches the viewer.
   await images(owner).first().dblclick();
   await expect(imageViewer.locator(".diagram-viewer-content > img")).toBeVisible();
@@ -681,6 +685,19 @@ try {
   await expect(viewer.locator("dialog.diagram-viewer .diagram-viewer-content > img")).toBeVisible();
   await viewer.keyboard.press("Escape");
   await expect(viewer.locator("dialog.diagram-viewer")).toHaveCount(0);
+  await expect.poll(() => new URL(viewer.url()).searchParams.has("image")).toBe(false);
+  // On a phone the reader can dismiss the image even if the Close button is covered.
+  await viewer.setViewportSize({ width: 390, height: 844 });
+  await images(viewer).first().tap();
+  const phoneViewer = viewer.locator("dialog.diagram-viewer");
+  await expect(phoneViewer.locator(".diagram-viewer-content > img")).toBeVisible();
+  await viewer.screenshot({ path: `${output}/image-expanded-phone.png` });
+  const phoneStage = phoneViewer.locator(".diagram-viewer-stage");
+  await phoneStage.tap();
+  await expect(phoneViewer).toBeVisible();
+  await phoneStage.tap({ position: { x: 195, y: 100 } });
+  await expect(phoneViewer).toHaveCount(0);
+  await expect.poll(() => new URL(viewer.url()).searchParams.has("image")).toBe(false);
   await owner.screenshot({ path: `${output}/images-wide.png`, fullPage: true });
   await owner.setViewportSize({ width: 390, height: 844 });
   await images(owner).first().scrollIntoViewIfNeeded();
