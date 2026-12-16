@@ -533,8 +533,10 @@ function PageSharing({
               />
             )}
             {active === "share" && feedback}
-            {loading && !showInvite && (
-              <div className="share-loading" role="status" aria-label="Loading sharing settings" />
+            {loading && (
+              <p className="page-sharing-note" role="status">
+                Loading sharing settings…
+              </p>
             )}
             {manage && (
               <>

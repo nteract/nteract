@@ -169,6 +169,7 @@ test("known owner can compose while preloading, but cannot submit without the se
   assert.ok(f.container.querySelector('input[type="email"]'));
   assert.equal(f.container.querySelector('button[type="submit"]'), null);
   await typeName(f.container, "River");
+  assert.match(f.container.textContent, /Loading sharing settings/);
   assert.doesNotMatch(f.container.textContent, /complete email/);
   await f.typeEmail("pat@example.org");
   assert.equal(f.container.querySelector('button[type="submit"]').disabled, true);
@@ -1147,7 +1148,7 @@ for (const role of ["viewer", "commenter", "editor"]) {
     await act(() => window.dispatchEvent(new dom.window.Event("focus")));
     await flush();
     assert.equal(requests, 0);
-    assert.equal(f.container.querySelector(".share-loading"), null);
+    assert.doesNotMatch(f.container.textContent, /Loading sharing settings/);
     assert.match(f.container.textContent, /Only the owner can add people/);
     assert.match(f.container.textContent, /People with access to Field notes/);
     assert.doesNotMatch(
