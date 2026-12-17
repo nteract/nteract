@@ -24,7 +24,7 @@
 // an editable block lives in. Using an action closes it. It sits under the
 // link, or above it when there's no room below, inside the visual viewport,
 // as the link menu does (LinkPopover.tsx).
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Boxes, ExternalLink, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,12 +33,14 @@ import { takesFocus } from "./editor-focus.ts";
 import { openInNewTab } from "./link-destination.ts";
 import { PAGE_LINK_CARD_CLASS, PageLinkCards } from "./page-link-card.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
-import { refKey, settledOf } from "./page-refs.ts";
+import { chitRefs } from "./chit-refs.ts";
+import { linkedTarget } from "../shared/page-links.ts";
+import { pageTarget, projectTarget, refKey, settledOf } from "./page-refs.ts";
 import { useStore } from "./store.ts";
 import { toDate } from "./relative-time.ts";
 import "./page-link-card.css";
 
-import type { PageRefState, PageRefSettledLast as SettledRef } from "./page-refs.ts";
+import type { PageRefState, PageRefSettledLast as SettledRef, RefTarget } from "./page-refs.ts";
 
 export type PageCardData = import("./PageCardPreview.tsx").PageCardData;
 export type TimeInput = import("./relative-time.ts").TimeInput;
@@ -176,6 +178,70 @@ export function PageLinkCard({
         latest.current.onOpenRoute(targetRoute(target), target.anchor);
       }}
     />
+  );
+}
+
+/**
+ * What the phone's link sheet (LinkPopover.tsx) shows for a link to another
+ * Page or a Project: the card's title, edit time and first screen. Touch opens
+ * no hover card, so this is where a phone sees them. `children` show for other
+ * links, and until the target's answer arrives.
+ */
+export function PageLinkSummary({
+  href,
+  children,
+}: {
+  href: string;
+  children: import("react").ReactNode;
+}) {
+  const refs = chitRefs();
+  const target = linkedTarget(href, location.href);
+  return refs && target ? (
+    <SummaryBody
+      key={href}
+      refs={refs}
+      target={target.kind === "page" ? pageTarget(target.pageId) : projectTarget(target.projectId)}
+    >
+      {children}
+    </SummaryBody>
+  ) : (
+    children
+  );
+}
+
+function SummaryBody({
+  refs,
+  target,
+  children,
+}: {
+  refs: PageRefs;
+  target: RefTarget;
+  children: import("react").ReactNode;
+}) {
+  const labelId = useId();
+  useEffect(() => refs.want(target, ["meta", "card"]), [refs, target.kind, target.id]);
+  const meta = useStore(refs.store, (state) => state.refs.get(refKey(target, "meta"))) as
+    | PageRefState<PageLinkMetaValue>
+    | undefined;
+  const card = useStore(refs.store, (state) => state.refs.get(refKey(target, "card"))) as
+    | PageRefState<PageLinkCardValue>
+    | undefined;
+  const view = cardFace(meta ?? { name: "idle" }, card ?? { name: "idle" });
+  const project = target.kind === "project";
+  if (view.face === "unavailable")
+    return (
+      <div className="page-link-summary page-link-card-lock">
+        <Lock size={18} aria-hidden="true" />
+        <div className="page-link-card-title">
+          {project ? "Project unavailable" : "Page unavailable"}
+        </div>
+      </div>
+    );
+  if (view.face !== "readable") return children;
+  return (
+    <div className="page-link-summary">
+      <TargetFace view={view} labelId={labelId} project={project} />
+    </div>
   );
 }
 
@@ -334,37 +400,9 @@ function Readable({
   onOpen: () => void;
   onActed: () => void;
 }) {
-  const project = target.kind === "project";
-  const edited = project ? null : editedLabel(view.meta.content_updated_at);
-  const title = view.meta.title || "Untitled";
-  const description = project ? view.meta.description?.trim() : "";
   return (
     <>
-      {project && (
-        <div className="page-link-card-kind">
-          <Boxes size={13} aria-hidden="true" /> Project
-        </div>
-      )}
-      <bdi className="page-link-card-title" id={labelId} dir="auto" title={title}>
-        {title}
-      </bdi>
-      {description && (
-        <bdi className="page-link-card-description" dir="auto" title={description}>
-          {description}
-        </bdi>
-      )}
-      {(edited || view.meta.state === "trashed") && (
-        <div className="page-link-card-meta">
-          {view.meta.state === "trashed" ? "In Trash" : edited}
-        </div>
-      )}
-      <div className="page-link-card-preview">
-        {view.cardLoading ? (
-          <div className="index-card-preview page-link-card-preview-wait" aria-hidden="true" />
-        ) : (
-          <PageCardPreview card={view.card} />
-        )}
-      </div>
+      <TargetFace view={view} labelId={labelId} project={target.kind === "project"} />
       <div className="page-link-card-actions">
         {!target.comment && (
           <Button asChild size="sm">
@@ -396,6 +434,50 @@ function Readable({
         >
           <ExternalLink size={15} aria-hidden="true" /> Open in new tab
         </Button>
+      </div>
+    </>
+  );
+}
+
+/** A readable target's kind, title, description, edit time and first screen. */
+function TargetFace({
+  view,
+  labelId,
+  project,
+}: {
+  view: Extract<CardFaceView, { face: "readable" }>;
+  labelId: string;
+  project: boolean;
+}) {
+  const edited = project ? null : editedLabel(view.meta.content_updated_at);
+  const title = view.meta.title || "Untitled";
+  const description = project ? view.meta.description?.trim() : "";
+  return (
+    <>
+      {project && (
+        <div className="page-link-card-kind">
+          <Boxes size={13} aria-hidden="true" /> Project
+        </div>
+      )}
+      <bdi className="page-link-card-title" id={labelId} dir="auto" title={title}>
+        {title}
+      </bdi>
+      {description && (
+        <bdi className="page-link-card-description" dir="auto" title={description}>
+          {description}
+        </bdi>
+      )}
+      {(edited || view.meta.state === "trashed") && (
+        <div className="page-link-card-meta">
+          {view.meta.state === "trashed" ? "In Trash" : edited}
+        </div>
+      )}
+      <div className="page-link-card-preview">
+        {view.cardLoading ? (
+          <div className="index-card-preview page-link-card-preview-wait" aria-hidden="true" />
+        ) : (
+          <PageCardPreview card={view.card} />
+        )}
       </div>
     </>
   );

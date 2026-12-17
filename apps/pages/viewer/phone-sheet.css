@@ -1,0 +1,98 @@
+/* The phone's bottom sheet (phone-sheet.ts). Each surface keeps its own
+   class for what's inside; this outranks that class's place and size. */
+.phone-sheet.phone-sheet {
+  position: fixed;
+  z-index: 100;
+  inset: auto 0 var(--vv-bottom, 0px);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  max-height: calc(var(--vv-height, 100dvh) * 0.7);
+  margin: 0;
+  padding: 12px 16px calc(12px + max(0px, var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)));
+  border-width: 1px 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-sheet);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 16px;
+}
+.phone-sheet .phone-sheet-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.phone-sheet .phone-sheet-actions > * {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 44px;
+}
+
+/* The link menu. */
+.phone-sheet .link-popover-header {
+  min-height: 44px;
+  margin: 0;
+}
+.phone-sheet .link-popover-header > span {
+  max-width: none;
+}
+.phone-sheet .link-popover-header > button {
+  width: 44px;
+  height: 44px;
+  margin-right: -12px;
+}
+.phone-sheet .link-popover-actions {
+  gap: 4px;
+}
+.phone-sheet .link-popover-actions > a,
+.phone-sheet .link-popover-actions > button {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+.phone-sheet label {
+  min-width: 0;
+}
+.phone-sheet label input {
+  height: 44px;
+}
+
+/* The equation preview: the source is typed in the text above the keyboard. */
+.phone-sheet .math-preview-pill-math {
+  min-height: 44px;
+  overflow-y: hidden;
+}
+.phone-sheet .math-preview-pill-copy,
+.phone-sheet .pages-equation-status {
+  font-size: 16px;
+}
+
+/* The footnote. */
+.phone-sheet.page-footnote-popup {
+  padding-right: 60px;
+}
+.phone-sheet.page-footnote-popup .footnote-delete {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* What a link to another Page or a Project shows of it (PageLinkCard.tsx). */
+.phone-sheet .page-link-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-block: 10px;
+}
+.phone-sheet .link-popover-header:has(.page-link-summary) {
+  align-items: flex-start;
+}
+.phone-sheet .page-link-summary .page-link-card-preview {
+  max-height: 140px;
+  overflow: hidden;
+}
+
+@media (pointer: coarse) and (max-width: 600px) {
+  /* Safari zooms into a field whose text is smaller than 16px. */
+  .pages-equation-reveal-input,
+  .pages-equation-reveal-sizer {
+    font-size: 16px;
+  }
+}

@@ -6,6 +6,7 @@ import { noteBody, referencedFootnotes } from "../model/footnotes.ts";
 import { decodeMarkValue, isTextColor, textColorAttributes } from "../model/marks.ts";
 import { commentPopoverPosition } from "./comment-popover.ts";
 import { editorFor, returnFocus } from "./editor-focus.ts";
+import { keepAboveSheet, usePhoneSheet } from "./phone-sheet.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 
 function Body({ doc, id }: { doc: PageDoc; id: string }) {
@@ -69,6 +70,7 @@ export function PageFootnotes({
   const id = anchor?.dataset.footnoteId;
   const visible = !!(anchor?.isConnected && id && ids.includes(id));
   const popup = useRef<HTMLDivElement>(null);
+  const phone = usePhoneSheet();
   useEffect(() => {
     const root = article.current;
     if (!root) return;
@@ -150,6 +152,7 @@ export function PageFootnotes({
       const viewport = window.visualViewport;
       const left = viewport?.offsetLeft ?? 0,
         top = viewport?.offsetTop ?? 0;
+      if (phone) return;
       const column = anchor.closest(".page-block")?.getBoundingClientRect();
       const narrow = window.matchMedia("(max-width: 600px)").matches && column;
       el.style.width = narrow ? column.width + "px" : "";
@@ -171,6 +174,10 @@ export function PageFootnotes({
         el.style.top = point.top + "px";
       }
     };
+    if (phone) for (const name of ["width", "left", "top"]) el.style.removeProperty(name);
+    const stopKeeping = phone
+      ? keepAboveSheet(el, () => (anchor.isConnected ? anchor.getBoundingClientRect() : null))
+      : null;
     const resize = new ResizeObserver(place);
     resize.observe(el);
     window.addEventListener("scroll", place, true);
@@ -196,12 +203,13 @@ export function PageFootnotes({
       el.removeEventListener("beforetoggle", toggle);
       document.removeEventListener("keydown", escape, true);
       resize.disconnect();
+      stopKeeping?.();
       window.removeEventListener("scroll", place, true);
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
       el.hidePopover();
     };
-  }, [anchor, visible, open?.pinned]);
+  }, [anchor, visible, open?.pinned, phone]);
   if (!ids.length) return null;
   return (
     <>
@@ -231,7 +239,7 @@ export function PageFootnotes({
           popover="auto"
           role="dialog"
           aria-label={"Footnote " + (ids.indexOf(id) + 1)}
-          className="page-footnote-popup"
+          className={phone ? "page-footnote-popup phone-sheet" : "page-footnote-popup"}
         >
           <Body doc={doc} id={id} />
 

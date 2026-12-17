@@ -4,6 +4,12 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+// A desktop screen: the preview floats by its equation (phone-sheet.ts).
+globalThis.matchMedia = () => ({
+  matches: false,
+  addEventListener() {},
+  removeEventListener() {},
+});
 for (const name of [
   "window",
   "document",

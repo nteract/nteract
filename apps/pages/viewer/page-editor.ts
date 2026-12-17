@@ -28,6 +28,7 @@ export { MarginThreads } from "./MarginThreads.tsx";
 export { CommentComposer, draftRecord, hasDraftText } from "./comment-composer.ts";
 export { SourcesPanel } from "./SourcesPanel.tsx";
 import "./sub-pages.css";
+import "./phone-sheet.css";
 export { SourcesLine } from "./SourcesLine.tsx";
 export { SubPages } from "./SubPages.tsx";
 export { ProjectPages } from "./ProjectPages.tsx";

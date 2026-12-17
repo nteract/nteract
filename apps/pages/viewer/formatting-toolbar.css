@@ -236,14 +236,15 @@
     transform: translateY(var(--vv-top, 0px));
   }
   /* While a keyboard is up under the editor, the header gives its row to the
-     text; the bar's Go to and Comment stand in for it. It keeps its place in
+     text; the bar's Go to and Comment stand in for it. A sheet opened from the text
+     (phone-sheet.ts) keeps it that way, so the line being edited stays put. It keeps its place in
      the layout, so the Page doesn't move. Notices take its spot: with the save
      status hidden, they are how a problem shows. */
-  :root[data-keyboard]:has(.mobile-bar) .app-header {
+  :root[data-keyboard]:has(.mobile-bar, .phone-sheet) .app-header {
     transform: translateY(calc(var(--vv-top, 0px) - 100%));
     visibility: hidden;
   }
-  :root[data-keyboard]:has(.mobile-bar)
+  :root[data-keyboard]:has(.mobile-bar, .phone-sheet)
     .app:not(:has(.pages-table-block[data-table-expanded]))
     .status-stack {
     top: 0;

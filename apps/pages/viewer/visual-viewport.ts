@@ -159,6 +159,7 @@ export function trackVisualViewport(
     published.set(name, value);
     root.style.setProperty(name, value);
   };
+  let keyboardUp: boolean | null = null;
   const apply = () => {
     const { top, bottom, keyboard, height } = viewportInsets({
       visualViewport: viewport,
@@ -168,7 +169,10 @@ export function trackVisualViewport(
     set("--vv-top", `${top}px`);
     set("--vv-bottom", `${bottom}px`);
     set("--vv-keyboard", `${keyboard}px`);
-    root.toggleAttribute("data-keyboard", keyboard >= KEYBOARD_MIN_HEIGHT);
+    if (keyboardUp !== keyboard >= KEYBOARD_MIN_HEIGHT) {
+      keyboardUp = keyboard >= KEYBOARD_MIN_HEIGHT;
+      root.toggleAttribute("data-keyboard", keyboardUp);
+    }
     // Without a visual viewport nothing would keep this current, so leave it
     // unset and let CSS fall back to 100dvh.
     if (viewport && height) set("--vv-height", `${height}px`);
