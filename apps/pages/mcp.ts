@@ -622,7 +622,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "move_page",
-    "Move owned Page + sub-pages to parent_id, project_id, or Your items (project_id:null). Inherited sharing follows location (shared targets need pages:share for OAuth). Project content is protected.",
+    "Move owned Page + sub-pages to parent_id, project_id, or Your items (project_id:null). Project content is protected.",
     {
       page_id: page,
       parent_id: string,
