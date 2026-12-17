@@ -2,8 +2,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-// Four fixes to Wordgard 0.7.0's dist/editor.js, applied to the pinned source
-// only. Remove each when upgrading to a release that has it.
+// Fixes to Wordgard 0.7.0's dist/editor.js and dist/set.js, applied to the
+// pinned sources only. Remove each when upgrading to a release that has it.
 //
 // - setUneditable marks a rendered widget's DOM contenteditable="false"
 //   unless it is a void element (br, hr, img, input, wbr). Its tag test is
@@ -22,6 +22,14 @@ import { createHash } from "node:crypto";
 //   "Rendering diagram…" when a peer's selection moves inside its source.
 // - Nested shape elements also own inner children. Copy them recursively so
 //   focusing or editing a table keeps its table and tbody around the rows.
+//
+// In dist/set.js:
+//
+// - RangeSet.mapInner merges adjacent unchanged sections of a change set, such
+//   as a mark change and the text after it, but keeps the end position of the
+//   first. Every range after the next replacement then moves too far right:
+//   formatting and editing text in one change displaces the syntax colors of
+//   the code blocks below. Wordgard 0.8.0 has this fix.
 //
 // The published JS has no sourceMappingURL, and each edit stays on its own
 // line, so no other source line moves.
@@ -48,6 +56,27 @@ export const WORDGARD_PATCHES = Object.freeze([
   ],
 ]);
 
+export const WORDGARD_SET_PATCHES = Object.freeze([
+  [
+    "                let upto = i == sections.length ? 1e9 : endA, off = posB - posA;",
+    "let upto",
+    "endA = posA + len; let upto",
+  ],
+]);
+
+const PATCHED_FILES = Object.freeze([
+  {
+    file: "editor.js",
+    hash: "22fa33d59899e2068fbe1107d925f6eda171e8fd988fe25e0cecb9537ef8b36f",
+    patches: WORDGARD_PATCHES,
+  },
+  {
+    file: "set.js",
+    hash: "07d9d94aab5d109965d395eae75924c0aca30a190a76e311dcdd2a0145763db6",
+    patches: WORDGARD_SET_PATCHES,
+  },
+]);
+
 /** @param {string} root */
 export function patchWordgard(root) {
   /** @type {unknown} */
@@ -61,16 +90,15 @@ export function patchWordgard(root) {
     pkg.version !== "0.7.0"
   )
     throw new Error("Unexpected Wordgard package version");
-  const path = `${root}/dist/editor.js`;
-  let source = readFileSync(path, "utf8");
-  if (
-    createHash("sha256").update(source).digest("hex") !==
-    "22fa33d59899e2068fbe1107d925f6eda171e8fd988fe25e0cecb9537ef8b36f"
-  )
-    throw new Error("Unexpected Wordgard editor source hash");
-  for (const [before, from, to] of WORDGARD_PATCHES) {
-    if (source.split(before).length !== 2) throw new Error("Wordgard patch mismatch");
-    source = source.replace(before, before.replace(from, to));
+  for (const { file, hash, patches } of PATCHED_FILES) {
+    const path = `${root}/dist/${file}`;
+    let source = readFileSync(path, "utf8");
+    if (createHash("sha256").update(source).digest("hex") !== hash)
+      throw new Error(`Unexpected Wordgard ${file} source hash`);
+    for (const [before, from, to] of patches) {
+      if (source.split(before).length !== 2) throw new Error("Wordgard patch mismatch");
+      source = source.replace(before, before.replace(from, to));
+    }
+    writeFileSync(path, source);
   }
-  writeFileSync(path, source);
 }
