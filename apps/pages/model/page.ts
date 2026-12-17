@@ -746,9 +746,27 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
         : "binding" in previous
           ? { binding: previous.binding }
           : { asset_id: previous.src.split("/").at(-1) };
+    // A bound node's type is its source's. Naming the binding lets the host
+    // resolve that type; this edit can't see the sources document.
+    if (
+      "binding" in previous &&
+      changes.binding === undefined &&
+      changes.asset_id === undefined &&
+      changes.media_type !== undefined &&
+      changes.media_type !== previous.media_type
+    )
+      throw refused(
+        "field_invalid",
+        `This dataframe takes its media_type from source "${previous.binding?.source_id}". Send attrs.binding without media_type to read it again.`,
+        "attrs",
+      );
+    // An asset_id without a media_type is a Parquet asset, as the host's
+    // asset check (insertedAssets) and insert_node read it.
+    const media_type =
+      changes.media_type ?? (changes.asset_id === undefined ? previous.media_type : undefined);
     const next = dataframeFor(String(doc.page_id), {
       ...reference,
-      media_type: changes.media_type === undefined ? previous.media_type : changes.media_type,
+      media_type,
       title: changes.title === undefined ? previous.title : changes.title,
     } as Parameters<typeof dataframeFor>[1]);
     const attrs = { ...(marker.value.attrs as Record<string, A.MaterializeValue>) };

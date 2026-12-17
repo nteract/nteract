@@ -5,6 +5,7 @@ import { randomSecret, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { authenticate } from "./auth.ts";
 import {
+  beforeAnyChange,
   isolateSetup,
   isolateSetupTimeouts,
   isolateSingleFlight,
@@ -176,7 +177,7 @@ test("an abandoned attempt frees its key, and its late result changes nothing", 
   // At the attempt's deadline the starter gives up and the attempt expires,
   // so the waiter starts the second attempt itself.
   t.mock.timers.tick(isolateSetupTimeouts.poll);
-  assert.equal(await first, "Pages is starting; no changes were made. Try again.");
+  assert.equal(await first, "Pages is starting. Try again.");
   await turns();
   assert.equal(runs, 2);
   // The abandoned attempt fails late. It names an old generation, so the
@@ -191,6 +192,23 @@ test("an abandoned attempt frees its key, and its late result changes nothing", 
   t.mock.timers.tick(isolateSetupTimeouts.poll);
   await third;
   assert.equal(runs, 2);
+});
+
+test("only a request's first wait says that no changes were made", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const ready = isolateSetup(() => new Promise(() => {}));
+  const late = ready({}).catch((error) => error);
+  const admission = beforeAnyChange(ready({})).catch((error) => error);
+  await turns();
+  t.mock.timers.tick(isolateSetupTimeouts.attempt);
+  assert.equal((await late).message, "Pages is starting. Try again.");
+  const refused = await admission;
+  assert.equal(refused.message, "Pages is starting; no changes were made. Try again.");
+  assert.equal(refused.status, 503);
+  assert.equal(refused.code, "request_timeout");
+  const other = new Error("Sign in");
+  await assert.rejects(beforeAnyChange(Promise.reject(other)), (error) => error === other);
+  assert.equal(other.message, "Sign in");
 });
 
 test("the setup machine accepts only its own attempt's results", () => {

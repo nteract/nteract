@@ -87,7 +87,7 @@ import {
   uploadCapabilityToken,
   uploadRefusal,
 } from "./asset-uploads.ts";
-import { sessionStoreReady } from "./isolate-setup.ts";
+import { beforeAnyChange, sessionStoreReady } from "./isolate-setup.ts";
 import { isBrowserNavigation, startingPage } from "./starting-page.ts";
 import {
   browserSessionProvider,
@@ -1520,7 +1520,7 @@ const gateway = {
         !url.search &&
         isBrowserNavigation(request);
       try {
-        await sessionStoreReady(request, env, signInHome, ctx);
+        await beforeAnyChange(sessionStoreReady(request, env, signInHome, ctx));
       } catch (error) {
         if (!ADMISSION_ROUTES.includes(url.pathname)) throw error;
         if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
@@ -1631,7 +1631,7 @@ const gateway = {
             env,
           );
         }
-        const identity = await authenticate(request, env);
+        const identity = await beforeAnyChange(authenticate(request, env));
         return await handleMcp(
           request,
           async (operation, args, { kind = "tool", agent, client } = {}) => {

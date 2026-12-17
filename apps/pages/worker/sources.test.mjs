@@ -1043,6 +1043,45 @@ test("dataframe source bindings derive media_type from the bound source and refu
   assert.match(jsonBound.body.error, /view/i);
 });
 
+test("set_node keeps a dataframe's media_type true to the dataset it names", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async (key) => (key.endsWith(first) ? parquetHead(first) : null);
+  const set = await h.setSource(h.host, [
+    { source_id: "metrics-csv", media_type: "text/csv", text: "day,count\n2026-01-01,10\n" },
+  ]);
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const made = await h.setSource(h.host, [
+    { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "metrics-csv" } } },
+  ]);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const node_id = made.body.result.edits[0].nodes[0];
+  const attrs = async () => {
+    const read = await h.tool(h.host, "read_page", { include_content: false });
+    return read.body.outline.entries.find((n) => n.node_id === node_id).attrs;
+  };
+
+  // media_type alone can't contradict the source the node keeps.
+  const relabeled = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { media_type: PARQUET } },
+  ]);
+  assert.equal(relabeled.status, 400, JSON.stringify(relabeled.body));
+  assert.match(relabeled.body.error, /binding/);
+  assert.equal((await attrs()).media_type, "text/csv");
+  const titled = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { title: "Metrics", media_type: "text/csv" } },
+  ]);
+  assert.equal(titled.status, 200, JSON.stringify(titled.body));
+
+  // An asset_id without media_type is checked, and stored, as Parquet.
+  const pinned = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { asset_id: first } },
+  ]);
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  assert.equal((await attrs()).asset_id, first);
+  assert.equal((await attrs()).media_type, PARQUET);
+  assert.equal((await attrs()).title, "Metrics");
+});
+
 test("ESM and WAV sources bind to an executable view through the real Page host", async (t) => {
   const h = await sourcesHost(t);
   h.assets.head = async (key) => ({

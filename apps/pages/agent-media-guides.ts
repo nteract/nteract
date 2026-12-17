@@ -205,7 +205,7 @@ A binding {"source_id":"counter-module"} follows current bytes. Adding "revision
 
 ${VISUAL_CHOICE_ADVICE}
 
-Images can be inserted directly from an asset. A Parquet or CSV dataframe can use asset_id or a source binding; a binding inherits the source's media_type, while a CSV asset_id needs media_type text/csv. There is no generic render-any-media block or direct WAV player block. For custom combinations, follow ${link(origin, "/llms/views.txt", "Rendering and views")}.
+Images can be inserted directly from an asset. A Parquet or CSV dataframe can use asset_id or a source binding; an edit that sets a binding takes the source's media_type, while a CSV asset_id needs media_type text/csv. There is no generic render-any-media block or direct WAV player block. For custom combinations, follow ${link(origin, "/llms/views.txt", "Rendering and views")}.
 `;
 }
 
