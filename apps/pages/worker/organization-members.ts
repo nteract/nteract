@@ -47,6 +47,8 @@ export type MemberSearchIdentity = PagesIdentity & { canShare?: boolean };
 /** A query's length after trimming. */
 export const MIN_QUERY_LENGTH = 2;
 export const MAX_QUERY_LENGTH = 100;
+export const MAX_EMAIL_LENGTH = 254;
+const EXACT_EMAIL_RE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 /** The route the share dialog searches through. */
 export const ORGANIZATION_MEMBERS_PATH = "/api/organization-members";
@@ -93,6 +95,17 @@ export function checkedQuery(value: unknown): string {
       "invalid_arguments",
     );
   return query;
+}
+
+/**
+ * A complete email address for exact org-scoped lookup: trimmed, lowercased,
+ * 3 to 254 characters.
+ */
+export function checkedEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length < 3 || email.length > MAX_EMAIL_LENGTH || !EXACT_EMAIL_RE.test(email))
+    throw new HttpError(400, "Enter a complete email address", "invalid_arguments");
+  return email;
 }
 
 /**
@@ -186,15 +199,36 @@ async function askDirectory<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+function formatMembers(
+  directory: OrganizationDirectoryAdapter,
+  identity: MemberSearchIdentity,
+  members: readonly {
+    id: string;
+    name: string;
+    imageUrl?: string | null;
+    accountId?: string | null;
+  }[],
+) {
+  return members
+    .filter(({ id }) => directory.memberPrincipal(id) !== identity.principal)
+    .map(({ id, name, imageUrl, accountId }) => ({
+      id,
+      name,
+      image_url: imageUrl,
+      ...(accountId && { account_id: accountId }),
+    }));
+}
+
 /**
- * Members of `organization_id` whose name has a word starting with
- * `query`, as `{ members: [{ id, name, image_url }] }`, at most 10. The
- * caller's own account is left out: an owner can't share with themself.
+ * Members of `organization_id` matching `query` (word prefix on name) or
+ * `email` (exact case-insensitive address within the organization), as
+ * `{ members: [{ id, name, image_url }] }`, at most 10. The caller's own
+ * account is left out: an owner can't share with themself.
  */
 export async function searchOrganizationMembers(
   env: PagesEnv,
   identity: MemberSearchIdentity,
-  args: { organization_id?: unknown; query?: unknown } | null | undefined,
+  args: { organization_id?: unknown; query?: unknown; email?: unknown } | null | undefined,
   now: number = Date.now(),
 ): Promise<{
   members: Array<{
@@ -204,20 +238,37 @@ export async function searchOrganizationMembers(
     account_id?: string;
   }>;
 }> {
+  const hasQuery =
+    args !== null && args !== undefined && "query" in args && args.query !== undefined;
+  const hasEmail =
+    args !== null && args !== undefined && "email" in args && args.email !== undefined;
+  if (hasQuery === hasEmail)
+    throw new HttpError(400, "Send organization_id and query or email", "invalid_arguments");
+
+  if (hasEmail) {
+    if (identity.credentialKind === "oauth")
+      throw new HttpError(
+        403,
+        "Exact email lookup is only available in browser sessions",
+        "forbidden",
+      );
+    const email = checkedEmail(args.email);
+    const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
+    const searchByEmail = directory.searchByEmail;
+    if (!searchByEmail) return { members: [] };
+    const answer = await askDirectory(() => searchByEmail({ ...input, email }));
+    // Older directories that do not yet accept `{ email }` refuse with 400
+    // `invalid_request`; degrade to an empty match list so email invites stay usable.
+    if (answer.refused === "request") return { members: [] };
+    if (answer.refused) throw directoryRefusal(answer.refused);
+    return { members: formatMembers(directory, identity, answer.members) };
+  }
+
   const query = checkedQuery(args?.query);
   const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
   const answer = await askDirectory(() => directory.search({ ...input, query }));
   if (answer.refused) throw directoryRefusal(answer.refused);
-  return {
-    members: answer.members
-      .filter(({ id }) => directory.memberPrincipal(id) !== identity.principal)
-      .map(({ id, name, imageUrl, accountId }) => ({
-        id,
-        name,
-        image_url: imageUrl,
-        ...(accountId && { account_id: accountId }),
-      })),
-  };
+  return { members: formatMembers(directory, identity, answer.members) };
 }
 
 /**
@@ -257,8 +308,8 @@ export async function resolveOrganizationMember(
 }
 
 /**
- * `POST /api/organization-members` with `{ organization_id, query }`.
- * The caller is already authenticated.
+ * `POST /api/organization-members` with `{ organization_id, query }` or
+ * `{ organization_id, email }`. The caller is already authenticated.
  *
  * Pages sets no limit of its own here: it has no shared rate limiter, so
  * Kilo's per-deployment and per-searcher limits are the only ones. One person
@@ -275,15 +326,15 @@ export async function organizationMembersRoute(
     !args ||
     typeof args !== "object" ||
     Array.isArray(args) ||
-    Object.keys(args).some((key) => key !== "organization_id" && key !== "query")
+    Object.keys(args).some((key) => key !== "organization_id" && key !== "query" && key !== "email")
   )
-    throw new HttpError(400, "Send organization_id and query", "invalid_arguments");
+    throw new HttpError(400, "Send organization_id and query or email", "invalid_arguments");
   try {
     return json(
       await searchOrganizationMembers(
         env,
         identity,
-        args as { organization_id?: unknown; query?: unknown },
+        args as { organization_id?: unknown; query?: unknown; email?: unknown },
       ),
     );
   } catch (error) {
