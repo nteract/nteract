@@ -504,7 +504,7 @@ export function createImageUploader({
       const count = () => insertion.count(replica, attempt.target.id);
       const before = count();
       editor.dispatch({
-        changes: { from: position, insert: [insertion.node], fit: true },
+        changes: { from: position, fit: [insertion.node] },
         // A dataframe is a block; the caret stays where the person left it.
         selection:
           (!dataset &&

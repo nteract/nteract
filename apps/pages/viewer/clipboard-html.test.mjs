@@ -96,6 +96,24 @@ test("blocks in a pasted table cell become lines", () => {
   assert.match(lines("<table><tr><th><p>a</p><p>b</p></th></tr></table>"), /<th>a<br>b<\/th>/);
 });
 
+test("a single cell copied from Docs keeps its inline formatting without a table", () => {
+  const lines = (html) => breakPastedCellBlocks(html, new DOMParser());
+  const docs = (body) => `<b id="docs-internal-guid-1">${body}</b>`;
+  const text = "<strong> one</strong><br>two";
+  const table = `<table><tbody><tr><td>${text}</td></tr></tbody></table>`;
+  assert.equal(lines(docs(table)), docs(`<p>${text}</p>`));
+  const wrapped = docs(`\n<div dir="ltr">${table}</div>\n`);
+  assert.equal(lines(wrapped), docs(`\n<div dir="ltr"><p>${text}</p></div>\n`));
+  const empty = docs(table.replace(text, ""));
+  assert.equal(lines(empty), empty);
+  // A table in a larger copy, or one copied from Pages, stays a table.
+  assert.equal(lines(docs("<p>before</p>" + table)), docs("<p>before</p>" + table));
+  const multiple = docs(table) + docs(table).replace("guid-1", "guid-2");
+  assert.equal(lines(multiple), multiple);
+  const own = table.replace("<table>", '<table wg-content="true">');
+  assert.equal(lines(own), own);
+});
+
 test("cells with inline content, and cells holding a table, are left alone", () => {
   const lines = (html) => breakPastedCellBlocks(html, new DOMParser());
   for (const html of [

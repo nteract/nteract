@@ -16,8 +16,7 @@ test("artifact fingerprints need source only; builds also reject missing or stal
     writeFileSync(file, value);
   };
   write("apps/pages/package.json", "{}");
-  for (const file of ["patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
-    write(`apps/pages/${file}`, "");
+  write("apps/pages/UPSTREAM.md", "");
   write("apps/pages/view.mjs", 'import { mount } from "@nteract/output-frame";');
   const packageRoot = path.join(root, "packages/output-frame");
   write(
@@ -62,7 +61,7 @@ test("fingerprint follows imported auth source and ignores output and unrelated 
     mkdirSync(path.dirname(absolute), { recursive: true });
     writeFileSync(absolute, value);
   };
-  for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
+  for (const name of ["package.json", "UPSTREAM.md"])
     write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
   write("apps/pages/worker.mjs", 'import "@nteract/session"; import "@nteract/local-oidc";');
   // The build writes .output-dist. An import into it has no file to follow
@@ -112,7 +111,7 @@ test("fingerprint follows aliased shared UI primitives and notebook-tokens.css",
     mkdirSync(path.dirname(absolute), { recursive: true });
     writeFileSync(absolute, value);
   };
-  for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
+  for (const name of ["package.json", "UPSTREAM.md"])
     write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
   write("src/styles/notebook-tokens.css", ":root { --radius: 0.625rem; }");
   write("src/styles/brand-override.css", ":root { --primary: #111; }");

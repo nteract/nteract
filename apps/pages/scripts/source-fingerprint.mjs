@@ -179,8 +179,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   }
   walk(app);
   // The walk covers these. Naming them fails the fingerprint when one is missing.
-  for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
-    add(path.join(app, name));
+  for (const name of ["package.json", "UPSTREAM.md"]) add(path.join(app, name));
   for (const name of [
     "package.json",
     "pnpm-lock.yaml",

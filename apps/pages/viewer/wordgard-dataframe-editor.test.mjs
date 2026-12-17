@@ -153,7 +153,7 @@ for (const [where, at] of [
     const editor = new Wordgard({ state, parent: document.body });
     try {
       editor.dispatch({
-        changes: { from: at(editor.state.doc), insert: [PagesDataframe.of(attrs)], fit: true },
+        changes: { from: at(editor.state.doc), fit: [PagesDataframe.of(attrs)] },
         selection: GardSelection.cursor(1),
       });
       assert.doesNotThrow(() => editor.flush());

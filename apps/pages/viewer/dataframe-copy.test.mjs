@@ -848,7 +848,6 @@ test("a held paste replaces the selected text, or lands at the end that still re
   // and nothing else is removed.
   assert.deepEqual(Object.keys(heldPasteChange(f.replica, target, f.binding.current.map, slice)), [
     "from",
-    "insert",
     "fit",
   ]);
 });

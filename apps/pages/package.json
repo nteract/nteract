@@ -9,7 +9,6 @@
     }
   },
   "scripts": {
-    "setup": "node setup.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "node scripts/dev.mjs",
@@ -60,7 +59,7 @@
     "vega-lite": "6.5.0",
     "vega-tooltip": "1.1.0",
     "wavesurfer.js": "8.1.1",
-    "wordgard": "0.7.0"
+    "wordgard": "0.8.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",

@@ -848,8 +848,8 @@ importers:
         specifier: 8.1.1
         version: 8.1.1
       wordgard:
-        specifier: 0.7.0
-        version: 0.7.0
+        specifier: 0.8.0
+        version: 0.8.0
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261115.1
@@ -9388,8 +9388,8 @@ packages:
     engines: {node: ^16.13.0 || >=18.0.0}
     hasBin: true
 
-  wordgard@0.7.0:
-    resolution: {integrity: sha512-hibVW6PD5STci3QpMGgbbse/xbiUNhCuMznFwl8FoJKW7qJs3+ZISwU815B6Xs6KaJsNuC6v04k3RrqX7TuBxg==}
+  wordgard@0.8.0:
+    resolution: {integrity: sha512-4IoYzmxgLViIFbuMeNCU3LyQI2AdZTSBp3xI/G3fMl4sBwUIFwYdOZyzXymZe1m4a1NYRe4oBPoYnzoDMp9AsQ==}
     engines: {node: '>=22'}
 
   wordwrapjs@5.1.1:
@@ -19153,7 +19153,7 @@ snapshots:
     dependencies:
       isexe: 3.1.5
 
-  wordgard@0.7.0:
+  wordgard@0.8.0:
     dependencies:
       '@codemirror/legacy-modes': 6.5.5
       '@codemirror/streamparser': 6.0.0

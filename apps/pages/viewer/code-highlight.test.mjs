@@ -220,6 +220,25 @@ test("structural edits leave the same decorations as a freshly built field", asy
       before: [...para("x = 1"), ...py("y = 2")],
       after: [...py("x = 1"), ...py("y = 2")],
     },
+    {
+      // The text survives as prose, so its token ranges have to be dropped.
+      name: "a code block in a list item turned into a bold heading",
+      before: [
+        block("unordered-list-item"),
+        { type: "text", value: "item" },
+        {
+          type: "block",
+          value: {
+            type: "code-block",
+            parents: ["unordered-list-item"],
+            attrs: { params: "python" },
+            isEmbed: false,
+          },
+        },
+        { type: "text", value: "x = f(2)" },
+      ],
+      after: [block("heading"), { type: "text", value: "x = f(2)", marks: { strong: true } }],
+    },
   ];
   for (const item of cases) {
     let state = GardState.create({ doc: decode(item.before).doc, config });
@@ -279,6 +298,51 @@ test("formatting text above a code block and editing in one change keeps its tok
       const fresh = ranges(GardState.create({ doc: target, config }));
       assert.ok(fresh.length > 0, `${placement}: the block has tokens`);
       assert.deepEqual(ranges(state), fresh, `${placement}, ${name}`);
+    }
+});
+
+// Token ranges are stored in chunks of 512, so a long block and the blocks
+// after it map through more than one chunk.
+test("a formatting change above several or long code blocks keeps their tokens in place", async () => {
+  const { GardState, decode, projectChanges, config, block, ranges } = await harness();
+  const text = (value, marks) => ({ type: "text", value, ...(marks && { marks }) });
+  const strong = { strong: true };
+  const py = (source) => [block("code-block", "python"), text(source)];
+  const para = (...content) => [block("paragraph"), ...content];
+  const several = (edited) => [
+    ...py(edited ? "first = 10" : "first = 1"),
+    ...para(text("between")),
+    ...py("def second(x):\n  return x"),
+    ...py('third = "three"  # done'),
+  ];
+  const long = (edited) => {
+    const lines = Array.from({ length: 300 }, (_, i) => `v${i} = ${i}`);
+    if (edited) lines[200] = 'v200 = "changed"';
+    return [...py(lines.join("\n")), ...py("after = 1")];
+  };
+  const plain = [text("See the snippet below now")];
+  const marked = [text("See the "), text("snippet", strong), text(" below now")];
+  const extended = [text("See the "), text("snippet", strong), text(" below now!")];
+  for (const [blocks, code, least] of [
+    ["several blocks", several, 6],
+    ["a block over 512 tokens", long, 513],
+  ])
+    for (const [name, after, edited] of [
+      ["a mark alone", marked, false],
+      ["a mark, then an insertion", extended, false],
+      ["a mark, then an edit inside the code", marked, true],
+      ["a mark, an insertion and an edit inside the code", extended, true],
+    ]) {
+      const start = GardState.create({
+        doc: decode([...para(...plain), ...code(false)]).doc,
+        config,
+      });
+      assert.ok(ranges(start).length >= least, `${blocks}: enough tokens`);
+      const target = decode([...para(...after), ...code(edited)]).doc;
+      const { state } = start.update({ changes: projectChanges(start.doc, target) });
+      assert.ok(state.doc.eq(target), `${blocks}, ${name}: edit applied`);
+      const fresh = GardState.create({ doc: target, config });
+      assert.deepEqual(ranges(state), ranges(fresh), `${blocks}, ${name}`);
     }
 });
 

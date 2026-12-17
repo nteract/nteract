@@ -217,12 +217,11 @@ export const lineBlockCommands = [
   lineCommand(toggleBlock, outsideLists),
 ];
 
-// Markdown starts a bullet list with `*` or `+` as well as `-`. Wordgard's
-// bulletList() extension installs only the `-` rule, so Pages adds the other
-// two. Same shape as createOnDash: the prefix must be the whole textblock.
-// The emphasis rule never sees this keystroke: it fires on a typed `*`, and
-// this rule fires on the space after it.
-export const bulletListOnStarOrPlus = InputRule.wrapping(/^ ?[*+] $/, BulletList, true);
+// Markdown starts a bullet list with `+` as well as `-` or `*`. Wordgard's
+// bulletList() extension installs the `-` and `*` rules, so Pages adds the
+// other one. Same shape as createOnDash: the prefix must be the whole
+// textblock.
+export const bulletListOnPlus = InputRule.wrapping(/^ ?\+ $/, BulletList, true);
 
 // Pages stores every ordered list with a start of one. Wrap with that tag
 // immediately so Wordgard can join adjacent lists, including after "2. ".
@@ -249,7 +248,8 @@ export const blockInputRules = [
   blockquote.createOnGT,
   taskListInputRule,
   bulletList.createOnDash,
-  bulletListOnStarOrPlus,
+  bulletList.createOnAsterisk,
+  bulletListOnPlus,
   orderedParagraphPrefix,
 ];
 
@@ -695,7 +695,7 @@ export const markdownShortcuts = () => [
   lineBlockCommands,
   inlineCodeInputRule,
   markInputRules,
-  bulletListOnStarOrPlus,
+  bulletListOnPlus,
   // `---` alone in a paragraph becomes a horizontal rule.
   horizontalRule.createOnDashes,
   // `--` becomes an em dash. Listed after the horizontal rule so `---` alone

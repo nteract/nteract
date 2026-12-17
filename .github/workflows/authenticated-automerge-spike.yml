@@ -77,8 +77,6 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
-      - name: Prepare pinned upstream packages
-        run: pnpm run setup
       - name: Build native Pages Worker and browser
         run: pnpm run build
       - name: Package
@@ -168,7 +166,5 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
-      - name: Prepare pinned upstream packages
-        run: pnpm run setup
       - name: Test native Pages model, policy, and MCP
         run: node scripts/native-shards.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
