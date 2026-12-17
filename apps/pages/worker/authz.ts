@@ -51,7 +51,7 @@ export type Relation = "owner" | "editor" | "commenter" | "viewer";
 export type HeldRelation = Relation | "none";
 export type MemberRole = "viewer" | "commenter" | "editor" | "none";
 export type LinkRole = "viewer" | "commenter" | "editor";
-export type Via = "direct" | "project" | "group" | "organization";
+export type Via = "direct" | "project" | "parent" | "group" | "organization";
 export type PageLifecycle = "active" | "trashed" | "deleted" | "missing";
 export type Subject = { type: string; id: string | null | undefined };
 export type Membership = { type: string; id: string; expires_at: number };
@@ -64,6 +64,7 @@ export type AuthzPrincipal = {
 export type AuthzRelations = {
   owner?: readonly Subject[];
   project?: readonly Subject[];
+  parent?: readonly Subject[];
   editor?: readonly Subject[];
   commenter?: readonly Subject[];
   viewer?: readonly Subject[];
@@ -77,6 +78,18 @@ export type AuthzContainer = {
   valid_until?: number;
   members?: Record<string, unknown>;
 };
+export type AuthzAncestor = {
+  type: "page";
+  id: string | null | undefined;
+  revision?: number;
+  relations?: AuthzRelations;
+  valid_until?: number;
+  members?: Record<string, unknown>;
+  invites?: Record<string, unknown>;
+  domainView?: DomainViewRecord | null;
+  organizationAccess?: (OrganizationAccessRecord & { name?: string }) | null;
+  title?: string;
+};
 export type AuthzObject = {
   type: ObjectType;
   id: string | null;
@@ -84,6 +97,7 @@ export type AuthzObject = {
   lifecycle: PageLifecycle | string;
   relations?: AuthzRelations;
   container?: AuthzContainer | null;
+  ancestors?: readonly AuthzAncestor[] | null;
 };
 export type DecisionBasis = { relation: Relation | null; via: Via | null };
 export type AuthzDecision = {
@@ -118,10 +132,17 @@ export type PageMetadataRecord = {
   purged?: unknown;
   acl?: AclRecord | null;
   projectAccess?: AuthzContainer | null;
+  parentAccess?: readonly AuthzAncestor[] | null;
 };
 export type ProjectRecord = {
   space_id?: string | null;
   owner?: string;
+  acl?: AclRecord | null;
+};
+export type AncestorRecord = {
+  page_id?: string | null;
+  owner?: string;
+  title?: string;
   acl?: AclRecord | null;
 };
 export type PagesCompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
@@ -211,13 +232,29 @@ const INHERITED: Record<Relation, readonly Capability[]> = {
 };
 
 /**
+ * What an ancestor Page relation grants on a descendant: the
+ * `parent->inherited_*` arrows in schema.zed's page definition.
+ */
+const PARENT_INHERITED: Record<LinkRole, readonly Capability[]> = {
+  editor: ["read", "comment", "edit"],
+  commenter: ["read", "comment"],
+  viewer: ["read"],
+};
+
+/**
  * A trashed item keeps these, for principals who may restore it.
  */
 const TRASHED_KEEP: ReadonlySet<Capability> = new Set(["read", "administer", "restore", "purge"]);
 
 const RANK: Record<Relation, number> = { owner: 4, editor: 3, commenter: 2, viewer: 1 };
 
-const VIA_PREFERENCE: Record<Via, number> = { direct: 0, project: 1, group: 2, organization: 3 };
+const VIA_PREFERENCE: Record<Via, number> = {
+  direct: 0,
+  project: 1,
+  parent: 2,
+  group: 3,
+  organization: 4,
+};
 
 const NO_BASIS: Readonly<DecisionBasis> = Object.freeze({ relation: null, via: null });
 
@@ -329,6 +366,30 @@ function relationPaths(
           via: "project",
           until: Math.min(until, path.until),
         });
+  }
+  const parent = subjects(relations.parent)[0];
+  if (parent && Array.isArray(object.ancestors) && object.ancestors.length > 0) {
+    const first = object.ancestors[0];
+    if (first?.type === "page" && first.id === parent.id) {
+      for (const ancestor of object.ancestors) {
+        if (ancestor?.type !== "page") break;
+        if (ancestor.valid_until !== undefined && !(ancestor.valid_until > now)) break;
+        const until = ancestor.valid_until ?? Infinity;
+        const ancestorRemoved = subjects<Subject>(ancestor.relations?.removed).some(
+          (subject) => subject?.type === "user" && subject.id === principal.id,
+        );
+        for (const relation of ["editor", "commenter", "viewer"] as const)
+          for (const path of reach(principal, ancestor.relations?.[relation], now, {
+            exclude: ancestorRemoved,
+          }))
+            paths.push({
+              relation,
+              grants: PARENT_INHERITED[relation],
+              via: "parent",
+              until: Math.min(until, path.until),
+            });
+      }
+    }
   }
   return paths;
 }
@@ -529,6 +590,43 @@ export function domainViewRole(domainView: DomainViewRecord | null | undefined):
   return typeof role === "string" && LINK_ROLES.has(role) ? (role as LinkRole) : null;
 }
 
+function scopedPageRelations(
+  acl: AclRecord | null | undefined,
+  principal: string | null | undefined,
+): {
+  editor: Subject[];
+  commenter: Subject[];
+  viewer: Subject[];
+  removed: Subject[];
+} {
+  const editor: Subject[] = [];
+  const commenter: Subject[] = [];
+  const viewer: Subject[] = [];
+  const removed: Subject[] = [];
+  const members = acl?.members;
+  if (typeof principal === "string" && members && Object.hasOwn(members, principal)) {
+    const row = readRow(members[principal]);
+    if (row?.role === "editor") editor.push(user(principal));
+    else if (row?.role === "commenter") commenter.push(user(principal));
+    else if (row?.role === "viewer") viewer.push(user(principal));
+    else removed.push(user(principal));
+  }
+  const byRole: Record<LinkRole, Subject[]> = { editor, commenter, viewer };
+  const domainView = acl?.domainView;
+  const companyRole = domainViewRole(domainView);
+  const company = companyRole && companyOrganization(domainView?.namespace, domainView?.domain);
+  if (company && companyRole) byRole[companyRole].push({ type: "organization", id: company });
+  const shared = acl?.organizationAccess;
+  const sharedRole =
+    typeof shared?.role === "string" && LINK_ROLES.has(shared.role)
+      ? (shared.role as LinkRole)
+      : null;
+  const organization = sharedRole && accountOrganization(shared?.namespace, shared?.id);
+  if (organization && sharedRole)
+    byRole[sharedRole].push({ type: "organization", id: organization });
+  return { editor, commenter, viewer, removed };
+}
+
 /**
  * decide()'s object for a Page record, scoped to one principal.
  *
@@ -539,46 +637,42 @@ export function domainViewRole(domainView: DomainViewRecord | null | undefined):
  * tombstones the ACL has collected. A viewer, commenter or editor row grants.
  * Any other row (a removal tombstone or an unreadable row) becomes `removed`,
  * which blocks the company domain and organization grants at every role, not
- * Project membership. The optional transient
- * projectAccess comes only from the owner's Catalog placement. The immutable
- * Page owner retains direct authority even when the Project lease expires.
+ * Project or ancestor Page grants. The optional transient
+ * projectAccess and parentAccess come only from the owner's Catalog placement.
+ * The immutable Page owner retains direct authority even when leases expire.
  */
 export function pageObject(
   metadata: PageMetadataRecord | null | undefined,
   principal: string | null | undefined,
 ): AuthzObject {
   const lifecycle = pageState(metadata);
-
-  const editor: Subject[] = [];
-
-  const commenter: Subject[] = [];
-
-  const viewer: Subject[] = [];
-
-  const removed: Subject[] = [];
-  const members = metadata?.acl?.members;
-  if (typeof principal === "string" && members && Object.hasOwn(members, principal)) {
-    const row = readRow(members[principal]);
-    if (row?.role === "editor") editor.push(user(principal));
-    else if (row?.role === "commenter") commenter.push(user(principal));
-    else if (row?.role === "viewer") viewer.push(user(principal));
-    else removed.push(user(principal));
-  }
-
-  const byRole: Record<LinkRole, Subject[]> = { editor, commenter, viewer };
-  const domainView = metadata?.acl?.domainView;
-  const companyRole = domainViewRole(domainView);
-  const company = companyRole && companyOrganization(domainView?.namespace, domainView?.domain);
-  if (company && companyRole) byRole[companyRole].push({ type: "organization", id: company });
-  const shared = metadata?.acl?.organizationAccess;
-  const sharedRole =
-    typeof shared?.role === "string" && LINK_ROLES.has(shared.role)
-      ? (shared.role as LinkRole)
+  const { editor, commenter, viewer, removed } = scopedPageRelations(metadata?.acl, principal);
+  const isOwner = principal === metadata?.owner;
+  const container = isOwner ? null : metadata?.projectAccess;
+  const rawAncestors = isOwner ? null : metadata?.parentAccess;
+  const ancestors =
+    Array.isArray(rawAncestors) && rawAncestors.length > 0
+      ? rawAncestors.map((ancestor) => {
+          const hasAclFields =
+            ancestor.members !== undefined ||
+            ancestor.domainView !== undefined ||
+            ancestor.organizationAccess !== undefined;
+          return hasAclFields
+            ? {
+                ...ancestor,
+                relations: scopedPageRelations(
+                  {
+                    members: ancestor.members,
+                    domainView: ancestor.domainView,
+                    organizationAccess: ancestor.organizationAccess,
+                  },
+                  principal,
+                ),
+              }
+            : ancestor;
+        })
       : null;
-  const organization = sharedRole && accountOrganization(shared?.namespace, shared?.id);
-  if (organization && sharedRole)
-    byRole[sharedRole].push({ type: "organization", id: organization });
-  const container = principal === metadata?.owner ? null : metadata?.projectAccess;
+  const firstParent = ancestors?.[0]?.id;
   return {
     type: "page",
     id: metadata?.pageId ?? null,
@@ -587,12 +681,62 @@ export function pageObject(
     relations: {
       owner: container ? [] : [user(metadata?.owner)],
       project: container ? [{ type: "project", id: container.id }] : [],
+      ...(firstParent ? { parent: [{ type: "page", id: firstParent }] } : {}),
       editor,
       commenter,
       viewer,
       removed,
     },
     container: container ?? null,
+    ...(ancestors ? { ancestors } : {}),
+  };
+}
+
+/**
+ * decide()'s ancestor snapshot for a parent Page policy record: its member
+ * rows, removal tombstones, domain/organization link grants and pending invites.
+ * Descendant Pages reach these through their `parent` chain.
+ */
+export function ancestorObject(record: AncestorRecord | null | undefined): AuthzAncestor {
+  const relations: {
+    editor: Subject[];
+    commenter: Subject[];
+    viewer: Subject[];
+    removed: Subject[];
+  } = {
+    editor: [],
+    commenter: [],
+    viewer: [],
+    removed: [],
+  };
+  const members = record?.acl?.members;
+  for (const principal of Object.keys(members ?? {})) {
+    const row = memberRow(members, principal);
+    if (row && row.role !== "none") relations[row.role].push(user(principal));
+    else relations.removed.push(user(principal));
+  }
+  const domainView = record?.acl?.domainView;
+  const companyRole = domainViewRole(domainView);
+  const company = companyRole && companyOrganization(domainView?.namespace, domainView?.domain);
+  if (company && companyRole) relations[companyRole].push({ type: "organization", id: company });
+  const shared = record?.acl?.organizationAccess;
+  const sharedRole =
+    typeof shared?.role === "string" && LINK_ROLES.has(shared.role)
+      ? (shared.role as LinkRole)
+      : null;
+  const organization = sharedRole && accountOrganization(shared?.namespace, shared?.id);
+  if (organization && sharedRole)
+    relations[sharedRole].push({ type: "organization", id: organization });
+  return {
+    type: "page",
+    id: record?.page_id ?? null,
+    revision: record?.acl?.revision ?? 0,
+    relations,
+    ...(members ? { members } : {}),
+    ...(record?.acl?.invites ? { invites: record.acl.invites } : {}),
+    ...(domainView ? { domainView } : {}),
+    ...(shared ? { organizationAccess: shared } : {}),
+    ...(typeof record?.title === "string" ? { title: record.title } : {}),
   };
 }
 

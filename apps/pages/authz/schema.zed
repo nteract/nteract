@@ -119,6 +119,9 @@ definition page {
 	/** project holds this item. Exclusive with owner. */
 	relation project: project
 
+	/** parent is the enclosing Page, when this Page is a sub-page. */
+	relation parent: page
+
 	/** owner is the person who owns this personal item. Exclusive with project. */
 	relation owner: user
 
@@ -140,23 +143,33 @@ definition page {
 	 */
 	relation removed: user
 
+	/**
+	 * inherited_* are the roles this Page passes down to its sub-pages: its own
+	 * direct and link grants (with its own removed subtracted) plus what it
+	 * inherited from its parent. Ownership, administer and Project roles travel
+	 * separately so parent inheritance never grants share, trash or create_items.
+	 */
+	permission inherited_edit = (editor - removed) + parent->inherited_edit
+	permission inherited_comment = inherited_edit + (commenter - removed) + parent->inherited_comment
+	permission inherited_read = inherited_comment + (viewer - removed) + parent->inherited_read
+
 	/** administer is the proposal's item.administer: owner + project.owner. */
 	permission administer = owner + project->administer
 
 	/**
-	 * edit is the proposal's item.edit: administer + editor + project.contribute,
-	 * with removed subtracted from the direct editor path.
+	 * edit is the proposal's item.edit: administer + editor + project.contribute
+	 * + parent->inherited_edit, with removed subtracted from the direct editor path.
 	 */
-	permission edit = administer + (editor - removed) + project->contribute
+	permission edit = administer + (editor - removed) + project->contribute + parent->inherited_edit
 
 	/**
 	 * comment writes the item's comments document: every editor, and
 	 * commenters. Editing the item itself stays with edit.
 	 */
-	permission comment = edit + (commenter - removed) + project->comment_items
+	permission comment = edit + (commenter - removed) + project->comment_items + parent->inherited_comment
 
 	/** read is the proposal's item.read, with removed subtracted from the direct viewer path. */
-	permission read = comment + (viewer - removed) + project->read_items
+	permission read = comment + (viewer - removed) + project->read_items + parent->inherited_read
 
 	/** share is the proposal's item.share: grant direct roles on this item. */
 	permission share = administer
