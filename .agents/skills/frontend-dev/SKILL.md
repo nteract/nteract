@@ -21,7 +21,6 @@ and return here for app integration.
 | Desktop dev daemon | `cargo xtask dev-daemon` |
 | Desktop app launch (human) | `cargo xtask notebook` (or `--attach`) |
 | Desktop full debug build | `cargo xtask build` (`--rust-only` skips UI) |
-| Pages setup (after install) | `pnpm --dir apps/pages run setup` |
 | Pages typecheck + build | `pnpm --dir apps/pages run typecheck && pnpm --dir apps/pages run build` |
 | Pages local visual E2E | `node apps/pages/scripts/local-sharing-e2e.mjs --dashboard` (also `--trash`, `--projects`) |
 | Regenerate TS bindings (`ts-rs`) | `cargo test -p runtimed-client --features ts-bindings` |

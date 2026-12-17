@@ -9,7 +9,6 @@
     }
   },
   "scripts": {
-    "setup": "node setup.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "node scripts/dev.mjs",
