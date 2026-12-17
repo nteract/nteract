@@ -108,8 +108,7 @@ const revision = { ...string, description: "Revision (r…) from read/receipt." 
 const readSelectors = {
   include_images: {
     ...boolean,
-    description:
-      "Attach up to four images (5 MiB total outside max_bytes). Needs content (not include_content:false).",
+    description: "Attach up to four images. Needs content (not include_content:false).",
   },
   max_images: {
     ...integer,
@@ -396,7 +395,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_pages",
-    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted. Tags syntax: /llms/tags.txt.",
+    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted.",
     {
       query: { ...string, description: "Title substring." },
       cursor: string,
@@ -589,7 +588,7 @@ export const tools: McpToolDescriptor[] = [
     {
       action: choice("create", "update"),
       project_id: project,
-      title: string,
+      title: { ...string, description: `Under ${SUGGESTED_PAGE_TITLE} characters.` },
       description: string,
       expected_revision: { ...integer, description: "From list_projects." },
       nonce,

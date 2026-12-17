@@ -1102,7 +1102,9 @@ A Project has editable content and a hierarchy of Pages, with its own ID startin
 (older Projects keep IDs that start with sp_). Page IDs are bare UUIDs. Passing one where the other belongs returns code
 project_id_as_page_id or page_id_as_project_id, naming the right tool and argument.
 
-- manage_project (action: "create"): title, optional description and nonce. It returns project_id,
+- manage_project (action: "create"): title, optional description and nonce. Keep the title
+  under ${SUGGESTED_PAGE_TITLE} characters and put scope in the description; a longer one, here or in an
+  update, is saved with the advisory warning title_too_long. It returns project_id,
   title, description, revision, role, owner, url and document_id. Resending the
   same nonce and payload while its receipt is kept finishes the same Project;
   it never creates a second one. A receipt is kept for at most seven days, and

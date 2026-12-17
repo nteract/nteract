@@ -1,4 +1,5 @@
 import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
+import { titleLengthWarning } from "../model/title-length-warning.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { HttpError, json, logFailure } from "./auth.ts";
 import { boundedMap } from "./bounded-map.ts";
@@ -303,7 +304,8 @@ export async function completeSpaceCreation(
     } else {
       const space = intent.space;
       if (!space) throw new Error("Missing created project record");
-      intent.receipt = { ...space };
+      const tooLong = titleLengthWarning(intent.title, "project");
+      intent.receipt = { ...space, ...(tooLong && { warnings: [tooLong] }) };
       const content = {
         page_id: intent.pageId,
         title: catalogTitle(intent.contentTitle),

@@ -30,12 +30,25 @@ function nameBeforeSubtitle(title: string): string | undefined {
   return name;
 }
 
+// How to shorten each title. A set_title on a Project's content renames the
+// Project too; manage_project's update renames the Project alone.
+const ACTIONS = {
+  page: "The title was saved. The Page header cuts long titles off. Unless the user chose this wording, consider set_title with a shorter name and put the rest in the opening paragraph.",
+  project:
+    "The Project was created. Its header cuts long titles off, and the title repeats above every Page in it. Unless the user chose this wording, consider edit_page with project_id and set_title to a shorter name, and put the rest in the description.",
+  project_update:
+    "The title was saved. It repeats above every Page in the Project. Unless the user chose this wording, consider manage_project update with a shorter title, and put the rest in the description.",
+};
+
 /**
  * Advice for a title an agent just wrote that the Page header can't show
  * whole. The title is stored as sent. Callers pass a title only when the
  * operation wrote it, so later edits to the Page don't repeat the advice.
  */
-export function titleLengthWarning(title: unknown): TitleLengthWarning | null {
+export function titleLengthWarning(
+  title: unknown,
+  written: keyof typeof ACTIONS = "page",
+): TitleLengthWarning | null {
   if (typeof title !== "string") return null;
   const trimmed = title.trim();
   const length = lengthOf(trimmed);
@@ -46,7 +59,6 @@ export function titleLengthWarning(title: unknown): TitleLengthWarning | null {
     length,
     suggested_length: SUGGESTED_PAGE_TITLE,
     ...(name && { suggested_title: name }),
-    suggested_action:
-      "The title was saved. The Page header cuts long titles off. Unless the user chose this wording, consider set_title with a shorter name and put the rest in the opening paragraph.",
+    suggested_action: ACTIONS[written],
   };
 }
