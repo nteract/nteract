@@ -969,8 +969,10 @@ ${part.uploadCapabilityParagraph}
 
 ${part.datasetUploadParagraph}
 
-Place a Parquet dataframe with \`insert_node\` (no Markdown syntax; \`media_type\`
-defaults to \`application/vnd.apache.parquet\`, optional \`title\` ≤200 chars):
+Place a Parquet or CSV dataframe with \`insert_node\` (no Markdown syntax; optional
+\`title\` ≤200 chars). With \`binding: {source_id, revision?}\`, \`media_type\` is taken
+from the bound source (Parquet or CSV only); with \`asset_id\`, \`media_type\`
+defaults to \`application/vnd.apache.parquet\` (pass \`"text/csv"\` for a CSV asset):
 
 \`\`\`json
 {"op":"insert_node","type":"dataframe","attrs":{"asset_id":"<asset_id>","title":"Usage by day"},"after_node_id":"<node_id>"}
@@ -990,7 +992,9 @@ ${part.datasetReaderParagraph}
   to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON
   with its escapes, in a \`set_source\`-only \`edit_page\` batch
   (\`{"op": "set_source", "source_id": "settings", "text": "{\\"limit\\": 10}", "media_type": "application/json"}\`);
-  larger files, Parquet, and binaries upload via \`create_page_asset_upload\`
+  JSON sources are for views (Vega-Lite, AnyWidget, or module views) and the
+  Sources pane—dataframes render only Parquet and CSV.
+  Larger files, Parquet, and binaries upload via \`create_page_asset_upload\`
   and pass \`asset_id\`. Full rules:
   ${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}.
 - **Copy from another Page or Project:** add \`asset_from: "<source page_id or prj_…>"\`
@@ -1414,7 +1418,7 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | --- | --- |
 | \`replace_match\` | Edit visible text inside \`node_id\` (no Markdown delimiters; cannot cross block boundaries). \`match_text\` + literal \`replacement\` or inline \`replacement_markdown\`; optional context_before/context_after, 1-based \`occurrence\`, or \`column\` on a table row. Diffs only changed words so untouched comment anchors and marks survive. Crossing a partial mark emits a \`marks_dropped\` warning; oversized diff → \`replace_match_too_large\`. |
 | \`format_match\` | Mark \`match_text\` (\`all:true\` for ≤1000 non-overlapping matches, ≤2000 mark ranges/batch). \`add\` takes strong/em/strike/code (true), color (${TEXT_COLORS.join("/")}), variant ("light"), highlight (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), link ({href, title?}). \`remove\` takes mark names. No code blocks. |
-| \`set_node\` | Change node \`type\` (\`"paragraph"\` or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\` (\`checked\` on task items, \`language\` on code blocks, \`align\` on table cells, \`asset_id\`/\`title\` on dataframes) without rewriting text. |
+| \`set_node\` | Change a block's \`type\` (\`"paragraph"\`, or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\`: \`checked\` (tasks), \`language\` (code), \`align\` (cells), \`asset_id\`/\`binding\`/\`title\` (dataframes). \`match_text\` only locates it; \`replace_nodes\` splits. |
 | \`insert_markdown\` | Insert Markdown blocks after \`after_node_id\` (omit for end, \`null\` for start); replaces an empty Page's blank starter paragraph. After a table row id inserts GFM rows; after a list item id inserts same-kind list items. |
 | \`replace_nodes\` | Rewrite top-level run \`node_id\` (through optional \`through_node_id\`) with \`markdown\`. Mints new \`node_id\`s in \`result.edits[].nodes\`; refuses ranges containing markdownless nodes (dataframes/views) with \`markdownless_node\`. |
 | \`delete_node\` | Delete top-level run (\`node_id\`, optional \`through_node_id\`), body table rows (refuses header row), or list items. |
@@ -1424,7 +1428,7 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | \`insert_image\` / \`set_image\` | Place or update an image (see Images guide). |
 | \`insert_node\` | Place a \`dataframe\` or \`view\` node after \`after_node_id\`. |
 
-\`{"variant":"light"}\` softens each color and mutes default text.
+\`{"variant":"light"}\` alone softens existing colors and grays default text.
 Regular \`{"color":"red"}\`, light \`{"color":"red","variant":"light"}\`, background
 \`{"highlight":"red"}\`. Clear text color with \`"remove":["color"]\`.
 

@@ -107,7 +107,8 @@ const revision = { ...string, description: "Revision (r…) from read/receipt." 
 const readSelectors = {
   include_images: {
     ...boolean,
-    description: "Attach up to four images (5 MiB total outside max_bytes). Requires content.",
+    description:
+      "Attach up to four images (5 MiB total outside max_bytes). Needs content (not include_content:false).",
   },
   max_images: {
     ...integer,
@@ -263,7 +264,7 @@ const editOperation = {
     add: {
       ...addSchema,
       description:
-        'format_match marks. {"variant":"light"} softens each color or mutes default text. Text {"color":"red"}, background {"highlight":"red"}. Clear text color with remove:["color"].',
+        'format_match marks. {"variant":"light"} alone softens existing colors and mutes default text to gray. Text {"color":"red"}, background {"highlight":"red"}. Clear text color with remove:["color"].',
     },
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
@@ -527,7 +528,7 @@ export const tools: McpToolDescriptor[] = [
   tool(
     "edit_page",
     "Atomic Page/Project edits. Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
-      "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown — use replace_match/replace_nodes).\n" +
+      "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (whole block, never splits; no markdown — use replace_match/replace_nodes).\n" +
       "set_footnote: {op, note_id, markdown} (new notes: [^label] + [^label]: line).\n" +
       "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} from read_page project_sources (keep Page revision r…; no type/attrs/view_type)\n" +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, imports?, view_revision?} (solo; vega-lite allows data.values)\n" +

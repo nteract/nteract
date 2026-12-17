@@ -22,6 +22,7 @@ import {
   json,
   readJson,
 } from "./auth.ts";
+import { beforeAnyChange } from "./isolate-setup.ts";
 import { inspectOperation, reserveOperation } from "./operation-journal.ts";
 import { readResponseJson } from "./tool-deadline.ts";
 import { operationKey, fingerprint } from "./mutations.ts";
@@ -720,7 +721,8 @@ export class Catalog {
       // A Project member's create_page, forwarded by the member's Catalog.
       // It runs as the member, so it comes before the own-account check.
       if (pathname === PROJECT_CREATE_PATH) return await this.projectCreate(request);
-      const identity = await authenticate(request, this.env);
+      // The own-account routes, create_page included, write nothing before this.
+      const identity = await beforeAnyChange(authenticate(request, this.env));
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)
         throw new HttpError(403, "Account access denied");
       const body = catalogFields(await readJson(request));

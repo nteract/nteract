@@ -79,12 +79,20 @@ type EditContext = {
   reads: BlockReads;
   lastNodeUse: ReadonlyMap<string, number>;
   operationIndex: number;
+  sourceMediaType?: SourceMediaType;
 };
+/** The media type of the data a binding names now, or undefined when the Page
+ * holds no such source or revision. The host reads it from the sources
+ * document. */
+type SourceMediaType = (
+  binding: import("../types/pages.d.ts").PagesSourceBinding,
+) => string | undefined;
 type EditOptions = {
   operation: string;
   arguments?: { operations?: unknown };
   trace?: EditTraceEntry[];
   comments?: MoveCommentsState | null;
+  sourceMediaType?: SourceMediaType;
 };
 export { orderedBlockIds } from "./order.ts";
 // A stored block holds its order and its text. Its id is its key in `blocks`.
@@ -746,9 +754,28 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
         : "binding" in previous
           ? { binding: previous.binding }
           : { asset_id: previous.src.split("/").at(-1) };
+    // A bound node's type is its source's. media_type alone may correct a
+    // stored type to the source's, and nothing else.
+    if (
+      "binding" in previous &&
+      changes.binding === undefined &&
+      changes.asset_id === undefined &&
+      changes.media_type !== undefined &&
+      changes.media_type !== previous.media_type &&
+      (!previous.binding || changes.media_type !== context.sourceMediaType?.(previous.binding))
+    )
+      throw refused(
+        "field_invalid",
+        `This dataframe takes its media_type from source "${previous.binding?.source_id}". Send attrs.binding without media_type to read it again.`,
+        "attrs",
+      );
+    // An asset_id without a media_type is a Parquet asset, as the host's
+    // asset check (insertedAssets) and insert_node read it.
+    const media_type =
+      changes.media_type ?? (changes.asset_id === undefined ? previous.media_type : undefined);
     const next = dataframeFor(String(doc.page_id), {
       ...reference,
-      media_type: changes.media_type === undefined ? previous.media_type : changes.media_type,
+      media_type,
       title: changes.title === undefined ? previous.title : changes.title,
     } as Parameters<typeof dataframeFor>[1]);
     const attrs = { ...(marker.value.attrs as Record<string, A.MaterializeValue>) };
@@ -978,7 +1005,7 @@ export function resolveInsertAnchor(index: AddressIndex, doc: Doc, op: Input) {
 
 function applyOperation(
   doc: Doc,
-  { operation, arguments: args = {}, trace, comments }: EditOptions,
+  { operation, arguments: args = {}, trace, comments, sourceMediaType }: EditOptions,
 ) {
   // Comments are written to the comments document, never the Page.
   if (operation !== "edit_page") throw Error("Unsupported Page operation");
@@ -1064,6 +1091,7 @@ function applyOperation(
         reads,
         lastNodeUse,
         operationIndex: i,
+        sourceMediaType,
       }),
     );
     // reads.settle forgets any block whose write wasn't reported as a

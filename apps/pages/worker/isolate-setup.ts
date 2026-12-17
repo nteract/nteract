@@ -68,6 +68,23 @@ const waitTimeout = () => {
 export const isStartingRefusal = (error: unknown): boolean =>
   typeof error === "object" && error !== null && startingRefusals.has(error);
 
+/**
+ * Await `admission`, the first wait of a request, and tell a caller refused
+ * there that the request changed nothing. Use it only before a route writes or
+ * dispatches anything. Setup can also time out after a write (an upload's
+ * second access check, a purge's tag delete), so the refusal itself makes no
+ * such claim.
+ */
+export async function beforeAnyChange<T>(admission: Promise<T>): Promise<T> {
+  try {
+    return await admission;
+  } catch (error) {
+    if (isStartingRefusal(error))
+      (error as Error).message = "Pages is starting; no changes were made. Try again.";
+    throw error;
+  }
+}
+
 // One poll of a waiter's own timer. Callers re-check and claim their key in
 // the same synchronous step after it returns.
 

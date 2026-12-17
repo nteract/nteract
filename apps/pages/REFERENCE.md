@@ -2087,9 +2087,14 @@ history still holds that revision (its newest 50 states); a table that must
 keep its data names the dataset with `asset_id`.
 
 `insert_node` takes dataframe attrs with either `asset_id` or `binding`, plus
-optional `title` and `media_type`. `set_node` takes the dataframe's `node_id`
-and `attrs`, without `match_text`, to change that reference in place in either
-direction. These edits use the Page revision fence; target conflict scope
+optional `title` and `media_type`. An edit that names a `binding` stores the
+source's current `media_type`, or the pinned revision's. A source that isn't
+Parquet or CSV, or a `media_type` that disagrees with it, is refused with 415.
+Later source writes don't update the stored value; the viewer decodes by the
+source's own type. An `asset_id` without `media_type` means Parquet. `set_node`
+takes the dataframe's `node_id` and `attrs`, without `match_text`, to change
+that reference in place in either direction. It refuses a `media_type` that
+differs from both the stored value and the kept source's type. These edits use the Page revision fence; target conflict scope
 still requires a text match. `read_page` reports the binding and Markdown
 names the source ID and optional revision. The additive `dataframe-source`
 feature gates older writers. Plain rich-text tables are unchanged.
