@@ -585,6 +585,10 @@ try {
     });
   await phone.locator("wg-content p", { hasText: "Context paragraph 3." }).tap();
   await expect(phone.locator(".mobile-bar")).toBeVisible();
+  // For 100 ms after a touch, Wordgard places the caret from the finger's
+  // position on screen. Scrolling sooner moves the caret to the line that is
+  // now under that point.
+  await phone.waitForTimeout(150);
   const placed = await caretTop();
   await phone.evaluate(({ caret, header }) => scrollBy(0, caret - header + 30), placed);
   const covered = await caretTop();
