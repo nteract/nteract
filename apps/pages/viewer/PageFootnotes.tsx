@@ -241,6 +241,11 @@ export function PageFootnotes({
           aria-label={"Footnote " + (ids.indexOf(id) + 1)}
           className={phone ? "page-footnote-popup phone-sheet" : "page-footnote-popup"}
         >
+          {phone && (
+            <div className="footnote-sheet-kind" aria-hidden="true">
+              Footnote {ids.indexOf(id) + 1}
+            </div>
+          )}
           <Body doc={doc} id={id} />
 
           <button

@@ -77,7 +77,17 @@
 
 /* The footnote. */
 .phone-sheet.page-footnote-popup {
-  padding-right: 60px;
+  padding: 14px 60px 16px 16px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+/* The sheet stands apart from its marker, so it says which note this is. */
+.footnote-sheet-kind {
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
 }
 .phone-sheet.page-footnote-popup .footnote-delete {
   min-height: 44px;
@@ -93,9 +103,12 @@
 .phone-sheet .link-popover-header:has(.page-link-summary) {
   align-items: flex-start;
 }
+/* The preview is a glance at how the Page opens, not a second copy of it:
+   short, and faded out where it is cut. */
 .phone-sheet .page-link-summary .page-link-card-preview {
-  max-height: 140px;
+  max-height: 96px;
   overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
 }
 
 @media (pointer: coarse) and (max-width: 600px) {

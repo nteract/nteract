@@ -26,7 +26,7 @@
 // as the link menu does (LinkPopover.tsx).
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Boxes, ExternalLink, Lock } from "lucide-react";
+import { Boxes, ExternalLink, FileText, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isPlainNavigation } from "../shared/routes.ts";
 import { takesFocus } from "./editor-focus.ts";
@@ -240,7 +240,7 @@ function SummaryBody({
   if (view.face !== "readable") return children;
   return (
     <div className="page-link-summary">
-      <TargetFace view={view} labelId={labelId} project={project} />
+      <TargetFace view={view} labelId={labelId} project={project} named />
     </div>
   );
 }
@@ -444,20 +444,30 @@ function TargetFace({
   view,
   labelId,
   project,
+  named = false,
 }: {
   view: Extract<CardFaceView, { face: "readable" }>;
   labelId: string;
   project: boolean;
+  /** Name a Page as one too. The hover card sits on its link, which already
+   * carries the Page icon; the phone sheet stands apart from it. */
+  named?: boolean;
 }) {
   const edited = project ? null : editedLabel(view.meta.content_updated_at);
   const title = view.meta.title || "Untitled";
   const description = project ? view.meta.description?.trim() : "";
   return (
     <>
-      {project && (
+      {project ? (
         <div className="page-link-card-kind">
           <Boxes size={13} aria-hidden="true" /> Project
         </div>
+      ) : (
+        named && (
+          <div className="page-link-card-kind">
+            <FileText size={13} aria-hidden="true" /> Page
+          </div>
+        )
       )}
       <bdi className="page-link-card-title" id={labelId} dir="auto" title={title}>
         {title}
