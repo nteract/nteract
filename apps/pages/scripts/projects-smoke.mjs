@@ -14,6 +14,7 @@ import { pageAddress, pageIdOf } from "./page-address.mjs";
 import {
   api as browserApi,
   createMcpClient,
+  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   keepListView,
@@ -30,6 +31,7 @@ const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
 const complete = createStepLogger("Projects E2E", report);
 const mcp = createMcpClient({ origin, keys, driver: "Projects E2E agent" });
+const share = createSharer(browser, origin);
 const ok = async (name, operation, args) => {
   const result = await mcp(name, operation, args);
   assert.equal(result.isError, false, `${operation}: ${JSON.stringify(result.body)}`);
@@ -357,8 +359,10 @@ try {
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   const pageSharing = owner.getByRole("dialog", { name: "Share Page", exact: true });
   await pageSharing.getByRole("button", { name: /^Manage access/ }).click();
-  const projectNote = pageSharing.locator(".page-sharing-note");
-  await expect(projectNote).toContainText("Manage their roles in the Project");
+  const projectNote = pageSharing
+    .locator(".page-sharing-note")
+    .filter({ hasText: "Manage their roles in the Project" });
+  await expect(projectNote).toBeVisible();
   const padding = await projectNote.evaluate((node) => {
     const style = getComputedStyle(node);
     return [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)];
@@ -1497,7 +1501,7 @@ try {
     ["alice@localhost", "editor"],
     ["bob@localhost", "viewer"],
   ]) {
-    const invited = await ok("owner", "manage_access", {
+    const invited = await share("manage_project_access", {
       project_id: team.project_id,
       action: "invite",
       email,
@@ -1796,12 +1800,13 @@ try {
     await ok("owner", "read_page", { page_id: plan.page_id, include_content: false })
   ).revision;
   const moveKey = () => crypto.randomUUID();
-  const moved = await ok("owner", "move_page", {
-    page_id: plan.page_id,
-    parent_id: roadmap.page_id,
-    position: "first",
-    nonce: moveKey(),
-  });
+  // Roadmap is shared, so the move shares the Page: an API key is refused and
+  // the person does it.
+  const nest = { page_id: plan.page_id, parent_id: roadmap.page_id, position: "first" };
+  const keyed = await mcp("owner", "move_page", { ...nest, nonce: moveKey() });
+  assert.equal(keyed.isError, true);
+  assert.equal(keyed.body.code, "sharing_not_allowed");
+  const moved = await share("move_page", { ...nest, nonce: moveKey() });
   assert.equal(moved.parent_id, roadmap.page_id);
   assert.equal(moved.project_id, project.project_id);
   assert.ok(Number.isSafeInteger(moved.location_revision) && moved.location_revision >= 1);
@@ -1836,7 +1841,7 @@ try {
     nonce: moveKey(),
   });
   assert.equal(cycle.body.code, "placement_cycle");
-  complete("move_page nested a Page under another over MCP; listing and breadcrumbs follow");
+  complete("move_page nested a Page under a shared one for its owner, not for an API key");
 
   // A person creates a Project from /projects, then moves a loose Page into
   // it from the Page's menu on a phone. The Page keeps its heads, its sub-page
@@ -1924,7 +1929,7 @@ try {
   phones.delete("move");
   complete("Move to… on a phone moved a Page from Your items into the new Project");
 
-  const across = await ok("owner", "move_page", {
+  const across = await share("move_page", {
     page_id: loose.page_id,
     parent_id: roadmap.page_id,
     nonce: moveKey(),
@@ -1943,7 +1948,7 @@ try {
     nonce: moveKey(),
   });
   assert.equal(missing.body.code, "move_destination_required");
-  complete("move_page moved the Page between Projects and out to Your items over MCP");
+  complete("move_page moved the Page between Projects, and out to Your items over MCP");
 
   // A real browser claims an email invitation, stays connected across one full
   // 60-second Project lease via alarm renewal, then closes immediately on
@@ -1959,8 +1964,8 @@ try {
     project_id: leaseProject.project_id,
     nonce: crypto.randomUUID(),
   });
-  const grant = await ok("owner", "get_access", { project_id: leaseProject.project_id });
-  await ok("owner", "manage_access", {
+  const grant = await share("get_project_access", { project_id: leaseProject.project_id });
+  await share("manage_project_access", {
     project_id: leaseProject.project_id,
     action: "invite",
     email: "alice@localhost",
@@ -2010,7 +2015,7 @@ try {
   await expect(
     member.getByRole("link", { name: "Inherited lease Page", exact: true }),
   ).toBeVisible();
-  const claimed = await ok("owner", "get_access", { project_id: leaseProject.project_id });
+  const claimed = await share("get_project_access", { project_id: leaseProject.project_id });
   const memberPrincipal = (await browserApi(member, "/api/auth/session")).body.identity.principal;
   assert.equal(claimed.members[memberPrincipal]?.role, "editor");
   assert.equal(claimed.invites.length, 0, "verified login claims the Project email invitation");
@@ -2045,11 +2050,11 @@ try {
   await member.keyboard.press("End");
   await member.keyboard.insertText(" Unsynced lease recovery.");
   await expect(leaseContent).toContainText("Unsynced lease recovery.");
-  const latestAccess = await ok("owner", "get_access", {
+  const latestAccess = await share("get_project_access", {
     project_id: leaseProject.project_id,
   });
   const revokedAt = Date.now();
-  await ok("owner", "manage_access", {
+  await share("manage_project_access", {
     project_id: leaseProject.project_id,
     action: "set_role",
     principal: memberPrincipal,

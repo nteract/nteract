@@ -23,6 +23,7 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import {
   createMcpClient,
+  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   keepListView,
@@ -66,6 +67,7 @@ async function mcp(
 const nonce = () => crypto.randomUUID();
 
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
+const share = createSharer(browser, origin);
 const openPages: Page[] = [];
 
 try {
@@ -137,7 +139,7 @@ try {
   const editorList = await mcp("list_pages", { limit: 1 }, "editor");
   const alicePrincipal = editorList.principal;
   assert.ok(alicePrincipal, "expected editor principal from list_pages");
-  await mcp("manage_access", {
+  await share("manage_page_access", {
     page_id: quartzBoth.page_id,
     action: "set_role",
     principal: alicePrincipal,

@@ -39,14 +39,14 @@ async function gateway(t) {
     );
     return { status: response.status, body: await response.json() };
   };
-  const mcp = async (name, args) => {
+  const mcp = async (name, args, credential = { authorization: f.bearer }) => {
     const response = await worker.fetch(
       new Request(`${privateOrigin}/mcp`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
-          authorization: f.bearer,
+          ...credential,
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -110,6 +110,8 @@ test("an argument an operation doesn't take is refused before anything runs, ove
 
 test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and null still does", async (t) => {
   const g = await gateway(t);
+  // An API key can't share, so sharing goes out with the browser session.
+  const person = { cookie: g.cookie, origin: publicOrigin };
   const sent = async (send) => {
     const before = g.forwarded.length;
     await send();
@@ -129,21 +131,21 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
     worker.fetch(
       new Request(`${privateOrigin}/api/access?page=${page_id}`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: g.bearer },
+        headers: { "content-type": "application/json", ...person },
         body: JSON.stringify(body),
       }),
       g.env,
     );
   for (const role of [CLEAR, null]) {
-    assert.equal((await sent(() => g.mcp("manage_access", access(role)))).role, null);
+    assert.equal((await sent(() => g.mcp("manage_access", access(role), person))).role, null);
     assert.equal(
-      (await sent(() => g.tool("bearer", "manage_page_access", access(role)))).role,
+      (await sent(() => g.tool("cookie", "manage_page_access", access(role)))).role,
       null,
     );
     assert.equal((await sent(() => rest(access(role)))).role, null);
   }
   assert.equal((await sent(() => rest(access("viewer")))).role, "viewer");
-  assert.equal((await sent(() => g.mcp("manage_access", access("editor")))).role, "editor");
+  assert.equal((await sent(() => g.mcp("manage_access", access("editor"), person))).role, "editor");
 
   const setNode = (align) => ({
     op: "set_node",

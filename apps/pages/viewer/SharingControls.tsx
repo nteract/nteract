@@ -36,11 +36,27 @@ export type PageSharingInvite = {
   email: string;
   role: string;
 };
+export type InheritedPageSource = {
+  page_id: string;
+  title?: string;
+  members: number;
+  invites: number;
+  domainView: { domain: string; role: string } | null;
+  organizationAccess: { id: string; name?: string; role: string } | null;
+};
 export type PageSharingAccessValue = {
-  access?: { canManageAccess?: boolean; revision?: number; [key: string]: unknown };
+  access?: {
+    canManageAccess?: boolean;
+    revision?: number;
+    source?: string;
+    [key: string]: unknown;
+  };
   owner?: { principal?: string; displayName?: string | null; imageUrl?: string | null };
   members?: readonly PageSharingMember[];
   invites?: readonly PageSharingInvite[];
+  inheritedFrom?: readonly InheritedPageSource[];
+  /** The host could not read the parent Pages, so `inheritedFrom` is unknown. */
+  inheritedFromUnavailable?: boolean;
   memberSearch?: boolean;
   emailInvitationsClaimable?: boolean;
   organizationOptions?: { id: string; name: string }[];
@@ -59,6 +75,7 @@ export type SharingControlsSession = import("./sharing-access.ts").SharingSessio
     | {
         canRead?: boolean;
         role?: string;
+        source?: string;
         revision?: number;
         generation?: unknown;
       }
@@ -84,6 +101,21 @@ const ROLE_MAP: Record<string, string> = ROLE_LABELS;
 const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
 
 const roleLabel = (role: string): string => ROLE_MAP[role] ?? ROLE_LABELS.viewer;
+
+function inheritedSourceSummary(source: InheritedPageSource): string {
+  const parts: string[] = [];
+  if (source.organizationAccess) {
+    parts.push(
+      `${source.organizationAccess.name || "Organization"} (${roleLabel(source.organizationAccess.role).toLowerCase()})`,
+    );
+  }
+  if (source.domainView) {
+    parts.push(`${source.domainView.domain} (${roleLabel(source.domainView.role).toLowerCase()})`);
+  }
+  const people = source.members + source.invites;
+  if (people > 0) parts.push(`${people} ${people === 1 ? "person" : "people"}`);
+  return parts.join(" · ");
+}
 
 function accessRows(value: PageSharingAccessValue): PageSharingRow[] {
   const rows: PageSharingRow[] = [];
@@ -416,9 +448,15 @@ function PageSharing({
   proofExpired.current = !!linkAccess?.expired;
   const audience = linkAccess?.organization?.name ?? linkAccess?.domain;
   const pending = value?.invites?.length ?? 0;
+  const inheritedPages = value?.inheritedFrom ?? [];
   const summary = [
     audience && linkAccess?.role ? `${audience} · ${roleLabel(linkAccess.role)}` : null,
     inheritedProject ? `Project: ${inheritedProject}` : null,
+    inheritedPages.length > 0
+      ? inheritedPages.length === 1
+        ? `Parent: ${inheritedPages[0].title || "Untitled"}`
+        : `${inheritedPages.length} parent Pages`
+      : null,
     value?.members?.length ? `${value.members.length} direct` : null,
     pending ? `${pending} pending` : null,
   ]
@@ -575,6 +613,12 @@ function PageSharing({
               People with access to {inheritedProject} can open this Page.
             </p>
           )}
+          {available &&
+            !session.canManageAccess &&
+            !inheritedProject &&
+            session.access?.source === "parent" && (
+              <p className="page-sharing-note">Your access is inherited from a parent Page.</p>
+            )}
           {active === "preview" && (
             <PublishedPreview session={session} onBack={() => navigate("share")} />
           )}
@@ -622,11 +666,31 @@ function PageSharing({
                   }
                 />
               </div>
+              <p className="page-sharing-note">
+                Access granted here also applies to sub-pages under this Page.
+              </p>
               {inheritedProject && (
                 <p className="page-sharing-note">
                   Members of {inheritedProject} also have access. Manage their roles in the Project.
                 </p>
               )}
+              {value?.inheritedFromUnavailable && (
+                <p className="page-sharing-note">
+                  Couldn't check access inherited from parent Pages. More people may have access.
+                </p>
+              )}
+              {inheritedPages.map((source) => {
+                const detail = inheritedSourceSummary(source);
+                return (
+                  <p key={source.page_id} className="page-sharing-note">
+                    Inherited from{" "}
+                    <a href={`/p/${encodeURIComponent(source.page_id)}`}>
+                      {source.title || "Untitled"}
+                    </a>
+                    {detail ? ` (${detail})` : ""}. Manage access on that Page.
+                  </p>
+                );
+              })}
             </>
           )}
           {active === "access" && feedback}

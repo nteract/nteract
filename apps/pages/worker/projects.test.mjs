@@ -1563,13 +1563,13 @@ test("shared listings batch placement and policy reads but check every candidate
   await measure("member", { parent_id, limit: 50 }, children);
   await measure("member", { project_id, limit: 100 }, [parent_id, ...children]);
   await measure("member", { project_id, parent_id, limit: 50 }, children);
-  for (const limit of [50, 2]) {
-    const denied = await measure("stranger", { parent_id, limit }, []);
-    const body = JSON.stringify(denied);
-    assert.ok(!body.includes("Private child") && !body.includes(project_id));
-    for (const id of children) assert.ok(!body.includes(id));
-    assert.equal(denied.quota.count, 0);
-  }
+  // Stranger has a direct grant on parent_id, so they inherit access to its
+  // children in one batched pass without per-child placement reads, and still
+  // cannot read the enclosing Project.
+  const inherited = await measure("stranger", { parent_id, limit: 50 }, children);
+  assert.ok(!JSON.stringify(inherited).includes(project_id));
+  assert.equal(inherited.quota.count, 0);
+  assert.equal((await w.call("stranger", "list_pages", { project_id })).status, 404);
 });
 
 test("listing access is local to a request and Page grants survive Project removal", async (t) => {
@@ -1579,7 +1579,7 @@ test("listing access is local to a request and Page grants survive Project remov
   const children = [];
   for (let n = 0; n < 5; n++)
     children.push((await w.createPage({ parent_id, title: `Restricted ${n}` })).body.page_id);
-  const [first, second, ...hidden] = children.sort();
+  const [first, second] = children.sort();
   for (const id of [parent_id, first, second]) await grant(w, id);
   await setListingRole(w, project_id, "viewer", 0);
   await w.settle();
@@ -1591,21 +1591,29 @@ test("listing access is local to a request and Page grants survive Project remov
   assert.ok(project.body.next_cursor);
   await setListingRole(w, project_id, null, 1);
   assert.equal((await list({ project_id, cursor: project.body.next_cursor })).status, 404);
+  // Direct grant on parent_id survives Project revocation and keeps all 5
+  // sub-pages readable via parent inheritance.
+  const descending = [...children].sort().reverse();
   const one = await list({ parent_id, limit: 1 });
-  assert.deepEqual(ids(one), [second]);
+  assert.deepEqual(ids(one), [descending[0]]);
   assert.ok(one.body.next_cursor);
-  const two = await list({ parent_id, limit: 1, cursor: one.body.next_cursor });
-  assert.deepEqual(ids(two), [first]);
-  assert.equal(two.body.next_cursor, null);
-  for (const id of hidden) {
-    const responses = JSON.stringify([one.body, two.body]);
-    assert.ok(!responses.includes(id) && !responses.includes(w.page(id).pageTitle()));
+  const all = await list({ parent_id, limit: 10 });
+  assert.deepEqual(ids(all), children);
+  assert.equal(all.body.next_cursor, null);
+  // Removing the parent grant too leaves only directly granted children readable.
+  await w.call("owner", "manage_page_access", {
+    page_id: parent_id,
+    action: "set_role",
+    principal: w.member,
+    role: "none",
+    expected_revision: 1,
+    nonce: w.key(),
+  });
+  await w.settle();
+  assert.equal((await w.call("member", "read_page", { page_id: first })).status, 200);
+  assert.equal((await w.call("member", "read_page", { page_id: second })).status, 200);
+  for (const id of children.slice(2))
     assert.equal((await w.call("member", "read_page", { page_id: id })).status, 403);
-  }
-  assert.equal(
-    (await list({ parent_id, query: w.page(hidden[0]).pageTitle() })).body.next_cursor,
-    null,
-  );
 });
 
 test("Project revocation after admission cannot expose a directly shared child's parent", async (t) => {
@@ -1672,7 +1680,6 @@ test("a child moved in after revocation cannot inherit the earlier parent check"
   const { project_id } = await w.createProject();
   const parent_id = (await w.createPage({ project_id })).body.page_id;
   const child = (await w.createPage({ title: "New secret" })).body.page_id;
-  await grant(w, parent_id);
   await setListingRole(w, project_id, "viewer", 0);
   await w.settle();
   const project = w.projects.get(project_id);
@@ -1689,6 +1696,7 @@ test("a child moved in after revocation cannot inherit the earlier parent check"
   });
   const result = await w.call("member", "list_pages", { parent_id });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.deepEqual(ids(result), []);
   assert.equal(result.body.next_cursor, null);
   assert.ok(!JSON.stringify(result.body).includes(child));
@@ -1747,7 +1755,7 @@ for (const visibleSibling of [false, true])
     t.mock.method(child, "fetch", async (request) => {
       if (!moved && new URL(request.url).pathname === "/internal/catalog") {
         assert.equal((await request.clone().json()).project.space_id, null);
-        moved = await w.call("owner", "move_page", { page_id, project_id, nonce: w.key() });
+        moved = await w.asPerson("owner", "move_page", { page_id, project_id, nonce: w.key() });
       }
       return fetch(request);
     });
@@ -1794,7 +1802,6 @@ test("a cold Page checks listing credentials from its record without installing 
   assert.equal(calls.filter((c) => c.path === "/internal/space/policy").length, 1);
   // Neither a public header nor a tool argument can supply the internal grant.
   const candidate = calls.find((c) => c.name === page_id && c.path === "/internal/catalog");
-  await grant(w, parent_id, "user:anaconda-fixture:stranger-user");
   const forged = await w.call("stranger", "list_pages", {
     parent_id,
     project: { ...candidate.body.project, principal: "user:anaconda-fixture:stranger-user" },
@@ -1815,20 +1822,19 @@ test("a cold Page checks listing credentials from its record without installing 
     }),
     w.env,
   );
-  assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).pages, []);
+  assert.equal(response.status, 404);
 });
 
 test("a shared parent outside Projects needs no per-child placement reads", async (t) => {
   const w = await world(t);
   const parent_id = (await w.createPage({})).body.page_id;
-  const page_id = (await w.createPage({ parent_id })).body.page_id;
-  for (let i = 0; i < 5; i++) await w.createPage({ parent_id });
+  const children = [(await w.createPage({ parent_id })).body.page_id];
+  for (let i = 0; i < 5; i++) children.push((await w.createPage({ parent_id })).body.page_id);
   await grant(w, parent_id);
-  await grant(w, page_id);
   await w.settle();
   const calls = spy(w);
-  assert.deepEqual(ids(await w.call("member", "list_pages", { parent_id, limit: 1 })), [page_id]);
+  const listed = await w.call("member", "list_pages", { parent_id, limit: 10 });
+  assert.deepEqual(ids(listed), [...children].sort());
   assert.equal(calls.filter((c) => c.path === "/internal/location").length, 3);
   assert.equal(calls.filter((c) => c.binding === "PROJECTS").length, 0);
   assert.equal(calls.filter((c) => c.binding === "PAGES").length, 7);
@@ -2004,11 +2010,9 @@ test("breadcrumbs come from one Catalog call, and a viewer's stop at the first P
   assert.equal(alone.parent_id, undefined);
   assert.equal(alone.project_id, undefined);
   assert.equal(JSON.stringify(alone).includes(a), false);
-  // Readable A doesn't help while B, nearer, is unreadable.
+  // Granting A makes B readable by inheritance, so [A, B] both show while the
+  // owner-only Project stays hidden.
   await grant(w, a);
-  assert.deepEqual((await readC("member")).breadcrumbs, []);
-  // With B readable too the chain shows, but never the owner-only Project.
-  await grant(w, b);
   const chain = await readC("member");
   assert.deepEqual(chain.breadcrumbs, [
     { kind: "page", page_id: a, title: "A" },
@@ -2055,25 +2059,23 @@ test("list_pages by Project lists every descendant; by parent, direct children, 
   }
 
   // A viewer of B lists B's children with an empty discovery cache: the
-  // owner's Catalog names them, and each is checked with the viewer's
-  // credentials. C is readable; C2 is not, so its title never shows.
+  // owner's Catalog names them, and each inherits B's grant without exposing
+  // the enclosing Project.
   await grant(w, b);
-  await grant(w, c);
   const viewerStorage = w.catalogStorage(w.member);
   assert.equal((await viewerStorage.list({ prefix: "shared/" })).size, 0, "nothing discovered");
   const calls = spy(w);
   const shared = await w.call("member", "list_pages", { parent_id: b });
   assert.equal(shared.status, 200, JSON.stringify(shared.body));
-  assert.deepEqual(ids(shared), [c]);
-  assert.equal(shared.body.pages[0].title, "C");
-  assert.equal(shared.body.pages[0].parent_id, b);
-  assert.equal(shared.body.pages[0].shared, true);
-  assert.equal(shared.body.pages[0].project_id, undefined);
-  // The denied child's ID and title appear nowhere in the response. Match the
-  // quoted title, because retry tokens are random base64 that can contain "C2".
-  const body = JSON.stringify(shared.body);
-  assert.equal(body.includes(c2), false);
-  assert.equal(body.includes('"C2"'), false);
+  assert.deepEqual(ids(shared), [c, c2].sort());
+  const byId = new Map(shared.body.pages.map((p) => [p.page_id, p]));
+  assert.equal(byId.get(c).title, "C");
+  assert.equal(byId.get(c).parent_id, b);
+  assert.equal(byId.get(c).shared, true);
+  assert.equal(byId.get(c).project_id, undefined);
+  assert.equal(byId.get(c2).title, "C2");
+  assert.equal(byId.get(c2).project_id, undefined);
+  assert.equal(JSON.stringify(shared.body).includes(project.project_id), false);
   assert.deepEqual(
     calls
       .filter((call) => call.path === "/internal/location" && call.body.children_of)
@@ -2319,19 +2321,21 @@ test("a shared parent's hidden children never show through pagination", async (t
   const parent = (await w.createPage({ title: "Parent" })).body.page_id;
   await grant(w, empty);
   await grant(w, parent);
-  // More hidden children than a bounded scan for limit 1 reads (2 * 1 + 16).
+  // More host-hidden children than a bounded scan for limit 1 reads (2 * 1 + 16).
   const children = [];
-  for (let index = 0; index < 20; index++)
-    children.push(
-      (await w.createPage({ title: `Hidden ${index}`, parent_id: parent })).body.page_id,
-    );
+  for (let index = 0; index < 20; index++) {
+    const childId = (await w.createPage({ title: `Hidden ${index}`, parent_id: parent })).body
+      .page_id;
+    children.push(childId);
+    w.page(childId).metadata = { ...w.page(childId).metadata, deleted: true, trash: {} };
+  }
   const list = async (parentId, args = {}) => {
     const listed = await w.call("member", "list_pages", { parent_id: parentId, limit: 1, ...args });
     assert.equal(listed.status, 200, JSON.stringify(listed.body));
     return listed.body;
   };
 
-  // Every child denied: the same answer as a parent with no children.
+  // Every child hidden on host: the same answer as a parent with no children.
   const none = await list(empty);
   // `quota` is the member's own account, which owns no Pages, and
   // `principal` names that account.
@@ -2353,7 +2357,9 @@ test("a shared parent's hidden children never show through pagination", async (t
   // while another readable child follows. Rows order by Page ID, descending,
   // so the two smallest IDs sit after every hidden child.
   const readable = [...children].sort().slice(0, 2);
-  for (const pageId of readable) await grant(w, pageId);
+  for (const pageId of readable) {
+    w.page(pageId).metadata = { ...w.page(pageId).metadata, deleted: false, trash: undefined };
+  }
   const first = await list(parent);
   assert.deepEqual(
     first.pages.map((page) => page.page_id),
@@ -2380,16 +2386,23 @@ test("a shared parent's readable children past the first 100 are reached through
   const parent = (await w.createPage({ title: "Parent" })).body.page_id;
   await grant(w, parent);
   const children = [];
-  for (let index = 0; index < sharedChildBounds.scan + 5; index++)
-    children.push(
-      // Padded, so a title search for one child matches no other.
-      (await w.createPage({ title: `Child ${String(index).padStart(3, "0")}`, parent_id: parent }))
-        .body.page_id,
-    );
+  for (let index = 0; index < sharedChildBounds.scan + 5; index++) {
+    const childId = (
+      await w.createPage({
+        // Padded, so a title search for one child matches no other.
+        title: `Child ${String(index).padStart(3, "0")}`,
+        parent_id: parent,
+      })
+    ).body.page_id;
+    children.push(childId);
+    w.page(childId).metadata = { ...w.page(childId).metadata, deleted: true, trash: {} };
+  }
   // Rows order by Page ID, descending, so the two smallest IDs sit past the
   // first 100 children a request checks.
   const readable = [...children].sort().slice(0, 2);
-  for (const pageId of readable) await grant(w, pageId);
+  for (const pageId of readable) {
+    w.page(pageId).metadata = { ...w.page(pageId).metadata, deleted: false, trash: undefined };
+  }
   const list = async (args = {}) => {
     const listed = await w.call("member", "list_pages", { parent_id: parent, ...args });
     assert.equal(listed.status, 200, JSON.stringify(listed.body));

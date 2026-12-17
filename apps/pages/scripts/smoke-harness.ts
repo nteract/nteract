@@ -207,6 +207,29 @@ export async function signIn(
 }
 
 /**
+ * A caller for the operations Pages refuses from an API key: the sharing ones,
+ * and a move into a shared place. It signs `email` into its own browser
+ * context on the first call and returns the operation's body.
+ */
+export function createSharer(browser: Browser, origin: string, email = "dev@localhost") {
+  let signedIn: Promise<Page> | undefined;
+  return async function share(
+    operation:
+      | "get_page_access"
+      | "manage_page_access"
+      | "get_project_access"
+      | "manage_project_access"
+      | "move_page",
+    args: Record<string, unknown>,
+  ) {
+    const page = await (signedIn ??= signIn(browser, origin, email));
+    const { status, body } = await tool(page, operation, args);
+    assert.equal(status, 200, `${operation}: ${JSON.stringify(body)}`);
+    return body;
+  };
+}
+
+/**
  * Ask the parent `local-sharing-e2e.mjs` harness to restart `celld` over IPC,
  * optionally swapping build id or `.dev.vars` overrides.
  */

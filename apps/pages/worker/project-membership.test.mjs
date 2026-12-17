@@ -141,14 +141,14 @@ test("membership discovery, inherited Pages, revocation, and owner-only sharing 
   assert.equal(within.status, 200, JSON.stringify(within.body));
   // Owner can move a Page out of a shared Project to another owned Project or Your items.
   const privateProject = await w.createProject("Private");
-  const movedAcross = await w.call("owner", "move_page", {
+  const movedAcross = await w.asPerson("owner", "move_page", {
     page_id: nested.page_id,
     project_id: privateProject.project_id,
     nonce: crypto.randomUUID(),
   });
   assert.equal(movedAcross.status, 200, JSON.stringify(movedAcross.body));
   assert.equal((await w.call("member", "read_page", { page_id: nested.page_id })).status, 403);
-  const movedOut = await w.call("owner", "move_page", {
+  const movedOut = await w.asPerson("owner", "move_page", {
     page_id: added.body.page_id,
     project_id: null,
     nonce: crypto.randomUUID(),
@@ -157,7 +157,7 @@ test("membership discovery, inherited Pages, revocation, and owner-only sharing 
   assert.equal((await w.call("member", "read_page", { page_id: added.body.page_id })).status, 403);
   assert.equal((await w.call("member", "read_page", { page_id: child.page_id })).status, 200);
   // Moving back into the shared Project restores inherited access.
-  const movedIn = await w.call("owner", "move_page", {
+  const movedIn = await w.asPerson("owner", "move_page", {
     page_id: nested.page_id,
     project_id: project.project_id,
     nonce: crypto.randomUUID(),
@@ -473,13 +473,13 @@ test("owner can move Pages across a Project with pending email invitations and c
     nonce: w.key(),
   });
   assert.equal(invited.status, 200);
-  const movedOut = await w.call("owner", "move_page", {
+  const movedOut = await w.asPerson("owner", "move_page", {
     page_id: leaving.page_id,
     project_id: target.project_id,
     nonce: crypto.randomUUID(),
   });
   assert.equal(movedOut.status, 200, JSON.stringify(movedOut.body));
-  const movedIn = await w.call("owner", "move_page", {
+  const movedIn = await w.asPerson("owner", "move_page", {
     page_id: arriving.page_id,
     project_id: source.project_id,
     nonce: crypto.randomUUID(),
@@ -535,7 +535,7 @@ test("cross-Project move between two shared Projects owned by the same principal
     operations: [{ op: "insert_markdown", markdown: "Edited in source Project" }],
   });
   assert.equal(editBefore.status, 200, JSON.stringify(editBefore.body));
-  const moved = await w.call("owner", "move_page", {
+  const moved = await w.asPerson("owner", "move_page", {
     page_id: parent.page_id,
     project_id: viewerProject.project_id,
     nonce: crypto.randomUUID(),

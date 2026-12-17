@@ -52,7 +52,15 @@ import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
 import { pageCard } from "../model/page-card.ts";
 import { currentSnapshots, saveViewSnapshot } from "./view-snapshots.ts";
-import { authenticate, requireWrite, HttpError, errorResponse, logFailure, json } from "./auth.ts";
+import {
+  authenticate,
+  requireSharing,
+  requireWrite,
+  HttpError,
+  errorResponse,
+  logFailure,
+  json,
+} from "./auth.ts";
 import { incompleteHistory } from "./history-admission.ts";
 import { revisionClock } from "./operation-journal.ts";
 import { headsFor, revisionPlan } from "./revisions.ts";
@@ -87,7 +95,11 @@ import { validPageId } from "./registration.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
 import { SourceCopyRequired, sourceCopyRequiredResponse } from "./source-copies.ts";
 import {
+  claimParentInvitations,
   claimProjectInvitation,
+  inheritedFromSources,
+  resolveInheritedAccess,
+  type ParentAccessSnapshot,
   type ProjectAccessEnv,
   LISTING_HEADER,
   type ListingProject,
@@ -205,6 +217,7 @@ export interface PageRouterHost {
   cardDueWanted?: boolean;
   cardImageGuard?: CardImageGuard;
   linkPreviewResponse(request: Request): Promise<Response>;
+  pagePolicyResponse(request: Request): Promise<Response>;
   hasOpenSyncSockets(): boolean;
   documentReady(): Promise<void>;
   ensureRehydrated(): Promise<void>;
@@ -263,6 +276,7 @@ export interface PageRouterHost {
   ): Promise<Record<string, unknown> | undefined>;
   cacheTitle(identity?: Partial<CompactIdentity> | null): void;
   projectAccessForCaller(identity?: object | null): ProjectAccessSnapshot | null;
+  parentAccessForCaller(identity?: object | null): readonly ParentAccessSnapshot[];
   refreshProjectAccessFor(identity: object, metadata: PageHostRecord): Promise<void>;
   pageTitle(): unknown;
   catalogContentTime(): string | null;
@@ -333,6 +347,12 @@ export async function run(
     // below: it records no usage, claims no invitation, writes no
     // projection or Catalog entry, and boots only for a reader it admitted.
     if (url.pathname === LINK_PREVIEW_PATH) return await host.linkPreviewResponse(request);
+    if (url.pathname === "/internal/page/policy") {
+      if (request.headers.has("authorization") || request.headers.has("cookie"))
+        throw new HttpError(403, "Host only");
+      if (request.method !== "POST") throw new HttpError(405, "Method not allowed");
+      return await host.pagePolicyResponse(request);
+    }
     if ([PREVIEW_READ, PREVIEW_MANAGE].includes(url.pathname))
       return await publicationHost(host, request);
     if (url.pathname === "/internal/project-access-changed") {
@@ -735,14 +755,20 @@ export async function run(
         identity.principal !== metadata.owner
       ) {
         const project = host.projectAccessForCaller(identity);
-        if (
-          await claimProjectInvitation(
-            host.env as ProjectAccessEnv,
-            request,
-            project,
-            identity as SharingIdentity,
-          )
-        ) {
+        const parents = host.parentAccessForCaller(identity);
+        const projectClaimed = await claimProjectInvitation(
+          host.env as ProjectAccessEnv,
+          request,
+          project,
+          identity as SharingIdentity,
+        );
+        const parentClaimed = await claimParentInvitations(
+          host.env as ProjectAccessEnv,
+          request,
+          parents,
+          identity as SharingIdentity,
+        );
+        if (projectClaimed || parentClaimed) {
           await host.refreshProjectAccessFor(identity, metadata);
         }
       }
@@ -927,6 +953,7 @@ export async function run(
           {
             ...loadedPageValue(host.metadata, "metadata"),
             projectAccess: host.projectAccessForCaller(identity),
+            parentAccess: host.parentAccessForCaller(identity),
           },
           identity,
           {
@@ -945,16 +972,34 @@ export async function run(
       return response;
     }
     if (url.pathname === "/internal/access") {
+      requireSharing(identity);
       const args = prepared?.args ?? (await pageArguments(request));
       if (
         identity.principal !== loadedPageValue(host.metadata, "metadata").owner &&
         identity.credentialKind === "oauth"
       )
         throw new HttpError(403, "Only the Page owner can manage sharing");
-      if (args.read)
-        return json(
-          await sharingProjection(loadedPageValue(host.metadata, "metadata"), identity, host.env),
-        );
+      if (args.read) {
+        const metadata = loadedPageValue(host.metadata, "metadata");
+        const effective = {
+          ...metadata,
+          projectAccess: host.projectAccessForCaller(identity),
+          parentAccess: host.parentAccessForCaller(identity),
+        };
+        const projection = await sharingProjection(effective, identity, host.env);
+        if (identity.principal !== metadata.owner) return json(projection);
+        const inherited = await resolveInheritedAccess(
+          host.env as ProjectAccessEnv,
+          metadata,
+        ).catch(() => null);
+        const inheritedFrom = inheritedFromSources(inherited?.parents ?? []);
+        return json({
+          ...projection,
+          ...(inheritedFrom.length > 0 && { inheritedFrom }),
+          // The owner must not read a failed lookup as "not shared".
+          ...((!inherited || inherited.parentsUnavailable) && { inheritedFromUnavailable: true }),
+        });
+      }
       if (state === "trashed")
         throw new HttpError(409, "Restore this Page before changing access", "page_trashed");
       // A pick the Page holds no receipt for is resolved with the

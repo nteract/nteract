@@ -65,7 +65,6 @@ import {
 import {
   LOCATION_SCAN_HEADER,
   CHILD_PROJECT_HEADER,
-  PROJECT_ACCESS_LEASE_MS,
   listingProject,
   readProjectPolicy,
   type ListingProject,
@@ -253,19 +252,10 @@ export async function listPages(
         // Skip batching confirmation when every child is already delegated
         // from that same held scan.
         if (batch && stamp && shared.page.owner && uncached) {
-          if (project === "none")
-            listing = {
-              owner: shared.page.owner,
-              principal: identity.principal,
-              scan: stamp,
-              space_id: null,
-              revision: 0,
-              member: null,
-              valid_until: Date.now() + PROJECT_ACCESS_LEASE_MS,
-            };
-          else if (
+          const expectedSpace = project === "none" ? null : project;
+          if (
             shared.page.listing?.scan === stamp &&
-            shared.page.listing.space_id === project &&
+            shared.page.listing.space_id === expectedSpace &&
             shared.page.listing.owner === shared.page.owner
           )
             listing = shared.page.listing;
@@ -598,7 +588,8 @@ export async function listSharedProjectPages(
         ))
     )
       throw spaceNotFound();
-    if (policy) listing = listingProject({ ...policy, scan: stamp }, identity.principal);
+    if (policy)
+      listing = listingProject({ ...policy, scan: stamp }, identity.principal, { parents: [] });
   }
   if (listing && !(await currentScan(host, listing)))
     return listSharedProjectPages(host, request, identity, options, false);

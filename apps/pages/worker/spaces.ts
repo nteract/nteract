@@ -6,8 +6,9 @@
  * (`document_id`, an ordinary Page document outside the Page tree). The Space
  * Durable Object is the authority for that record. Members inherit content
  * access to every Page; editors and the owner add Pages, and only the owner
- * manages sharing and moves or trashes Pages. Direct
- * Page grants remain independent and never propagate to descendants.
+ * manages sharing and moves or trashes Pages. Direct Page grants inherit
+ * downward to active descendants (additively with Project grants) and never
+ * reach a Page's Project or siblings.
  *
  * The owner's Catalog records where each Page is (catalog-location.ts), with
  * the nesting limit from model/location.ts. Page records carry no location.
@@ -19,7 +20,15 @@
  * are not stored, so they use the Project name.
  */
 import { titleLengthWarning } from "../model/title-length-warning.ts";
-import { HttpError, authenticate, json, readJson, requireWrite, errorResponse } from "./auth.ts";
+import {
+  HttpError,
+  authenticate,
+  json,
+  readJson,
+  requireSharing,
+  requireWrite,
+  errorResponse,
+} from "./auth.ts";
 import { catalogTitle } from "./catalog.ts";
 import { fingerprint, operationKey } from "./mutations.ts";
 import { projectIdPattern } from "../shared/routes.ts";
@@ -566,14 +575,9 @@ export class Space {
         return json(publicSpace(record, identity));
       }
       if (path === "/internal/space/access") {
+        requireSharing(identity);
         if (identity.principal !== record.owner)
           throw new HttpError(403, "Only the Project owner can manage access");
-        if (identity.credentialKind === "oauth" && !identity.canShare)
-          throw new HttpError(
-            403,
-            "Pages sharing permission is required",
-            "oauth_insufficient_scope",
-          );
         // Every answer carries the owner's organization choices for `holder`,
         // the record `value` describes. They follow the owner's leases now;
         // the roster, revision and grant are `value`'s, so a replay answers

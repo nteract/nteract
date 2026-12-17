@@ -8,7 +8,7 @@ import type {
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
-import type { LocationEntry } from "../model/location.ts";
+import { subtreeOf, type LocationEntry } from "../model/location.ts";
 import { forwarded } from "./gateway-forward.ts";
 import { validateCreateInput } from "./page-request.ts";
 import * as A from "@automerge/automerge";
@@ -548,6 +548,27 @@ export class Catalog {
         else void push;
         return json({ ok: true, notified: pageIds.length });
       }
+      if (pathname === "/internal/page/access-changed") {
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        const value = catalogFields(await readJson(request));
+        const pageId = requirePageIdArgument(value.page_id);
+        const { entries } = (await this.scans.read(this.storage)).scan;
+        const pageIds = subtreeOf(entries, pageId)
+          .filter(
+            ({ page_id }) =>
+              page_id !== pageId &&
+              entries.get(page_id)?.state !== "pending" &&
+              entries.get(page_id)?.state !== "trashed",
+          )
+          .map(({ page_id }) => page_id);
+        if (pageIds.length > 0) {
+          const push = notifyPagesAccessChanged(this.env, pageIds);
+          if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(push);
+          else void push;
+        }
+        return json({ ok: true, notified: pageIds.length });
+      }
       if (pathname === "/internal/search-push" || pathname === "/internal/search-remove")
         return await this.searchWrite(request, pathname);
       if (
@@ -892,7 +913,7 @@ export class Catalog {
             digest,
             inspected,
             limit,
-            principal: identity.principal,
+            identity,
           },
         );
       // A placement in a Project another account owns goes to that owner's
@@ -1046,7 +1067,7 @@ export class Catalog {
       digest: string;
       inspected: Inspection;
       limit: number;
-      principal: string;
+      identity: AuthenticatedPagesIdentity;
     },
   ) {
     return runLifecycle(this, request, operation, args, options);

@@ -2,7 +2,7 @@
  * Capability checks use decide() in authz.ts. Grant identity (pageGrant) and
  * deletion disclosure (pageRelation) use separate projections of the same
  * relation model. */
-import { projectGrantGeneration } from "../shared/grant-generation.ts";
+import { ancestorGrantGeneration, projectGrantGeneration } from "../shared/grant-generation.ts";
 import {
   NO_ACTOR_CHAIN,
   decide,
@@ -67,7 +67,7 @@ export type PageGrant = {
   generation: number | string;
 };
 export type PageAccessProjection = PageGrant & {
-  source?: "organization" | "domain" | "project";
+  source?: "organization" | "domain" | "project" | "parent";
   canRead: boolean;
   canWrite: boolean;
   canComment: boolean;
@@ -128,24 +128,66 @@ export function pageGrant(
     return { role: "none", revision, generation: 0 };
   if (principal === metadata.owner) return { role: "owner", revision, generation: 0 };
   const member = memberRow(metadata.acl?.members, principal);
+  const rank: Record<MemberRole, number> = { none: 0, viewer: 1, commenter: 2, editor: 3 };
+  const directRank = member ? rank[member.role] : 0;
+
+  let projectRole: LinkRole | undefined;
   const container = metadata.projectAccess;
   if (container && typeof container.valid_until === "number" && container.valid_until > now) {
-    const inherited = (["editor", "commenter", "viewer"] as readonly LinkRole[]).find((role) =>
+    projectRole = (["editor", "commenter", "viewer"] as readonly LinkRole[]).find((role) =>
       container.relations?.[role]?.some((subject) => subject.id === principal),
     );
-
-    const rank: Record<MemberRole, number> = { none: 0, viewer: 1, commenter: 2, editor: 3 };
-    if (inherited && rank[inherited] > (member ? rank[member.role] : 0))
-      return {
-        role: inherited,
-        revision,
-        generation: projectGrantGeneration(
-          container.id ?? "",
-          memberRow(container.members, principal)?.generation ?? 0,
-          member?.generation ?? 0,
-        ),
-      };
   }
+  const projectRank = projectRole ? rank[projectRole] : 0;
+
+  let bestAncestor: { id: string; role: LinkRole; memberGeneration: number } | null = null;
+  if (Array.isArray(metadata.parentAccess)) {
+    for (const ancestor of metadata.parentAccess) {
+      if (ancestor?.type !== "page") break;
+      if (ancestor.valid_until !== undefined && !(ancestor.valid_until > now)) break;
+      const ancestorRow = ancestor.members ? memberRow(ancestor.members, principal) : null;
+      const role =
+        ancestorRow && ancestorRow.role !== "none"
+          ? ancestorRow.role
+          : !ancestor.members
+            ? (["editor", "commenter", "viewer"] as readonly LinkRole[]).find((candidate) =>
+                ancestor.relations?.[candidate]?.some(
+                  (subject: { type?: string; id?: string | null }) =>
+                    subject.type === "user" && subject.id === principal,
+                ),
+              )
+            : undefined;
+      if (role && ancestor.id && (!bestAncestor || rank[role] > rank[bestAncestor.role])) {
+        bestAncestor = {
+          id: ancestor.id,
+          role,
+          memberGeneration: ancestorRow?.generation ?? 0,
+        };
+      }
+    }
+  }
+  const ancestorRank = bestAncestor ? rank[bestAncestor.role] : 0;
+
+  if (projectRole && projectRank > directRank && projectRank >= ancestorRank)
+    return {
+      role: projectRole,
+      revision,
+      generation: projectGrantGeneration(
+        container?.id ?? "",
+        memberRow(container?.members, principal)?.generation ?? 0,
+        member?.generation ?? 0,
+      ),
+    };
+  if (bestAncestor && ancestorRank > directRank && ancestorRank > projectRank)
+    return {
+      role: bestAncestor.role,
+      revision,
+      generation: ancestorGrantGeneration(
+        bestAncestor.id,
+        bestAncestor.memberGeneration,
+        member?.generation ?? 0,
+      ),
+    };
   if (!member) return { role: "none", revision, generation: 0 };
   return { role: member.role, revision, generation: member.generation };
 }
@@ -180,9 +222,17 @@ export function audienceEditUntil(
   const bare = { ...identity, domainAccess: undefined, organizations: undefined };
   if (pageAccess(metadata, bare, { now }).canWrite) return Infinity;
   const project = metadata?.projectAccess;
-  const resolved = project
-    ? { ...metadata, projectAccess: { ...project, valid_until: undefined } }
-    : metadata;
+  const parents = metadata?.parentAccess;
+  const resolved =
+    project || parents
+      ? {
+          ...metadata,
+          ...(project ? { projectAccess: { ...project, valid_until: undefined } } : {}),
+          ...(parents
+            ? { parentAccess: parents.map((ancestor) => ({ ...ancestor, valid_until: undefined })) }
+            : {}),
+        }
+      : metadata;
   return pageDecision(resolved, identity, { now }).valid_until;
 }
 
@@ -241,6 +291,7 @@ export function pageAccess(
         : ("domain" as const),
     }),
     ...(decision.basis.via === "project" && { source: "project" as const }),
+    ...(decision.basis.via === "parent" && { source: "parent" as const }),
     canRead: can("read"),
     canWrite: can("edit"),
     canComment: can("comment"),
