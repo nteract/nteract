@@ -150,7 +150,13 @@ export function MoveDialog({
             Couldn't list Pages there; the Page can still move to the top level.
           </p>
         )}
-        <p className="muted container-note">Sub-pages move with it.</p>
+        <p className="muted container-note">
+          {state.form.parent_id
+            ? "Sub-pages move with it. Inherited sharing follows the new parent and Project."
+            : state.form.target
+              ? "Sub-pages move with it. Inherited sharing follows the new Project."
+              : "Sub-pages move with it. Moving to Your items ends access inherited from any previous parent or Project; direct Page grants stay."}
+        </p>
         {state.error && (
           <p className="error picker-error" role="alert">
             {state.error}

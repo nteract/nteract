@@ -2786,7 +2786,13 @@ decide() runs three steps, in this order:
    has no tenants, so the verified email-domain lease stands in for
    organization membership. A tombstone subtracts from the item's own viewer,
    commenter and editor paths, so it beats a company grant at any role. A Page placed in a
-   Project has the `project` relation instead of `owner`.
+   Project has the `project` relation instead of `owner`. A sub-page also carries
+   the `parent` relation to its active ancestors (`parent->inherited_edit`,
+   `inherited_comment`, `inherited_read`), so grants on an ancestor flow downward
+   additively without conferring `share`, `trash`, `restore`, `purge`, `move_*`
+   or `create_items`. An ancestor's own `removed` tombstone blocks that
+   ancestor's link grants before they flow down, while a child's `removed`
+   tombstone never blocks ancestor or Project grants.
 2. **Lifecycle overlay.** A trashed item keeps `read`, `administer`, `restore`
    and `purge`, and only for principals who may restore it. A deleted or
    missing item grants nothing. The overlay runs after every relation, so no

@@ -367,7 +367,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "manage_access",
-    "Share a Page (direct only, excludes sub-pages) or whole Project as owner (pages:share). Pass page_id or project_id, never both. role:'none' removes; no invite email sent.",
+    "Share a Page (and its sub-pages) or whole Project as owner (pages:share). Pass page_id or project_id, never both. role:'none' removes; no invite email sent.",
     {
       page_id: page,
       project_id: project,

@@ -393,7 +393,7 @@ ${part.authErrorItems}
 - operation_pending (409), operation_receipt_capacity / pending_operation_capacity (429): retry same nonce and payload shortly.
 - page_quota_exceeded, trash_capacity: account limit reached (\`limit\`, \`count\`); tell the person.
 - Projects: project_not_found (404), project_pending (retry same nonce/payload), project_capacity, project_revision_conflict (reread \`list_projects\`), project_not_empty (empty before \`delete_project\`), project_id_as_page_id, page_id_as_project_id, project_create_forbidden (403), project_owner_quota_exceeded (409), project_access_changed (409, retry).
-- Placement & \`move_page\`: placement_mismatch, parent_unavailable, nesting_depth_exceeded (>9 levels), placement_cycle, project_content_protected, not_page_owner, move_destination_required, invalid_position, position_sibling_unknown, move_unconfirmed (503, retryable:true; retry same nonce/payload).
+- Placement & \`move_page\`: placement_mismatch, parent_unavailable, nesting_depth_exceeded (>9 levels), placement_cycle, project_content_protected, not_page_owner, oauth_insufficient_scope (403; moving into a shared Project or under a shared parent requires \`pages:share\`), move_destination_required, invalid_position, position_sibling_unknown, move_policy_unavailable (503, retryable:true), move_unconfirmed (503, retryable:true; retry same nonce/payload).
 - Trash: page_trashed, page_not_in_trash, page_has_children, purge_preview_required, purge_preview_invalid, lifecycle_unsettled (retry shortly).
 - Comments: comment_access_denied, comment_not_author, comment_too_many_lines (400; exceeds rich-text line limit, split into replies or move table to document).
 - Agent profiles: agent_not_found, agent_profile_limit, invalid_agent_slug, invalid_agent_icon, invalid_avatar, avatar_too_large, avatar_not_found, avatar_conflict.
@@ -794,10 +794,13 @@ function sharingGuide({ origin, provider, part, emailInviteNote }: GuideContext)
 
 Share a whole Project or an individual Page through manage_access (passing
 project_id or page_id, never both). Project membership covers the Project's content and
-its Pages at every depth. Direct Page grants never include descendants, and stay
-independent: removing Project membership does not remove a direct Page grant;
-removing a direct grant does not remove Project access. Existing live sync access
-from Project membership can remain valid for up to 15 seconds after revocation.
+its Pages at every depth. Sharing a Page grants read, comment or edit access to that
+Page and every active sub-page beneath it (additive with Project and direct sub-page
+grants; owner-only actions such as sharing, moving and trashing do not inherit).
+Grants stay independent per resource: removing Project membership does not remove a
+direct Page grant; removing a direct grant does not remove Project or parent-inherited
+access. Existing live sync access from Project or parent inheritance can remain valid
+for up to 60 seconds if a push is missed, though revocations and moves push immediately.
 
 ${part.sharingScopeParagraph}${emailInviteNote}
 
@@ -859,11 +862,12 @@ expire after seven days. The service does not send email; the owner shares the l
 }
 list_pages includes owned Pages, accepted shared Pages, and company-shared Pages
 the account has opened by link while access is still allowed. No anonymous link access
-exists. A direct Page grant applies only to that Page, never its descendants.
+exists. A Page grant applies to that Page and its active descendants; list_pages with
+parent_id lists accessible sub-pages under a shared parent.
 For Project membership, list_projects discovers accessible Projects and claims
 matching pending invitations; list_pages with project_id lists their accessible
-Pages at every depth. Without project_id, list_pages is not a complete inventory
-of inherited access: Project Pages not previously opened may be absent.
+Pages at every depth. Without project_id or parent_id, list_pages is not a complete
+inventory of inherited access: unopened Project or descendant Pages may be absent.
 
 ${part.accessEndpointParagraph}
 ${relatedGuides(origin, ["/llms/projects.txt", "/llms/errors.txt"])}`;
@@ -1135,8 +1139,8 @@ Its owner and editors can add Pages with create_page, at the top level
 owned by the Project owner, counts against the owner's Page limit, and records
 the editor as its creator; the editor edits it like any other Page in the
 Project. Only the owner can move, trash or share Pages in its hierarchy.
-Sharing an individual Page does not grant access to its Project or sibling and
-descendant Pages.
+Sharing an individual Page grants read, comment or edit access to its active
+descendants, and never grants access to its Project or sibling Pages.
 
 - move_page: page_id, a destination, at most one of position ("first" or
   "last"), before (a sibling page_id) or after, and a nonce. The destination is parent_id (a Page you own, in any
@@ -1146,7 +1150,10 @@ descendant Pages.
   its Project or Your items, or across them: Your items into a Project, a
   Project out to Your items, one Project to another. Its sub-pages move with
   it, trashed ones included, counted as descendants and trashed_descendants.
-  Direct Page grants never extend to descendants. The Page keeps its ID, URL,
+  Inherited access follows the new location: moving into a shared Project or
+  under a shared parent grants that access to the moved subtree (OAuth tokens
+  without \`pages:share\` are refused with oauth_insufficient_scope), and moving
+  out ends previously inherited access while direct Page grants stay. The Page keeps its ID, URL,
   content, comments, direct sharing and revision; only the owner's catalog changes, and
   the result's location_revision counts those changes. A Project's content document can't move
   (project_content_protected); a Page can't move under itself or a sub-page

@@ -1344,3 +1344,47 @@ test("an open collaborator panel starts fetching settings only after promotion",
   assert.equal(f.container.querySelector(".share-overview").hidden, false);
   assert.doesNotMatch(f.container.textContent, /account-a owner|Manage access/);
 });
+
+test("SharingControls shows inherited parent Pages to owners and parent-inherited note to collaborators", async (t) => {
+  const parentId = "00000000-0000-4000-8000-0000000000bb";
+  const f = await fixture(t, () =>
+    json({
+      ...ledger(),
+      inheritedFrom: [
+        {
+          page_id: parentId,
+          title: "Architecture Handbook",
+          members: 2,
+          invites: 0,
+          domainView: { domain: "anaconda.com", role: "viewer" },
+          organizationAccess: null,
+        },
+      ],
+    }),
+  );
+  await f.toggle();
+  await flush();
+  assert.match(f.container.textContent, /Parent: Architecture Handbook/);
+  await f.manage();
+  assert.match(
+    f.container.textContent,
+    /Access granted here also applies to sub-pages under this Page/,
+  );
+  assert.match(
+    f.container.textContent,
+    /Inherited from Architecture Handbook \(anaconda\.com \(can view\) · 2 people\)/,
+  );
+  assert.equal(
+    f.container.querySelector(`a[href="/p/${parentId}"]`)?.textContent,
+    "Architecture Handbook",
+  );
+
+  const collab = {
+    ...session(),
+    canManageAccess: false,
+    access: { canRead: true, role: "viewer", source: "parent", revision: 1 },
+  };
+  const g = await fixture(t, () => json(ledger()), { current: collab });
+  await g.toggle();
+  assert.match(g.container.textContent, /Your access is inherited from a parent Page/);
+});
