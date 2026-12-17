@@ -1,5 +1,5 @@
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
-import { FAVICON_LINK } from "../shared/brand-mark.ts";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
 import { PRODUCT_NAME, tabTitle } from "../shared/product.ts";
 import { STYLESHEET, THEME_SCRIPT } from "../shared/shell-assets.ts";
 import { loadServerSession, readServerAppSession, serverOidcSessionStatus } from "@nteract/session";
@@ -109,10 +109,11 @@ function json(body: unknown, status: number = 200): Response {
  * it.
  */
 export function html(title: string, body: string, status: number = 200): Response {
-  // img-src admits data: only, for the inlined tab icon (shared/brand-mark.ts).
-  // The consent page shows no image, so no client can put a logo on it.
+  // img-src admits data: only, for the inlined tab icon and Pages header mark
+  // (shared/brand-mark.ts). External URLs stay blocked so no OAuth client can
+  // inject a logo onto the consent page.
   return response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(tabTitle(title))}</title>${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"></head><body><header class="app-header"><a class="brand" href="/">${escape(PRODUCT_NAME)}</a></header><main class="agent-setup"><h1>${escape(title)}</h1>${body}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(tabTitle(title))}</title>${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"></head><body><header class="app-header"><a class="brand" href="/">${BRAND_MARK_HTML}${escape(PRODUCT_NAME)}</a></header><main class="agent-setup"><h1>${escape(title)}</h1>${body}</main></body></html>`,
     {
       status,
       headers: {

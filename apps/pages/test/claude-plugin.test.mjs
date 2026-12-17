@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse as parseYaml } from "yaml";
 import {
   CLAUDE_PLUGIN_PATH,
   CLAUDE_PLUGIN_VERSION,
@@ -10,6 +11,7 @@ import {
   claudePluginFilename,
   claudePluginResponse,
 } from "../claude-plugin.ts";
+import { PAGES_MCP_ICON_DATA_URL } from "../claude-plugin-icon.ts";
 import { NONCE_MAX_LENGTH, NONCE_MIN_LENGTH } from "../model/nonce.ts";
 import worker from "../worker/gateway.ts";
 
@@ -24,15 +26,23 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()), "r") as zf:
         raw = zf.read(name)
         if name.endswith(".png"):
             assert raw[:8] == b"\\x89PNG\\r\\n\\x1a\\n", f"invalid PNG header in {name}"
-            w, h = struct.unpack(">II", raw[16:24])
+            w, h, _bd, color_type = struct.unpack(">IIBB", raw[16:26])
+            assert color_type == 6, f"expected RGBA PNG in {name}, got color_type={color_type}"
+            idat = bytearray()
             pos = 8
             while pos < len(raw):
-                length = struct.unpack(">I", raw[pos:pos+4])[0]
+                length, ctype = struct.unpack(">I4s", raw[pos:pos+8])
                 chunk = raw[pos+4:pos+8+length]
                 crc = struct.unpack(">I", raw[pos+8+length:pos+12+length])[0]
                 assert crc == (zlib.crc32(chunk) & 0xffffffff), f"bad PNG CRC in {name}"
+                if ctype == b"IDAT":
+                    idat.extend(raw[pos+8:pos+8+length])
                 pos += 12 + length
             assert pos == len(raw)
+            decompressed = zlib.decompress(bytes(idat))
+            # Top-left pixel (x=0, y=0) has no left/up neighbors, so all PNG
+            # filters decode it directly from bytes 1..4; alpha must be 0.
+            assert decompressed[4] == 0, f"expected transparent corner in {name}, got alpha={decompressed[4]}"
             out[name] = {"width": w, "height": h, "bytes": len(raw)}
         else:
             out[name] = raw.decode("utf-8")
@@ -80,6 +90,36 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   );
   assert.equal(entries["logo.png"].width, 256);
   assert.equal(entries["logo.png"].height, 256);
+
+  // Verify the inline 96x96 MCP icon is also a valid RGBA PNG with transparent corners.
+  const mcpPng = Buffer.from(
+    PAGES_MCP_ICON_DATA_URL.slice("data:image/png;base64,".length),
+    "base64",
+  );
+  assert.ok(PAGES_MCP_ICON_DATA_URL.length < 10_000);
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      `
+import struct, sys, zlib
+raw = sys.stdin.buffer.read()
+assert raw[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+w, h, _bd, ct = struct.unpack(">IIBB", raw[16:26])
+assert (w, h, ct) == (96, 96, 6)
+idat = bytearray()
+pos = 8
+while pos < len(raw):
+    length, ctype = struct.unpack(">I4s", raw[pos:pos+8])
+    assert struct.unpack(">I", raw[pos+8+length:pos+12+length])[0] == (zlib.crc32(raw[pos+4:pos+8+length]) & 0xffffffff)
+    if ctype == b"IDAT":
+        idat.extend(raw[pos+8:pos+8+length])
+    pos += 12 + length
+assert zlib.decompress(bytes(idat))[4] == 0
+`,
+    ],
+    { input: mcpPng },
+  );
 
   const manifest = JSON.parse(entries[".claude-plugin/plugin.json"]);
   assert.equal(manifest.name, "pages");
@@ -221,4 +261,17 @@ test("worker serves /connect/claude-plugin.zip when enabled", async () => {
   assert.equal(response.headers.get("content-type"), "application/zip");
   const entries = unzipEntries(new Uint8Array(await response.arrayBuffer()));
   assert.equal(JSON.parse(entries[".mcp.json"]).mcpServers.pages.url, `${origin}/mcp`);
+});
+
+test("the skill frontmatter survives brand names with YAML syntax", () => {
+  for (const name of ["Acme: Docs", "Docs #1 team", 'The "Quill" \\ Docs', "Quill"]) {
+    const { files } = claudePluginArchive({ ...cimdEnv, PAGES_BRAND_NAME: name });
+    const skill = files.find((file) => file.path === "skills/pages/SKILL.md").content;
+    const frontmatter = parseYaml(skill.split("\n---\n")[0].replace(/^---\n/, ""));
+    assert.equal(frontmatter.name, "pages");
+    assert.ok(frontmatter.description.startsWith(`Work with ${name} — shared documents`));
+    assert.ok(
+      frontmatter.description.endsWith("a link to a Page on https://pages-dev.kiloapps.io."),
+    );
+  }
 });

@@ -4,6 +4,7 @@
 // wordmark, tab title, favicon, and light/dark header marks via Wrangler vars
 // without forking components or relaxing CSP.
 
+import { pagesFaviconIco } from "../claude-plugin-icon.ts";
 import {
   BRAND_MARK_DARK_SVG,
   BRAND_MARK_HTML,
@@ -15,6 +16,7 @@ import { escapeHtml } from "./site-tags.ts";
 
 export const BRAND_MARK_PATH = "/brand-mark.svg";
 export const BRAND_MARK_DARK_PATH = "/brand-mark-dark.svg";
+export const FAVICON_ICO_PATH = "/favicon.ico";
 
 export type DeploymentBrandEnv = {
   PAGES_BRAND_NAME?: unknown;
@@ -30,7 +32,7 @@ export type DeploymentBrandConfig = Readonly<{
 }>;
 
 const MAX_BRAND_NAME_LENGTH = 40;
-const BRAND_PATHS = new Set([BRAND_MARK_PATH, BRAND_MARK_DARK_PATH]);
+const BRAND_PATHS = new Set([BRAND_MARK_PATH, BRAND_MARK_DARK_PATH, FAVICON_ICO_PATH]);
 
 function isControlChar(code: number): boolean {
   return code < 0x20 || code === 0x7f;
@@ -123,6 +125,18 @@ export function deploymentBrandAssetResponse(
       },
     });
   }
+  if (url.pathname === FAVICON_ICO_PATH) {
+    const ico = pagesFaviconIco();
+    return new Response(request.method === "HEAD" ? null : ico, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/x-icon",
+        "Content-Length": String(ico.byteLength),
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
   return new Response(
     request.method === "HEAD" ? null : dark ? BRAND_MARK_DARK_SVG : BRAND_MARK_SVG,
     {
@@ -189,7 +203,11 @@ export async function injectDeploymentBrand(
   if (brand.name) payload.name = brand.name;
   if (markHref) payload.mark = markHref;
   if (markDarkHref) payload.markDark = markDarkHref;
-  if (Object.keys(payload).length === 0) return response;
+  // A page whose CSP blocks the operator's mark shows no mark: the built-in one
+  // would put the Pages logo on another brand's page.
+  const markBlocked = brand.markUrl !== null && !allowMarks;
+  const hasPayload = Object.keys(payload).length > 0;
+  if (!hasPayload && !markBlocked) return response;
 
   let body = await response.text();
   const headers = new Headers(response.headers);
@@ -226,7 +244,9 @@ export async function injectDeploymentBrand(
       markHref && markDarkHref
         ? `<img class="brand-mark" src="${escapeHtml(markHref)}" alt="" width="24" height="24">` +
           `<img class="brand-mark brand-mark-dark" src="${escapeHtml(markDarkHref)}" alt="" width="24" height="24">`
-        : BRAND_MARK_HTML;
+        : markBlocked
+          ? ""
+          : BRAND_MARK_HTML;
     const renderedName = escapedName ?? PRODUCT_NAME;
     body = body.replace(HEADER_BRAND, () => `>${renderedMark}${renderedName}</a>`);
   } else if (escapedName && body.includes(TEXT_ONLY_HEADER_BRAND)) {
@@ -235,7 +255,7 @@ export async function injectDeploymentBrand(
       () => `<a class="brand" href="/">${escapedName}</a>`,
     );
   }
-  if (body.includes("</head>")) {
+  if (hasPayload && body.includes("</head>")) {
     const meta = `<meta name="pages-brand" content="${escapeHtml(JSON.stringify(payload))}">`;
     body = body.replace("</head>", () => `${meta}</head>`);
   }

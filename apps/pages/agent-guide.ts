@@ -1,6 +1,7 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
+import { CODEX_PLUGIN_PATH, codexPluginEnabled } from "./codex-plugin.ts";
 import {
   DATA_FORMAT_ADVICE,
   IMAGE_TRANSFER_PATHS,
@@ -737,6 +738,20 @@ see ${origin}/llms/connect.txt.
 
 `
       : "";
+  const pluginSection = codexPluginEnabled(env)
+    ? `### Codex & ChatGPT portable plugin archive
+
+Download the pre-configured Agent Plugins 1.0.0 ZIP for this deployment at:
+${origin}${CODEX_PLUGIN_PATH}
+
+It bundles root \`plugin.json\`, \`mcp.json\` pointing at ${origin}/mcp, light
+and dark brand marks, \`LICENSE\`, and \`skills/pages/SKILL.md\`. Extract into
+\`~/.codex/plugins/pages\` and register it in \`~/.agents/plugins/marketplace.json\`
+for local Codex CLI / desktop app use, or upload the ZIP at
+https://platform.openai.com/plugins for workspace or directory distribution.
+
+`
+    : "";
   return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI
 
 ${instructionsSource(origin)}
@@ -746,7 +761,7 @@ parallel. **Reload MCP or start a new session, then call list_pages from that
 session.** Only a successful list_pages call proves the connection works;
 configuration alone is not verification.
 
-${part.codexSection}${keyedOAuthSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
+${part.codexSection}${keyedOAuthSection}${pluginSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 }
 
 function chatgptConnectGuide(ctx: GuideContext) {

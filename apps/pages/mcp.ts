@@ -8,6 +8,7 @@ import {
   brandAssetHref,
   resolveDeploymentBrand,
 } from "./worker/deployment-brand.ts";
+import { PAGES_MCP_ICON_DATA_URL } from "./claude-plugin-icon.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
 import { PAGES_BUILD } from "./shared/build-identity.ts";
 import { MARK_NAMES, formatAddSchema } from "./model/marks.ts";
@@ -778,7 +779,7 @@ export function listedTools(
   return canShare ? base : base.filter((entry) => !isShareTool(entry));
 }
 
-function deploymentServerInfo(env: McpEnv, origin: string) {
+function deploymentServerInfo(env: McpEnv, origin: string, includeInlineIcon: boolean) {
   const brand = resolveDeploymentBrand(env);
   // Custom marks redirect to an operator-supplied asset of unknown media type.
   const icon = (path: string, target: string | null) => ({
@@ -786,17 +787,27 @@ function deploymentServerInfo(env: McpEnv, origin: string) {
     ...(target ? {} : { mimeType: "image/svg+xml", sizes: ["any"] }),
   });
   const light = icon(BRAND_MARK_PATH, brand.markUrl);
+  // Claude ignores URL icons and strips inline SVGs in serverInfo.icons, so
+  // lead with a 96x96 inline PNG on discovery/initialize for the default Pages
+  // mark, followed by the https:// light and dark entries for other clients.
+  // Non-discovery 2026-07-28 responses stamp serverInfo into _meta on every
+  // tool call, so those omit the inline PNG to keep response byte budgets small.
+  const urlIcons =
+    brand.markUrl && brand.markUrl === brand.markDarkUrl
+      ? [light]
+      : [
+          { ...light, theme: "light" as const },
+          { ...icon(BRAND_MARK_DARK_PATH, brand.markDarkUrl), theme: "dark" as const },
+        ];
+  const icons =
+    !includeInlineIcon || brand.markUrl
+      ? urlIcons
+      : [{ src: PAGES_MCP_ICON_DATA_URL, mimeType: "image/png", sizes: ["96x96"] }, ...urlIcons];
   return {
     name: PRODUCT_NAME,
     version: PAGES_BUILD,
     ...(brand.name ? { title: brand.name } : {}),
-    icons:
-      brand.markUrl && brand.markUrl === brand.markDarkUrl
-        ? [light]
-        : [
-            { ...light, theme: "light" as const },
-            { ...icon(BRAND_MARK_DARK_PATH, brand.markDarkUrl), theme: "dark" as const },
-          ],
+    icons,
   };
 }
 
@@ -1062,7 +1073,6 @@ export async function handleMcp(
   // A tunnel may terminate TLS before this request reaches the runtime. Only
   // deployment configuration identifies the public browser/resource origin.
   const origin = pagesPublicOrigin(env);
-  const serverInfo = deploymentServerInfo(env, origin);
   let oversizedChangeRequestId = false;
   const tooLarge = () =>
     securityHeaders(
@@ -1141,6 +1151,11 @@ export async function handleMcp(
    *  `client`: the declared clientInfo object, or null when there is none.
    */
   function createServer(modern: boolean): Server {
+    const serverInfo = deploymentServerInfo(
+      env,
+      origin,
+      !modern || request.headers.get("Mcp-Method") === "server/discover",
+    );
     const withClient = (
       options: McpInvokeOptions | undefined,
       ctx: { mcpReq: { envelope?: Record<string, unknown> } },

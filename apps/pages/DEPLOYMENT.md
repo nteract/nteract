@@ -2150,7 +2150,8 @@ light/dark brand marks via Wrangler vars without forking components:
   Clients choose whether to display icons and follow asset redirects.
 - When none of these variables are set, responses pass through untouched with
   no extra requests. OAuth pages with `img-src data:` keep the built-in `data:`
-  favicon while still adopting `PAGES_BRAND_NAME`.
+  favicon while still adopting `PAGES_BRAND_NAME`. Their header shows the Pages
+  mark unless `PAGES_BRAND_MARK_URL` is set, and then shows no mark.
 
 ## Copying a Project to a new target
 
