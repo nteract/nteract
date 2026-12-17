@@ -404,8 +404,8 @@ export async function readProjectPolicy(
 
 /**
  * Who a Page placed in `spaceId` and under `ancestors` would be shared with
- * by inheritance. An OAuth credential without `pages:share` may put a Page
- * only where this answers `private`. The owner's Catalog holds an entry for
+ * by inheritance. A credential that may not share (`maySharePages`) may put
+ * a Page only where this answers `private`. The owner's Catalog holds an entry for
  * each container named, so a host that answers "not found" leaves its sharing
  * unknown (`unavailable`), not absent.
  */

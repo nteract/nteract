@@ -520,7 +520,7 @@ test("moving a Page into an organization-shared Project grants organization memb
   const page = (await w.createPage({ title: "Personal" })).body;
   assert.equal((await share(w, project_id, acme.id, "viewer", 0)).status, 200);
   assert.equal((await w.call("member", "read_page", { page_id: page.page_id })).status, 403);
-  const moved = await w.call("owner", "move_page", {
+  const moved = await w.asPerson("owner", "move_page", {
     page_id: page.page_id,
     project_id,
     nonce: crypto.randomUUID(),

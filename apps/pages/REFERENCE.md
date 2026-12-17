@@ -5016,8 +5016,9 @@ the Page, makes the absence permanent; the Page then answers like a missing
 Page. A tombstone answers only after its deleted record is durable. If that
 write or sync fails, the next tombstone repeats it.
 
-An OAuth credential without `pages:share` can't restore a Page into a shared
-Project or under a shared parent. The Catalog checks before it reserves or
+A credential that can't share (an OAuth grant without `pages:share`, an API key
+or a Kilo token) can't restore a Page into a shared Project or under a shared
+parent, and `move_page` refuses the same destinations. The Catalog checks before it reserves or
 forwards anything, so a refusal leaves the Page in Trash. The destination can
 have been shared while the Page was there, and grants carry no time, so any
 shared destination refuses, even one shared before the Page was trashed.

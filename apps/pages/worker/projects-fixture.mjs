@@ -263,9 +263,8 @@ export async function world(
   const sessions = new Map();
   /** What `who` signs a call with: their agent credential, or for sharing
    * their browser session. The `reader` is only a read-scoped API key. */
-  const credential = async (who, path, operation) => {
-    if (!principals[who] || !sharesAsPerson(path, operation))
-      return { authorization: `Bearer ${tokens[who]}` };
+  const credential = async (who, path, operation, person = sharesAsPerson(path, operation)) => {
+    if (!principals[who] || !person) return { authorization: `Bearer ${tokens[who]}` };
     if (!sessions.has(who))
       sessions.set(
         who,
@@ -276,20 +275,20 @@ export async function world(
       );
     return sessions.get(who);
   };
-  const request = async (who, path, body) =>
+  const request = async (who, path, body, person) =>
     new Request(`https://pages.invalid${path}`, {
       method: "POST",
       headers: {
-        ...(await credential(who, path, body.operation)),
+        ...(await credential(who, path, body.operation, person)),
         "x-pages-driver": "Projects test",
       },
       body: JSON.stringify(body),
     });
   /** The public HTTP tool route, through the gateway. A body that isn't
    * JSON comes back as its text. */
-  const call = async (who, operation, args = {}) => {
+  const call = async (who, operation, args = {}, person = undefined) => {
     const response = await worker.fetch(
-      await request(who, "/api/tools", { operation, arguments: args }),
+      await request(who, "/api/tools", { operation, arguments: args }, person),
       env,
     );
     const text = await response.text();
@@ -406,6 +405,9 @@ export async function world(
     hooks,
     jobs,
     call,
+    /** A call signed with the browser session, as when a person moves a Page
+     * into a shared place. */
+    asPerson: (who, operation, args) => call(who, operation, args, true),
     rest,
     oldGateway,
     mcp,

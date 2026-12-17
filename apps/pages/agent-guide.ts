@@ -402,7 +402,7 @@ ${part.authErrorItems}
 - operation_pending (409), operation_receipt_capacity / pending_operation_capacity (429): retry same nonce and payload shortly.
 - page_quota_exceeded, trash_capacity: account limit reached (\`limit\`, \`count\`); tell the person.
 - Projects: project_not_found (404), project_pending (retry same nonce/payload), project_capacity, project_revision_conflict (reread \`list_projects\`), project_not_empty (empty before \`delete_project\`), project_id_as_page_id, page_id_as_project_id, project_create_forbidden (403), project_owner_quota_exceeded (409), project_access_changed (409, retry).
-- Placement & \`move_page\`: placement_mismatch, parent_unavailable, nesting_depth_exceeded (>9 levels), placement_cycle, project_content_protected, not_page_owner, oauth_insufficient_scope (403; moving or restoring into a shared Project or parent needs \`pages:share\`), move_destination_required, invalid_position, position_sibling_unknown, move_policy_unavailable (503, retryable:true), move_unconfirmed (503, retryable:true; retry same nonce/payload).
+- Placement & \`move_page\`: placement_mismatch, parent_unavailable, nesting_depth_exceeded (>9 levels), placement_cycle, project_content_protected, not_page_owner, oauth_insufficient_scope or sharing_not_allowed (403; moving or restoring into a shared Project or parent shares it), move_destination_required, invalid_position, position_sibling_unknown, move_policy_unavailable (503, retryable:true), move_unconfirmed (503, retryable:true; retry same nonce/payload).
 - Trash: page_trashed, page_not_in_trash, page_has_children, purge_preview_required, purge_preview_invalid, lifecycle_unsettled (retry shortly).
 - Comments: comment_access_denied, comment_not_author, comment_too_many_lines (400; exceeds rich-text line limit, split into replies or move table to document).
 - Agent profiles: agent_not_found, agent_profile_limit, invalid_agent_slug, invalid_agent_icon, invalid_avatar, avatar_too_large, avatar_not_found, avatar_conflict.
@@ -1180,8 +1180,8 @@ descendants, and never grants access to its Project or sibling Pages.
   Project out to Your items, one Project to another. Its sub-pages move with
   it, trashed ones included, counted as descendants and trashed_descendants.
   Inherited access follows the new location: moving into a shared Project or
-  under a shared parent grants that access to the moved subtree (OAuth tokens
-  without \`pages:share\` are refused with oauth_insufficient_scope), and moving
+  under a shared parent grants that access to the moved subtree (refused
+  for a client that can't share), and moving
   out ends previously inherited access while direct Page grants stay. The Page keeps its ID, URL,
   content, comments, direct sharing and revision; only the owner's catalog changes, and
   the result's location_revision counts those changes. A Project's content document can't move
