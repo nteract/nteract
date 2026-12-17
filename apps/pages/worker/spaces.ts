@@ -574,9 +574,9 @@ export class Space {
         return json(publicSpace(record, identity));
       }
       if (path === "/internal/space/access") {
+        requireSharing(identity);
         if (identity.principal !== record.owner)
           throw new HttpError(403, "Only the Project owner can manage access");
-        requireSharing(identity);
         // Every answer carries the owner's organization choices for `holder`,
         // the record `value` describes. They follow the owner's leases now;
         // the roster, revision and grant are `value`'s, so a replay answers

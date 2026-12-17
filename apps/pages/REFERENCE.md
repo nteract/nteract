@@ -3954,7 +3954,7 @@ against the current admission validators and follow the documentation links.
   2024-10-07 to 2025-11-25, and responses are single JSON bodies.
 
 `tools/list` includes `get_access` and `manage_access` only for an OAuth token
-that holds `pages:share`. Every other credential, and a request without one,
+that holds `pages:share` or a browser session. Every other credential, and a request without one,
 gets the list without them. Omitting them is not authorization: the host checks
 each call. An OAuth token without the scope gets `oauth_insufficient_scope` with
 a `pages:share` challenge, and the message names the browser's Share button. An
