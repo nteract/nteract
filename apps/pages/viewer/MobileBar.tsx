@@ -74,7 +74,10 @@ const LIST_ACTIONS: MobileActionEntry[] = [
   ["ordered", "Numbered list", ListOrdered],
   ["task", "Task list", ListTodo],
 ];
-const REDO: MobileActionEntry = ["redo", "Redo", Redo2];
+const HISTORY_ACTIONS: MobileActionEntry[] = [
+  ["undo", "Undo", Undo2],
+  ["redo", "Redo", Redo2],
+];
 const INSERT_ACTIONS: MobileActionEntry[] = [
   ["image", "Insert image or dataset", ImageIcon],
   ["table", "Insert table", Table],
@@ -106,6 +109,9 @@ const STYLE_LABELS: Record<string, string> = {
   h3: "H3",
   code: "Code",
 };
+/** A style button's name starts with the text it shows, for voice control. */
+const styleName = (value: string, label: string) =>
+  STYLE_LABELS[value] && STYLE_LABELS[value] !== label ? `${STYLE_LABELS[value]}, ${label}` : label;
 // Off inside a code block: code text carries no marks.
 const MARKS = new Set(["bold", "italic", "strike", "code", "colors", "link"]);
 const HINT_MS = 3000;
@@ -116,7 +122,8 @@ const HINT_MS = 3000;
  * accessory row. Buttons keep the editor focused, so the keyboard stays up
  * while formatting. The header is hidden while a keyboard is up, so Go to is
  * the way out of the Page from here; it's the one button that leaves the
- * editor.
+ * editor. A maximized table has no Go to: leaving the table closes it, and
+ * its own header holds the way out.
  *
  * With text selected, the buttons that act on a selection take the place of Go
  * to, Insert and Undo. Comment keeps its place in both: it opens the composer
@@ -221,6 +228,9 @@ export function MobileBar({
       (back || selected || el.querySelector("button"))?.focus();
     }
   }, [menu]);
+  // Insert belongs to the caret's buttons and the selection's colors to the
+  // selection's, so a menu doesn't outlive the button that opened it.
+  useEffect(() => setMenu(null), [textSelected]);
   const pick = (name: string) => {
     if (name === "colors") return switchMenu("colors");
     setMenu(null);
@@ -267,7 +277,7 @@ export function MobileBar({
     </button>
   );
   const formatItem = ([name, label, Icon]: MobileActionEntry) => {
-    const toggles = name !== "colors" && name !== "redo";
+    const toggles = name !== "colors" && name !== "undo" && name !== "redo";
     return (
       <button
         key={name}
@@ -306,7 +316,7 @@ export function MobileBar({
         onFocusChange?.(false);
       }}
     >
-      {textSelected ? (
+      {format?.expandedTable ? null : textSelected ? (
         <>
           {SELECTION_ACTIONS.map((entry) => barButton(entry, entry[0] !== "link"))}
           {menuButton("colors", "Text color and highlight", Baseline)}
@@ -326,9 +336,8 @@ export function MobileBar({
           <TextSearch size={20} aria-hidden="true" />
         </button>
       )}
-      {format?.image
-        ? imageAlignmentControl
-        : menuButton("format", "More formatting", ALargeSmall, formatButton)}
+      {format?.image && imageAlignmentControl}
+      {menuButton("format", "More formatting", ALargeSmall, formatButton)}
       {!textSelected && (
         <>
           {menuButton("insert", "Insert", Plus)}
@@ -353,7 +362,7 @@ export function MobileBar({
       {menu && (
         <div
           ref={surface}
-          className={`mobile-bar-menu${menu === "format" ? " mobile-bar-format" : ""}`}
+          className={`mobile-bar-menu${menu === "format" ? " mobile-bar-format" : ""}${menu === "insert" ? " mobile-bar-insert" : ""}`}
           tabIndex={-1}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
@@ -388,7 +397,7 @@ export function MobileBar({
                     type="button"
                     role="menuitemradio"
                     className={(format?.style ?? "p") === value ? "is-active" : undefined}
-                    aria-label={label}
+                    aria-label={styleName(value, label)}
                     aria-checked={(format?.style ?? "p") === value}
                     disabled={!editable || !!format?.table || nodeSelected}
                     onPointerDown={keep}
@@ -406,7 +415,7 @@ export function MobileBar({
               </div>
               <div className="mobile-bar-row" role="group" aria-label="Lists and history">
                 {LIST_ACTIONS.map(formatItem)}
-                {formatItem(REDO)}
+                {HISTORY_ACTIONS.map(formatItem)}
               </div>
             </>
           )}

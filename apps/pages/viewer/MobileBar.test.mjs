@@ -155,6 +155,20 @@ test("with text selected the bar offers what acts on the selection, and Comment 
   assert.deepEqual(ran, ["bold", "link"]);
 });
 
+test("a menu closes when its button leaves with the selection", async (t) => {
+  const view = await renderBar(t, { format: { link: true } });
+  await click(view.button("Insert"));
+  assert.ok(view.bar.querySelector("[role='menu']"));
+  await view.rerender({ commentScope: "selection" });
+  assert.equal(view.bar.querySelector("[role='menu']"), null);
+});
+
+test("a maximized table has no Go to", async (t) => {
+  const view = await renderBar(t, { format: { table: true, expandedTable: true } });
+  assert.equal(view.button("Go to"), undefined);
+  assert.ok(view.button("Insert"));
+});
+
 test("Go to closes an open menu and leaves the editor", async (t) => {
   let went = 0;
   const view = await renderBar(t, { onGoTo: () => went++ });
@@ -196,14 +210,14 @@ const on = (view) =>
 test("the format menu holds every style, mark and list, and shows which apply", async (t) => {
   const ran = [];
   const view = await renderBar(t, {
-    format: { style: "h1", strike: true, redo: true },
+    format: { style: "h1", strike: true, undo: true, redo: true },
     onRun: (name) => ran.push(name),
     onStyle: (style) => ran.push(style),
   });
   await click(view.button("More formatting"));
   assert.deepEqual(on(view), [
-    "Paragraph",
-    "Heading 1",
+    "Text, Paragraph",
+    "H1, Heading 1",
     "Bold",
     "Italic",
     "Strikethrough",
@@ -212,13 +226,14 @@ test("the format menu holds every style, mark and list, and shows which apply", 
     "Bulleted list",
     "Numbered list",
     "Task list",
+    "Undo",
     "Redo",
   ]);
   const checked = entries(view)
     .filter(([, item]) => item.getAttribute("aria-checked") === "true")
     .map(([name]) => name);
-  assert.deepEqual(checked, ["Heading 1", "Strikethrough"]);
-  await click(entries(view).find(([name]) => name === "Paragraph")[1]);
+  assert.deepEqual(checked, ["H1, Heading 1", "Strikethrough"]);
+  await click(entries(view).find(([name]) => name === "Text, Paragraph")[1]);
   assert.deepEqual(ran, ["p"]);
   assert.equal(view.bar.querySelector("[role='menu']"), null, "a pick closes the menu");
 });
@@ -299,7 +314,7 @@ for (const [kind, node] of [
     });
     assert.ok(view.button("Go to"), "the text buttons don't show for a node");
     await click(view.button("More formatting"));
-    assert.deepEqual(on(view), ["Redo"]);
+    assert.deepEqual(on(view), ["Undo", "Redo"]);
     for (const [, item] of entries(view).filter(([, entry]) => entry.disabled)) await click(item);
     // Insert table would replace the selected node.
     await click(view.button("Insert"));
@@ -313,11 +328,12 @@ test("in a code block the marks are disabled; text style, lists and the rest sta
   });
   await click(view.button("More formatting"));
   assert.deepEqual(on(view), [
-    "Paragraph",
-    "Heading 1",
+    "Text, Paragraph",
+    "H1, Heading 1",
     "Bulleted list",
     "Numbered list",
     "Task list",
+    "Undo",
     "Redo",
   ]);
   await click(view.button("Insert"));

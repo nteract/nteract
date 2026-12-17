@@ -189,7 +189,17 @@ test("the tracker keeps CSS variables current and cleans up", async () => {
   assert.equal(props.get("--vv-keyboard"), "380px");
   assert.equal(props.has("data-keyboard"), true, "a keyboard is up");
   assert.equal(props.get("--vv-height"), "464px");
+  viewport.height = L;
+  viewport.offsetTop = 0;
+  viewport.dispatchEvent(new Event("resize"));
+  await frame();
+  assert.equal(props.has("data-keyboard"), false, "the keyboard closed");
+  viewport.height = 464;
+  viewport.dispatchEvent(new Event("resize"));
+  await frame();
+  assert.equal(props.has("data-keyboard"), true);
   stop();
+  assert.equal(props.has("data-keyboard"), false, "stopping clears it");
   for (const name of ["--vv-top", "--vv-bottom", "--vv-keyboard", "--vv-height"])
     assert.equal(props.has(name), false, name);
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Boxes, MessageSquare, MoreHorizontal, Share2 } from "lucide-react";
 import { pageOutline, type PageOutlineDoc } from "../model/page-outline.ts";
 import { anchorFragment } from "../shared/routes.ts";
@@ -33,7 +33,10 @@ export function GoToPage({
   const [headings] = useState(() => pageOutline(session.doc).filter((item) => item.text.trim()));
   // A closing dialog returns focus to whatever opened it. Let that happen
   // first, so it doesn't take focus from the panel this opens.
+  const left = useRef(false);
   const leaveFor = (run: () => void) => () => {
+    if (left.current) return;
+    left.current = true;
     onClose();
     requestAnimationFrame(run);
   };
@@ -71,6 +74,8 @@ export function GoToPage({
                   className="picker-page"
                   data-level={item.level}
                   href={anchorFragment(item.anchor)}
+                  // HeadingAnchors follows the click: it scrolls to the
+                  // heading, also one the address already names.
                   onClick={() => {
                     onNavigate();
                     onClose();

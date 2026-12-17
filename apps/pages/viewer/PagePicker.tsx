@@ -6,7 +6,7 @@ import {
   projectPath,
   isPlainNavigation,
 } from "../shared/routes.ts";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Boxes, Check, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -67,7 +67,9 @@ export function PagePicker({
   const title = phone ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
   const [query, setQuery] = useState("");
-  useEffect(() => {
+  // Before paint: closing returns focus to the opener, and whatever the
+  // closing action opens next (GoToPage.tsx) takes focus after that.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

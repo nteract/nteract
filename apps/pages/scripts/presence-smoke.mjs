@@ -646,6 +646,26 @@ try {
     false,
     "nothing that raises a keyboard has focus",
   );
+  // A heading jumps there, and again after scrolling away from it.
+  const heading = goTo.getByRole("link").first();
+  if (await heading.count()) {
+    const name = (await heading.textContent()).trim();
+    const top = () =>
+      phone
+        .locator("wg-content")
+        .getByRole("heading", { name, exact: true })
+        .first()
+        .evaluate((element) => Math.round(element.getBoundingClientRect().top));
+    await heading.tap();
+    await expect(goTo).toHaveCount(0);
+    await expect.poll(top).toBeLessThan(200);
+    const landed = await top();
+    await phone.evaluate(() => scrollBy(0, 600));
+    await openGoTo();
+    await goTo.getByRole("link").first().tap();
+    await expect.poll(top).toBe(landed);
+    await openGoTo();
+  }
   await phone.screenshot({ path: output + "/phone-go-to.png" });
   report.screenshots.push("phone-go-to.png");
   await goTo.getByRole("button", { name: /^Comments/ }).tap();

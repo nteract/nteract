@@ -211,6 +211,11 @@
 .mobile-bar-format {
   left: 6px;
 }
+/* Insert opens over its button, on the left. */
+.mobile-bar-insert {
+  right: auto;
+  left: 6px;
+}
 .mobile-bar-row {
   display: grid;
   grid-auto-flow: column;

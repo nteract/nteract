@@ -2261,8 +2261,8 @@ function App() {
               onCreateProject: () => setContainerDialog({ kind: "create" }),
               creating: creating || !!session?.authRequired,
               error: pickerError,
-              phone: phoneHeader && !!page,
-              children: phoneHeader && pickerOpen && page && session && editorModule && (
+              phone: phoneHeader && !!page && hasDocument(session),
+              children: phoneHeader && pickerOpen && page && hasDocument(session) && editorModule && (
                 <editorModule.GoToPage
                   session={session}
                   project={
