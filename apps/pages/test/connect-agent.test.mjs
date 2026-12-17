@@ -494,7 +494,7 @@ test("/connect adopts deployment brand marks under its CSP", async () => {
   assert.match(html, /src="\/brand-mark-dark\.svg\?v=[0-9a-f]{8}"/);
 });
 
-test("/connect links /connect/claude-plugin.zip only when Claude OAuth discovery is enabled", async () => {
+test("/connect links Claude and Codex plugin archives only when OAuth discovery is enabled", async () => {
   // Disabled on keyed or Kilo OAuth-only without CIMD egress.
   for (const extra of [{}, { PAGES_KILO_APP_URL: "https://kilo.example" }]) {
     const response = await worker.fetch(new Request(origin + "/connect"), {
@@ -503,6 +503,7 @@ test("/connect links /connect/claude-plugin.zip only when Claude OAuth discovery
     });
     const dom = new JSDOM(await response.text()).window.document;
     assert.equal(dom.getElementById("claude-plugin-download"), null);
+    assert.equal(dom.getElementById("codex-plugin-download"), null);
   }
 
   // Enabled on keyed+CIMD, Kilo+CIMD, and authsu deployments.
@@ -522,6 +523,10 @@ test("/connect links /connect/claude-plugin.zip only when Claude OAuth discovery
     assert.ok(link);
     assert.equal(link.getAttribute("href"), "/connect/claude-plugin.zip");
     assert.equal(link.getAttribute("download"), "pages-page10-runtimed-run-plugin.zip");
+    const codexLink = dom.getElementById("codex-plugin-download");
+    assert.ok(codexLink);
+    assert.equal(codexLink.getAttribute("href"), "/connect/codex-plugin.zip");
+    assert.equal(codexLink.getAttribute("download"), "pages-page10-runtimed-run-codex-plugin.zip");
     const claudeCodePanel = dom.getElementById("claude-code");
     if (claudeCodePanel && extra.PAGES_KILO_APP_URL) {
       assert.ok(claudeCodePanel.querySelector('a[href="#claude"]'));

@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import {
+  CODEX_PLUGIN_PATH,
+  CODEX_PLUGIN_VERSION,
+  codexPluginArchive,
+  codexPluginEnabled,
+  codexPluginFilename,
+  codexPluginResponse,
+} from "../codex-plugin.ts";
+import { NONCE_MAX_LENGTH, NONCE_MIN_LENGTH } from "../model/nonce.ts";
+import { BRAND_MARK_DARK_SVG, BRAND_MARK_SVG } from "../shared/brand-mark.ts";
+import worker from "../worker/gateway.ts";
+
+function unzipEntries(bytes) {
+  const script = `
+import io, json, sys, zipfile
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()), "r") as zf:
+    bad = zf.testzip()
+    assert bad is None, f"CRC mismatch on {bad}"
+    print(json.dumps({name: zf.read(name).decode("utf-8") for name in zf.namelist()}))
+`;
+  const stdout = execFileSync("python3", ["-c", script], { input: Buffer.from(bytes) });
+  return JSON.parse(stdout.toString("utf8"));
+}
+
+const origin = "https://pages-dev.kiloapps.io";
+
+const cimdEnv = {
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+  PAGES_OAUTH_METADATA_EGRESS: "public-https",
+};
+
+const authsuEnv = {
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://draft.quill.pub",
+  PAGES_AUTHSU_URL: "https://auth.quill.pub",
+};
+
+test("codexPluginEnabled follows CIMD and authsu OAuth availability", () => {
+  assert.equal(codexPluginEnabled({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin }), false);
+  assert.equal(codexPluginEnabled(cimdEnv), true);
+  assert.equal(codexPluginEnabled(authsuEnv), true);
+});
+
+test("codexPluginArchive emits valid Agent Plugins 1.0.0 manifest, mcp.json, skill, LICENSE, and light/dark SVGs", () => {
+  const { filename, bytes } = codexPluginArchive(cimdEnv);
+  assert.equal(filename, "pages-pages-dev-kiloapps-io-codex-plugin.zip");
+
+  const entries = unzipEntries(bytes);
+  assert.deepEqual(Object.keys(entries), [
+    "plugin.json",
+    "mcp.json",
+    "skills/pages/SKILL.md",
+    "README.md",
+    "LICENSE",
+    "assets/logo.svg",
+    "assets/logo-dark.svg",
+  ]);
+  assert.equal(
+    entries["LICENSE"],
+    readFileSync(new URL("../../../LICENSE", import.meta.url), "utf8"),
+  );
+  assert.equal(entries["assets/logo.svg"], BRAND_MARK_SVG);
+  assert.equal(entries["assets/logo-dark.svg"], BRAND_MARK_DARK_SVG);
+
+  const manifest = JSON.parse(entries["plugin.json"]);
+  assert.equal(manifest.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
+  assert.equal(manifest.name, "pages");
+  assert.equal(manifest.version, CODEX_PLUGIN_VERSION);
+  assert.equal(manifest.homepage, `${origin}/connect`);
+  assert.equal(manifest.license, "BSD-3-Clause");
+
+  const iface = manifest.extensions["com.openai"].interface;
+  assert.equal(iface.displayName, "Pages");
+  assert.ok(iface.displayName.length <= 30);
+  assert.ok(iface.shortDescription.length <= 30);
+  assert.equal(iface.websiteURL, `${origin}/connect`);
+  assert.equal(iface.composerIcon, "./assets/logo.svg");
+  assert.equal(iface.composerIconDark, "./assets/logo-dark.svg");
+  assert.equal(iface.logo, "./assets/logo.svg");
+  assert.equal(iface.logoDark, "./assets/logo-dark.svg");
+  assert.equal(iface.brandColor, "#1B1D23");
+  assert.equal(iface.brandColorDark, "#A1A8B8");
+  assert.equal("supportURL" in iface, false);
+  assert.equal("privacyPolicyURL" in iface, false);
+  assert.equal("termsOfServiceURL" in iface, false);
+
+  const mcp = JSON.parse(entries["mcp.json"]);
+  assert.deepEqual(mcp, {
+    $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+    mcpServers: {
+      pages: {
+        type: "streamable-http",
+        url: `${origin}/mcp`,
+        extensions: {
+          "com.openai": {
+            auth: {
+              type: "oauth",
+              authorizationUrl: `${origin}/oauth/authorize`,
+              tokenUrl: `${origin}/oauth/token`,
+              client: { mode: "cimd" },
+              baseScopes: ["pages:read", "pages:write"],
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const skill = entries["skills/pages/SKILL.md"];
+  assert.ok(skill.includes(`Deployment: ${origin}`));
+  assert.ok(skill.includes("codex mcp login pages"));
+  assert.ok(skill.includes(`${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters`));
+
+  const readme = entries["README.md"];
+  assert.ok(readme.includes(`unzip ${filename} -d ~/.codex/plugins/pages`));
+  assert.ok(readme.includes("platform.openai.com/plugins"));
+});
+
+test("codexPluginArchive handles branding, Kilo URLs, authsu discovery, and loopback http", () => {
+  const kilo = unzipEntries(
+    codexPluginArchive({
+      ...cimdEnv,
+      PAGES_KILO_APP_URL: "https://app.kilo.ai",
+      PAGES_BRAND_NAME: "A Very Long Custom Brand Name That Exceeds Thirty Chars",
+      PAGES_BRAND_MARK_URL: "https://cdn.example.test/custom.svg",
+    }).bytes,
+  );
+  assert.equal("assets/logo.svg" in kilo, false);
+  assert.equal("assets/logo-dark.svg" in kilo, false);
+  const kiloIface = JSON.parse(kilo["plugin.json"]).extensions["com.openai"].interface;
+  assert.ok(kiloIface.displayName.length <= 30);
+  assert.equal("logo" in kiloIface, false);
+  assert.equal("composerIcon" in kiloIface, false);
+  assert.equal(kiloIface.supportURL, "https://kilo.ai/support");
+  assert.equal(kiloIface.privacyPolicyURL, "https://kilo.ai/privacy");
+  assert.equal(kiloIface.termsOfServiceURL, "https://kilo.ai/terms");
+
+  const authsu = unzipEntries(codexPluginArchive(authsuEnv).bytes);
+  const authsuMcp = JSON.parse(authsu["mcp.json"]);
+  assert.equal("extensions" in authsuMcp.mcpServers.pages, false);
+
+  const loopback = unzipEntries(
+    codexPluginArchive({
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "http://127.0.0.1:9894",
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    }).bytes,
+  );
+  const loopbackIface = JSON.parse(loopback["plugin.json"]).extensions["com.openai"].interface;
+  assert.equal("websiteURL" in loopbackIface, false);
+  assert.equal("extensions" in JSON.parse(loopback["mcp.json"]).mcpServers.pages, false);
+});
+
+test("codexPluginFilename sanitizes hostnames cleanly", () => {
+  assert.equal(
+    codexPluginFilename("https://draft.quill.pub"),
+    "pages-draft-quill-pub-codex-plugin.zip",
+  );
+  assert.equal(
+    codexPluginFilename("http://127.0.0.1:9894"),
+    "pages-127-0-0-1-9894-codex-plugin.zip",
+  );
+});
+
+test("codexPluginResponse and worker route handle GET, HEAD, disabled deployments, and disallowed methods", async () => {
+  const getRes = codexPluginResponse(new Request(origin + CODEX_PLUGIN_PATH), cimdEnv);
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get("content-type"), "application/zip");
+  assert.equal(
+    getRes.headers.get("content-disposition"),
+    'attachment; filename="pages-pages-dev-kiloapps-io-codex-plugin.zip"',
+  );
+  const body = new Uint8Array(await getRes.arrayBuffer());
+  assert.equal(Number(getRes.headers.get("content-length")), body.byteLength);
+  assert.ok(unzipEntries(body)["mcp.json"]);
+
+  const headRes = codexPluginResponse(
+    new Request(origin + CODEX_PLUGIN_PATH, { method: "HEAD" }),
+    cimdEnv,
+  );
+  assert.equal(headRes.status, 200);
+  assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+  assert.equal(Number(headRes.headers.get("content-length")), body.byteLength);
+
+  assert.equal(
+    codexPluginResponse(new Request(origin + CODEX_PLUGIN_PATH), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    }).status,
+    404,
+  );
+
+  const postRes = codexPluginResponse(
+    new Request(origin + CODEX_PLUGIN_PATH, { method: "POST" }),
+    cimdEnv,
+  );
+  assert.equal(postRes.status, 405);
+  assert.equal(postRes.headers.get("allow"), "GET, HEAD");
+
+  const workerRes = await worker.fetch(new Request(origin + CODEX_PLUGIN_PATH), cimdEnv);
+  assert.equal(workerRes.status, 200);
+  assert.equal(
+    JSON.parse(unzipEntries(new Uint8Array(await workerRes.arrayBuffer()))["mcp.json"]).mcpServers
+      .pages.url,
+    `${origin}/mcp`,
+  );
+});

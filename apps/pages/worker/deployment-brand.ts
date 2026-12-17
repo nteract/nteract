@@ -4,6 +4,7 @@
 // wordmark, tab title, favicon, and light/dark header marks via Wrangler vars
 // without forking components or relaxing CSP.
 
+import { pagesFaviconIco } from "../claude-plugin-icon.ts";
 import {
   BRAND_MARK_DARK_SVG,
   BRAND_MARK_HTML,
@@ -15,6 +16,7 @@ import { escapeHtml } from "./site-tags.ts";
 
 export const BRAND_MARK_PATH = "/brand-mark.svg";
 export const BRAND_MARK_DARK_PATH = "/brand-mark-dark.svg";
+export const FAVICON_ICO_PATH = "/favicon.ico";
 
 export type DeploymentBrandEnv = {
   PAGES_BRAND_NAME?: unknown;
@@ -30,7 +32,7 @@ export type DeploymentBrandConfig = Readonly<{
 }>;
 
 const MAX_BRAND_NAME_LENGTH = 40;
-const BRAND_PATHS = new Set([BRAND_MARK_PATH, BRAND_MARK_DARK_PATH]);
+const BRAND_PATHS = new Set([BRAND_MARK_PATH, BRAND_MARK_DARK_PATH, FAVICON_ICO_PATH]);
 
 function isControlChar(code: number): boolean {
   return code < 0x20 || code === 0x7f;
@@ -120,6 +122,18 @@ export function deploymentBrandAssetResponse(
         Location: target,
         "Cache-Control": "public, max-age=300",
         "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
+  if (url.pathname === FAVICON_ICO_PATH) {
+    const ico = pagesFaviconIco();
+    return new Response(request.method === "HEAD" ? null : ico, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/x-icon",
+        "Content-Length": String(ico.byteLength),
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   }

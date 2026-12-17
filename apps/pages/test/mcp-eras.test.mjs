@@ -3,6 +3,7 @@
 // open with initialize. These tests drive handleMcp directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PAGES_MCP_ICON_DATA_URL } from "../claude-plugin-icon.ts";
 import { handleMcp, listedTools } from "../mcp.ts";
 import { PAGES_BUILD } from "../shared/build-identity.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
@@ -14,23 +15,36 @@ const pageUri = `https://pages.example/p/${pageId}`;
 // A tool result's url carries the title's slug; a resource uri is the bare link.
 const pageUrl = `${pageUri}/Notes`;
 const clientInfo = { name: "era-test", version: "3.1" };
+const urlIcons = [
+  {
+    src: "https://pages.example/brand-mark.svg",
+    mimeType: "image/svg+xml",
+    sizes: ["any"],
+    theme: "light",
+  },
+  {
+    src: "https://pages.example/brand-mark-dark.svg",
+    mimeType: "image/svg+xml",
+    sizes: ["any"],
+    theme: "dark",
+  },
+];
 const serverInfo = {
   name: PRODUCT_NAME,
   version: PAGES_BUILD,
   icons: [
     {
-      src: "https://pages.example/brand-mark.svg",
-      mimeType: "image/svg+xml",
-      sizes: ["any"],
-      theme: "light",
+      src: PAGES_MCP_ICON_DATA_URL,
+      mimeType: "image/png",
+      sizes: ["96x96"],
     },
-    {
-      src: "https://pages.example/brand-mark-dark.svg",
-      mimeType: "image/svg+xml",
-      sizes: ["any"],
-      theme: "dark",
-    },
+    ...urlIcons,
   ],
+};
+const compactServerInfo = {
+  name: PRODUCT_NAME,
+  version: PAGES_BUILD,
+  icons: urlIcons,
 };
 
 const envelope = (version = MODERN, extra = {}) => ({
@@ -160,7 +174,9 @@ test("2026-07-28 tools/list returns the same catalog with cache hints and server
   assert.equal(body.result.resultType, "complete");
   assert.equal(body.result.ttlMs, 60_000);
   assert.equal(body.result.cacheScope, "public");
-  assert.deepEqual(body.result._meta, { "io.modelcontextprotocol/serverInfo": serverInfo });
+  assert.deepEqual(body.result._meta, {
+    "io.modelcontextprotocol/serverInfo": compactServerInfo,
+  });
 });
 
 test("2026-07-28 tools/call hands invoke() the declared client and agent assertions", async () => {

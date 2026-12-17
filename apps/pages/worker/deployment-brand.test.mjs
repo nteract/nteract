@@ -11,6 +11,7 @@ import { gatewayFixture, publicOrigin } from "./gateway-fixture.mjs";
 import {
   BRAND_MARK_DARK_PATH,
   BRAND_MARK_PATH,
+  FAVICON_ICO_PATH,
   deploymentBrandAssetResponse,
   injectDeploymentBrand,
   resolveDeploymentBrand,
@@ -103,6 +104,29 @@ test("deploymentBrandAssetResponse redirects to HTTPS asset, falls back on ?defa
   );
   assert.equal(postRes.status, 405);
   assert.equal(postRes.headers.get("allow"), "GET, HEAD");
+
+  // /favicon.ico serves a PNG-in-ICO by default and redirects when custom mark is set.
+  const icoUrl = new URL(`https://example.test${FAVICON_ICO_PATH}`);
+  const icoRes = deploymentBrandAssetResponse(new Request(icoUrl), icoUrl, {});
+  assert.equal(icoRes.status, 200);
+  assert.equal(icoRes.headers.get("content-type"), "image/x-icon");
+  const icoBytes = new Uint8Array(await icoRes.arrayBuffer());
+  assert.equal(Number(icoRes.headers.get("content-length")), icoBytes.byteLength);
+  const icoView = new DataView(icoBytes.buffer);
+  assert.equal(icoView.getUint16(0, true), 0);
+  assert.equal(icoView.getUint16(2, true), 1);
+  assert.equal(icoView.getUint16(4, true), 1);
+  assert.equal(icoBytes[6], 32);
+  assert.equal(icoBytes[7], 32);
+  assert.deepEqual(icoBytes.slice(22, 30), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  const icoHead = deploymentBrandAssetResponse(new Request(icoUrl, { method: "HEAD" }), icoUrl, {});
+  assert.equal(icoHead.status, 200);
+  assert.equal((await icoHead.arrayBuffer()).byteLength, 0);
+
+  const icoRedir = deploymentBrandAssetResponse(new Request(icoUrl), icoUrl, env);
+  assert.equal(icoRedir.status, 302);
+  assert.equal(icoRedir.headers.get("location"), "https://cdn.example.test/light.svg");
 });
 
 test("injectDeploymentBrand is zero-overhead when unset, rewrites brand safely, and respects img-src data: CSP", async () => {

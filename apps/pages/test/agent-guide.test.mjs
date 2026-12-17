@@ -802,8 +802,11 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
     if (discovery) {
       assert.match(claude, /\/connect\/claude-plugin\.zip/);
       assert.match(claude, /Upload plugin/);
+      assert.match(codex, /\/connect\/codex-plugin\.zip/);
+      assert.match(codex, /Agent Plugins 1\.0\.0/);
     } else {
       assert.doesNotMatch(claude, /\/connect\/claude-plugin\.zip/);
+      assert.doesNotMatch(codex, /\/connect\/codex-plugin\.zip/);
     }
     if (env.PAGES_KILO_APP_URL) {
       if (discovery) {

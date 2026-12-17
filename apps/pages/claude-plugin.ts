@@ -13,9 +13,9 @@ import { resolveDeploymentBrand, type DeploymentBrandEnv } from "./worker/deploy
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 
 export const CLAUDE_PLUGIN_PATH = "/connect/claude-plugin.zip";
-export const CLAUDE_PLUGIN_VERSION = "0.1.2";
+export const CLAUDE_PLUGIN_VERSION = "0.1.3";
 
-const KILO_DIRECTORY_URLS = {
+export const KILO_DIRECTORY_URLS = {
   supportUrl: "https://kilo.ai/support",
   privacyPolicyUrl: "https://kilo.ai/privacy",
   termsOfServiceUrl: "https://kilo.ai/terms",
@@ -23,7 +23,7 @@ const KILO_DIRECTORY_URLS = {
 
 // Verbatim copy of repo-root LICENSE (enforced by test/claude-plugin.test.mjs)
 // because the Worker bundle runs without filesystem access.
-const PLUGIN_LICENSE_TEXT = `BSD 3-Clause License
+export const PLUGIN_LICENSE_TEXT = `BSD 3-Clause License
 
 Copyright (c) 2024, runtimed
 
@@ -53,7 +53,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `;
 
-type PluginEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
+export type PluginEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
   IdentityProviderEnvironment &
   DeploymentBrandEnv;
 
@@ -65,7 +65,7 @@ export function claudePluginEnabled(env: PluginEnvironment): boolean {
   return authsuOAuth || metadataEgressConfigured(env);
 }
 
-function hostSlug(origin: string): string {
+export function hostSlug(origin: string): string {
   const host = new URL(origin).host.toLowerCase();
   const slug = host.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug || "deployment";
