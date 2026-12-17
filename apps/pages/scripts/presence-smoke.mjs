@@ -583,8 +583,22 @@ try {
         scrollY: Math.round(scrollY),
       };
     });
-  await phone.locator("wg-content p", { hasText: "Context paragraph 3." }).tap();
+  const paragraph = phone.locator("wg-content p", { hasText: "Context paragraph 3." });
+  await paragraph.tap();
   await expect(phone.locator(".mobile-bar")).toBeVisible();
+  // Wordgard resolves the touch coordinates on its next selection flush.
+  // Scrolling first would put a different paragraph under the same tap.
+  await expect
+    .poll(() =>
+      paragraph.evaluate((element) => {
+        const dom = getSelection();
+        if (!dom?.isCollapsed || !element.contains(dom.focusNode)) return false;
+        const editor = element.closest(".wordgard-document").wg;
+        const { anchor, head } = editor.state.selection;
+        return anchor === head && head === editor.posAtDOM(dom.focusNode, dom.focusOffset);
+      }),
+    )
+    .toBe(true);
   const placed = await caretTop();
   await phone.evaluate(({ caret, header }) => scrollBy(0, caret - header + 30), placed);
   const covered = await caretTop();
@@ -600,9 +614,8 @@ try {
     })
     .toBe(true);
   // The typed character is this stage's only edit; wait for the host to have it.
-  const typed = await phone
-    .locator("wg-content p", { hasText: "Context paragraph 3." })
-    .textContent();
+  await expect(paragraph).toContainText("!");
+  const typed = await paragraph.textContent();
   await expect
     .poll(async () => (await read()).blocks.some((block) => block.markdown.includes(typed)), {
       timeout: 15000,
