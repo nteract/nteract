@@ -14,7 +14,7 @@ import {
   Subscription,
   asyncScheduler,
   catchError,
-  debounceTime,
+  debounce,
   defer,
   filter,
   map,
@@ -56,6 +56,7 @@ export type MemberSearchFn = (
 
 /** How long typing must pause before a search. */
 export const MEMBER_SEARCH_DEBOUNCE_MS = 250;
+export const MEMBER_EMAIL_DEBOUNCE_MS = 600;
 /** A query's length after trimming, as the host takes it. */
 export const MIN_MEMBER_QUERY = 2;
 export const MAX_MEMBER_QUERY = 100;
@@ -90,8 +91,8 @@ export const MEMBER_SEARCH_IDLE: Readonly<MemberSearchState> = Object.freeze({
 
 const trimmed = (query: unknown) => (typeof query === "string" ? query.trim() : "");
 
-const searchable = (query: string) =>
-  query.includes("@")
+const searchable = (query: string, emailLookup: boolean) =>
+  emailLookup && query.includes("@")
     ? exactLookupEmail(query) !== null
     : query.length >= MIN_MEMBER_QUERY && query.length <= MAX_MEMBER_QUERY;
 
@@ -127,14 +128,17 @@ const same = (
 export function memberSearchTransition(
   state: MemberSearchState,
   event: MemberSearchEvent,
+  options: { emailLookup?: boolean } = {},
 ): MemberSearchState {
   if (state.name === "unavailable") return state;
+  const emailLookup = options.emailLookup === true;
   switch (event.type) {
     case "typed": {
       const query = trimmed(event.query);
       if (state.name === "limited")
         return { ...state, organizationId: event.organizationId, query };
-      if (!searchable(query)) return { name: "idle", organizationId: event.organizationId, query };
+      if (!searchable(query, emailLookup))
+        return { name: "idle", organizationId: event.organizationId, query };
       if (
         same(state, { organizationId: event.organizationId, query }) &&
         ["searching", "results"].includes(state.name)
@@ -240,8 +244,9 @@ export function searchMembers(
   { organizationId, query }: { organizationId: string | null; query: string },
   signal: AbortSignal,
   send: typeof request = request,
+  options: { emailLookup?: boolean } = {},
 ) {
-  const email = exactLookupEmail(query);
+  const email = options.emailLookup === true ? exactLookupEmail(query) : null;
   const body =
     email !== null
       ? { organization_id: organizationId, email }
@@ -292,14 +297,21 @@ const asked = (search: MemberSearchFn, input: MemberSearchInput): Observable<unk
  * current one is ignored by the transition.
  */
 export function createMemberSearch({
-  search = searchMembers,
+  search,
   debounceMs = MEMBER_SEARCH_DEBOUNCE_MS,
+  emailDebounceMs,
+  emailLookup = false,
   scheduler = asyncScheduler,
 }: {
   search?: MemberSearchFn;
   debounceMs?: number;
+  emailDebounceMs?: number;
+  emailLookup?: boolean;
   scheduler?: import("rxjs").SchedulerLike;
 } = {}) {
+  const resolvedSearch: MemberSearchFn =
+    search ?? ((input, signal) => searchMembers(input, signal, request, { emailLookup }));
+  const resolvedEmailDebounceMs = emailDebounceMs ?? Math.max(debounceMs, MEMBER_EMAIL_DEBOUNCE_MS);
   const state$: BehaviorSubject<MemberSearchState> = new BehaviorSubject(MEMBER_SEARCH_IDLE);
 
   const input$: Subject<MemberSearchInput> = new Subject();
@@ -324,7 +336,7 @@ export function createMemberSearch({
 
   const dispatch = (event: MemberSearchEvent) => {
     const previous = state$.value;
-    const next = memberSearchTransition(previous, event);
+    const next = memberSearchTransition(previous, event, { emailLookup });
     if (next === previous) return;
     if (next.name !== "limited") limitDeadline = null;
     state$.next(next);
@@ -336,7 +348,14 @@ export function createMemberSearch({
   };
   const pipeline$ = input$.pipe(
     tap((input) => dispatch({ type: "typed", ...input })),
-    debounceTime(debounceMs, scheduler),
+    debounce((input) =>
+      timer(
+        emailLookup && exactLookupEmail(input.query) !== null
+          ? resolvedEmailDebounceMs
+          : debounceMs,
+        scheduler,
+      ),
+    ),
     map(({ organizationId, query }) => ({ organizationId, query: trimmed(query) })),
     filter((input) => {
       const current = state$.value;
@@ -345,7 +364,7 @@ export function createMemberSearch({
     switchMap(({ organizationId, query }) =>
       defer(() => {
         dispatch({ type: "started", organizationId, query });
-        return asked(search, { organizationId, query });
+        return asked(resolvedSearch, { organizationId, query });
       }).pipe(
         take(1),
         map(

@@ -199,6 +199,26 @@ async function askDirectory<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+function formatMembers(
+  directory: OrganizationDirectoryAdapter,
+  identity: MemberSearchIdentity,
+  members: readonly {
+    id: string;
+    name: string;
+    imageUrl?: string | null;
+    accountId?: string | null;
+  }[],
+) {
+  return members
+    .filter(({ id }) => directory.memberPrincipal(id) !== identity.principal)
+    .map(({ id, name, imageUrl, accountId }) => ({
+      id,
+      name,
+      image_url: imageUrl,
+      ...(accountId && { account_id: accountId }),
+    }));
+}
+
 /**
  * Members of `organization_id` matching `query` (word prefix on name) or
  * `email` (exact case-insensitive address within the organization), as
@@ -218,48 +238,37 @@ export async function searchOrganizationMembers(
     account_id?: string;
   }>;
 }> {
-  const hasQuery = args !== null && args !== undefined && "query" in args && args.query !== undefined;
-  const hasEmail = args !== null && args !== undefined && "email" in args && args.email !== undefined;
+  const hasQuery =
+    args !== null && args !== undefined && "query" in args && args.query !== undefined;
+  const hasEmail =
+    args !== null && args !== undefined && "email" in args && args.email !== undefined;
   if (hasQuery === hasEmail)
     throw new HttpError(400, "Send organization_id and query or email", "invalid_arguments");
 
-  const lookup = hasEmail
-    ? { kind: "email" as const, email: checkedEmail(args.email) }
-    : { kind: "query" as const, query: checkedQuery(args?.query) };
-  const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
-
-  if (lookup.kind === "email") {
+  if (hasEmail) {
+    if (identity.credentialKind === "oauth")
+      throw new HttpError(
+        403,
+        "Exact email lookup is only available in browser sessions",
+        "forbidden",
+      );
+    const email = checkedEmail(args.email);
+    const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
     const searchByEmail = directory.searchByEmail;
     if (!searchByEmail) return { members: [] };
-    const answer = await askDirectory(() => searchByEmail({ ...input, email: lookup.email }));
+    const answer = await askDirectory(() => searchByEmail({ ...input, email }));
     // Older directories that do not yet accept `{ email }` refuse with 400
     // `invalid_request`; degrade to an empty match list so email invites stay usable.
     if (answer.refused === "request") return { members: [] };
     if (answer.refused) throw directoryRefusal(answer.refused);
-    return {
-      members: answer.members
-        .filter(({ id }) => directory.memberPrincipal(id) !== identity.principal)
-        .map(({ id, name, imageUrl, accountId }) => ({
-          id,
-          name,
-          image_url: imageUrl,
-          ...(accountId && { account_id: accountId }),
-        })),
-    };
+    return { members: formatMembers(directory, identity, answer.members) };
   }
 
-  const answer = await askDirectory(() => directory.search({ ...input, query: lookup.query }));
+  const query = checkedQuery(args?.query);
+  const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
+  const answer = await askDirectory(() => directory.search({ ...input, query }));
   if (answer.refused) throw directoryRefusal(answer.refused);
-  return {
-    members: answer.members
-      .filter(({ id }) => directory.memberPrincipal(id) !== identity.principal)
-      .map(({ id, name, imageUrl, accountId }) => ({
-        id,
-        name,
-        image_url: imageUrl,
-        ...(accountId && { account_id: accountId }),
-      })),
-  };
+  return { members: formatMembers(directory, identity, answer.members) };
 }
 
 /**

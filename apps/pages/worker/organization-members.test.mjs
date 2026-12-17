@@ -1132,7 +1132,9 @@ test("exact email lookup forwards email to Kilo, filters out self, rejects malfo
     );
     assert.equal(okRes.status, 200);
     assert.deepEqual(await okRes.json(), {
-      members: [{ id: "denis-1", name: "ddupeyron", image_url: "https://avatars.example/denis.png" }],
+      members: [
+        { id: "denis-1", name: "ddupeyron", image_url: "https://avatars.example/denis.png" },
+      ],
     });
 
     // Reject both query and email, or malformed email.
@@ -1169,6 +1171,20 @@ test("exact email lookup forwards email to Kilo, filters out self, rejects malfo
     );
     assert.equal(legacyRes.status, 200);
     assert.deepEqual(await legacyRes.json(), { members: [] });
+
+    // OAuth bearers cannot use exact-email lookup.
+    await assert.rejects(
+      organizationMembersRoute(
+        new Request("https://pages.test/api/organization-members", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ organization_id: acme.id, email: "ddupeyron@anaconda.com" }),
+        }),
+        env,
+        { ...owner, credentialKind: "oauth" },
+      ),
+      (err) => err?.status === 403 && err?.code === "forbidden",
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }

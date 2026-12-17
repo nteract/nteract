@@ -52,7 +52,7 @@ export function AddPerson({
   onAdd: (change: Recipient & { role: ShareRole }) => Promise<boolean>;
 }) {
   const id = useId();
-  const { picker, state } = useMemberSearch();
+  const { picker, state } = useMemberSearch(undefined, { emailLookup: emailAllowed });
   const [scope, setScope] = useState<string>();
   const [draft, setDraft] = useState<Draft>(empty);
   const [role, setRole] = useState<ShareRole>("viewer");
@@ -66,7 +66,7 @@ export function AddPerson({
   const query = draft.kind === "typing" ? draft.query : "";
   const selected = draft.kind === "selected" && draft.organization === orgId ? draft.member : null;
   const enteringEmail = query.includes("@");
-  const lookupEmail = enteringEmail ? exactLookupEmail(query) : null;
+  const lookupEmail = enteringEmail && emailAllowed ? exactLookupEmail(query) : null;
   const email = enteringEmail && emailAllowed ? address(query) : null;
   const recipient: Recipient | null =
     selected && orgId
@@ -85,16 +85,10 @@ export function AddPerson({
   const status = !ready
     ? ""
     : enteringEmail && !emailAllowed
-      ? !organization
-        ? "This site can’t add people by email. Search by name instead."
-        : lookupEmail === null
-          ? "Enter a colleague’s complete email address, or search by name."
-          : current
-            ? memberSearchStatus(state, organization.name)
-            : ""
+      ? "This site can’t add people by email. Search by name instead."
       : email
         ? members.length > 0
-          ? ""
+          ? "Pick a colleague above to share directly, or Add to create a link-only invite (no email will be sent)."
           : "No email will be sent. Send them the link after you add them."
         : enteringEmail || (!organization && query)
           ? "Enter a complete email address."
@@ -152,7 +146,7 @@ export function AddPerson({
       <div className="add-person-label">
         <label htmlFor={id}>Add a person</label>
         {organization &&
-          (!enteringEmail || lookupEmail !== null) &&
+          !enteringEmail &&
           (organizations.length > 1 ? (
             <select
               aria-label="Organization to search"
