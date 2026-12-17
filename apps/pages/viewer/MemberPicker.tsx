@@ -59,8 +59,15 @@ export function memberSearchStatus(state: MemberSearchState, organizationName: s
   return "";
 }
 
-export function useMemberSearch(search?: MemberPickerProps["search"]) {
-  const picker = useMemo(() => createMemberSearch(search ? { search } : {}), [search]);
+export function useMemberSearch(
+  search?: MemberPickerProps["search"],
+  options: { emailLookup?: boolean } = {},
+) {
+  const emailLookup = options.emailLookup === true;
+  const picker = useMemo(
+    () => createMemberSearch({ ...(search ? { search } : {}), emailLookup }),
+    [search, emailLookup],
+  );
   useEffect(() => {
     picker.activate();
     return () => picker.dispose();

@@ -9,7 +9,7 @@ import {
   type OrganizationOption,
   type ShareRole,
 } from "./MemberPicker.tsx";
-import { MAX_MEMBER_QUERY } from "./member-search.ts";
+import { exactLookupEmail, MAX_MEMBER_QUERY } from "./member-search.ts";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 
 type Recipient =
@@ -22,7 +22,9 @@ type Draft =
 
 const empty: Draft = { kind: "typing", query: "" };
 
-// No email lookup. An address becomes a pending invitation only on submit.
+// Complete addresses can look up a direct colleague in the active organization
+// (returning only `{ id, name, image_url }`); unmatched addresses fall back to
+// a pending invitation only on submit.
 function address(query: string) {
   if (!query.includes("@")) return null;
   try {
@@ -50,7 +52,7 @@ export function AddPerson({
   onAdd: (change: Recipient & { role: ShareRole }) => Promise<boolean>;
 }) {
   const id = useId();
-  const { picker, state } = useMemberSearch();
+  const { picker, state } = useMemberSearch(undefined, { emailLookup: emailAllowed });
   const [scope, setScope] = useState<string>();
   const [draft, setDraft] = useState<Draft>(empty);
   const [role, setRole] = useState<ShareRole>("viewer");
@@ -64,6 +66,7 @@ export function AddPerson({
   const query = draft.kind === "typing" ? draft.query : "";
   const selected = draft.kind === "selected" && draft.organization === orgId ? draft.member : null;
   const enteringEmail = query.includes("@");
+  const lookupEmail = enteringEmail && emailAllowed ? exactLookupEmail(query) : null;
   const email = enteringEmail && emailAllowed ? address(query) : null;
   const recipient: Recipient | null =
     selected && orgId
@@ -71,19 +74,22 @@ export function AddPerson({
       : email
         ? { action: "invite", email }
         : null;
-  const searching = !!organization && !enteringEmail && !selected;
+  const searching = !!organization && !selected && (!enteringEmail || lookupEmail !== null);
+  const searchQuery = lookupEmail ?? query;
   const current =
     searching &&
     state.name !== "unavailable" &&
     state.organizationId === orgId &&
-    state.query === query.trim();
+    state.query === searchQuery.trim();
   const members = current && state.name === "results" ? state.members : [];
   const status = !ready
     ? ""
     : enteringEmail && !emailAllowed
       ? "This site can’t add people by email. Search by name instead."
       : email
-        ? "No email will be sent. Send them the link after you add them."
+        ? members.length > 0
+          ? "Pick a colleague above to share directly, or Add to create a link-only invite (no email will be sent)."
+          : "No email will be sent. Send them the link after you add them."
         : enteringEmail || (!organization && query)
           ? "Enter a complete email address."
           : query.trim().length > MAX_MEMBER_QUERY
@@ -97,9 +103,9 @@ export function AddPerson({
       setDraft(empty);
       setRole("viewer");
     }
-    if (searching && orgId) picker.type(orgId, query);
+    if (searching && orgId) picker.type(orgId, searchQuery);
     else picker.reset();
-  }, [picker, orgId, query, searching, selected, draft.kind]);
+  }, [picker, orgId, searchQuery, searching, selected, draft.kind]);
   const restoreFocus = useRef(false);
   useEffect(() => {
     if (selected) select.current?.focus();

@@ -1213,10 +1213,17 @@ test("the agent guide adapts on open and falls back when grants are unavailable"
   }
 });
 
-test("an email in the name field never reaches directory search and survives visiting Manage access", async (t) => {
+const afterEmailPause = () => act(() => new Promise((resolve) => setTimeout(resolve, 680)));
+
+test("an unmatched email looks up the org once, stays invitable, and survives visiting Manage access", async (t) => {
+  const searches = [];
   const posts = [];
   const value = { ...organizationLedger(null), memberSearch: true };
   const f = await fixture(t, async (url, options) => {
+    if (url === "/api/organization-members") {
+      searches.push(JSON.parse(options.body));
+      return json({ members: [] });
+    }
     if (options.method === "POST") posts.push([url, JSON.parse(options.body)]);
     return json(
       posts.length
@@ -1233,7 +1240,8 @@ test("an email in the name field never reaches directory search and survives vis
   await typeName(f.container, "alx@example.org");
   await choose(f.container.querySelector(".member-picker-actions select"), "commenter");
   await typeName(f.container, "alex@example.org");
-  await afterPause();
+  await afterEmailPause();
+  assert.deepEqual(searches, [{ organization_id: acme.id, email: "alex@example.org" }]);
   assert.equal(posts.length, 0);
   assert.match(
     f.container.textContent,
@@ -1253,6 +1261,46 @@ test("an email in the name field never reaches directory search and survives vis
   assert.equal(posts[0][1].role, "commenter");
   assert.match(f.container.textContent, /Pending. Send them the link/);
   assert.equal(pickerInput(f.container).value, "");
+});
+
+test("a pasted colleague email shows the org member for direct sharing while keeping the invite warning", async (t) => {
+  const searches = [];
+  const posts = [];
+  const value = { ...organizationLedger(null), memberSearch: true };
+  const f = await fixture(t, async (url, options) => {
+    if (url === "/api/organization-members") {
+      searches.push(JSON.parse(options.body));
+      return json({
+        members: [{ id: "denis-1", name: "ddupeyron", image_url: null }],
+      });
+    }
+    if (options.method === "POST") posts.push([url, JSON.parse(options.body)]);
+    return json(
+      posts.length
+        ? {
+            ...value,
+            members: [{ principal: "user:kilo:denis-1", displayName: "ddupeyron", role: "viewer" }],
+            access: { ...value.access, revision: 2 },
+            receipt: { revision: 2 },
+          }
+        : value,
+    );
+  });
+  await f.toggle();
+  await typeName(f.container, "ddupeyron@anaconda.com");
+  await afterEmailPause();
+  assert.deepEqual(searches, [{ organization_id: acme.id, email: "ddupeyron@anaconda.com" }]);
+  assert.match(f.container.textContent, /Pick a colleague above to share directly/);
+  assert.match(f.container.textContent, /no email will be sent/i);
+  const pick = f.container.querySelector(".member-picker-results button");
+  assert.ok(pick, "colleague row renders for exact email match");
+  await act(() => pick.click());
+  await f.submit();
+  await flush();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0][1].action, "grant_organization_member");
+  assert.equal(posts[0][1].organization_id, acme.id);
+  assert.equal(posts[0][1].member_id, "denis-1");
 });
 
 test("name-only sites explain a pasted email and never submit it", async (t) => {

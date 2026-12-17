@@ -1,3 +1,4 @@
+import { SUGGESTED_PAGE_TITLE } from "./shared/page-title.ts";
 import type { ImageManifest } from "./model/read-content.ts";
 import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
@@ -99,7 +100,7 @@ const project = { ...string };
  * content document is not in the Page tree.
  */
 const PROJECT_CONTENT_TOOLS = PROJECT_CONTENT_OPERATIONS;
-const readBudget = { ...integer, description: "Max bytes (default 131072)." };
+const readBudget = { ...integer, description: "Default 131072." };
 /** A Page revision handle (r…) from a read or receipt. since_comment_revision
  * takes the comments' (c…). The host checks the letter for each argument
  * (worker/revisions.ts parseRevision, invalid_revision). */
@@ -107,16 +108,15 @@ const revision = { ...string, description: "Revision (r…) from read/receipt." 
 const readSelectors = {
   include_images: {
     ...boolean,
-    description:
-      "Attach up to four images (5 MiB total outside max_bytes). Needs content (not include_content:false).",
+    description: "Attach up to four images. Needs content (not include_content:false).",
   },
   max_images: {
     ...integer,
-    description: "Native images to include (default 4). Others remain in the manifest.",
+    description: "Default 4; others remain in the manifest.",
   },
   max_image_bytes: {
     ...integer,
-    description: "Combined native image bytes (default 5 MiB), separate from max_bytes.",
+    description: "Combined bytes (default 5 MiB), separate from max_bytes.",
   },
   revision: { ...string, description: "Required for outline_offset > 0." },
   node_ids: { type: "array", items: string },
@@ -395,7 +395,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_pages",
-    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted. Tags syntax: /llms/tags.txt.",
+    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted.",
     {
       query: { ...string, description: "Title substring." },
       cursor: string,
@@ -416,7 +416,10 @@ export const tools: McpToolDescriptor[] = [
     "create_page",
     "Create Page (returns url, revision; in chat, refer to it by title or url, never page_id). Omit project_id/parent_id for Your items.",
     {
-      title: string,
+      title: {
+        ...string,
+        description: `Short name, under ${SUGGESTED_PAGE_TITLE} characters; put any subtitle in the body.`,
+      },
       markdown: string,
       project_id: project,
       parent_id: string,
@@ -585,7 +588,7 @@ export const tools: McpToolDescriptor[] = [
     {
       action: choice("create", "update"),
       project_id: project,
-      title: string,
+      title: { ...string, description: `Under ${SUGGESTED_PAGE_TITLE} characters.` },
       description: string,
       expected_revision: { ...integer, description: "From list_projects." },
       nonce,

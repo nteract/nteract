@@ -286,6 +286,10 @@ export function kiloDirectory(
       const call = await common(input);
       return ask(fetcher, { ...call, body: { ...call.body, query } });
     },
+    async searchByEmail({ email, ...input }) {
+      const call = await common(input);
+      return ask(fetcher, { ...call, body: { ...call.body, email } });
+    },
     async resolve({ memberId, ...input }) {
       const call = await common(input);
       const answer = await ask(fetcher, { ...call, body: { ...call.body, member_id: memberId } });

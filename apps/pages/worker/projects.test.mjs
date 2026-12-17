@@ -370,6 +370,41 @@ test("tools name the right argument when a Project ID and a Page ID are swapped"
   );
 });
 
+test("a long Project title is saved and answered with title_too_long when it is written", async (t) => {
+  const w = await world(t);
+  const name = "Seed Orders, Bed Assignments, and Watering Rota";
+  const long = `${name} — Planning & Open Questions`;
+  const codes = (result) => (result.body.warnings ?? []).map(({ code }) => code);
+  const args = { title: long, nonce: w.key() };
+  const created = await w.call("owner", "create_project", args);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.equal(created.body.title, long);
+  assert.deepEqual(codes(created), ["title_too_long"]);
+  assert.equal(created.body.warnings[0].suggested_title, name);
+  assert.match(created.body.warnings[0].suggested_action, /edit_page with project_id/);
+  assert.deepEqual((await w.call("owner", "create_project", args)).body, created.body);
+
+  const { project_id } = created.body;
+  let expected_revision = created.body.revision;
+  const update = async (fields) => {
+    const request = { project_id, expected_revision, nonce: w.key(), ...fields };
+    const result = await w.call("owner", "update_project", request);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    expected_revision = result.body.revision;
+    return { ...result, replay: () => w.call("owner", "update_project", request) };
+  };
+  // An update that leaves the title as it was doesn't repeat the advice.
+  assert.deepEqual(codes(await update({ description: "Spring" })), []);
+  assert.deepEqual(codes(await update({ title: long })), []);
+  assert.deepEqual(codes(await update({ title: name })), []);
+  const renamed = await update({ title: long });
+  assert.deepEqual(codes(renamed), ["title_too_long"]);
+  assert.match(renamed.body.warnings[0].suggested_action, /manage_project update/);
+  assert.deepEqual((await renamed.replay()).body, renamed.body);
+  const read = await w.call("owner", "get_project", { project_id });
+  assert.equal(read.body.warnings, undefined, "a read carries no advice");
+});
+
 test("an interrupted create_project resumes the same Project and content document on retry", async (t) => {
   const w = await world(t);
   const args = { title: "Recovery", nonce: "project-recovery-key" };
