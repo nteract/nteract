@@ -8,6 +8,7 @@ import {
   caretPhase,
   isEditable,
   trackVisualViewport,
+  fixedLayoutHeight,
   viewportInsets,
 } from "./visual-viewport.ts";
 
@@ -374,4 +375,39 @@ test("scrolling away from the caret with the keyboard open is left alone", () =>
     [50 + CARET_SETTLE_MS, 2000 + CARET_SETTLE_MS],
     "closing and reopening the keyboard reveals it again",
   );
+});
+
+test("the fixed layout height comes from a hidden fixed element, not the root", () => {
+  let made = 0;
+  let height = 862;
+  const doc = {
+    createElement: () => {
+      made += 1;
+      return {
+        style: {},
+        setAttribute() {},
+        getBoundingClientRect: () => ({ height }),
+      };
+    },
+    body: { append() {} },
+  };
+  // Chrome on iOS: the root stays 772 tall while fixed elements get 862.
+  assert.equal(fixedLayoutHeight(doc, 772), 862);
+  height = 772;
+  assert.equal(fixedLayoutHeight(doc, 772), 772);
+  assert.equal(made, 1, "one ruler per document");
+  height = 0;
+  assert.equal(fixedLayoutHeight(doc, 772), 772, "an unmeasured ruler falls back");
+  assert.equal(fixedLayoutHeight(null, 640), 640);
+  assert.equal(fixedLayoutHeight({}, 640), 640);
+});
+
+test("a bar placed from the fixed layout height sits on the keyboard in Chrome on iOS", () => {
+  // Measured on an iPhone: root 772, fixed area 862, visible 444 from the top.
+  const insets = viewportInsets({
+    visualViewport: { offsetTop: 0, height: 444, scale: 1 },
+    layoutHeight: 862,
+    editing: true,
+  });
+  assert.equal(862 - insets.bottom, 444, "bottom: 0 lifted by the inset ends at the visible edge");
 });

@@ -67,15 +67,17 @@
 }
 /* iOS Safari only (-webkit-touch-callout parses nowhere else). UIKit tints
    native touch selection and its handles with the editable's caret-color,
-   and Wordgard sets wg-content's to transparent because it draws its own
-   caret. Whether iOS paints the ::selection rule above for touch selection
+   and Wordgard sets a focused wg-content's to transparent because it draws
+   its own caret. Its rule has two classes (its theme's and .wg-focused), so
+   the class repeats here to outrank it; a native caret left transparent with
+   Wordgard's own hidden below is no caret at all. Whether iOS paints the ::selection rule above for touch selection
    in contenteditable is unverified, so give UIKit a visible tint and let the
    native caret replace Wordgard's local text caret (wg-cursor-v). Its
    between-blocks caret (wg-cursor-h) has no native equivalent and stays.
    Collaborator carets are .wordgard-caret-layer and are untouched. Needs
    real-iPhone validation; remove this block to revert. */
 @supports (-webkit-touch-callout: none) {
-  .wordgard-document > wg-scroller > wg-content {
+  .wordgard-document.wordgard-document.wordgard-document > wg-scroller > wg-content {
     caret-color: var(--foreground);
   }
   .wordgard-document > wg-scroller > wg-cursor-layer > .wg-cursor-v {
