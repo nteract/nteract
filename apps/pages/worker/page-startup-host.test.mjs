@@ -1123,8 +1123,13 @@ test("a check from the record projects nothing and reports nothing", async (t) =
   const catalogs = h.f.env.CATALOGS;
   h.f.env.CATALOGS = {
     getByName: (principal) => {
-      calls.push(principal);
-      return catalogs.getByName(principal);
+      const stub = catalogs.getByName(principal);
+      return {
+        fetch: (request) => {
+          if (new URL(request.url).pathname !== "/internal/location") calls.push(principal);
+          return stub.fetch(request);
+        },
+      };
     },
   };
   const page = h.cold();

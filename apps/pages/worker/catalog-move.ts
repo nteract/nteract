@@ -32,6 +32,12 @@ import { replies } from "./operation-intent.ts";
 import type { OperationEntry } from "./operation-journal.ts";
 import { inspectOperation, reserveOperation } from "./operation-journal.ts";
 import { validateMoveInput } from "./page-request.ts";
+import {
+  aclHasSharedAccess,
+  readAncestorPolicy,
+  readProjectPolicy,
+  type NamedDurableObjectNamespace,
+} from "./project-access.ts";
 import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
 
 export interface CatalogMoveHost {
@@ -50,6 +56,7 @@ export type MoveRun = ReturnType<typeof validateMoveInput> & {
   plan?: PlannedMoveWrite;
   receipt?: MoveReceipt;
   sourceSpace?: string | null;
+  sourceParent?: string | null;
   movedActiveIds?: string[];
   trashedDescendants?: string[];
 };
@@ -213,7 +220,10 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
     if (!record || record.pending || record.deletion)
       return refuse("project_not_found", "Project not found");
   }
+  const sourceLocation = deriveLocation(entries, pageId);
   const sourceSpace = projectOf(entries, pageId);
+  const sourceParent = entry.parent_id ?? null;
+  const sourceAncestors = new Set(sourceLocation.ok ? sourceLocation.ancestors : []);
   const destination = {
     ...(spaceId !== undefined && { project_id: spaceId }),
     ...(parentId && { parent_id: parentId }),
@@ -224,11 +234,75 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
     .map((record) => record.space_id);
   const plan = planMove({ revision, entries, contents, projects }, pageId, destination, position);
   if (!plan.ok) return refuse(plan.code, plan.message);
+  // An OAuth credential without `pages:share` may organize private Pages,
+  // but cannot move a Page into a shared Project or under a shared ancestor.
+  if (run.identity.credentialKind === "oauth" && !run.identity.canShare) {
+    const enteredSpace =
+      plan.moved.space_id && plan.moved.space_id !== sourceSpace ? plan.moved.space_id : null;
+    const destAncestors = plan.moved.parent_id
+      ? [plan.moved.parent_id, ...(derivedParent?.ok ? derivedParent.ancestors : [])]
+      : [];
+    const addedAncestors = destAncestors.filter((id) => !sourceAncestors.has(id));
+    if (enteredSpace || addedAncestors.length > 0) {
+      const owner = run.identity.principal;
+      const projectsNs = host.env.PROJECTS as NamedDurableObjectNamespace | undefined;
+      const pagesNs = host.env.PAGES as NamedDurableObjectNamespace | undefined;
+      if ((enteredSpace && !projectsNs) || (addedAncestors.length > 0 && !pagesNs))
+        return refuse(
+          "move_policy_unavailable",
+          "Destination sharing policy is temporarily unavailable",
+        );
+      try {
+        const [spacePolicy, ancestorPolicies] = await Promise.all([
+          enteredSpace && projectsNs
+            ? readProjectPolicy(projectsNs, owner, enteredSpace)
+            : Promise.resolve(null),
+          addedAncestors.length > 0 && pagesNs
+            ? Promise.all(addedAncestors.map((id) => readAncestorPolicy(pagesNs, owner, id)))
+            : Promise.resolve([]),
+        ]);
+        if (
+          spacePolicy &&
+          aclHasSharedAccess({
+            members: spacePolicy.members,
+            invites: spacePolicy.invites,
+            organizationAccess: spacePolicy.organizationAccess,
+          })
+        )
+          return refuse(
+            "oauth_insufficient_scope",
+            "Pages sharing permission is required to move a Page into a shared Project",
+          );
+        if (
+          ancestorPolicies.some(
+            (policy) =>
+              policy &&
+              aclHasSharedAccess({
+                members: policy.members,
+                invites: policy.invites,
+                domainView: policy.domainView,
+                organizationAccess: policy.organizationAccess,
+              }),
+          )
+        )
+          return refuse(
+            "oauth_insufficient_scope",
+            "Pages sharing permission is required to move a Page under a shared parent",
+          );
+      } catch {
+        return refuse(
+          "move_policy_unavailable",
+          "Destination sharing policy is temporarily unavailable",
+        );
+      }
+    }
+  }
   const trashedIds = subtreeOf(entries, pageId)
     .filter(({ page_id }) => entries.get(page_id)?.state === "trashed")
     .map(({ page_id }) => page_id);
   const trashed = trashedIds.length;
   run.sourceSpace = sourceSpace;
+  run.sourceParent = sourceParent;
   run.movedActiveIds = subtreeOf(entries, pageId)
     .filter(({ page_id }) => entries.get(page_id)?.state !== "trashed")
     .map(({ page_id }) => page_id);
@@ -306,7 +380,10 @@ async function writeMove(host: CatalogMoveHost, run: MoveRun) {
     for (let at = 0; at < puts.length; at += perPut)
       await target.put(Object.fromEntries(puts.slice(at, at + perPut)));
   });
-  if (run.sourceSpace !== plan.moved.space_id && run.movedActiveIds?.length) {
+  if (
+    (run.sourceSpace !== plan.moved.space_id || run.sourceParent !== plan.moved.parent_id) &&
+    run.movedActiveIds?.length
+  ) {
     const push = notifyPagesAccessChanged(host.env, run.movedActiveIds);
     if (typeof host.ctx.waitUntil === "function") host.ctx.waitUntil(push);
     else void push;

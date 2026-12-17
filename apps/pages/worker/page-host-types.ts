@@ -12,7 +12,7 @@ import type { ViewState } from "./view-lifecycle.ts";
 import type { resolveOrganizationMember } from "./organization-members.ts";
 import type { hibernatingSocketTransport } from "../sync/wire.ts";
 import type { UsageSession } from "./usage-session.ts";
-import type { ProjectAccessSnapshot } from "./project-access.ts";
+import type { ParentAccessSnapshot, ProjectAccessSnapshot } from "./project-access.ts";
 import { AfterQueue } from "./serial-queue.ts";
 
 export type HostHandle = import("../sync/host-handle.ts").HostHandle;
@@ -78,6 +78,8 @@ export type ProjectAccessResolution = {
   owner: string | undefined;
   pageId: string | null | undefined;
   snapshot: ProjectAccessSnapshot | null;
+  parents: ParentAccessSnapshot[];
+  scan?: string;
   unavailable: boolean;
 };
 

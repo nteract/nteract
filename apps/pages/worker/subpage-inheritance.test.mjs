@@ -1,0 +1,486 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BUILD_FORMATS } from "../model/document-types.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { APP_CLIENT_SECRET, startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
+import worker, { Page } from "./index.ts";
+import { world } from "./projects-fixture.mjs";
+
+class Socket extends EventTarget {
+  readyState = 1;
+  closed = null;
+  accept() {}
+  send(data) {
+    this.other.dispatchEvent(new MessageEvent("message", { data }));
+  }
+  close(code = 1000, reason = "") {
+    if (this.closed) return;
+    this.closed = { code, reason };
+    this.other.closed = { code, reason };
+    this.readyState = 3;
+    this.other.readyState = 3;
+    for (const socket of [this, this.other])
+      socket.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
+  }
+}
+
+function installWebSocketPair(t) {
+  const PreviousPair = globalThis.WebSocketPair;
+  const PreviousResponse = globalThis.Response;
+  globalThis.WebSocketPair = class WebSocketPair {
+    constructor() {
+      const a = new Socket();
+      const b = new Socket();
+      a.other = b;
+      b.other = a;
+      return { 0: a, 1: b };
+    }
+  };
+  globalThis.Response = class extends PreviousResponse {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        Object.defineProperty(this, "status", { value: 101 });
+        this.webSocket = init.webSocket;
+        return;
+      }
+      super(body, init);
+    }
+  };
+  t.after(() => {
+    globalThis.WebSocketPair = PreviousPair;
+    globalThis.Response = PreviousResponse;
+  });
+}
+
+async function grantPageRole(w, pageId, principal, role, expectedRevision = 0) {
+  const result = await w.call("owner", "manage_page_access", {
+    page_id: pageId,
+    action: "set_role",
+    principal,
+    role,
+    expected_revision: expectedRevision,
+    nonce: w.key(),
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  return result.body;
+}
+
+test("sub-pages inherit direct grants across multiple levels, list children, and keep share/move/delete owner-only", async (t) => {
+  const w = await world(t);
+  const root = (await w.createPage({ title: "Guide" })).body;
+  const child = (await w.createPage({ title: "Chapter 1", parent_id: root.page_id })).body;
+  const grandchild = (await w.createPage({ title: "Appendix", parent_id: child.page_id })).body;
+
+  // Before sharing root, member cannot read any Page in the tree.
+  assert.equal((await w.call("member", "read_page", { page_id: grandchild.page_id })).status, 403);
+
+  // Share root with member as editor.
+  await grantPageRole(w, root.page_id, w.member, "editor", 0);
+
+  // Member can read and edit grandchild, and list sub-pages under root and child.
+  const readGrandchild = await w.call("member", "read_page", { page_id: grandchild.page_id });
+  assert.equal(readGrandchild.status, 200, JSON.stringify(readGrandchild.body));
+
+  const edited = await w.call("member", "edit_page", {
+    page_id: grandchild.page_id,
+    revision: readGrandchild.body.revision,
+    nonce: w.key(),
+    operations: [{ op: "insert_markdown", markdown: "Inherited edit works." }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+
+  const rootChildren = await w.call("member", "list_pages", { parent_id: root.page_id });
+  assert.equal(rootChildren.status, 200);
+  assert.deepEqual(
+    rootChildren.body.pages.map((p) => p.page_id),
+    [child.page_id],
+  );
+
+  const childChildren = await w.call("member", "list_pages", { parent_id: child.page_id });
+  assert.equal(childChildren.status, 200);
+  assert.deepEqual(
+    childChildren.body.pages.map((p) => p.page_id),
+    [grandchild.page_id],
+  );
+
+  // Inherited editor cannot share, delete, move, or create sub-pages under a non-Project Page.
+  assert.equal(
+    (
+      await w.call("member", "manage_page_access", {
+        page_id: grandchild.page_id,
+        action: "set_role",
+        principal: w.other,
+        role: "viewer",
+        expected_revision: 0,
+        nonce: w.key(),
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await w.call("member", "delete_page", { page_id: grandchild.page_id, nonce: w.key() })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await w.call("member", "move_page", {
+        page_id: grandchild.page_id,
+        project_id: null,
+        nonce: w.key(),
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await w.call("member", "create_page", {
+        title: "Unauthorized sub-page",
+        parent_id: child.page_id,
+        nonce: w.key(),
+      })
+    ).status,
+    404,
+  );
+
+  // Owner get_access on grandchild reports shared ancestor in inheritedFrom.
+  const ownerAccess = await w.call("owner", "get_page_access", { page_id: grandchild.page_id });
+  assert.equal(ownerAccess.status, 200);
+  assert.equal(ownerAccess.body.inheritedFrom?.length, 1);
+  assert.equal(ownerAccess.body.inheritedFrom[0].page_id, root.page_id);
+  assert.equal(ownerAccess.body.inheritedFrom[0].title, "Guide");
+  assert.equal(ownerAccess.body.inheritedFrom[0].members, 1);
+
+  // Root Page omits inheritedFrom.
+  const rootAccess = await w.call("owner", "get_page_access", { page_id: root.page_id });
+  assert.equal(rootAccess.body.inheritedFrom, undefined);
+});
+
+test("pending email invitation on a parent Page is claimed when opening a sub-page directly", async (t) => {
+  const w = await world(t);
+  const parent = (await w.createPage({ title: "Shared Parent" })).body;
+  const child = (await w.createPage({ title: "Sub-page", parent_id: parent.page_id })).body;
+
+  const invited = await w.call("owner", "manage_page_access", {
+    page_id: parent.page_id,
+    action: "invite",
+    email: "fixture@example.invalid",
+    role: "commenter",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+
+  // Member opens the child directly without ever opening the parent.
+  const readChild = await w.call("member", "read_page", { page_id: child.page_id });
+  assert.equal(readChild.status, 200, JSON.stringify(readChild.body));
+
+  // Commenter role is active on child (canComment true, canWrite false) and editing is denied.
+  const memberAccess = await w.call("member", "get_page_access", { page_id: child.page_id });
+  assert.equal(memberAccess.status, 200, JSON.stringify(memberAccess.body));
+  assert.equal(memberAccess.body.access.role, "commenter");
+  assert.equal(memberAccess.body.access.source, "parent");
+  assert.equal(memberAccess.body.access.canComment, true);
+  assert.equal(memberAccess.body.access.canWrite, false);
+  const editDenied = await w.call("member", "edit_page", {
+    page_id: child.page_id,
+    revision: readChild.body.revision,
+    nonce: w.key(),
+    operations: [{ op: "insert_markdown", markdown: "Nope" }],
+  });
+  assert.equal(editDenied.status, 403);
+
+  // The invitation on the parent is now claimed and converted to a member row.
+  const parentAccess = await w.call("owner", "get_page_access", { page_id: parent.page_id });
+  assert.equal(parentAccess.body.invites.length, 0);
+  assert.equal(parentAccess.body.members.length, 1);
+  assert.equal(parentAccess.body.members[0].role, "commenter");
+});
+
+test("moving a Page under a shared parent grants subtree access, moving out revokes it, and direct grants survive", async (t) => {
+  const w = await world(t);
+  const sharedParent = (await w.createPage({ title: "Shared Hub" })).body;
+  const draft = (await w.createPage({ title: "Draft" })).body;
+  const draftChild = (await w.createPage({ title: "Draft Detail", parent_id: draft.page_id })).body;
+
+  await grantPageRole(w, sharedParent.page_id, w.member, "viewer", 0);
+  // Give member a direct grant ONLY on draftChild (not draft).
+  await grantPageRole(w, draftChild.page_id, w.member, "commenter", 0);
+
+  assert.equal((await w.call("member", "read_page", { page_id: draft.page_id })).status, 403);
+
+  // Move draft under sharedParent: member immediately gains viewer access to draft.
+  const moveIn = await w.call("owner", "move_page", {
+    page_id: draft.page_id,
+    parent_id: sharedParent.page_id,
+    nonce: w.key(),
+  });
+  assert.equal(moveIn.status, 200, JSON.stringify(moveIn.body));
+  assert.equal((await w.call("member", "read_page", { page_id: draft.page_id })).status, 200);
+
+  // Move draft back out to Your items: inherited access on draft ends, direct grant on draftChild survives.
+  const moveOut = await w.call("owner", "move_page", {
+    page_id: draft.page_id,
+    project_id: null,
+    nonce: w.key(),
+  });
+  assert.equal(moveOut.status, 200, JSON.stringify(moveOut.body));
+  await w.settle();
+  assert.equal((await w.call("member", "read_page", { page_id: draft.page_id })).status, 403);
+  assert.equal((await w.call("member", "read_page", { page_id: draftChild.page_id })).status, 200);
+});
+
+test("revoking on a parent or moving a sub-page out closes live inherited sync sockets with 4409", async (t) => {
+  installWebSocketPair(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = await world(t);
+  const parentA = (await w.createPage({ title: "Parent A" })).body;
+  const child1 = (await w.createPage({ title: "Child 1", parent_id: parentA.page_id })).body;
+  const child2 = (await w.createPage({ title: "Child 2", parent_id: parentA.page_id })).body;
+
+  await grantPageRole(w, parentA.page_id, w.member, "editor", 0);
+
+  const openSocket = async (pageId, presenceId) => {
+    const previous = w.page(pageId);
+    const accepted = [];
+    const real = new Page(
+      {
+        id: { name: pageId },
+        storage: previous.ctx.storage,
+        blockConcurrencyWhile: (fn) => fn(),
+        waitUntil: () => {},
+        getWebSockets: () => accepted.filter((s) => s.readyState === 1),
+        acceptWebSocket: (ws) => {
+          ws.serializeAttachment = (a) => {
+            ws._attachment = a;
+          };
+          ws.deserializeAttachment = () => ws._attachment;
+          accepted.push(ws);
+        },
+      },
+      w.env,
+    );
+    await real.ready;
+    w.pages.set(pageId, real);
+    const res = await real.fetch(
+      new Request(
+        `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=${presenceId}&page_id=${pageId}`,
+        {
+          headers: {
+            upgrade: "websocket",
+            authorization: `Bearer ${w.token("member")}`,
+            "x-pages-driver": "Browser",
+          },
+        },
+      ),
+    );
+    assert.equal(res.status, 101);
+    return res.webSocket;
+  };
+
+  const sock1 = await openSocket(child1.page_id, "p1");
+  const sock2 = await openSocket(child2.page_id, "p2");
+  t.after(() => {
+    sock1.close();
+    sock2.close();
+  });
+
+  // Move child1 out of parentA -> sock1 closes with 4409 access_changed while sock2 stays open.
+  const moved = await w.call("owner", "move_page", {
+    page_id: child1.page_id,
+    project_id: null,
+    nonce: w.key(),
+  });
+  assert.equal(moved.status, 200);
+  await w.settle();
+  assert.equal(sock1.closed?.code, 4409);
+  assert.equal(sock1.closed?.reason, "access_changed");
+  assert.equal(sock2.closed, null);
+
+  // Revoke member on parentA -> sock2 closes with 4409 access_changed.
+  await grantPageRole(w, parentA.page_id, w.member, "none", 1);
+  await w.settle();
+  assert.equal(sock2.closed?.code, 4409);
+  assert.equal(sock2.closed?.reason, "access_changed");
+});
+
+test("OAuth token without pages:share is blocked from moving a Page into a shared Project or under a shared parent", async (t) => {
+  const origin = "https://pages.invalid";
+  const authsu = await startLocalAuthsu({ appOrigin: origin, appClientSecret: APP_CLIENT_SECRET });
+  t.after(() => authsu.close());
+  const ownerPerson = { id: "owner-1", name: "Owner", email: "owner@example.invalid" };
+  const memberPerson = { id: "member-1", name: "Member", email: "member@example.invalid" };
+  const ownerFull = authsu.appToken(ownerPerson, {
+    agentId: "agent-full",
+    scope: "pages:read pages:write pages:share",
+  }).token;
+  const ownerWriteOnly = authsu.appToken(ownerPerson, {
+    agentId: "agent-write",
+    scope: "pages:read pages:write",
+  }).token;
+  const memberPrincipal = `user:authsu:${memberPerson.id}`;
+  const w = await world(t, {
+    authsu: {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+      PAGES_AUTHSU_URL: authsu.origin,
+      PAGES_AUTHSU_CLIENT_SECRET: APP_CLIENT_SECRET,
+      NOTEBOOK_CLOUD_APP_SESSION_SECRET: "authsu-subpage-test-secret-".repeat(3),
+    },
+  });
+  const callAs = async (token, operation, args = {}) => {
+    const response = await worker.fetch(
+      new Request(`${origin}/api/tools`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "x-pages-driver": "OAuth test",
+        },
+        body: JSON.stringify({ operation, arguments: args }),
+      }),
+      w.env,
+    );
+    return { status: response.status, body: await response.json() };
+  };
+
+  const privateParent = (
+    await callAs(ownerFull, "create_page", { title: "Private Parent", nonce: w.key() })
+  ).body;
+  const sharedParent = (
+    await callAs(ownerFull, "create_page", { title: "Shared Parent", nonce: w.key() })
+  ).body;
+  const privateProject = (
+    await callAs(ownerFull, "create_project", { title: "Private Project", nonce: w.key() })
+  ).body;
+  const sharedProject = (
+    await callAs(ownerFull, "create_project", { title: "Shared Project", nonce: w.key() })
+  ).body;
+  const target = (await callAs(ownerFull, "create_page", { title: "Secret Notes", nonce: w.key() }))
+    .body;
+
+  assert.equal(
+    (
+      await callAs(ownerFull, "manage_page_access", {
+        page_id: sharedParent.page_id,
+        action: "set_role",
+        principal: memberPrincipal,
+        role: "viewer",
+        expected_revision: 0,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await callAs(ownerFull, "manage_project_access", {
+        project_id: sharedProject.project_id,
+        action: "set_role",
+        principal: memberPrincipal,
+        role: "viewer",
+        expected_revision: 0,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+
+  // Write-only OAuth token CAN move under a private parent and into a private Project.
+  assert.equal(
+    (
+      await callAs(ownerWriteOnly, "move_page", {
+        page_id: target.page_id,
+        parent_id: privateParent.page_id,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await callAs(ownerWriteOnly, "move_page", {
+        page_id: target.page_id,
+        project_id: privateProject.project_id,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+
+  // Write-only OAuth token CANNOT move under a shared parent or into a shared Project.
+  const blockedParent = await callAs(ownerWriteOnly, "move_page", {
+    page_id: target.page_id,
+    parent_id: sharedParent.page_id,
+    nonce: w.key(),
+  });
+  assert.equal(blockedParent.status, 403);
+  assert.equal(blockedParent.body.code, "oauth_insufficient_scope");
+
+  const blockedProject = await callAs(ownerWriteOnly, "move_page", {
+    page_id: target.page_id,
+    project_id: sharedProject.project_id,
+    nonce: w.key(),
+  });
+  assert.equal(blockedProject.status, 403);
+  assert.equal(blockedProject.body.code, "oauth_insufficient_scope");
+
+  // Token WITH pages:share CAN move under the shared parent, and write-only CAN move it back out.
+  assert.equal(
+    (
+      await callAs(ownerFull, "move_page", {
+        page_id: target.page_id,
+        parent_id: sharedParent.page_id,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await callAs(ownerWriteOnly, "move_page", {
+        page_id: target.page_id,
+        project_id: null,
+        nonce: w.key(),
+      })
+    ).status,
+    200,
+  );
+});
+
+test("zero-boot /internal/page/policy reads parent ACL without booting Automerge and refuses external callers", async (t) => {
+  const w = await world(t);
+  const parent = (await w.createPage({ title: "Cold Parent" })).body;
+  const child = (await w.createPage({ title: "Child", parent_id: parent.page_id })).body;
+  await grantPageRole(w, parent.page_id, w.member, "viewer", 0);
+
+  // Replace parent DO instance with a fresh cold Page DO over the same storage.
+  const previous = w.pages.get(parent.page_id);
+  const cold = new Page(
+    {
+      id: { name: parent.page_id },
+      storage: previous.ctx.storage,
+      blockConcurrencyWhile: (fn) => fn(),
+      waitUntil: (p) => w.jobs.push(p),
+      getWebSockets: () => [],
+    },
+    w.env,
+  );
+  await cold.ready;
+  w.pages.set(parent.page_id, cold);
+  assert.equal(cold.handle, undefined, "parent starts cold");
+
+  // External caller with Authorization header is rejected on /internal/page/policy.
+  const external = await cold.fetch(
+    new Request("https://pages.invalid/internal/page/policy", {
+      method: "POST",
+      headers: { authorization: `Bearer ${w.token("owner")}` },
+      body: JSON.stringify({ owner: w.owner, page_id: parent.page_id }),
+    }),
+  );
+  assert.equal(external.status, 403);
+
+  // Reading child succeeds via parent inheritance WITHOUT booting parent's Automerge handle.
+  assert.equal((await w.call("member", "read_page", { page_id: child.page_id })).status, 200);
+  assert.equal(cold.handle, undefined, "parent stayed cold during ancestor policy read");
+});
