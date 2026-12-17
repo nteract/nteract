@@ -361,10 +361,10 @@ ${DOCUMENTS_AND_PERMISSIONS}
 
 /** Who decides sharing, for the sharing guide of every sign-in provider. */
 const SHARING_IS_A_PERSONS_CHOICE = `Sharing is the person's decision. tools/list includes both tools only when the
-person granted this connection pages:share; an API key or a Kilo token never
-lists them. If they are missing, give the person the Page or Project url and ask
-them to use its Share button. Ask for a sharing grant only when the person wants
-you to manage sharing for them.`;
+person granted this connection pages:share. An API key or a Kilo token can't
+share: its calls get sharing_not_allowed. If the tools are missing, give the
+person the Page or Project url and ask them to use its Share button. Ask for a
+sharing grant only when the person wants you to manage sharing for them.`;
 
 function errorsGuide({ origin, part }: GuideContext) {
   return `# ${PRODUCT_NAME}: Error codes
@@ -373,6 +373,7 @@ A refusal's \`code\` is stable; its message is not. JSON puts \`code\` beside \`
 
 ${part.authErrorItems}
 - oauth_invalid_token (401), oauth_insufficient_scope (403): grant gone or lacks \`pages:read\`/\`pages:write\`/\`pages:share\`. Reconnect. For sharing, ask the person to use the Share button, or to reconnect and allow sharing.
+- sharing_not_allowed (403): an API key or Kilo token can't share. Ask the person to use the Share button.
 - tool_renamed, argument_renamed: retired name; error names the current one.
 - unknown_tool (MCP), unknown_operation, invalid_arguments: unknown tool/op, invalid JSON/args, or both \`page_id\` and \`project_id\` passed.
 - invalid_page_id, page_not_found: invalid UUID or no accessible Page (\`project_not_found\` when \`project_id\` is inaccessible).
@@ -1915,14 +1916,14 @@ mutations also require pages:write, and all require pages:read. Only the owner
 can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed key.
 ${SHARING_IS_A_PERSONS_CHOICE}`,
-    accessEndpointParagraph: `GET ${origin}/api/access?page=<page_id> returns your effective access; owners also
+    accessEndpointParagraph: `get_access with page_id returns your effective access; owners also
 receive members, pending invitations, domainOptions, and domainView.
 domainOptions lists only company domains your own credential proves with a fresh
 verified email; it is empty otherwise. domainProof maps each company domain to
 verified, expired (sign in again with the same account), or missing.
 domainViewOwnerVerified: false means the
 Page is still shared with that company but you cannot currently prove it; you can
-set Restricted. Owners may POST to the same endpoint with
+set Restricted. Owners call manage_access with page_id (or project_id),
 an action, expected_revision from access.revision, and a new nonce.
 Actions are invite (email, role: viewer, commenter or editor), set_role (principal,
 role: viewer, commenter, editor or none to remove), revoke_invite (invite_id), and

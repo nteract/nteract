@@ -418,7 +418,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   );
   assert.match(prose, /Editing consent alone never authorizes sharing/);
   assert.match(prose, /only when the person granted this connection pages:share/);
-  assert.match(prose, /an API key or a Kilo token never lists them/);
+  assert.match(prose, /An API key or a Kilo token can't share: its calls get sharing_not_allowed/);
   assert.match(prose, /ask them to use its Share button/);
   assert.match(
     prose,

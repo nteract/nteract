@@ -25,6 +25,7 @@ import {
   recordOrganizationMemberships,
   resetMembershipCache,
 } from "./organization-memberships.ts";
+import { searchOrganizationMembers } from "./organization-members.ts";
 import { world } from "./projects-fixture.mjs";
 import { lookupProfilePictures, recordProfilePicture } from "./profile-pictures.ts";
 
@@ -608,6 +609,26 @@ test("a newer exchange without the capability turns search off, and one with it 
   assert.equal((await search({ organization_id: acme.id, query: "jes" })).status, 200);
 });
 
+test("a credential that can't share can't search an organization's members", async (t) => {
+  const { kilo, env } = await signedIn(t);
+  const identity = { principal: "user:kilo:searcher-person", canWrite: true };
+  for (const [who, code] of [
+    [{ credentialKind: "api-key" }, "sharing_not_allowed"],
+    [{ credentialKind: "kilo-token" }, "sharing_not_allowed"],
+    [{}, "sharing_not_allowed"],
+    [{ credentialKind: "oauth", canShare: false }, "oauth_insufficient_scope"],
+  ])
+    await assert.rejects(
+      searchOrganizationMembers(
+        env,
+        { ...identity, ...who },
+        { organization_id: acme.id, query: "jes" },
+      ),
+      { status: 403, code },
+    );
+  assert.equal(kilo.memberCalls().length, 0);
+});
+
 test("Kilo's refusals and failures reach the dialog as codes it can act on", async (t) => {
   const { kilo, search } = await signedIn(t);
   const answer = (status, body) =>
@@ -638,7 +659,7 @@ const hostAccess = async (w, who, url, body) => {
     new Request(`https://pages.invalid${url.path}`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${w.token(who)}`,
+        ...(await w.credential(who, url.path)),
         "x-pages-driver": "Member picker test",
       },
       body: JSON.stringify(body),

@@ -80,14 +80,10 @@ export type InitializeParams = {
 };
 export type HandleMcpOptions = {
   onInitialize?: (params: InitializeParams) => void;
-  sharing?: McpSharing;
+  /** Whether the credential may manage sharing. False lists no sharing tools and
+   * sends their calls to the host, which refuses them. */
+  canShare?: boolean;
 };
-/** What a connection may do with the sharing tools. `granted`: a person gave
- * this connection `pages:share`, and the tools are listed. `refused`: an OAuth
- * token without it; calls get the scope challenge. `unlisted`: a credential
- * with no scopes to grant (an API key, a Kilo token) or none at all; the host
- * decides each call. */
-export type McpSharing = "granted" | "refused" | "unlisted";
 
 const string = { type: "string" };
 const nullableString = { type: ["string", "null"] };
@@ -738,13 +734,9 @@ export const SEARCH_TOOL = tool(
 /** list_pages' `query` description where search_pages is listed beside it. */
 const SEARCHED_QUERY_DESCRIPTION = "Title substring (body: search_pages).";
 
-/** The line about sharing that ends the server instructions. */
-const SHARING_INSTRUCTIONS: Readonly<Record<McpSharing, string>> = {
-  granted: "",
-  refused:
-    "\nSharing tools are hidden (no pages:share). A person uses the browser's Share button, or reconnects and allows sharing.",
-  unlisted: "\nSharing tools are not listed. A person uses the browser's Share button.",
-};
+/** Ends the server instructions of a connection that may not share. */
+const SHARING_OFF =
+  "\nSharing is off (no pages:share). A person uses the browser's Share button, or connects with OAuth and allows sharing.";
 
 const isShareTool = (entry: McpToolDescriptor) =>
   entry.securitySchemes?.[0]?.scopes?.includes("pages:share") === true;
@@ -1083,7 +1075,7 @@ export async function handleMcp(
   request: Request,
   invoke: McpInvokeFn,
   env: McpEnv,
-  { onInitialize, sharing = "unlisted" }: HandleMcpOptions = {},
+  { onInitialize, canShare = false }: HandleMcpOptions = {},
 ): Promise<Response> {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -1206,11 +1198,11 @@ export async function handleMcp(
         "Projects have editable content (pass project_id prj_… instead of page_id, never both, to Page tools) and nested Pages. Link with url field; in chat, use [Title](url) or bare url, never raw/truncated page_id. Don't repeat title in H1 (opening_heading_repeats_title).\n" +
         "Every write takes a unique nonce (1-128 chars; reuse to retry). Copy revisions verbatim (r… Page, c… comments, s… source); superseded:true with applied:false means not applied.\n" +
         richContentInstructions(origin) +
-        SHARING_INSTRUCTIONS[sharing],
+        (canShare ? "" : SHARING_OFF),
       cacheHints: CACHE_HINTS,
     });
     const allTools = listedTools(env, { canShare: true });
-    const listed = sharing === "granted" ? allTools : listedTools(env);
+    const listed = canShare ? allTools : listedTools(env);
     server.setRequestHandler("tools/list", async () => ({
       tools: listed,
     }));
@@ -1235,7 +1227,7 @@ export async function handleMcp(
       }
 
       let dispatched: { operation: string; args: Record<string, unknown> };
-      if (sharing === "refused" && isShareTool(descriptor)) {
+      if (!canShare && isShareTool(descriptor)) {
         // Scope checks always run before argument validation so a token lacking
         // pages:share receives the WWW-Authenticate challenge even on malformed args.
         dispatched = {

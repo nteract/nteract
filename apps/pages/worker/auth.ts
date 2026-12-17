@@ -298,6 +298,27 @@ const SHARING_ROUTES = Object.freeze(["/internal/space/access", "/internal/acces
 export const SHARING_PERMISSION_REQUIRED =
   "Pages sharing permission is required. Ask the person to use the Share button in the browser, or to reconnect this client and allow sharing.";
 
+/** Whether this credential may read or change who has access. A browser session
+ * is the person. An agent may only with an OAuth grant on which a person
+ * allowed `pages:share`. Any other kind, such as an API key or a Kilo token,
+ * has nowhere to record that choice, so it may not. */
+export const maySharePages = (identity: { credentialKind?: string; canShare?: boolean }): boolean =>
+  identity.credentialKind === "oidc" ||
+  (identity.credentialKind === "oauth" && identity.canShare === true);
+
+/** Refuses a credential that may not share (maySharePages). Only an OAuth
+ * refusal carries the scope code, since only OAuth can be granted the scope. */
+export function requireSharing(identity: { credentialKind?: string; canShare?: boolean }): void {
+  if (maySharePages(identity)) return;
+  if (identity.credentialKind === "oauth")
+    throw new HttpError(403, SHARING_PERMISSION_REQUIRED, "oauth_insufficient_scope");
+  throw new HttpError(
+    403,
+    "This credential can't manage sharing. Ask the person to use the Share button in the browser, or to connect this client with OAuth and allow sharing.",
+    "sharing_not_allowed",
+  );
+}
+
 /** The scopes an authsu token needs on this request's route, for the `scope`
  * of an `insufficient_scope` challenge: `pages:share` on the sharing hops and
  * `pages:read` elsewhere (writing needs `pages:write`, which only the tool
@@ -872,6 +893,7 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "page_not_found",
   "oauth_invalid_token",
   "oauth_insufficient_scope",
+  "sharing_not_allowed",
   "nonce_conflict",
   "creation_conflict",
   "invalid_nonce",

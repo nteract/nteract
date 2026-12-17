@@ -4,6 +4,8 @@
 import * as A from "@automerge/automerge";
 import { readRevision } from "./operation-journal.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
+import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { browserSession, SESSION_SECRET, sharesAsPerson } from "./browser-session-fixture.mjs";
 import { createPageData, initializePage } from "../model/page.ts";
 import { applyComment } from "../model/comments.ts";
 import { nodeAddresses } from "../model/addresses.ts";
@@ -125,6 +127,7 @@ export async function fixture(
   const network = { lost: 0 };
   const env = {
     ...auth.env,
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET,
     ...(!search && { PAGES_SEARCH_INDEX: "false" }),
     PAGES_COMMENT_INBOX: "false",
     ...extraEnv,
@@ -243,6 +246,24 @@ export async function fixture(
       headers: { authorization: `Bearer ${token}`, "x-pages-driver": "ChatGPT", ...extra },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  const sessions = new Map();
+  /** `who`'s browser session. Sessions live in D1, so a test that shares has
+   * one even if it bound none. */
+  const personSession = (who) => {
+    if (!env.DB) env.DB = sqliteD1(t).open();
+    if (!sessions.has(who)) {
+      const principal = { owner, member }[who] ?? "user:anaconda-fixture:stranger-user";
+      sessions.set(who, browserSession(env, principal, { origin: "https://pages.invalid" }));
+    }
+    return sessions.get(who);
+  };
+  /** `request` sent from `who`'s browser instead of with their API key. */
+  const asPerson = async (who, sent) => {
+    sent.headers.delete("authorization");
+    for (const [name, value] of Object.entries(await personSession(who)))
+      sent.headers.set(name, value);
+    return sent;
+  };
   const catalogCall = async (who, operation, args = {}) => {
     const response = await catalogOf(who === "member" ? member : owner).catalog.fetch(
       request(tokens[who], "/internal/catalog", { operation, arguments: args }),
@@ -250,7 +271,8 @@ export async function fixture(
     return { status: response.status, body: await response.json() };
   };
   const pageCall = async (who, path, body, method, headers) => {
-    const response = await page.fetch(request(tokens[who], path, body, method, headers));
+    const sent = request(tokens[who], path, body, method, headers);
+    const response = await page.fetch(sharesAsPerson(path) ? await asPerson(who, sent) : sent);
     return { status: response.status, body: await response.json() };
   };
   const tool = (who, operation, args = {}) =>
@@ -273,6 +295,7 @@ export async function fixture(
     initial,
     build,
     request,
+    asPerson,
     identity,
     get page() {
       return page;

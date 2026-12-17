@@ -3958,8 +3958,10 @@ that holds `pages:share`. Every other credential, and a request without one,
 gets the list without them. Omitting them is not authorization: the host checks
 each call. An OAuth token without the scope gets `oauth_insufficient_scope` with
 a `pages:share` challenge, and the message names the browser's Share button. An
-API key or a Kilo token has no scopes to grant, so it never lists the tools, but
-a call that names one still runs with the account's own access.
+API key or a Kilo token has nowhere to record a person's choice to allow sharing,
+so its sharing calls get `sharing_not_allowed`. (A Kilo token can't reach
+`/api/access` at all.) Only a browser session, or an OAuth grant with `pages:share`,
+can share (`maySharePages` in `worker/auth.ts`).
 
 A single `tools/list` or `ping` message needs no credential: tool definitions are
 static and carry no account data. `initialize`, `server/discover`, `tools/call`
@@ -3967,8 +3969,8 @@ and every other method return the OAuth challenge without one, so MCP clients
 start sign-in from their first such request. A presented credential that fails
 still gets the challenge.
 
-Other endpoints include `/api/access` for sharing, `/api/connect` for native
-admission details, `/api/sync` for binary WebSockets, `/api/saved` for durable
+Other endpoints include `/api/access` for sharing from a browser session,
+`/api/connect` for native admission details, `/api/sync` for binary WebSockets, `/api/saved` for durable
 receipts, and the browser routes `/p/<page_id>/meta.json` and `card.json`
 and `/project/<project_id>/meta.json` and `card.json`
 ([Link previews](#link-previews)). OAuth metadata is public at

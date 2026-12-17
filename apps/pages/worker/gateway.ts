@@ -102,10 +102,11 @@ import {
   accountIdentity,
   authsuScopesNeeded,
   presentsAuthsuToken,
+  maySharePages,
   requireSameOrigin,
+  requireSharing,
   requireWrite,
   HttpError,
-  SHARING_PERMISSION_REQUIRED,
   errorResponse,
   logFailure,
   json,
@@ -441,8 +442,7 @@ async function invoke(
       "manage_page_access",
     ].includes(operation)
   ) {
-    if (identity.credentialKind === "oauth" && !identity.canShare)
-      throw new HttpError(403, SHARING_PERMISSION_REQUIRED, "oauth_insufficient_scope");
+    requireSharing(identity);
     const read = operation.startsWith("get_");
     if (!read) requireWrite(identity);
     if (call) checkArguments(call, identity);
@@ -1671,12 +1671,7 @@ const gateway = {
           },
           env,
           {
-            sharing:
-              identity.credentialKind !== "oauth"
-                ? "unlisted"
-                : identity.canShare
-                  ? "granted"
-                  : "refused",
+            canShare: maySharePages(identity),
             onInitialize: (params) => {
               const declared = declaredLabels(request);
               const mcpClient = mcpClientLabel(params.clientInfo);

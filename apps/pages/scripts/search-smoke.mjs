@@ -31,6 +31,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import {
+  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   restartCelld as restartCelldIpc,
@@ -104,7 +105,7 @@ async function create(title, markdown) {
 
 let revision = 0;
 async function setRole(pageId, principal, role) {
-  const answer = await ok("owner", "manage_page_access", {
+  const answer = await share("manage_page_access", {
     page_id: pageId,
     action: "set_role",
     principal,
@@ -151,6 +152,7 @@ async function shoot(page, viewport, name) {
 }
 
 const browser = await launchSmokeBrowser();
+const share = createSharer(browser, origin);
 try {
   const pageId = await create(
     `Quarterly zephyr review ${Date.now()}`,
@@ -232,7 +234,7 @@ try {
     `Estuary notes ${Date.now()}`,
     "## Mudflats\n\nA sandpiper fed beside the channel.",
   );
-  await ok("owner", "manage_page_access", {
+  await share("manage_page_access", {
     page_id: estuaryId,
     action: "set_role",
     principal: readerPrincipal,

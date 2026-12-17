@@ -18,7 +18,15 @@
  * the `Space` class behind the `PROJECTS` binding. Messages and error codes
  * are not stored, so they use the Project name.
  */
-import { HttpError, authenticate, json, readJson, requireWrite, errorResponse } from "./auth.ts";
+import {
+  HttpError,
+  authenticate,
+  json,
+  readJson,
+  requireSharing,
+  requireWrite,
+  errorResponse,
+} from "./auth.ts";
 import { catalogTitle } from "./catalog.ts";
 import { fingerprint, operationKey } from "./mutations.ts";
 import { projectIdPattern } from "../shared/routes.ts";
@@ -567,12 +575,7 @@ export class Space {
       if (path === "/internal/space/access") {
         if (identity.principal !== record.owner)
           throw new HttpError(403, "Only the Project owner can manage access");
-        if (identity.credentialKind === "oauth" && !identity.canShare)
-          throw new HttpError(
-            403,
-            "Pages sharing permission is required",
-            "oauth_insufficient_scope",
-          );
+        requireSharing(identity);
         // Every answer carries the owner's organization choices for `holder`,
         // the record `value` describes. They follow the owner's leases now;
         // the roster, revision and grant are `value`'s, so a replay answers

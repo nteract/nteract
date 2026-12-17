@@ -277,7 +277,7 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     delete_project: destructive,
   };
   const response = await handleMcp(request("tools/list"), async () => assert.fail(), {
-    sharing: "granted",
+    canShare: true,
   });
   const listed = (await response.json()).result.tools;
   assert.deepEqual(listed.map((tool) => tool.name).sort(), Object.keys(intended).sort());
@@ -526,14 +526,18 @@ test("sharing tools preserve access guards and require separate OAuth consent", 
     };
     const req = request("tools/call", { name: "manage_access", arguments: args });
     req.headers.set("authorization", "Bearer pages_at_fixture");
-    const response = await handleMcp(req, async (operation, received) => {
-      assert.equal(operation, internalName);
-      assert.deepEqual(received, args);
-      return Response.json(
-        { code: "oauth_insufficient_scope", error: "Sharing consent required" },
-        { status: 403 },
-      );
-    });
+    const response = await handleMcp(
+      req,
+      async (operation, received) => {
+        assert.equal(operation, internalName);
+        assert.deepEqual(received, args);
+        return Response.json(
+          { code: "oauth_insufficient_scope", error: "Sharing consent required" },
+          { status: 403 },
+        );
+      },
+      { canShare: true },
+    );
     const result = (await response.json()).result;
     assert.equal(result.isError, true);
     assert.match(
@@ -583,6 +587,7 @@ test("Project email invitations forward exact email without requiring principal 
         assert.equal(received.principal, undefined);
         return Response.json(receipt);
       },
+      { canShare: true },
     );
     const result = (await response.json()).result;
     assert.equal(result.isError, undefined);
@@ -1080,7 +1085,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
   const response = await handleMcp(
     request("tools/list"),
     async () => assert.fail("listing invoked an operation"),
-    { sharing: "granted" },
+    { canShare: true },
   );
   const listed = (await response.json()).result.tools;
   assert.equal(listed.length, listedTools(env, opted).length);
@@ -1542,10 +1547,10 @@ test("no MCP tool tells a caller to build its key from a prefix", () => {
 
 test("pages:share scope gating omits sharing tools from tools/list while keeping WWW-Authenticate challenge on direct calls", async () => {
   const full = await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), {
-    sharing: "granted",
+    canShare: true,
   });
   const gated = await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), {
-    sharing: "refused",
+    canShare: false,
   });
   const fullTools = (await full.json()).result.tools;
   const gatedTools = (await gated.json()).result.tools;
@@ -1594,7 +1599,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         { status: 403 },
       );
     },
-    { sharing: "refused" },
+    { canShare: false },
   );
   const body = await direct.json();
   assert.equal(body.result.isError, true);
@@ -1614,7 +1619,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         clientInfo: { name: "test", version: "1.0" },
       }),
       async () => assert.fail("unexpected call"),
-      { sharing: "granted" },
+      { canShare: true },
     )
   ).json();
   const initGated = await (
@@ -1625,12 +1630,12 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         clientInfo: { name: "test", version: "1.0" },
       }),
       async () => assert.fail("unexpected call"),
-      { sharing: "refused" },
+      { canShare: false },
     )
   ).json();
-  assert.doesNotMatch(initFull.result.instructions, /Sharing tools are hidden/);
-  assert.match(initGated.result.instructions, /Sharing tools are hidden.*pages:share/);
-  assert.match(initGated.result.instructions, /reconnects and allows sharing/);
+  assert.doesNotMatch(initFull.result.instructions, /Sharing is off/);
+  assert.match(initGated.result.instructions, /Sharing is off \(no pages:share\)/);
+  assert.match(initGated.result.instructions, /connects with OAuth and allows sharing/);
   assert.match(initGated.result.instructions, /browser's Share button/);
   assert.ok(
     initGated.result.instructions.length <= INSTRUCTIONS_BUDGET,
@@ -1638,44 +1643,33 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
   );
 });
 
-test("a credential with no scopes to grant is not shown the sharing tools, and the host still decides its calls", async () => {
-  // No `sharing` option is the anonymous list; "unlisted" is an API key or a
-  // Kilo token.
-  for (const options of [{}, { sharing: "unlisted" }]) {
-    const names = (
-      await (
-        await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), options)
-      ).json()
-    ).result.tools.map((tool) => tool.name);
-    assert.ok(names.includes("read_page"));
-    assert.ok(names.includes("create_page_asset_upload"));
-    for (const name of ["get_access", "manage_access"]) assert.ok(!names.includes(name), name);
+test("a connection lists the sharing tools only when told it may share", async () => {
+  const names = (
+    await (
+      await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"))
+    ).json()
+  ).result.tools.map((tool) => tool.name);
+  assert.ok(names.includes("read_page"));
+  assert.ok(names.includes("create_page_asset_upload"));
+  for (const name of ["get_access", "manage_access"]) assert.ok(!names.includes(name), name);
+});
+
+test("a credential that can't be granted sharing gets the host's refusal and no OAuth challenge", async () => {
+  // Arguments that fail validation still get the refusal, not a correction.
+  for (const args of [{ project_id: "prj_1" }, {}]) {
+    const response = await handleMcp(
+      request("tools/call", { name: "get_access", arguments: args }),
+      async () =>
+        Response.json(
+          { code: "sharing_not_allowed", error: "This credential can't manage sharing." },
+          { status: 403 },
+        ),
+    );
+    const { result } = await response.json();
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.code, "sharing_not_allowed");
+    assert.equal(result._meta?.["mcp/www_authenticate"], undefined);
   }
-  const init = await (
-    await handleMcp(
-      request("initialize", {
-        protocolVersion: "2025-03-26",
-        capabilities: {},
-        clientInfo: { name: "test", version: "1.0" },
-      }),
-      async () => assert.fail("unexpected call"),
-      { sharing: "unlisted" },
-    )
-  ).json();
-  assert.match(init.result.instructions, /browser's Share button/);
-  // It has no grant to add, so nothing tells it to reconnect for one.
-  assert.doesNotMatch(init.result.instructions, /reconnect/);
-  const calls = [];
-  const response = await handleMcp(
-    request("tools/call", { name: "get_access", arguments: { project_id: "prj_1" } }),
-    async (operation, args) => {
-      calls.push([operation, args]);
-      return Response.json({ ok: true });
-    },
-    { sharing: "unlisted" },
-  );
-  assert.equal((await response.json()).result.isError, undefined);
-  assert.deepEqual(calls, [["get_project_access", { project_id: "prj_1" }]]);
 });
 
 test("consolidated access and project tools route cleanly and retired names return tool_renamed", async () => {
@@ -1716,7 +1710,7 @@ test("consolidated access and project tools route cleanly and retired names retu
   ]) {
     seen.length = 0;
     const res = await (
-      await handleMcp(request("tools/call", { name, arguments: args }), invoke)
+      await handleMcp(request("tools/call", { name, arguments: args }), invoke, { canShare: true })
     ).json();
     assert.equal(res.result.isError, undefined, `${name}: ${JSON.stringify(res)}`);
     assert.deepEqual(seen, [{ operation: expectedOp, args: expectedArgs }]);
@@ -1745,8 +1739,10 @@ test("consolidated access and project tools route cleanly and retired names retu
     ],
   ]) {
     const res = await (
-      await handleMcp(request("tools/call", { name, arguments: args }), async () =>
-        assert.fail("must not invoke"),
+      await handleMcp(
+        request("tools/call", { name, arguments: args }),
+        async () => assert.fail("must not invoke"),
+        { canShare: true },
       )
     ).json();
     assert.equal(res.result.isError, true);
@@ -1985,6 +1981,7 @@ test("MCP treats empty strings as omitted for optional string arguments without 
         seen.push({ operation, args: forwarded });
         return Response.json({ ok: true });
       },
+      { canShare: true },
     );
     return (await response.json()).result;
   };

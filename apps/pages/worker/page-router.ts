@@ -51,7 +51,15 @@ import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
 import { pageCard } from "../model/page-card.ts";
 import { currentSnapshots, saveViewSnapshot } from "./view-snapshots.ts";
-import { authenticate, requireWrite, HttpError, errorResponse, logFailure, json } from "./auth.ts";
+import {
+  authenticate,
+  requireSharing,
+  requireWrite,
+  HttpError,
+  errorResponse,
+  logFailure,
+  json,
+} from "./auth.ts";
 import { incompleteHistory } from "./history-admission.ts";
 import { revisionClock } from "./operation-journal.ts";
 import { headsFor, revisionPlan } from "./revisions.ts";
@@ -949,6 +957,7 @@ export async function run(
         identity.credentialKind === "oauth"
       )
         throw new HttpError(403, "Only the Page owner can manage sharing");
+      requireSharing(identity);
       if (args.read)
         return json(
           await sharingProjection(loadedPageValue(host.metadata, "metadata"), identity, host.env),

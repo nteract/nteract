@@ -889,13 +889,16 @@ test("an abandoned object can't put back a member the new object revoked", async
   const next = h.cold();
   await next.ready;
   const revoke = await next.fetch(
-    h.f.request(h.f.tokens.owner, "/internal/access", {
-      action: "set_role",
-      principal: h.f.member,
-      role: null,
-      expected_revision: 1,
-      nonce: "abandoned-revoke",
-    }),
+    await h.f.asPerson(
+      "owner",
+      h.f.request(h.f.tokens.owner, "/internal/access", {
+        action: "set_role",
+        principal: h.f.member,
+        role: null,
+        expected_revision: 1,
+        nonce: "abandoned-revoke",
+      }),
+    ),
   );
   assert.equal(revoke.status, 200, JSON.stringify(await revoke.clone().json()));
   const revoked = await h.f.storage.get("host/document");

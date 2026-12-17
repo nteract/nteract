@@ -32,7 +32,7 @@ test("MCP gateway returns its normal error response when public origin is missin
   assert.deepEqual(await response.json(), { error: "Pages request failed" });
 });
 
-test("an API key is not shown the sharing tools, and its sharing calls still reach the host", async (t) => {
+test("an API key is not shown the sharing tools, and its sharing calls are refused before any host", async (t) => {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   const calls = [];
@@ -71,8 +71,12 @@ test("an API key is not shown the sharing tools, and its sharing calls still rea
     name: "get_access",
     arguments: { project_id: "prj_11111111-1111-4111-8111-111111111111" },
   });
-  assert.equal(read.isError, undefined, JSON.stringify(read.content));
-  assert.deepEqual(calls, ["get_project_access"]);
+  assert.equal(read.isError, true);
+  assert.equal(read.structuredContent.code, "sharing_not_allowed");
+  assert.match(read.structuredContent.error, /Share button in the browser/);
+  // No scope would help this credential, so it gets no OAuth challenge.
+  assert.equal(read._meta?.["mcp/www_authenticate"], undefined);
+  assert.deepEqual(calls, []);
 });
 
 test("MCP gateway passes the configured public origin through a private HTTP tunnel", async (t) => {

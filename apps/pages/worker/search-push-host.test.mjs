@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
+import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.ts";
 import { Page } from "./index.ts";
 import { Storage } from "./trash-fixture.mjs";
+import { browserSession, SESSION_SECRET } from "./browser-session-fixture.mjs";
 import { pageState } from "./authz.ts";
 import {
   applyPagePush,
@@ -69,6 +71,8 @@ async function host(t, { gate }) {
   };
   const env = {
     ...auth.env,
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET,
+    DB: sqliteD1(t).open(),
     ...(!gate && { PAGES_SEARCH_INDEX: "false" }),
     CATALOGS: {
       getByName: (principal) => ({
@@ -150,14 +154,21 @@ async function host(t, { gate }) {
     await settle();
   };
   const setRole = async (role, nonce) => {
-    const response = await call("/internal/access", {
+    // The owner shares from the browser; their API key can't.
+    const session = await browserSession(env, `user:anaconda-fixture:${auth.subject}`, {
+      origin: "https://pages.invalid",
+    });
+    const shared = requestFor("", "/internal/access", {
       action: "set_role",
       principal: VIEWER,
       role,
       expected_revision: page.metadata.acl?.revision ?? 0,
       nonce,
     });
-    assert.equal(response.status, 200, JSON.stringify(response.body));
+    shared.headers.delete("authorization");
+    for (const [name, value] of Object.entries(session)) shared.headers.set(name, value);
+    const response = await page.fetch(shared);
+    assert.equal(response.status, 200, await response.clone().text());
     await settle();
   };
   const hostSync = (headers = {}, body) =>
