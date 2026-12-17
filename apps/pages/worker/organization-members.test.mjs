@@ -17,7 +17,9 @@ import {
   DirectoryProtocolError,
   DirectoryRateLimited,
   DirectoryUnavailable,
+  MEMBER_SEARCH,
 } from "./organization-directory.ts";
+import { organizationMembersRoute } from "./organization-members.ts";
 import {
   directoryAccess,
   directoryCredential,
@@ -1087,4 +1089,87 @@ test("granting a Kilo colleague whose directory record has image_url: null leave
     ),
     existingSignInPhoto,
   );
+});
+
+test("exact email lookup forwards email to Kilo, filters out self, rejects malformed/mixed payloads, and degrades on older Kilo 400", async (t) => {
+  const one = answering(200, {
+    members: [{ id: "denis-1", name: "ddupeyron", image_url: "https://avatars.example/denis.png" }],
+  });
+  assert.deepEqual(
+    await one.directory.searchByEmail({ ...searcher, email: "ddupeyron@anaconda.com" }),
+    {
+      members: [
+        { id: "denis-1", name: "ddupeyron", imageUrl: "https://avatars.example/denis.png" },
+      ],
+    },
+  );
+  assert.equal(one.calls[0].body.email, "ddupeyron@anaconda.com");
+  assert.equal("query" in one.calls[0].body, false);
+
+  const env = kiloEnv(t);
+  resetMembershipCache();
+  const now = Date.now();
+  const owner = kiloIdentity("user:kilo:owner-person", now);
+  await recordOrganizationMemberships(env, owner.principal, [acme], now, PROOF, [MEMBER_SEARCH]);
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = answering(200, {
+      members: [
+        { id: "owner-person", name: "Owner Self", image_url: null },
+        { id: "denis-1", name: "ddupeyron", image_url: "https://avatars.example/denis.png" },
+      ],
+    }).fetcher;
+
+    const okRes = await organizationMembersRoute(
+      new Request("https://pages.test/api/organization-members", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ organization_id: acme.id, email: "  DDUPEYRON@ANACONDA.COM  " }),
+      }),
+      env,
+      owner,
+    );
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(await okRes.json(), {
+      members: [{ id: "denis-1", name: "ddupeyron", image_url: "https://avatars.example/denis.png" }],
+    });
+
+    // Reject both query and email, or malformed email.
+    for (const badBody of [
+      { organization_id: acme.id, query: "den", email: "ddupeyron@anaconda.com" },
+      { organization_id: acme.id, email: "not-an-email" },
+      { organization_id: acme.id, email: "denis@localhost" },
+    ]) {
+      await assert.rejects(
+        organizationMembersRoute(
+          new Request("https://pages.test/api/organization-members", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(badBody),
+          }),
+          env,
+          owner,
+        ),
+        (err) => err?.status === 400 && err?.code === "invalid_arguments",
+      );
+    }
+
+    // Older Kilo server that does not recognize `{ email }` returns 400 invalid_request;
+    // Pages degrades cleanly to an empty list rather than breaking blind email invites.
+    globalThis.fetch = answering(400, { error: "invalid_request" }).fetcher;
+    const legacyRes = await organizationMembersRoute(
+      new Request("https://pages.test/api/organization-members", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ organization_id: acme.id, email: "ddupeyron@anaconda.com" }),
+      }),
+      env,
+      owner,
+    );
+    assert.equal(legacyRes.status, 200);
+    assert.deepEqual(await legacyRes.json(), { members: [] });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

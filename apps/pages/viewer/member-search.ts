@@ -59,6 +59,19 @@ export const MEMBER_SEARCH_DEBOUNCE_MS = 250;
 /** A query's length after trimming, as the host takes it. */
 export const MIN_MEMBER_QUERY = 2;
 export const MAX_MEMBER_QUERY = 100;
+const MAX_MEMBER_EMAIL = 254;
+const EXACT_EMAIL_RE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+
+/**
+ * A complete email address eligible for org-scoped exact-email lookup,
+ * lowercased and trimmed, or null for partial addresses and non-emails.
+ */
+export function exactLookupEmail(value: unknown): string | null {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length < 3 || email.length > MAX_MEMBER_EMAIL || !EXACT_EMAIL_RE.test(email))
+    return null;
+  return email;
+}
 
 /** The directory couldn't answer: a 503, retryable, or a 404 where the
  * deployment has no organization search. */
@@ -78,7 +91,9 @@ export const MEMBER_SEARCH_IDLE: Readonly<MemberSearchState> = Object.freeze({
 const trimmed = (query: unknown) => (typeof query === "string" ? query.trim() : "");
 
 const searchable = (query: string) =>
-  query.length >= MIN_MEMBER_QUERY && query.length <= MAX_MEMBER_QUERY;
+  query.includes("@")
+    ? exactLookupEmail(query) !== null
+    : query.length >= MIN_MEMBER_QUERY && query.length <= MAX_MEMBER_QUERY;
 
 const same = (
   state: Exclude<MemberSearchState, { name: "unavailable" }>,
@@ -226,10 +241,15 @@ export function searchMembers(
   signal: AbortSignal,
   send: typeof request = request,
 ) {
+  const email = exactLookupEmail(query);
+  const body =
+    email !== null
+      ? { organization_id: organizationId, email }
+      : { organization_id: organizationId, query };
   return send("/api/organization-members", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ organization_id: organizationId, query }),
+    body: JSON.stringify(body),
     signal,
   });
 }

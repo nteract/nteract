@@ -8,6 +8,7 @@ import { TestScheduler } from "rxjs/testing";
 import {
   MEMBER_SEARCH_IDLE,
   createMemberSearch,
+  exactLookupEmail,
   memberSearchTransition,
   searchMembers,
   shownMembers,
@@ -508,4 +509,42 @@ test("dispose then activate during a rate-limit wait preserves the remaining dea
   ]);
   assert.ok(pastDeadline.seen.includes("1200 idle:jess"));
   assert.equal(pastDeadline.seen.at(-1), "1225 results:jess");
+});
+
+test("exact email lookup ignores partial emails and sends { email } for complete addresses", async () => {
+  assert.equal(exactLookupEmail("  Denis@Anaconda.COM  "), "denis@anaconda.com");
+  assert.equal(exactLookupEmail("denis@"), null);
+  assert.equal(exactLookupEmail("denis@localhost"), null);
+  assert.equal(exactLookupEmail("denis"), null);
+
+  // Partial email stays idle (no network call); complete email enters waiting.
+  assert.equal(
+    memberSearchTransition(MEMBER_SEARCH_IDLE, {
+      type: "typed",
+      organizationId: org,
+      query: "denis@anaco",
+    }).name,
+    "idle",
+  );
+  assert.deepEqual(
+    memberSearchTransition(MEMBER_SEARCH_IDLE, {
+      type: "typed",
+      organizationId: org,
+      query: "denis@anaconda.com",
+    }),
+    { name: "waiting", organizationId: org, query: "denis@anaconda.com" },
+  );
+
+  const calls = [];
+  const fakeSend = (path, init) => {
+    calls.push({ path, body: JSON.parse(init.body) });
+    return Promise.resolve({ members: [] });
+  };
+  const controller = new AbortController();
+  await searchMembers({ organizationId: org, query: "Denis@Anaconda.COM" }, controller.signal, fakeSend);
+  await searchMembers({ organizationId: org, query: "Denis" }, controller.signal, fakeSend);
+  assert.deepEqual(calls, [
+    { path: "/api/organization-members", body: { organization_id: org, email: "denis@anaconda.com" } },
+    { path: "/api/organization-members", body: { organization_id: org, query: "Denis" } },
+  ]);
 });
