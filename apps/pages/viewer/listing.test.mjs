@@ -27,10 +27,10 @@ const TABLE = new URL("../test/fixtures/machines/listing.json", import.meta.url)
 
 test("the listing table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(listingMachine, loadTable(TABLE)), {
-    rows: 94,
+    rows: 95,
     pairs: 77,
     unreachable: 3,
-    cases: 26,
+    cases: 27,
   });
 });
 
@@ -153,6 +153,23 @@ test("a return refresh the server answers with an error lists nothing", async ()
   assert.equal(view().failed, true);
   assert.equal(view().failureCode, "project_not_found");
   assert.deepEqual(ids(), ["child"], "the rows are hidden by the failed view, not erased");
+  // Focus returns do not keep hammering a missing Project with 404s.
+  listing.refresh();
+  assert.equal(requests.length, 2, "refresh skips reloading after project_not_found");
+});
+
+test("return refresh still retries a transient first-page failure", async () => {
+  const { listing, requests, view } = harness();
+  listing.load({ projectId });
+  requests[0].reject(new Error("Temporary outage"));
+  await settle();
+  assert.equal(view().failed, true);
+  assert.equal(view().failureCode, null);
+  listing.refresh();
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ items: [{ id: "back" }], cursor: null });
+  await settle();
+  assert.equal(view().failed, false);
 });
 
 test("a search supersedes the request in flight and its late rows never show", async () => {
@@ -1016,4 +1033,20 @@ test("a reply asked for before a patch is never written after it", async () => {
   requests[3].resolve({ items: [{ id: "mine" }], cursor: null, principal: "alice" });
   await settle();
   assert.deepEqual(cache.read("alice", { access: "owned" }), [{ id: "mine" }]);
+});
+
+test("a first page owns its stream through pagination, until replacement or disconnect", async () => {
+  const { listing, requests, disconnect } = harness();
+  listing.load();
+  const first = requests[0];
+  first.resolve({ items: [{ id: "one" }], cursor: "more" });
+  await settle();
+  listing.more();
+  assert.equal(first.signal.aborted, false);
+  assert.equal(requests[1].signal, first.signal);
+  listing.load({ access: "shared" });
+  assert.equal(first.signal.aborted, true);
+  assert.equal(requests[2].signal.aborted, false);
+  disconnect();
+  assert.equal(requests[2].signal.aborted, true);
 });

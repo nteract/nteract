@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createAuthFixture } from "../auth-fixtures.mjs";
+import { PAGES_MCP_ICON_DATA_URL } from "../claude-plugin-icon.ts";
 import { listedTools } from "../mcp.ts";
 import { PAGES_BUILD } from "../shared/build-identity.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
@@ -286,7 +287,7 @@ test("the official SDK client speaks 2026-07-28 to the Worker without a handshak
     assert.equal(info.version, PAGES_BUILD);
     assert.deepEqual(
       info.icons.map((icon) => icon.src),
-      [`${origin}/brand-mark.svg`, `${origin}/brand-mark-dark.svg`],
+      [PAGES_MCP_ICON_DATA_URL, `${origin}/brand-mark.svg`, `${origin}/brand-mark-dark.svg`],
     );
     const listed = await client.listTools();
     assert.deepEqual(
@@ -321,7 +322,7 @@ test("the official SDK client in legacy mode still initializes", async (t) => {
     assert.equal(info.version, PAGES_BUILD);
     assert.deepEqual(
       info.icons.map((icon) => icon.src),
-      [`${origin}/brand-mark.svg`, `${origin}/brand-mark-dark.svg`],
+      [PAGES_MCP_ICON_DATA_URL, `${origin}/brand-mark.svg`, `${origin}/brand-mark-dark.svg`],
     );
     assert.match(transport.sessionId, /^[0-9a-f-]{36}\.[A-Za-z0-9_-]+$/);
     const listed = await client.listTools();

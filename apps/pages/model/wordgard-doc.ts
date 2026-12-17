@@ -46,6 +46,8 @@ import {
 
 import {
   DEFAULT_HIGHLIGHT,
+  normalizeTextColor,
+  textColorAttributes,
   MARK_NAMES,
   decodeMarkValue,
   encodeMarkValue,
@@ -162,6 +164,26 @@ export const PagesHighlight = Mark.Type.define<string>("PagesHighlight", {
         const named = element.getAttribute("data-highlight");
         const custom = (element as HTMLElement).style?.getPropertyValue("--pages-highlight-custom");
         return normalizeHighlight(named === "custom" ? custom : (named ?? DEFAULT_HIGHLIGHT));
+      } catch {
+        return parse.Reject;
+      }
+    },
+  },
+});
+export const PagesTextColor = Mark.Type.define<string>("PagesTextColor", {
+  validate(value) {
+    decodeMarkValue("color", value);
+  },
+  shape: {
+    element: "span",
+    selector: "span[data-text-color]",
+    attributes: textColorAttributes,
+    readElement(element) {
+      try {
+        return normalizeTextColor(
+          element.getAttribute("data-text-color"),
+          element.getAttribute("data-variant") ?? undefined,
+        );
       } catch {
         return parse.Reject;
       }
@@ -470,6 +492,7 @@ export const elements = [
   Code,
   PagesLink,
   PagesHighlight,
+  PagesTextColor,
   PagesForeignMarks,
   Blockquote,
   ListItem,
@@ -494,9 +517,16 @@ export const elements = [
   Cell,
   HeaderCell,
   Alignment,
-  ...[Strong, Emphasis, Strikethrough, Code, PagesLink, PagesHighlight, PagesForeignMarks].map(
-    (mark) => Schema.Override.markTarget(mark, Leaf.Text),
-  ),
+  ...[
+    Strong,
+    Emphasis,
+    Strikethrough,
+    Code,
+    PagesLink,
+    PagesHighlight,
+    PagesTextColor,
+    PagesForeignMarks,
+  ].map((mark) => Schema.Override.markTarget(mark, Leaf.Text)),
 ];
 export const schema = Schema.define(elements);
 const DOC_TYPE = schema.doc([Paragraph.create([])]).type;
@@ -540,6 +570,11 @@ const markTypes: Record<string, MarkCodec> = {
     },
     value: (mark) => encodeMarkValue("link", mark.value),
   },
+  color: {
+    type: PagesTextColor,
+    of: (color) => PagesTextColor.of(color as string),
+    value: (mark) => encodeMarkValue("color", mark.value),
+  },
   highlight: {
     type: PagesHighlight,
     of: (color) => PagesHighlight.of(color as string),
@@ -550,7 +585,7 @@ for (const name of MARK_NAMES)
   if (!markTypes[name]) throw Error(`The Wordgard schema has no type for mark ${name}`);
 /** The mark a stored name and value read as, or null when this build doesn't
  * know the name, can't read the value or must not render it (a link to an
- * unsafe URL, a highlight outside the registry's colors). Every reader treats
+ * unsafe URL, a color outside the registry's palette). Every reader treats
  * a null mark the same way: kept as stored in PagesForeignMarks, drawn as
  * nothing and written back by encode. */
 export function readMark(name: string, value: unknown) {
@@ -583,6 +618,7 @@ const ENCODED_MARK_ORDER = [
   "Strong",
   "Code",
   "PagesForeignMarks",
+  "PagesTextColor",
   "PagesHighlight",
   "PagesLink",
 ];

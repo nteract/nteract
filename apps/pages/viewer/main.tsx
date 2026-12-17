@@ -54,7 +54,7 @@ import {
   mergePageListings,
 } from "../shared/routes.ts";
 import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
-import { maintainBrowserSession } from "./browser-session.ts";
+import { maintainBrowserSession, signInHref } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession, startPageDiscovery } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
 import { ScreenBoundary } from "./BlockBoundary.tsx";
@@ -78,7 +78,8 @@ import {
   restorePage,
 } from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
-import { listingCache } from "./listing-cache.ts";
+import { listingCache, thumbnailView } from "./listing-cache.ts";
+import { readDisplayMode } from "./display-mode.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
@@ -1207,6 +1208,14 @@ function App() {
           // The tab's first answer isn't a change of account: the device
           // cache stays, keyed by principal, for the account it names.
           void forgetAccountData({ device: authentication.current !== null });
+          const route = readPageRoute(location.href);
+          if (
+            result.identity &&
+            isLibraryRoute(route) &&
+            thumbnailView(route.library) &&
+            readDisplayMode(window) === "grid"
+          )
+            void listingCache.prepareThumbnails(result.identity.principal);
           setLocalListing(null);
           setQuota(null);
           setOpening(false);
@@ -1920,6 +1929,13 @@ function App() {
           },
         },
         { key: "copy-link", label: "Copy link", icon: Link, run: () => copyLink() },
+        !projectOpen &&
+          placement?.kind !== "project" &&
+          editorModule?.copyMarkdownAction(session, (message) => {
+            if (host.current !== session) return;
+            if (documentDisclosure.current) documentDisclosure.current.open = false;
+            setNotice(message);
+          }),
         {
           key: "save-recovery",
           label: "Save recovery copy",
@@ -2364,6 +2380,8 @@ function App() {
                 key={`${noAccess.kind}:${noAccess.targetId}:${noAccess.principal}`}
                 kind={noAccess.kind}
                 accountName={shownAccountName}
+                organizations={menuAccount?.organizations}
+                signInHref={account ? signInHref(location) : undefined}
                 onHome={(event) => home(event)}
               />
             </Suspense>
@@ -2496,6 +2514,11 @@ function App() {
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}
+              onRefreshProjects={({ fresh = false } = {}) => {
+                const current = authentication.current?.identity?.principal;
+                if (current && current === (index?.principal ?? account.principal))
+                  void projectList.request(current, { fresh }).catch(() => {});
+              }}
               onAnswer={({ quota: value, principal: answeredBy }) => {
                 // Checked when the answer lands: the account may have changed
                 // since this library mounted.

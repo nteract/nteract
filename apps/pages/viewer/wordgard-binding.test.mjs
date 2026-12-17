@@ -1405,7 +1405,7 @@ test("a readable mark applied over a stored value of the same name replaces it",
   const link = { href: "https://example.org", title: null };
   for (const [name, stored, mark, written] of [
     ["bold", { strong: "yes", future: "x" }, Strong, { strong: true, future: "x" }],
-    ["highlight", { highlight: "red" }, PagesHighlight.of("yellow"), { highlight: "yellow" }],
+    ["highlight", { highlight: "teal" }, PagesHighlight.of("yellow"), { highlight: "yellow" }],
     ["link", { link: 7 }, PagesLink.of(link), { link: JSON.stringify(link) }],
   ]) {
     const replica = foreignFixture(stored),

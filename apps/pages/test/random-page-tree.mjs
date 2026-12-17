@@ -21,6 +21,7 @@ import {
   OrderedList,
   PagesDataframe,
   PagesHighlight,
+  PagesTextColor,
   PagesImage,
   PagesLink,
   Paragraph,
@@ -77,6 +78,8 @@ function siblings(block, maxLength, separateQuotes) {
  * for this budget. All shrinking operates on data, never on encoded spans. */
 export function pageTreeArbitrary({
   hostile = false,
+  // Opt in so the seeded address fixtures keep their original input stream.
+  textColors = false,
   maxDepth = 3,
   emptyParagraphs = true,
   separateQuotes = false,
@@ -104,13 +107,38 @@ export function pageTreeArbitrary({
       em: fc.boolean(),
       strike: fc.boolean(),
       link,
-      highlight: fc.constantFrom(null, "yellow", "green", "blue", "pink", "#a1b2c3"),
-    }).map(({ strong, em, strike, link, highlight }) => ({
+      ...(textColors
+        ? {
+            color: fc.constantFrom(
+              null,
+              "green",
+              "red",
+              "light-red",
+              "light-orange",
+              "light-blue",
+              "light-green",
+              "light-purple",
+              "gray",
+              "muted",
+            ),
+          }
+        : {}),
+      highlight: fc.constantFrom(
+        null,
+        "yellow",
+        "green",
+        "blue",
+        "pink",
+        "#a1b2c3",
+        ...(textColors ? ["red"] : []),
+      ),
+    }).map(({ strong, em, strike, link, highlight, color }) => ({
       ...(strong ? { strong: true } : {}),
       ...(em ? { em: true } : {}),
       ...(strike ? { strike: true } : {}),
       ...(link ? { link } : {}),
       ...(highlight ? { highlight } : {}),
+      ...(color ? { color } : {}),
     })),
     // Code spans may have a wrapping link, but no other formatting.
     link.map((link) => ({ code: true, ...(link ? { link } : {}) })),
@@ -249,9 +277,11 @@ export function toWordgardTree(description) {
           const mark =
             name === "link"
               ? PagesLink.of(data)
-              : name === "highlight"
-                ? PagesHighlight.of(data)
-                : types[name];
+              : name === "color"
+                ? PagesTextColor.of(data)
+                : name === "highlight"
+                  ? PagesHighlight.of(data)
+                  : types[name];
           return mark.addToSet(set);
         }, Mark.none);
         return Leaf.text(value.value, marks);

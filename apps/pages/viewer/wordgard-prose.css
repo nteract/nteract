@@ -1,5 +1,73 @@
 @import "./code-highlight.css";
 
+/* Store names, so the same text has readable ink on both Page backgrounds.
+   Highlights always have a light fill, even on a dark Page. */
+[data-text-color="red"] {
+  --ink-hue: 25;
+  --ink-dark: rgb(255 83 79);
+  --soft: rgb(172 81 87);
+  --soft-dark: rgb(255 152 144);
+}
+[data-text-color="orange"] {
+  --ink-hue: 52;
+  --soft: rgb(160 78 38);
+  --soft-dark: rgb(255 194 155);
+}
+[data-text-color="green"] {
+  --ink-hue: 151;
+  --soft: rgb(64 127 84);
+  --soft-dark: rgb(162 223 179);
+}
+[data-text-color="blue"] {
+  --ink-hue: 255;
+  --soft: rgb(57 108 159);
+  --soft-dark: rgb(169 210 255);
+}
+[data-text-color="purple"] {
+  --ink-hue: 305;
+  --soft: rgb(132 88 157);
+  --soft-dark: rgb(224 197 252);
+}
+[data-text-color="gray"] {
+  --ink-hue: 255;
+  --ink-chroma: 0.018;
+  --soft: rgb(112 112 112);
+  --soft-dark: rgb(153 153 153);
+}
+[data-text-color] {
+  color: oklch(0.48 var(--ink-chroma, 0.16) var(--ink-hue));
+}
+[data-text-color][data-variant="light"] {
+  color: var(--soft);
+  --ink-dark: var(--soft-dark);
+  --ink-chroma: 0.12;
+  --ink-highlight: 0.39;
+  --ink-custom: 0.29;
+}
+[data-text-color="red"][data-variant="light"] {
+  --ink-hue: 18;
+}
+[data-text-color="gray"][data-variant="light"] {
+  --ink-chroma: 0;
+  --ink-highlight: 0.4;
+  --ink-custom: 0.3;
+}
+:root.dark [data-text-color] {
+  color: var(--ink-dark, oklch(0.8 var(--ink-chroma, 0.14) var(--ink-hue)));
+}
+:root mark [data-text-color],
+:root [data-text-color] mark,
+:root.dark mark [data-text-color],
+:root.dark [data-text-color] mark[data-highlight] {
+  color: oklch(var(--ink-highlight, 0.35) var(--ink-chroma, 0.12) var(--ink-hue));
+}
+
+/* A dark custom highlight can tint light paper more than a preset does. */
+:root:not(.dark) mark[data-highlight="custom"] [data-text-color],
+:root:not(.dark) [data-text-color] mark[data-highlight="custom"] {
+  color: oklch(var(--ink-custom, 0.26) var(--ink-chroma, 0.1) var(--ink-hue));
+}
+
 .wordgard-editor {
   position: relative;
   min-width: 0;
@@ -63,17 +131,14 @@
 .wordgard-document :is(wg-content, :where(.preview-content)) p {
   margin: 0 0 1em;
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) h1,
-.wordgard-document :is(wg-content, :where(.preview-content)) h2,
-.wordgard-document :is(wg-content, :where(.preview-content)) h3 {
+.wordgard-document :is(wg-content, :where(.preview-content)) :is(h1, h2, h3) {
   line-height: 1.3;
   margin: 1.2em 0 0.6em;
 }
 .wordgard-document :is(wg-content, :where(.preview-content)) > :first-child {
   margin-top: 0;
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) ul,
-.wordgard-document :is(wg-content, :where(.preview-content)) ol {
+.wordgard-document :is(wg-content, :where(.preview-content)) :is(ul, ol) {
   margin: 0 0 1em;
   padding-inline-start: 1.5em;
 }
@@ -269,8 +334,7 @@
   margin: 0;
   overflow: visible;
 }
-.wordgard-document :is(wg-content, :where(.preview-content)) td,
-.wordgard-document :is(wg-content, :where(.preview-content)) th {
+.wordgard-document :is(wg-content, :where(.preview-content)) :is(td, th) {
   border: 0;
   border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
   padding: 11px 12px;
@@ -293,8 +357,7 @@
   border-bottom: 1px solid var(--border);
 }
 @media (max-width: 600px) {
-  .wordgard-document :is(wg-content, :where(.preview-content)) td,
-  .wordgard-document :is(wg-content, :where(.preview-content)) th {
+  .wordgard-document :is(wg-content, :where(.preview-content)) :is(td, th) {
     padding: 9px 10px;
   }
 }

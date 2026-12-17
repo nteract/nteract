@@ -9,7 +9,7 @@ import { dataframeLine } from "../shared/dataset-assets.ts";
 // model/markdown-serializer.test.mjs pins it byte for byte against a frozen
 // corpus. A change to any rule here changes what agents read and write back.
 //
-import { MARK_REGISTRY } from "./marks.ts";
+import { MARK_REGISTRY, textColorAttributes } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
@@ -35,6 +35,7 @@ import {
   PagesView,
   PagesForeignMarks,
   PagesHighlight,
+  PagesTextColor,
   PagesImage,
   PagesLink,
   PagesUnknownBlock,
@@ -52,7 +53,15 @@ export type WordgardPlot = import("wordgard/doc").Plot;
 export type WordgardLeaf = import("wordgard/doc").Leaf;
 export type WordgardMark = import("wordgard/doc").Mark;
 export type NodeContainer = { readonly content: readonly WordgardNode[] };
-export type SerialMarkName = "strong" | "em" | "strike" | "code" | "link" | "highlight" | "foreign";
+export type SerialMarkName =
+  | "strong"
+  | "em"
+  | "strike"
+  | "code"
+  | "link"
+  | "highlight"
+  | "color"
+  | "foreign";
 export type SerialMark = { name: SerialMarkName; value: unknown };
 export type InlineItem =
   | { isText: true; kind: "text"; text: string; marks: SerialMark[] }
@@ -104,6 +113,8 @@ const markName = (mark: WordgardMark): SerialMarkName | null => {
       return "code";
     case PagesLink:
       return "link";
+    case PagesTextColor:
+      return "color";
     case PagesHighlight:
       return "highlight";
     case PagesForeignMarks:
@@ -153,7 +164,7 @@ const markEq = (a: SerialMark, b: SerialMark) =>
   (a.name === b.name &&
     (a.name === "link"
       ? linkKey(a.value) === linkKey(b.value)
-      : a.name === "highlight" || a.name === "foreign"
+      : a.name === "color" || a.name === "highlight" || a.name === "foreign"
         ? sameValue(a.value, b.value)
         : true));
 
@@ -203,6 +214,14 @@ const MARKS: Record<SerialMarkName, SerialMarkSpec> = {
   // Not mixable: strong and em always open outside a highlight. Reordering
   // them inside it makes a strong run reopen after </mark> with a leading
   // space, which Markdown reads as literal asterisks.
+  color: {
+    open: (_state, mark) => {
+      const attrs = textColorAttributes(mark.value);
+      const variant = attrs["data-variant"] ? ' data-variant="light"' : "";
+      return `<span data-text-color="${attrs["data-text-color"]}"${variant}>`;
+    },
+    close: "</span>",
+  },
   highlight: { open: (_state, mark) => `<mark data-color="${mark.value}">`, close: "</mark>" },
   foreign: { open: "", close: "", mixable: true },
 };
@@ -314,9 +333,9 @@ const checked = (item: WordgardNode) =>
 
 // --- Serializer state --------------------------------------------------------
 
-// Literal text that looks like a highlight tag or an entity is escaped so it
+// Literal text that looks like a color tag or an entity is escaped so it
 // reads back as text. Each lookahead reads a bounded run.
-const literalHighlightTag = /<(?=\/?mark\b)|&(?=#?[a-z0-9]{1,32};)/gi;
+const literalColorTag = /<(?=\/?(?:mark|span)\b)|&(?=#?[a-z0-9]{1,32};)/gi;
 const cellEscapes = /<|&(?=#?[a-z0-9]{1,32};)/gi;
 
 class State {
@@ -998,7 +1017,7 @@ export function noticeNode(doc: NodeContainer): string | null | undefined {
  * Pages Markdown for top-level editor nodes.
  */
 function nodesMarkdown(nodes: readonly WordgardNode[]): string {
-  const state = new State(BLOCK_NODES, INLINE_NODES, literalHighlightTag);
+  const state = new State(BLOCK_NODES, INLINE_NODES, literalColorTag);
   nodes.forEach((node, index) => state.render(node, null, index));
   // Markdown has no empty paragraph. The serializer writes an empty leading
   // paragraph as a blank line, which parsers ignore, so drop it rather than

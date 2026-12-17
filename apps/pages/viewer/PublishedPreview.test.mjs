@@ -35,7 +35,7 @@ const { PublishedPreview } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 
-test("owner must prepare and approve exact image bytes; publishing and removal use the server revision", async (t) => {
+test("automatically render locally, owner must approve exact image bytes; publishing and removal use the server revision", async (t) => {
   const dom = new JSDOM("<div id='root'></div>", { url: "https://pages.invalid" });
   const saved = new Map();
   const pending = [];
@@ -124,9 +124,9 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
         }),
       ),
     );
-    assert.equal(button("Publish preview"), undefined);
+    assert.equal(button("Prepare preview"), undefined);
     assert.equal(calls.length, 1);
-    await settle(() => button("Prepare preview").click());
+
     const preparedImage = document.querySelector("img[alt='Exact image that will be published']");
     assert.ok(preparedImage);
     assert.equal(
@@ -138,18 +138,22 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
     await settle(() => button("Publish preview").click());
     assert.equal(calls.length, 3);
     assert.ok(document.body.textContent.includes("Preview published."));
+    assert.equal(document.querySelector(".preview-confetti")?.getAttribute("aria-hidden"), "true");
     assert.equal(
       document.querySelector("img[alt='Currently published preview']").getAttribute("src"),
       `/p/${id}/preview.png?v=1`,
     );
     assert.equal(
-      button("Update public preview"),
+      button("Update preview"),
       undefined,
       "publishing again requires preparing a fresh image",
     );
+    await settle(() => button("Remove public preview").click());
+    assert.equal(calls.length, 3);
     await settle(() => button("Remove preview").click());
     assert.equal(calls.length, 4);
     assert.ok(document.body.textContent.includes("Preview removed."));
+    assert.equal(document.querySelector(".preview-confetti"), null);
     assert.equal(document.querySelector("img[alt='Currently published preview']"), null);
     assert.equal(
       document.querySelector("select"),
@@ -178,15 +182,16 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
       "choosing a cover previews it locally without uploading or publishing",
     );
     assert.equal(button("Publish preview").disabled, false);
-    assert.equal(document.querySelector(".preview-upload small").textContent, "cover.png");
+    assert.equal(document.querySelector(".preview-cover-heading small").textContent, "cover.png");
     const layoutInput = (value) =>
       document.querySelector(`.preview-layout input[type='radio'][value='${value}']`);
     assert.equal(document.querySelector(".preview-layout legend").textContent, "Cover layout");
     assert.equal(layoutInput("fill").checked, true, "a new upload starts filling the card");
-    assert.equal(layoutInput("fit").closest("label").textContent, "Fit whole image");
-    assert.equal(layoutInput("fill").closest("label").textContent, "Fill the card");
-    assert.equal(layoutInput("caption").closest("label").textContent, "Title below");
+    assert.equal(layoutInput("fit").closest("label").textContent, "Fit");
+    assert.equal(layoutInput("fill").closest("label").textContent, "Fill");
+    assert.equal(layoutInput("caption").closest("label").textContent, "Caption");
     assert.equal(lastDraft.layout, "fill");
+    await settle(() => layoutInput("caption").click());
     const coverSrc = document.querySelector(".published-preview-image").src;
     const footerBeforeEdit = document.querySelector(".published-preview-footer").textContent;
     const renderIndicator = document.querySelector(".preview-render-indicator");
@@ -226,10 +231,10 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
       coverSrc,
       "late renders cannot restore the removed description",
     );
-    assert.equal(document.querySelector(".preview-upload small").textContent, "cover.png");
+    assert.equal(document.querySelector(".preview-cover-heading small").textContent, "cover.png");
     assert.equal(calls.length, 4, "text edits stay local");
     holdRenders = false;
-    await settle(() => document.querySelector("button[aria-label='Remove cover']").click());
+    await settle(() => button("Title").click());
     assert.equal(
       document.querySelector("img[alt='Exact image that will be published']").getAttribute("src"),
       `data:image/png;base64,${Buffer.from("test raster").toString("base64")}`,
@@ -255,6 +260,7 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
       "publish uploads the source cover, composed card, then the snapshot",
     );
     assert.deepEqual(server.snapshot.cover, { asset_id: coverAsset, name: "cover.png" });
+    assert.equal(document.querySelector(".preview-confetti"), null, "republish stays quiet");
     assert.equal(server.snapshot.layout, "caption");
     await settle(() =>
       root.render(
@@ -264,8 +270,15 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
         }),
       ),
     );
-    assert.equal(document.querySelector(".preview-upload small").textContent, "cover.png");
+    assert.equal(document.querySelector(".preview-cover-heading small").textContent, "cover.png");
+    assert.equal(document.querySelector(".preview-confetti"), null, "reopening stays quiet");
     assert.equal(layoutInput("caption").checked, true, "reopening restores the stored layout");
+    await settle(() => button("Title").click());
+    assert.equal(button("Saved").getAttribute("aria-pressed"), "false");
+    await settle(() => button("Saved").click());
+    assert.equal(button("Saved").getAttribute("aria-pressed"), "true");
+    assert.equal(button("Update preview"), undefined);
+    assert.equal(layoutInput("caption").checked, true);
     const reopenedDescription = document.querySelector("textarea");
     const editReopened = (value) => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value").set.call(
@@ -286,21 +299,23 @@ test("owner must prepare and approve exact image bytes; publishing and removal u
       document.querySelector(".published-preview-image").src,
       `data:image/png;base64,${Buffer.from("cover:cover.pngKeep this draft").toString("base64")}`,
     );
-    await settle(() => button("Update public preview").click());
+    await settle(() => button("Update preview").click());
     assert.equal(
       calls.length,
       10,
       "reopening and editing reuses the saved cover without uploading it again",
     );
     assert.equal(server.snapshot.description, "Keep this draft");
+    assert.equal(document.querySelector(".preview-confetti"), null, "updates stay quiet");
     assert.deepEqual(server.snapshot.cover, { asset_id: coverAsset, name: "cover.png" });
     uploadFails = true;
     await settle(() => editReopened("Keep the cover after a failed upload"));
     const failedUploadImage = document.querySelector(".published-preview-image").src;
-    await settle(() => button("Update public preview").click());
+    await settle(() => button("Update preview").click());
     assert.equal(document.querySelector(".published-preview-image").src, failedUploadImage);
     assert.ok(document.querySelector("[role='alert']").textContent.includes("Upload unavailable"));
-    assert.equal(button("Update public preview").disabled, true);
+    assert.equal(document.querySelector(".preview-confetti"), null);
+    assert.equal(button("Update preview").disabled, true);
     assert.ok(button("Reload settings"));
     assert.equal(
       document.querySelector(".preview-card figcaption").textContent.includes("Ready to publish"),
@@ -375,8 +390,9 @@ test("when projectId is set, published image and link use /project/<projectId> w
         }),
       ),
     );
-    await settle(() => button("Prepare preview").click());
+
     await settle(() => button("Publish preview").click());
+    assert.ok(document.querySelector(".preview-confetti"), "Projects celebrate first publication");
     assert.deepEqual(
       calls.map((c) => `${c.method} ${c.url}`),
       [

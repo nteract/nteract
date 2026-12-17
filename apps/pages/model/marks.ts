@@ -1,7 +1,9 @@
 // The inline mark registry. Every writer, validator and projection reads mark
 // names, value shapes and expand rules from marks.json. Rendering stays in each
 // editor's code, keyed by mark name.
+import { safeUrl } from "../shared/safe-url.ts";
 import registry from "./marks.json" with { type: "json" };
+export { safeUrl };
 
 export type MarkFieldRule = { type: "url" | "string"; required?: boolean; nullable?: boolean };
 export type MarkFlagRule = { type: "flag" };
@@ -21,8 +23,30 @@ export const MARK_REGISTRY: MarkRegistry = registry as MarkRegistry;
 
 const specs: Map<string, MarkSpec> = new Map(MARK_REGISTRY.marks.map((spec) => [spec.name, spec]));
 export const MARK_NAMES = Object.freeze(MARK_REGISTRY.marks.map((spec) => spec.name));
-const highlightRule = specs.get("highlight")?.value as MarkStringRule | undefined;
-export const HIGHLIGHT_COLORS = Object.freeze([...(highlightRule?.enum ?? [])]);
+function palette(name: string) {
+  const rule = markSpec(name).value;
+  if (rule.type !== "string" || !rule.enum?.length) throw Error("Expected a palette for " + name);
+  return Object.freeze([...rule.enum]);
+}
+export const HIGHLIGHT_COLORS = palette("highlight");
+// Color and variant travel as one mark, so a concurrent recolor cannot
+// inherit a different writer's variant. Keep the original stored values.
+const storedColors = palette("color");
+export const TEXT_COLORS = Object.freeze(
+  storedColors.filter((color) => color !== "muted" && !color.startsWith("light-")),
+);
+export function isTextColor(value: unknown): value is string {
+  return typeof value === "string" && storedColors.includes(value);
+}
+
+export function textColorAttributes(value: unknown): Record<string, string> {
+  if (!isTextColor(value)) throw Error("Invalid color mark value");
+  if (TEXT_COLORS.includes(value)) return { "data-text-color": value };
+  return {
+    "data-text-color": value === "muted" ? "gray" : value.slice("light-".length),
+    "data-variant": "light",
+  };
+}
 export const DEFAULT_HIGHLIGHT = HIGHLIGHT_COLORS[0];
 
 export const isKnownMark = (name: string) => specs.has(name);
@@ -51,14 +75,6 @@ export const updateSpansConfig: Readonly<import("@automerge/automerge/slim").Upd
       ),
     ),
   });
-
-export function safeUrl(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    ![...value].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) &&
-    !/^[a-z][a-z0-9+.-]*:/i.test(value.replace(/^(https?|mailto|tel):/i, ""))
-  );
-}
 
 function fieldValid(field: MarkFieldRule, value: unknown): boolean {
   if (value === undefined) return !field.required;
@@ -142,9 +158,25 @@ export function validateMarkValue(name: string, value: unknown): void {
   decodeMarkValue(name, value);
 }
 
-/**
- * Normalize caller input (API or Markdown import) for a highlight color.
- */
+/** The lighter shade of a stored color. Uncolored text uses muted gray. */
+export function lightTextColor(value: unknown): string {
+  if (value === undefined || value === "gray") return "muted";
+  if (!isTextColor(value)) throw Error("Invalid color mark value");
+  if (!TEXT_COLORS.includes(value)) return value;
+  return decodeMarkValue("color", "light-" + value) as string;
+}
+
+/** Normalize caller input (API or Markdown import) for a text or highlight color. */
+export function normalizeTextColor(value: unknown, variant?: unknown): string {
+  const color = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (typeof color !== "string" || !TEXT_COLORS.includes(color))
+    throw Error(
+      `Invalid color. Use ${TEXT_COLORS.join(", ")}. For muted text use gray with variant "light".`,
+    );
+  if (variant === undefined) return color;
+  if (variant !== "light") throw Error('Use variant "light" or omit it for the regular shade.');
+  return lightTextColor(color);
+}
 export function normalizeHighlight(value: unknown): string {
   const color = typeof value === "string" ? value.trim().toLowerCase() : value;
   return decodeMarkValue("highlight", color) as string;
@@ -162,6 +194,8 @@ export function formatAddSchema(): {
   for (const spec of MARK_REGISTRY.marks) {
     const rule = spec.value;
     if (rule.type === "flag") properties[spec.name] = { type: "boolean" };
+    else if (rule.type === "string" && !rule.pattern)
+      properties[spec.name] = { type: "string", enum: rule.enum };
     else if (rule.type === "string")
       properties[spec.name] = {
         type: "string",
@@ -183,5 +217,12 @@ export function formatAddSchema(): {
           .map(([key]) => key),
       };
   }
+  properties.color = { type: "string", enum: TEXT_COLORS };
+  properties.variant = {
+    type: "string",
+    enum: ["light"],
+    description:
+      "Soften the given or existing text color and mute default text. Set color alone to restore regular.",
+  };
   return { type: "object", properties, minProperties: 1 };
 }

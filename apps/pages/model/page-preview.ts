@@ -9,7 +9,7 @@ import { computeTableLayout } from "./table-layout.ts";
 import { readChildren, readKind } from "./native-read.ts";
 import { surfaceRead } from "./page-surface-read.ts";
 import { orderedBlockIds } from "./order.ts";
-import { MARK_REGISTRY, safeUrl } from "./marks.ts";
+import { MARK_REGISTRY, safeUrl, textColorAttributes } from "./marks.ts";
 import { unknownNodeNotice } from "./richtext-notices.ts";
 import { Leaf, Mark } from "wordgard/doc";
 import {
@@ -17,6 +17,7 @@ import {
   Emphasis,
   PagesForeignMarks,
   PagesHighlight,
+  PagesTextColor,
   PagesLink,
   Strikethrough,
   Strong,
@@ -50,6 +51,7 @@ const MARKS: Map<unknown, string> = new Map([
   [Strong.type, "strong"],
   [Strikethrough.type, "strike"],
   [PagesHighlight, "highlight"],
+  [PagesTextColor, "color"],
   [Code.type, "code"],
   [PagesForeignMarks, "foreign"],
 ] as [unknown, string][]);
@@ -102,6 +104,7 @@ export function renderNode(
           : [["span", {}, ...content]];
       } else if (name === "highlight")
         content = [["mark", { "data-highlight": mark.value }, ...content]];
+      else if (name === "color") content = [["span", textColorAttributes(mark.value), ...content]];
       else if (name === "foreign") content = [["span", { "data-unknown-mark": true }, ...content]];
       else if (name) content = [[name === "strike" ? "s" : name, {}, ...content]];
     }

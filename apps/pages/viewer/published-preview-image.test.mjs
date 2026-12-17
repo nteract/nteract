@@ -374,3 +374,18 @@ test("an uploaded cover stays fully visible with a separate title and byline", a
     "an empty description adds no placeholder or extra text",
   );
 });
+
+test("saved figures are scoped to the active Page and exclude stale display hints", () => {
+  const asset = "b".repeat(64);
+  const { window } =
+    new JSDOM(`<div class="rich-editor" data-preview-page="one"><img alt="other"></div>
+ <div class="rich-editor" data-preview-page="two"><div data-view-id="plot" data-preview-asset="${asset}"><img alt="old"><div class="pages-anywidget-view" aria-label="A plot"></div></div></div>`);
+  window.Element.prototype.getBoundingClientRect = () => ({ width: 300, height: 150 });
+  const choices = previewVisuals(window.document, "two");
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].label, "A plot");
+  assert.equal(choices[0].src, "/api/pages/two/assets/" + asset);
+  choices[0].node.removeAttribute("data-preview-asset");
+  assert.deepEqual(previewVisuals(window.document, "two"), []);
+  window.close();
+});

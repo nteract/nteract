@@ -287,6 +287,7 @@ for (const fails of [true, false])
             readFileSync(new URL("../viewer/index.html", import.meta.url), "utf8"),
           );
           write("viewer/connect-agent.ts", "export {};");
+          write("viewer/connect-agent.css", "");
         }
         write("dist/build-receipt.json", JSON.stringify({ fingerprint: { sha256: "source-A" } }));
         write("dist/index.js", "source-A bundle");
@@ -1128,6 +1129,7 @@ test("_headers caches exactly the hashed files as immutable", () => {
   for (const file of [
     "public/index.html",
     "public/connect.js",
+    "public/connect.css",
     "public/app.js",
     "public/chunks/x.js",
   ])
@@ -1244,7 +1246,9 @@ test("bundled /mcp stamps __PAGES_BUILD__ into serverInfo.version for both proto
   const serverInfo = (await legacy.json()).result.serverInfo;
   assert.equal(serverInfo.name, PRODUCT_NAME);
   assert.equal(serverInfo.version, buildId);
-  assert.equal(serverInfo.icons[0].src, "https://pages.example/brand-mark.svg");
+  assert.match(serverInfo.icons[0].src, /^data:image\/png;base64,/);
+  assert.ok(JSON.stringify(serverInfo).length < 16000, "serverInfo fits Claude's 16k icon budget");
+  assert.equal(serverInfo.icons[1].src, "https://pages.example/brand-mark.svg");
 
   const modern = await bundled.handleMcp(
     post(

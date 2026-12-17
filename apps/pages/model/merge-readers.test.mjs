@@ -1434,7 +1434,7 @@ test("format_match over a stored mark value this build can't read replaces it", 
   for (const [stored, input, written] of [
     [{ strong: "yes", future: "x" }, { add: { strong: true } }, { strong: true, future: "x" }],
     [{ strong: "yes" }, { remove: ["strong"] }, {}],
-    [{ highlight: "red" }, { add: { highlight: "yellow" } }, { highlight: "yellow" }],
+    [{ highlight: "teal" }, { add: { highlight: "yellow" } }, { highlight: "yellow" }],
     [{ link: 7 }, { add: { link: { href: "https://example.org" } } }, { link }],
   ]) {
     const label = JSON.stringify([stored, input]);

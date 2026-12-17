@@ -394,6 +394,10 @@ export function nodeFields(node: Node, options: FieldsOptions = {}) {
   return fields;
 }
 
+function tableRowRef(node_id: string | null, rowIndex: number) {
+  return rowIndex === 0 ? { node_id, is_header: true } : { node_id };
+}
+
 function ownNodeFields(
   node: Node,
   { pageId, tableRowIds, listItemIds, metadata, viewSummary }: FieldsOptions,
@@ -455,12 +459,7 @@ function ownNodeFields(
       );
       return {
         summary: { rows: readChildren(node).length, columns, ...bounded("align", align, maxItems) },
-        ...(tableRowIds &&
-          bounded(
-            "rows",
-            tableRowIds.map((node_id) => ({ node_id })),
-            maxItems,
-          )),
+        ...(tableRowIds && bounded("rows", tableRowIds.map(tableRowRef), maxItems)),
       };
     }
     case "dataframe": {
@@ -630,7 +629,7 @@ const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary)
  * match_text takes as replacement_markdown for the whole cell. */
 function namedTableRow(entry: NodeEntry, id: string, rowIndex: number) {
   return {
-    node_id: id,
+    ...tableRowRef(id, rowIndex),
     type: "table-row",
     heading_path: [...entry.headingPath],
     table: entry.nodeId,

@@ -2507,3 +2507,13 @@ test("Page tools address Project content by project_id with the caller's own acc
   assert.equal(assets.status, 404);
   assert.equal(assets.headers.get("cache-control"), "private, no-store");
 });
+
+test("list_pages keeps a Project host outage retryable", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Temporarily unavailable");
+  t.mock.method(w.env.PROJECTS, "getByName", () => ({
+    fetch: async () => new Response(null, { status: 500 }),
+  }));
+  const result = await w.call("member", "list_pages", { project_id: project.project_id });
+  assert.equal(result.status, 503, JSON.stringify(result.body));
+});

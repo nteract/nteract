@@ -547,6 +547,7 @@ test("a Project the account can't list says so and offers to clear the filter", 
   const calls = [];
   const views = [];
   const banners = [];
+  const projectRefreshes = [];
   const missing = "prj_9b160b47-6df1-4983-81eb-489ca5a26812";
   const app = await mount(
     createElement(
@@ -566,6 +567,7 @@ test("a Project the account can't list says so and offers to clear the filter", 
         clock: fixedClock(),
         onViewChange: (view, how) => views.push([view, how]),
         onError: (message) => banners.push(message),
+        onRefreshProjects: (options) => projectRefreshes.push(options ?? {}),
       }),
     ),
   );
@@ -575,6 +577,19 @@ test("a Project the account can't list says so and offers to clear the filter", 
   assert.match(notice.textContent, /This Project isn't one you can open\./);
   assert.equal(button(host, "Try again"), undefined, "clearing the filter is the way out");
   assert.deepEqual(banners, [], "the notice says it, not the banner");
+  assert.deepEqual(
+    projectRefreshes,
+    [],
+    "already-absent Project IDs do not trigger an extra list_projects call",
+  );
+  // Returning to the tab does not loop 404s for the missing Project, while
+  // still asking the shell to refresh the Project list.
+  const callsBeforeReturn = calls.length;
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.equal(calls.length, callsBeforeReturn, "tab return does not re-request a missing Project");
+  assert.deepEqual(projectRefreshes, [{}]);
   await click(button(host, "Clear Project filter"));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
@@ -584,6 +599,47 @@ test("a Project the account can't list says so and offers to clear the filter", 
   ]);
   assert.equal(host.querySelector(".library-filter-notice"), null);
   assert.equal(text(host, ".index-row-link").length, 4);
+  await app.unmount();
+});
+
+test("filtering by a stale Project pill that returns project_not_found asks to refresh Projects", async () => {
+  const projectRefreshes = [];
+  const calls = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: async (name, args) => {
+          calls.push(args);
+          if (args.project_id === projectId)
+            throw Object.assign(Error("Project not found"), {
+              status: 404,
+              code: "project_not_found",
+            });
+          return catalogTool()(name, args);
+        },
+        projects: PROJECTS,
+        clock: fixedClock(),
+        onRefreshProjects: (options) => projectRefreshes.push(options ?? {}),
+      }),
+    ),
+  );
+  const { host } = app;
+  await click(projectChit(host, "Launch"));
+  await settle();
+  assert.deepEqual(projectRefreshes, [{ fresh: true }]);
+  assert.ok(projectChit(host, "Unknown Project"), "a stale Project list cannot override a refusal");
+  assert.equal(projectChit(host, "Launch"), undefined);
+  assert.match(
+    host.querySelector(".library-filter-notice")?.textContent ?? "",
+    /This Project isn't one you can open\./,
+  );
+  const callsBeforeReturn = calls.length;
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.equal(calls.length, callsBeforeReturn, "tab return does not retry project_not_found");
+  assert.deepEqual(projectRefreshes, [{ fresh: true }, {}]);
   await app.unmount();
 });
 

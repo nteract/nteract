@@ -356,7 +356,7 @@ deletion removes only `pages/<pageId>/` keys and never touches `catalog/`.
 
 The receipt's `files` maps every file the release carries, except
 `build-receipt.json` itself, to its sha256: `index.js`, both WASM modules,
-`wrangler.json`, `public/index.html`, `public/connect.js`, `public/_headers`,
+`wrangler.json`, `public/index.html`, `public/connect.js`, `public/connect.css`, `public/_headers`,
 the hashed chunks and shell assets above, and the library catalog's files. Staging refuses a receipt whose
 `files` lists anything else or leaves one out, and a file whose bytes changed
 since the build. The gate workflow's `release` job builds the
@@ -1772,8 +1772,12 @@ wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEY
   pre-keyring version reads only the single secret).
 - **STS-served keyring:** a deployment that binds `STS` reads the keyring from
   its bundle instead ([Runtime secrets from
-  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to; every
-  isolate picks it up within five minutes, with no `wrangler secret put`.
+  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to, with
+  no `wrangler secret put`: isolates pick it up after STS's refresh interval
+  plus the five-minute isolate cache (typically within ~9 minutes while STS is
+  healthy). Because Pages accepts `stale: true` bundles for up to 24 hours
+  during a secret-manager outage, confirm STS is serving `stale: false` when
+  retiring a compromised key.
 
 ## Cloudflare Workers package
 
@@ -1890,15 +1894,35 @@ cannot retire the secret silently. STS is authoritative: local copies cannot
 mask a broken grant, and a Worker that binds it never reads its own copy of a
 bundled name. Deployments without STS continue to use their own values.
 
+When STS requires caller proofs, set the Worker secret
+`STS_BROKER_CALLER_HMAC_KEY` (32 to 512 non-whitespace characters) to the key
+STS holds for the binding's caller. Each `getBundle` and `mintTokens` RPC
+then carries an HMAC-SHA256 proof over the method, the `production`
+environment, the caller `pages-dev` and the current 30-second window. A
+malformed key fails every STS call instead of sending none. Left unset or
+empty, the RPCs carry no proof, as before.
+
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;
 the first read past the window waits for that one RPC.
+When STS serves a `stale: true` bundle during an upstream secret-manager
+hiccup, the Worker accepts and caches it for the normal five-minute TTL as long
+as its ISO-8601 `fetchedAt` timestamp is within five minutes of current time
+and younger than 24 hours, then fails closed.
 When STS answers `unavailable` or the RPC fails or times out (five seconds),
-the Worker serves its last good bundle for up to 24 hours, then fails closed.
-`denied` fails immediately and never serves the last good copy, and a bundle
-the Worker cannot parse or a malformed keyring fails closed without entering
-the cache. Keep existing Worker copies while rollback to a pre-STS version is possible;
-delete them once rollback is no longer needed.
+the Worker serves its last good bundle for up to 24 hours. Without a cached
+bundle, a transport error or an `unavailable` answer with
+`retryAfterSeconds <= 1` retries once after 200 ms (skipping the retry if
+another request filled the cache; timeouts and longer `retryAfterSeconds` hints
+fail without retrying). At the Worker gateway, transient failures return
+`503 secrets_unavailable` (`retryable: true`, `retry_after_ms`, and
+`Retry-After` honoring STS's hint or defaulting to `5`); Durable Object entry
+points throw `PagesSecretsError`.
+`denied` fails immediately with `500 server_misconfigured` and never serves the
+last good copy, and a bundle the Worker cannot parse, a far-future `fetchedAt`,
+or a malformed keyring fails closed without entering the cache. Keep existing
+Worker copies while rollback to a pre-STS version is possible; delete them once
+rollback is no longer needed.
 
 Because traces would carry secret-holding requests, the package's structural
 config enables Worker observability with `traces: { "enabled": false }`, and a
@@ -2126,7 +2150,8 @@ light/dark brand marks via Wrangler vars without forking components:
   Clients choose whether to display icons and follow asset redirects.
 - When none of these variables are set, responses pass through untouched with
   no extra requests. OAuth pages with `img-src data:` keep the built-in `data:`
-  favicon while still adopting `PAGES_BRAND_NAME`.
+  favicon while still adopting `PAGES_BRAND_NAME`. Their header shows the Pages
+  mark unless `PAGES_BRAND_MARK_URL` is set, and then shows no mark.
 
 ## Copying a Project to a new target
 

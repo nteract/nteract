@@ -346,8 +346,9 @@ try {
   );
   await bold.tap();
   await bar.getByRole("button", { name: "More formatting" }).tap();
-  await expect(mobile.getByRole("menuitem", { name: "Highlight" })).toBeVisible();
-  await mobile.getByRole("menuitem", { name: "Highlight" }).tap();
+  await expect(mobile.getByRole("menuitem", { name: "Text color and highlight" })).toBeVisible();
+  await mobile.getByRole("menuitem", { name: "Text color and highlight" }).tap();
+  await mobile.getByRole("menuitemradio", { name: "Yellow highlight" }).tap();
   await expect(prose.locator('mark[data-highlight="yellow"]')).toHaveCount(1);
   await mobile.screenshot({ path: output + "/mobile-bar.png" });
 

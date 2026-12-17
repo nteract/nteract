@@ -951,36 +951,178 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* Keep the actions reachable halfway down a long inline table. */
+.pages-table-block:not([data-table-expanded]) > .pages-table-actions:has(.pages-table-maximize) {
+  position: sticky;
+  top: calc(var(--page-header-height) + var(--status-stack-height, 0px) + 4px);
+  right: auto;
+  width: max-content;
+  margin-left: auto;
+}
+/* Keep the hover targets inside the table as it widens, just above the
+   editable header. Use the existing top margin for the lower half. */
+@media (hover: hover) and (pointer: fine) and (width > 600px) {
+  .wordgard-document
+    wg-content
+    .pages-table-block:has(> .pages-table-actions > .pages-table-maximize):not(
+      [data-table-expanded]
+    ) {
+    margin-top: 0;
+    padding-top: 16px;
+    & > .pages-table-actions {
+      margin-top: -28px;
+      margin-bottom: -2px;
+    }
+    &::before,
+    &::after {
+      top: 17px;
+    }
+  }
+}
+/* Touch has no hover. Give the controls their own row so the last
+   column header remains editable, even on a phone. */
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+  .pages-table-actions:has(.pages-table-maximize) {
+    border: 0;
+    background: var(--background);
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pages-table-actions:has(.pages-table-maximize) .wordgard-diagram-action {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* Keep the existing contenteditable and formatting tools together. Let the
+   fixed table escape wg-scroller's stacking context. The browser caret
+   follows both axes of the table scroller and clips at its edges. */
+@media screen {
+  :root:has(.pages-table-block[data-table-expanded]) {
+    overflow: hidden;
+  }
+  .wordgard-document > wg-scroller:has(.pages-table-block[data-table-expanded]) {
+    z-index: auto;
+  }
+  .wordgard-document > wg-scroller:has(.pages-table-block[data-table-expanded]) > wg-cursor-layer {
+    display: none;
+  }
+  .wordgard-document wg-content .pages-table-block[data-table-expanded] {
+    position: fixed;
+    inset: var(--vv-top, 0px) 0 auto;
+    z-index: 65;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: var(--vv-height, 100dvh);
+    /* Override the centered prose measure when a sibling is Wide. */
+    max-width: none !important;
+    margin: 0;
+    padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: var(--background);
+    caret-color: var(--foreground);
+    overscroll-behavior: contain;
+    /* The inline scroll shadows span their entire block. */
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+  .pages-table-block[data-table-expanded] > .pages-table-actions {
+    position: static;
+    min-height: max(44px, var(--status-stack-height, 0px));
+    align-items: flex-start;
+    justify-content: flex-end;
+    margin-bottom: 6px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pages-table-block[data-table-expanded] .pages-table-maximize {
+    width: 44px;
+    height: 44px;
+  }
+  .pages-table-block[data-table-expanded] .pages-wide-toggle {
+    display: none;
+  }
+  .pages-table-block[data-table-expanded] > .pages-table-scroll {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .pages-table-block[data-pin-header] tr > [data-table-header="true"] {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .status-stack {
+    z-index: 66;
+    position: fixed;
+    inset: calc(var(--vv-top, 0px) + max(6px, env(safe-area-inset-top)))
+      max(64px, calc(env(safe-area-inset-right) + 56px)) auto env(safe-area-inset-left);
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .toolbar-host:has(.is-pinned) {
+    padding: 0 12px;
+    border: 0;
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .rich-toolbar.is-pinned {
+    height: 44px;
+    padding: 0;
+    margin: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .wordgard-editor:has(.pages-table-block[data-table-expanded]) > .wordgard-caret-layer {
+    position: fixed;
+    z-index: 65;
+  }
+  body:has(.pages-table-block[data-table-expanded])
+    :is(.mobile-bar, .reading-comment-action, .selection-comment-action) {
+    z-index: 66;
+  }
+  body:has(.mobile-bar, .reading-comment-action) .pages-table-block[data-table-expanded] {
+    padding-bottom: calc(64px + var(--safe-area-bottom, 0px));
+  }
+}
 .wordgard-dataframe-header .wordgard-diagram-actions {
   position: static;
   margin-left: auto;
   flex-shrink: 0;
 }
-/* Hide the Wide/Fit toggle whenever no margin room exists to widen into. */
-@media (max-width: 1120px) {
-  .pages-wide-toggle,
-  .pages-table-actions {
+/* wordgard.css loads before app.css. Outrank .icon-button and remove the
+   entire action bar (including its flex gap) when Wide/Fit is its only item. */
+.wordgard-diagram-actions > .pages-wide-toggle,
+.wordgard-diagram-actions:has(> .pages-wide-toggle:only-child) {
+  @media (max-width: 1120px) {
+    display: none;
+  }
+  @media screen and (width > 1440px) and (max-width: 1500px) {
+    .page-outline ~ .document & {
+      display: none;
+    }
+  }
+  .document.with-comments &,
+  .document:has(> .comment-margin) &,
+  :is(.comments, .comment-popover) &,
+  .render-page & {
     display: none;
   }
 }
-@media screen and (width > 1440px) and (max-width: 1500px) {
-  .page-outline ~ .document .pages-wide-toggle,
-  .page-outline ~ .document .pages-table-actions {
-    display: none;
+@media (max-width: 1120px) {
+  .wordgard-dataframe-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 .wordgard-document wg-content :is(td, th)[data-auto-align="right"] {
   text-align: right;
-}
-.document.with-comments .pages-wide-toggle,
-.document.with-comments .pages-table-actions,
-.document:has(> .comment-margin) .pages-wide-toggle,
-.document:has(> .comment-margin) .pages-table-actions,
-:is(.comments, .comment-popover) .pages-wide-toggle,
-:is(.comments, .comment-popover) .pages-table-actions,
-.render-page .pages-wide-toggle,
-.render-page .pages-table-actions {
-  display: none;
 }
 .wordgard-diagram-copy-error {
   position: absolute;
@@ -1239,7 +1381,7 @@
   tr
   > [data-table-header="true"]:first-child {
   background: color-mix(in oklab, var(--muted) 75%, var(--card));
-  z-index: 3;
+  z-index: 4;
 }
 /* Selection takes precedence over header, hover and sticky-column styling. */
 .wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell {
@@ -1323,9 +1465,8 @@
 .pages-highlight-menu {
   position: fixed;
   z-index: 100;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1333,20 +1474,40 @@
   box-shadow: var(--shadow-popover);
   color: var(--popover-foreground);
 }
-.pages-highlight-menu button {
+.pages-color-palette {
+  --swatch-size: 34px;
+  width: min(calc(var(--swatch-columns) * var(--swatch-size)), 100vw - 32px);
+}
+.color-label {
+  padding: 6px 8px 3px;
+  font: 500 12px/1.4 system-ui;
+  color: var(--muted-foreground);
+}
+.color-options {
+  display: grid;
+  grid-template-columns: repeat(var(--swatch-columns), minmax(0, 1fr));
+}
+.pages-color-palette .light-label {
+  align-self: center;
+  text-align: center;
+  font: 500 11px/1.4 system-ui;
+  color: var(--muted-foreground);
+}
+.pages-color-palette .color-options button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  min-width: 0;
+  height: var(--swatch-size);
+  font: 600 19px/1 system-ui;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
-.pages-highlight-menu .highlight-swatch::before {
+.pages-color-palette .highlight-swatch::before {
   content: "";
   width: 20px;
   height: 20px;
@@ -1355,25 +1516,23 @@
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 15%, transparent);
 }
 /* Dark-mode highlights are opaque, so the swatch shows the exact fill. */
-:root.dark .pages-highlight-menu .highlight-swatch::before {
+:root.dark .pages-color-palette .highlight-swatch::before {
   background: var(--pages-highlight);
 }
-.pages-highlight-menu button:hover,
-.pages-highlight-menu button:focus-visible {
+.pages-color-palette .color-options button:hover {
   background: var(--accent);
-  outline: none;
 }
-.pages-highlight-menu .highlight-swatch[aria-checked="true"] {
+.pages-color-palette .color-options button:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+  background: var(--accent);
+}
+.pages-color-palette button[aria-checked="true"] {
   box-shadow: inset 0 0 0 2px var(--ring);
 }
-.pages-highlight-menu button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-@media (max-width: 600px) {
-  .pages-highlight-menu button {
-    width: 44px;
-    height: 44px;
+@media (max-width: 600px), (pointer: coarse) {
+  .pages-color-palette {
+    --swatch-size: 44px;
   }
 }
 .wordgard-table-convert {

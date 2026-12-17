@@ -482,20 +482,35 @@ try {
     );
   assert.equal(entries[0], "Share");
   assert.match(entries[1], /^Activity, \d+ active sessions?$/);
-  for (const name of ["Show formatting", "Copy link", "Move to Trash"])
+  for (const name of ["Show formatting", "Copy link", "Copy as Markdown", "Move to Trash"])
     assert.ok(entries.includes(name), `${name} is under ⋯: ${entries}`);
   await withinViewport(phoneMenu, "the ⋯ menu");
   await phone.screenshot({ path: output + "/phone-header-open.png" });
   report.screenshots.push("phone-header-open.png");
 
+  await phone.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.copiedMarkdown = text;
+        },
+      },
+    });
+  });
+  await phoneMenu.getByRole("menuitem", { name: "Copy as Markdown" }).tap();
+  await expect(phoneMenu).toHaveCount(0);
+  await expect.poll(() => phone.evaluate(() => window.copiedMarkdown)).toContain(anchorText);
+  await more.tap();
   await phoneMenu.getByRole("menuitem", { name: "Share", exact: true }).tap();
   await expect(phoneMenu).toHaveCount(0);
   const share = phone.getByRole("dialog", { name: "Share Page" });
   await expect(share).toBeVisible();
   await expect(share).toBeFocused();
   await withinViewport(share, "Share");
+  await expect(share.getByText("Copy as Markdown")).toHaveCount(0);
   // Rotating past the phone breakpoint keeps the open panel and its draft.
-  const inviteEmail = share.getByRole("textbox", { name: "Invite by email" });
+  const inviteEmail = share.getByRole("textbox", { name: "Add a person" });
   await inviteEmail.fill("rotation@example.com");
   await share.getByRole("combobox", { name: "Access" }).selectOption("editor");
   await phone.setViewportSize({ width: 700, height: 390 });

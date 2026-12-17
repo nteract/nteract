@@ -15,7 +15,15 @@ import {
   insertPlainLineBreak,
   wordgardCodeNewlines,
 } from "./wordgard-binding.ts";
-import { clearHighlight, selectionHighlight, setHighlight, toggleHighlight } from "./highlight.ts";
+import {
+  clearTextColor,
+  selectionTextColor,
+  setTextColor,
+  clearHighlight,
+  selectionHighlight,
+  setHighlight,
+  toggleHighlight,
+} from "./highlight.ts";
 
 function setup(markdown) {
   let doc = A.change(A.from({ blocks: { one: { markdown } } }), (d) => richFromSource(d, "one"));
@@ -377,4 +385,41 @@ test("the shortcut and overflow toggle highlight yellow when dispatched with no 
   assert.equal(Command.dispatch(editor, toggleHighlight), true);
   assert.deepEqual(spans()[0], ["note this", {}]);
   binding.destroy();
+});
+
+test("mixed text colors clear independently of bold and highlighting", () => {
+  const { editor, spans } = setup("**+12%** -8%");
+  editor.select(1, 9);
+  Command.dispatch(editor, setHighlight, "yellow");
+  Command.dispatch(editor, setTextColor, "green");
+  editor.select(6, 9);
+  Command.dispatch(editor, setTextColor, "red");
+  assert.deepEqual(spans(), [
+    ["+12%", { strong: true, highlight: "yellow", color: "green" }],
+    [" ", { highlight: "yellow", color: "green" }],
+    ["-8%", { highlight: "yellow", color: "red" }],
+  ]);
+  editor.select(1, 9);
+  assert.deepEqual(selectionTextColor(editor.state), { color: null, colors: ["green", "red"] });
+  Command.dispatch(editor, clearTextColor);
+  assert.deepEqual(spans(), [
+    ["+12%", { strong: true, highlight: "yellow" }],
+    [" -8%", { highlight: "yellow" }],
+  ]);
+  Command.dispatch(editor, undo);
+  assert.deepEqual(selectionTextColor(editor.state).colors, ["green", "red"]);
+});
+
+test("text color at a caret affects new typing until reset", () => {
+  const { editor, spans } = setup("A");
+  editor.select(2);
+  Command.dispatch(editor, setTextColor, "green");
+  Command.dispatch(editor, insertText, { from: 2, to: 2, insert: "+" });
+  Command.dispatch(editor, clearTextColor);
+  Command.dispatch(editor, insertText, { from: 3, to: 3, insert: "!" });
+  assert.deepEqual(spans(), [
+    ["A", {}],
+    ["+", { color: "green" }],
+    ["!", {}],
+  ]);
 });

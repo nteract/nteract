@@ -108,7 +108,9 @@ export function useDocumentPanels({
   useLayoutEffect(() => {
     const stack = statusStack.current;
     const app = stack?.parentElement;
-    if (!sidePanel || !stack || !app) return;
+    // Inline table controls and maximized tables also clear the toolbar and
+    // notices when neither side panel is open.
+    if (!session || !stack || !app) return;
     const measure = () => app.style.setProperty("--status-stack-height", `${stack.offsetHeight}px`);
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -117,7 +119,7 @@ export function useDocumentPanels({
       observer?.disconnect();
       app.style.removeProperty("--status-stack-height");
     };
-  }, [sidePanel]);
+  }, [session, statusStack]);
 
   function setCommentsOpen(open: boolean) {
     if (open) setPickingParagraph(false);

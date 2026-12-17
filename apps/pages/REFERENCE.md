@@ -11,21 +11,29 @@ what the next format and tool surface change.
 
 ## Published link previews
 
-The Page owner can open **Share → Link preview**, enter a title (max 160
-characters), optional author (max 120 characters), and description (max 400
-characters), then prepare and explicitly publish a 1200×630 raster card:
+The Page owner can open **Share → Link preview** or choose **Use as link
+preview** from an expanded visual. The shortcut starts with that cover
+and keeps existing publication details. The browser renders a 1200×630
+PNG locally as the owner edits. Only **Publish preview** or **Update
+preview** uploads the prepared image and requests publication.
 
-- **Visual source:** defaults to a 1200×630 text card. The owner can instead
-  select a rendered image, chart, or Mermaid diagram from the open Page, or
-  upload a cover image. The browser previews the exact bytes before upload; the
-  host validates the raster and publishes only that Page-local asset.
+- **Cover** starts with the title for a new preview. Pick an image, chart,
+  Mermaid diagram, saved figure, the Page’s first screen, or a file.
+  **Saved** restores a previously published cover. The first screen can
+  contain private text. Review the result before publishing. Executable
+  figures use a saved default render matching the view, sources and theme,
+  so a reader’s interactions stay out of the card.
+- **Wide** shows the published aspect ratio. **Square** simulates a center
+  crop by a receiving app. **Public now** shows the last approved card.
+- **Link details** holds the title (up to 160 characters), optional author
+  (120) and description (400). On wider screens these appear beside the card.
 - **Card layouts**
-  - **Fit whole image** (`fit`) centers the entire visual on the card with a
+  - **Fit** (`fit`) centers the entire visual on the card with a
     small margin. Page-selected charts, diagrams and images start here.
-  - **Fill the card** (`fill`) crops the cover edge-to-edge. Uploaded covers
+  - **Fill** (`fill`) crops the cover edge-to-edge. Uploaded covers
     start here. Both visual-only layouts leave the title and byline to the
     receiving app's link preview.
-  - **Title below** (`caption`) fits the visual above a title band. Text cards
+  - **Caption** (`caption`) fits the visual above a title band. Text cards
     and older previews without a stored layout use `caption`.
   - The host requires a cover for `fit` and `fill`. Reopening a saved
     preview restores its layout.
@@ -38,9 +46,9 @@ characters), then prepare and explicitly publish a 1200×630 raster card:
   the deployment’s configured site name when present. Without one, it omits
   the generic site label.
 
-When publishing an uploaded cover or a Page-selected image, chart or diagram,
+When publishing an uploaded or Page-selected cover,
 its uncaptioned raster also enters the existing private Page asset storage.
-For a Page-selected visual this is the exact raster used to compose the card,
+For an individual Page visual this is the exact raster used to compose the card,
 bounded to one megapixel with a maximum 2048-pixel edge so large or tall sources fit upload limits. The publication record retains the cover asset ID,
 filename and card layout for owner settings; public metadata and image routes expose only
 the composed card. Reopening the editor restores that cover so text edits can
@@ -212,12 +220,23 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `content_error: "rich_text_unavailable"` rather than failing the Page.
     Limits: 16,000 text characters (block markers excluded) and 64 KiB of stored
     spans.
-- **Highlights:** the formatting toolbar's highlighter offers the four palette
-  colors and Remove; Cmd/Ctrl+Shift+H toggles yellow. A highlight is a text mark
-  (`highlight`), so it syncs, merges, and follows edit permission like bold.
-  Palette names resolve to theme tokens; agents can also set `#rrggbb`. Markdown
-  projects highlights as `<mark data-color="…">…</mark>`. Comment anchors keep
-  their own tint and underline; where they overlap a highlight, both tints show.
+- **Text color and highlight** share one toolbar menu, under More formatting
+  on touch screens. Each can be set or cleared independently on a selection or
+  at the caret, including in table cells. Both sync like bold. Six theme-aware text
+  colors each have a lighter variant in the row below. For example, `format_match`
+  with `"add":{"color":"green","variant":"light"}` on `+4%` projects as
+  `<span data-text-color="green" data-variant="light">+4%</span>`. Setting
+  `color` without `variant` restores the regular shade. Use `"add":{"variant":"light"}`
+  to soften each existing color in the match. Green becomes light green, default
+  text becomes muted gray, and light shades stay as they are. For muted gray
+  across the whole match use `"add":{"color":"gray","variant":"light"}`.
+  Color and variant share one stored mark and clear together with
+  `"remove":["color"]`. The author chooses the emphasis.
+  The five highlight presets include `red` and `pink`. Agents can also set
+  custom `#rrggbb` highlights.
+  Cmd/Ctrl+Shift+H toggles a highlight with yellow as the default. Highlights
+  project as `<mark data-color="…">…</mark>`. Comment anchors keep their own
+  tint and underline when they overlap a highlight.
 - **Typing shortcuts:** `*x*` and `_x_` italicize, `**x**` bolds, `~~x~~`
   strikes through when the closing delimiter is typed. A delimiter touching a
   letter or digit (`snake_case_name`, `2*3*4`), an escaped one, and one inside
@@ -252,12 +271,24 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   `features.json` and [`shared/code-languages.ts`](shared/code-languages.ts).
   Importing it throws when a mark or feature block has no agent syntax, so a
   new one can't reach people without reaching agents.
-- **Schema features:** every mark and block type that existed when Page10
-  launched is baseline. A later one names a feature id: a mark in
-  `marks.json`, a block type in [`model/features.json`](model/features.json).
-  A Page that uses one carries a stamp at its document root,
-  `schema: { features: [...] }`, sorted and never shrinking. Unstamped Pages
-  use only the baseline, so no Page10 document needs a migration.
+- **Schema features** describe what a build must understand to edit a
+  document safely. Within a supported document format, the schema check
+  compares the document's required features with the build's capabilities.
+  Shipping a feature leaves existing documents unchanged. A writer adds a
+  requirement only when the document first uses that feature.
+
+  For example, applying text color leaves the feature list unchanged.
+  Older editors show the default color and preserve the mark on existing
+  text, though they may omit it on new text or in Markdown exports.
+  Inserting a horizontal rule adds `horizontal-rule` to the list.
+  A build missing that feature opens the Page read-only even if a later edit
+  removes the rule.
+
+  [`model/features.json`](model/features.json) lists feature IDs, block types
+  and attributes. Marks name their feature in [`model/marks.json`](model/marks.json).
+  Marks and block types without a feature are baseline. The document root
+  stores required IDs in `schema: { features: [...] }`, sorted and never
+  shrinking. An unstamped document uses only the baseline.
   [`model/schema-features.ts`](model/schema-features.ts) holds the rules:
 
   | Who | Rule |
@@ -324,7 +355,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     CSS draws glyphs (`::after` mask, empty alt, RTL-flipped), keeping widgets
     out of the editor so caret, selection, end-typing, and copy behave normally.
     `PagesLink` uses Wordgard's link rank and nests outside bold, italic,
-    strike, code, and highlight (`model/wordgard-doc.ts`; stored spans keep
+    strike, code, text color, and highlight (`model/wordgard-doc.ts`; stored spans keep
     their mark order), and `PagePreview.tsx` (`joinLinks`) joins host-rendered
     fragments so each link draws as one element with one glyph.
   - *Hover card (`viewer/PageLinkCard.tsx`, `viewer/page-link-card.ts`):*
@@ -646,9 +677,12 @@ refused with `403 page_access_denied`, or a Project address is refused with
 screen instead of an error banner:
 "This Page doesn't exist, or it isn't shared with your account. You're signed
 in as …", with "Project" for a Project address, the name the account menu
-shows, and one link to the person's Pages. The sentence naming the account is
-left out when the menu has no name to show. The wording never says the target
-exists, since the host answers a missing target and an unreadable one alike.
+shows and any organization names it can display. An empty organization list
+means this session has no verified organizations. Membership evidence may
+have expired. Providers without a directory omit the list. The screen links
+to the library and offers “Sign in again” to return to the same address.
+The wording never says the target exists, since the host answers a missing
+target and an unreadable one alike.
 `page_trashed`, a format refusal, a 401 and transient failures keep their own
 notices. So does a readable Project whose content Page refuses: it keeps the
 banner and its retry screen. A refusal that lands after the person navigated
@@ -2053,9 +2087,14 @@ history still holds that revision (its newest 50 states); a table that must
 keep its data names the dataset with `asset_id`.
 
 `insert_node` takes dataframe attrs with either `asset_id` or `binding`, plus
-optional `title` and `media_type`. `set_node` takes the dataframe's `node_id`
-and `attrs`, without `match_text`, to change that reference in place in either
-direction. These edits use the Page revision fence; target conflict scope
+optional `title` and `media_type`. An edit that names a `binding` stores the
+source's current `media_type`, or the pinned revision's. A source that isn't
+Parquet or CSV, or a `media_type` that disagrees with it, is refused with 415.
+Later source writes don't update the stored value; the viewer decodes by the
+source's own type. An `asset_id` without `media_type` means Parquet. `set_node`
+takes the dataframe's `node_id` and `attrs`, without `match_text`, to change
+that reference in place in either direction. It refuses a `media_type` that
+differs from both the stored value and the kept source's type. These edits use the Page revision fence; target conflict scope
 still requires a text match. `read_page` reports the binding and Markdown
 names the source ID and optional revision. The additive `dataframe-source`
 feature gates older writers. Plain rich-text tables are unchanged.
@@ -3937,7 +3976,11 @@ Reads capture content and heads together. Agents can select nodes by
 `node_ids`, exact heading sections, or literal hits with neighboring nodes. A
 table row's or list item's id in `node_ids` returns that row or item alone in
 `nodes`, with its table or list in the outline; an image's id is
-`wrong_address_kind`.
+`wrong_address_kind`. In `read_page` and `read_page_changes`, a table's `rows`
+starts with the header (`{node_id, is_header: true}`), followed by one `{node_id}`
+per data row. An outline sets `rows_truncated` when it omits trailing rows.
+Read the table by id for the full list. Reading the header by id also returns
+`is_header: true` and `row: 0`.
 `include_content:false` provides a paginated outline; explicit read projections
 use bounded response budgets and never silently truncate content. Partial slices
 are suitable for literal edits, not whole-range replacement. `list_page_comments`

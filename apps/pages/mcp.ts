@@ -8,6 +8,7 @@ import {
   brandAssetHref,
   resolveDeploymentBrand,
 } from "./worker/deployment-brand.ts";
+import { PAGES_MCP_ICON_DATA_URL } from "./claude-plugin-icon.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
 import { PAGES_BUILD } from "./shared/build-identity.ts";
 import { MARK_NAMES, formatAddSchema } from "./model/marks.ts";
@@ -106,7 +107,8 @@ const revision = { ...string, description: "Revision (r…) from read/receipt." 
 const readSelectors = {
   include_images: {
     ...boolean,
-    description: "Attach up to four images (5 MiB total outside max_bytes). Requires content.",
+    description:
+      "Attach up to four images (5 MiB total outside max_bytes). Needs content (not include_content:false).",
   },
   max_images: {
     ...integer,
@@ -252,10 +254,18 @@ const editOperation = {
     },
     alt: string,
     ...locator,
-    column: { ...string, description: "Header text for replace/format_match on a row." },
+    column: {
+      ...string,
+      description:
+        "Header text for replace/format_match with a row node_id. rows[0] is the header. Check the row label first. Omit match_text for the whole cell.",
+    },
     replacement: { ...string, description: "Literal text." },
     replacement_markdown: { ...string, description: "Inline Markdown." },
-    add: addSchema,
+    add: {
+      ...addSchema,
+      description:
+        'format_match marks. {"variant":"light"} alone softens existing colors and mutes default text to gray. Text {"color":"red"}, background {"highlight":"red"}. Clear text color with remove:["color"].',
+    },
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
     type: {
@@ -518,7 +528,7 @@ export const tools: McpToolDescriptor[] = [
   tool(
     "edit_page",
     "Atomic Page/Project edits. Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
-      "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown — use replace_match/replace_nodes).\n" +
+      "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (whole block, never splits; no markdown — use replace_match/replace_nodes).\n" +
       "set_footnote: {op, note_id, markdown} (new notes: [^label] + [^label]: line).\n" +
       "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} from read_page project_sources (keep Page revision r…; no type/attrs/view_type)\n" +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, imports?, view_revision?} (solo; vega-lite allows data.values)\n" +
@@ -770,7 +780,7 @@ export function listedTools(
   return canShare ? base : base.filter((entry) => !isShareTool(entry));
 }
 
-function deploymentServerInfo(env: McpEnv, origin: string) {
+function deploymentServerInfo(env: McpEnv, origin: string, includeInlineIcon: boolean) {
   const brand = resolveDeploymentBrand(env);
   // Custom marks redirect to an operator-supplied asset of unknown media type.
   const icon = (path: string, target: string | null) => ({
@@ -778,17 +788,27 @@ function deploymentServerInfo(env: McpEnv, origin: string) {
     ...(target ? {} : { mimeType: "image/svg+xml", sizes: ["any"] }),
   });
   const light = icon(BRAND_MARK_PATH, brand.markUrl);
+  // Claude ignores URL icons and strips inline SVGs in serverInfo.icons, so
+  // lead with a 96x96 inline PNG on discovery/initialize for the default Pages
+  // mark, followed by the https:// light and dark entries for other clients.
+  // Non-discovery 2026-07-28 responses stamp serverInfo into _meta on every
+  // tool call, so those omit the inline PNG to keep response byte budgets small.
+  const urlIcons =
+    brand.markUrl && brand.markUrl === brand.markDarkUrl
+      ? [light]
+      : [
+          { ...light, theme: "light" as const },
+          { ...icon(BRAND_MARK_DARK_PATH, brand.markDarkUrl), theme: "dark" as const },
+        ];
+  const icons =
+    !includeInlineIcon || brand.markUrl
+      ? urlIcons
+      : [{ src: PAGES_MCP_ICON_DATA_URL, mimeType: "image/png", sizes: ["96x96"] }, ...urlIcons];
   return {
     name: PRODUCT_NAME,
     version: PAGES_BUILD,
     ...(brand.name ? { title: brand.name } : {}),
-    icons:
-      brand.markUrl && brand.markUrl === brand.markDarkUrl
-        ? [light]
-        : [
-            { ...light, theme: "light" as const },
-            { ...icon(BRAND_MARK_DARK_PATH, brand.markDarkUrl), theme: "dark" as const },
-          ],
+    icons,
   };
 }
 
@@ -1054,7 +1074,6 @@ export async function handleMcp(
   // A tunnel may terminate TLS before this request reaches the runtime. Only
   // deployment configuration identifies the public browser/resource origin.
   const origin = pagesPublicOrigin(env);
-  const serverInfo = deploymentServerInfo(env, origin);
   let oversizedChangeRequestId = false;
   const tooLarge = () =>
     securityHeaders(
@@ -1133,6 +1152,11 @@ export async function handleMcp(
    *  `client`: the declared clientInfo object, or null when there is none.
    */
   function createServer(modern: boolean): Server {
+    const serverInfo = deploymentServerInfo(
+      env,
+      origin,
+      !modern || request.headers.get("Mcp-Method") === "server/discover",
+    );
     const withClient = (
       options: McpInvokeOptions | undefined,
       ctx: { mcpReq: { envelope?: Record<string, unknown> } },

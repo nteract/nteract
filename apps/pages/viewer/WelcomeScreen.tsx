@@ -1,3 +1,4 @@
+import { signInHref } from "./browser-session.ts";
 import { Button } from "@/components/ui/button";
 import { readPageRoute } from "../shared/routes.ts";
 
@@ -19,11 +20,7 @@ export function WelcomeScreen() {
       </p>
       <div className="welcome-actions">
         <Button asChild>
-          <a
-            href={`/api/auth/login?return_to=${encodeURIComponent(location.pathname + location.search + location.hash.replaceAll("\\", "%5C"))}`}
-          >
-            Sign in
-          </a>
+          <a href={signInHref(location)}>Sign in</a>
         </Button>
         <Button asChild variant="outline">
           <a href="/connect">Connect an agent</a>

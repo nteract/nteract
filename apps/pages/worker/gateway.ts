@@ -76,6 +76,8 @@ import {
   withRefusalCode,
 } from "./project-api.ts";
 import { agentGuideResponse } from "../agent-guide.ts";
+import { CLAUDE_PLUGIN_PATH, claudePluginResponse } from "../claude-plugin.ts";
+import { CODEX_PLUGIN_PATH, codexPluginResponse } from "../codex-plugin.ts";
 import { connectAgentResponse } from "../connect-agent.ts";
 import { handleOAuth, mcpAuthChallenge, withAuthsuChallenge } from "./oauth.ts";
 import { handleAccountAuth } from "./account-auth.ts";
@@ -86,7 +88,7 @@ import {
   uploadCapabilityToken,
   uploadRefusal,
 } from "./asset-uploads.ts";
-import { sessionStoreReady } from "./isolate-setup.ts";
+import { beforeAnyChange, sessionStoreReady } from "./isolate-setup.ts";
 import { isBrowserNavigation, startingPage } from "./starting-page.ts";
 import {
   browserSessionProvider,
@@ -153,6 +155,8 @@ import { isProjectId } from "../shared/routes.ts";
 import { handleSlackPreview } from "./slack-previews.ts";
 import { catalogTitle } from "./catalog.ts";
 import { PAGE_CARDS_MAX, parsePageCardIds, readPageCards } from "./page-cards.ts";
+import { streamSharedCards } from "./shared-card-stream.ts";
+import { CARD_THEME_HEADER } from "../shared/card-stream.ts";
 import { cardObjectReaders, handleCardImage } from "./card-images.ts";
 import {
   NO_TIMING,
@@ -477,7 +481,6 @@ async function invoke(
       typeof args.include_cards !== "boolean"
     )
       throw new HttpError(400, "include_cards must be a boolean", "invalid_arguments");
-    const includeCards = operation === "list_pages" && args.include_cards === true;
     const catalogArgs =
       operation === "list_pages" && Object.hasOwn(args, "include_cards")
         ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== "include_cards"))
@@ -514,8 +517,7 @@ async function invoke(
         { safe },
       ),
     );
-    if (!includeCards || response.status !== 200 || catalogArgs.in_trash === true) return response;
-    return await withListedCards(response, env, timing);
+    return response;
   }
   // A render link is for one Page, and its arguments name nothing else
   // (render-links.ts). With the feature off no Page host is asked; the host
@@ -820,6 +822,7 @@ async function withListedCards(
   response: Response,
   env: GatewayEnv,
   timing: ReturnType<typeof timingFor>,
+  theme: string | null,
 ): Promise<Response> {
   const listed = responseRecord(await response.json());
   const rawPages = Array.isArray(listed.pages) ? listed.pages : [];
@@ -843,6 +846,10 @@ async function withListedCards(
         : Object.fromEntries(cardIds.map((id) => [id, null]));
   const headers = new Headers(response.headers);
   headers.delete("content-length");
+  if (bucket && (theme === "light" || theme === "dark")) {
+    const stream = await streamSharedCards(bucket, rawPages, { ...listed, cards }, theme, headers);
+    if (stream) return stream;
+  }
   headers.set("content-type", "application/json; charset=utf-8");
   return new Response(JSON.stringify({ ...listed, cards }), { status: response.status, headers });
 }
@@ -1410,14 +1417,32 @@ export default {
           service: "nteract-pages-native",
           event: "config.secrets_unavailable",
           reason: error.message,
+          transient: error.transient,
           timestamp: new Date().toISOString(),
         });
+        const retryAfterSeconds = error.retryAfterSeconds ?? 5;
         return withTransportSecurity(
           request,
-          Response.json(
-            { error: "Pages is misconfigured", code: "server_misconfigured" },
-            { status: 500, headers: { "cache-control": "no-store" } },
-          ),
+          error.transient
+            ? Response.json(
+                {
+                  error: "Pages is temporarily unavailable",
+                  code: "secrets_unavailable",
+                  retryable: true,
+                  retry_after_ms: retryAfterSeconds * 1000,
+                },
+                {
+                  status: 503,
+                  headers: {
+                    "cache-control": "no-store",
+                    "retry-after": String(retryAfterSeconds),
+                  },
+                },
+              )
+            : Response.json(
+                { error: "Pages is misconfigured", code: "server_misconfigured" },
+                { status: 500, headers: { "cache-control": "no-store" } },
+              ),
         );
       }
       const misconfigured = sessionKeysFailure(secured);
@@ -1472,6 +1497,8 @@ const gateway = {
         );
       if (url.pathname === "/connect")
         return await decorateHtmlResponse(await connectAgentResponse(request, env), env, url);
+      if (url.pathname === CLAUDE_PLUGIN_PATH) return claudePluginResponse(request, env);
+      if (url.pathname === CODEX_PLUGIN_PATH) return codexPluginResponse(request, env);
       if (url.pathname === DEPLOYMENT_THEME_PATH) return deploymentThemeResponse(request, env);
       const brandAsset = deploymentBrandAssetResponse(request, url, env);
       if (brandAsset) return brandAsset;
@@ -1495,7 +1522,7 @@ const gateway = {
         !url.search &&
         isBrowserNavigation(request);
       try {
-        await sessionStoreReady(request, env, signInHome, ctx);
+        await beforeAnyChange(sessionStoreReady(request, env, signInHome, ctx));
       } catch (error) {
         if (!ADMISSION_ROUTES.includes(url.pathname)) throw error;
         if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
@@ -1606,7 +1633,7 @@ const gateway = {
             env,
           );
         }
-        const identity = await authenticate(request, env);
+        const identity = await beforeAnyChange(authenticate(request, env));
         return await handleMcp(
           request,
           async (operation, args, { kind = "tool", agent, client } = {}) => {
@@ -1740,6 +1767,22 @@ const gateway = {
             body.arguments,
             { env },
           );
+          // Only the browser tool route accepts include_cards. Attach the cards
+          // after Project names and links are mapped, before streaming any bytes.
+          if (
+            operation === "list_pages" &&
+            response.status === 200 &&
+            isMap(body.arguments) &&
+            body.arguments.include_cards === true &&
+            body.arguments.in_trash !== true
+          ) {
+            response = await withListedCards(
+              response,
+              env,
+              timing,
+              body.arguments.cursor ? null : request.headers.get(CARD_THEME_HEADER),
+            );
+          }
         } catch (error) {
           response = errorResponse(error, "gateway");
         }

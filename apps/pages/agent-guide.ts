@@ -1,5 +1,7 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
+import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
+import { CODEX_PLUGIN_PATH, codexPluginEnabled } from "./codex-plugin.ts";
 import {
   DATA_FORMAT_ADVICE,
   IMAGE_TRANSFER_PATHS,
@@ -25,6 +27,9 @@ import {
   claudeCodeOAuthCommand,
   codexConfig,
   codexHeaderHelper,
+  codexOAuthAddCommand,
+  codexOAuthConfig,
+  codexOAuthLoginCommand,
   keyFile,
   kiloConfig,
   kiloApiKeyConfig,
@@ -38,6 +43,7 @@ import {
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_MEDIA_TYPES,
 } from "./shared/sources.ts";
+import { TEXT_COLORS, HIGHLIGHT_COLORS } from "./model/marks.ts";
 import { richContentGuide, typedReadFields } from "./model/rich-content-guide.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { searchIndexEnabled } from "./worker/search-gate.ts";
@@ -128,7 +134,7 @@ export const CORE_GUIDES = Object.freeze([
     path: "/llms/rich-content.txt",
     title: "Rich content and Markdown",
     description:
-      "Supported Markdown marks, highlights, links, autolinks, headings, footnotes, math, Mermaid, tables, and typed read fields.",
+      "Supported Markdown marks, text colors, background highlights, links, autolinks, headings, footnotes, math, Mermaid, tables, and typed read fields.",
   },
   {
     path: "/llms/images-and-datasets.txt",
@@ -651,6 +657,26 @@ ${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 
 function claudeConnectGuide(ctx: GuideContext) {
   const { env, origin, authsuOAuth, part } = ctx;
+  const clientDiscovery = authsuOAuth || metadataEgressConfigured(env);
+  const pluginSection = claudePluginEnabled(env)
+    ? `### Claude plugin (web, desktop, Cowork, and synced Claude Code)
+
+Download the pre-configured plugin ZIP for this deployment at:
+${origin}${CLAUDE_PLUGIN_PATH}
+
+It bundles \`.mcp.json\` pointing at ${origin}/mcp with the ${PRODUCT_NAME}
+workflow skill (\`skills/pages/SKILL.md\`). In claude.ai or Claude Desktop, open
+Customize -> Plugins -> Add -> Upload plugin and drop the ZIP file, then open
+the installed plugin's Connectors tab to connect \`pages\` via browser OAuth.
+Uploading to a claude.ai account also syncs the plugin to Claude Code on next
+session start (run /reload-plugins in an open session, then /mcp). On Team and
+Enterprise plans, an organization Owner must first add the full MCP URL
+${origin}/mcp (including /mcp — Claude's plugin card displays only the bare
+hostname) under Organization settings -> Connectors, leave Client ID and Client
+Secret blank, and enable it for org members.
+
+`
+    : "";
   return `# ${PRODUCT_NAME}: Connect Claude and Claude Code
 
 ${instructionsSource(origin)}
@@ -660,9 +686,13 @@ parallel. **Reload MCP or start a new session, then call list_pages from that
 session.** Only a successful list_pages call proves the connection works;
 configuration alone is not verification.
 
-${part.claudeApiKeySection}### Claude (web, desktop, mobile and Claude Code OAuth)
+${part.claudeApiKeySection}${pluginSection}### Claude (web, desktop, mobile and Claude Code OAuth)
 
-${authsuOAuth || metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Ask the operator to enable discovery before using a metadata-based recipe.\n\n"}${part.claudeConnectorParagraph}
+${clientDiscovery ? "" : "Client metadata discovery is disabled on this server. Ask the operator to enable discovery before using a metadata-based recipe.\n\n"}The client starts OAuth — ${origin}/connect has no sign-in button. Claude web,
+desktop, and mobile cannot add their own connectors from chat; the human adds
+the connector in Claude Settings.
+
+${part.claudeConnectorParagraph}
 
 \`\`\`sh
 ${claudeCodeOAuthCommand(origin)}
@@ -671,14 +701,57 @@ ${claudeCodeOAuthCommand(origin)}
 Then run /mcp in Claude Code, choose pages, and authenticate in the browser.
 Claude Code sessions that run at the same time share that connection.
 
-${part.oauthLifetimeParagraph}
-
-${part.sharedTokenSetParagraph}
+For OAuth discovery, token lifetimes, shared token stores, and custom CIMD
+clients, see ${origin}/llms/connect.txt.
 ${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 }
 
 function codexConnectGuide(ctx: GuideContext) {
-  const { origin, part } = ctx;
+  const { env, origin, provider, authsuOAuth, part } = ctx;
+  const clientDiscovery = authsuOAuth || metadataEgressConfigured(env);
+  if (!provider.apiKey && !clientDiscovery) {
+    return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI
+
+${instructionsSource(origin)}
+
+Client metadata discovery is disabled on this server, and this deployment has
+no API keys. Codex authenticates with OAuth via its client ID metadata document
+(CIMD), so Codex cannot connect until the operator enables client metadata
+discovery on this deployment.
+
+Use a configured client such as Kilo (${origin}/llms/connect/kilo.txt) or
+ChatGPT (${origin}/llms/connect/chatgpt.txt), or see ${origin}/llms/connect.txt
+for operator requirements.
+${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
+  }
+  const keyedOAuthSection =
+    provider.apiKey && clientDiscovery
+      ? `### Codex Desktop / CLI (OAuth)
+
+If you prefer interactive OAuth over managing an API key, add ${origin}/mcp as a
+remote MCP server (in Codex Desktop: Settings -> MCP servers -> Add server,
+then click Authenticate; or in CLI: \`${codexOAuthAddCommand(origin)}\` followed
+by \`${codexOAuthLoginCommand}\`). Remove any \`http_headers_helper\`,
+\`bearer_token_env_var\`, or static \`Authorization\` header on
+\`[mcp_servers.pages]\` before signing in. For OAuth lifetimes and CIMD details,
+see ${origin}/llms/connect.txt.
+
+`
+      : "";
+  const pluginSection = codexPluginEnabled(env)
+    ? `### Codex & ChatGPT portable plugin archive
+
+Download the pre-configured Agent Plugins 1.0.0 ZIP for this deployment at:
+${origin}${CODEX_PLUGIN_PATH}
+
+It bundles root \`plugin.json\`, \`mcp.json\` pointing at ${origin}/mcp, light
+and dark brand marks, \`LICENSE\`, and \`skills/pages/SKILL.md\`. Extract into
+\`~/.codex/plugins/pages\` and register it in \`~/.agents/plugins/marketplace.json\`
+for local Codex CLI / desktop app use, or upload the ZIP at
+https://platform.openai.com/plugins for workspace or directory distribution.
+
+`
+    : "";
   return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI
 
 ${instructionsSource(origin)}
@@ -688,37 +761,45 @@ parallel. **Reload MCP or start a new session, then call list_pages from that
 session.** Only a successful list_pages call proves the connection works;
 configuration alone is not verification.
 
-${part.codexSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
+${part.codexSection}${keyedOAuthSection}${pluginSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 }
 
 function chatgptConnectGuide(ctx: GuideContext) {
   const { env, origin, authsuOAuth, part } = ctx;
+  const clientDiscovery = authsuOAuth || metadataEgressConfigured(env);
   return `# ${PRODUCT_NAME}: Connect ChatGPT and other MCP clients
 
 ${instructionsSource(origin)}
 
 ### ChatGPT / cloud connection (OAuth)
 
-${authsuOAuth || metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}Add a custom MCP server in the client's connection or plugin settings:
+${clientDiscovery ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}ChatGPT cannot add its own MCP connectors from a chat prompt, and ${origin}/connect
+has no sign-in button — the human adds the connector in ChatGPT Settings and
+starts OAuth there.
+
+Corporate / Enterprise ChatGPT workspaces often disable custom MCP connectors
+in ChatGPT chat. If custom connectors are unavailable in ChatGPT settings,
+connect through Codex instead (${origin}/llms/connect/codex.txt), which manages
+its own MCP server list.
+
+In ChatGPT Settings -> Apps & Connectors (with Developer Mode enabled if
+required), add a custom MCP server:
 
 - Server URL: ${origin}/mcp
-- Authentication: ${authsuOAuth || metadataEgressConfigured(env) ? "OAuth with discovery / client metadata (CIMD)" : "OAuth (configured clients)"}
+- Authentication: ${clientDiscovery ? "OAuth with discovery / client metadata (CIMD); leave client ID and secret blank" : "OAuth (configured client); enter client ID pages-chatgpt and leave client secret blank"}
 - Permissions: pages:read; add pages:write for editing. Sharing tools require
   separate pages:share consent; existing editing grants do not gain it. Each Page's current
   sharing permissions still apply. The consent screen also explains that the
   connection can remain active for up to 30 days.
 
+Click Connect or Authenticate in ChatGPT and complete browser authorization.
+
 ${part.humanAuthorizesParagraph}
 
-${part.oauthDiscoveryParagraph}
-
-${part.otherClientsParagraph}
-
-${part.oauthLifetimeParagraph}
-
-${part.sharedTokenSetParagraph}
-
 ${part.oauthRouteParagraph}
+
+For OAuth discovery, token lifetimes, shared token stores, and custom CIMD
+clients, see ${origin}/llms/connect.txt.
 
 ${part.otherApiKeyClientsSection}${relatedGuides(origin, ["/llms/connect.txt", "/llms/mcp.txt"])}`;
 }
@@ -888,8 +969,10 @@ ${part.uploadCapabilityParagraph}
 
 ${part.datasetUploadParagraph}
 
-Place a Parquet dataframe with \`insert_node\` (no Markdown syntax; \`media_type\`
-defaults to \`application/vnd.apache.parquet\`, optional \`title\` ≤200 chars):
+Place a Parquet or CSV dataframe with \`insert_node\` (no Markdown syntax; optional
+\`title\` ≤200 chars). With \`binding: {source_id, revision?}\`, \`media_type\` is taken
+from the bound source (Parquet or CSV only); with \`asset_id\`, \`media_type\`
+defaults to \`application/vnd.apache.parquet\` (pass \`"text/csv"\` for a CSV asset):
 
 \`\`\`json
 {"op":"insert_node","type":"dataframe","attrs":{"asset_id":"<asset_id>","title":"Usage by day"},"after_node_id":"<node_id>"}
@@ -909,7 +992,9 @@ ${part.datasetReaderParagraph}
   to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON
   with its escapes, in a \`set_source\`-only \`edit_page\` batch
   (\`{"op": "set_source", "source_id": "settings", "text": "{\\"limit\\": 10}", "media_type": "application/json"}\`);
-  larger files, Parquet, and binaries upload via \`create_page_asset_upload\`
+  JSON sources are for views (Vega-Lite, AnyWidget, or module views) and the
+  Sources pane—dataframes render only Parquet and CSV.
+  Larger files, Parquet, and binaries upload via \`create_page_asset_upload\`
   and pass \`asset_id\`. Full rules:
   ${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}.
 - **Copy from another Page or Project:** add \`asset_from: "<source page_id or prj_…>"\`
@@ -1238,6 +1323,11 @@ Each outline entry carries \`node_id\`, \`type\`, \`heading_path\`, \`markdown_b
 plus \`heading\`/\`level\`/\`anchor\` for headings (write \`[text](#anchor)\` to link
 within a Page, or \`[text](/p/<page_id>#anchor)\` across Pages).
 ${typedReadFields()}
+
+A table's \`rows[0]\` is the header (\`is_header: true\`). Data rows start at
+\`rows[1]\`. If a row's \`node_id\` is null or \`rows_truncated\` is true, pass the
+table's \`node_id\` in \`node_ids\` to read all rows.
+
 \`replace_nodes\` and \`move_nodes\` mint new \`node_id\`s for changed nodes while
 keeping untouched neighbors' ids.
 
@@ -1327,8 +1417,8 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | Op | Purpose & key fields |
 | --- | --- |
 | \`replace_match\` | Edit visible text inside \`node_id\` (no Markdown delimiters; cannot cross block boundaries). \`match_text\` + literal \`replacement\` or inline \`replacement_markdown\`; optional context_before/context_after, 1-based \`occurrence\`, or \`column\` on a table row. Diffs only changed words so untouched comment anchors and marks survive. Crossing a partial mark emits a \`marks_dropped\` warning; oversized diff → \`replace_match_too_large\`. |
-| \`format_match\` | Add/remove inline marks on \`match_text\` (or every non-overlapping match with \`all: true\`, ≤1000 matches, ≤2000 mark ranges/batch). \`add\`: \`strong\`, \`em\`, \`strike\`, \`code\` (\`true\`), \`highlight\` (\`yellow\`/\`green\`/\`blue\`/\`pink\`/\`#rrggbb\`), \`link\` (\`{href, title?}\`); \`remove\`: array of mark names. Refused inside code blocks. |
-| \`set_node\` | Change node \`type\` (\`"paragraph"\` or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\` (\`checked\` on task items, \`language\` on code blocks, \`align\` on table cells, \`asset_id\`/\`title\` on dataframes) without rewriting text. |
+| \`format_match\` | Mark \`match_text\` (\`all:true\` for ≤1000 non-overlapping matches, ≤2000 mark ranges/batch). \`add\` takes strong/em/strike/code (true), color (${TEXT_COLORS.join("/")}), variant ("light"), highlight (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), link ({href, title?}). \`remove\` takes mark names. No code blocks. |
+| \`set_node\` | Change a block's \`type\` (\`"paragraph"\`, or \`"heading"\` with \`attrs.level\` 1–6) or \`attrs\`: \`checked\` (tasks), \`language\` (code), \`align\` (cells), \`asset_id\`/\`binding\`/\`title\` (dataframes). \`match_text\` only locates it; \`replace_nodes\` splits. |
 | \`insert_markdown\` | Insert Markdown blocks after \`after_node_id\` (omit for end, \`null\` for start); replaces an empty Page's blank starter paragraph. After a table row id inserts GFM rows; after a list item id inserts same-kind list items. |
 | \`replace_nodes\` | Rewrite top-level run \`node_id\` (through optional \`through_node_id\`) with \`markdown\`. Mints new \`node_id\`s in \`result.edits[].nodes\`; refuses ranges containing markdownless nodes (dataframes/views) with \`markdownless_node\`. |
 | \`delete_node\` | Delete top-level run (\`node_id\`, optional \`through_node_id\`), body table rows (refuses header row), or list items. |
@@ -1338,10 +1428,18 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
 | \`insert_image\` / \`set_image\` | Place or update an image (see Images guide). |
 | \`insert_node\` | Place a \`dataframe\` or \`view\` node after \`after_node_id\`. |
 
-Examples:
+\`{"variant":"light"}\` alone softens existing colors and grays default text.
+Regular \`{"color":"red"}\`, light \`{"color":"red","variant":"light"}\`, background
+\`{"highlight":"red"}\`. Clear text color with \`"remove":["color"]\`.
+
+For repeated +12%, skip header \`rows[0]\`. Pass row IDs to
+\`read_page\` in \`node_ids\` to check \`cells[0]\` first.
 
 \`\`\`json
-{"op":"format_match","node_id":"<node_id>","match_text":"launch date","add":{"highlight":"green","strong":true},"remove":["em"]}
+[
+  {"op":"format_match","node_id":"<signups_row_id>","column":"Change","add":{"color":"green"}},
+  {"op":"format_match","node_id":"<wait_time_row_id>","column":"Change","add":{"color":"red"}}
+]
 \`\`\`
 
 \`\`\`json
@@ -1355,11 +1453,10 @@ Examples:
 
 ### Table rows and list items
 
-- **Table rows** (\`rows: [{node_id}]\`, header row 0): use a row's \`node_id\`
-  with \`replace_match\`/\`format_match\` + \`column\` (header's visible text;
-  omitting \`match_text\` replaces the whole cell), \`insert_markdown\` with
-  \`after_node_id\` set to a row id to insert GFM rows, or \`delete_node\` on body
-  row ids. Passing the table's \`node_id\` acts at top level.
+- **Table rows**: use \`rows[].node_id\` with \`replace_match\`/\`format_match\` and
+  \`column\` (header text). Omit \`match_text\` for the whole cell. Insert GFM rows
+  with \`insert_markdown\` and a row ID as \`after_node_id\`. \`delete_node\` accepts body row IDs.
+  The table ID targets the whole table.
 - **List items** (\`items: [{node_id}]\`): use an item's \`node_id\` with
   \`replace_match\`/\`format_match\`, \`set_node\` (\`attrs: {checked}\` without
   \`match_text\` on task items), \`insert_markdown\` (\`after_node_id\` inserts
@@ -2225,14 +2322,20 @@ After authorization, call list_pages from the actual connected chat. A
 configured plugin alone isn't proof.`,
     connectRoutes: `MCP endpoint: ${origin}/mcp. Human setup: ${origin}/connect.
 This deployment signs people and agents in with ${account} accounts and has no API
-keys. To authorize a client over OAuth, the person signs in with a passkey in
-the browser and approves the requested permissions. Choose the route by client:
+keys. The client starts OAuth (there is no sign-in button on ${origin}/connect);
+the person signs in with a passkey in the browser and approves the requested
+permissions. Cloud chat apps (ChatGPT, Claude web) cannot edit their own MCP
+connectors from chat — give the human the manual steps for Settings.
 
-- Kilo Desktop and CLI: Kilo's client ID metadata document. See
-  ${origin}/llms/connect/kilo.txt.
-- Claude (web, desktop and mobile) and Claude Code: their client ID metadata
-  documents. See ${origin}/llms/connect/claude.txt.
-- ChatGPT and other cloud OAuth clients: see ${origin}/llms/connect/chatgpt.txt.
+Choose the route by client:
+
+- Kilo Desktop and CLI: Kilo's client ID metadata document.
+- Codex Desktop, IDE extension, and CLI: Codex's client ID metadata document
+  (also the recommended path when corporate/Enterprise ChatGPT disables custom
+  connectors in chat).
+- Claude (web, desktop, mobile) and Claude Code: Claude's client ID metadata
+  documents.
+- ChatGPT (web): custom MCP connector in Settings -> Apps & Connectors.
 - Other clients: this deployment accepts a client whose client ID is the https
   URL of its client ID metadata document. There is no registration step; do not
   try unrelated login flows.
@@ -2383,12 +2486,11 @@ JSON file, insert is null. Pass source on upload to create its named source.
 Repeating an import of identical bytes to the same Page reuses the asset. No
 public hosting is needed. If ChatGPT doesn't offer the file argument yet,
 refresh the connection's tool list. Newly generated images must be available as
-transferable files in that client; this handoff still needs a separate live
-ChatGPT trial. An uploaded attachment and a generated image are not
-interchangeable proof of support. If the client cannot supply a file descriptor
-but can run curl, call create_page_asset_upload without file and POST the
-bytes; otherwise ask the human to upload through Pages' image control instead
-of inserting a broken placeholder link.`,
+transferable files in that client; an uploaded attachment and a generated image
+are not interchangeable proof of support. If the client cannot supply a file
+descriptor but can run curl, call create_page_asset_upload without file and POST
+the bytes; otherwise ask the human to upload through Pages' image control
+instead of inserting a broken placeholder link.`,
     uploadCapabilityParagraph: `An OAuth token itself works only on /mcp and GET /whoami, and never authorizes
 the asset route.
 OAuth clients upload with create_page_asset_upload instead: its Pages-Upload
@@ -2444,14 +2546,21 @@ takes that name and those arguments.`,
   }`,
     connectRoutes: `MCP endpoint: ${origin}/mcp. Human setup: ${origin}/connect.
 This deployment signs people and agents in with ${account} accounts and has
-no API keys. To authorize a client over OAuth, the person signs in to Pages
-in the browser and approves the requested permissions. Choose the route by client:
+no API keys. The client starts OAuth (there is no sign-in button on
+${origin}/connect); the person signs in to Pages in the browser and approves
+the requested permissions. Cloud chat apps (ChatGPT, Claude web) cannot edit
+their own MCP connectors from chat — give the human the manual steps for
+Settings.
 
-- Kilo Desktop and CLI: use the generated configuration. See
-  ${origin}/llms/connect/kilo.txt.
-- Claude (web, desktop and mobile) and Claude Code: their client ID metadata
-  documents. See ${origin}/llms/connect/claude.txt.
-- ChatGPT and other cloud OAuth clients: see ${origin}/llms/connect/chatgpt.txt.
+Choose the route by client:
+
+- Kilo Desktop and CLI: use the generated configuration (see Client recipes below).
+- Codex Desktop, IDE extension, and CLI: remote MCP server with OAuth via CIMD
+  (also the recommended path when corporate/Enterprise ChatGPT disables custom
+  connectors in chat).
+- Claude (web, desktop, mobile) and Claude Code: Claude's client ID metadata
+  documents.
+- ChatGPT (web): custom MCP connector in Settings -> Apps & Connectors.
 - Other clients: this deployment accepts
   ${acceptedClients},
   and the configured Kilo client. Dynamic client registration is not enabled;
@@ -2500,16 +2609,64 @@ X-Pages-Model: anthropic/claude-opus-5.5
 
 Use your application's name for X-Pages-Driver (for example Kilo or Claude Code).
 X-Pages-Agent is an optional session label; omit it or send it blank for no
-label. X-Pages-Client and X-Pages-Model are optional usage labels; see "Name
+label. X-Pages-Client and X-Pages-Model are optional usage labels; see
 "Session, client and model headers" below. The signed-in account supplies the account and
 author name; driver and agent labels are self-declared, not proof of a vendor
 or a permission grant.`,
     uploadPathItems: "",
     apiKeySetupSections: "",
     kiloApiKeySection: "",
-    codexSection: `### Codex Desktop / CLI
+    codexSection: `### Codex Desktop / CLI (OAuth)
 
-This deployment signs people and agents in with ${account} accounts and has no API keys. Add ${origin}/mcp as a remote MCP server using OAuth if your client supports client ID metadata documents (CIMD), or see ${origin}/llms/connect.txt for supported OAuth clients.
+This deployment signs people and agents in with ${account} accounts and has no
+API keys. Codex CLI, the ChatGPT desktop app, and the Codex IDE extension share
+~/.codex/config.toml and authenticate with OAuth via Codex's client ID metadata
+document (CIMD). The client starts OAuth — ${origin}/connect has no sign-in
+button.
+
+Corporate / Enterprise ChatGPT note: workspace admins often disable custom MCP
+connectors in ChatGPT chat. Codex manages its own MCP server list and connects
+to Pages directly.
+
+#### Codex Desktop / ChatGPT desktop app
+
+1. Open Settings -> MCP servers -> Add server.
+2. Name the server \`pages\` and set URL to ${origin}/mcp. Leave OAuth client ID
+   and client secret blank — there is no separate "choose OAuth" toggle.
+3. On the Servers list, click Authenticate next to \`pages\` and approve access
+   in the browser. If the row shows "Tools unavailable" while toggled on, click
+   Authenticate — toggling enables the server, it does not sign in.
+4. Start a new Codex session and call list_pages to verify the connection.
+
+#### Codex CLI
+
+Register the remote MCP server:
+
+\`\`\`sh
+${codexOAuthAddCommand(origin)}
+\`\`\`
+
+If Codex does not open a browser automatically, start OAuth login (add
+\`--no-browser\` over SSH, or run \`/mcp login pages\` inside a Codex TUI session):
+
+\`\`\`sh
+${codexOAuthLoginCommand}
+\`\`\`
+
+Equivalent ~/.codex/config.toml entry (or configured CODEX_HOME):
+
+\`\`\`toml
+${codexOAuthConfig(origin)}
+\`\`\`
+
+If an existing \`[mcp_servers.pages]\` entry has \`http_headers_helper\`,
+\`bearer_token_env_var\`, or a static \`Authorization\` header, remove it before
+signing in with OAuth. Start a new session and call list_pages; \`codex mcp list\`
+and \`codex mcp get\` check config only, not authenticated tool calls.
+Official configuration: https://developers.openai.com/codex/mcp
+
+For OAuth discovery, token lifetimes, shared token stores, and custom CIMD
+clients, see ${origin}/llms/connect.txt.
 
 `,
     claudeApiKeySection: "",

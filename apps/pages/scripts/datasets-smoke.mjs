@@ -255,6 +255,7 @@ try {
     const table = tables(phone).first();
     await table.scrollIntoViewIfNeeded();
     await expect(table).toContainText("browser", { timeout: 20000 });
+    await expect(table.locator(".pages-wide-toggle")).toBeHidden();
     const phoneCanvas = await table.locator(".wordgard-dataframe-canvas").boundingBox();
     assert.ok(
       phoneCanvas && phoneCanvas.height >= 200 && phoneCanvas.height <= 240,
@@ -307,11 +308,12 @@ try {
     const setUsage = (asset_id, source_revision) =>
       edit([{ op: "set_source", source_id: "usage", name: "Usage", asset_id, source_revision }]);
     await setUsage(first.asset_id, null);
+    const usageTitle = "Daily usage by surface and event count from the latest source revision";
     const inserted = await edit([
       {
         op: "insert_node",
         type: "dataframe",
-        attrs: { binding: { source_id: "usage" }, title: "Follows usage" },
+        attrs: { binding: { source_id: "usage" }, title: usageTitle },
       },
       dataframe(first.asset_id, "Pinned usage"),
       {
@@ -362,7 +364,7 @@ try {
     });
     await reader.goto(`${origin}/p/${followId}`);
     await expect(tables(reader)).toHaveCount(3, { timeout: 15000 });
-    const follows = tables(reader).filter({ hasText: "Follows usage" });
+    const follows = tables(reader).filter({ hasText: usageTitle });
     const pinned = tables(reader).filter({ hasText: "Pinned usage" });
     const sourcePin = tables(reader).filter({ hasText: "Pinned source" });
     const chart = reader.locator('section.wordgard-view-embed[data-view-id="usage"]');
@@ -410,7 +412,7 @@ try {
     const readBack = (await tool(owner, "read_page", { page_id: followId, include_content: false }))
       .body;
     assert.equal(
-      readBack.outline.entries.find((n) => n.attrs?.title === "Follows usage").node_id,
+      readBack.outline.entries.find((n) => n.attrs?.title === usageTitle).node_id,
       nodeId,
     );
     await expect(pinned).toContainText("browser");
@@ -420,10 +422,33 @@ try {
       "the pinned table follows nothing",
     );
     await reader.screenshot({ path: `${output}/source-follow-after.png`, fullPage: true });
+    // Narrowing the window hides only Wide/Fit and preserves the reader's choice.
+    const tableWide = follows.locator(".pages-wide-toggle");
+    const chartWide = chart.locator(".pages-wide-toggle");
+    await expect(chartWide).toBeVisible();
+    await tableWide.click();
+    await expect(tableWide).toHaveAttribute("aria-pressed", "true");
+    await reader.setViewportSize({ width: 1120, height: 900 });
+    await expect(tableWide).toBeHidden();
+    await expect(chartWide).toBeHidden();
     await reader.setViewportSize({ width: 390, height: 844 });
     await follows.scrollIntoViewIfNeeded();
+    await expect(tableWide).toBeHidden();
+    await expect(chartWide).toBeHidden();
+    await expect(chart.getByRole("button", { name: "Maximize chart" })).toBeVisible();
+    const caption = follows.locator(".wordgard-dataframe-title");
+    assert.ok(
+      await caption.evaluate(
+        (el) => el.clientWidth === el.parentElement.clientWidth && el.scrollWidth <= el.clientWidth,
+      ),
+      "the phone caption wraps across the full header without clipping",
+    );
     await reader.screenshot({ path: `${output}/source-follow-phone.png`, fullPage: true });
     await reader.setViewportSize({ width: 1280, height: 900 });
+    await expect(chartWide).toBeVisible();
+    await expect(tableWide).toBeVisible();
+    await expect(tableWide).toHaveAttribute("aria-pressed", "true");
+    await tableWide.click();
     await edit([
       {
         op: "set_node",

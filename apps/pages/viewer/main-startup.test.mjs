@@ -158,6 +158,7 @@ const bundle = await build({
             "const pick = (name, fallback) => (...args) => (globalThis.__editor?.[name] ?? fallback)(...args);\n" +
             "export function prepareExecutableImage(img) { if (img) img.dataset.prepared = 'yes'; }\n" +
             "export const SaveStatus = pick('SaveStatus', () => null);\n" +
+            "export const copyMarkdownAction = pick('copyMarkdownAction', () => null);\n" +
             "export const PageControls = pick('PageControls', () => null);\n" +
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +
@@ -415,15 +416,37 @@ test("a slow first session check offers reload at the shared address, then settl
     assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
     assert.equal(document.querySelector("main.session-gate")?.dataset.state, "pending");
     assert.equal(document.querySelector(".session-gate-badge"), null);
+    assert.equal(document.querySelectorAll(".session-cursors > svg > path").length, 3);
     assert.equal(document.querySelector(".welcome a")?.href, `http://localhost${path}`);
     assert.deepEqual(app.banners(), []);
     await act(async () => {
       answer(Response.json({ identity: null, canWrite: false }));
     });
     assert.equal(document.querySelector("h1")?.textContent, "Sign in to open this Page.");
+    assert.equal(document.querySelector(".session-cursors"), null);
     assert.equal(document.querySelector(".welcome a")?.textContent, "agent guide");
   } finally {
     history.replaceState(null, "", "/");
+  }
+});
+
+test("a pending session keeps the deployment's own marks as images", async () => {
+  const meta = document.createElement("meta");
+  meta.name = "pages-brand";
+  const mark = "/brand-mark.svg?v=123";
+  const markDark = "/brand-mark-dark.svg?v=456";
+  meta.content = JSON.stringify({ mark, markDark });
+  document.head.append(meta);
+  try {
+    await boot(() => new Promise(() => {}));
+    const emblem = document.querySelector(".session-gate-emblem");
+    assert.equal(emblem.querySelector("svg"), null);
+    assert.deepEqual(
+      [...emblem.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+      [mark, markDark],
+    );
+  } finally {
+    meta.remove();
   }
 });
 
@@ -1878,6 +1901,32 @@ test("signed-out Project links name the Project and failed opens offer a way bac
     (link) => link.textContent === "Back to Projects",
   );
   assert.equal(back?.getAttribute("href"), "/projects");
+});
+
+test("a refused Project shows this session's organizations and links back through sign-in", async (t) => {
+  cleanUp(t);
+  const address = "/project/" + PROJECT + "?thread=t1#section\\one";
+  history.replaceState(null, "", address);
+  await boot(
+    () =>
+      Response.json({
+        identity: { principal: "one", displayName: "Kyle" },
+        accountControls: true,
+        accountMenu: { organizations: ["Kilo", "Example Labs"] },
+      }),
+    {
+      ...catalog,
+      get_project: () =>
+        Response.json({ error: "Unavailable", code: "project_not_found" }, { status: 404 }),
+    },
+  );
+  const screen = await until(() => document.querySelector(".no-access"));
+  assert.match(screen.textContent, /Kyle \(Kilo, Example Labs\)/);
+  const login = new URL(screen.querySelector('a[href^="/api/auth/login"]').href);
+  assert.equal(
+    safeReturnTo(login.searchParams.get("return_to"), location.origin),
+    address.replaceAll("\\", "%5C"),
+  );
 });
 
 test("leaving a resolving Project cannot install its late document", async (t) => {
@@ -3513,6 +3562,76 @@ test("Back from a regular Page requests list_projects immediately without waitin
   );
   finishClose?.();
   await settle();
+});
+
+test("Library tab return and stale project_not_found filter refresh list_projects without looping 404s", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/?show=owned");
+  const deletedProject = "prj_3d2f8c10-4b7a-4e92-8f61-9a0b1c2d3e4f";
+  const launchDoc = "2b160b47-6df1-4983-81eb-489ca5a26812";
+  let deleted = false;
+  let missingProjectPageCalls = 0;
+  const app = await boot(signedIn, {
+    list_pages: (args) => {
+      if (deleted && args?.project_id === deletedProject) {
+        missingProjectPageCalls += 1;
+        return Response.json(
+          { error: "Project not found", code: "project_not_found" },
+          { status: 404 },
+        );
+      }
+      return { pages: [], next_cursor: null, principal: "one" };
+    },
+    list_projects: () => ({
+      projects: deleted
+        ? [{ project_id: PROJECT, document_id: launchDoc, title: "Launch", role: "owner" }]
+        : [
+            { project_id: deletedProject, document_id: ROADMAP, title: "Archive", role: "owner" },
+            { project_id: PROJECT, document_id: launchDoc, title: "Launch", role: "owner" },
+          ],
+      next_cursor: null,
+      principal: "one",
+    }),
+  });
+  await settle();
+  const findChit = (label) =>
+    [...document.querySelectorAll(".project-chit")].find((el) => el.textContent?.includes(label));
+  assert.ok(findChit("Archive"), "the Project pill shows before deletion");
+
+  // Delete the Project externally, then click the stale pill before switching tabs.
+  deleted = true;
+  await act(async () => {
+    findChit("Archive").click();
+  });
+  await settle();
+  assert.equal(missingProjectPageCalls, 1);
+  assert.equal(
+    findChit("Archive"),
+    undefined,
+    "the stale Project title drops after project_not_found",
+  );
+  assert.ok(findChit("Unknown Project"), "the active filter falls back to Unknown Project");
+  assert.match(
+    document.querySelector(".library-filter-notice")?.textContent ?? "",
+    /This Project isn't one you can open\./,
+  );
+
+  // Focusing away and returning does not loop 404 list_pages calls, while still refreshing Projects.
+  const projectsBeforeReturn = toolCalls(app, "list_projects");
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.equal(missingProjectPageCalls, 1, "tab return does not repeat 404 list_pages");
+  assert.equal(toolCalls(app, "list_projects"), projectsBeforeReturn + 1);
+
+  // Access can also be granted again after a Project was hidden from this account.
+  deleted = false;
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.ok(findChit("Archive"));
+  assert.ok(!document.querySelector(".library-filter-notice"));
+  assert.match(document.body.textContent, /No Pages in this Project/);
 });
 
 const previewCatalog = {

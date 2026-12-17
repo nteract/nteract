@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Catalog } from "./index.ts";
+import { isolateSetupTimeouts } from "./isolate-setup.ts";
 import { operationKey } from "./mutations.ts";
 
 class Storage {
@@ -96,3 +97,34 @@ for (const operation of ["create_page", "delete_page"]) {
     assert.equal(storage.durable.has(`trash/${recorded.pageId}`), operation === "delete_page");
   });
 }
+
+test("create_page refused while its credential check is starting says nothing was created", async (t) => {
+  const auth = await createAuthFixture();
+  const saved = { ...isolateSetupTimeouts };
+  t.after(() => Object.assign(isolateSetupTimeouts, saved));
+  Object.assign(isolateSetupTimeouts, { wait: 20 });
+  t.mock.method(globalThis, "fetch", () => new Promise(() => {}));
+  t.mock.method(console, "error", () => {});
+  const storage = new Storage();
+  const catalog = new Catalog(
+    { id: { name: `user:anaconda-fixture:${auth.subject}` }, storage },
+    auth.env,
+  );
+  const refused = await catalog.fetch(
+    new Request("https://pages.invalid/internal/catalog", {
+      method: "POST",
+      headers: { authorization: `Bearer ${auth.apiKey()}`, "x-pages-driver": "ChatGPT" },
+      body: JSON.stringify({
+        operation: "create_page",
+        arguments: { title: "Created", nonce: "cold-start" },
+      }),
+    }),
+  );
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), {
+    error: "Pages is starting; no changes were made. Try again.",
+    code: "request_timeout",
+    retryable: true,
+  });
+  assert.equal(storage.values.size, 0);
+});

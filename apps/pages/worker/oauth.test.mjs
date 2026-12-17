@@ -18,7 +18,7 @@ import worker from "./index.ts";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
 import { structuralConfig } from "../scripts/cloudflare-stage.mjs";
 import { metadataFetchTimeouts } from "./oauth-clients.ts";
-import { FAVICON_LINK } from "../shared/brand-mark.ts";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
 import { readAccessToken } from "./oauth-store.ts";
 
 class SqliteD1 {
@@ -235,6 +235,7 @@ async function consent(env, login, overrides = {}) {
   assert.equal(result.status, 200, await result.clone().text());
   const text = await result.text();
   assert.ok(text.includes(FAVICON_LINK), "the consent page carries the inlined tab icon");
+  assert.ok(text.includes(BRAND_MARK_HTML), "the consent page renders the inlined brand mark");
   assert.match(result.headers.get("content-security-policy"), / img-src data:; /);
   const fields = Object.fromEntries(
     ["consent_id", "csrf_token"].map((name) => [
@@ -367,8 +368,9 @@ test("explicit consent escapes identity, grants only Pages tokens, rotates, narr
   const env = fixture(t),
     login = await session(env, { displayName: "<img src=x onerror=alert(1)>" });
   const screen = await consent(env, login);
-  assert.match(screen.text, /&lt;img/);
-  assert.doesNotMatch(screen.text, /<img/);
+  const main = screen.text.slice(screen.text.indexOf("<main"));
+  assert.match(main, /&lt;img/);
+  assert.doesNotMatch(main, /<img/);
   assert.match(screen.text, /delete Pages you own/);
   assert.match(screen.text, /Stay connected for up to 30 days/);
   assert.match(screen.text, /<script src="\/theme[.]js"><\/script>/);
@@ -927,7 +929,9 @@ test("a client Pages has no name for is shown by its host; the name it claims is
     ),
     screen.text,
   );
-  assert.doesNotMatch(screen.text, /<img|<strong>Claude|logo\.png/);
+  const main = screen.text.slice(screen.text.indexOf("<main"));
+  assert.doesNotMatch(main, /<img|<strong>Claude|logo\.png/);
+  assert.doesNotMatch(screen.text, /logo\.png/);
   // The consent form only posts to Pages, even for an external callback.
   assert.equal(
     screen.result.headers.get("content-security-policy"),

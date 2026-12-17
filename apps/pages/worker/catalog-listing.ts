@@ -532,7 +532,10 @@ export async function listSharedProjectPages(
       forwarded(request, "/internal/space/read", { space_id: options.spaceId }),
     ),
   );
-  if (!response.ok) throw spaceNotFound();
+  // A Project host outage must stay retryable. The Library stops refreshing
+  // a filter once the host says the Project is missing.
+  if ([403, 404, 409].includes(response.status)) throw spaceNotFound();
+  if (!response.ok) throw new HttpError(503, "Project access is temporarily unavailable");
   const project = await response.json();
   const locations = await timing.measure("location", () =>
     host.env.CATALOGS.getByName(project.owner).fetch(

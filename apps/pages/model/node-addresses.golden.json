@@ -174,7 +174,7 @@
 {"name":"corpus-agent/highlight-nested-literal","hash":"c3d068d7cc0f3f40","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,37]],"text":[0,0]},
 {"name":"corpus/highlight-unbalanced-literal","hash":"1c4eef2b708cc581","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,46]],"text":[0]},
 {"name":"corpus-agent/highlight-unbalanced-literal","hash":"1c4eef2b708cc581","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,46]],"text":[0]},
-{"name":"corpus/highlight-invalid-color-literal","hash":"c46eaa09b7846251","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,125]],"text":[0]},
+{"name":"corpus/highlight-invalid-color-literal","hash":"0324d66c953c8b4b","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,125]],"text":[0]},
 {"name":"corpus/highlight-escaped-literal","hash":"20c95c884011214f","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,27]],"text":[0]},
 {"name":"corpus-agent/highlight-escaped-literal","hash":"20c95c884011214f","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,27]],"text":[0]},
 {"name":"corpus/highlight-image-alt","hash":"70c07f477c7a565d","ids":[0],"types":["paragraph"],"placed":true,"ranges":[[0,2]],"text":[]},

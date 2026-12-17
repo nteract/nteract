@@ -21,6 +21,7 @@
   --highlight-green: #34c26b;
   --highlight-blue: #4b9cf5;
   --highlight-pink: #f0609e;
+  --highlight-red: rgb(245 48 53);
   --highlight-strength: 38%;
   /* Comment anchors: an orange tint and underline that read apart from yellow
      highlights and warning accents. */
@@ -93,6 +94,9 @@
 [data-highlight="pink"] {
   --pages-highlight: var(--highlight-pink);
 }
+[data-highlight="red"] {
+  --pages-highlight: var(--highlight-red);
+}
 [data-highlight="custom"] {
   --pages-highlight: var(--pages-highlight-custom);
 }
@@ -100,13 +104,14 @@
    with dark text. Any translucent yellow over a dark page reads as olive.
    A custom property never falls back: an unsupported color function inside
    one makes `background` invalid, leaving dark text on a dark page. The
-   palette is plain hex (oklch 0.83-0.88 lightness, matched across hues), and
-   relative color syntax is used only where @supports says it parses. */
+   presets use fixed sRGB colors. Only custom highlights use relative color
+   syntax, guarded by @supports below. */
 :root.dark {
   --highlight-yellow: #fbd452;
   --highlight-green: #81e8a0;
   --highlight-blue: #8fcfff;
   --highlight-pink: #ffa9cb;
+  --highlight-red: rgb(255 177 169);
 }
 /* A custom color keeps its hue at the palette's lightness where relative
    color syntax exists, and is the yellow fill elsewhere. */
@@ -638,9 +643,47 @@ details.document-actions > div button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
   margin-bottom: 1.5rem;
+}
+.session-cursors > svg {
+  display: block;
+  width: 88px;
+  height: 88px;
+  margin-left: -8px;
+}
+@media (max-width: 600px) {
+  .session-cursors > svg {
+    width: 76px;
+    height: 76px;
+  }
+}
+/* Only the three cursors are direct paths. The P stays still inside its group. */
+@media (prefers-reduced-motion: no-preference) {
+  .session-cursors > svg > path {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: session-hop 2.1s ease-in-out infinite;
+  }
+  .session-cursors > svg > path:nth-of-type(1) {
+    --tilt: 14deg;
+    animation-delay: 165ms;
+  }
+  .session-cursors > svg > path:nth-of-type(2) {
+    --tilt: -12deg;
+  }
+  .session-cursors > svg > path:nth-of-type(3) {
+    --tilt: 12deg;
+    animation-delay: 330ms;
+  }
+}
+@keyframes session-hop {
+  17% {
+    transform: translateY(-31px) rotate(var(--tilt)) scale(1.11);
+  }
+  34%,
+  100% {
+    transform: none;
+  }
 }
 .session-gate-emblem .session-gate-mark {
   width: 56px;
@@ -1600,23 +1643,6 @@ dialog::backdrop {
 .page-sharing-popover > .page-sharing-retry {
   margin: 0 16px 12px;
 }
-.page-sharing-export {
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-}
-.page-sharing-export > button {
-  width: 100%;
-  justify-content: flex-start;
-  font-size: 0.85rem;
-}
-.page-sharing-export .copy-status {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-}
-.page-sharing-export .copy-status:not(:empty) {
-  padding: 4px 8px;
-}
 .page-domain-sharing {
   display: grid;
   gap: 8px;
@@ -1812,108 +1838,10 @@ details.account-actions > div a:hover {
   color: var(--muted-foreground);
   margin-bottom: 2.5rem;
 }
-.agent-setup section {
-  padding: 1.75rem 0;
-  border-top: 1px solid var(--border);
-}
-.agent-setup h2 {
-  font-size: 1.15rem;
-  font-weight: 600;
-  margin: 0 0 1rem;
-}
-.agent-setup h2 > span {
-  color: var(--muted-foreground);
-  margin-right: 0.7rem;
-  font-size: 0.9rem;
-}
-.setup-permissions {
-  margin: 1.25rem 0;
-}
-.setup-permissions > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  margin: 0.5rem 0;
-}
-.setup-permissions dt {
-  min-width: 160px;
-  font-weight: 500;
-}
-.setup-permissions dd {
-  margin: 0;
-}
-.setup-permissions dd span {
-  color: var(--muted-foreground);
-}
 .setup-action {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
-}
-.agent-setup .setup-note {
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
-}
-.setup-guide-link {
-  font-size: 0.875rem;
-  text-underline-offset: 0.2em;
-}
-.setup-field-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 1.5rem 0 0.4rem;
-  min-height: 36px;
-}
-.setup-field-label h3 {
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin: 0;
-}
-.setup-copy {
-  font-size: 0.8rem;
-  border-color: var(--border);
-  padding: 0.35rem 0.65rem;
-}
-/* Config and code keep their lines and indentation; a narrow screen scrolls
-   them sideways. Prose prompts (setup-prose) wrap. */
-.setup-value {
-  margin: 0;
-  background: var(--muted);
-  padding: 1rem;
-  border-radius: 0.5rem;
-  white-space: pre;
-  overflow-x: auto;
-  font-size: 0.85rem;
-}
-.setup-value.setup-prose {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.setup-copy-status {
-  min-height: 1.5em;
-  font-size: 0.85rem;
-  margin: 0;
-  color: var(--primary);
-  position: sticky;
-  bottom: 0;
-  background: var(--background);
-  padding: 0.75rem 0;
-  border-top: 1px solid var(--border);
-}
-.setup-copy-status:empty {
-  display: none;
-}
-.setup-details {
-  margin: 1rem 0;
-}
-.setup-details summary {
-  cursor: pointer;
-  font-weight: 500;
-  padding: 0.5rem 0;
-}
-.setup-details > .setup-copy {
-  margin-top: 0.6rem;
 }
 @media (max-width: 600px) {
   .agent-setup {
@@ -2480,6 +2408,7 @@ details.account-actions > div a:hover {
   margin: 0 0 0.8em;
   border-collapse: collapse;
   font-size: 0.92em;
+  overflow-wrap: break-word;
 }
 .page-card-doc :is(th, td) {
   padding: 5px 9px;
@@ -2497,8 +2426,7 @@ details.account-actions > div a:hover {
 .page-card-doc :is(th, td)[data-align="right"] {
   text-align: end;
 }
-.page-card-doc td > p,
-.page-card-doc th > p {
+.page-card-doc :is(th, td) > p {
   margin: 0;
 }
 /* Images and dataframes stand in as labeled boxes: a card holds no image
@@ -2665,40 +2593,52 @@ html:has(main.workspace.document) {
   font-weight: 500;
   white-space: nowrap;
 }
-.project-chit[data-accent="1"],
-.project-popover-row[data-accent="1"],
-.library-project-banner[data-accent="1"],
-.library-matching-project[data-accent="1"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="1"] {
   --project-accent: var(--chart-1);
 }
-.project-chit[data-accent="2"],
-.project-popover-row[data-accent="2"],
-.library-project-banner[data-accent="2"],
-.library-matching-project[data-accent="2"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="2"] {
   --project-accent: var(--chart-2);
 }
-.project-chit[data-accent="3"],
-.project-popover-row[data-accent="3"],
-.library-project-banner[data-accent="3"],
-.library-matching-project[data-accent="3"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="3"] {
   --project-accent: var(--chart-3);
 }
-.project-chit[data-accent="4"],
-.project-popover-row[data-accent="4"],
-.library-project-banner[data-accent="4"],
-.library-matching-project[data-accent="4"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="4"] {
   --project-accent: var(--chart-4);
 }
-.project-chit[data-accent="5"],
-.project-popover-row[data-accent="5"],
-.library-project-banner[data-accent="5"],
-.library-matching-project[data-accent="5"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="5"] {
   --project-accent: var(--chart-5);
 }
-.project-chit[data-accent="6"],
-.project-popover-row[data-accent="6"],
-.library-project-banner[data-accent="6"],
-.library-matching-project[data-accent="6"] {
+:is(
+  .project-chit,
+  .project-popover-row,
+  .library-project-banner,
+  .library-matching-project
+)[data-accent="6"] {
   --project-accent: var(--chart-6);
 }
 .project-chit-dot {
@@ -3365,14 +3305,16 @@ a.library-matching-project-link:hover {
   border-radius: 3px;
   background: var(--group-bar);
 }
-.library-group-heading[data-accent="1"],
-.library-group-heading[data-accent="2"],
-.library-group-heading[data-accent="3"],
-.library-group-heading[data-accent="4"],
-.library-group-heading[data-accent="5"],
-.library-group-heading[data-accent="6"],
-.library-group-heading[data-accent="shared"],
-.library-group-heading[data-accent="device"] {
+.library-group-heading:is(
+  [data-accent="1"],
+  [data-accent="2"],
+  [data-accent="3"],
+  [data-accent="4"],
+  [data-accent="5"],
+  [data-accent="6"],
+  [data-accent="shared"],
+  [data-accent="device"]
+) {
   --group-bar: var(--group-accent);
 }
 .library-group-heading[data-accent="1"] {

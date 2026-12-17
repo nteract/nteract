@@ -89,6 +89,7 @@ import {
 } from "../shared/routes.ts";
 import {
   Listing,
+  PROJECT_NOT_FOUND,
   deviceRows,
   listingView,
   pageRow,
@@ -97,9 +98,10 @@ import {
 } from "./listing.ts";
 import { DEVICE_GROUP, groupAccent, groupRows } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
-import { listingCache } from "./listing-cache.ts";
+import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
+import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
@@ -168,6 +170,7 @@ export type LibraryProps = {
   onWarm?: () => void;
   onError: (message: string) => void;
   onRetry: (retry: () => void) => void;
+  onRefreshProjects?: (options?: { fresh?: boolean }) => void;
   onAnswer?: (answer: LibraryAnswer) => void;
   cache?: ListingCache | null;
   searchMemory?: Map<string, boolean>;
@@ -210,9 +213,7 @@ export const SHARED_PROJECT_REASON =
 export const DATE_GROUP_REASON = "Sort by Last activity to group by date";
 /** The Project menu's label for a `project` the account can't list. */
 export const UNKNOWN_PROJECT = "Unknown Project";
-/** list_pages' code for a `project_id` the account can't list: deleted,
- * someone else's, or mistyped (worker/spaces.ts spaceNotFound). */
-export const PROJECT_NOT_FOUND = "project_not_found";
+export { PROJECT_NOT_FOUND };
 /** What the library says about a Project filter it can't name. */
 export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
 
@@ -256,6 +257,7 @@ export function Library({
   onWarm,
   onError,
   onRetry,
+  onRefreshProjects,
   onAnswer,
   cache = listingCache,
   searchMemory = BODY_SEARCH_MEMORY,
@@ -271,8 +273,22 @@ export function Library({
   const clock = useConnected(() => givenClock ?? new Clock());
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
-  const latest = useRef({ onViewChange, onAnswer, onError, onQuerySync });
-  latest.current = { onViewChange, onAnswer, onError, onQuerySync };
+  const latest = useRef({
+    onViewChange,
+    onAnswer,
+    onError,
+    onQuerySync,
+    onRefreshProjects,
+    projects,
+  });
+  latest.current = {
+    onViewChange,
+    onAnswer,
+    onError,
+    onQuerySync,
+    onRefreshProjects,
+    projects,
+  };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
@@ -282,18 +298,39 @@ export function Library({
   // or list_pages delivered inline.
   const cardsRef: import("react").RefObject<PageCards | null> = useRef(null);
   const listing = useConnected(() => {
-    const toolCall = tool as import("./listing.ts").ListingToolCall;
+    const toolCall: import("./listing.ts").ListingToolCall = (operation, args, options) => {
+      const state = created.snapshot().state;
+      return tool(operation, args, {
+        ...options,
+        // Rechecks, restored rows and filtered views use ordinary JSON.
+        cachedThumbnails:
+          state.name === "loading" && thumbnailView(state.params)
+            ? scope?.hasThumbnails
+            : undefined,
+      });
+    };
     const fetchPages = pagesRequest(toolCall, {
       includeCards: () => displayNow.current === "grid" && !!principal,
     });
     const created = new Listing({
-      fetch: ({ params, cursor }) => fetchPages({ params, cursor }),
+      fetch: fetchPages,
       // A Project the account can't list says so beside its filter, with
-      // the way out, rather than in the banner.
+      // the way out, rather than in the banner. When the filter bar still
+      // carries that Project, ask the shell to refresh `list_projects` so
+      // the deleted pill drops without waiting for a reload.
       report: (message) => {
         const state = created.snapshot().state;
-        const code = state.name === "failed" || state.name === "kept" ? state.code : null;
-        if (code !== PROJECT_NOT_FOUND) latest.current.onError(message);
+        if (
+          (state.name !== "failed" && state.name !== "kept") ||
+          state.code !== PROJECT_NOT_FOUND
+        ) {
+          latest.current.onError(message);
+          return;
+        }
+        const missing = state.params.projectId;
+        if (missing && latest.current.projects?.some((project) => project.project_id === missing)) {
+          latest.current.onRefreshProjects?.({ fresh: true });
+        }
       },
       idOf: (page) => String(page.page_id ?? ""),
       cache: scope,
@@ -409,7 +446,14 @@ export function Library({
       document.removeEventListener("visibilitychange", again);
     };
   }, [inboxCount, principal]);
-  useEffect(() => onListingReturn(() => listing.refresh()), [listing]);
+  useEffect(
+    () =>
+      onListingReturn(() => {
+        listing.refresh();
+        latest.current.onRefreshProjects?.();
+      }),
+    [listing],
+  );
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
   // The loaded body search, once its chunk is in.
@@ -574,6 +618,15 @@ export function Library({
     !!chosen.projectId &&
     view.failureCode === PROJECT_NOT_FOUND &&
     params.projectId === chosen.projectId;
+  // A Project may be shared again. Retry only when the missing ID reappears,
+  // never just because another copy of a stale Project list arrived.
+  const absent = useRef<string | null>(null);
+  useEffect(() => {
+    const id = unknownProject ? params.projectId : null;
+    const returned = id && id === absent.current && titles.has(id);
+    absent.current = id && !titles.has(id) ? id : null;
+    if (returned && listing.snapshot() === snapshot) listing.load(params);
+  }, [listing, snapshot, params, unknownProject, titles]);
   const activeProject = useMemo(
     () =>
       chosen.projectId && !unknownProject
@@ -630,7 +683,9 @@ export function Library({
       <h1 className="sr-only">Pages</h1>
       <div className="library-workspace-bar">
         <ProjectFilterBar
-          projects={projects}
+          projects={
+            unknownProject ? projects?.filter((p) => p.project_id !== chosen.projectId) : projects
+          }
           selectedProjectId={chosen.projectId}
           unknownProject={unknownProject}
           unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}
@@ -1316,8 +1371,6 @@ function HeldRow({ source }: { source: boolean }) {
 // LCP with 5, 10 or 20 eager images (2.40, 2.38 and 2.39 s, 24 captured cards
 // at 1440x900). With nothing to gain from more, the first row keeps the
 // fewest images ahead of everything else on the link. Measure before raising.
-export const FIRST_SCREEN_CARDS = 5;
-
 function PageGrid({
   sections,
   folded,
@@ -1330,27 +1383,26 @@ function PageGrid({
   shrink,
   backfill,
 }: LibraryRowsProps) {
-  // The order batches top up in (page-cards.ts): the cards as shown, which
-  // leaves out a folded group's.
-  useEffect(
-    () =>
-      cards.arrange(
-        sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
-      ),
-    [cards, sections, folded],
+  const ordered = useMemo(
+    () => sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
+    [sections, folded],
   );
-  // The first-screen cards, whose images load first. A held slot has no
-  // image, so it takes no place among them.
+  // Restored shared rows wait for list_pages. Neither observers nor
+  // top-ups should race that answer with another access check.
+  useEffect(
+    () => cards.arrange(busy ? ordered.filter((row) => !row.shared) : ordered),
+    [cards, ordered, busy],
+  );
+  // A held slot has no image, so it takes no place among eager cards.
   const first = useMemo(
     () =>
       new Set(
-        sections
-          .flatMap((section) => (folded.includes(section.key) ? [] : section.rows))
+        ordered
           .filter((row) => !row.held)
           .slice(0, FIRST_SCREEN_CARDS)
           .map((row) => row.id),
       ),
-    [sections, folded],
+    [ordered],
   );
   return (
     <div className="library-results" aria-busy={busy}>
@@ -1372,6 +1424,7 @@ function PageGrid({
                 onOpen={onOpen}
                 onWarm={onWarm}
                 priority={first.has(row.id)}
+                defer={busy && row.shared}
               />
             ))}
           </ul>
@@ -1396,6 +1449,7 @@ function GridCard({
   onOpen,
   onWarm,
   priority,
+  defer,
 }: {
   row: LibraryRow;
   cards: PageCards;
@@ -1404,11 +1458,12 @@ function GridCard({
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
   onWarm?: () => void;
   priority: boolean;
+  defer: boolean;
 }) {
   const element: import("react").RefObject<HTMLLIElement | null> = useRef(null);
   const cardRow = row;
   const key = cardKeyOf(cardRow);
-  const listed = !row.local && !row.held;
+  const listed = !defer && !row.local && !row.held;
   const owned = listed && !row.shared;
   const onImageLoaded = useMemo(
     () =>

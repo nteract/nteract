@@ -5,6 +5,7 @@ import { randomSecret, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { authenticate } from "./auth.ts";
 import {
+  beforeAnyChange,
   isolateSetup,
   isolateSetupTimeouts,
   isolateSingleFlight,
@@ -191,6 +192,23 @@ test("an abandoned attempt frees its key, and its late result changes nothing", 
   t.mock.timers.tick(isolateSetupTimeouts.poll);
   await third;
   assert.equal(runs, 2);
+});
+
+test("only a request's first wait says that no changes were made", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const ready = isolateSetup(() => new Promise(() => {}));
+  const late = ready({}).catch((error) => error);
+  const admission = beforeAnyChange(ready({})).catch((error) => error);
+  await turns();
+  t.mock.timers.tick(isolateSetupTimeouts.attempt);
+  assert.equal((await late).message, "Pages is starting. Try again.");
+  const refused = await admission;
+  assert.equal(refused.message, "Pages is starting; no changes were made. Try again.");
+  assert.equal(refused.status, 503);
+  assert.equal(refused.code, "request_timeout");
+  const other = new Error("Sign in");
+  await assert.rejects(beforeAnyChange(Promise.reject(other)), (error) => error === other);
+  assert.equal(other.message, "Sign in");
 });
 
 test("the setup machine accepts only its own attempt's results", () => {
@@ -409,7 +427,7 @@ test(
     const refused = await first;
     assert.equal(refused.status, 503);
     assert.deepEqual(await refused.json(), {
-      error: "Pages is starting. Try again.",
+      error: "Pages is starting; no changes were made. Try again.",
       code: "request_timeout",
       retryable: true,
     });
