@@ -1383,8 +1383,8 @@ S256, resource validation, sign-in, and consent
   return host, and quotes the document's name as a claim. Token and revocation endpoints never fetch; dynamic registration is
   disabled.
 - **Sharing is the person's choice:** no OAuth metadata advertises
-  `pages:share`, and the consent screen offers it as a separate box that starts
-  unchecked, whether or not the client asked for it. The granted scope is what
+  `pages:share`. The consent screen offers it to any client that may write, as a
+  separate box that starts unchecked even if the client asked for sharing. The granted scope is what
   the client requested, with `pages:share` only if the box was checked, so it
   can be wider or narrower than the request; the token response's `scope` says
   which. A client that requested only `pages:read` gets no box; one that
