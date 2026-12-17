@@ -3,7 +3,10 @@
 .phone-sheet.phone-sheet {
   position: fixed;
   z-index: 100;
-  inset: auto 0 var(--vv-bottom, 0px);
+  inset: auto 0 0;
+  /* A transform, as the typing bar uses: iOS moves the visual viewport every
+     frame while it pans, and this keeps up without a layout. */
+  transform: translate3d(0, calc(-1 * var(--vv-bottom, 0px)), 0);
   box-sizing: border-box;
   width: 100%;
   max-width: none;
@@ -63,6 +66,12 @@
 }
 .phone-sheet .math-preview-pill-copy,
 .phone-sheet .pages-equation-status {
+  font-size: 16px;
+}
+
+.phone-sheet .pages-equation-card-actions > button {
+  min-height: 44px;
+  padding-inline: 16px;
   font-size: 16px;
 }
 

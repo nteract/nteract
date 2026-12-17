@@ -243,7 +243,7 @@ export function MathPopover({
           )}
         </div>
       )}
-      {/* A phone keyboard has no Escape. Keeping focus in the equation keeps
+      {/* Done is the keyboard's Return; a phone keyboard has no Escape. Keeping focus in the equation keeps
           the keyboard up, and the caret goes back to the text after it. */}
       {phone && !isConflict && (
         <div className="phone-sheet-actions">
@@ -260,7 +260,7 @@ export function MathPopover({
             className="pages-equation-btn pages-equation-btn-primary"
             onPointerDown={(event) => event.preventDefault()}
             onClick={() =>
-              onCommit({ allowEmptyRevert: true, forceOverwrite: false, returnFocus: true })
+              onCommit({ allowEmptyRevert: false, forceOverwrite: false, returnFocus: true })
             }
           >
             Done

@@ -22,7 +22,7 @@
   justify-content: space-between;
   margin-bottom: 6px;
 }
-.link-popover-header span {
+.link-popover-header > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

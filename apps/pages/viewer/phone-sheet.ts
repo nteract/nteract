@@ -44,7 +44,8 @@ export function sheetScroll({
 
 /**
  * Emits when the sheet opens, changes size, or the keyboard moves it: the
- * times its text can end up behind it. Not on scroll, which is the reader's.
+ * times its text can end up behind it. Not when the Page scrolls, which is
+ * the reader's doing.
  */
 function sheetMoves(sheet: Element): Observable<unknown> {
   const resized = new Observable<void>((subscriber) => {
@@ -53,7 +54,11 @@ function sheetMoves(sheet: Element): Observable<unknown> {
     return () => observer.disconnect();
   });
   const viewport = window.visualViewport;
-  return (viewport ? merge(resized, fromEvent(viewport, "resize")) : resized).pipe(
+  // The visual viewport's own scroll is iOS panning it over the keyboard.
+  const moved = viewport
+    ? merge(resized, fromEvent(viewport, "resize"), fromEvent(viewport, "scroll"))
+    : resized;
+  return moved.pipe(
     // visual-viewport.ts publishes the sheet's new place in a frame of its own.
     auditTime(50),
     auditTime(0, animationFrameScheduler),
@@ -68,10 +73,17 @@ export function keepAboveSheet(
   const subscription = sheetMoves(sheet).subscribe(() => {
     const anchor = anchorRect();
     if (!anchor) return;
-    const header = document.querySelector(".app-header")?.getBoundingClientRect();
-    const top = Math.max(window.visualViewport?.offsetTop ?? 0, header?.bottom ?? 0);
+    // A maximized table scrolls inside itself, under its own header.
+    const table = document.querySelector(".pages-table-block[data-table-expanded]");
+    const scroller = table?.querySelector(":scope > .pages-table-scroll");
+    const covers = scroller
+      ? [scroller.getBoundingClientRect().top]
+      : [".app-header", ".status-stack"].map(
+          (selector) => document.querySelector(selector)?.getBoundingClientRect().bottom ?? 0,
+        );
+    const top = Math.max(window.visualViewport?.offsetTop ?? 0, ...covers);
     const by = sheetScroll({ anchor, sheetTop: sheet.getBoundingClientRect().top, top });
-    if (by) window.scrollBy(0, by);
+    if (by) (scroller ?? window).scrollBy(0, by);
   });
   return () => subscription.unsubscribe();
 }
