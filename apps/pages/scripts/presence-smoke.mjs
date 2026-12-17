@@ -637,7 +637,13 @@ try {
   // it again. Comments, Share and ⋯ open from there.
   const goTo = phone.getByRole("dialog", { name: "Go to" });
   const openGoTo = async () => {
-    await phone.locator("wg-content p", { hasText: "Context paragraph 3." }).tap();
+    const paragraph = phone.locator("wg-content p", { hasText: "Context paragraph 3." });
+    // Clear of the header, which a tap scrolled only just into view can land under.
+    await paragraph.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await paragraph.tap();
+    // A second tap on the same spot selects the word, and a selection's bar
+    // has no Go to.
+    await phone.keyboard.press("End");
     await phone.locator(".mobile-bar").getByRole("button", { name: "Go to" }).tap();
     await expect(goTo).toBeVisible();
   };

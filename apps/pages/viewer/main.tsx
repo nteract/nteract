@@ -2262,25 +2262,29 @@ function App() {
               creating: creating || !!session?.authRequired,
               error: pickerError,
               phone: phoneHeader && !!page && hasDocument(session),
-              children: phoneHeader && pickerOpen && page && hasDocument(session) && editorModule && (
-                <editorModule.GoToPage
-                  session={session}
-                  project={
-                    placement?.project_id && placement.kind !== "project"
-                      ? {
-                          title: placementProject?.title,
-                          open: () => openProject(placement.project_id!),
-                        }
-                      : null
-                  }
-                  openComments={openComments}
-                  onClose={() => picker.close()}
-                  onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                  onComments={() => commentsOpen || toggleComments()}
-                  onShare={() => pageCommands.current?.share()}
-                  onMore={() => pageCommands.current?.menu()}
-                />
-              ),
+              children: phoneHeader &&
+                pickerOpen &&
+                page &&
+                hasDocument(session) &&
+                editorModule && (
+                  <editorModule.GoToPage
+                    session={session}
+                    project={
+                      placement?.project_id && placement.kind !== "project"
+                        ? {
+                            title: placementProject?.title,
+                            open: () => openProject(placement.project_id!),
+                          }
+                        : null
+                    }
+                    openComments={openComments}
+                    onClose={() => picker.close()}
+                    onNavigate={() => dispatchFollow({ type: "userScrolled" })}
+                    onComments={() => commentsOpen || toggleComments()}
+                    onShare={() => pageCommands.current?.share()}
+                    onMore={() => pageCommands.current?.menu()}
+                  />
+                ),
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}
