@@ -1180,8 +1180,8 @@ descendants, and never grants access to its Project or sibling Pages.
   Project out to Your items, one Project to another. Its sub-pages move with
   it, trashed ones included, counted as descendants and trashed_descendants.
   Inherited access follows the new location: moving into a shared Project or
-  under a shared parent grants that access to the moved subtree (OAuth tokens
-  without \`pages:share\` are refused with oauth_insufficient_scope), and moving
+  under a shared parent grants that access to the moved subtree (refused
+  for a client that can't share), and moving
   out ends previously inherited access while direct Page grants stay. The Page keeps its ID, URL,
   content, comments, direct sharing and revision; only the owner's catalog changes, and
   the result's location_revision counts those changes. A Project's content document can't move

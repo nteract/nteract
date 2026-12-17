@@ -250,9 +250,7 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
     if (audience !== "private")
       return refuse(
         sharingRefusalCode(run.identity),
-        audience === "project"
-          ? "Pages sharing permission is required to move a Page into a shared Project"
-          : "Pages sharing permission is required to move a Page under a shared parent",
+        `Pages sharing permission is required to move a Page ${audience === "project" ? "into a shared Project" : "under a shared parent"}. Its owner can move it in the browser`,
       );
   }
   const trashedIds = subtreeOf(entries, pageId)

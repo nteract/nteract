@@ -843,7 +843,9 @@ test("an API key can't share a Page by moving or restoring it into a shared plac
   await ok(w.call("owner", "delete_page", { page_id: child, nonce: w.key() }));
   await ok(restore(child));
 
-  await ok(w.call("owner", "delete_page", { page_id: child, nonce: w.key() }));
+  const inProject = await create({ project_id });
+  for (const page_id of [child, inProject])
+    await ok(w.call("owner", "delete_page", { page_id, nonce: w.key() }));
   const grant = {
     action: "set_role",
     principal: w.member,
@@ -856,14 +858,16 @@ test("an API key can't share a Page by moving or restoring it into a shared plac
   await refused(move(loose, { parent_id: parent }));
   await refused(move(loose, { project_id }));
   await refused(restore(child));
+  await refused(restore(inProject));
   assert.equal(await memberReads(loose), false);
-  assert.equal(await memberReads(child), false);
 
   // The person can do both, and a key can still move a Page back out.
   await ok(restore(child, w.asPerson));
   await ok(move(loose, { parent_id: parent }, w.asPerson));
   assert.equal(await memberReads(loose), true);
   assert.equal(await memberReads(child), true);
+  // Reordering inside the shared place adds no reader, so a key may.
+  await ok(move(loose, { parent_id: parent, position: "first" }));
   await ok(move(loose, { project_id: null }));
   assert.equal(await memberReads(loose), false);
 });

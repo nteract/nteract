@@ -133,7 +133,7 @@ test("membership discovery, inherited Pages, revocation, and owner-only sharing 
     ).status,
     403,
   );
-  const within = await w.asPerson("owner", "move_page", {
+  const within = await w.call("owner", "move_page", {
     page_id: nested.page_id,
     project_id: project.project_id,
     nonce: crypto.randomUUID(),
