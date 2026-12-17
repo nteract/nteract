@@ -1072,6 +1072,23 @@ test("set_node keeps a dataframe's media_type true to the dataset it names", asy
   ]);
   assert.equal(titled.status, 200, JSON.stringify(titled.body));
 
+  // A label the source has moved away from can be corrected by itself.
+  const moved = await h.setSource(h.host, [
+    { source_id: "metrics-csv", asset_id: first, source_revision: "1" },
+  ]);
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal((await attrs()).media_type, "text/csv");
+  const corrected = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { media_type: PARQUET } },
+  ]);
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+  assert.equal((await attrs()).media_type, PARQUET);
+  const repinned = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { binding: { source_id: "metrics-csv", revision: "1" } } },
+  ]);
+  assert.equal(repinned.status, 200, JSON.stringify(repinned.body));
+  assert.equal((await attrs()).media_type, "text/csv");
+
   // An asset_id without media_type is checked, and stored, as Parquet.
   const pinned = await h.setSource(h.host, [
     { op: "set_node", node_id, attrs: { asset_id: first } },

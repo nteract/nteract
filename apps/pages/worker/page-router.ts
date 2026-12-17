@@ -23,6 +23,7 @@ import { agentPictureKey, agentProfileLabel, agentProfileSlug } from "../shared/
 import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
+import { boundVersion } from "../model/view-doc.ts";
 import { DATAFRAME_MEDIA_TYPES } from "../shared/dataset-assets.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
 import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/document-types.ts";
@@ -1418,10 +1419,7 @@ export async function run(
                 const binding = op.attrs?.binding;
                 if (!binding) continue;
                 const source = readSource(host.sourcesView(), binding.source_id);
-                const target =
-                  binding.revision !== undefined
-                    ? source.history.find((state) => state.revision === binding.revision)
-                    : source;
+                const target = boundVersion(source, binding);
                 if (!target)
                   throw new HttpError(
                     400,
@@ -1496,6 +1494,15 @@ export async function run(
               identity: publicIdentity(identity),
               trace,
               comments: moves,
+              sourceMediaType: (binding: import("../types/pages.d.ts").PagesSourceBinding) => {
+                try {
+                  return boundVersion(readSource(host.sourcesView(), binding.source_id), binding)
+                    ?.media_type;
+                } catch {
+                  // A deleted source has no type to correct the node to.
+                  return undefined;
+                }
+              },
             };
             const result = applyPageOperation(pageDocument(doc), options);
             if (body.operation === "edit_page") {

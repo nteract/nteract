@@ -2094,7 +2094,7 @@ Later source writes don't update the stored value; the viewer decodes by the
 source's own type. An `asset_id` without `media_type` means Parquet. `set_node`
 takes the dataframe's `node_id` and `attrs`, without `match_text`, to change
 that reference in place in either direction. It refuses a `media_type` that
-would relabel the source a table keeps; send `binding` to read the type again. These edits use the Page revision fence; target conflict scope
+differs from both the stored value and the kept source's type. These edits use the Page revision fence; target conflict scope
 still requires a text match. `read_page` reports the binding and Markdown
 names the source ID and optional revision. The additive `dataframe-source`
 feature gates older writers. Plain rich-text tables are unchanged.
