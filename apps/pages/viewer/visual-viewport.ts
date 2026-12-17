@@ -126,6 +126,32 @@ export function viewportInsets({
   };
 }
 
+const rulers = new WeakMap<object, { getBoundingClientRect(): { height: number } }>();
+
+/**
+ * The height `position: fixed` elements are laid out in: what the bars'
+ * `bottom: 0` is measured from. A hidden fixed element reports it. The root's
+ * clientHeight is not it: Chrome on iOS keeps the root at the height with its
+ * toolbars showing while fixed elements get the taller area without them, and
+ * a bar placed from the root's height then sits that much too low, behind the
+ * keyboard. `fallback` serves where there's no document to measure in.
+ */
+export function fixedLayoutHeight(doc: object | null | undefined, fallback: number): number {
+  const page = doc as Partial<Pick<Document, "createElement" | "body">> | null | undefined;
+  if (!page?.createElement || !page.body) return fallback;
+  let ruler = rulers.get(page);
+  if (!ruler) {
+    const element = page.createElement("div");
+    element.setAttribute("aria-hidden", "true");
+    element.style.cssText =
+      "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1";
+    page.body.append(element);
+    rulers.set(page, (ruler = element));
+  }
+  const height = ruler.getBoundingClientRect().height;
+  return height > 0 ? height : fallback;
+}
+
 const NOT_TYPED_INTO =
   "[type=button], [type=checkbox], [type=color], [type=file], [type=image], [type=radio], [type=range], [type=reset], [type=submit]";
 
@@ -162,7 +188,7 @@ export function trackVisualViewport(
   const apply = () => {
     const { top, bottom, keyboard, height } = viewportInsets({
       visualViewport: viewport,
-      layoutHeight: root.clientHeight,
+      layoutHeight: fixedLayoutHeight(doc, root.clientHeight),
       editing: isEditable(doc?.activeElement),
     });
     set("--vv-top", `${top}px`);
@@ -227,8 +253,11 @@ export function caretCovered(
   const root = win.document?.documentElement;
   const keyboard = () =>
     viewport && root
-      ? viewportInsets({ visualViewport: viewport, layoutHeight: root.clientHeight, editing: true })
-          .keyboard
+      ? viewportInsets({
+          visualViewport: viewport,
+          layoutHeight: fixedLayoutHeight(win.document, root.clientHeight),
+          editing: true,
+        }).keyboard
       : 0;
   const changes = viewport
     ? merge(fromEvent(viewport, "resize"), fromEvent(viewport, "scroll"))
